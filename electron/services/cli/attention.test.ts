@@ -53,8 +53,11 @@ describe('Claude attention endpoint', () => {
     // Before the first reply Claude passes no share; the model's name loses any control character.
     expect(await (await post(`${url}/status`, { model: { display_name: 'Haiku\u001b[2J 5.5' }, context_window: { context_window_size: 200000, used_percentage: null } })).text()).toBe('Haiku[2J 5.5 · 200k context');
     expect(await (await post(`${url}/status`, { model: { display_name: 'Opus 5.5' }, context_window: { context_window_size: 1500000, used_percentage: 56.4 } })).text()).toBe('Opus 5.5 · context 56% of 1.5M');
+    // The session's effort level, when the model has one; an unexpected value is left out.
+    expect(await (await post(`${url}/status`, { model: { display_name: 'Opus 5.5' }, effort: { level: 'xhigh' }, context_window: { context_window_size: 1000000, used_percentage: 63 } })).text()).toBe('Opus 5.5 · xhigh effort · context 63% of 1M');
+    expect(await (await post(`${url}/status`, { model: { display_name: 'Opus 5.5' }, effort: { level: 'High\u001b[2J' }, context_window: { context_window_size: 1000000, used_percentage: 63 } })).text()).toBe('Opus 5.5 · context 63% of 1M');
     await post(`${url}/status`, { context_window: { context_window_size: 'big' } }); expect(await (await post(`${url}/status`, 'not json')).text()).toBe('');
-    expect(windows).toEqual([[runId, 1000000], [runId, 200000], [runId, 1500000]]);
+    expect(windows).toEqual([[runId, 1000000], [runId, 200000], [runId, 1500000], [runId, 1000000], [runId, 1000000]]);
     const settings = JSON.parse(claudeAttentionSettings(url, 'C:\\Windows\\System32\\curl.exe', true));
     expect(settings.statusLine).toEqual({ type: 'command', command: `"C:/Windows/System32/curl.exe" -s -m 2 -X POST --data-binary @- ${url}/status` });
     expect(JSON.parse(claudeAttentionSettings(url, 'C:\\Windows\\System32\\curl.exe')).statusLine).toBeUndefined();

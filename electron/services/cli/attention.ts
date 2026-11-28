@@ -156,9 +156,10 @@ export class AttentionServer {
  * that posts the hook's input as is.
  */
 /**
- * The text of a Claude terminal's status line (the owner's choice of 2026-11-25: its row was otherwise empty): the model
- * and how full its context is, from what Claude Code passes (2.1.332: model.display_name, context_window.used_percentage,
- * null until the first reply, and context_window_size). One line, with control characters dropped, as the terminal prints it.
+ * The text of a Claude terminal's status line (the owner's choice of 2026-11-25: its row was otherwise empty): the model,
+ * its effort and how full its context is, from what Claude Code passes (2.1.332: model.display_name, effort.level, absent
+ * when the model has none, context_window.used_percentage, null until the first reply, and context_window_size). One line,
+ * with control characters dropped, as the terminal prints it.
  */
 export function statusLineText(input: Record<string, unknown>): string {
   const field = (value: unknown, key: string) => value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
@@ -166,7 +167,9 @@ export function statusLineText(input: Record<string, unknown>): string {
   const size = field(input.context_window, 'context_window_size'); const used = field(input.context_window, 'used_percentage');
   const window = typeof size === 'number' && Number.isInteger(size) && size > 0 ? (size >= 1_000_000 ? `${+(size / 1_000_000).toFixed(1)}M` : `${Math.round(size / 1000)}k`) : '';
   const context = window && typeof used === 'number' && Number.isFinite(used) && used >= 0 && used <= 100 ? `context ${Math.round(used)}% of ${window}` : window ? `${window} context` : '';
-  return [model, context].filter(Boolean).join(' · ');
+  /** A level is a short lowercase word (low … max); anything else is left out rather than printed. */
+  const level = field(input.effort, 'level'); const effort = typeof level === 'string' && /^[a-z]{1,12}$/.test(level) ? `${level} effort` : '';
+  return [model, effort, context].filter(Boolean).join(' · ');
 }
 
 export function claudeAttentionSettings(url: string, curl: string | null = null, statusLine = false, allow: readonly string[] = []) {
