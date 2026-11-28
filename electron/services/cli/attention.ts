@@ -169,7 +169,7 @@ export function statusLineText(input: Record<string, unknown>): string {
   const context = window && typeof used === 'number' && Number.isFinite(used) && used >= 0 && used <= 100 ? `context ${Math.round(used)}% of ${window}` : window ? `${window} context` : '';
   /** A level is a short lowercase word (low … max); anything else is left out rather than printed. */
   const level = field(input.effort, 'level'); const effort = typeof level === 'string' && /^[a-z]{1,12}$/.test(level) ? `${level} effort` : '';
-  return [model, effort, context].filter(Boolean).join(' · ');
+  return [model, effort, context].filter(Boolean).join(' | ');
 }
 
 export function claudeAttentionSettings(url: string, curl: string | null = null, statusLine = false, allow: readonly string[] = []) {
