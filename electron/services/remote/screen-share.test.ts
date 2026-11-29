@@ -8,7 +8,7 @@ import path from 'node:path';
 
 const login: { openAtLogin: boolean; args: string[] }[] = [];
 vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '1.27.0', getAppPath: () => '', setLoginItemSettings: (settings: { openAtLogin: boolean; args: string[] }) => login.push(settings) } }));
-const { commandLine, elevatedScript, registerTaskScript, removeTaskScript, ScreenShare, TASK_NAME } = await import('./screen-share');
+const { commandLine, elevatedScript, powershellText, registerTaskScript, removeTaskScript, ScreenShare, TASK_NAME } = await import('./screen-share');
 const { SHARE_FILE } = await import('./screen-service-server');
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -29,13 +29,14 @@ const health = async (port: number, version: string) => {
  * one from before it told its version); once it is ended the ordinary one starts. `input`: an administrator side already
  * running, of that version.
  */
-async function share(options: { refuse?: boolean; left?: string; input?: string } = {}) {
+async function share(options: { refuse?: boolean; left?: string; input?: string; fail?: { code: number; output: string; timedOut?: boolean } } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-share-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
   const port = await freePort(); const inputPort = await freePort(); const calls: { file: string; args: string[] }[] = [];
   let whole: http.Server | null = options.left !== undefined ? await health(port, options.left) : null; if (!whole) await health(port, '1.27.0');
   let side: http.Server | null = options.input !== undefined ? await health(inputPort, options.input) : null; let piped = false;
   const run = async (file: string, args: string[]) => {
     calls.push({ file, args });
+    if (file === 'powershell.exe' && options.fail) return options.fail;
     if (file === 'powershell.exe' && options.refuse) return { code: 1, output: 'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.' };
     if (file === 'schtasks.exe' && args[0] === '/End') { piped = false; if (whole) { await stop(whole); whole = null; await health(port, '1.27.0'); } if (side) { await stop(side); side = null; } }
     // The task runs the protected helper (1.46), which answers on its pipe; a relay on the input port is one set up before it.
@@ -151,6 +152,28 @@ describe('sharing the screen as administrator', () => {
     fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled: true }));
     await expect(screen.set(true, true)).rejects.toThrow(/did not give permission/);
     expect(JSON.parse(fs.readFileSync(path.join(root, SHARE_FILE), 'utf8'))).toEqual({ enabled: true }); expect(calls.some((call) => call.file === 'schtasks.exe')).toBe(false);
+  });
+
+  it("says what PowerShell said when the administrator step fails, never its progress records (as Windows printed them)", async () => {
+    // The outer PowerShell's own output, redirected: only progress, so the step's exit code is all there is to say.
+    const progress = '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>';
+    expect(powershellText(progress)).toBe('');
+    const failed = await share({ fail: { code: 1, output: progress } }); fs.writeFileSync(path.join(failed.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    await expect(failed.screen.set(true, false)).rejects.toThrow('Windows could not remove the administrator screen service (code 1).');
+    expect(failed.setting()).toEqual({ enabled: true, elevated: true });
+    // An error record is decoded, its first line kept (the rest says where in the script).
+    const error = `${progress.replace('</Objs>', '')}<S S="Error">Start-Process : This command cannot be run due to the error: _x0022_Access is denied_x0022_ &amp; more._x000D__x000A_</S><S S="Error">At line:3 char:12_x000D__x000A_</S></Objs>`;
+    expect(powershellText(error)).toBe('Start-Process : This command cannot be run due to the error: "Access is denied" & more.\nAt line:3 char:12');
+    const denied = await share({ fail: { code: 1, output: error } }); fs.writeFileSync(path.join(denied.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    await expect(denied.screen.set(true, false)).rejects.toThrow('(Start-Process : This command cannot be run due to the error: "Access is denied" & more.)');
+    // A refusal inside CLIXML is still a refusal.
+    const refused = await share({ fail: { code: 1, output: error.replace('_x0022_Access is denied_x0022_ &amp; more.', 'The operation was canceled by the user.') } }); fs.writeFileSync(path.join(refused.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    await expect(refused.screen.set(true, false)).rejects.toThrow(/did not give permission, so the administrator screen service is still set up/);
+    // A prompt nobody answered in time (behind other windows) is said as such.
+    const waited = await share({ fail: { code: 1, output: progress, timedOut: true } }); fs.writeFileSync(path.join(waited.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    await expect(waited.screen.set(true, false)).rejects.toThrow(/not answered within 2 minutes/);
+    // The outer script asks for no progress records at all.
+    expect(elevatedScript('Write-Output 1')).toContain("$ProgressPreference = 'SilentlyContinue'");
   });
 
   it('turning only the administrator option off, with sharing on, removes the task and the ordinary service takes over', async () => {
