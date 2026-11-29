@@ -21,9 +21,22 @@ const WATCH_MS = 60_000;
 /** How long a service that is no longer wanted may take to see the switch and quit (it looks every 3 s). */
 const GIVE_WAY_MS = 8000;
 
-/** Runs a program; resolves with its exit code and what it wrote (for tests, a stand-in). */
-export type RunProgram = (file: string, args: string[]) => Promise<{ code: number; output: string }>;
-const runProgram: RunProgram = (file, args) => new Promise((resolve) => execFile(file, args, { windowsHide: true, timeout: 120000 }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, output: `${stdout}${stderr}` })));
+/** Runs a program; resolves with its exit code, what it wrote, and whether it was ended for taking too long (for tests, a stand-in). */
+export type RunProgram = (file: string, args: string[]) => Promise<{ code: number; output: string; timedOut?: boolean }>;
+/** How long a program may run, a permission prompt included: the person has this long to answer Windows. */
+const RUN_TIMEOUT = 120000;
+const runProgram: RunProgram = (file, args) => new Promise((resolve) => execFile(file, args, { windowsHide: true, timeout: RUN_TIMEOUT }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, output: `${stdout}${stderr}`, ...(error?.killed ? { timedOut: true } : {}) })));
+/**
+ * What PowerShell said, as text. With its output redirected it writes errors and progress as CLIXML (`#< CLIXML`, then
+ * `<Objs>`): only the error records are kept, decoded, so a progress record ("Preparing modules for first use") is never
+ * shown as the reason something failed.
+ */
+export function powershellText(output: string) {
+  if (!output.includes('#< CLIXML')) return output.trim();
+  const xml = (text: string) => text.replace(/_x([0-9A-Fa-f]{4})_/g, (_, code: string) => String.fromCharCode(parseInt(code, 16))).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  const errors = [...output.matchAll(/<S S="Error">([\s\S]*?)<\/S>/g)].map((match) => xml(match[1]));
+  return [output.slice(0, output.indexOf('#< CLIXML')), errors.join('')].join('\n').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join('\n');
+}
 
 /** A PowerShell single-quoted string. */
 const quote = (text: string) => `'${text.replace(/'/g, "''")}'`;
@@ -81,6 +94,8 @@ export function pipeAnswers(pipe: string, wait = 1500) {
 export function elevatedScript(script: string) {
   return [
     "$ErrorActionPreference = 'Stop'",
+    // No progress records: redirected, PowerShell writes them as CLIXML, which read as the error when something failed.
+    "$ProgressPreference = 'SilentlyContinue'",
     `$process = Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',${quote(encode(script))}`,
     'exit $process.ExitCode',
   ].join('\n');
@@ -225,10 +240,12 @@ export class ScreenShare {
   private async elevate(script: string, adding: boolean) {
     const result = await this.run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encode(elevatedScript(script))]);
     if (result.code === 0) return;
-    const refused = /cancel/i.test(result.output);
+    // Trace stopped waiting; a prompt still open may yet be answered, so whether it changed is checked again by turning the option on or off.
+    if (result.timedOut) throw new HubError('SCREEN_ELEVATE', `Windows’ permission prompt was not answered within ${RUN_TIMEOUT / 60000} minutes, so Trace stopped waiting. It may be behind other windows or flashing on the taskbar: close it, then try again and choose Yes.`);
+    const said = powershellText(result.output); const refused = /cancel/i.test(said);
     throw new HubError('SCREEN_ELEVATE', refused
       ? `Windows did not give permission, so ${adding ? 'apps running as administrator still cannot be controlled' : 'the administrator screen service is still set up'}. Try again and choose Yes when Windows asks.`
-      : `Windows could not ${adding ? 'set up' : 'remove'} the administrator screen service (${result.output.trim().split('\n').at(-1) || `code ${result.code}`}).`);
+      : `Windows could not ${adding ? 'set up' : 'remove'} the administrator screen service (${said.split('\n')[0]?.slice(0, 300) || `code ${result.code}`}).`);
   }
   /** This Windows user, as the task names them (DOMAIN\name), so it runs for them even if another account approved it. */
   private user() { const name = os.userInfo().username; return process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${name}` : name; }

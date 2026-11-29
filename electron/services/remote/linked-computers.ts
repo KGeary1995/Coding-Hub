@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, RemoteChannel, RemoteHistoryItem } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem } from '../../../shared/remote';
 import type { ChatEnvelope, ChatEvent, ChatRequest } from '../../../shared/chat';
 import { ChatReplayBuffer, CHAT_REPLAY_EVENTS } from './chat-replay';
 import type { ChannelEngine } from '../../../shared/types';
-import { dimensions } from '../../../shared/schemas';
+import { dimensions, permissionLevelSchema } from '../../../shared/schemas';
 import { HubError } from '../cli/engine-adapter';
 import { load, save } from '../workbench/local-store';
 import type { RemoteRelay } from './remote-server';
@@ -33,6 +33,11 @@ const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.numb
 /** Another computer's conversation list (its RemoteHistoryItem[], at most HISTORY_LIMIT there): the key as /api/history-resume takes it, long titles cut. */
 const HISTORY_SCHEMA = z.array(z.object({ key: z.string().min(1).max(200), engine: z.enum(['claude', 'codex', 'gemini']), title: z.string().max(10000).transform((title) => title.slice(0, 300)),
   folder: z.string().max(500), modified: z.string().max(40) })).max(100);
+/** Another computer's channel settings (its GET /api/channel-settings, from 1.27): fields it adds later are dropped, long lists cut. */
+const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean(), running: z.boolean(),
+  permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(),
+  models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500),
+  agent: z.object({ name: z.string().max(40), models: z.boolean(), permissions: z.boolean() }).optional() });
 const RETRY_MAX = 30000;
 /** A link must stay up this long before its retry delay starts again from 2 s, so one that keeps dropping backs off (herdr's rule). */
 export const STABLE_MS = 60000;
@@ -363,6 +368,25 @@ export class LinkedComputers implements RemoteRelay {
   }
   /** A chat channel's recent events there, as this computer received them over the link. */
   chatHistory(id: string, sessionId: string): ChatReplay { this.linked(id); return this.connections.get(id)?.chats.take(sessionId) ?? { sessionId, runId: null, events: [] }; }
+  /** A channel's settings there, as its phones that may start and stop agents read them. A Trace before 1.27 there answers 404. */
+  async settings(id: string, sessionId: string): Promise<RemoteChannelSettings> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, `api/channel-settings?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(30000) })).json(); }
+    catch (error) { throw this.settingsOld(link, error); }
+    return this.checkedSettings(link, body);
+  }
+  /** Changes them there; its window applies the change as its own tile's settings would (and as for its phones). */
+  async changeSettings(id: string, change: RemoteChannelChange): Promise<RemoteChannelSettings> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, 'api/channel-settings', { method: 'POST', body: JSON.stringify(change), signal: AbortSignal.timeout(30000) })).json(); }
+    catch (error) { throw this.settingsOld(link, error); }
+    return this.checkedSettings(link, body);
+  }
+  private settingsOld(link: Link, error: unknown) { return error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to change its channel settings from here.`) : error; }
+  private checkedSettings(link: Link, body: unknown): RemoteChannelSettings {
+    const read = SETTINGS_SCHEMA.safeParse(body); if (!read.success) throw new HubError('LINK_FAILED', `${link.name} sent channel settings Trace could not read.`);
+    return read.data;
+  }
   async control(id: string, sessionId: string, control: ChannelControl) { await this.request(this.linked(id), 'api/control', { method: 'POST', body: JSON.stringify({ sessionId, control }), signal: AbortSignal.timeout(60000) }); }
   /** A phone key from a linked computer for one of this computer's phones, so the phone can reach it directly. */
   async phoneKey(id: string, name: string, relayKey: string) {

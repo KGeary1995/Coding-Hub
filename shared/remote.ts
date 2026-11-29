@@ -192,7 +192,11 @@ export type LinkedComputerRequest =
   /** Resumes one of them there, as a new channel in its own workspace (`key` from linked-history). */
   | { action: 'linked-history-resume'; id: string; key: string }
   /** Starts Trace there when it is closed, through its screen service (a Windows computer sharing its screen). */
-  | { action: 'linked-open-trace'; id: string };
+  | { action: 'linked-open-trace'; id: string }
+  /** That channel's settings there (RemoteChannelSettings), as its phones read them. */
+  | { action: 'linked-settings'; id: string; sessionId: string }
+  /** Changes them there (RemoteChannelChange); answers the settings as they now are. */
+  | { action: 'linked-change'; id: string; change: RemoteChannelChange };
 /** Live updates about linked computers for the desktop window. */
 export type LinkedComputerEvent =
   | { type: 'computers'; computers: LinkedComputer[] }

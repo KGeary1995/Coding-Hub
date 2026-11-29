@@ -79,6 +79,28 @@ describe('linked computers', () => {
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
     await expect(mac.history(PC)).rejects.toMatchObject({ code: 'LINK_OLD' }); await expect(mac.resumeHistory(PC, 'codex:def')).rejects.toMatchObject({ code: 'LINK_OLD' });
   });
+  it("reads and changes a channel's settings there, as its phones that may start agents do, refusing what it cannot read", async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const changes: unknown[] = [];
+    const host = (pc.server as unknown as { host: RemoteHost }).host;
+    let now = { sessionId: 'pc-1', title: 'Claude Code', engine: 'claude' as const, chat: false, running: false, permissions: 'edits' as const, model: 'claude-opus-5-5', models: [{ id: 'claude-opus-5-5', name: 'Opus 5.5' }, { id: 'claude-fable-5-2', name: 'Fable 5.2' }] };
+    host.channelSettings = async (sessionId) => sessionId === 'pc-1' ? now : null;
+    host.changeChannel = async (change) => { changes.push(change); now = { ...now, ...change } as typeof now; };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect(await mac.settings(PC, 'pc-1')).toMatchObject({ title: 'Claude Code', permissions: 'edits', model: 'claude-opus-5-5' });
+    // A linked computer's key may change them: it may always start and stop channels there.
+    expect(await mac.changeSettings(PC, { sessionId: 'pc-1', title: 'Review', permissions: 'ask', model: 'claude-fable-5-2' })).toMatchObject({ title: 'Review', permissions: 'ask', model: 'claude-fable-5-2' });
+    expect(changes).toEqual([{ sessionId: 'pc-1', title: 'Review', permissions: 'ask', model: 'claude-fable-5-2' }]);
+    // That computer refuses one of another computer's channels, or one it does not have.
+    await expect(mac.settings(PC, 'not-here')).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // Settings that are not settings (a broken or newer Trace there) are refused, not shown.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ sessionId: 'pc-1', title: 'x', engine: 'aider' }), { status: 200 });
+    await expect(mac.settings(PC, 'pc-1')).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // A Trace there before 1.27 says to update it.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
+    await expect(mac.settings(PC, 'pc-1')).rejects.toMatchObject({ code: 'LINK_OLD', message: expect.stringContaining('Obsidian-Halo') });
+    await expect(mac.changeSettings(PC, { sessionId: 'pc-1', title: 'x' })).rejects.toMatchObject({ code: 'LINK_OLD' });
+  });
   it('opens Trace on a computer where it is closed, through its screen service, and says why when it cannot', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });

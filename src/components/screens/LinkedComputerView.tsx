@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import GridLayout, { type Layout } from 'react-grid-layout';
 import { arrangeLinked, loadPlaces, ROW_HEIGHT, savePlaces } from '../../state/linked-layout';
-import { CircleAlert, Download, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, Square, X } from 'lucide-react';
+import { CircleAlert, Download, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, Settings2, Square, X } from 'lucide-react';
 import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedComputer, RemoteChannel } from '../../../shared/remote';
 import type { ChatRequest } from '../../../shared/chat';
 import { TranscriptView } from '../chat/TranscriptView';
@@ -13,6 +13,7 @@ import { useWorkspaceStore } from '../../state/workspace-store';
 import { CHANNEL_STATES } from '../../state/channel-state';
 import { LinkedScreen } from './LinkedScreen';
 import { LinkedHistory } from './LinkedHistory';
+import { LinkedSettings } from './LinkedSettings';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 
 /**
@@ -64,10 +65,10 @@ function LinkedChat({ computer, channel, engine }: { computer: LinkedComputer; c
   return <RemoteChat sessionId={channel.sessionId} runId={channel.runId} engine={engine} running={channel.running} keyOf={keyOf} className="linked-chat"
     send={async (request: ChatRequest) => { await workbench({ action: 'linked-chat', id: computer.id, request }); }} />;
 }
-/** One channel on a linked computer: its live terminal at that CLI's size, and start, stop, restart and interrupt. */
+/** One channel on a linked computer: its live terminal at that CLI's size; start, stop, restart and interrupt; and its settings there. */
 function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: RemoteChannel }) {
   const container = useRef<HTMLDivElement>(null);
-  const [busy, setBusy] = useState<ChannelControl | null>(null); const [error, setError] = useState(''); const [confirmClose, setConfirmClose] = useState(false); const [conversation, setConversation] = useState(false);
+  const [busy, setBusy] = useState<ChannelControl | null>(null); const [error, setError] = useState(''); const [confirmClose, setConfirmClose] = useState(false); const [conversation, setConversation] = useState(false); const [settings, setSettings] = useState(false);
   useEffect(() => {
     if (!container.current || channel.chat) return;
     const entry = linkedTerminal(computer.id, channel.sessionId, channel.engine, channel);
@@ -116,6 +117,7 @@ function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: 
           <button className="tr-detail-button" disabled={Boolean(busy)} onClick={() => void control('restart')}><RotateCcw size={13} className="tr-detail-icon" /><span className="tr-detail-label">{busy === 'restart' ? 'Restarting' : 'Restart'}</span></button>
           <button className="tr-detail-button stop" disabled={Boolean(busy)} onClick={() => void control('stop')}><Square size={12} className="tr-detail-icon" /><span className="tr-detail-label">{busy === 'stop' ? 'Stopping' : 'Stop'}</span></button></>
         : <button className="tr-action start" disabled={Boolean(busy)} onClick={() => void control('start')}><Play size={12} aria-hidden="true" /> {busy === 'start' ? 'Starting' : 'Start'}</button>}
+      <button className={`tr-detail-button ${settings ? 'selected' : ''}`} title={`This channel's settings on ${computer.name}`} aria-label={`Settings of channel ${channel.channel} on ${computer.name}`} aria-expanded={settings} disabled={!computer.connected} onClick={() => setSettings(!settings)}><Settings2 size={13} className="tr-detail-icon" /><span className="tr-detail-label">Settings</span></button>
       {channel.engine !== 'shell' && channel.engine !== 'gemini' && !channel.chat && <button className={`tr-detail-button ${conversation ? 'selected' : ''}`} title="The whole conversation, including what was said before restarts" aria-pressed={conversation} aria-label={`Conversation of channel ${channel.channel} on ${computer.name}`} onClick={() => setConversation(!conversation)}><MessagesSquare size={13} className="tr-detail-icon" /><span className="tr-detail-label">Conversation</span></button>}
       {confirmClose
         ? <span className="linked-close-confirm" role="group" aria-label={`Close channel ${channel.channel} on ${computer.name}?`}><span className="tr-detail-label">{channel.running ? 'Stop and close?' : 'Close?'}</span>
@@ -124,6 +126,7 @@ function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: 
         : <button className="tr-detail-button icon" title={`Close this channel on ${computer.name}`} aria-label={`Close channel ${channel.channel} on ${computer.name}`} disabled={Boolean(busy)} onClick={() => setConfirmClose(true)}><X size={13} /></button>}
       <span className="tr-state-chip ui-badge" role="status"><i className="dot" aria-hidden="true" />{CHANNEL_STATES[state].word}</span>
     </header>
+    {settings && computer.connected && <LinkedSettings computer={computer} channel={channel} onDone={() => setSettings(false)} />}
     {channel.attention && <div className="session-attention" role="alert"><span aria-hidden="true">◆</span><span>{channel.attention}</span></div>}
     {state === 'failed' && <div className="session-error failure" role="alert"><CircleAlert size={14} aria-hidden="true" /><span>{channel.failed}</span></div>}
     {error && <div className="session-error" role="alert"><span>{error}</span></div>}

@@ -301,6 +301,10 @@
 .engine-controls .model-control { grid-column: 1 / -1; }
 /* A button under a field (Browse, Refresh) keeps its own width. */
 .session-config .ui-field > button, .session-config .worktree-controls > button { align-self: flex-start; justify-self: start; }
+/* A linked computer's channel settings (LinkedSettings): the form's own fieldset only disables it while saving. */
+.linked-settings-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.linked-settings-fields > * + * { margin-top: 12px; }
+.linked-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .session-preferences { padding-top: 12px; border-top: 1px solid var(--tr-line); }
 @container (max-width: 320px) { .engine-controls { grid-template-columns: 1fr; } }
 
