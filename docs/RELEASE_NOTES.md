@@ -1,9 +1,14 @@
 ## What's new
 
+1.53.0 lets you change a channel's settings from another computer, and shows a clearer reason when the administrator part of Share this screen cannot be set up or removed.
+
+- **Channel settings on linked computers.** A channel on a linked computer's tab now has **Settings**: its name and, for an agent, its permissions, its model and Codex's reasoning effort, as on the phone. The same rules apply: permissions reach a running chat at once, and the model and effort change only while the channel is stopped. The Claude account, folder and budgets are still changed on that computer. It needs 1.27.0 or later there.
+- **A readable reason when Windows' permission step fails.** Turning **Also control apps running as administrator** on or off under Settings → Other computers could fail with PowerShell's progress text ("Preparing modules for first use") shown as the reason. Trace now shows PowerShell's own error (or its exit code when it gives none), and says so when Windows' permission prompt was not answered within 2 minutes (it may open behind other windows).
+
 1.52.0 sends long requests to terminal channels reliably, and adds a trial: terminal channels held by herdr-core.
 
 - **Long requests are sent, not left in the prompt.** A request Trace types into a terminal channel (from another agent's channel tools, a task, a handoff or compact request, Start in order, a scheduled job) now goes in as a paste when the CLI asks for one, as Claude Code and Codex do, so its Enter sends it however long it is. A long one could be left unsent in Codex's prompt.
-- **Trial: channels in herdr-core.** Trace can hold its terminal channels in herdr-core (`hc`, by herdrdev, open source) instead of its own background runner. That lets `hc attach` reach a channel from any terminal, over SSH too, and herdr's phone app may as well (not tried yet).
+- **Trial: channels in herdr-core.** Trace can hold its terminal channels in herdr-core (`hc`, by herdrdev, open source) instead of its own background runner. That lets `hc attach` reach a channel from any terminal, over SSH too, and so may a phone SSH app (herdr has no phone app of its own; not tried yet).
   - **Off unless you turn it on:** with herdr-core installed, run `launchctl setenv CODING_HUB_HERDR ~/.local/bin/herdr-core` and reopen Trace.
   - **To turn it off:** `launchctl unsetenv CODING_HUB_HERDR`, then reopen Trace.
   - **After restarting your Mac,** run the `setenv` command again: macOS forgets it.
