@@ -76,8 +76,12 @@ export function registerTaskScript(helper: string, sha256: string, user: string)
     `Register-ScheduledTask -TaskName ${quote(TASK_NAME)} -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null`,
   ].join('\n');
 }
-/** Removes the task, ends the helper and deletes its folder (and a task from before 1.46, which ran Trace itself). */
-export const removeTaskScript = () => ["$ErrorActionPreference = 'Stop'", `Unregister-ScheduledTask -TaskName ${quote(TASK_NAME)} -Confirm:$false -ErrorAction SilentlyContinue`, ...HELPER_PLACE, STOP_HELPER, 'Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue'].join('\n');
+/**
+ * Removes the task, ends the helper and deletes its folder (and a task from before 1.46, which ran Trace itself). Ends
+ * with `exit 0`: PowerShell's exit code is otherwise whether the last command succeeded, so a folder that was never made
+ * (set up before 1.46) failed the removal with code 1 although nothing was left. A real error stops it before (`Stop`).
+ */
+export const removeTaskScript = () => ["$ErrorActionPreference = 'Stop'", `Unregister-ScheduledTask -TaskName ${quote(TASK_NAME)} -Confirm:$false -ErrorAction SilentlyContinue`, ...HELPER_PLACE, STOP_HELPER, 'Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue', 'exit 0'].join('\n');
 /** The helper this Trace ships (dist-electron/native, built by scripts/build-jobs-helper.cjs) and its SHA-256, or null. */
 export function shippedHelper(appPath: string): { file: string; sha256: string } | null {
   const file = path.join(appPath, 'dist-electron', 'native', 'trace-input.exe');
