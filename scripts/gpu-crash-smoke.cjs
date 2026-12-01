@@ -64,7 +64,15 @@ if (require.main === module) (async () => {
       owners[name] = { trace: Number(pid) === ownPid, program: program.join(' ') }; return file;
     };
     const frame = (name) => page.screenshot({ path: path.join(shots, name + '-chromium.png') }).catch((error) => { owners[name + '-chromium'] = String(error.message); });
+    // Another program's window over the capture area (seen: the person's own Trace window): the real screen shows that
+    // window, so nothing can be said of this one's. Checked before judging the captures, before the crash and after it.
+    const coveredStop = () => {
+      const covered = Object.entries(owners).filter(([, owner]) => owner && owner.trace === false).map(([name, owner]) => `${name}: ${owner.program}`);
+      if (covered.length) { console.log('COULD NOT TEST: another window was over Trace when the screen was read (' + covered.join(', ') + ').'); process.exitCode = 2; }
+      return covered.length > 0;
+    };
     const workspace0 = shot('0-workspace'); await openView(page, 'Settings'); await wait(1500); const settings0 = shot('1-settings');
+    if (coveredStop()) return;
     report.beforeCrash = compare(workspace0, settings0);
     // The baseline must show two drawn views that differ; otherwise the captures cannot tell painting from not.
     if (!drawn(report.beforeCrash) || report.beforeCrash.changed < MIN_CHANGE) { console.log('COULD NOT TEST: before the crash, the captures did not show two different drawn views:', JSON.stringify(report)); process.exitCode = 2; return; }
@@ -89,14 +97,15 @@ if (require.main === module) (async () => {
     report.shots = shots; report.owners = owners;
     console.log(JSON.stringify(report, null, 2));
     assert.ok(report.crash.recorded.some((detail) => /^GPU: /.test(detail)), 'host health recorded no GPU process gone'); assert.ok(report.crash.windows.length, 'host health recorded no window states with the GPU crash');
-    // Another program's window over the capture area: the real screen shows that window, so nothing can be said of Trace's.
-    const covered = Object.entries(owners).filter(([, owner]) => owner && owner.trace === false).map(([name, owner]) => `${name}: ${owner.program}`);
-    if (covered.length) { console.log('COULD NOT TEST: another window was over Trace when the screen was read (' + covered.join(', ') + ').'); process.exitCode = 2; return; }
+    if (coveredStop()) return;
     // Painting after the crash: both captures drawn, the click visibly changed the screen (at least half as much as before
     // the crash), and each view looks as it did before the crash.
     const paints = drawn(report.afterCrash) && report.afterCrash.changed >= Math.max(MIN_CHANGE, report.beforeCrash.changed / 2) && report.afterCrashVsBefore.changed < 0.1 && report.workspaceVsBefore.changed < 0.1;
     console.log(paints ? 'PASS: the window paints after a GPU process crash (not reproduced).' : 'BLACK OR FROZEN: the window did not show the new view after the GPU process crash.');
     if (!paints) process.exitCode = 1;
+  } catch (error) {
+    // Marked failed before the cleanup below runs, so a run that threw (a failed check) keeps its captures too.
+    process.exitCode = 1; throw error;
   } finally {
     if (app) await app.close().catch(() => {});
     // A run that did not pass keeps its captures (and Chromium's frames) for a look.
