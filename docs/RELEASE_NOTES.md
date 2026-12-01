@@ -1,5 +1,10 @@
 ## What's new
 
+1.53.1 fixes turning off the administrator option of Share this screen on some Windows computers.
+
+- **Turning off "Also control apps running as administrator" no longer fails with code 1.** On a computer where the option was first set up before 1.46, turning it off said "Windows could not remove the administrator screen service (code 1)", although everything had been removed. Trace now reports success when nothing is left, and still shows a real error when one stops the removal.
+- **Dependency updates** with security fixes (follow-redirects, joi, vite).
+
 1.53.0 lets you change a channel's settings from another computer, and shows a clearer reason when the administrator part of Share this screen cannot be set up or removed.
 
 - **Channel settings on linked computers.** A channel on a linked computer's tab now has **Settings**: its name and, for an agent, its permissions, its model and Codex's reasoning effort, as on the phone. The same rules apply: permissions reach a running chat at once, and the model and effort change only while the channel is stopped. The Claude account, folder and budgets are still changed on that computer. It needs 1.27.0 or later there.
