@@ -132,6 +132,14 @@ describe('sharing the screen as administrator', () => {
       expect(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', check], { encoding: 'utf8' }).trim()).toBe('0');
     }
   }, 60000);
+  it.runIf(process.platform === 'win32')('removes with success when there was nothing to remove (a setup from before 1.46 has no helper folder)', () => {
+    // Run, not elevated, against a folder and task that do not exist, so a real helper is never touched.
+    const missing = path.join(os.tmpdir(), `trace-input-missing-${process.pid}`);
+    const script = removeTaskScript().replace("Join-Path $env:ProgramFiles 'Trace Input'", `'${missing}'`).replace(`'${TASK_NAME}'`, `'Trace test task ${process.pid}'`);
+    expect(script).toContain(missing); expect(script).not.toContain(TASK_NAME);
+    const run = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8' });
+    expect(run.status).toBe(0);
+  }, 60000);
 
   it('turning it on registers the task with permission, keeps the sign-in entry for the service, and starts the administrator side through the task', async () => {
     const { screen, calls, setting } = await share();
