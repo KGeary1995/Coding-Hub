@@ -1,10 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { allCommitRefs, commitRefs, commitsTrailer, describeCommits, MAX_REFS } from '../../../shared/commit-refs';
 import { commitStatus } from './commit-status';
+
+/** About a dozen real git processes: well under 5 s alone, but over it on Windows while the whole suite runs in parallel. */
+vi.setConfig({ testTimeout: 60_000 });
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => fs.rmSync(root, { recursive: true, force: true })));
