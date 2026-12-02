@@ -29,7 +29,7 @@ const health = async (port: number, version: string) => {
  * one from before it told its version); once it is ended the ordinary one starts. `input`: an administrator side already
  * running, of that version.
  */
-async function share(options: { refuse?: boolean; left?: string; input?: string; fail?: { code: number; output: string; timedOut?: boolean } } = {}) {
+async function share(options: { refuse?: boolean; left?: string; input?: string; installed?: string | null; fail?: { code: number; output: string; timedOut?: boolean } } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-share-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
   const port = await freePort(); const inputPort = await freePort(); const calls: { file: string; args: string[] }[] = [];
   let whole: http.Server | null = options.left !== undefined ? await health(port, options.left) : null; if (!whole) await health(port, '1.27.0');
@@ -46,6 +46,8 @@ async function share(options: { refuse?: boolean; left?: string; input?: string;
   const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, run, undefined, inputPort);
   Object.defineProperty(screen, 'supported', { get: () => true });
   screen.pipeAnswers = async () => piped; screen.helper = () => ({ file: 'C:\\Trace\\resources\\app\\dist-electron\\native\\trace-input.exe', sha256: 'ab12' });
+  // The helper set up in Program Files: by default this Trace's own (never the real one on the computer running the tests).
+  screen.installedHelper = () => options.installed === undefined ? 'ab12' : options.installed;
   return { screen, root, calls, inputPort, setting: () => JSON.parse(fs.readFileSync(path.join(root, SHARE_FILE), 'utf8')) };
 }
 
@@ -57,7 +59,7 @@ describe('sharing the screen as administrator', () => {
     await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve)); cleanup.push(() => stop(server)); const side = await health(inputPort, '1.27.0');
     fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true })); fs.writeFileSync(path.join(root, 'screen-service-local.json'), JSON.stringify({ token: 't'.repeat(43) }));
     const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, async () => ({ code: 0, output: '' }), undefined, inputPort); Object.defineProperty(screen, 'supported', { get: () => true });
-    let piped = true; screen.pipeAnswers = async () => piped;
+    let piped = true; screen.pipeAnswers = async () => piped; screen.installedHelper = () => null;
     const told: string[] = []; screen.onProblem = (message) => told.push(message);
     await screen.ensure();
     // Trace's own key is what it asks with. The capture is the ordinary service's, so the reason does not send the person to the administrator option.
@@ -96,6 +98,28 @@ describe('sharing the screen as administrator', () => {
     // Without the option, the ordinary service is closed by the update itself; Trace has no task to end or run for it.
     const ordinary = await share({ left: '1.24.2' }); fs.writeFileSync(path.join(ordinary.root, SHARE_FILE), JSON.stringify({ enabled: true }));
     await ordinary.screen.ensure(); expect(ordinary.calls.filter((call) => call.file === 'schtasks.exe')).toEqual([]);
+  });
+
+  it('sets up the helper again, with permission, when an update ships a different one, once, and says so if refused', async () => {
+    const elevations = (calls: { file: string }[]) => calls.filter((call) => call.file === 'powershell.exe').length;
+    // The helper in Program Files is an older one (before 1.53.2 it opened a console window): replaced before the task runs it.
+    const old = await share({ installed: 'cd34' }); fs.writeFileSync(path.join(old.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    await old.screen.ensure();
+    const registered = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(old.calls.find((call) => call.file === 'powershell.exe')!.args))![1], 'base64').toString('utf16le');
+    expect(registered).toContain('Copy-Item'); expect(registered).toContain("Hash -ne 'AB12'");
+    expect(old.calls.map((call) => call.file === 'schtasks.exe' ? call.args[0] : call.file)).toEqual(['powershell.exe', '/Run']);
+    // Asked once while Trace runs: started again (Tailscale came back), it is not asked again.
+    await old.screen.ensure(); expect(elevations(old.calls)).toBe(1);
+    // The same helper, none set up (a task from before 1.46), or the option off: nothing is asked.
+    for (const [installed, elevated] of [['ab12', true], [null, true], ['cd34', false]] as const) {
+      const other = await share({ installed }); fs.writeFileSync(path.join(other.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated }));
+      await other.screen.ensure(); expect(elevations(other.calls)).toBe(0);
+    }
+    // Refused: the old helper keeps running, and the person is told why it was not replaced.
+    const refused = await share({ installed: 'cd34', refuse: true }); fs.writeFileSync(path.join(refused.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    const told: string[] = []; refused.screen.onProblem = (message) => told.push(message);
+    await refused.screen.ensure(); expect(told[0]).toMatch(/could not update .* did not give permission/s);
+    expect(refused.calls.some((call) => call.file === 'schtasks.exe' && call.args[0] === '/Run')).toBe(true); expect(refused.setting()).toEqual({ enabled: true, elevated: true });
   });
 
   it('registers a task for this user, with their highest rights, never stopped for running long, that runs the protected helper', () => {
@@ -196,7 +220,7 @@ describe('sharing the screen as administrator', () => {
       if (file === 'powershell.exe') { running?.close(); running = null; setTimeout(() => { running = health(); }, 300); }
       return { code: 0, output: '' };
     };
-    const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, run); Object.defineProperty(screen, 'supported', { get: () => true });
+    const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, run); Object.defineProperty(screen, 'supported', { get: () => true }); screen.installedHelper = () => null;
     expect(await screen.set(true, false)).toMatchObject({ enabled: true, elevated: false, running: true });
     expect(calls).toHaveLength(1); expect(Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(calls[0].args))![1], 'base64').toString('utf16le')).toContain('Unregister-ScheduledTask');
     expect(JSON.parse(fs.readFileSync(path.join(root, SHARE_FILE), 'utf8'))).toEqual({ enabled: true }); expect(login.at(-1)!.openAtLogin).toBe(true);
