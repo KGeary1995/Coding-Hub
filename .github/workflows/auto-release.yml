@@ -39,15 +39,18 @@ jobs:
           newest() { gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha; }
           if [ "$(newest)" != "$SHA" ]; then echo "main has moved on from $SHA; its newest commit goes through these steps itself."; exit 0; fi
           if gh release view "v$version" --repo KGeary1995/trace-releases >/dev/null 2>&1; then echo "Trace $version is already on the downloads page: nothing to release."; exit 0; fi
-          # Filtered here, not with --status success: on 2026-12-02 that filter found no run for 1.53.3's commit, whose candidate had passed.
-          passed() { gh run list --workflow windows-release.yml --commit "$SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | if length > 0 then 1 else 0 end'; }
+          # Runs are filtered here, not with gh's --commit, --status, --event or --branch: GitHub answers those from an index
+          # that can lag by most of an hour (on 2026-12-02 1.53.3's candidate, started 17:08, was missing from all four at 18:00),
+          # while the plain list of a workflow's runs is current.
+          runs() { gh run list --workflow "$1" --limit 50 --json databaseId,headSha,event,conclusion --jq "[.[] | select(.headSha == \"$SHA\")$2]$3"; }
+          passed() { runs windows-release.yml ' | select(.conclusion == "success")' ' | if length > 0 then 1 else 0 end'; }
           if [ "$(passed)" != 1 ]; then
             echo "CI passed on $SHA and Trace $version is not published: starting the Windows release candidate."
             gh workflow run windows-release.yml --ref main
             run=""
             for attempt in $(seq 1 30); do
               sleep 10
-              run=$(gh run list --workflow windows-release.yml --commit "$SHA" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+              run=$(runs windows-release.yml ' | select(.event == "workflow_dispatch")' ' | .[0].databaseId // empty')
               [ -n "$run" ] && break
             done
             if [ -z "$run" ]; then echo "::error::The Windows release candidate did not start on $SHA."; exit 1; fi
@@ -63,6 +66,6 @@ jobs:
           for attempt in $(seq 1 12); do [ "$(passed)" = 1 ] && break; sleep 10; done
           if [ "$(passed)" != 1 ]; then echo "::error::No successful Windows release candidate on $SHA."; exit 1; fi
           if [ "$(newest)" != "$SHA" ]; then echo "main moved on while the candidate ran; nothing is published for $SHA."; exit 0; fi
-          if [ "$(gh run list --workflow release.yml --commit "$SHA" --json databaseId --jq 'length')" != 0 ]; then echo "Release has already been started on $SHA."; exit 0; fi
+          if [ "$(runs release.yml '' ' | length')" != 0 ]; then echo "Release has already been started on $SHA."; exit 0; fi
           echo "The Windows release candidate passed on $SHA: starting Release for Trace $version."
           gh workflow run release.yml --ref main -f publish=true
