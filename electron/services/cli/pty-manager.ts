@@ -70,6 +70,13 @@ export function exitTail(output: string): string {
   return cut && at >= 0 && kept.slice(at + 1).trim() ? kept.slice(at + 1).trim() : kept;
 }
 
+/**
+ * Ctrl+Z pressed in an agent's channel on a Mac or Linux. Claude Code (and others) stop themselves on it and wait for a
+ * shell's `fg`, but Trace starts agents with no shell around them: the channel would stay stopped, its typing only echoed
+ * below the last screen. Not sent; a Terminal channel has its shell and keeps the key, and Windows has no such stop.
+ */
+export const suspendsAgent = (engine: RunningSession['engine'], data: string, platform: NodeJS.Platform = process.platform) => platform !== 'win32' && engine !== 'shell' && /^\x1a+$/.test(data);
+
 export function windowsSudoMode(): Promise<number> {
   return new Promise((resolve) => execFile('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo', '/v', 'Enabled'], { encoding: 'utf8', timeout: 3000, windowsHide: true }, (error, output) => {
     // No key: sudo was never turned on.
@@ -272,6 +279,7 @@ export class PtyManager {
     if (!run || run.finished || run.session.runId !== reference.runId) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.');
     if (run.stopping) throw new HubError('SESSION_STOPPING', 'This channel is stopping.');
     if (run.chat) throw new HubError('CHAT_REMOTE', 'This is a chat channel: send messages and answers through the chat, not as typing.');
+    if (suspendsAgent(run.session.engine, data)) return;
     try { run.pty.write(data); }
     catch { throw new HubError('WRITE_FAILED', 'Terminal input could not be delivered.'); }
     run.custom?.input(data);
@@ -657,6 +665,7 @@ export class PtyManager {
     if (run.stopping) throw new HubError('SESSION_STOPPING', 'This channel is stopping.');
     // A chat run's stdin is its JSON protocol: raw keystrokes (a Ctrl+C byte) would corrupt the next message.
     if (run.chat) throw new HubError('CHAT_INPUT', 'This is a chat channel: send messages and interruptions through the chat.');
+    if (suspendsAgent(run.session.engine, parsed.data.data)) return;
     try { run.pty.write(parsed.data.data); }
     catch { throw new HubError('WRITE_FAILED', 'Terminal input could not be delivered.'); }
     run.custom?.input(parsed.data.data);
