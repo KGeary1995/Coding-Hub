@@ -35,7 +35,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          passed=$(gh run list --workflow windows-release.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
+          passed=$(gh run list --workflow windows-release.yml --branch main --json headSha,conclusion --jq '[.[] | select(.conclusion == "success")][0].headSha // ""')
           echo "main is at $GITHUB_SHA; last passed at ${passed:-nothing}"
           if [ "$passed" = "$GITHUB_SHA" ]; then echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
   windows:
