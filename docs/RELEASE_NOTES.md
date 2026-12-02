@@ -1,7 +1,8 @@
 ## What's new
 
-Next release: the administrator helper of Share this screen updates itself.
+1.53.3 keeps shared memory working through Trace updates on Windows, and keeps the administrator helper of Share this screen up to date.
 
+- **Shared memory survives updates.** After Trace updated, channels that kept running lost their shared memory tools (and the channel tools), and had to be ended and resumed to get them back. On Windows these now run from the background runner's own copy of Trace, which updates don't stop. Channels open while you install 1.53.3 still started the old way: end and resume them once after this update.
 - **The administrator helper updates with Trace.** With **Also control apps running as administrator** on, Trace's updates left the helper in Program Files as it was, so a fix to it (like 1.53.2's, which stopped the `trace-input.exe` window) needed the option turned off and on. Now, when Trace starts after an update that ships a different helper, it sets the new one up itself: Windows asks permission once. If you choose No, the older helper keeps working, Trace says so, and it asks again the next time it starts.
 
 1.53.2 stops Ctrl+Z from stranding agent channels on a Mac, and removes the window the administrator part of Share this screen opened on Windows.
