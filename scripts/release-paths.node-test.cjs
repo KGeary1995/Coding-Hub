@@ -73,7 +73,7 @@ test('publish refuses a commit the Windows release candidate has not passed on',
   const { load } = require('js-yaml');
   const publish = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/release.yml'), 'utf8')).jobs.publish;
   assert.equal(publish.permissions?.actions, 'read'); assert.equal(publish.permissions?.contents, 'read');
-  const gate = publish.steps.findIndex((step) => /gh run list --workflow windows-release\.yml --commit "\$GITHUB_SHA" --json conclusion --jq '\[\.\[\] \| select\(\.conclusion == "success"\)\]/.test(step.run ?? ''));
+  const gate = publish.steps.findIndex((step) => /gh run list --workflow windows-release\.yml --limit 50 --json headSha,conclusion --jq "\[\.\[\] \| select\(\.headSha == \\"\$GITHUB_SHA\\" and \.conclusion == \\"success\\"\)\]/.test(step.run ?? ''));
   const release = publish.steps.findIndex((step) => /gh release create/.test(step.run ?? ''));
   assert.ok(gate >= 0 && gate < release, 'the candidate check runs before anything is published');
   assert.match(publish.steps[gate].run, /exit 1/); assert.equal(publish.steps[gate].env.GH_TOKEN, '${{ github.token }}');
