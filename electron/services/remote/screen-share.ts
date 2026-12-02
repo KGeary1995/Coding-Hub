@@ -154,7 +154,23 @@ export class ScreenShare {
   /** When Trace starts: the service runs again (an update closes it), and the Tailscale path is put back if it went. */
   async ensure() {
     const setting = shareSetting(this.root); if (!this.supported || !setting.enabled) return;
-    this.login(true); await this.serve().catch(() => {}); await this.start(); await this.verify();
+    this.login(true); await this.serve().catch(() => {}); await this.refreshHelper(); await this.start(); await this.verify();
+  }
+
+  /**
+   * An update never touches the helper in Program Files (only an administrator may), so one that differs from the helper
+   * this Trace ships is set up again, with Windows' permission, before the task runs it: 1.53.2's helper opens no console
+   * window, but the copy set up before it kept doing so until the option was turned off and on. Asked once for each
+   * shipped helper while Trace runs; a refusal keeps the old helper, which still works, and is said.
+   */
+  private async refreshHelper() {
+    if (!shareSetting(this.root).elevated || !app.isPackaged) return;
+    const helper = this.helper(); const installed = this.installedHelper();
+    // None set up (a task from before 1.46 runs Trace itself; verify says how to replace it), or already this one.
+    if (!helper || !installed || installed === helper.sha256 || this.replaced.has(`helper ${helper.sha256}`)) return;
+    this.replaced.add(`helper ${helper.sha256}`);
+    try { await this.elevate(registerTaskScript(helper.file, helper.sha256, this.user()), true); }
+    catch (error) { try { this.onProblem(`Trace could not update the part of it that controls apps running as administrator, so the older one keeps running. ${(error as Error).message}`); } catch { /* Telling the person must not stop sharing. */ } }
   }
 
   /**
@@ -241,6 +257,8 @@ export class ScreenShare {
   pipe = inputPipePath(os.userInfo().username); pipeAnswers = pipeAnswers;
   /** The helper this Trace ships, set up in Program Files when the option is turned on (a stand-in for tests). */
   helper = () => shippedHelper(app.getAppPath());
+  /** The SHA-256 of the helper set up in Program Files (users may read it), or null when none is (a stand-in for tests). */
+  installedHelper = () => { try { return createHash('sha256').update(fs.readFileSync(path.join(process.env.ProgramFiles ?? 'C:\\Program Files', INPUT_HELPER_FOLDER, 'trace-input.exe'))).digest('hex'); } catch { return null; } };
   private async elevate(script: string, adding: boolean) {
     const result = await this.run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encode(elevatedScript(script))]);
     if (result.code === 0) return;
