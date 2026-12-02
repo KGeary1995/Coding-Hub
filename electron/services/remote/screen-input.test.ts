@@ -40,7 +40,9 @@ describe('input from a viewer of the Windows screen', () => {
 
   it.runIf(process.platform === 'win32')('compiles its helper with the PowerShell every Windows has', async () => {
     const helper = spawn('powershell.exe', helperArguments(), { windowsHide: true });
-    const ready = await new Promise<string>((resolve) => { let out = ''; helper.stdout.on('data', (data) => { out += data; if (out.includes('ready')) resolve(out); }); helper.on('exit', () => resolve(out)); });
+    // PowerShell's error and exit code go into the failure: once, in a full parallel run, it ended with no output at all.
+    let errors = ''; helper.stderr.on('data', (data) => { errors += data; });
+    const ready = await new Promise<string>((resolve) => { let out = ''; helper.stdout.on('data', (data) => { out += data; if (out.includes('ready')) resolve(out); }); helper.on('exit', (code) => resolve(`${out}\nexit ${code}: ${errors.slice(0, 2000)}`)); });
     helper.stdin.end(); expect(ready).toContain('ready');
   }, 30000);
 });
