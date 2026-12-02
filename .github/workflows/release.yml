@@ -131,7 +131,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          passed=$(gh run list --workflow windows-release.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq 'length')
+          passed=$(gh run list --workflow windows-release.yml --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | if length > 0 then 1 else 0 end')
           if [ "$passed" != 1 ]; then echo "::error::No successful Windows release candidate run on $GITHUB_SHA. Start it (gh workflow run windows-release.yml --ref main), wait for it to pass on this commit, then rerun this job."; exit 1; fi
           echo "The Windows release candidate passed on $GITHUB_SHA."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

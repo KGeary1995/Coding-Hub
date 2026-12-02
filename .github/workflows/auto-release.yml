@@ -39,7 +39,8 @@ jobs:
           newest() { gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha; }
           if [ "$(newest)" != "$SHA" ]; then echo "main has moved on from $SHA; its newest commit goes through these steps itself."; exit 0; fi
           if gh release view "v$version" --repo KGeary1995/trace-releases >/dev/null 2>&1; then echo "Trace $version is already on the downloads page: nothing to release."; exit 0; fi
-          passed() { gh run list --workflow windows-release.yml --commit "$SHA" --status success --limit 1 --json databaseId --jq 'length'; }
+          # Filtered here, not with --status success: on 2026-12-02 that filter found no run for 1.53.3's commit, whose candidate had passed.
+          passed() { gh run list --workflow windows-release.yml --commit "$SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | if length > 0 then 1 else 0 end'; }
           if [ "$(passed)" != 1 ]; then
             echo "CI passed on $SHA and Trace $version is not published: starting the Windows release candidate."
             gh workflow run windows-release.yml --ref main
