@@ -133,4 +133,9 @@ describe('the protected helper\'s grammar', () => {
     const run = spawnSync(helperExe, ['--check'], { input: lines.join('\n') + '\n', encoding: 'utf8' });
     expect(run.status).toBe(0); expect(run.stdout.trim().split(/\r?\n/)).toEqual(lines.map((line) => COMMAND.test(line) ? 'ok' : 'bad'));
   });
+  it.runIf(process.platform === 'win32' && fs.existsSync(helperExe))('is a Windows program, so the administrator task opens no console window on the desktop', () => {
+    // The PE header's Subsystem field: 2 is a Windows program, 3 a console one (which the task showed as a window).
+    const file = fs.readFileSync(helperExe); const header = file.readUInt32LE(0x3c);
+    expect(file.readUInt16LE(header + 24 + 68)).toBe(2);
+  });
 });
