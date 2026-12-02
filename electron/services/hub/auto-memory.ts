@@ -154,7 +154,7 @@ function codexInstructions(cwd: string, context: string): string {
 }
 
 interface Tracked { engine: CLIEngine; cwd: string; key: string; model: string; startedAt: number; files: string[]; head: string | null; ready?: Promise<void>; /** A hidden Round Table seat: the leading channel's summary covers the table. */ seat?: boolean }
-export interface AutoMemoryOptions { memory: MemoryService; enabled: () => boolean; server: string; executable: string; scratch: string; onWrite?: (key: string) => void; refresh?: (key: string) => void; onNotice?: (message: string) => void;
+export interface AutoMemoryOptions { memory: MemoryService; enabled: () => boolean; server: string; executable: string; /** What a launch's memory server runs with, when not `executable` (the runner's kit on Windows, which updates do not stop). */ program?: () => string; scratch: string; onWrite?: (key: string) => void; refresh?: (key: string) => void; onNotice?: (message: string) => void;
   /** Brings a project's notes up to date from other computers (Drive) before a launch reads them; see ready(). */
   sync?: (key: string) => Promise<unknown>; syncMilliseconds?: number }
 /** How long a launch waits for other computers' notes (Drive offline or slow): it then starts with the local ones. */
@@ -307,7 +307,7 @@ export class AutoMemory {
       this.track(run, model, key); return;
     }
     const engine: ChatEngine = run.engine;
-    const server = { command: this.options.executable, args: [this.options.server, this.options.memory.root, key, engine, run.cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    const server = { command: this.options.program?.() ?? this.options.executable, args: [this.options.server, this.options.memory.root, key, engine, run.cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
     const configured = this.configured(engine, run.cwd);
     // A project entry with another key would read and write a different set of notes than the context above.
     if (configured?.key && (configured.key !== key || configured.root !== this.options.memory.root)) {
@@ -363,7 +363,7 @@ export class AutoMemory {
     if (!this.options.enabled()) return null;
     try {
       const key = projectMemoryKey(cwd);
-      return { context: this.launchContext(key, SERVER), server: { command: this.options.executable, args: [this.options.server], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_MEMORY_ROOT: this.options.memory.root, CODING_HUB_MEMORY_KEY: key, CODING_HUB_MEMORY_DIR: cwd } } };
+      return { context: this.launchContext(key, SERVER), server: { command: this.options.program?.() ?? this.options.executable, args: [this.options.server], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_MEMORY_ROOT: this.options.memory.root, CODING_HUB_MEMORY_KEY: key, CODING_HUB_MEMORY_DIR: cwd } } };
     } catch { return null; }
   }
   /** A run that gets memory: what Git shows at its start, for the summary when it ends. */

@@ -93,6 +93,15 @@ describe('launch context', () => {
     expect(chosen.args.find((arg) => arg.startsWith('developer_instructions='))).toContain('Chosen note'); expect(chosen.args.find((arg) => arg.startsWith('developer_instructions='))).not.toContain('Earlier decision');
     expect((await memory.projectsLater()).map((item) => item.key).sort()).toEqual(['chosen-project', key].sort());
   });
+  it('starts the memory server with the program given for launches (the runner’s kit on Windows, which an update does not stop)', () => {
+    const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
+    const auto = track(new AutoMemory({ memory, enabled: () => true, server: '/app/memory-server.js', executable: '/app/electron', program: () => '/kit/Trace Runner.exe', scratch: path.join(root, 'scratch') }));
+    const claude = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), claude);
+    expect(JSON.parse(fs.readFileSync(claude.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].command).toBe('/kit/Trace Runner.exe');
+    const codex = { args: [] as string[] }; auto.prepare(run('codex', project), '', info('codex'), codex);
+    expect(codex.args).toContain(`mcp_servers.coding-hub-memory.command=${JSON.stringify('/kit/Trace Runner.exe')}`);
+    expect(auto.customMemory(project)?.server.command).toBe('/kit/Trace Runner.exe');
+  });
   it('gives a Gemini launch the run’s notes in its environment, for Trace’s agy plugin, with no arguments', () => {
     const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
     const key = projectMemoryKey(project); memory.write(key, 'Earlier decision', 'Use the existing router.', 'codex');
