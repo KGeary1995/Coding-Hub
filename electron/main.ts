@@ -276,6 +276,8 @@ function hookEvent(event: 'needs-you' | 'turn-ended' | 'failed' | 'started' | 's
 let background: BackgroundRunner | HerdrTerminals | null = null;
 const herdrCore = () => { const hc = process.env.CODING_HUB_HERDR; return hc && path.isAbsolute(hc) && fs.existsSync(hc) ? hc : null; };
 function runnerOn() { if (process.env.CODING_HUB_NO_RUNNER) return false; return Boolean(herdrCore()) || process.env.CODING_HUB_RUNNER === '1' || (app.isPackaged && hub?.preferences().backgroundRunner !== false); }
+/** What Trace's MCP servers run with: on Windows the background runner's kit, which an update does not stop (background.ts). */
+function serverProgram() { const held = runner(); return (held instanceof BackgroundRunner ? held.serverProgram() : null) ?? process.execPath; }
 function runner() { if (!runnerOn()) return null; if (!background) { const hc = herdrCore(); background = hc ? new HerdrTerminals(hc) : new BackgroundRunner(storageRoot, app.getAppPath(), process.execPath); background.meta = (meta) => ({ attention: attention.token(meta.session.runId), tools: channelTools.token(meta.session.runId) }); background.onProblem = (message) => reportStorageError(message); } return background; }
 /**
  * Windows job objects for the channels Trace runs itself (chats, and terminals with the runner off), through the same
@@ -414,7 +416,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // codex-cli 0.171.0); sending a message still asks, which a chat shows as a card (an MCP elicitation, codex-stream.ts). The task tools ride the same
   // server when their own setting is on (either one adds it); list_tasks only looks, adding or updating a task asks.
   if (toolsUrl) {
-    const server = { command: process.execPath, args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
+    const server = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
     if (config.engine === 'claude' && info.supportsMcpConfig) {
       try {
         const folder = path.join(storageRoot, 'channel-tools'); fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -458,7 +460,7 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
     if (takesTools(definition) || config.chat) {
       const memory = autoMemory?.customMemory(run.cwd) ?? null; if (memory) { servers['coding-hub-memory'] = memory.server; instructions = memory.context; }
       const toolsUrl = channelTools.register(run.runId);
-      if (toolsUrl) servers['trace-channels'] = { command: process.execPath, args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
+      if (toolsUrl) servers['trace-channels'] = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
     }
     const common = { file: executable.file, name: definition.name, status: definition.status };
     // A chat (phase 2): the program as an ACP server; its level is Trace's to keep (modes and answers), so the channel's own.
@@ -1027,7 +1029,7 @@ else app.whenReady().then(() => {
       memory: memoryHub.memory,
       enabled: () => { try { return memoryHub.preferences().automaticMemory !== false; } catch { return true; } },
       server: path.join(__dirname, 'services', 'hub', 'memory-server.js'),
-      executable: process.execPath,
+      executable: process.execPath, program: serverProgram,
       scratch: path.join(storageRoot, 'auto-memory'),
       onWrite: (key) => memoryHub.trackProject(key),
       refresh: (key) => memoryHub.trackProject(key),

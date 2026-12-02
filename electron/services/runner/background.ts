@@ -1,7 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { IPty, IPtyForkOptions } from 'node-pty';
 import type { HeldMeta, HeldTerminals } from '../cli/pty-manager';
 import { RunnerClient } from './client';
-import { ensureKit, removeOldKits, runnerPlace, runnerSecret, startRunner, type Kit, type RunnerPlace } from './kit';
+import { ensureKit, removeOldKits, RUNNER_EXECUTABLE, runnerPlace, runnerSecret, startRunner, type RunnerPlace } from './kit';
 import type { RunnerTerminal } from './protocol';
 
 /**
@@ -16,6 +18,8 @@ export class BackgroundRunner implements HeldTerminals {
   /** Extra details kept with each terminal (hook tokens), and given back when it is taken up. */
   meta?: (meta: HeldMeta) => Record<string, unknown>;
   onProblem?: (message: string) => void;
+  /** Kits this Trace made (for its runner, or for its MCP servers), and the answering runner's: never removed while in use. */
+  private made = new Set<string>(); private home: string | null = null;
 
   constructor(storageRoot: string, private appPath: string, private execPath: string) { this.place = runnerPlace(storageRoot); }
 
@@ -35,6 +39,19 @@ export class BackgroundRunner implements HeldTerminals {
 
   /** The channels whose terminals kept running while Trace was closed. Only asks a runner that is already running. */
   async kept(): Promise<string[]> { await this.leftOver(); return [...this.left.keys()]; }
+
+  /**
+   * What Trace's MCP servers (shared memory, channel tools) run with on Windows: the kit's copy of Electron, never
+   * Trace.exe in the install folder, which Trace's installer stops when it updates. An agent the runner kept running
+   * through an update starts its servers only once, so it lost shared memory until its session was ended and resumed.
+   * The answering runner's kit first (already there); else this Trace's, copied once. Null elsewhere (a Mac's update
+   * stops nothing) or when no kit can be had.
+   */
+  serverProgram(platform: NodeJS.Platform = process.platform): string | null {
+    if (platform !== 'win32') return null;
+    if (this.home) { const program = path.join(this.home, RUNNER_EXECUTABLE); if (fs.existsSync(program)) return program; }
+    try { const kit = ensureKit(this.place, this.appPath, this.execPath, platform); this.made.add(kit.folder); return kit.program; } catch { return null; }
+  }
 
   /** Lets go of the runner, which keeps every terminal running. */
   close() { this.client?.close(); this.client = null; }
@@ -62,19 +79,18 @@ export class BackgroundRunner implements HeldTerminals {
   private async open(start: boolean): Promise<RunnerClient> {
     const secret = runnerSecret(this.place);
     const attempt = async () => { const client = new RunnerClient(this.place.address, secret); const welcome = await client.connect(); return { client, welcome }; };
-    let kit: Kit | null = null;
     // Each protocol has its own address (kit.ts), so what answers here speaks this one.
     let found = await attempt().catch(() => null);
     if (!found) {
       if (!start) throw new Error('No background runner is running.');
-      kit = ensureKit(this.place, this.appPath, this.execPath); startRunner(kit, this.place);
+      const kit = ensureKit(this.place, this.appPath, this.execPath); this.made.add(kit.folder); startRunner(kit, this.place);
       const until = Date.now() + 15000;
       while (!found) { await new Promise((resolve) => setTimeout(resolve, 200)); found = await attempt().catch(() => null); if (!found && Date.now() > until) throw new Error('The background runner did not start.'); }
     }
     const { client, welcome } = found;
     client.onLost = () => { if (this.client === client) { this.client = null; this.onProblem?.('The background runner stopped, and the channels it held ended with it.'); } };
-    this.client = client;
-    try { removeOldKits(this.place, [...(kit ? [kit.folder] : []), ...(welcome.home ? [welcome.home] : [])]); } catch { /* Tried again next time. */ }
+    this.client = client; if (welcome.home) this.home = welcome.home;
+    try { removeOldKits(this.place, [...this.made, ...(welcome.home ? [welcome.home] : [])]); } catch { /* Tried again next time. */ }
     return client;
   }
 }
