@@ -1,5 +1,11 @@
 ## What's new
 
+1.53.2 stops Ctrl+Z from stranding agent channels on a Mac, and removes the window the administrator part of Share this screen opened on Windows.
+
+- **Ctrl+Z no longer stops an agent channel on a Mac.** In a Claude Code, Codex, Gemini or custom agent channel on a Mac (or Linux), Ctrl+Z stopped the CLI ("Claude Code is suspended. Run `fg` to bring it back."). A channel has no shell to run `fg` in, so it stayed stopped, and what you typed showed under the last screen until you pressed Restart. Ctrl+Z now does nothing there, also when you type from another computer or the phone. Claude Code's undo is Ctrl+_. Terminal channels keep Ctrl+Z.
+- **No more trace-input.exe window.** With **Also control apps running as administrator** on, a window titled `trace-input.exe` kept opening; closing it stopped the helper until Windows started it again. The helper now runs without a window.
+  - **Turn the option off and on once** under Settings → Other computers after updating: Trace's updates never replace the helper Windows keeps in Program Files.
+
 1.53.1 fixes turning off the administrator option of Share this screen on some Windows computers.
 
 - **Turning off "Also control apps running as administrator" no longer fails with code 1.** On a computer where the option was first set up before 1.46, turning it off said "Windows could not remove the administrator screen service (code 1)", although everything had been removed. Trace now reports success when nothing is left, and still shows a real error when one stops the removal.
