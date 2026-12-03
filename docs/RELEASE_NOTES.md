@@ -1,5 +1,15 @@
 ## What's new
 
+1.57.0 brings ideas from T3 Code, another open-source app for running coding agents, to Trace's chats.
+
+- **Chats pick up after an update.** Running chats no longer stop an update from installing. Trace closes them and starts them again on their conversations, and a chat that was in the middle of a reply is asked to check what it had done and carry on. This is skipped for a chat waiting for your approval or answer, one you stopped, and a Round Table (which still has to be stopped before an update). It needs **Start channels again when Trace opens** (Settings → Preferences), which is on unless you turned it off.
+- **Auto permissions for Claude.** Claude Code chats and channels have a new level between **Allow edits** and **Full access**: **Auto**, Claude Code's own auto mode. Claude does routine work without asking and asks you about anything risky. If Claude's settings turn Auto off, the chat says so and Claude asks as usual. Other agents don't offer Auto; at a Round Table, a seat that isn't Claude takes it as Ask.
+- **Usage limits, said plainly.** When Claude nears or reaches a usage limit, its chat says which limit (5-hour or weekly) and when it resets, on your computer's clock.
+- **Answer an approval with words.** While Claude waits for your approval or answer in a chat, typing a message and sending it declines the request and tells Claude what you wrote, for example "Don't delete dist; clean build/ instead." This works on the computer, the phone and another computer's tab.
+- **Undo tells the agent.** After **Undo last turn** (or **Redo**) on a chat, your next message to that agent starts with a short note that its last reply's changes were undone, so it doesn't build on work that is gone.
+- **Compact a long chat you come back to.** A Claude chat over 200,000 tokens whose last reply is more than an hour old offers **Compact** or **Keep** above the message box. Compacting first makes your next message much smaller.
+- **Clearer errors from Share this screen's administrator helper.** When Trace can't update the helper that controls apps running as administrator, it now says Windows' own reason instead of "code 1", and it waits for the old helper to close before replacing it.
+
 1.56.0 lets you answer Claude's questions in a chat, and send Claude a message while it is still replying.
 
 - **Answer Claude's questions.** When Claude Code asked you something in a chat channel (its multiple-choice questions), Trace showed it as an approval with Allow and Deny. Allow sent no answer, so Claude was told you had not answered. Now the question shows with its options: choose one (or several, where Claude allows it), or choose **Other** and type your own, then **Send answer**. **Skip** tells Claude you won't answer. This also works on the phone, and the alert says the question instead of "Approve AskUserQuestion".
