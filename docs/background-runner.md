@@ -130,7 +130,7 @@ Each step is its own release.
 
 ## 9. Trial: herdr-core itself instead of the runner (`CODING_HUB_HERDR`, 2026-11-27)
 
-At the owner's request, Trace can hold its terminal channels in herdr-core (`hc`, github.com/herdrdev/herdr-core, Apache-2.0) instead of its own runner. With herdr-core's own server holding them, `hc attach` from any terminal, or over SSH, can reach a channel, and herdr's phone app may too (not tried).
+At the owner's request, Trace can hold its terminal channels in herdr-core (`hc`, github.com/herdrdev/herdr-core, Apache-2.0) instead of its own runner. With herdr-core's own server holding them, `hc attach` from any terminal, or over SSH, can reach a channel, and so may a phone SSH app (herdr has no phone app of its own; its docs say to SSH in from any phone terminal app; not tried).
 
 - **On:** the environment Trace starts with names an absolute path to `hc` as `CODING_HUB_HERDR`. For an installed Mac app, run `launchctl setenv CODING_HUB_HERDR ~/.local/bin/herdr-core`, then reopen Trace; `launchctl unsetenv CODING_HUB_HERDR` turns it off. The window can never set it. It is off unless set, and nothing changes then.
 - **How:** `electron/services/runner/herdr.ts`. `HerdrTerminals` is PtyManager's `HeldTerminals`, as `BackgroundRunner` is, talking to hc over `hc connect` (framed JSON-RPC, herdr-core's `schema/README.md`).
@@ -142,4 +142,4 @@ At the owner's request, Trace can hold its terminal channels in herdr-core (`hc`
   - `herdr.test.ts` runs against a real hc with `CODING_HUB_TEST_HC=<hc>`: start, type, resize, take up again after Trace closes, exit codes, a fast exit, a lost line, a restart of hc, close during recovery, and sizes. It passes on a Mac and on GitHub's Windows runner.
   - `scripts/runner-desktop-smoke.cjs` (after `npm run build:host`) passes with `CODING_HUB_HERDR` set: a crash, then reopening, takes the channel up.
   - Codex reviewed it twice. Every finding was fixed, and the last pass found nothing.
-- **Not tried:** herdr's phone app (it needs Remote Login, SSH, on the Mac), a reboot, daily use, and which app macOS names for an agent's file access.
+- **Not tried:** reaching a channel from a phone SSH app (it needs Remote Login, SSH, on the Mac, and a way for the phone to reach it, such as Tailscale), a reboot, daily use, and which app macOS names for an agent's file access.
