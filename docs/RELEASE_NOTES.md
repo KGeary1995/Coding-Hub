@@ -1,5 +1,11 @@
 ## What's new
 
+1.54.0 fixes blank gaps in terminal channels on Windows, and explains how to add OpenCode as an agent.
+
+- **Fewer blank gaps in Windows terminals.** Trace's terminals did not know they ran on Windows' console. When a channel grew taller, for example when a notice under it closed or the window got bigger, the new rows stayed empty instead of showing earlier lines again. They now show those lines.
+  - **Text can still repeat.** When a reply is taller than its channel, Claude Code reprints all of it as it changes, in any terminal. A taller or maximized channel makes that less likely.
+- **OpenCode as an agent.** OpenCode can be added under **Agent setup → Agents** as a custom agent, with no Trace update needed. Its chat channel gets permission levels (Ask runs in OpenCode's read-only Plan mode), shared memory, the channel tools and Round Table seats. Its terminal channel can continue conversations, but has no shared memory or permission levels, since OpenCode's terminal takes no options for them. For now OpenCode uses the model set in its own settings.
+
 1.53.3 keeps shared memory working through Trace updates on Windows, and keeps the administrator helper of Share this screen up to date.
 
 - **Shared memory survives updates.** After Trace updated, channels that kept running lost their shared memory tools (and the channel tools), and had to be ended and resumed to get them back. On Windows these now run from the background runner's own copy of Trace, which updates don't stop. Channels open while you install 1.53.3 still started the old way: end and resume them once after this update.
