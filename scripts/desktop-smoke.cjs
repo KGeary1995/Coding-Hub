@@ -73,6 +73,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('heading', { name: 'Open a project', exact: true }).waitFor();
     await page.locator('.tr-engine-row').first().waitFor();
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+    // The sandboxed preload reads the Windows build for xterm's ConPTY handling (windowsPty); nothing elsewhere.
+    const build = await page.evaluate(() => window.codingHub.windowsBuild);
+    if (process.platform === 'win32') assert.ok(Number.isInteger(build) && build > 10000, `Windows build ${build}`); else assert.equal(build, null);
     // NO_DRIVE: until the Drive folder is chosen below, notes written here must not reach the person's real Drive.
     assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'preferences' }))).value.driveDirectory, '');
     await page.evaluate(() => {

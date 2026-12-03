@@ -73,6 +73,8 @@ export type SessionEvent =
 
 /** Launch known engines, never renderer-supplied executables or shell commands. */
 export interface CodingHubHost {
+  /** The Windows build (19045, 26100…), or null on a Mac or when unknown: terminals tell xterm about ConPTY (windowsPty). */
+  windowsBuild?: number | null;
   workbench(request: WorkbenchRequest): Promise<HostResult<WorkbenchResponse>>;
   coaching(request: CoachingRequest): Promise<HostResult<CoachingResponse>>;
   /** Claude Design handoff import into a project; unused by the window until the planned Claude tab. */
