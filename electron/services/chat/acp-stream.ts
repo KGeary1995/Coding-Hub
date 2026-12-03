@@ -223,7 +223,7 @@ export class AcpStream implements ChatStream {
    */
   compact() { if (!this.agent.agy || !this.commands.has('compact')) return false; this.send('/compact', []); return true; }
   /** `shown`: the request was shown as an approval, so its end is said (one Trace answered itself never was). */
-  answer(requestId: string, allow: boolean, _allowEdits = false, _answers?: Record<string, string>, shown = true) {
+  answer(requestId: string, allow: boolean, _allowEdits = false, _answers?: Record<string, string>, _reason?: string, shown = true) {
     const pending = this.approvals.get(requestId); if (!pending) return false;
     this.approvals.delete(requestId);
     const option = pending.options.find((item) => item.kind === (allow ? 'allow_once' : 'reject_once'));
@@ -321,11 +321,11 @@ export class AcpStream implements ChatStream {
     this.approvals.set(requestId, { id: message.id as number | string, options });
     // Full access on a run that may edit: allowed at once, with no approval card, as Claude's and Codex's full access never ask.
     // Allow edits, for an agent whose own mode does not already say so: its file changes likewise.
-    if (!this.readOnly && (this.level === 'full' || (this.level === 'edits' && ((this.agent.allowEdits && WRITES.has(kind)) || this.agent.allows?.(call, this.options.safeCommands !== false))))) { this.answer(requestId, true, false, undefined, false); return; }
+    if (!this.readOnly && (this.level === 'full' || (this.level === 'edits' && ((this.agent.allowEdits && WRITES.has(kind)) || this.agent.allows?.(call, this.options.safeCommands !== false))))) { this.answer(requestId, true, false, undefined, undefined, false); return; }
     const paths = this.paths(call); const title = text(call.title) || text(call.name);
     const toolName = WRITES.has(kind) ? 'File changes' : kind === 'execute' ? 'Shell' : title || 'Tool';
     // A chat at Ask is read-only: a file change is declined, and said. (A table's read-only seat is the table's to decline.)
-    if (WRITES.has(kind) && this.level === 'ask' && !this.readOnly) { this.answer(requestId, false, false, undefined, false); this.emit({ type: 'notice', text: `${this.agent.name} asked to change ${paths.length ? paths.join(', ') : 'files'}. At Ask it only reads, so Trace said no. Choose Allow edits to let it edit.` }); return; }
+    if (WRITES.has(kind) && this.level === 'ask' && !this.readOnly) { this.answer(requestId, false, false, undefined, undefined, false); this.emit({ type: 'notice', text: `${this.agent.name} asked to change ${paths.length ? paths.join(', ') : 'files'}. At Ask it only reads, so Trace said no. Choose Allow edits to let it edit.` }); return; }
     this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input: record(call.rawInput), canAllowEdits: false });
   }
 }

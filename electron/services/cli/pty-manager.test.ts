@@ -422,6 +422,25 @@ describe('Chat channels', () => {
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
     expect(events.at(-1)).toMatchObject({ type: 'exit' });
   });
+  it('declines an approval with what the person wrote instead, and records that as their message', async () => {
+    const chats: { owner: number; envelope: ChatEnvelope }[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (owner, envelope) => chats.push({ owner, envelope }) });
+    managers.push(manager);
+    const session = await manager.start(1, chatRequest('chat-decline'));
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'please write a file', images: [] });
+    await until(() => chats.some((chat) => chat.envelope.event.type === 'permission'));
+    const permission = chats.find((chat) => chat.envelope.event.type === 'permission')!.envelope.event as { requestId: string };
+    chats.length = 0;
+    manager.chatRemote({ action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: permission.requestId, allow: false, reason: 'Not that file.' });
+    // The card closes, then what was written shows as the person's message (the phone draws it from this).
+    expect(chats.slice(0, 2).map((chat) => chat.envelope.event)).toEqual([{ type: 'permission-done', requestId: permission.requestId }, { type: 'user', text: 'Not that file.', images: 0, remote: true }]);
+    await until(() => chats.some((chat) => chat.envelope.event.type === 'done'));
+    expect(chats.find((chat) => chat.envelope.event.type === 'tool-result')?.envelope.event).toMatchObject({ text: 'Denied.', isError: true });
+    // A blank reason is refused.
+    expect(() => manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: 'gone', allow: false, reason: '  ' })).toThrow(/Invalid chat request/);
+    await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+  });
   it('takes messages, answers and interruptions from a phone or linked computer, as if the owning window sent them', async () => {
     const chats: { owner: number; envelope: ChatEnvelope }[] = []; const events: SessionEvent[] = [];
     const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (owner, envelope) => chats.push({ owner, envelope }) });

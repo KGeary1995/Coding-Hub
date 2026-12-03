@@ -22,6 +22,13 @@ describe('Claude chat protocol', () => {
     stream.push(JSON.stringify({ type: 'control_request', request_id: 'b1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } }) + '\n');
     stream.answer('b1', true); expect(written.at(-1)).toMatchObject({ response: { response: { behavior: 'allow', updatedInput: { command: 'ls' } } } });
   });
+  it('declines a request with what the person wrote instead, so Claude is told it (T3 Code)', () => {
+    const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {});
+    const ask = (id: string) => stream.push(JSON.stringify({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -r dist' } } }) + '\n');
+    ask('b1'); stream.answer('b1', false, false, undefined, 'Keep dist; clean build/ instead.');
+    expect(written.at(-1)).toEqual({ type: 'control_response', response: { subtype: 'success', request_id: 'b1', response: { behavior: 'deny', message: 'The person declined this in Trace and wrote instead: Keep dist; clean build/ instead.' } } });
+    ask('b2'); stream.answer('b2', false); expect(written.at(-1)).toMatchObject({ response: { response: { behavior: 'deny', message: 'The person declined this in Trace.' } } });
+  });
   it('takes a message during a reply: the reply ends only when Claude has taken in every message sent, Stop included (1.56.0)', () => {
     const events: ChatEvent[] = []; const written: Record<string, unknown>[] = []; let id = 0;
     const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), 'ask', 'ask', () => `id-${++id}`);
