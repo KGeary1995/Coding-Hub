@@ -253,9 +253,9 @@ function channelControls(channel: RemoteChannel): Node[] {
     : [h('button', { className: 'primary small', type: 'button', onclick: press('start'), aria: { label: `Start CH${channel.channel}` } }, 'Start')]; }
 }
 
-const PERMISSIONS = [['ask', 'Ask'], ['edits', 'Allow edits'], ['full', 'Full access']] as const;
+const PERMISSIONS = [['ask', 'Ask'], ['edits', 'Allow edits'], ['auto', 'Auto'], ['full', 'Full access']] as const;
 /** What a permission level lets the agent do, in a line (the computer's settings say more). */
-const PERMISSION_NOTE = { ask: 'The agent asks before edits and commands.', edits: 'The agent edits files in the project without asking.', full: 'The agent never asks: any command, any file. Use it only for work you trust.' } as const;
+const PERMISSION_NOTE = { ask: 'The agent asks before edits and commands.', edits: 'The agent edits files in the project without asking.', auto: 'Claude decides: routine work without asking, and it asks about anything risky.', full: 'The agent never asks: any command, any file. Use it only for work you trust.' } as const;
 /**
  * A channel's settings, as on its tile on the computer: its name and, for an agent, what it may do without asking, its
  * model (chosen by name from what its CLI lists) and Codex's reasoning effort. Saved on the computer, which applies
@@ -273,7 +273,7 @@ async function showSettings(channel: RemoteChannel) {
     const fields: Node[] = [h('label', { className: 'field' }, 'Name', name)];
     const agent = now.engine !== 'shell';
     const note = h('small', { className: 'dim' }, now.permissions ? PERMISSION_NOTE[now.permissions] : '');
-    const permissions = h('select', { aria: { label: 'Permissions' }, onchange: () => { note.textContent = PERMISSION_NOTE[permissions.value as keyof typeof PERMISSION_NOTE]; } }, ...PERMISSIONS.map(([value, label]) => h('option', { value, selected: value === now.permissions }, label)));
+    const permissions = h('select', { aria: { label: 'Permissions' }, onchange: () => { note.textContent = PERMISSION_NOTE[permissions.value as keyof typeof PERMISSION_NOTE]; } }, ...PERMISSIONS.filter(([value]) => value !== 'auto' || now.engine === 'claude').map(([value, label]) => h('option', { value, selected: value === now.permissions }, label)));
     const cli = now.agent?.name ?? ENGINE[now.engine]; const listed = now.models.some((item) => item.id === now.model);
     const model = h('select', { aria: { label: 'Model' }, disabled: now.running, onchange: () => fillEfforts() },
       h('option', { value: '', selected: !now.model }, `${cli}’s default`), ...now.models.map((item) => h('option', { value: item.id, selected: item.id === now.model }, item.name)),

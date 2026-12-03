@@ -12,7 +12,7 @@ import { CustomStatusReader, type CustomStatusChange } from '../agents/status';
 import { isAgentConfig, isBuiltInAgent, isChatEngineConfig, isChatRun, submitDelay, typedRequest } from '../../../shared/types';
 import type { AgentRunningSession, BuiltInRunningSession, RunningSession, RunReference, SessionEvent, EngineInfo } from '../../../shared/ipc';
 import { isPersonInput } from '../../../shared/terminal-input';
-import { MAX_CHANNELS, ackSessionSchema, chatRequestSchema, resizeSessionSchema, runReferenceSchema, startSessionSchema, writeSessionSchema } from '../../../shared/schemas';
+import { MAX_CHANNELS, ackSessionSchema, levelFor, chatRequestSchema, resizeSessionSchema, runReferenceSchema, startSessionSchema, writeSessionSchema } from '../../../shared/schemas';
 import { buildGeminiSeatLaunch, buildLaunch, HubError, launchedLevel } from './engine-adapter';
 import { discoverEngine, freshHostEnvironment } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
@@ -164,6 +164,8 @@ interface ManagedRun {
   chat?: ChatStream;
   /** A chat run was sent a message and has not ended that turn yet (its `done` has not come). */
   turnOpen?: boolean;
+  /** The person pressed Stop during that turn: a reply they stopped is never continued after a restart. */
+  stopped?: boolean;
   /** Its terminal is in the background runner: quitting Trace leaves it running (docs/background-runner.md). */
   held?: boolean;
   /** Started here and put in a Windows job (`jobs`): Stop ends the job too, and its end lets go of it. */
@@ -315,6 +317,24 @@ export class PtyManager {
   /** Runs an update would stop: all but those in the background runner, which an update leaves running. */
   get hasLocalSessions(): boolean { return [...this.runs.values()].some((run) => !run.held) || this.pending.size > 0; }
   /** Channels in the background runner, which keep running when Trace quits (unless stopped); a start still on its way may become one. */
+  /**
+   * Chat channels cut off in the middle of a reply if Trace quit now (T3 Code's restart continuation, 2026-12-03): the
+   * next start sends each one a message to go on. Not one waiting for the person (an approval or a question), one they
+   * stopped, or one at a Round Table (its table drives its seats).
+   */
+  interrupted(): string[] {
+    return [...this.runs.values()].filter((run) => run.chat && !run.finished && !run.stopping && run.turnOpen === true && run.stopped !== true && run.chat.awaiting?.() !== true && !this.leadsTableOrSeat(run.session.runId)).map((run) => run.session.sessionId);
+  }
+  /**
+   * What holds an update back: every run, or with `keepsTerminals` (Windows' background runner) only those outside it.
+   * With `chatsResume` (Preferences → start channels again, on by default) a chat does not: quitting stops it, and the
+   * updated Trace starts it again on its conversation (and has one cut off mid-reply go on). A Round Table still does:
+   * what its table was doing between seats is not saved.
+   */
+  blocksUpdate(keepsTerminals: boolean, chatsResume: boolean): boolean {
+    return [...this.runs.values()].some((run) => !(keepsTerminals && run.held) && !(chatsResume && run.chat && !this.leadsTableOrSeat(run.session.runId))) || this.pending.size > 0;
+  }
+  private leadsTableOrSeat(runId: string) { return this.tables.isSeated(runId) || this.tables.leads(runId) || this.chains.isSeated(runId) || this.chains.has(runId); }
   get hasHeldSessions(): boolean { return [...this.runs.values()].some((run) => run.held && !run.finished) || this.pending.size > 0; }
   /** Every process still running, whichever window owns it: what quitting would leave behind. */
   processIds(): number[] { return [...this.runs.values()].map((run) => run.session.pid); }
@@ -492,7 +512,7 @@ export class PtyManager {
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.
       if (event.type === 'permission') { const asked = askedQuestions(event.toolName, event.input)?.[0]; this.notifyAttention(runId, cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`)); }
       if (event.type === 'permission-done' && !run.finished) this.send(run.owner, { type: 'answered', sessionId, runId, at: new Date().toISOString() });
-      if (event.type === 'done') run.turnOpen = false;
+      if (event.type === 'done') { run.turnOpen = false; run.stopped = false; }
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); }
       // After the window has it, so a reply that ends a round reaches the window before the next round starts.
       if (event.type !== 'permission') { try { this.tables.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } try { this.chains.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } }
@@ -535,7 +555,7 @@ export class PtyManager {
     if (request.action === 'send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
       // Before the send: a stream that fails at once emits `done` during send(), which must leave the run not busy.
-      run.turnOpen = true; run.chat.send(request.text, request.images);
+      run.turnOpen = true; run.stopped = false; run.chat.send(request.text, request.images);
       try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: request.text, images: request.images.length, ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
     }
     else if (request.action === 'compact') {
@@ -550,11 +570,12 @@ export class PtyManager {
       // What was written instead of answering is part of the conversation, as a message is (the phone shows it from this).
       if (reason) try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: reason, images: 0, ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
     }
-    else if (request.action === 'interrupt') run.chat.interrupt();
+    else if (request.action === 'interrupt') { run.stopped = true; run.chat.interrupt(); }
     else if (request.action === 'permissions') {
       // Only on the computer itself: a phone or linked computer must not be able to give an agent full access.
       if (remote) throw new HubError('PERMISSIONS_LOCAL', 'Change an agent’s permissions on the computer it runs on.');
-      run.chat.setPermissions(request.level);
+      // Auto is Claude's alone: another agent (a Round Table sets every seat) asks instead (levelFor).
+      run.chat.setPermissions(levelFor(run.session.engine, request.level));
     }
     else if (request.action === 'table-open') {
       // Every seat's run belongs to the window that shows the table; the lead's own entry (if listed) is this chat.

@@ -41,8 +41,34 @@ export interface ChatStream {
   setPermissions(level: PermissionLevel): void;
   /** The level the person set for this channel (a Round Table's read-only seat keeps it, for what it may do without asking). */
   permissions(): PermissionLevel;
+  /** Whether it waits for the person: an approval or a question not yet answered. A reply cut off then is not continued by itself. */
+  awaiting?(): boolean;
   /** Compacts the conversation as one turn, where the agent can (1.43.0): it ends with `done`, as a message's turn does. False: not now (Gemini before agy lists its command), and nothing was sent. */
   compact?(): void | boolean;
+}
+
+/** Claude's limit windows (rate_limit_event's rateLimitType), as a person says them. */
+const LIMIT_NAME: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly', seven_day_opus: 'weekly Opus', seven_day_sonnet: 'weekly Sonnet' };
+/** When a limit resets, on this computer's clock: the time today, or the day and time. */
+export function resetTime(epochSeconds: number, now = new Date()) {
+  const at = new Date(epochSeconds * 1000); const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return at.toDateString() === now.toDateString() ? `at ${time} today` : `on ${at.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} at ${time}`;
+}
+/**
+ * What a chat says about Claude's usage limit, from the rate_limit_event Claude Code sends with each reply (2.1.335:
+ * status allowed, allowed_warning or rejected; resetsAt in seconds; unifiedWindows[type].utilization 0 to 1), as T3 Code
+ * does: a reached limit names its window and reset time, a warning how much is used. Nothing while it is allowed.
+ * `key`: the same warning or limit is said once per reset.
+ */
+export function limitNotice(info: unknown, now = new Date()): { key: string; text: string } | null {
+  const limit = info as { status?: unknown; resetsAt?: unknown; rateLimitType?: unknown; unifiedWindows?: Record<string, { utilization?: unknown }> } | null;
+  if (!limit || (limit.status !== 'rejected' && limit.status !== 'allowed_warning')) return null;
+  const type = text(limit.rateLimitType); const name = LIMIT_NAME[type] ?? (type.replace(/_/g, ' ') || 'usage');
+  const resets = typeof limit.resetsAt === 'number' && limit.resetsAt > 0 ? ` It resets ${resetTime(limit.resetsAt, now)}.` : '';
+  const key = `${limit.status}:${type}:${typeof limit.resetsAt === 'number' ? limit.resetsAt : ''}`;
+  if (limit.status === 'rejected') return { key, text: `Claude has reached its ${name} usage limit, so it cannot reply until then.${resets || ' Try again later.'}` };
+  const used = limit.unifiedWindows?.[type]?.utilization; const share = typeof used === 'number' && used > 0 && used <= 1 ? ` ${Math.round(used * 100)}% of` : '';
+  return { key, text: `Claude has used${share || ' most of'} its ${name} usage limit.${resets}` };
 }
 
 export class ClaudeStream implements ChatStream {
@@ -58,7 +84,11 @@ export class ClaudeStream implements ChatStream {
    */
   private modeRequests = new Map<string, { previous: PermissionLevel; seq: number }>(); private modeSeq = 0;
   /** Claude repeats its init with every turn, carrying the mode then in force: after Trace changed the mode, that is no longer the person's own. */
+  /** Usage-limit notices already shown (limitNotice's key): each window's warning and its reset once. */
+  private limitsSaid = new Set<string>();
   private modeChanged = false;
+  /** Whether a start at Auto has been checked against the mode Claude names in its first init. */
+  private autoSaid = false;
   /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). */
   constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID) {}
   private mode() { return this.level === 'ask' ? this.ownMode : CLAUDE_MODE[this.level]; }
@@ -70,6 +100,7 @@ export class ClaudeStream implements ChatStream {
     this.setMode(readOnly ? 'plan' : this.mode());
   }
   permissions() { return this.level; }
+  awaiting() { return this.pending.size > 0; }
   setPermissions(level: PermissionLevel) {
     if (level === this.level) return; const previous = this.level; this.level = level;
     if (!this.readOnly) this.setMode(this.mode(), previous);
@@ -137,7 +168,9 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     // Started with the person's own settings (no mode flag): that mode is what Ask returns to.
-    if (type === 'system' && message.subtype === 'init') { this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode); this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
+    if (type === 'system' && message.subtype === 'init') { this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
+      // Started at Auto, Claude names the mode it took: its settings (or the model) can turn Auto off, and then it asks as usual.
+      if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
     if (type === 'system' && message.subtype === 'background_tasks_changed') {
       // Only subagents hold a turn open: a background shell command may run for ever.
       this.agents = (Array.isArray(message.tasks) ? message.tasks as { task_type?: unknown }[] : []).filter((task) => task?.task_type === 'local_agent').length;
@@ -146,6 +179,7 @@ export class ClaudeStream implements ChatStream {
       else if (this.held && !this.timer) { this.timer = setTimeout(() => this.release(true), HELD_DONE_MS); this.timer.unref?.(); }
       return;
     }
+    if (type === 'rate_limit_event') { const said = limitNotice(message.rate_limit_info); if (said && !this.limitsSaid.has(said.key)) { this.limitsSaid.add(said.key); this.emit({ type: 'notice', text: said.text }); } return; }
     if (type === 'system' && message.subtype === 'permission_denied') { this.emit({ type: 'notice', text: text(message.message) || `${text(message.tool_name)} was not allowed.` }); return; }
     if (type === 'system' && message.subtype === 'api_retry') { this.emit({ type: 'notice', text: 'Claude’s API was busy; retrying.' }); return; }
     if (type === 'stream_event') {

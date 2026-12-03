@@ -1,5 +1,5 @@
 import type { ChatEvent } from '../../../shared/chat';
-import type { PermissionLevel } from '../../../shared/types';
+import type { BasicLevel } from '../../../shared/types';
 import { AcpStream, type AcpOptions } from './acp-stream';
 import { GEMINI_SAFE_COMMANDS } from '../../../shared/safe-actions';
 import { GEMINI_TOOL_RULES } from '../hub/gemini-plugin';
@@ -13,7 +13,7 @@ export { CONFIRM_MS } from './acp-stream';
  * ACP. Accept edits writes without asking and asks before commands. Auto also runs commands it takes for safe; at Full
  * access Trace answers whatever it still asks (allow), as Claude's and Codex's full access never ask.
  */
-export const GEMINI_MODE: Record<PermissionLevel, string> = { ask: 'plan', edits: 'accept-edits', full: 'auto' };
+export const GEMINI_MODE: Record<BasicLevel, string> = { ask: 'plan', edits: 'accept-edits', full: 'auto' };
 
 /**
  * What a Gemini chat at Allow edits runs without asking, as a Gemini terminal's --settings allow it there (`agy acp` takes

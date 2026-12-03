@@ -441,6 +441,31 @@ describe('Chat channels', () => {
     expect(() => manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: 'gone', allow: false, reason: '  ' })).toThrow(/Invalid chat request/);
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('lists chats cut off mid-reply for the next start, never one waiting for the person or one they stopped, and lets an update go past chats', async () => {
+    const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope) });
+    managers.push(manager);
+    const session = await manager.start(1, chatRequest('chat-cut'));
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    const done = () => chats.filter((chat) => chat.event.type === 'done').length;
+    // Idle: nothing to go on with. A chat never holds an update back while restarting channels is on.
+    expect(manager.interrupted()).toEqual([]); expect(manager.blocksUpdate(false, true)).toBe(false); expect(manager.blocksUpdate(false, false)).toBe(true);
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'slow-fixture-reply', images: [] });
+    expect(manager.interrupted()).toEqual(['chat-cut']); expect(manager.blocksUpdate(false, true)).toBe(false);
+    // Stopped by the person: not continued, even before Claude's turn has ended.
+    manager.chat(1, { action: 'interrupt', sessionId: session.sessionId, runId: session.runId });
+    expect(manager.interrupted()).toEqual([]);
+    await until(() => done() === 1);
+    // Waiting for an approval: the person decides, so it is not continued by itself.
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'please write a file', images: [] });
+    await until(() => chats.some((chat) => chat.event.type === 'permission'));
+    expect(manager.interrupted()).toEqual([]);
+    const permission = chats.find((chat) => chat.event.type === 'permission')!.event as { requestId: string };
+    manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: permission.requestId, allow: true });
+    await until(() => done() === 2);
+    expect(manager.interrupted()).toEqual([]);
+    await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+  });
   it('takes messages, answers and interruptions from a phone or linked computer, as if the owning window sent them', async () => {
     const chats: { owner: number; envelope: ChatEnvelope }[] = []; const events: SessionEvent[] = [];
     const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (owner, envelope) => chats.push({ owner, envelope }) });
