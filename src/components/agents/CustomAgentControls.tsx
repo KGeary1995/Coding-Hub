@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AgentConfig, CustomChannelConfig, PermissionLevel } from '../../../shared/types';
 import { validModel, validResumeId } from '../../../shared/agent-definition';
 import { permissionLevel } from '../../../shared/schemas';
-import { PERMISSION_LABEL, PERMISSION_LEVELS, permissionHelp } from '../../runtime/permissions';
+import { PERMISSION_LABEL, levelsFor, permissionHelp } from '../../runtime/permissions';
 import { workbench } from '../../runtime/workbench';
 import { useAgent } from '../../state/agent-store';
 import type { AgentConversation } from '../../../shared/agents';
@@ -34,7 +34,7 @@ export function CustomAgentControls({ config, directory = null, onChange }: { co
     {!agent.active && <p className="control-note" role="status">{agent.look.name} is off on this computer. Open Agent setup → Agents and turn it on before starting.</p>}
     {(definition?.permissions || chat) && <label className="model-control ui-field">Permissions
       <select aria-label={`${agent.look.name} permissions`} value={permissionLevel(config)} onChange={(event) => onChange({ ...config, permissions: event.target.value as PermissionLevel })}>
-        {PERMISSION_LEVELS.map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
+        {levelsFor('custom').map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
       </select>
       <small className="ui-hint">{chat ? permissionHelp('custom', permissionLevel(config), true, agent.look.name) : `Starts ${agent.look.name} with the arguments its definition gives this level. Applies when the channel starts.`}</small>
     </label>}
