@@ -143,7 +143,8 @@ export type ChatRequest =
   | { action: 'send'; sessionId: string; runId: string; text: string; images: ChatImage[] }
   /** Compacts the conversation (1.43.0): Claude Code's /compact, Codex's thread/compact/start. Trace asks for it after an automatic handoff. */
   | { action: 'compact'; sessionId: string; runId: string }
-  | { action: 'answer'; sessionId: string; runId: string; requestId: string; allow: boolean; allowEdits?: boolean }
+  /** `answers`: an AskUserQuestion's answers, question text to the chosen labels or typed text (askedQuestions). */
+  | { action: 'answer'; sessionId: string; runId: string; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }
   | { action: 'interrupt'; sessionId: string; runId: string }
   /** What the agent may do without asking, from now on (this computer's window only). */
   | { action: 'permissions'; sessionId: string; runId: string; level: PermissionLevel }
@@ -186,6 +187,25 @@ export type ChatRequest =
 
 /** The longest piece of a tool's output shown in the thread; the rest stays in Claude's own transcript. */
 export const TOOL_RESULT_LIMIT = 4000;
+
+/** A question Claude Code's AskUserQuestion asks: its options, and whether several may be chosen. */
+export interface ChatQuestion { question: string; header: string; options: { label: string; description: string }[]; multiSelect: boolean }
+/** How many questions an answer may carry, and how long each question and answer may be (shared/schemas.ts chatRequestSchema). */
+export const MAX_QUESTIONS = 10; export const MAX_QUESTION_TEXT = 2000; export const MAX_ANSWER_TEXT = 4000;
+/**
+ * The questions of an approval that is Claude Code's AskUserQuestion, or null for any other. Claude Code 2.1.335 asks
+ * them as a `can_use_tool` request (even in bypassPermissions, with `requires_user_interaction`), and takes the person's
+ * choice back as `updatedInput.answers`, question text to answer (checked 2026-12-03). Allowed with the input unchanged,
+ * Claude was told "The user did not answer the questions." Read defensively: the input comes from the CLI.
+ */
+export function askedQuestions(toolName: string, input: unknown): ChatQuestion[] | null {
+  if (toolName !== 'AskUserQuestion' || !input || typeof input !== 'object') return null;
+  const raw = (input as { questions?: unknown }).questions; if (!Array.isArray(raw) || !raw.length) return null;
+  const text = (value: unknown) => typeof value === 'string' ? value : '';
+  const questions = raw.slice(0, MAX_QUESTIONS).map((item) => { const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>; return { question: text(entry.question).slice(0, MAX_QUESTION_TEXT), header: text(entry.header), multiSelect: entry.multiSelect === true, options: (Array.isArray(entry.options) ? entry.options : []).map((option) => { const value = (option && typeof option === 'object' ? option : {}) as Record<string, unknown>; return { label: text(value.label), description: text(value.description) }; }).filter((option) => option.label) }; });
+  return questions.every((item) => item.question) ? questions : null;
+}
+
 
 /** Starts of the prompts Trace itself sends a hierarchy Round Table's builder (review-chain.ts, round-table.ts); a person's own "[WIP] …" message is not one. */
 const TRACE_PROMPT = /^\[(Step: |Trace Round Table|The person answers\])/;

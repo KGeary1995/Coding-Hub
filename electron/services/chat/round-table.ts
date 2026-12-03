@@ -1,4 +1,4 @@
-import type { ChatEnvelope, ChatEvent, ChatImage, RoundTableState } from '../../../shared/chat';
+import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState } from '../../../shared/chat';
 import { HubError } from '../cli/engine-adapter';
 import type { PermissionLevel, SeatEngine } from '../../../shared/types';
 import { apply, type Finding, findingsFor, makeRoomForFinding, MAX_FINDINGS, parseAnswers, parseFindings, unreadLines, unreadNotice } from '../../../shared/findings';
@@ -69,11 +69,12 @@ export const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Exi
 export const isEdit = (event: { toolName: string; tool?: string }) => EDITS.has(event.toolName) || (event.tool !== undefined && EDITS.has(event.tool));
 /**
  * A read-only seat's request that is not an edit (a command, a web fetch) at Full access: allowed at once, as the
- * person's level says, instead of an approval card. Returns whether it was. Edits are declined before this.
+ * person's level says, instead of an approval card. Returns whether it was. Edits are declined before this. Claude's
+ * questions (AskUserQuestion) are the person's to answer: allowed unanswered, Claude was told nobody answered.
  */
-export function allowAtFull(host: TableHost, runId: string, requestId: string): boolean {
-  if (host.run(runId)?.permissions !== 'full') return false;
-  host.answer(runId, requestId, true); return true;
+export function allowAtFull(host: TableHost, runId: string, event: { requestId: string; toolName: string; input: Record<string, unknown> }): boolean {
+  if (host.run(runId)?.permissions !== 'full' || askedQuestions(event.toolName, event.input)) return false;
+  host.answer(runId, event.requestId, true); return true;
 }
 /** An answer saying the agent agrees and has nothing to add. */
 const AGREES = /^\s*\**AGREE\**\s*[.!]?\s*$/i;
@@ -376,7 +377,7 @@ export class RoundTables {
       return seat === table.driver ? `Trace declined ${event.toolName} for ${this.nameOf(table, seat)}: files change once the discussion is over.`
         : `Trace declined ${event.toolName} for ${this.nameOf(table, seat)}: the reviewer does not edit files. Swap the driver to let it.`;
     }
-    if (event.type === 'permission' && !this.edits(table, seat) && allowAtFull(this.host, runId, event.requestId)) return '';
+    if (event.type === 'permission' && !this.edits(table, seat) && allowAtFull(this.host, runId, event)) return '';
     if (event.type !== 'done' || !seat.busy) return null;
     // The end of a turn from before this table opened, or of one aside: the seat is free, and a message waiting for it goes now.
     if (seat.stale || seat.aside) {

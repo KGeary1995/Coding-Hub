@@ -4,8 +4,12 @@ import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
 
-/** The flags that run Claude Code in structured mode, answering its permission prompts here (see ClaudeStream). */
-export const CHAT_ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio'];
+/**
+ * The flags that run Claude Code in structured mode, answering its permission prompts here (see ClaudeStream).
+ * `--replay-user-messages`: Claude echoes each message when it takes it in, so a message sent during a reply is known to
+ * have joined that reply or to start the next one (ClaudeStream.waiting).
+ */
+export const CHAT_ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--replay-user-messages'];
 
 /** How long a held `done` waits, once the last background subagent has ended, for the result that would end the turn. */
 const HELD_DONE_MS = 15000;
@@ -27,7 +31,9 @@ const shorten = (value: string) => value.length > TOOL_RESULT_LIMIT ? value.slic
  */
 /** What a chat run needs from the CLI's protocol, whichever CLI it is. */
 export interface ChatStream {
-  start(): void; send(message: string, images: ChatImage[]): void; answer(requestId: string, allow: boolean, allowEdits?: boolean): boolean; interrupt(): void; close(): void; push(data: string): void;
+  start(): void; send(message: string, images: ChatImage[]): void;
+  /** `answers`: an AskUserQuestion's answers (askedQuestions), for Claude; other agents ask no such questions. */
+  answer(requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>): boolean; interrupt(): void; close(): void; push(data: string): void;
   /** A Round Table's reviewer reads but does not edit: Claude's plan mode, Codex's read-only sandbox. */
   setReadOnly(readOnly: boolean): void;
   /** What the agent may do without asking, from its next action (Claude) or next turn (Codex). */
@@ -75,18 +81,30 @@ export class ClaudeStream implements ChatStream {
    * (a background task of its own finished): its end is `settled`, for the display only.
    */
   private owed = 0;
+  /**
+   * Messages sent that Claude has not yet taken in (by the uuid Trace gave each; Claude echoes it, CHAT_ARGS). Claude Code
+   * 2.1.335 (checked 2026-12-03): a message sent during a reply joins that reply when Claude next reads its input (one
+   * result answers both), or, sent as the reply ends, starts a reply of its own. A result while one still waits is not the
+   * end: Trace's reply goes on until the message after it is answered. Stop does not drop one either: Claude answers it next.
+   */
+  private waiting = new Set<string>();
+  /** Whether Claude echoes Trace's messages at all (it does from its first reply): until it has, a result ends the reply, as before 1.56.0. */
+  private echoes = false;
+  /** A message sent and not yet taken in, from a Claude known to echo them. */
+  private queued() { return this.echoes && this.waiting.size > 0; }
   /** Claude Code takes /compact as a message in this mode too (seen with 2.1.332: a compact_boundary, then its result). */
   compact() { this.send('/compact', []); }
   send(message: string, images: ChatImage[]) {
-    this.stopped = false; this.owed++;
+    this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
     const content = [...images.map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), ...(message ? [{ type: 'text', text: message }] : [])];
-    this.line({ type: 'user', message: { role: 'user', content } });
+    this.line({ type: 'user', uuid, message: { role: 'user', content } });
   }
-  answer(requestId: string, allow: boolean, allowEdits = false) {
+  answer(requestId: string, allow: boolean, allowEdits = false, answers?: Record<string, string>) {
     const request = this.pending.get(requestId); if (!request) return false;
     this.pending.delete(requestId);
+    // Questions are answered in the input Claude gets back (askedQuestions); allowed without them, Claude is told nobody answered.
     const response = allow
-      ? { behavior: 'allow', updatedInput: request.input, ...(allowEdits && request.suggestions.some(acceptsEdits) ? { updatedPermissions: request.suggestions.filter(allowsEdits) } : {}) }
+      ? { behavior: 'allow', updatedInput: answers ? { ...request.input, answers } : request.input, ...(allowEdits && request.suggestions.some(acceptsEdits) ? { updatedPermissions: request.suggestions.filter(allowsEdits) } : {}) }
       : { behavior: 'deny', message: 'The person declined this in Trace.' };
     this.line({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
     this.emit({ type: 'permission-done', requestId });
@@ -95,7 +113,7 @@ export class ClaudeStream implements ChatStream {
   /** Stop while a turn's end is held for a background subagent ends the turn now: Claude may send no further result. */
   interrupt() { this.stopped = true; this.control({ subtype: 'interrupt' }); this.release(true); }
   /** Requests still waiting when the run ends are closed in the window. */
-  close() { this.release(false); this.owed = 0; for (const requestId of this.pending.keys()) this.emit({ type: 'permission-done', requestId }); this.pending.clear(); }
+  close() { this.release(false); this.owed = 0; this.waiting.clear(); for (const requestId of this.pending.keys()) this.emit({ type: 'permission-done', requestId }); this.pending.clear(); }
 
   /** Output from Claude: complete lines are parsed, a partial line waits for the rest. */
   push(data: string) { readLines(this.lines, data, 'Claude Code', this.emit, (message) => this.read(message)); }
@@ -149,6 +167,8 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     if (type === 'user') {
+      // A message of Trace's, echoed as Claude takes it in: it is part of the reply under way.
+      if (message.isReplay === true) { this.echoes = true; this.waiting.delete(text(message.uuid)); return; }
       // Tool results come back to Claude as user messages; the person's own messages are not echoed.
       for (const raw of ((message.message as { content?: unknown[] } | undefined)?.content ?? [])) {
         const block = raw as { type?: string; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
@@ -196,14 +216,16 @@ export class ClaudeStream implements ChatStream {
           return;
         }
       }
-      this.stopped = false; this.release(false); this.owed = Math.max(0, this.owed - 1);
+      // A message Claude has not taken in yet starts the next reply: the reply goes on (after Stop too, and the thread says so).
+      if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.release(false); return; }
+      this.stopped = false; this.release(false); this.owed = 0; this.waiting.clear();
       this.emit({ type: 'done', isError, error: isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null });
     }
   }
   /** Drops the held `done` and its timer; with `emit`, sends it first. */
   private release(emit: boolean) {
     clearTimeout(this.timer ?? undefined); this.timer = null;
-    const held = this.held; this.held = false; if (emit && held) { this.owed = Math.max(0, this.owed - 1); this.emit({ type: 'done', isError: false, error: null }); }
+    const held = this.held; this.held = false; if (emit && held && !this.queued()) { this.owed = 0; this.emit({ type: 'done', isError: false, error: null }); }
   }
   /** Background subagents running now, whether a `done` is held for them, the wait for a result after they end, and whether Stop was pressed since the last send. */
   private agents = 0; private held = false; private timer: ReturnType<typeof setTimeout> | null = null; private stopped = false;

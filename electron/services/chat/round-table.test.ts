@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
-import { KEEP_IMAGES, RoundTables, type TableHost } from './round-table';
+import { allowAtFull, KEEP_IMAGES, RoundTables, type TableHost } from './round-table';
 
 const CLAUDE = '11111111-1111-4111-8111-111111111111'; const CODEX = '22222222-2222-4222-8222-222222222222';
 
@@ -418,5 +418,14 @@ describe('a seat’s turn aside: its automatic handoff (1.47)', () => {
     const plain = setup({ compacts: false }); plain.tables.open(1, CLAUDE, CODEX, 'claude', 1);
     expect(() => plain.tables.aside(CLAUDE, CODEX, null)).toThrow('cannot compact');
     plain.tables.send(CLAUDE, 'Now', []); expect(plain.sent.map((item) => item.runId)).toEqual([CLAUDE, CODEX]);
+  });
+});
+
+describe('a read-only seat at Full access', () => {
+  it('is allowed its commands at once, but Claude’s questions wait for the person (an unanswered Allow told Claude nobody answered)', () => {
+    const answered: string[] = []; const host = { run: () => ({ permissions: 'full' }), answer: (_runId: string, requestId: string) => { answered.push(requestId); } } as unknown as Parameters<typeof allowAtFull>[0];
+    expect(allowAtFull(host, 'r', { requestId: 'b1', toolName: 'Bash', input: { command: 'ls' } })).toBe(true);
+    expect(allowAtFull(host, 'r', { requestId: 'q1', toolName: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [{ label: 'A' }] }] } })).toBe(false);
+    expect(answered).toEqual(['b1']);
   });
 });

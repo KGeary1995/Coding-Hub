@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatBlock } from '../../../shared/chat';
 import type { ChatItem, ToolResult } from '../../state/chat-store';
-import { Item, type ItemProps, sameItem, TableBar } from './ChatParts';
+import { Item, type ItemProps, questionAnswer, sameItem, TableBar } from './ChatParts';
 import { seatViews } from './seat-view';
 
 const said = (id: string, text: string, streaming = ''): ChatItem => ({ kind: 'assistant', id, blocks: [{ type: 'text', text }], streaming });
@@ -159,5 +159,27 @@ describe('a Round Table bar and its token counts', () => {
   });
   it('keeps Swap’s label as its name where a narrow tile shows only its icon', () => {
     expect(renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} onRequest={() => {}} />)).toMatch(/<span class="table-swap">Swap<\/span><\/button>/);
+  });
+});
+
+describe('Claude’s questions (AskUserQuestion)', () => {
+  const asked = (answer: 'allowed' | null = null): ChatItem => ({ kind: 'permission', id: 'q1', toolName: 'AskUserQuestion', description: '', canAllowEdits: false, answer,
+    input: { questions: [{ question: 'Which colour?', header: 'Colour', options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: '' }], multiSelect: false }, { question: 'Which sizes?', header: 'Size', options: [{ label: 'S', description: '' }, { label: 'M', description: '' }], multiSelect: true }] } });
+  it('draws a question card with its options and Other, not an Allow/Deny approval', () => {
+    const html = renderToStaticMarkup(<Item {...props(asked())} />);
+    expect(html).toContain('Claude asks you 2 questions'); expect(html).toContain('Which colour?'); expect(html).toContain('Warm'); expect(html).toContain('type="radio"'); expect(html).toContain('type="checkbox"');
+    expect(html).toContain('Other'); expect(html).toContain('Send answers'); expect(html).toContain('Skip'); expect(html).not.toContain('>Allow<');
+    // Nothing chosen yet: sending waits until every question has an answer.
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Send answers/);
+    expect(renderToStaticMarkup(<Item {...props(asked('allowed'))} />)).toContain('Answered');
+  });
+  it('joins several choices, with Other’s text in its place, as one answer', () => {
+    expect(questionAnswer(['S', 'M'], '')).toBe('S, M');
+    expect(questionAnswer(['Red', '\u0000other'], '  teal ')).toBe('Red, teal');
+    expect(questionAnswer(['\u0000other'], '   ')).toBe('');
+  });
+  it('an approval of any other tool stays an approval', () => {
+    const html = renderToStaticMarkup(<Item {...props({ kind: 'permission', id: 'b', toolName: 'Bash', description: '', canAllowEdits: false, answer: null, input: { command: 'ls' } })} />);
+    expect(html).toContain('>Allow<'); expect(html).not.toContain('Send answer');
   });
 });

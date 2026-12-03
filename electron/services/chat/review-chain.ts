@@ -568,7 +568,7 @@ export class ReviewChains {
       return `Trace declined ${event.toolName} for ${this.called(chain, seat)}: only ${this.called(chain, chain.builder)} edits files.`;
     }
     // At Full access a read-only seat's commands run without an approval card, as the person's level says.
-    if (event.type === 'permission' && seat !== chain.builder && allowAtFull(this.host, runId, event.requestId)) return '';
+    if (event.type === 'permission' && seat !== chain.builder && allowAtFull(this.host, runId, event)) return '';
     if (event.type !== 'done' || !seat.busy) return null;
     // The end of a turn from before this table opened: the seat is free now, and no step moves on it.
     // What was queued while it was busy starts now if the table is free.

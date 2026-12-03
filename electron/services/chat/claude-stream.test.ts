@@ -13,6 +13,39 @@ describe('Claude chat protocol', () => {
     const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {});
     stream.compact(); expect(JSON.stringify(written.at(-1))).toContain('"text":"/compact"');
   });
+  it('answers Claude’s questions (AskUserQuestion) in the input it gets back, and a plain Allow leaves the input as it was', () => {
+    const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {});
+    const input = { questions: [{ question: 'Which colour?', header: 'Colour', options: [{ label: 'Red', description: '' }, { label: 'Blue', description: '' }], multiSelect: false }] };
+    stream.push(JSON.stringify({ type: 'control_request', request_id: 'q1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input, requires_user_interaction: true } }) + '\n');
+    expect(stream.answer('q1', true, false, { 'Which colour?': 'Blue' })).toBe(true);
+    expect(written.at(-1)).toEqual({ type: 'control_response', response: { subtype: 'success', request_id: 'q1', response: { behavior: 'allow', updatedInput: { ...input, answers: { 'Which colour?': 'Blue' } } } } });
+    stream.push(JSON.stringify({ type: 'control_request', request_id: 'b1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } }) + '\n');
+    stream.answer('b1', true); expect(written.at(-1)).toMatchObject({ response: { response: { behavior: 'allow', updatedInput: { command: 'ls' } } } });
+  });
+  it('takes a message during a reply: the reply ends only when Claude has taken in every message sent, Stop included (1.56.0)', () => {
+    const events: ChatEvent[] = []; const written: Record<string, unknown>[] = []; let id = 0;
+    const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), 'ask', 'ask', () => `id-${++id}`);
+    const echo = (uuid: unknown) => stream.push(JSON.stringify({ type: 'user', isReplay: true, uuid, message: { role: 'user', content: [{ type: 'text', text: 'x' }] } }) + '\n');
+    const result = (extra: Record<string, unknown> = {}) => stream.push(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', ...extra }) + '\n');
+    const dones = () => events.filter((event) => event.type === 'done').length;
+    stream.send('first', []); const first = written.at(-1)!.uuid; expect(first).toBe('id-1'); echo(first);
+    // Sent during the reply and taken into it: one result answers both.
+    stream.send('second', []); echo(written.at(-1)!.uuid); result(); expect(dones()).toBe(1);
+    // Sent as the reply ends: its result is not yet the reply's end; the next one is.
+    stream.send('third', []); stream.send('fourth', []); const third = written.at(-2)!.uuid; const fourth = written.at(-1)!.uuid;
+    echo(third); result(); expect(dones()).toBe(1);
+    echo(fourth); result(); expect(dones()).toBe(2);
+    // Stop with a message waiting: Claude answers it next, and the thread says so.
+    stream.send('fifth', []); echo(written.at(-1)!.uuid); stream.send('sixth', []); const sixth = written.at(-1)!.uuid;
+    stream.interrupt(); result({ subtype: 'error_during_execution', is_error: true, result: '' });
+    expect(events.at(-1)).toEqual({ type: 'notice', text: 'Stopped. Claude goes on with the message you sent since.' }); expect(dones()).toBe(2);
+    echo(sixth); result(); expect(dones()).toBe(3);
+  });
+  it('without echoes (an older Claude, the fixtures) ends the reply at each result, as before', () => {
+    const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));
+    stream.send('one', []); stream.send('two', []); stream.push(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n');
+    expect(events.filter((event) => event.type === 'done')).toHaveLength(1);
+  });
   it('closes an approval Claude withdraws, and then ignores an answer to it', () => {
     const events: ChatEvent[] = []; const written: string[] = []; const stream = new ClaudeStream((line) => written.push(line), (event) => events.push(event));
     stream.push(JSON.stringify({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } }) + '\n');

@@ -6,7 +6,7 @@ import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat'
 import type { ChatReplay } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, useChatStore } from '../../state/chat-store';
-import { AGENT, ChainBar, EMPTY, readImage, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
+import { AGENT, ChainBar, EMPTY, joinsReply, readImage, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
 import { followSeats, joinNames, seatRun, seatViews, tableSeatIds } from './seat-view';
 
 /**
@@ -77,16 +77,16 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
   const live = running && runId !== null;
   const act = async (request: ChatRequest) => { setError(''); try { await send(request); return true; } catch (e) { setError((e as Error).message); return false; } };
   const submit = async () => {
-    const message = text.trim(); if (!live || sending || (!message && !images.length) || (chat.busy && !table)) return;
+    const message = text.trim(); if (!live || sending || (!message && !images.length) || (chat.busy && !table && !joinsReply(engine))) return;
     setSending(true); pinned.current = true;
     // The message appears when the computer passes it back, so the thread shows what the agent actually received.
     if (await act(table ? { action: 'table-send', sessionId, runId: runId!, text: message, images } : { action: 'send', sessionId, runId: runId!, text: message, images })) { setText(''); setImages([]); }
     setSending(false);
   };
   // Steady across renders, so a message that did not change is not drawn again (sameItem); an approval goes to the run of the seat it came from.
-  const answerSeat = useSeatAnswers(async (seatId, requestId, allow, allowEdits) => {
+  const answerSeat = useSeatAnswers(async (seatId, requestId, allow, allowEdits, answers) => {
     const target = seatId === sessionId ? runId : table ? seatRun(table, seatId) : undefined; if (!target) return;
-    if (await act({ action: 'answer', sessionId: seatId, runId: target, requestId, allow, ...(allowEdits ? { allowEdits } : {}) })) chatAnswered(keyOf(seatId), requestId, allow);
+    if (await act({ action: 'answer', sessionId: seatId, runId: target, requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(answers ? { answers } : {}) })) chatAnswered(keyOf(seatId), requestId, allow);
   });
   /**
    * Enter sends, Shift+Enter is a new line, as in a chat on the computer; with a mouse only (another computer's tab):
@@ -124,7 +124,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {busy && <button type="button" className="chat-icon stop" aria-label={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents` : `Stop ${agent}'s reply`} onClick={stop}><Square size={16} /></button>}
-        {(!busy || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!live || sending || (!text.trim() && !images.length) || (chat.busy && !table)}><Send size={18} /></button>}
+        {(!busy || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!live || sending || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine))}><Send size={18} /></button>}
       </div>
     </form>
     {viewing && <div className="phone-image" role="dialog" aria-label="Image"><button type="button" className="button secondary" onClick={() => setViewing(null)}>Close</button><img src={viewing} alt="" /></div>}

@@ -94,6 +94,16 @@
 .chat-permission-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .chat-permission.allowed, .chat-permission.denied, .chat-permission.closed { border-color: var(--tr-line); box-shadow: var(--tr-shadow-card); }
 .chat-permission-answer { color: var(--tr-fg-dim); font: 500 12px/16px var(--tr-font-ui); }
+/* Claude's questions: each a group of options to choose, with Other to type an answer. */
+.chat-question { margin: 0 0 12px; padding: 0; border: 0; min-width: 0; }
+.chat-question legend { margin: 0 0 8px; padding: 0; color: var(--tr-fg-strong); font: 500 13px/20px var(--tr-font-ui); }
+.chat-question-header { display: inline-block; margin-right: 8px; padding: 0 8px; border: 1px solid var(--tr-line); border-radius: 999px; color: var(--tr-fg-dim); font: 500 11px/18px var(--tr-font-ui); }
+.chat-question-option { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; cursor: pointer; font: 400 13px/20px var(--tr-font-ui); }
+.chat-question-option input { margin-top: 4px; }
+.chat-question-option span { display: flex; flex-direction: column; }
+.chat-question-option small { color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); }
+.chat-question-other { width: 100%; margin: 4px 0 0; }
+.chat-question:disabled .chat-question-option { cursor: default; }
 .chat-notice { margin: 0; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); text-align: center; }
 .chat-notice.error { color: var(--tr-danger); }
 .chat-working { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); }

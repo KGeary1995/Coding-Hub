@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, MessagesSquare, Settings2, Sparkle, Square, TerminalSquare, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
-import { isTracePrompt, late, MAX_FINAL_ROUNDS, waitingImageCount, type ChatBlock, type ChatImage, type PlanChallenge, type RoundTableState } from '../../../shared/chat';
+import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState } from '../../../shared/chat';
 import type { ChatItem, ChatThread, ToolResult } from '../../state/chat-store';
 import type { SeatEngine, Session } from '../../../shared/types';
 import { Markdown } from './Markdown';
@@ -86,8 +86,42 @@ export function ToolCard({ block, result }: { block: Extract<ChatBlock, { type: 
   </details>;
 }
 
+/** An answer to an approval: allow or not, Allow edits, and an AskUserQuestion's answers (question to answer). */
+export type Answer = (allow: boolean, allowEdits?: boolean, answers?: Record<string, string>) => void;
+/** One question's answer: the options chosen (with Other's text in its place), joined as Claude Code's own does for several. */
+export const questionAnswer = (chosen: readonly string[], other: string) => chosen.map((label) => label === OTHER ? other.trim() : label).filter(Boolean).join(', ').slice(0, MAX_ANSWER_TEXT);
+const OTHER = '\u0000other';
+
+/**
+ * Claude's questions (AskUserQuestion): each with its options, one or several, and Other to type an answer. Sending
+ * gives Claude the answers; Skip declines, so Claude knows they were not answered.
+ */
+export function Questions({ item, questions, agent, answer }: { item: Extract<ChatItem, { kind: 'permission' }>; questions: ChatQuestion[]; agent: string; answer: Answer }) {
+  const [chosen, setChosen] = useState<string[][]>(() => questions.map(() => [])); const [other, setOther] = useState<string[]>(() => questions.map(() => ''));
+  const pick = (index: number, label: string, many: boolean) => setChosen((current) => current.map((list, at) => at !== index ? list : many ? (list.includes(label) ? list.filter((item) => item !== label) : [...list, label]) : [label]));
+  const answers = questions.map((_question, index) => questionAnswer(chosen[index], other[index]));
+  const ready = answers.every(Boolean);
+  const send = () => { if (ready) answer(true, false, Object.fromEntries(questions.map((question, index) => [question.question, answers[index]]))); };
+  return <div className={`chat-permission chat-questions ${item.answer ?? 'open'}`} role={item.answer ? undefined : 'alert'}>
+    <p><strong>{agent} asks you {questions.length > 1 ? `${questions.length} questions` : 'a question'}</strong></p>
+    {questions.map((question, index) => { const many = question.multiSelect; const name = `${item.id}-${index}`; return <fieldset key={index} className="chat-question" disabled={Boolean(item.answer)}>
+      <legend>{question.header && <span className="chat-question-header">{question.header}</span>}{question.question}</legend>
+      {question.options.map((option) => <label key={option.label} className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={chosen[index].includes(option.label)} onChange={() => pick(index, option.label, many)} /><span><b>{option.label}</b>{option.description && <small>{option.description}</small>}</span></label>)}
+      <label className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={chosen[index].includes(OTHER)} onChange={() => pick(index, OTHER, many)} /><span><b>Other</b></span></label>
+      {chosen[index].includes(OTHER) && <input className="chat-question-other" aria-label={`Your answer to: ${question.question}`} placeholder="Type your answer" maxLength={MAX_ANSWER_TEXT} value={other[index]} onChange={(event) => { const value = event.target.value; setOther((current) => current.map((text, at) => at === index ? value : text)); }} onKeyDown={(event) => { if (event.key === 'Enter') send(); }} />}
+    </fieldset>; })}
+    {item.answer ? <p className="chat-permission-answer">{item.answer === 'allowed' ? 'Answered' : item.answer === 'denied' ? 'Skipped' : 'No longer waiting'}</p>
+      : <div className="chat-permission-actions">
+        <button className="button primary" disabled={!ready} title={ready ? undefined : 'Answer every question first'} onClick={send}>Send {questions.length > 1 ? 'answers' : 'answer'}</button>
+        <button className="button secondary" title={`Tell ${agent} you won't answer`} onClick={() => answer(false)}>Skip</button>
+      </div>}
+  </div>;
+}
+
 /** `engine`: the seat's agent. A seat's name says it only by default (a seat may be named Reviewer, or Codex 2). */
-export function Permission({ item, agent, engine, answer }: { item: Extract<ChatItem, { kind: 'permission' }>; agent: string; engine?: SeatEngine; answer: (allow: boolean, allowEdits?: boolean) => void }) {
+export function Permission({ item, agent, engine, answer }: { item: Extract<ChatItem, { kind: 'permission' }>; agent: string; engine?: SeatEngine; answer: Answer }) {
+  const questions = askedQuestions(item.toolName, item.input);
+  if (questions) return <Questions item={item} questions={questions} agent={agent} answer={answer} />;
   const summary = toolSummary(item.toolName, item.input);
   // An edit is approved seeing what it changes, not only the file's name (the streams pass the tool's input).
   const changes = toolChanges(item.input && typeof item.input === 'object' ? item.input : {});
@@ -106,11 +140,16 @@ export function Permission({ item, agent, engine, answer }: { item: Extract<Chat
   </div>;
 }
 
+/**
+ * Whether a message can be sent while the agent replies: Claude Code takes it into the reply under way (1.56.0,
+ * ClaudeStream.waiting). Codex, Gemini and custom agents answer one message at a time, so theirs waits in the box.
+ */
+export const joinsReply = (engine: SeatEngine) => engine === 'claude';
 /** `custom`: a custom agent's own name is used where its session is known (agentLabel). */
 export const AGENT = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', custom: 'Agent' } as const;
 const PHASE = (many: boolean): Record<RoundTableState['phase'], string> => ({ joining: many ? 'Catching the others up' : 'Catching the other agent up', answering: many ? 'All answering' : 'Both answering', discussing: 'Discussing', acting: 'Making the changes', idle: 'Your turn' });
 
-export interface ItemProps { item: ChatItem; results: Record<string, ToolResult>; agent: string; engine?: SeatEngine; author?: SeatEngine | 'planner'; answer: (requestId: string) => (allow: boolean, allowEdits?: boolean) => void; view: (url: string) => void; role?: string }
+export interface ItemProps { item: ChatItem; results: Record<string, ToolResult>; agent: string; engine?: SeatEngine; author?: SeatEngine | 'planner'; answer: (requestId: string) => Answer; view: (url: string) => void; role?: string }
 /**
  * Whether a message would draw the same: the store keeps a settled item's object while another streams, and the tool
  * results that matter are its own tool calls'. So a streamed piece, a keystroke in the message box or another channel's
@@ -150,14 +189,14 @@ export function useMergedThread(sources: SeatThread[], hideTracePrompts = false)
   return last.current.value;
 }
 /** What answers an approval card: the seat it came from, the request and the person's choice. */
-export type SeatAnswer = (seatId: string, requestId: string, allow: boolean, allowEdits?: boolean) => unknown;
+export type SeatAnswer = (seatId: string, requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>) => unknown;
 /**
  * Each seat's answer handler (ItemProps.answer), the same function for a seat every time and calling the latest `answer`,
  * so sameItem still holds while the approval of any seat is answerable.
  */
 export function seatAnswers(latest: { current: SeatAnswer }) {
   const made = new Map<string, ItemProps['answer']>();
-  return (seatId: string): ItemProps['answer'] => { let handler = made.get(seatId); if (!handler) { handler = (requestId) => (allow, allowEdits) => { void latest.current(seatId, requestId, allow, allowEdits); }; made.set(seatId, handler); } return handler; };
+  return (seatId: string): ItemProps['answer'] => { let handler = made.get(seatId); if (!handler) { handler = (requestId) => (allow, allowEdits, answers) => { void latest.current(seatId, requestId, allow, allowEdits, answers); }; made.set(seatId, handler); } return handler; };
 }
 export function useSeatAnswers(answer: SeatAnswer) {
   const latest = useRef(answer); latest.current = answer;
@@ -217,7 +256,7 @@ export const Item = memo(function Item({ item, results, agent, engine, author, a
     {item.streaming && <div className="chat-streaming"><Markdown text={item.streaming} /></div>}
   </div>;
   // Resolved at the click, so the handler (steady, see useSteady) uses the run current then, not at this draw.
-  if (item.kind === 'permission') return <Permission item={item} agent={agent} engine={engine} answer={(allow, allowEdits) => answer(item.id)(allow, allowEdits)} />;
+  if (item.kind === 'permission') return <Permission item={item} agent={agent} engine={engine} answer={(allow, allowEdits, answers) => answer(item.id)(allow, allowEdits, answers)} />;
   return <p className={`chat-notice ${item.error ? 'error' : ''}`}>{author ? `${agent}: ` : ''}{item.text}</p>;
 }, sameItem);
 

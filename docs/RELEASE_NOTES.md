@@ -1,5 +1,11 @@
 ## What's new
 
+1.56.0 lets you answer Claude's questions in a chat, and send Claude a message while it is still replying.
+
+- **Answer Claude's questions.** When Claude Code asked you something in a chat channel (its multiple-choice questions), Trace showed it as an approval with Allow and Deny. Allow sent no answer, so Claude was told you had not answered. Now the question shows with its options: choose one (or several, where Claude allows it), or choose **Other** and type your own, then **Send answer**. **Skip** tells Claude you won't answer. This also works on the phone, and the alert says the question instead of "Approve AskUserQuestion".
+  - **Full access still shows questions.** At Full access Claude Code asks no approvals, but its questions need you, so they still appear. A Round Table seat at Full access no longer answers them for you.
+- **Send while Claude works.** In a Claude Code chat, Send stays on while Claude replies. Your message joins the reply under way, as in Claude Code's own terminal, and the chat says working until Claude has answered everything you sent. If you press Stop with a message waiting, Claude stops the current step and then answers that message; the chat says so. Codex, Gemini and agents you added still take one message at a time.
+
 1.55.0 lets you choose OpenCode's model in Trace.
 
 - **Choose OpenCode's model.** An OpenCode chat's settings now have a **Model** list: the models `opencode models` prints, or another typed in. Trace sets it when the chat starts, the way OpenCode's chat accepts it, and stops with the reason if OpenCode doesn't confirm it. Leave it on **OpenCode's default** to keep the model from OpenCode's own settings. OpenCode's terminal channel still has no model setting, since its terminal takes none.
