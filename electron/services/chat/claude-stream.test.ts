@@ -91,6 +91,18 @@ describe('Claude chat protocol', () => {
     event('allowed'); event('allowed_warning'); event('allowed_warning'); event('rejected'); event('rejected');
     expect(events.map((item) => item.type)).toEqual(['notice', 'notice']);
   });
+  it('switches a running chat to Auto, and says so when a chat started at Auto is not in it', () => {
+    const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {}, 'edits');
+    stream.setPermissions('auto');
+    expect((written[0].request as { mode?: string }).mode).toBe('auto'); expect(stream.permissions()).toBe('auto');
+    const events: ChatEvent[] = []; const started = new ClaudeStream(() => {}, (event) => events.push(event), 'auto');
+    const init = (permissionMode: string) => started.push(JSON.stringify({ type: 'system', subtype: 'init', permissionMode, session_id: 's' }) + '\n');
+    init('default'); init('default');
+    expect(events.filter((event) => event.type === 'notice')).toEqual([{ type: 'notice', text: 'Claude did not start in Auto mode (it is in default mode): Claude’s own settings or this model leave Auto off, so it asks as usual.' }]);
+    const quiet: ChatEvent[] = []; const fine = new ClaudeStream(() => {}, (event) => quiet.push(event), 'auto');
+    fine.push(JSON.stringify({ type: 'system', subtype: 'init', permissionMode: 'auto', session_id: 's' }) + '\n');
+    expect(quiet.some((event) => event.type === 'notice')).toBe(false);
+  });
   it('puts the level back and tells the window when Claude refuses a change', () => {
     const events: ChatEvent[] = []; const written: Record<string, unknown>[] = [];
     const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), 'edits');

@@ -84,6 +84,8 @@ export class ClaudeStream implements ChatStream {
   /** Usage-limit notices already shown (limitNotice's key): each window's warning and its reset once. */
   private limitsSaid = new Set<string>();
   private modeChanged = false;
+  /** Whether a start at Auto has been checked against the mode Claude names in its first init. */
+  private autoSaid = false;
   /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). */
   constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID) {}
   private mode() { return this.level === 'ask' ? this.ownMode : CLAUDE_MODE[this.level]; }
@@ -162,7 +164,9 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     // Started with the person's own settings (no mode flag): that mode is what Ask returns to.
-    if (type === 'system' && message.subtype === 'init') { this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode); this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
+    if (type === 'system' && message.subtype === 'init') { this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
+      // Started at Auto, Claude names the mode it took: its settings (or the model) can turn Auto off, and then it asks as usual.
+      if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
     if (type === 'system' && message.subtype === 'background_tasks_changed') {
       // Only subagents hold a turn open: a background shell command may run for ever.
       this.agents = (Array.isArray(message.tasks) ? message.tasks as { task_type?: unknown }[] : []).filter((task) => task?.task_type === 'local_agent').length;

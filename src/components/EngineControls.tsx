@@ -4,7 +4,7 @@ import { hubCall, useHubStore } from '../state/hub-store';
 import { refreshClaudeProfiles, useAccountStore } from '../state/account-store';
 import type { AgentConfig, ChatEngineConfig, ClaudeCLIEngineConfig, CLIEngineConfig, PermissionLevel } from '../../shared/types';
 import { CustomAgentControls } from './agents/CustomAgentControls';
-import { PERMISSION_LABEL, PERMISSION_LEVELS, permissionHelp, withPermissions } from '../runtime/permissions';
+import { PERMISSION_LABEL, levelsFor, permissionHelp, withPermissions } from '../runtime/permissions';
 import { CodexModelPicker } from './CodexModelPicker';
 import { GeminiModelPicker } from './GeminiModelPicker';
 import { MAX_MODEL_LENGTH, MAX_TOKEN_SETTING, modelValue, permissionLevel } from '../../shared/schemas';
@@ -78,7 +78,7 @@ function BuiltInControls({ id, config, directory, onChange }: { id: string; conf
     <div className="engine-controls">
       <label className="model-control ui-field">Permissions
         <select aria-label={`${config.engine} permissions`} value={permissions} onChange={(event) => onChange(withPermissions(config, event.target.value as PermissionLevel))}>
-          {PERMISSION_LEVELS.map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
+          {levelsFor(config.engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select>
         <small className="ui-hint">{permissionHelp(config.engine, permissions, config.chat === true)} {config.chat ? 'A running chat can also change this from its message box.' : 'Applies when the channel starts.'}</small>
       </label>

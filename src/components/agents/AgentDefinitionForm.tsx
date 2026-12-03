@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Braces, ListChecks, Play, Save } from 'lucide-react';
 import type { AgentList, AgentTestResult } from '../../../shared/agents';
 import { workbench } from '../../runtime/workbench';
-import { PERMISSION_LABEL, PERMISSION_LEVELS } from '../../runtime/permissions';
+import { BASIC_LEVELS, PERMISSION_LABEL } from '../../runtime/permissions';
 import { BLANK, checkDraft, draftFrom, draftText, envFromLines, envToLines, field, fromLines, idFrom, setField, toLines, type Draft } from './definition-form-model';
 
 /** A textarea of one argument (or pattern) per line, bound to a list in the draft. */
@@ -54,7 +54,7 @@ export function AgentDefinitionForm({ initial, editing, problems: given = [], no
       </Section>
       <Section title="Permissions">
         <label className="update-checkbox"><input type="checkbox" aria-label="It has permission levels" checked={level} onChange={(event) => change(setField(draft, ['permissions'], event.target.checked ? { ask: [], edits: [], full: [] } : undefined))} />It has flags for how much it may do without asking</label>
-        {level && PERMISSION_LEVELS.map((item) => <Lines key={item} label={`${PERMISSION_LABEL[item]}: arguments`} draft={draft} path={['permissions', item]} onChange={change} rows={1} />)}
+        {level && BASIC_LEVELS.map((item) => <Lines key={item} label={`${PERMISSION_LABEL[item]}: arguments`} draft={draft} path={['permissions', item]} onChange={change} rows={1} />)}
         {!level && <small className="ui-hint">Without these, the channel has no permission setting and the program asks as it is set up to.</small>}
       </Section>
       <Section title="Needs you and Done">
@@ -75,7 +75,7 @@ export function AgentDefinitionForm({ initial, editing, problems: given = [], no
       <Section title="Chat and Round Tables">
         <label className="update-checkbox"><input type="checkbox" aria-label="It speaks the Agent Client Protocol" checked={acp !== undefined} onChange={(event) => change(setField(draft, ['acp'], event.target.checked ? { args: ['acp'] } : undefined))} />It has an Agent Client Protocol (ACP) server, so it can be a chat and sit at a Round Table</label>
         {acp && <Lines label="Start it as an ACP server with (one argument per line)" hint="Such as acp, or --experimental-acp. Empty when the program is the server itself." draft={draft} path={['acp', 'args']} onChange={change} rows={1} />}
-        {acp && PERMISSION_LEVELS.map((item) => <label key={item} className="ui-field">{`${PERMISSION_LABEL[item]}: its mode`}<input aria-label={`${PERMISSION_LABEL[item]} mode`} spellCheck={false} placeholder={item === 'ask' ? 'plan' : item === 'edits' ? 'accept-edits' : 'auto'} value={acp.modes?.[item] ?? ''} onChange={(event) => { const value = event.target.value.trim(); const modes = { ...acp.modes }; if (value) modes[item] = value; else delete modes[item]; change(setField(draft, ['acp', 'modes'], modes)); }} /></label>)}
+        {acp && BASIC_LEVELS.map((item) => <label key={item} className="ui-field">{`${PERMISSION_LABEL[item]}: its mode`}<input aria-label={`${PERMISSION_LABEL[item]} mode`} spellCheck={false} placeholder={item === 'ask' ? 'plan' : item === 'edits' ? 'accept-edits' : 'auto'} value={acp.modes?.[item] ?? ''} onChange={(event) => { const value = event.target.value.trim(); const modes = { ...acp.modes }; if (value) modes[item] = value; else delete modes[item]; change(setField(draft, ['acp', 'modes'], modes)); }} /></label>)}
         {acp && <small className="ui-hint">Optional: the session mode ids it lists for each level. Ask’s is also a reviewer’s at a Round Table, so give it a read-only one when it has one. A level with none stays in the mode it starts in.</small>}
       </Section>
       <Section title="More">
