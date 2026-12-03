@@ -645,6 +645,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       const windows = app ? app.windows() : [];
       for (const window of windows) console.error('Visible state at failure:\n' + await window.evaluate(() => [...document.querySelectorAll('.account-terminal, .xterm-rows, [role="alert"], .session-error')].map((node) => `[${node.className || node.getAttribute('role')}] ${node.textContent.trim().slice(-1500)}`).join('\n')));
     } catch { /* The window may already be gone. */ }
+    // The terminal output Trace received last, escapes shown, so a missing echo shows what came instead.
+    try {
+      const window = app && app.windows()[0];
+      if (window) console.error('Last terminal output:', JSON.stringify(await window.evaluate(() => (window.testEvents ?? []).filter((event) => event.type === 'data').map((event) => event.data).join('').slice(-4000))));
+    } catch { /* The window may already be gone. */ }
     // Resize diagnostics: size reports so far, then a direct resize of the first running session.
     try {
       const window = app && app.windows()[0];
