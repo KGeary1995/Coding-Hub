@@ -705,7 +705,7 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
     const catalog = await within(Promise.resolve().then(() => modelCatalog.execute({ action: 'codex-models', directory: cwd ?? null })));
     models = (catalog?.models ?? []).filter((item) => !item.hidden || item.model === config.model).map((item) => ({ id: item.model, name: item.displayName || modelLabel(item.model), ...(item.reasoningEfforts.length ? { efforts: item.reasoningEfforts } : {}) }));
   } else models = ((await within(geminiModels()))?.models ?? []).map((item) => ({ id: item.model, name: item.displayName }));
-  const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId) ?? { models: false, permissions: false } } : null;
+  const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId, isChatRun(config)) ?? { models: false, permissions: false } } : null;
   return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : {}), models, ...(agent ? { agent } : {}) };
 }
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */

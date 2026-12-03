@@ -1,5 +1,10 @@
 ## What's new
 
+1.55.0 lets you choose OpenCode's model in Trace.
+
+- **Choose OpenCode's model.** An OpenCode chat's settings now have a **Model** list: the models `opencode models` prints, or another typed in. Trace sets it when the chat starts, the way OpenCode's chat accepts it, and stops with the reason if OpenCode doesn't confirm it. Leave it on **OpenCode's default** to keep the model from OpenCode's own settings. OpenCode's terminal channel still has no model setting, since its terminal takes none.
+  - **To get the list,** add `"models": { "listArgs": ["models"] }` to OpenCode's definition under **Agent setup → Agents** (docs/custom-agents.md). Any custom agent with a chat can now list models for its chat alone, without a terminal model argument.
+
 1.54.0 fixes blank gaps in terminal channels on Windows, and explains how to add OpenCode as an agent.
 
 - **Fewer blank gaps in Windows terminals.** Trace's terminals did not know they ran on Windows' console. When a channel grew taller, for example when a notice under it closed or the window got bigger, the new rows stayed empty instead of showing earlier lines again. They now show those lines.

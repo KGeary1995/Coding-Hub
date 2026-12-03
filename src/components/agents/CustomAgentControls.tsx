@@ -39,7 +39,7 @@ export function CustomAgentControls({ config, directory = null, onChange }: { co
       <small className="ui-hint">{chat ? permissionHelp('custom', permissionLevel(config), true, agent.look.name) : `Starts ${agent.look.name} with the arguments its definition gives this level. Applies when the channel starts.`}</small>
     </label>}
     {definition && !definition.permissions && !chat && <p className="control-note">This agent has no permission levels in Trace. It asks, or not, as its own settings say.</p>}
-    {definition?.models && <label className="model-control ui-field">Model
+    {definition?.models && (chat ? definition.acp : definition.models.arg) && <label className="model-control ui-field">Model
       <select aria-label={`${agent.look.name} model`} value={known && !other ? config.model : 'other'} onChange={(event) => { const value = event.target.value; setOther(value === 'other'); if (value !== 'other') onChange({ ...config, model: value }); }}>
         <option value="">{agent.look.name}’s default</option>
         {models.map((model) => <option key={model} value={model}>{model}</option>)}

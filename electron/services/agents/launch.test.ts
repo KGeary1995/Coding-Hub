@@ -53,6 +53,8 @@ describe('custom agent launch', () => {
   it('refuses a model or conversation the definition can’t take, or one that could read as a flag', () => {
     const bare = { ...aider, models: undefined, resume: undefined };
     expect(() => buildCustomLaunch({ definition: bare, config: config({ model: 'x' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/takes no model/);
+    // Models for its chat only (no arg): its terminal takes none.
+    expect(() => buildCustomLaunch({ definition: { ...bare, models: { listArgs: ['models'] }, acp: { args: ['acp'] } }, config: config({ model: 'x' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/takes no model setting in its terminal/);
     expect(() => buildCustomLaunch({ definition: bare, config: config({ resumeId: 'c' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/can’t continue/);
     expect(() => buildCustomLaunch({ definition: aider, config: config({ model: '--yes' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/can’t be used/);
   });

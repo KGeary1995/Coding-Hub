@@ -56,7 +56,7 @@ export const agentDefinitionSchema = z.object({
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour such as #7c9cff.').optional(),
   program: z.object({ command: programCommand, args: args().optional() }).strict(),
   version: z.object({ args: args() }).strict().optional(),
-  models: z.object({ choices: z.array(z.string().regex(AGENT_MODEL)).max(50).optional(), listArgs: args().nullable().optional(), arg: args(['model']) }).strict().optional(),
+  models: z.object({ choices: z.array(z.string().regex(AGENT_MODEL)).max(50).optional(), listArgs: args().nullable().optional(), arg: args(['model']).optional() }).strict().optional(),
   permissions: z.object({ ask: args(), edits: args(), full: args() }).strict().optional(),
   resume: z.object({ args: args(['id']), listArgs: args().nullable().optional() }).strict().optional(),
   firstRequest: z.object({ args: args(['prompt']) }).strict().optional(),
@@ -77,7 +77,9 @@ export const agentDefinitionSchema = z.object({
 }).strict().superRefine((definition, context) => {
   // A claude-json file reaches the program only through {file}; codex-toml takes Codex's own --config arguments.
   if (definition.mcp?.format === 'claude-json' && !definition.mcp.args?.some((value) => value.includes('{file}'))) context.addIssue({ code: 'custom', path: ['mcp', 'args'], message: 'claude-json needs args with {file}, such as ["--mcp-config", "{file}"].' });
-  if (definition.models && !definition.models.arg.some((value) => value.includes('{model}'))) context.addIssue({ code: 'custom', path: ['models', 'arg'], message: 'models.arg needs {model}, such as ["--model", "{model}"].' });
+  if (definition.models?.arg && !definition.models.arg.some((value) => value.includes('{model}'))) context.addIssue({ code: 'custom', path: ['models', 'arg'], message: 'models.arg needs {model}, such as ["--model", "{model}"].' });
+  // Without arg the models are its chat's only (Trace sets them over ACP), so a definition without acp needs arg.
+  if (definition.models && !definition.models.arg && !definition.acp) context.addIssue({ code: 'custom', path: ['models', 'arg'], message: 'models needs arg, such as ["--model", "{model}"], unless the agent has acp: then its chat takes the model.' });
   if (definition.resume && !definition.resume.args.some((value) => value.includes('{id}'))) context.addIssue({ code: 'custom', path: ['resume', 'args'], message: 'resume.args needs {id}.' });
   if (definition.instructions && 'args' in definition.instructions && !definition.instructions.args.some((value) => value.includes('{text}'))) context.addIssue({ code: 'custom', path: ['instructions', 'args'], message: 'instructions.args needs {text}.' });
 });
@@ -132,7 +134,7 @@ Rules:
 - program.command: the program's name on PATH (or a full path), never a shell, .cmd or .bat. Arguments are arrays of strings.
 - Placeholders, replaced inside one argument: {model} in models.arg, {id} in resume.args, {prompt} in firstRequest.args, {file} in mcp.args, {text} in instructions.args. No others.
 - Every field but schema, id, name and program is optional: leave out what the help text does not show.
-- models.choices: model names the help lists. models.listArgs: arguments that print one model per line, or null.
+- models.choices: model names the help lists. models.listArgs: arguments that print one model per line, or null. models.arg may be left out when only acp takes a model (its terminal has no model option).
 - permissions: arguments for ask (asks before edits and commands), edits (edits files without asking), full (never asks). Leave permissions out unless the help shows such flags.
 - resume.args: arguments to continue a conversation, with {id} for its ID.
 - status: how Trace tells the agent waits or finished a turn. osc: true when it sends terminal notifications (OSC 9/777/99). waiting: regexes for its approval questions. turnEnd: regexes for its idle prompt line. quietSeconds: 2-60 seconds of no output that mean the turn ended (4 is a good default), 0 for off.
