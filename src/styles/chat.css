@@ -129,7 +129,7 @@
 .chat-confirm { margin-bottom: 8px; }
 .chat-confirm p { margin: 0 0 8px; }
 .chat-permissions { flex-shrink: 0; height: 40px; max-width: 132px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg-muted); font: 500 13px/16px var(--tr-font-ui); }
-.chat-permissions.edits { color: var(--tr-fg); }
+.chat-permissions.edits, .chat-permissions.auto { color: var(--tr-fg); }
 .chat-permissions.full { color: var(--tr-st-limit); border-color: var(--tr-st-limit); }
 /* In a tile of 420 px or less (columns) the message box and Send take a row of their own under the other buttons
    (48 px is Send and its gap). Beside them the level was cut to "Allow e" and, under 300 px, the hint to four letters. */
