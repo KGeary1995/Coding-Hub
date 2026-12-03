@@ -11,6 +11,20 @@ function codex(options: import('./codex-stream').CodexThreadOptions = { cwd: '/p
   return { stream, sent, events, reply, notify };
 }
 
+describe('Codex reports after a turn ended (T3 Code checklist: work outliving a turn)', () => {
+  it('shows no text or items that arrive once the turn is over, so the chat is not left working', () => {
+    const { stream, sent, events, reply, notify } = codex(); stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });
+    stream.send('one', []); reply((sent.at(-1) as { id: number }).id, { turn: { id: 'u1' } });
+    notify('item/agentMessage/delta', { itemId: 'm1', delta: 'Hi' }); notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    const before = events.length;
+    notify('item/agentMessage/delta', { itemId: 'm2', delta: 'late' }); notify('item/started', { item: { id: 'c1', type: 'commandExecution', command: 'ls' } });
+    expect(events.slice(before)).toEqual([]);
+    // The next turn shows its text again.
+    stream.send('two', []); notify('item/agentMessage/delta', { itemId: 'm3', delta: 'Back' });
+    expect(events.at(-1)).toEqual({ type: 'delta', messageId: 'm3', text: 'Back' });
+  });
+});
+
 describe('Codex chat compaction (1.43.0)', () => {
   it('compacts the thread with thread/compact/start, and its turn ends the way a message’s does', () => {
     const { stream, sent, events, reply, notify } = codex(); stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });

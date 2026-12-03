@@ -78,8 +78,8 @@ export function ToolCard({ block, result }: { block: Extract<ChatBlock, { type: 
   const input = block.input && typeof block.input === 'object' ? block.input : {};
   const summary = toolSummary(block.name, input);
   const changes = toolChanges(input);
-  return <details className={`chat-tool ${result?.isError ? 'error' : ''} ${result ? 'done' : 'running'}`}>
-    <summary><ChevronRight size={13} className="chat-chevron" aria-hidden="true" /><strong>{block.name}</strong><span className="chat-tool-summary" title={summary}>{summary}</span><span className="chat-tool-state">{!result ? 'running…' : result.isError ? 'failed' : 'done'}</span></summary>
+  return <details className={`chat-tool ${result?.isError ? 'error' : ''} ${result?.ended ? 'ended' : result ? 'done' : 'running'}`}>
+    <summary><ChevronRight size={13} className="chat-chevron" aria-hidden="true" /><strong>{block.name}</strong><span className="chat-tool-summary" title={summary}>{summary}</span><span className="chat-tool-state">{!result ? 'running…' : result.ended ? 'no result' : result.isError ? 'failed' : 'done'}</span></summary>
     {/* A command in full, as the summary line cuts it short; a file change as removed and added text; else the input. */}
     {changes ?? (block.name === 'Bash' ? summary && <pre className="chat-tool-input">{summary}</pre> : <pre className="chat-tool-input">{JSON.stringify(input, null, 2).slice(0, 4000)}</pre>)}
     {result && (result.text || result.image) && <pre className="chat-tool-output">{result.text || '(an image)'}</pre>}

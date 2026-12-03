@@ -1,5 +1,13 @@
 ## What's new
 
+1.57.1 makes chats end their turns cleanly with every agent.
+
+- **No more cards stuck on "running".** When a reply ends, or a chat stops, a tool step that never reported back now shows as ended with no result, instead of spinning forever.
+- **Claude's helpers keep their approvals.** When Claude ends its own turn while one of its helper agents is still waiting for your approval, that approval stays open instead of being closed early.
+- **OpenCode and other added agents.** An approval left open when the agent's turn ends is withdrawn, so a late click can't answer something the agent no longer waits for. And when an agent offers only lasting choices (always allow, always deny), Allow now allows instead of being refused.
+- **Codex.** Reports that arrive after Codex has finished a turn no longer add text to the next one.
+- **Gemini.** The help for a Gemini chat's **Allow edits** now says that Trace also lets it run safe commands (looking at the project, its tests and build) unless Preferences turn that off.
+
 1.57.0 brings ideas from T3 Code, another open-source app for running coding agents, to Trace's chats.
 
 - **Chats pick up after an update.** Running chats no longer stop an update from installing. Trace closes them and starts them again on their conversations, and a chat that was in the middle of a reply is asked to check what it had done and carry on. This is skipped for a chat waiting for your approval or answer, one you stopped, and a Round Table (which still has to be stopped before an update). It needs **Start channels again when Trace opens** (Settings → Preferences), which is on unless you turned it off.

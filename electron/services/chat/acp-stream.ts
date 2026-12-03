@@ -208,6 +208,8 @@ export class AcpStream implements ChatStream {
     this.request('session/prompt', { sessionId: this.sessionId, prompt }, (response) => {
       if (count !== this.turn.count) return;
       this.flush(); this.turn.busy = false;
+      // Approvals the turn left open no longer belong to anything: withdrawn (cancelled), so the person is not asked about a turn that is over.
+      for (const requestId of [...this.approvals.keys()]) { const pending = this.approvals.get(requestId)!; this.approvals.delete(requestId); this.line({ jsonrpc: '2.0', id: pending.id, result: { outcome: { outcome: 'cancelled' } } }); this.emit({ type: 'permission-done', requestId }); }
       // A mode asked for during the turn (a table's roles, the person's level) is set before the next one.
       this.applyMode();
       const result = record(response.result); const stop = text(result.stopReason);
@@ -228,7 +230,8 @@ export class AcpStream implements ChatStream {
   answer(requestId: string, allow: boolean, _allowEdits = false, _answers?: Record<string, string>, _reason?: string, shown = true) {
     const pending = this.approvals.get(requestId); if (!pending) return false;
     this.approvals.delete(requestId);
-    const option = pending.options.find((item) => item.kind === (allow ? 'allow_once' : 'reject_once'));
+    // An agent may offer only the lasting kind (ACP's allow_always / reject_always): that one, rather than cancelling, which refuses an allow.
+    const option = pending.options.find((item) => item.kind === (allow ? 'allow_once' : 'reject_once')) ?? pending.options.find((item) => item.kind === (allow ? 'allow_always' : 'reject_always'));
     this.line({ jsonrpc: '2.0', id: pending.id, result: { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } } });
     if (shown) this.emit({ type: 'permission-done', requestId });
     return true;

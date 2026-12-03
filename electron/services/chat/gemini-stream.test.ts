@@ -210,6 +210,17 @@ describe('a Gemini chat that may edit (lead or driver)', () => {
     full.reply('session/prompt', { stopReason: 'end_turn' }); full.stream.setReadOnly(true); full.switched(); full.stream.send('Review.', []);
     full.ask(9); expect(full.events.at(-1)).toMatchObject({ type: 'permission', toolName: 'Shell' });
   });
+  it('answers with the lasting option when that is all the agent offers, and withdraws approvals a finished turn left open (T3 Code checklist)', () => {
+    const lasting = peer(); lasting.open(); lasting.stream.send('Check.', []);
+    lasting.push({ id: 11, method: 'session/request_permission', params: { ...REQUEST, toolCall: { ...REQUEST.toolCall, rawInput: { CommandLine: 'npm install left-pad' }, title: 'npm install left-pad' }, options: [{ optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'never', name: 'Never', kind: 'reject_always' }] } });
+    const asked = lasting.events.find((event) => event.type === 'permission') as Extract<ChatEvent, { type: 'permission' }>;
+    lasting.stream.answer(asked.requestId, true); expect(lasting.written.at(-1)).toEqual({ jsonrpc: '2.0', id: 11, result: { outcome: { outcome: 'selected', optionId: 'always' } } });
+    const left = peer(); left.open(); left.stream.send('Check.', []);
+    left.ask(12, { CommandLine: 'npm install left-pad' }); expect(left.stream.awaiting()).toBe(true);
+    left.reply('session/prompt', { stopReason: 'end_turn' });
+    expect(left.stream.awaiting()).toBe(false); expect(left.written.find((item) => item.id === 12)).toEqual({ jsonrpc: '2.0', id: 12, result: { outcome: { outcome: 'cancelled' } } });
+    expect(left.events.some((event) => event.type === 'permission-done')).toBe(true);
+  });
   it('at Allow edits runs a safe command written exactly and Trace’s own tools without asking, as a Gemini terminal does (1.44.1)', () => {
     const edits = peer(); edits.open(); edits.stream.send('Check.', []);
     const allowed = (id: number) => edits.written.at(-1)?.id === id && JSON.stringify(edits.written.at(-1)).includes('"optionId":"allow"');

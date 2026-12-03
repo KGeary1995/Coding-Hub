@@ -110,6 +110,16 @@ describe('Claude chat protocol', () => {
     fine.push(JSON.stringify({ type: 'system', subtype: 'init', permissionMode: 'auto', session_id: 's' }) + '\n');
     expect(quiet.some((event) => event.type === 'notice')).toBe(false);
   });
+  it('says which requests Claude still waits on when a reply ends, so their cards stay answerable (a background subagent)', () => {
+    const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));
+    stream.send('go', []);
+    stream.push(JSON.stringify({ type: 'control_request', request_id: 'sub1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } }) + '\n');
+    stream.push(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n');
+    expect(events.find((event) => event.type === 'done')).toEqual({ type: 'done', isError: false, error: null, open: ['sub1'] });
+    stream.answer('sub1', true); stream.send('again', []);
+    stream.push(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n');
+    expect(events.filter((event) => event.type === 'done').at(-1)).toEqual({ type: 'done', isError: false, error: null });
+  });
   it('puts the level back and tells the window when Claude refuses a change', () => {
     const events: ChatEvent[] = []; const written: Record<string, unknown>[] = [];
     const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), 'edits');

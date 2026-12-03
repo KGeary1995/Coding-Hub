@@ -8,7 +8,17 @@ export type ChatItem =
   | { kind: 'assistant'; id: string; order?: number; blocks: ChatBlock[]; streaming: string }
   | { kind: 'permission'; id: string; order?: number; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean; answer: 'allowed' | 'denied' | 'closed' | null }
   | { kind: 'notice'; id: string; order?: number; text: string; error: boolean };
-export interface ToolResult { text: string; isError: boolean; image: boolean }
+/** `ended`: no result came before the reply or the run ended (stopped, crashed): the card says so instead of running for ever. */
+export interface ToolResult { text: string; isError: boolean; image: boolean; ended?: boolean }
+/**
+ * Tool calls with no result when a reply or run ends get an ended result (T3 Code: every way a turn ends settles its
+ * open tool calls). One that reports later (a background task) still replaces it.
+ */
+function endTools(current: ChatThread): Record<string, ToolResult> {
+  const results = { ...current.results };
+  for (const item of current.items) if (item.kind === 'assistant') for (const block of item.blocks) if (block.type === 'tool' && !results[block.id]) results[block.id] = { text: '', isError: false, image: false, ended: true };
+  return results;
+}
 /** `table`: the Round Table this chat leads, if any. */
 export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; table?: RoundTableState | null }
 
@@ -79,7 +89,7 @@ export function chatStarted(sessionId: string, runId: string, resumed: boolean, 
     ? { ...current, runId, busy: false, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }
     : { ...EMPTY, runId, items: resumed ? [{ kind: 'notice', order: ++counter, id: nextId(), text: `Resumed a saved conversation. Earlier messages are in ${agent}’s history; new ones appear here.`, error: false }] : [] });
 }
-export function chatEnded(sessionId: string) { update(sessionId, (current) => ({ ...current, busy: false, items: current.items.map((item) => item.kind === 'permission' && !item.answer ? { ...item, answer: 'closed' } : item) })); }
+export function chatEnded(sessionId: string) { update(sessionId, (current) => ({ ...current, busy: false, results: endTools(current), items: current.items.map((item) => item.kind === 'permission' && !item.answer ? { ...item, answer: 'closed' } : item) })); }
 /**
  * Another computer's chat threads share this store under `computerId:sessionId` keys (linkedChatKey); this computer's
  * session ids never hold a colon.
@@ -155,9 +165,10 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       // `settled` ends a reply Claude started by itself: the same for what the thread shows, and it carries no error.
       case 'done': case 'settled': {
         // Streamed text that never got its final message (an interruption) stays as it was.
-        // An approval still open when its reply ended no longer belongs to anything.
-        const settled = items.map((item) => item.kind === 'assistant' && item.streaming ? { ...item, blocks: [...item.blocks, { type: 'text' as const, text: item.streaming }], streaming: '' } : item.kind === 'permission' && !item.answer ? { ...item, answer: 'closed' as const } : item);
-        return { ...current, busy: false, items: event.type === 'done' && event.isError && event.error ? [...settled, { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
+        // An approval still open when its reply ended no longer belongs to anything, unless the agent says it still waits on it (`open`).
+        const open = new Set(event.open ?? []);
+        const settled = items.map((item) => item.kind === 'assistant' && item.streaming ? { ...item, blocks: [...item.blocks, { type: 'text' as const, text: item.streaming }], streaming: '' } : item.kind === 'permission' && !item.answer && !open.has(item.id) ? { ...item, answer: 'closed' as const } : item);
+        return { ...current, busy: false, results: endTools(current), items: event.type === 'done' && event.isError && event.error ? [...settled, { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
       }
       // A newer Trace on a linked computer may send events this version does not know: they leave the thread as it is.
       default: return current;
