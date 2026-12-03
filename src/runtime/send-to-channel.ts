@@ -1,5 +1,6 @@
 import { isChatRun, type Session } from '../../shared/types';
 import { chatFailed, chatSent, useChatStore } from '../state/chat-store';
+import { undoNoteSent, withUndoNote } from '../state/undo-store';
 import { submitTerminal } from './terminals';
 
 /**
@@ -13,7 +14,7 @@ export async function sendToChannel(session: Session, text: string): Promise<boo
   const table = useChatStore.getState().threads[session.id]?.table;
   // A hierarchy's lead is marked busy by its chain, not by this message.
   chatSent(session.id, text, [], table?.kind !== 'hierarchy');
-  const result = await window.codingHub.chat(table ? { action: 'table-send', sessionId: session.id, runId, text, images: [] } : { action: 'send', sessionId: session.id, runId, text, images: [] }).catch(() => null);
-  if (!result?.ok) chatFailed(session.id, result && !result.ok ? result.error.message : 'The message could not be sent.');
+  const result = await window.codingHub.chat(table ? { action: 'table-send', sessionId: session.id, runId, text, images: [] } : { action: 'send', sessionId: session.id, runId, text: withUndoNote(session.id, text), images: [] }).catch(() => null);
+  if (!result?.ok) chatFailed(session.id, result && !result.ok ? result.error.message : 'The message could not be sent.'); else if (!table) undoNoteSent(session.id);
   return Boolean(result?.ok);
 }

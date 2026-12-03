@@ -34,6 +34,14 @@ describe('Codex chat permissions', () => {
     expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' } } });
     stream.send('three', []); expect((sent.at(-1)!.params as Record<string, unknown>).sandboxPolicy).toBeUndefined();
   });
+  it('takes Auto (Claude’s alone, set for every seat at a Round Table) as Ask, never as full access', () => {
+    const { stream, sent, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'full' });
+    stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });
+    stream.setPermissions('auto'); stream.send('one', []);
+    expect(stream.permissions()).toBe('ask'); expect(sent.at(-1)).toMatchObject({ method: 'turn/start' });
+    expect((sent.at(-1)!.params as { approvalPolicy?: unknown }).approvalPolicy).not.toBe('never');
+    expect(new CodexStream(() => {}, () => {}, { cwd: '/p', model: '', reasoningEffort: null, permissions: 'auto' }).permissions()).toBe('ask');
+  });
   it('puts back the level Codex last accepted when a turn refuses a new one, and sends the policy again', () => {
     const { stream, sent, events, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'ask' });
     stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, approvalPolicy: 'on-request', sandbox: { type: 'workspaceWrite' } });

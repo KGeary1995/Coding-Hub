@@ -5,9 +5,9 @@ import type { PermissionLevel } from '../../../shared/types';
 import { modelLabel } from '../../../shared/model-name';
 import { workbench } from '../../runtime/workbench';
 
-const PERMISSIONS: [PermissionLevel, string][] = [['ask', 'Ask'], ['edits', 'Allow edits'], ['full', 'Full access']];
+const PERMISSIONS: [PermissionLevel, string][] = [['ask', 'Ask'], ['edits', 'Allow edits'], ['auto', 'Auto'], ['full', 'Full access']];
 /** What a permission level lets the agent do, in a line (as on the phone). */
-const PERMISSION_NOTE: Record<PermissionLevel, string> = { ask: 'The agent asks before edits and commands.', edits: 'The agent edits files in the project without asking.', full: 'The agent never asks: any command, any file. Use it only for work you trust.' };
+const PERMISSION_NOTE: Record<PermissionLevel, string> = { ask: 'The agent asks before edits and commands.', edits: 'The agent edits files in the project without asking.', auto: 'Claude decides: routine work without asking, and it asks about anything risky.', full: 'The agent never asks: any command, any file. Use it only for work you trust.' };
 const ENGINE_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', custom: 'Agent', shell: 'Terminal' } as const;
 /** Codex's usual levels, for a model that lists none. */
 const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh'];
@@ -52,7 +52,7 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
     <fieldset disabled={saving} className="linked-settings-fields">
       <label className="ui-field">Name<input value={title} maxLength={100} autoComplete="off" spellCheck={false} onChange={(event) => setTitle(event.target.value)} /></label>
       {agent && (levels
-        ? <label className="ui-field">Permissions<select value={permissions} onChange={(event) => setPermissions(event.target.value as PermissionLevel)}>{PERMISSIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{permissions && <small className="muted">{PERMISSION_NOTE[permissions]}</small>}</label>
+        ? <label className="ui-field">Permissions<select value={permissions} onChange={(event) => setPermissions(event.target.value as PermissionLevel)}>{PERMISSIONS.filter(([value]) => value !== 'auto' || now.engine === 'claude').map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{permissions && <small className="muted">{PERMISSION_NOTE[permissions]}</small>}</label>
         : <p className="control-note">This agent has no permission levels in Trace. It asks, or not, as its own settings say.</p>)}
       {agent && (!takesModel ? <p className="control-note">{cli} takes no model setting in Trace.</p>
         : now.models.length ? <label className="ui-field">Model<select value={model} disabled={now.running} onChange={(event) => setModel(event.target.value)}>

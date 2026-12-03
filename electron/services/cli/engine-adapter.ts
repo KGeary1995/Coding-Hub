@@ -66,7 +66,7 @@ export function launchedLevel(config: CLIEngineConfig, engine: EngineInfo): Perm
   return config.permissions === undefined && !engine.supportsPermissions ? 'ask' : permissionLevel(config);
 }
 /** Claude's modes per level; `ask` keeps the person's own settings. Codex chats take theirs in the app-server protocol. */
-export const CLAUDE_MODE = { edits: 'acceptEdits', full: 'bypassPermissions' } as const;
+export const CLAUDE_MODE = { edits: 'acceptEdits', auto: 'auto', full: 'bypassPermissions' } as const;
 /**
  * The launch flags for a channel's permission level. A Claude chat may also be switched to full access while it runs,
  * which Claude allows only when started with --allow-dangerously-skip-permissions (that flag alone changes nothing).

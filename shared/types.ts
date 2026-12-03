@@ -6,7 +6,9 @@ export type ReasoningEffort = string;
  * Codex asks only when it needs to (on-request) and writes in the workspace. full: no prompts at all (Claude's
  * bypassPermissions; Codex never asks, full access).
  */
-export type PermissionLevel = 'ask' | 'edits' | 'full';
+export type PermissionLevel = 'ask' | 'edits' | 'auto' | 'full';
+/** The levels every agent has; Auto is Claude Code's own mode (basicLevel in schemas.ts turns it into Ask for any other agent). */
+export type BasicLevel = Exclude<PermissionLevel, 'auto'>;
 
 export interface ClaudeCLIEngineConfig {
   engine: 'claude';
