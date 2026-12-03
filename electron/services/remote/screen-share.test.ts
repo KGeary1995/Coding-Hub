@@ -8,7 +8,7 @@ import path from 'node:path';
 
 const login: { openAtLogin: boolean; args: string[] }[] = [];
 vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '1.27.0', getAppPath: () => '', setLoginItemSettings: (settings: { openAtLogin: boolean; args: string[] }) => login.push(settings) } }));
-const { commandLine, elevatedScript, powershellText, registerTaskScript, removeTaskScript, ScreenShare, TASK_NAME } = await import('./screen-share');
+const { ADMIN_ERROR_FILE, commandLine, elevatedScript, notedScript, powershellText, registerTaskScript, removeTaskScript, ScreenShare, TASK_NAME } = await import('./screen-share');
 const { SHARE_FILE } = await import('./screen-service-server');
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -151,7 +151,7 @@ describe('sharing the screen as administrator', () => {
     expect(run.status).toBe(0); expect(JSON.parse(run.stdout)).toEqual(args);
   });
   it.runIf(process.platform === 'win32')('writes scripts PowerShell can read (parsed only, not run)', () => {
-    for (const script of [registerTaskScript('C:\\Trace\\resources\\app\\dist-electron\\native\\trace-input.exe', 'ab12', 'PC\\me'), removeTaskScript(), elevatedScript(removeTaskScript())]) {
+    for (const script of [registerTaskScript('C:\\Trace\\resources\\app\\dist-electron\\native\\trace-input.exe', 'ab12', 'PC\\me'), removeTaskScript(), elevatedScript(notedScript(removeTaskScript(), 'run-1'))]) {
       const check = `$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(script, 'utf16le').toString('base64')}')), [ref]$null, [ref]$errors); $errors.Count`;
       expect(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', check], { encoding: 'utf8' }).trim()).toBe('0');
     }
@@ -184,6 +184,28 @@ describe('sharing the screen as administrator', () => {
     fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled: true }));
     await expect(screen.set(true, true)).rejects.toThrow(/did not give permission/);
     expect(JSON.parse(fs.readFileSync(path.join(root, SHARE_FILE), 'utf8'))).toEqual({ enabled: true }); expect(calls.some((call) => call.file === 'schtasks.exe')).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')("keeps the administrator step's error with its run id, and reads back only that run's", () => {
+    // Run, not elevated, with the helper's folder replaced by a temporary one (Windows sets ProgramFiles itself), so nothing real is touched.
+    const files = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-files-')); const folder = path.join(files, 'Trace Input'); fs.mkdirSync(folder); cleanup.push(() => fs.rmSync(files, { recursive: true, force: true }));
+    const script = notedScript("$ErrorActionPreference = 'Stop'\nthrow 'The helper changed before it could be copied, so nothing was set up.'", 'run-7').replace("Join-Path $env:ProgramFiles 'Trace Input'", `'${folder}'`);
+    expect(script).toContain(folder);
+    const powershell = () => spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8' });
+    expect(powershell().status).toBe(1);
+    const screen = new ScreenShare(files, () => 'pc', async () => ({ code: 0, output: '' }) as never); screen.helperFolder = () => folder;
+    expect(screen.adminError('run-7')).toBe('The helper changed before it could be copied, so nothing was set up.');
+    expect(screen.adminError('run-8')).toBe('');
+    // Without the folder (a removal deleted it) nothing is written, and the exit code still says it failed.
+    fs.rmSync(folder, { recursive: true });
+    expect(powershell().status).toBe(1); expect(fs.existsSync(path.join(folder, ADMIN_ERROR_FILE))).toBe(false);
+  }, 60000);
+  it("says the administrator step's own error when it kept one", async () => {
+    const failed = await share({ fail: { code: 1, output: '' } }); fs.writeFileSync(path.join(failed.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    let asked = ''; failed.screen.adminError = (run: string) => { asked = run; return 'Cannot remove item C:\\Program Files\\Trace Input: Access is denied.'; };
+    await expect(failed.screen.set(true, false)).rejects.toThrow('Windows could not remove the administrator screen service (Cannot remove item C:\\Program Files\\Trace Input: Access is denied.).');
+    const encoded = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(failed.calls.find((call) => call.file === 'powershell.exe')!.args))![1], 'base64').toString('utf16le');
+    expect(asked).toMatch(/^[0-9a-f-]{36}$/); expect(encoded).toContain(`'${asked}'`);
   });
 
   it("says what PowerShell said when the administrator step fails, never its progress records (as Windows printed them)", async () => {
