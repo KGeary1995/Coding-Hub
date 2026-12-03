@@ -29,7 +29,7 @@ import { AcpStream, type AcpAgent } from '../chat/acp-stream';
 import { RoundTables, type TableHost } from '../chat/round-table';
 import { legacySeats, ReviewChains } from '../chat/review-chain';
 import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
-import type { ChatEnvelope, ChatEvent, RoundTableState } from '../../../shared/chat';
+import { askedQuestions, type ChatEnvelope, type ChatEvent, type RoundTableState } from '../../../shared/chat';
 import { repositoryState } from '../workbench/repository-state';
 
 /** The runs of a table's seats other than its lead, which have no tile of their own. */
@@ -489,7 +489,8 @@ export class PtyManager {
       // At Full access its commands are allowed at once ('' : nothing to show), with no card or alert either.
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
-      if (event.type === 'permission') this.notifyAttention(runId, cleanMessage(`Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`));
+      // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.
+      if (event.type === 'permission') { const asked = askedQuestions(event.toolName, event.input)?.[0]; this.notifyAttention(runId, cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`)); }
       if (event.type === 'permission-done' && !run.finished) this.send(run.owner, { type: 'answered', sessionId, runId, at: new Date().toISOString() });
       if (event.type === 'done') run.turnOpen = false;
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); }
@@ -543,7 +544,7 @@ export class PtyManager {
       run.turnOpen = true; if (run.chat.compact() === false) { run.turnOpen = false; throw new HubError('COMPACT_UNAVAILABLE', 'This agent cannot compact its conversation yet.'); }
       try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: '/compact', images: 0 } }); } catch { /* The thread shows it from the window's own send. */ }
     }
-    else if (request.action === 'answer') { if (!run.chat.answer(request.requestId, request.allow, request.allowEdits)) throw new HubError('ANSWERED', 'That request was already answered.'); }
+    else if (request.action === 'answer') { if (!run.chat.answer(request.requestId, request.allow, request.allowEdits, request.answers)) throw new HubError('ANSWERED', 'That request was already answered.'); }
     else if (request.action === 'interrupt') run.chat.interrupt();
     else if (request.action === 'permissions') {
       // Only on the computer itself: a phone or linked computer must not be able to give an agent full access.

@@ -48,7 +48,7 @@ describe('a Round Table of four seats', () => {
     const cards = (ThreadItems({ entries, table: true, answerFor, view: () => {} }) as ReactElement<{ children: ReactElement<ItemProps>[] }>).props.children;
     const card = cards.find((element) => element.props.item.kind === 'permission')!; expect(card.props.agent).toBe('Claude Code 2');
     const draw = (Item as unknown as { type: (props: ItemProps) => ReactElement<{ answer: (allow: boolean, allowEdits?: boolean) => void }> }).type;
-    draw(card.props).props.answer(true); expect(answered).toEqual([['c', 'req-1', true, undefined]]);
+    draw(card.props).props.answer(true); expect(answered).toEqual([['c', 'req-1', true, undefined, undefined]]);
   });
   it('lists who sits there, names who drives in a list of seats, and sends the seat and its engine when another is chosen', () => {
     const requests: unknown[] = []; const bar = () => TableBar({ leadEngine: 'claude', table: four, busy: false, onRequest: (request) => requests.push(request), onSeats: () => {} });
