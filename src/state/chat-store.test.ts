@@ -124,4 +124,19 @@ describe('chat threads', () => {
     event({ type: 'notice', text: 'later' });
     expect(items().map((item) => item.kind)).toEqual(['assistant', 'notice']);
   });
+  it('keeps an approval the agent still waits on after its reply, and ends tool calls that got no result (T3 Code checklist)', () => {
+    event({ type: 'assistant', messageId: 'a1', blocks: [{ type: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' } }, { type: 'tool', id: 't2', name: 'Read', input: {} }] });
+    event({ type: 'tool-result', toolUseId: 't2', text: 'ok', isError: false, image: false });
+    event({ type: 'permission', requestId: 'p1', toolName: 'Bash', description: 'ls', input: {}, canAllowEdits: false });
+    event({ type: 'permission', requestId: 'p2', toolName: 'Bash', description: 'pwd', input: {}, canAllowEdits: false });
+    event({ type: 'done', isError: false, error: null, open: ['p2'] });
+    const answers = items().filter((item) => item.kind === 'permission').map((item) => (item as { answer: unknown }).answer);
+    expect(answers).toEqual(['closed', null]);
+    const results = useChatStore.getState().threads.s.results;
+    expect(results.t1).toEqual({ text: '', isError: false, image: false, ended: true }); expect(results.t2).toMatchObject({ text: 'ok' });
+    // A result that comes later (a background task) still replaces it; the run's end ends what is left.
+    event({ type: 'tool-result', toolUseId: 't1', text: 'late', isError: false, image: false }); expect(useChatStore.getState().threads.s.results.t1).toMatchObject({ text: 'late' });
+    event({ type: 'assistant', messageId: 'a2', blocks: [{ type: 'tool', id: 't3', name: 'Bash', input: {} }] }); chatEnded('s');
+    expect(useChatStore.getState().threads.s.results.t3).toMatchObject({ ended: true });
+  });
 });

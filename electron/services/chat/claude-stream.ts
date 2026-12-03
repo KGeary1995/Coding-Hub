@@ -101,6 +101,11 @@ export class ClaudeStream implements ChatStream {
   }
   permissions() { return this.level; }
   awaiting() { return this.pending.size > 0; }
+  /**
+   * Requests Claude still waits on as a reply ends: a background subagent's approval outlives the turn that started it
+   * (T3 Code's "work outliving a turn"), so the window keeps its card answerable rather than closing it.
+   */
+  private stillOpen() { return this.pending.size ? { open: [...this.pending.keys()] } : {}; }
   setPermissions(level: PermissionLevel) {
     if (level === this.level) return; const previous = this.level; this.level = level;
     if (!this.readOnly) this.setMode(this.mode(), previous);
@@ -247,20 +252,20 @@ export class ClaudeStream implements ChatStream {
           // It still wrote a reply, which the conversation shows as being written until it is told the reply ended:
           // dropped whole, "Claude Code is working" stayed on under a Round Table's "Your turn" (seen 2026-11-22, after
           // background commands reported back). With a reply of Trace's still owed, that reply's own end says so.
-          if (this.owed === 0) this.emit({ type: 'settled' });
+          if (this.owed === 0) this.emit({ type: 'settled', ...this.stillOpen() });
           return;
         }
       }
       // A message Claude has not taken in yet starts the next reply: the reply goes on (after Stop too, and the thread says so).
       if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.release(false); return; }
       this.stopped = false; this.release(false); this.owed = 0; this.waiting.clear();
-      this.emit({ type: 'done', isError, error: isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null });
+      this.emit({ type: 'done', isError, error: isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null , ...this.stillOpen() });
     }
   }
   /** Drops the held `done` and its timer; with `emit`, sends it first. */
   private release(emit: boolean) {
     clearTimeout(this.timer ?? undefined); this.timer = null;
-    const held = this.held; this.held = false; if (emit && held && !this.queued()) { this.owed = 0; this.emit({ type: 'done', isError: false, error: null }); }
+    const held = this.held; this.held = false; if (emit && held && !this.queued()) { this.owed = 0; this.emit({ type: 'done', isError: false, error: null, ...this.stillOpen() }); }
   }
   /** Background subagents running now, whether a `done` is held for them, the wait for a result after they end, and whether Stop was pressed since the last send. */
   private agents = 0; private held = false; private timer: ReturnType<typeof setTimeout> | null = null; private stopped = false;

@@ -27,6 +27,12 @@ export class CodexStream implements ChatStream {
   private calls = new Map<number, (message: Record<string, unknown>) => void>();
   private approvals = new Map<string, { id: number | string; method: string }>();
   private threadId: string | null = null; private turnId: string | null = null;
+  /**
+   * False from turn/completed until the next turn (sent, or turn/started): text and items Codex reports in between are not
+   * shown (T3 Code: work reported after a turn settled must not reopen it; the window would say working with no turn to end).
+   * True before the first turn, so a replayed journal (docs/plans/runner-chat-channels.md) is read as it came.
+   */
+  private active = true;
   /** Messages written before the thread exists wait for it. */
   private queued: (() => void)[] = [];
   /** Why the thread could not start: later messages fail at once instead of waiting for a thread that never comes. */
@@ -76,14 +82,14 @@ export class CodexStream implements ChatStream {
   }
   /** Codex compacts a thread as a turn of its own (thread/compact/start, then turn/started and turn/completed: `done`). */
   compact() {
-    const go = () => { this.turnId = null; this.interruptWanted = false; this.request('thread/compact/start', { threadId: this.threadId }, (response) => { if (response.error) this.emit({ type: 'done', isError: true, error: text(record(response.error).message) || 'Codex did not compact the conversation.' }); }); };
+    const go = () => { this.turnId = null; this.interruptWanted = false; this.active = true; this.request('thread/compact/start', { threadId: this.threadId }, (response) => { if (response.error) { this.active = false; this.emit({ type: 'done', isError: true, error: text(record(response.error).message) || 'Codex did not compact the conversation.' }); } }); };
     if (this.failed) { this.emit({ type: 'done', isError: true, error: `${this.failed} Restart the channel to try again.` }); return; }
     if (this.threadId) go(); else this.queued.push(go);
   }
   send(message: string, images: ChatImage[]) {
     const go = () => {
       const input = [...images.map((image) => ({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` })), ...(message ? [{ type: 'text', text: message, text_elements: [] }] : [])];
-      this.turnId = null; this.interruptWanted = false;
+      this.turnId = null; this.interruptWanted = false; this.active = true;
       // The sandbox and approval policy carry over to later turns, so they are sent whenever they changed
       // (read-only for a Round Table reviewer, or the person's permission level).
       const sentLevel = this.policyChanged ? this.level : null; const policy = this.policyChanged ? this.policy() : {}; this.policyChanged = false;
@@ -96,7 +102,7 @@ export class CodexStream implements ChatStream {
             this.policyChanged = true;
             if (sentLevel !== this.applied && this.level === sentLevel) { this.level = this.applied; this.emit({ type: 'notice', text: `Codex did not take the new permissions: ${text(record(response.error).message) || 'it refused them'}.` }); this.emit({ type: 'permissions', level: this.applied }); }
           }
-          this.emit({ type: 'done', isError: true, error: text(record(response.error).message) || 'Codex did not accept the message.' });
+          this.active = false; this.emit({ type: 'done', isError: true, error: text(record(response.error).message) || 'Codex did not accept the message.' });
         }
         else { if (sentLevel !== null) this.applied = sentLevel; if (text(turn.id)) this.started(text(turn.id)); }
       });
@@ -155,12 +161,13 @@ export class CodexStream implements ChatStream {
       } else this.line({ id: message.id, error: { code: -32601, message: `Trace does not handle ${method}.` } });
       return;
     }
-    if (method === 'turn/started') { const id = text(record(params.turn).id); if (id) this.started(id); return; }
+    if (method === 'turn/started') { this.active = true; const id = text(record(params.turn).id); if (id) this.started(id); return; }
+    if (!this.active && (method === 'item/agentMessage/delta' || method === 'item/started' || method === 'item/completed')) return;
     if (method === 'item/agentMessage/delta') { this.emit({ type: 'delta', messageId: text(params.itemId), text: text(params.delta) }); return; }
     if (method === 'item/started' || method === 'item/completed') { this.item(record(params.item), method === 'item/completed'); return; }
     if (method === 'turn/completed') {
       const turn = record(params.turn); const failed = turn.status === 'failed';
-      this.turnId = null; this.interruptWanted = false;
+      this.turnId = null; this.interruptWanted = false; this.active = false;
       // Approvals belong to their turn: one that ended (an interruption, say) leaves nothing to approve.
       this.close();
       this.emit({ type: 'done', isError: failed || turn.status === 'interrupted', error: failed ? text(record(turn.error).message) || 'Codex ended the turn with an error.' : turn.status === 'interrupted' ? 'Interrupted.' : null });
