@@ -9,6 +9,7 @@ import { chatAnswered, chatDrafts, chatFailed, chatSent, useChatStore } from '..
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
 import { useHubStore } from '../../state/hub-store';
+import { IdleCompact } from './IdleCompact';
 import { lookOf, useAgentLook, useAgentStore } from '../../state/agent-store';
 import { channelToday } from '../../state/channel-state';
 import { archiveFindings, forgetTable, hierarchyDetached, reopenTable, TABLE_FULL, tableRequest } from '../../runtime/round-table';
@@ -51,6 +52,8 @@ export function ChatView({ session }: { session: Session }) {
   // One selector for a variable number of seats (hooks cannot be called in a loop): arrays compared element by element, so only a seat that changed draws this again.
   const threads = useChatStore(useShallow((state) => hiddenIds.map((id) => state.threads[id] ?? EMPTY)));
   const hidden = useWorkspaceStore(useShallow((state) => hiddenIds.map((id) => state.sessions.find((item) => item.id === id && item.id !== session.id) ?? null)));
+  /** This run's latest usage: its size and when Claude last replied (IdleCompact). */
+  const idleUsage = useHubStore((state) => session.runId ? state.usage.find((record) => record.runId === session.runId) : undefined);
   const tokens = useHubStore(useShallow((state) => [session.id, ...hiddenIds].map((id) => channelToday(id, state.usage).tokens)));
   /** Whether each seat has any usage recorded: a Gemini CLI seat has none until its conversation's first request is read. */
   const measured = useHubStore(useShallow((state) => [session.id, ...hiddenIds].map((id) => state.usage.some((record) => record.sessionId === id))));
@@ -201,6 +204,8 @@ export function ChatView({ session }: { session: Session }) {
     <div className="chat-composer">
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={11} /></button></li>)}</ul>}
       {error && <p className="chat-notice error" role="alert">{error}</p>}
+      {/* A long Claude chat left idle is offered a compact first (T3 Code's idle compaction). */}
+      {engine === 'claude' && running && session.runId && !chat.busy && !table && !seatedAt && <IdleCompact sessionId={session.id} runId={session.runId} usage={idleUsage} />}
       {confirmFull && <div className="ui-banner warning chat-confirm" role="alertdialog" aria-label="Turn on Full access?"><TriangleAlert aria-hidden="true" /><div><p><strong>Turn on Full access?</strong> {permissionHelp(engine, 'full', true, agent)}{tableNote}</p>
         <div className="ui-actions"><button className="button danger solid small" onClick={() => choose('full', true)}>Turn on Full access</button><button className="button secondary small" onClick={() => setConfirmFull(false)}>Cancel</button></div></div></div>}
       <div className="chat-input-row">

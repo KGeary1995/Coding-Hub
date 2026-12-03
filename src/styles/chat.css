@@ -106,6 +106,8 @@
 .chat-question:disabled .chat-question-option { cursor: default; }
 .chat-notice { margin: 0; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); text-align: center; }
 .chat-notice.error { color: var(--tr-danger); }
+.chat-idle-compact { align-items: center; }
+.chat-idle-compact p { margin: 0; flex: 1; font: 400 12px/16px var(--tr-font-ui); }
 .chat-working { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); }
 .chat-dots { display: inline-flex; gap: 4px; }
 .chat-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--tr-accent); animation: chat-pulse 1.2s infinite; }
