@@ -8,7 +8,7 @@ import { isAgentConfig, isChatEngineConfig, isChatRun, submitDelay, typedRequest
 import type { RunReference, SessionEvent } from '../../shared/ipc';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { useHubStore } from '../state/hub-store';
-import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME, terminalFontSize } from './terminal-theme';
+import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME, terminalFontSize, windowsPty } from './terminal-theme';
 import { forgetActivity, isPersonInput, recordActivity } from '../state/activity-store';
 import { exitNotice } from '../../shared/terminal-input';
 import { measureLikeTheCLIs } from '../../shared/terminal-width';
@@ -157,6 +157,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   container?.appendChild(element);
   const terminal = new Terminal({
     disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
+    windowsPty: windowsPty(WINDOWS, window.codingHub?.windowsBuild),
     fontFamily: TERMINAL_FONT,
     fontSize: terminalFontSize(useHubStore.getState().preferences.terminalFontSize, useHubStore.getState().preferences.terminalFontFit !== false), lineHeight: 1.45,
     theme: { ...TERMINAL_THEME, cursor: ENGINE_CURSOR[session.config.engine] },

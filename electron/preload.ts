@@ -11,8 +11,15 @@ import type { AutoCheckStatus } from '../shared/auto-checks';
 import type { UndoStatus } from '../shared/undo';
 import type { PreviewEvent } from '../shared/app-preview';
 
+/** The third part of Windows' version (10.0.26100 gives 26100); sandboxed preloads still have process.getSystemVersion. */
+function windowsBuild(): number | null {
+  if (process.platform !== 'win32') return null;
+  try { const build = Number(process.getSystemVersion().split('.')[2]); return Number.isInteger(build) && build > 0 ? build : null; } catch { return null; }
+}
+
 // Sandbox preloads cannot require project modules; keep the allowlisted channel literal here.
 const host: CodingHubHost = {
+  windowsBuild: windowsBuild(),
   workbench: (request) => ipcRenderer.invoke('coding-hub:workbench', request),
   coaching: (request) => ipcRenderer.invoke('coding-hub:coaching', request),
   designs: (request) => ipcRenderer.invoke('coding-hub:designs', request),

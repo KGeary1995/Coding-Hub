@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ENGINE_CURSOR, SMALL_SCREEN_WIDTH, TERMINAL_THEME, terminalFontSize } from './terminal-theme';
+import { ENGINE_CURSOR, SMALL_SCREEN_WIDTH, TERMINAL_THEME, terminalFontSize, windowsPty } from './terminal-theme';
 
 /** The hex value a token has in src/tokens.css (the first definition, which is the one on :root). */
 const sheet = readFileSync(resolve(__dirname, '../tokens.css'), 'utf8');
@@ -27,5 +27,13 @@ describe('the terminals’ font size', () => {
     expect(terminalFontSize(13, false, 1470)).toBe(13);
     // No screen to measure (a test window): as set.
     expect(terminalFontSize(13, true, Infinity)).toBe(13);
+  });
+});
+
+describe('what a Windows terminal tells xterm about ConPTY', () => {
+  it('names ConPTY and the Windows build on Windows, only ConPTY when the build is unknown, and nothing on a Mac', () => {
+    expect(windowsPty(true, 26100)).toEqual({ backend: 'conpty', buildNumber: 26100 });
+    expect(windowsPty(true, null)).toEqual({ backend: 'conpty' }); expect(windowsPty(true, undefined)).toEqual({ backend: 'conpty' });
+    expect(windowsPty(false, 26100)).toBeUndefined();
   });
 });
