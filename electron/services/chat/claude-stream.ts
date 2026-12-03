@@ -40,6 +40,8 @@ export interface ChatStream {
   setPermissions(level: PermissionLevel): void;
   /** The level the person set for this channel (a Round Table's read-only seat keeps it, for what it may do without asking). */
   permissions(): PermissionLevel;
+  /** Whether it waits for the person: an approval or a question not yet answered. A reply cut off then is not continued by itself. */
+  awaiting?(): boolean;
   /** Compacts the conversation as one turn, where the agent can (1.43.0): it ends with `done`, as a message's turn does. False: not now (Gemini before agy lists its command), and nothing was sent. */
   compact?(): void | boolean;
 }
@@ -69,6 +71,7 @@ export class ClaudeStream implements ChatStream {
     this.setMode(readOnly ? 'plan' : this.mode());
   }
   permissions() { return this.level; }
+  awaiting() { return this.pending.size > 0; }
   setPermissions(level: PermissionLevel) {
     if (level === this.level) return; const previous = this.level; this.level = level;
     if (!this.readOnly) this.setMode(this.mode(), previous);

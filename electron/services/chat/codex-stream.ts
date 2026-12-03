@@ -45,6 +45,7 @@ export class CodexStream implements ChatStream {
   /** Applies from the next turn: Codex takes its sandbox and approval policy with each turn. */
   setReadOnly(readOnly: boolean) { if (readOnly !== this.readOnly) { this.readOnly = readOnly; this.policyChanged = true; } }
   permissions() { return this.level; }
+  awaiting() { return this.approvals.size > 0; }
   setPermissions(level: PermissionLevel) { if (level !== this.level) { this.level = level; this.policyChanged = true; } }
   private policy() {
     const approvalPolicy = this.level === 'ask' ? this.own.approvalPolicy : APPROVAL[this.level];

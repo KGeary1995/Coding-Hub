@@ -63,6 +63,7 @@ import { receiveAutoCheck } from '../state/auto-check-store';
 import { guideTurnEnded } from '../state/guide-store';
 import { receiveUndo } from '../state/undo-store';
 import { scheduledRun } from './scheduled-run';
+import { sendToChannel } from './send-to-channel';
 import { loadPreviews, receivePreview } from '../state/preview-store';
 import { lookOf, useAgentStore } from '../state/agent-store';
 import { validResumeId } from '../../shared/agent-definition';
@@ -172,7 +173,7 @@ export function useNativeHost() {
       useWorkspaceStore.getState().hydrate(result.value.workspace, result.value.info, result.value.removedChannels, result.value.rootDirectory);
       loaded = true;
       // Channels that were running come back first; Start in order then runs only if none did (src/runtime/start-order.ts).
-      void (result.value.resume || result.value.kept ? resumeChannels(result.value.resume ?? [], result.value.kept ?? []) : Promise.resolve()).then(() => autoStartInOrder());
+      void (result.value.resume || result.value.kept ? resumeChannels(result.value.resume ?? [], result.value.kept ?? [], result.value.interrupted ?? []) : Promise.resolve()).then(() => autoStartInOrder());
       let previous = JSON.stringify(savedWorkspace());
       let generation = 0;
       // What the saved workspace is made of: when none of these changed (a status line, a view), nothing is serialized.
@@ -207,9 +208,12 @@ export function useNativeHost() {
  * none would start a new one, so it is left stopped), a shell afresh. Round Table seats too, so the table opens again
  * (restoreTables). One at a time, after the tiles have drawn, so each starts at its own size.
  * `kept`: channels whose terminals the background runner kept running while Trace was closed (docs/background-runner.md).
+ * `interrupted`: chats among `ids` cut off mid-reply when Trace quit (PtyManager.interrupted): each is sent CONTINUE_REQUEST once running.
  * Starting one takes its terminal up again, so it needs no saved conversation, and it is said apart.
  */
-export async function resumeChannels(ids: string[], kept: string[] = []) {
+/** What a chat cut off mid-reply by Trace closing is sent once it is running again. */
+export const CONTINUE_REQUEST = 'Trace closed while you were in the middle of your reply (an update or a restart), so that reply was cut off. Check what you had already done, then continue where you left off.';
+export async function resumeChannels(ids: string[], kept: string[] = [], interrupted: string[] = []) {
   await new Promise((resolve) => setTimeout(resolve, 300));
   const running = (id: string) => useWorkspaceStore.getState().sessions.find((item) => item.id === id)?.status === 'running';
   const back = useWorkspaceStore.getState().sessions.filter((session) => kept.includes(session.id) && session.status === 'idle');
@@ -217,11 +221,17 @@ export async function resumeChannels(ids: string[], kept: string[] = []) {
   const taken = back.filter((session) => running(session.id)).length;
   if (taken) { const note = `${taken === 1 ? 'A channel' : `${taken} channels`} kept running while Trace was closed.`; useWorkspaceStore.setState((state) => ({ loadNotice: state.loadNotice ? `${state.loadNotice} ${note}` : note })); }
   const chosen = useWorkspaceStore.getState().sessions.filter((session) => ids.includes(session.id) && session.status === 'idle' && (!isAgentConfig(session.config) || Boolean(session.config.resumeId)));
-  for (const session of chosen) await startSession(session.id);
+  for (const session of chosen) {
+    await startSession(session.id);
+    // A chat cut off mid-reply is asked to go on (T3 Code's restart continuation): only from a quit Trace recorded, so a reply that crashes Trace is never asked again.
+    const now = useWorkspaceStore.getState().sessions.find((item) => item.id === session.id);
+    if (now?.status === 'running' && interrupted.includes(session.id) && isChatRun(now.config)) await sendToChannel(now, CONTINUE_REQUEST);
+  }
   const started = chosen.filter((session) => useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)?.status === 'running').length;
   const shown = channelsOf(useWorkspaceStore.getState().sessions).filter((session) => chosen.some((item) => item.id === session.id)).length;
   if (!started) return;
-  const line = `${shown === 1 ? 'A channel' : `${shown} channels`} running when Trace closed ${shown === 1 ? 'was' : 'were'} started again on ${shown === 1 ? 'its' : 'their'} conversations${started < chosen.length ? ', and some could not be' : ''}. Settings → Preferences can turn this off.`;
+  const going = chosen.filter((session) => interrupted.includes(session.id) && useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)?.status === 'running').length;
+  const line = `${shown === 1 ? 'A channel' : `${shown} channels`} running when Trace closed ${shown === 1 ? 'was' : 'were'} started again on ${shown === 1 ? 'its' : 'their'} conversations${started < chosen.length ? ', and some could not be' : ''}.${going ? ` ${going === 1 ? 'A chat' : `${going} chats`} stopped in the middle of a reply ${going === 1 ? 'was' : 'were'} asked to go on.` : ''} Settings → Preferences can turn this off.`;
   useWorkspaceStore.setState((state) => ({ loadNotice: state.loadNotice ? `${state.loadNotice} ${line}` : line }));
 }
 
