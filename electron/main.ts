@@ -1413,7 +1413,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   });
   // On Windows an update leaves the background runner's channels running (it runs outside the install folder), so they do
   // not hold an update back. A Mac's runner still runs from the app an update replaces.
-  busyJobs = () => (background && process.platform === 'win32' ? manager.hasLocalSessions : manager.hasSessions) || autoChecks.running || turnSnapshots.running || scheduledJobs.running || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(backups?.busy) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active);
+  // A chat does not hold an update back while restarting channels is on: the updated Trace starts it again (and asks one cut off mid-reply to go on).
+  busyJobs = () => manager.blocksUpdate(Boolean(background) && process.platform === 'win32', hub?.preferences().resumeOnStart !== false) || autoChecks.running || turnSnapshots.running || scheduledJobs.running || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(backups?.busy) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active);
   updates = new UpdateService({
     version: app.getVersion(),
     enabled: updatesEnabled(app.isPackaged, process.platform, process.resourcesPath, Boolean(process.env.PORTABLE_EXECUTABLE_DIR), macUpdates()),
@@ -1426,7 +1427,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     hasSessions: () => busyJobs(),
     installationFailed: () => { updateRestart = false; },
     prepareRestart: async (remote) => {
-      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: 'Local settings, history, rules, and memory remain in ~/.coding-hub. All channels must be stopped.' });
+      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && hub?.preferences().resumeOnStart !== false ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}` });
       if (answer.response !== 0) return false;
       updateRestart = true;
       try {
@@ -1464,10 +1465,11 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Only on the first load: a reload of the window has no quit before it, so starts nothing. Channels whose terminals
     // the background runner kept running are taken up again whatever that setting says: they never stopped.
     const kept = workspaceLoaded || !workspace ? [] : await runner()?.kept().catch(() => []) ?? [];
-    const resume = workspaceLoaded || !workspace ? [] : takeResume(storageRoot).filter((id) => !kept.includes(id));
+    const saved = workspaceLoaded || !workspace ? { sessions: [], interrupted: [] } : takeResume(storageRoot);
+    const resume = saved.sessions.filter((id) => !kept.includes(id)); const interrupted = saved.interrupted.filter((id) => resume.includes(id));
     workspaceLoaded = true;
     // Only Gemini channels were saved: no workspace is left, but its project folder is kept.
-    return { workspace, info: database.info, ...(removedChannels ? { removedChannels } : {}), ...(!workspace && rootDirectory ? { rootDirectory } : {}), ...(resume.length ? { resume } : {}), ...(kept.length ? { kept } : {}) };
+    return { workspace, info: database.info, ...(removedChannels ? { removedChannels } : {}), ...(!workspace && rootDirectory ? { rootDirectory } : {}), ...(resume.length ? { resume } : {}), ...(interrupted.length ? { interrupted } : {}), ...(kept.length ? { kept } : {}) };
   });
   handle(IPC_CHANNELS.saveWorkspace, (_owner, payload) => {
     if (!workspaceLoaded) throw new HubError('WORKSPACE_NOT_LOADED', 'Load the saved workspace before saving changes.');
@@ -1582,7 +1584,8 @@ app.on('before-quit', (event) => {
   if (delivery?.running || workflows?.running || worktrees?.active) { if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }
   quitting = true; editorBridge.stop();
   // The channels running now start again on their conversations when Trace next opens, unless that is turned off.
-  try { saveResume(storageRoot, hub?.preferences().resumeOnStart === false ? [] : manager.running().map((run) => run.sessionId)); } catch { hostHealth?.record('resume-list-failed'); }
+  // Chats cut off mid-reply are asked to go on (PtyManager.interrupted), unless restarting is off.
+  try { const again = hub?.preferences().resumeOnStart !== false; saveResume(storageRoot, again ? manager.running().map((run) => run.sessionId) : [], again ? manager.interrupted() : []); } catch { hostHealth?.record('resume-list-failed'); }
   // Where today's usage was read to, so the next start reads only what the logs gain (never rejects).
   const savingUsage = dayUsage.save();
   // Channels the background runner keeps running after this quit (read as they close to new starts): a Mac installs a

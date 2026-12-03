@@ -99,6 +99,7 @@ export class AcpStream implements ChatStream {
   /** From the next turn: the agent is not switched in the middle of one. */
   setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level === this.level) return; this.level = level; this.applyMode(); }
   permissions() { return this.level; }
+  awaiting() { return this.approvals.size > 0; }
   /**
    * Asks the agent for the mode the run should be in, once the session is open and no turn runs (a turn's end asks
    * again). New messages wait until it is confirmed (check); one not confirmed in time, or refused, ends the run's use.
