@@ -95,7 +95,7 @@ function attachDrop(id: string, element: HTMLElement, shell: boolean) {
   });
 }
 
-interface TerminalEntry { terminal: Terminal; element: HTMLDivElement; fit: FitAddon; run: RunReference | null; inputQueue: Promise<void>; webgl?: WebglAddon; webglRetry?: ReturnType<typeof setTimeout>; sizing?: ReturnType<typeof setTimeout> }
+interface TerminalEntry { terminal: Terminal; element: HTMLDivElement; fit: FitAddon; run: RunReference | null; inputQueue: Promise<void>; webgl?: WebglAddon; webglRetry?: ReturnType<typeof setTimeout> }
 const terminals = new Map<string, TerminalEntry>();
 useHubStore.subscribe((state, previous) => {
   // Terminals made before the preferences loaded, or before the setting changed, follow it now.
@@ -206,10 +206,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   }, true);
   attachDrop(session.id, element, session.config.engine === 'shell');
   attachCopy(terminal, element, () => { const config = useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)?.config; return Boolean(config && isAgentConfig(config)); });
-  // The terminal takes a new size at once, so the layout settles as it always has; the CLI gets it once it has held for
-  // SIZE_SETTLE_MS. Each size the CLI gets makes it redraw, and a redraw cut short by the next one leaves copies of lines
-  // that have scrolled up (Claude Code cannot erase them), so dragging the window or a divider sends one, not one a step.
-  terminal.onResize(() => { clearTimeout(entry.sizing); entry.sizing = setTimeout(() => { entry.sizing = undefined; sendSize(session.id, entry, terminal.cols, terminal.rows); }, SIZE_SETTLE_MS); });
+  terminal.onResize(({ cols, rows }) => sendSize(session.id, entry, cols, rows));
   terminal.writeln(`\x1b[38;2;${{ claude: '241;211;93', codex: '92;208;234', gemini: '140;156;255', custom: '196;181;253', shell: '195;210;204' }[session.config.engine]}m${session.title}\x1b[0m  ·  local interactive terminal`);
   terminal.writeln('');
   terminal.writeln('Choose a project, then start this channel.');
@@ -219,10 +216,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   return entry;
 }
 
-/** How long a terminal's size must hold before the CLI in it is told. */
-const SIZE_SETTLE_MS = 120;
 function sendSize(id: string, entry: TerminalEntry, cols: number, rows: number) {
-  clearTimeout(entry.sizing); entry.sizing = undefined;
   if (entry.run && window.codingHub) void window.codingHub.resizeSession({ ...entry.run, cols: Math.min(500, Math.max(2, cols)), rows: Math.min(300, Math.max(1, rows)) }).then((result) => {
     if (!result.ok && result.error.code !== 'STALE_SESSION') reportInputError(id, result.error.message);
   }).catch(() => reportInputError(id, 'The native terminal connection was lost.'));
@@ -338,6 +332,6 @@ export function focusTerminal(id: string) {
 }
 export function releaseRemovedTerminals(ids: string[]) {
   const retained = new Set(ids);
-  for (const [id, entry] of terminals) if (!retained.has(id)) { clearTimeout(entry.sizing); setWebGL(entry, false); entry.terminal.dispose(); terminals.delete(id); forgetActivity(id); clearPastedImages(id); clearTerminalTitle(id); }
+  for (const [id, entry] of terminals) if (!retained.has(id)) { setWebGL(entry, false); entry.terminal.dispose(); terminals.delete(id); forgetActivity(id); clearPastedImages(id); clearTerminalTitle(id); }
   forgetChatsExcept(retained);
 }

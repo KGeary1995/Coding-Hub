@@ -107,9 +107,9 @@ With **Keep channels running after Trace quits** on (1.36.0), terminal channels 
 
 ### A CLI's text repeats, or leaves wide blank gaps, in a Windows terminal
 
-Two causes, both handled after 1.53.3:
+Two causes; the first is handled after 1.53.3:
 - **xterm did not know it was talking to ConPTY.** Without xterm's `windowsPty` option, rows added when a terminal grows stay empty instead of bringing lines back from scrollback, and on Windows builds before 21376 xterm and ConPTY both rewrap lines on a resize. `src/runtime/terminals.ts` now passes `windowsPty` (`terminal-theme.ts`, `windowsPty()`), with the Windows build read by the preload (`window.codingHub.windowsBuild`; `desktop-smoke.cjs` checks it). With `CODING_HUB_CONPTY_DLL=1` the ConPTY is node-pty's newer one whatever the build, so on Windows 10 xterm's reflow stays off when it could be on: harmless.
-- **Each resize makes the CLI redraw.** Claude Code cannot erase lines that have already scrolled up, so a redraw cut short by the next resize leaves a copy behind. The terminal still takes each new size at once, but `terminals.ts` tells the CLI only once that size has held for 120 ms, so dragging the window or a divider resizes each CLI once, not at every step. (Delaying the terminal's own fit instead made two tiles in a small window push each other back and forth, since a terminal's width feeds the layout.)
+- **Each resize makes the CLI redraw**, and Claude Code cannot erase lines that have already scrolled up, so a redraw cut short by the next resize can leave a copy behind. Not changed: holding back the size sent to the CLI until it settled (tried for 1.54.0) moved resizes into the middle of the CLI's output, where Windows Server 2022's ConPTY split lines apart (the Windows smoke caught it), and delaying the terminal's own fit made two tiles in a small window push each other back and forth.
 
 What can still do it: a reply area taller than the terminal, which Claude Code reprints whole when it changes (its own behaviour, in any terminal), and notices still in a tile's flow (errors, task strip, pasted images), which shrink the terminal when they appear. The approval banner is drawn over the terminal and does not.
 
