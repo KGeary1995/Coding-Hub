@@ -18,10 +18,17 @@ export function modelValue(value: string): string | null {
 }
 const model = z.string().max(MAX_MODEL_LENGTH).refine((value) => value === '' || MODEL_PATTERN.test(value), 'Use a model identifier, or leave blank for the CLI default.');
 const tokens = z.number().int().min(0).max(MAX_TOKEN_SETTING).nullable();
-export const permissionLevelSchema = z.enum(['ask', 'edits', 'full']);
+export const permissionLevelSchema = z.enum(['ask', 'edits', 'auto', 'full']);
 /** A channel with no permission setting: agents edit files without asking (the person's choice in 1.16.3). */
 export const DEFAULT_PERMISSIONS = 'edits' as const;
-export const permissionLevel = (config: { permissions?: 'ask' | 'edits' | 'full' }) => config.permissions ?? DEFAULT_PERMISSIONS;
+/**
+ * The level an agent runs at. Auto is Claude Code's own mode (it approves routine actions and asks about risky ones);
+ * any other agent has no such mode, so Auto is Ask for it, never a level that allows more: Codex's and Gemini's code
+ * reads every level but Ask and Allow edits as full access. A Round Table sets one level for every seat.
+ */
+export const basicLevel = (level: 'ask' | 'edits' | 'auto' | 'full') => level === 'auto' ? 'ask' as const : level;
+export const levelFor = (engine: string | undefined, level: 'ask' | 'edits' | 'auto' | 'full') => engine === 'claude' ? level : basicLevel(level);
+export const permissionLevel = (config: { engine?: string; permissions?: 'ask' | 'edits' | 'auto' | 'full' }) => levelFor(config.engine, config.permissions ?? DEFAULT_PERMISSIONS);
 const permissions = permissionLevelSchema.optional();
 const chatImage = z.object({ mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: z.string().min(1).max(14 * 1024 * 1024).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
 /**

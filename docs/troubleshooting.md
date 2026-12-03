@@ -121,6 +121,14 @@ What can still do it: a reply area taller than the terminal, which Claude Code r
 
 The message names the cause. From source, run `npm run rebuild:native`, because node-pty must match Electron's ABI. Also check that the CLI starts in a normal terminal.
 
+### "Trace could not update the part of it that controls apps running as administrator"
+
+**Symptom:** after an update, a banner says the older administrator helper keeps running, followed by "Windows could not set up the administrator screen service (…)". Up to 1.56.0 the brackets held only "code 1".
+
+**Cause:** when an update ships a different `trace-input.exe`, Trace sets it up again as administrator (`refreshHelper`, `registerTaskScript` in `electron/services/remote/screen-share.ts`). Windows returns only the exit code of a program started with RunAs, so the script's own error was lost. Now `notedScript` writes it, with the run's id, to `last-error.txt` in `C:\Program Files\Trace Input` (only administrators can write there), and `adminError` puts it in the banner. The helper is also waited for until it has exited before it is replaced (`STOP_HELPER`). Seen once on 2026-12-03 (1.53.3 → 1.54.0); the same script then ran without error, so that failure's cause is not known.
+
+**Fix:** the old helper still works. To set up the new one, turn **Also control apps running as administrator** off and on under **Settings → Other computers**, and choose Yes when Windows asks.
+
 ## Developing
 
 ### Symbolic-link tests are skipped on Windows (or fail with `EPERM: operation not permitted, symlink …`)

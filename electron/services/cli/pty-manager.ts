@@ -12,7 +12,7 @@ import { CustomStatusReader, type CustomStatusChange } from '../agents/status';
 import { isAgentConfig, isBuiltInAgent, isChatEngineConfig, isChatRun, submitDelay, typedRequest } from '../../../shared/types';
 import type { AgentRunningSession, BuiltInRunningSession, RunningSession, RunReference, SessionEvent, EngineInfo } from '../../../shared/ipc';
 import { isPersonInput } from '../../../shared/terminal-input';
-import { MAX_CHANNELS, ackSessionSchema, chatRequestSchema, resizeSessionSchema, runReferenceSchema, startSessionSchema, writeSessionSchema } from '../../../shared/schemas';
+import { MAX_CHANNELS, ackSessionSchema, levelFor, chatRequestSchema, resizeSessionSchema, runReferenceSchema, startSessionSchema, writeSessionSchema } from '../../../shared/schemas';
 import { buildGeminiSeatLaunch, buildLaunch, HubError, launchedLevel } from './engine-adapter';
 import { discoverEngine, freshHostEnvironment } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
@@ -549,7 +549,8 @@ export class PtyManager {
     else if (request.action === 'permissions') {
       // Only on the computer itself: a phone or linked computer must not be able to give an agent full access.
       if (remote) throw new HubError('PERMISSIONS_LOCAL', 'Change an agent’s permissions on the computer it runs on.');
-      run.chat.setPermissions(request.level);
+      // Auto is Claude's alone: another agent (a Round Table sets every seat) asks instead (levelFor).
+      run.chat.setPermissions(levelFor(run.session.engine, request.level));
     }
     else if (request.action === 'table-open') {
       // Every seat's run belongs to the window that shows the table; the lead's own entry (if listed) is this chat.

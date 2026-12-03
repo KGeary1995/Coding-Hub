@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -50,7 +50,24 @@ const encode = (script: string) => Buffer.from(script, 'utf16le').toString('base
 
 /** Where the protected helper is copied, and its process ended, as PowerShell lines (Program Files: administrators only). */
 const HELPER_PLACE = [`$folder = Join-Path $env:ProgramFiles ${quote(INPUT_HELPER_FOLDER)}`, "$target = Join-Path $folder 'trace-input.exe'"];
-const STOP_HELPER = "Get-Process -Name 'trace-input' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target } | Stop-Process -Force -ErrorAction SilentlyContinue";
+/** Ends the helper and waits (up to 10 s) until it has exited: Stop-Process returns before Windows lets go of its file, which the copy then replaces. */
+const STOP_HELPER = "$running = @(Get-Process -Name 'trace-input' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target }); $running | Stop-Process -Force -ErrorAction SilentlyContinue; $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue";
+/** The administrator step's error, kept in the helper's folder: only administrators may write there, so what Trace reads back was written by the step. */
+export const ADMIN_ERROR_FILE = 'last-error.txt';
+/**
+ * Runs a script as administrator so that its error is kept: Windows gives back only the exit code of a program started
+ * with RunAs (its output cannot be redirected), so a failure was said as "code 1". The error is written with this run's
+ * id first, so an older one is never taken for it; nothing is written when the folder is not there (a removal deleted it).
+ */
+export function notedScript(script: string, run: string) {
+  return [
+    'try {', script, '} catch {',
+    '  $failure = $_.Exception.Message',
+    `  try { $place = Join-Path $env:ProgramFiles ${quote(INPUT_HELPER_FOLDER)}; if (Test-Path -LiteralPath $place -PathType Container) { Set-Content -LiteralPath (Join-Path $place ${quote(ADMIN_ERROR_FILE)}) -Value (${quote(run)} + [Environment]::NewLine + $failure) -Encoding UTF8 } } catch { }`,
+    '  exit 1',
+    '}',
+  ].join('\n');
+}
 /**
  * The script that registers the task, run as administrator: at sign-in of this Windows user, with their highest rights,
  * only while they are signed in (it needs their desktop), never stopped for running long, started again if it fails.
@@ -258,13 +275,23 @@ export class ScreenShare {
   /** The helper this Trace ships, set up in Program Files when the option is turned on (a stand-in for tests). */
   helper = () => shippedHelper(app.getAppPath());
   /** The SHA-256 of the helper set up in Program Files (users may read it), or null when none is (a stand-in for tests). */
-  installedHelper = () => { try { return createHash('sha256').update(fs.readFileSync(path.join(process.env.ProgramFiles ?? 'C:\\Program Files', INPUT_HELPER_FOLDER, 'trace-input.exe'))).digest('hex'); } catch { return null; } };
+  installedHelper = () => { try { return createHash('sha256').update(fs.readFileSync(path.join(this.helperFolder(), 'trace-input.exe'))).digest('hex'); } catch { return null; } };
+  /** Program Files\Trace Input, where the protected helper is set up (for tests, another folder). */
+  helperFolder = () => path.join(process.env.ProgramFiles ?? 'C:\\Program Files', INPUT_HELPER_FOLDER);
+  /** What the administrator step with this id kept as its error (notedScript), or ''. */
+  adminError = (run: string) => {
+    try {
+      const [id, ...rest] = fs.readFileSync(path.join(this.helperFolder(), ADMIN_ERROR_FILE), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
+      return id?.trim() === run ? rest.join(' ').trim() : '';
+    } catch { return ''; }
+  };
   private async elevate(script: string, adding: boolean) {
-    const result = await this.run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encode(elevatedScript(script))]);
+    const run = randomUUID();
+    const result = await this.run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encode(elevatedScript(notedScript(script, run)))]);
     if (result.code === 0) return;
     // Trace stopped waiting; a prompt still open may yet be answered, so whether it changed is checked again by turning the option on or off.
     if (result.timedOut) throw new HubError('SCREEN_ELEVATE', `Windows’ permission prompt was not answered within ${RUN_TIMEOUT / 60000} minutes, so Trace stopped waiting. It may be behind other windows or flashing on the taskbar: close it, then try again and choose Yes.`);
-    const said = powershellText(result.output); const refused = /cancel/i.test(said);
+    const said = this.adminError(run) || powershellText(result.output); const refused = /cancel/i.test(said);
     throw new HubError('SCREEN_ELEVATE', refused
       ? `Windows did not give permission, so ${adding ? 'apps running as administrator still cannot be controlled' : 'the administrator screen service is still set up'}. Try again and choose Yes when Windows asks.`
       : `Windows could not ${adding ? 'set up' : 'remove'} the administrator screen service (${said.split('\n')[0]?.slice(0, 300) || `code ${result.code}`}).`);

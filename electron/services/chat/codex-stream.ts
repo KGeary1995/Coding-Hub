@@ -1,6 +1,7 @@
 import { TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage } from '../../../shared/chat';
 import type { ChatStream } from './claude-stream';
-import type { PermissionLevel } from '../../../shared/types';
+import type { BasicLevel, PermissionLevel } from '../../../shared/types';
+import { basicLevel } from '../../../shared/schemas';
 import { Lines, readLines } from './lines';
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
@@ -33,19 +34,19 @@ export class CodexStream implements ChatStream {
   /** Stop was pressed before Codex named the turn; it is interrupted as soon as it has an id. */
   private interruptWanted = false;
   private readOnly = false; private policyChanged = false;
-  private level: PermissionLevel;
+  private level: BasicLevel;
   /**
    * The approval policy and sandbox Codex reported for the person's own settings (a thread started at Ask), which Ask
    * returns to. A thread started at another level never saw them: Ask then means on-request in the workspace.
    */
   private own: { approvalPolicy: unknown; sandbox: unknown } = { approvalPolicy: 'on-request', sandbox: SANDBOX_POLICY.edits };
   /** The level Codex last accepted (at thread start, or with a turn): what a rejected change goes back to. */
-  private applied: PermissionLevel;
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: CodexThreadOptions) { this.level = options.permissions ?? 'ask'; this.applied = this.level; }
+  private applied: BasicLevel;
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: CodexThreadOptions) { this.level = basicLevel(options.permissions ?? 'ask'); this.applied = this.level; }
   /** Applies from the next turn: Codex takes its sandbox and approval policy with each turn. */
   setReadOnly(readOnly: boolean) { if (readOnly !== this.readOnly) { this.readOnly = readOnly; this.policyChanged = true; } }
   permissions() { return this.level; }
-  setPermissions(level: PermissionLevel) { if (level !== this.level) { this.level = level; this.policyChanged = true; } }
+  setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; } }
   private policy() {
     const approvalPolicy = this.level === 'ask' ? this.own.approvalPolicy : APPROVAL[this.level];
     const sandboxPolicy = this.readOnly ? { type: 'readOnly' } : this.level === 'ask' ? this.own.sandbox : SANDBOX_POLICY[this.level];

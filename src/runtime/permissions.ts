@@ -3,8 +3,12 @@ import { hiddenSeats, leadOf, useWorkspaceStore } from '../state/workspace-store
 import type { Session } from '../../shared/types';
 import { isAgentConfig, isChatRun } from '../../shared/types';
 
-export const PERMISSION_LEVELS: PermissionLevel[] = ['ask', 'edits', 'full'];
-export const PERMISSION_LABEL: Record<PermissionLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
+export const PERMISSION_LEVELS: PermissionLevel[] = ['ask', 'edits', 'auto', 'full'];
+export const PERMISSION_LABEL: Record<PermissionLevel, string> = { ask: 'Ask', edits: 'Allow edits', auto: 'Auto', full: 'Full access' };
+/** The levels every agent has (a custom agent's definition names flags or a mode for each). */
+export const BASIC_LEVELS: Exclude<PermissionLevel, 'auto'>[] = ['ask', 'edits', 'full'];
+/** The levels a control offers: Auto is Claude Code's own mode, so only Claude's channels (and a table Claude leads) list it. */
+export const levelsFor = (engine: SeatEngine | 'shell') => engine === 'claude' ? PERMISSION_LEVELS : PERMISSION_LEVELS.filter((level) => level !== 'auto');
 /** What each level means for each agent, in the person's words (tooltips and the settings note). */
 /** `chat`: a chat channel's (a Gemini chat differs from its terminal: see GEMINI_MODE in gemini-stream.ts). */
 /** `name`: a custom agent's (its chat, phase 2: Trace answers what it asks, and asks for the mode its definition names). */
@@ -16,6 +20,8 @@ export function permissionHelp(engine: SeatEngine, level: PermissionLevel, chat 
   const when = engine === 'codex' ? ' A running Codex chat changes from its next message.' : '';
   // Accurate for both cases: started at Ask, the CLI's own settings apply; switched to Ask later, its plain default does.
   if (level === 'ask') return (engine === 'claude' ? 'Claude asks before edits and commands. A channel started at Ask follows Claude’s own permission settings; one switched to Ask while running uses Claude’s plain default.' : 'Codex asks when it needs to and writes only in the project. A channel started at Ask follows Codex’s own settings; one switched to Ask while running uses that default.') + when;
+  // Claude Code's auto mode (checked with 2.1.335: a command and a new file ran without asking). Other agents never reach here at Auto (levelFor).
+  if (level === 'auto') return 'Claude decides: it does routine work without asking and asks you about anything risky (Claude Code’s own Auto mode). If Claude’s settings turn Auto off, it asks as usual.';
   if (level === 'edits') return (engine === 'claude' ? 'Claude edits files and runs safe commands (looking at the project, its tests and build) without asking; it asks before anything else.' : 'Codex edits and runs commands in the project without asking; it asks before anything outside it.') + when;
   return (engine === 'claude' ? 'Claude never asks: any command, any file. Use it only for work you trust.' : 'Codex never asks and runs without a sandbox: any command, any file. Use it only for work you trust.') + when;
 }
