@@ -44,6 +44,30 @@ export interface ChatStream {
   compact?(): void | boolean;
 }
 
+/** Claude's limit windows (rate_limit_event's rateLimitType), as a person says them. */
+const LIMIT_NAME: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly', seven_day_opus: 'weekly Opus', seven_day_sonnet: 'weekly Sonnet' };
+/** When a limit resets, on this computer's clock: the time today, or the day and time. */
+export function resetTime(epochSeconds: number, now = new Date()) {
+  const at = new Date(epochSeconds * 1000); const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return at.toDateString() === now.toDateString() ? `at ${time} today` : `on ${at.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} at ${time}`;
+}
+/**
+ * What a chat says about Claude's usage limit, from the rate_limit_event Claude Code sends with each reply (2.1.335:
+ * status allowed, allowed_warning or rejected; resetsAt in seconds; unifiedWindows[type].utilization 0 to 1), as T3 Code
+ * does: a reached limit names its window and reset time, a warning how much is used. Nothing while it is allowed.
+ * `key`: the same warning or limit is said once per reset.
+ */
+export function limitNotice(info: unknown, now = new Date()): { key: string; text: string } | null {
+  const limit = info as { status?: unknown; resetsAt?: unknown; rateLimitType?: unknown; unifiedWindows?: Record<string, { utilization?: unknown }> } | null;
+  if (!limit || (limit.status !== 'rejected' && limit.status !== 'allowed_warning')) return null;
+  const type = text(limit.rateLimitType); const name = LIMIT_NAME[type] ?? (type.replace(/_/g, ' ') || 'usage');
+  const resets = typeof limit.resetsAt === 'number' && limit.resetsAt > 0 ? ` It resets ${resetTime(limit.resetsAt, now)}.` : '';
+  const key = `${limit.status}:${type}:${typeof limit.resetsAt === 'number' ? limit.resetsAt : ''}`;
+  if (limit.status === 'rejected') return { key, text: `Claude has reached its ${name} usage limit, so it cannot reply until then.${resets || ' Try again later.'}` };
+  const used = limit.unifiedWindows?.[type]?.utilization; const share = typeof used === 'number' && used > 0 && used <= 1 ? ` ${Math.round(used * 100)}% of` : '';
+  return { key, text: `Claude has used${share || ' most of'} its ${name} usage limit.${resets}` };
+}
+
 export class ClaudeStream implements ChatStream {
   private lines = new Lines();
   private pending = new Map<string, { input: Record<string, unknown>; suggestions: unknown[] }>();
@@ -57,6 +81,8 @@ export class ClaudeStream implements ChatStream {
    */
   private modeRequests = new Map<string, { previous: PermissionLevel; seq: number }>(); private modeSeq = 0;
   /** Claude repeats its init with every turn, carrying the mode then in force: after Trace changed the mode, that is no longer the person's own. */
+  /** Usage-limit notices already shown (limitNotice's key): each window's warning and its reset once. */
+  private limitsSaid = new Set<string>();
   private modeChanged = false;
   /** Whether a start at Auto has been checked against the mode Claude names in its first init. */
   private autoSaid = false;
@@ -149,6 +175,7 @@ export class ClaudeStream implements ChatStream {
       else if (this.held && !this.timer) { this.timer = setTimeout(() => this.release(true), HELD_DONE_MS); this.timer.unref?.(); }
       return;
     }
+    if (type === 'rate_limit_event') { const said = limitNotice(message.rate_limit_info); if (said && !this.limitsSaid.has(said.key)) { this.limitsSaid.add(said.key); this.emit({ type: 'notice', text: said.text }); } return; }
     if (type === 'system' && message.subtype === 'permission_denied') { this.emit({ type: 'notice', text: text(message.message) || `${text(message.tool_name)} was not allowed.` }); return; }
     if (type === 'system' && message.subtype === 'api_retry') { this.emit({ type: 'notice', text: 'Claude’s API was busy; retrying.' }); return; }
     if (type === 'stream_event') {

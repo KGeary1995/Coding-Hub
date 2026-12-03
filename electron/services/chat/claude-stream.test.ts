@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatEvent } from '../../../shared/chat';
-import { ClaudeStream } from './claude-stream';
+import { ClaudeStream, limitNotice, resetTime } from './claude-stream';
 import { Lines, readLines } from './lines';
 
 describe('Claude chat protocol', () => {
@@ -78,6 +78,18 @@ describe('Claude chat protocol', () => {
     init('bypassPermissions');
     stream.setPermissions('ask');
     expect(modes()).toEqual(['bypassPermissions', 'default']);
+  });
+  it('says when Claude reaches or nears a usage limit and when it resets, once each (rate_limit_event, Claude Code 2.1.335)', () => {
+    const now = new Date(2026, 11, 3, 10, 0); const later = Math.floor(new Date(2026, 11, 3, 15, 0).getTime() / 1000); const friday = Math.floor(new Date(2026, 11, 5, 9, 30).getTime() / 1000);
+    expect(limitNotice({ status: 'allowed', resetsAt: later, rateLimitType: 'seven_day' }, now)).toBeNull();
+    expect(limitNotice({ status: 'rejected', resetsAt: later, rateLimitType: 'five_hour' }, now)?.text).toBe(`Claude has reached its 5-hour usage limit, so it cannot reply until then. It resets ${resetTime(later, now)}.`);
+    expect(resetTime(later, now)).toMatch(/^at .+ today$/); expect(resetTime(friday, now)).toMatch(/^on .+ at /);
+    expect(limitNotice({ status: 'allowed_warning', resetsAt: friday, rateLimitType: 'seven_day', unifiedWindows: { seven_day: { utilization: 0.912 } } }, now)?.text).toBe(`Claude has used 91% of its weekly usage limit. It resets ${resetTime(friday, now)}.`);
+    expect(limitNotice({ status: 'rejected', rateLimitType: 'something_new' }, now)?.text).toBe('Claude has reached its something new usage limit, so it cannot reply until then. Try again later.');
+    const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));
+    const event = (status: string) => stream.push(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status, resetsAt: later, rateLimitType: 'seven_day' } }) + '\n');
+    event('allowed'); event('allowed_warning'); event('allowed_warning'); event('rejected'); event('rejected');
+    expect(events.map((item) => item.type)).toEqual(['notice', 'notice']);
   });
   it('switches a running chat to Auto, and says so when a chat started at Auto is not in it', () => {
     const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {}, 'edits');
