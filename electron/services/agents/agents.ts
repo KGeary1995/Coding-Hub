@@ -41,6 +41,8 @@ const receivedSchema = z.object({ received: z.record(z.string().regex(AGENT_ID),
 const RECEIVED = 'agents-received.json';
 /** What a probe (version, help, model list) may take: 10 seconds and 64 KB of output. */
 export const PROBE_MS = 10_000; export const PROBE_BYTES = 64 * 1024;
+/** The most models a program's list gives (OpenCode 2.4.4 printed 177 for two providers); a linked computer takes up to 500. */
+const MAX_LISTED_MODELS = 300;
 /** Claude Code drafting a definition: at most two minutes. */
 export const DRAFT_MS = 120_000;
 const SCRIPT = /\.(?:c|m)?js$/i;
@@ -135,7 +137,7 @@ export function describeDefinition(definition: AgentDefinition, program: string)
   const lines = [`Program: ${program}`, `Always with: ${definition.program.args?.length ? commandLine(definition.program.args) : '(no arguments)'}`];
   if (definition.permissions) for (const level of ['ask', 'edits', 'full'] as const) lines.push(`${PERMISSION_NAMES[level]}: ${definition.permissions[level].length ? commandLine(definition.permissions[level]) : '(no arguments)'}`);
   else lines.push('Permissions: the program’s own settings (no arguments)');
-  if (definition.models) lines.push(`Model: ${commandLine(definition.models.arg)}`);
+  if (definition.models?.arg) lines.push(`Model: ${commandLine(definition.models.arg)}`);
   if (definition.resume) lines.push(`Resume: ${commandLine(definition.resume.args)}`);
   if (definition.mcp && definition.mcp.format !== 'none') lines.push(`Shared memory and channel tools: ${definition.mcp.format === 'claude-json' ? commandLine(definition.mcp.args ?? []) : 'Codex-style --config mcp_servers.* arguments'}`);
   if (definition.instructions) lines.push(`Instructions: ${'args' in definition.instructions ? commandLine(definition.instructions.args) : `in ${definition.instructions.env}`}`);
@@ -209,7 +211,8 @@ export class CustomAgents implements SyncedAgents {
   /** The models a saved agent's definition lists (`models.choices`), and those its program listed when last asked. */
   choices(id: string): string[] { try { return [...new Set([...this.read(id)?.definition?.models?.choices ?? [], ...this.listed.get(id) ?? []])]; } catch { return []; } }
   /** What a phone's channel settings may offer for this agent: whether it takes a model and maps permission levels. */
-  settings(id: string): { models: boolean; permissions: boolean } { try { const definition = this.read(id)?.definition; return { models: Boolean(definition?.models), permissions: Boolean(definition?.permissions) }; } catch { return { models: false, permissions: false }; } }
+  /** What a channel's settings offer: a chat (over ACP) always has the levels, and a model when the definition lists models; a terminal only what its arguments take. */
+  settings(id: string, chat = false): { models: boolean; permissions: boolean } { try { const definition = this.read(id)?.definition; return { models: Boolean(chat ? definition?.models && definition.acp : definition?.models?.arg), permissions: chat ? Boolean(definition?.acp) : Boolean(definition?.permissions) }; } catch { return { models: false, permissions: false }; } }
   /** A saved agent's status signals, whether or not it is on (a run the background runner kept is read with them). */
   status(id: string): AgentDefinition['status'] | null { try { return this.read(id)?.definition?.status ?? null; } catch { return null; } }
   /** What a channel start needs: the confirmed definition and its program on this computer. */
@@ -287,8 +290,8 @@ export class CustomAgents implements SyncedAgents {
     const env = await this.environment(); const { definition, executable } = await this.launchable(id, env);
     const listed = definition.models?.listArgs ? await runCaptured(executable, definition.models.listArgs, { env: { ...env, ...definition.env }, timeout: PROBE_MS, limit: PROBE_BYTES }) : null;
     const names = (listed?.exitCode === 0 ? listed.output.split(/\r?\n/).map((line) => line.trim().split(/\s+/)[0] ?? '') : []).filter(validModel);
-    if (names.length) this.listed.set(id, names.slice(0, 100));
-    return [...new Set([...(definition.models?.choices ?? []), ...names])].slice(0, 100);
+    if (names.length) this.listed.set(id, names.slice(0, MAX_LISTED_MODELS));
+    return [...new Set([...(definition.models?.choices ?? []), ...names])].slice(0, MAX_LISTED_MODELS);
   }
 
   /**

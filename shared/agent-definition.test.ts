@@ -39,6 +39,9 @@ describe('agent definitions', () => {
     expect(refused((definition) => { definition.program.args = ['{prompt}']; })).toMatch(/can’t be used here/);
     expect(refused((definition) => { definition.permissions.full = ['--model={model}']; })).toMatch(/can’t be used here/);
     expect(refused((definition) => { definition.models.arg = ['--model']; })).toMatch(/needs \{model\}/);
+    // Without arg the models are its chat's (acp) only; without acp that is refused.
+    expect(refused((definition) => { delete definition.models.arg; })).toMatch(/models needs arg/);
+    expect(refused((definition) => { delete definition.models.arg; definition.acp = { args: ['acp'] }; })).toBeNull();
     expect(refused((definition) => { definition.mcp.args = ['--mcp-config']; })).toMatch(/needs args with \{file\}/);
     // Braces that are not a placeholder (JSON in an argument) are fine.
     expect(refused((definition) => { definition.program.args = ['--settings={"a":1}']; })).toBeNull();

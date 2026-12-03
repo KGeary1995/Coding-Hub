@@ -20,7 +20,7 @@ export function buildCustomLaunch(input: { definition: AgentDefinition; config: 
   const { definition, config } = input; const args = [...definition.program.args ?? []]; const env: Record<string, string> = { ...definition.env };
   if (definition.permissions) args.push(...definition.permissions[customLevel(definition, config)]);
   if (config.model) {
-    if (!definition.models) throw new HubError('AGENT_MODEL', `${definition.name} takes no model setting. Clear the model in the channel’s settings.`);
+    if (!definition.models?.arg) throw new HubError('AGENT_MODEL', `${definition.name} takes no model setting in its terminal. Clear the model in the channel’s settings.`);
     if (!validModel(config.model)) throw new HubError('AGENT_MODEL', 'That model name can’t be used. Use letters, digits and . : / @ + - _ only.');
     args.push(...fillArgs(definition.models.arg, { model: config.model }));
   }
@@ -57,7 +57,7 @@ export const takesTools = (definition: AgentDefinition) => Boolean(definition.mc
 /**
  * A definition's chat run (phase 2): the program started with `acp.args` as an Agent Client Protocol server, and how
  * AcpStream drives it. Its terminal's arguments (permissions, model, resume, MCP) are not given: over ACP the level is a
- * session mode and Trace's answers to its requests, the model `session/set_model`, a resumed conversation `session/load`,
+ * session mode and Trace's answers to its requests, the model `session/set_model` (or its `model` config option), a resumed conversation `session/load`,
  * and Trace's MCP servers go in `session/new`. Extra instructions reach it only through an environment variable.
  */
 export function buildAcpLaunch(input: { definition: AgentDefinition; config: CustomChannelConfig; servers: Record<string, McpServer>; instructions: string | null }): { args: string[]; env: Record<string, string>; agent: AcpAgent } {

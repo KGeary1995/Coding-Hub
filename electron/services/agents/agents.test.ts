@@ -138,4 +138,11 @@ describe('conversations to continue (resume.listArgs)', () => {
     expect(await agents.execute({ action: 'agent-models', id: 'fake' })).toEqual(['small', 'big-1']);
     expect(agents.choices('fake')).toEqual(['small', 'big-1']); expect(agents.settings('fake')).toEqual({ models: true, permissions: true });
   });
+  it('offers a chat-only model list (models without arg, OpenCode) to the chat and not the terminal; a chat always has the levels', async () => {
+    const { root, agents } = store(); const file = path.join(root, 'models.js');
+    fs.writeFileSync(file, `console.log('opencode/free-b');\n`);
+    await agents.execute({ action: 'agent-save', definition: { ...definition(file), permissions: undefined, models: { listArgs: ['models'] }, acp: { args: ['acp'] } } });
+    expect(agents.settings('fake')).toEqual({ models: false, permissions: false });
+    expect(agents.settings('fake', true)).toEqual({ models: true, permissions: true });
+  });
 });

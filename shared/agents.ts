@@ -8,7 +8,7 @@ export interface AgentDefinition {
   schema: 1; id: string; name: string; color?: string;
   program: { command: string; args?: string[] };
   version?: { args: string[] };
-  models?: { choices?: string[]; listArgs?: string[] | null; arg: string[] };
+  models?: { choices?: string[]; listArgs?: string[] | null; arg?: string[] };
   permissions?: { ask: string[]; edits: string[]; full: string[] };
   resume?: { args: string[]; listArgs?: string[] | null };
   firstRequest?: { args: string[] };

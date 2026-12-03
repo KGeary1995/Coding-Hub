@@ -48,7 +48,7 @@ export function AgentDefinitionForm({ initial, editing, problems: given = [], no
         <Lines label="Test start arguments" hint="What Test start runs; --version when empty." draft={draft} path={['version', 'args']} onChange={change} rows={1} placeholder="--version" />
       </Section>
       <Section title="Model">
-        <Lines label="Model argument" hint="With {model} where the name goes, such as --model then {model}. Empty: the channel has no model setting." draft={draft} path={['models', 'arg']} onChange={change} placeholder={'--model\n{model}'} />
+        <Lines label="Model argument" hint="With {model} where the name goes, such as --model then {model}. Empty: its terminal has no model setting; its chat (ACP) still takes the models listed here." draft={draft} path={['models', 'arg']} onChange={change} placeholder={'--model\n{model}'} />
         <Lines label="Models to choose from (one per line)" draft={draft} path={['models', 'choices']} onChange={change} />
         <Lines label="Arguments that list its models" hint="Optional: the program prints one model per line." draft={draft} path={['models', 'listArgs']} onChange={change} rows={1} />
       </Section>

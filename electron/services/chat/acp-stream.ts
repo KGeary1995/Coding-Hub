@@ -17,6 +17,15 @@ const REPLAYED = 40;
  * model `gemini-4-argon` and thinking level `high` in its config options (scripts/fixtures/agy-acp-1.5.6.jsonl).
  */
 const modelParts = (model: string) => { const at = model.lastIndexOf('-'); return at > 0 ? { model: model.slice(0, at), level: model.slice(at + 1) } : { model, level: '' }; };
+/**
+ * The values of a session's `model` config option, its select's options flat (ACP lets them come in groups); null when
+ * it has none. OpenCode 2.4.4 offers its models only so (no `models` object) and refuses `session/set_model` as "Method
+ * not found": it takes `session/set_config_option` with `configId: "model"`, and answers with the options it now has.
+ */
+const modelOption = (options: unknown) => {
+  const option = (Array.isArray(options) ? options : []).map(record).find((item) => item.id === 'model'); if (!option) return null;
+  return (Array.isArray(option.options) ? option.options : []).flatMap((item) => { const entry = record(item); return Array.isArray(entry.options) ? entry.options.map(record) : [entry]; }).map((item) => text(item.value)).filter(Boolean);
+};
 
 /** An MCP server as ACP's `session/new` takes it (stdio): Trace's shared memory and channel tools for a custom agent. */
 export interface AcpMcpServer { name: string; command: string; args: string[]; env: { name: string; value: string }[] }
@@ -126,7 +135,10 @@ export class AcpStream implements ChatStream {
         if (sessionId && earlier.length) this.emit({ type: 'history', messages: earlier, results: {} });
         if (!sessionId) return this.fail(resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
         this.sessionId = sessionId; this.readConfig(result.configOptions);
-        const models = record(result.models); const offered = Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : [];
+        const models = record(result.models);
+        // An agent with no `models` object whose config options name the model is set through that option (not agy, held to set_model as before).
+        const byOption = !this.agent.agy && !result.models ? modelOption(result.configOptions) : null;
+        const offered = Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : byOption ?? [];
         // The protocol's own report of the mode and model (agy's config options say the same, and are what Gemini is held to).
         if (!this.agent.agy) { this.startMode = text(record(result.modes).currentModeId) || undefined; this.config.mode = this.startMode ?? this.config.mode; this.config.model = text(models.currentModelId) || this.config.model; }
         const wanted = this.model;
@@ -135,9 +147,11 @@ export class AcpStream implements ChatStream {
         // setting the mode it is in brings no report, so the run would wait for one in vain.
         const setMode = () => this.applyMode();
         if (!wanted || (!this.agent.agy && this.config.model === wanted)) return setMode();
-        this.request('session/set_model', { sessionId, modelId: wanted }, (model) => {
+        const [method, params] = byOption ? ['session/set_config_option', { sessionId, configId: 'model', value: wanted }] : ['session/set_model', { sessionId, modelId: wanted }];
+        this.request(method, params, (model) => {
           if (model.error) return this.fail(`${name} would not switch to ${wanted} (${this.errorText(model)}).`);
-          if (!this.agent.agy) this.config.model = wanted;
+          // The answer confirms it (the protocol as written); a config option's answer also lists the options as they now are.
+          if (!this.agent.agy) { this.config.model = wanted; if (byOption) this.readConfig(record(model.result).configOptions); }
           setMode();
         });
       });
