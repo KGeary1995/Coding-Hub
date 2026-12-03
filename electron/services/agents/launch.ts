@@ -1,6 +1,6 @@
 import { fillArgs, promptFits, validModel, validResumeId, type AgentDefinition } from '../../../shared/agent-definition';
-import type { CustomChannelConfig, PermissionLevel } from '../../../shared/types';
-import { permissionLevel } from '../../../shared/schemas';
+import type { BasicLevel, CustomChannelConfig } from '../../../shared/types';
+import { basicLevel, permissionLevel } from '../../../shared/schemas';
 import { HubError } from '../cli/engine-adapter';
 import type { AcpAgent } from '../chat/acp-stream';
 
@@ -8,7 +8,7 @@ import type { AcpAgent } from '../chat/acp-stream';
 export interface McpServer { command: string; args: string[]; env: Record<string, string> }
 
 /** The level a custom run starts at: its channel's, when the definition maps the levels; otherwise the program's own settings. */
-export const customLevel = (definition: AgentDefinition, config: CustomChannelConfig): PermissionLevel => definition.permissions ? permissionLevel(config) : 'ask';
+export const customLevel = (definition: AgentDefinition, config: CustomChannelConfig): BasicLevel => definition.permissions ? basicLevel(permissionLevel(config)) : 'ask';
 
 /**
  * A definition and a channel's settings as the launch (docs/custom-agents.md): the program's own arguments, then the

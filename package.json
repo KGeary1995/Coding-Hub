@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.test.json",
     "typecheck:tests": "tsc --noEmit -p tsconfig.test.json",
     "test": "vitest run",
+    "record:claude": "node scripts/record-claude.cjs",
     "test:pty": "npm run build:host && node scripts/run-pty-smoke.cjs",
     "test:runner": "npm run build:host && node scripts/runner-smoke.cjs",
     "test:desktop": "npm run build && node scripts/desktop-smoke.cjs",

@@ -1,0 +1,38 @@
+import { useEffect, useState } from 'react';
+import { Minimize2 } from 'lucide-react';
+import type { UsageRecord } from '../../../shared/hub';
+import { compact as short } from '../shell/StatusBar';
+import { chatFailed, chatSent } from '../../state/chat-store';
+
+/**
+ * T3 Code's idle compaction ("When you return", its default): a long Claude conversation left idle is offered a compact
+ * before the next message, which would otherwise send all of it again. Its figures: more than 200,000 tokens, and an
+ * hour without a reply (it gives an hour as Claude's prompt cache on a subscription; Trace has not measured that).
+ */
+export const IDLE_COMPACT_TOKENS = 200_000;
+export const IDLE_COMPACT_MS = 60 * 60 * 1000;
+
+/** Whether to offer it: a Claude chat at rest whose last reply (the run's usage) is over an hour old and over the size. */
+export function idleCompactDue(usage: Pick<UsageRecord, 'timestamp' | 'context'> | undefined, now: number) {
+  const used = usage?.context?.used ?? 0; const at = usage ? Date.parse(usage.timestamp) : NaN;
+  return used > IDLE_COMPACT_TOKENS && Number.isFinite(at) && now - at >= IDLE_COMPACT_MS;
+}
+
+/** Above the message box: Compact (Claude's /compact, as one turn) or Keep (until the conversation moves on). */
+export function IdleCompact({ sessionId, runId, usage }: { sessionId: string; runId: string; usage: UsageRecord | undefined }) {
+  const [now, setNow] = useState(() => Date.now()); const [kept, setKept] = useState<string | null>(null);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(timer); }, []);
+  // Keep holds for this reply only: a new reply (a new usage timestamp) may be offered again an hour later.
+  if (!idleCompactDue(usage, now) || kept === `${runId}:${usage!.timestamp}`) return null;
+  const compact = async () => {
+    if (!window.codingHub) return;
+    chatSent(sessionId, '/compact', []);
+    const result = await window.codingHub.chat({ action: 'compact', sessionId, runId }).catch(() => null);
+    if (!result?.ok) chatFailed(sessionId, result && !result.ok ? result.error.message : 'The conversation could not be compacted.');
+  };
+  return <div className="ui-banner info chat-idle-compact" role="status">
+    <Minimize2 size={14} aria-hidden="true" />
+    <p>This conversation is long ({short(usage!.context!.used)} tokens) and has been idle for over an hour. Compacting it first makes your next message smaller.</p>
+    <div className="ui-actions"><button className="button secondary small" onClick={() => void compact()}>Compact</button><button className="button secondary small" onClick={() => setKept(`${runId}:${usage!.timestamp}`)}>Keep</button></div>
+  </div>;
+}

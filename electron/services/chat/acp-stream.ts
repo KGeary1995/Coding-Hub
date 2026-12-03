@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { TOOL_RESULT_LIMIT, type ChatEvent, type ChatHistoryMessage, type ChatImage } from '../../../shared/chat';
 import type { ChatStream } from './claude-stream';
-import type { PermissionLevel } from '../../../shared/types';
+import type { BasicLevel, PermissionLevel } from '../../../shared/types';
+import { basicLevel } from '../../../shared/schemas';
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 const record = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
@@ -42,7 +43,7 @@ export interface AcpMcpServer { name: string; command: string; args: string[]; e
  * - `allows`: at Allow edits, the other requests Trace answers itself (allow): for Gemini the safe commands and Trace's
  *   own tools that a Gemini terminal's settings allow (gemini-stream.ts).
  */
-export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<PermissionLevel, string>>; agy?: boolean; allowEdits?: boolean; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
+export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
 export interface AcpOptions { cwd: string; model?: string; resumeId?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string }
 
@@ -84,10 +85,10 @@ export class AcpStream implements ChatStream {
   private tools = new Map<string, { title: string; kind: string }>();
   /** The commands the agent lists (`available_commands_update`): agy's `compact` is run by a prompt of `/compact`. */
   private commands = new Set<string>();
-  private level: PermissionLevel;
+  private level: BasicLevel;
   /** `model`: a model ID the agent offers ('' keeps its own). `resumeId`: the agent's session to load. */
   private model: string; private parts: { model: string; level: string };
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: AcpOptions, private agent: AcpAgent) { this.level = options.permissions ?? 'ask'; this.model = options.model ?? ''; this.parts = modelParts(this.model); this.run = (options.ids ?? randomUUID)().slice(0, 8); }
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: AcpOptions, private agent: AcpAgent) { this.level = basicLevel(options.permissions ?? 'ask'); this.model = options.model ?? ''; this.parts = modelParts(this.model); this.run = (options.ids ?? randomUUID)().slice(0, 8); }
 
   /** The mode the run should be in now; undefined leaves the session's mode as it is. */
   private mode() { return (this.readOnly ? this.agent.modes.ask : this.agent.modes[this.level]) ?? this.startMode; }
@@ -96,7 +97,7 @@ export class AcpStream implements ChatStream {
   /** A Round Table's reviewer reads but does not edit: Ask's mode (and its edits are declined there). */
   setReadOnly(readOnly: boolean) { if (readOnly === this.readOnly) return; this.readOnly = readOnly; this.applyMode(); }
   /** From the next turn: the agent is not switched in the middle of one. */
-  setPermissions(level: PermissionLevel) { if (level === this.level) return; this.level = level; this.applyMode(); }
+  setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level === this.level) return; this.level = level; this.applyMode(); }
   permissions() { return this.level; }
   awaiting() { return this.approvals.size > 0; }
   /**

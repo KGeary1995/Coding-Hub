@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineInfo } from '../../../shared/ipc';
-import { startSessionSchema } from '../../../shared/schemas';
+import { permissionLevel, startSessionSchema } from '../../../shared/schemas';
 import { buildLaunch, launchedLevel } from './engine-adapter';
 
 const info = (engine: 'claude' | 'codex'): EngineInfo => ({ engine, available: true, executable: '/cli', version: '2.1.296', supportsModel: true, supportsConfig: true, supportsNoDaemon: false, error: null });
@@ -24,6 +24,15 @@ describe('engine-specific CLI launch policy', () => {
     expect(buildLaunch({ engine: 'codex', model: '', reasoningEffort: null, permissions: 'edits' }, { ...info('codex'), ...allowed }).args).toEqual(['--ask-for-approval', 'on-request', '--sandbox', 'workspace-write']);
     expect(buildLaunch({ engine: 'codex', model: '', reasoningEffort: null, permissions: 'full', resumeId: '6f9619ff-8b86-4011-b42d-00cf4fc964ff' }, { ...info('codex'), ...allowed, supportsResume: true }).args).toEqual(['resume', '6f9619ff-8b86-4011-b42d-00cf4fc964ff', '--ask-for-approval', 'never', '--sandbox', 'danger-full-access']);
     expect(() => buildLaunch({ ...claude, permissions: 'full' }, info('claude'))).toThrow('permission flags');
+  });
+  it('starts Claude in its own Auto mode, and never gives another agent more than Ask for Auto', () => {
+    const allowed = { supportsPermissions: true };
+    expect(buildLaunch({ ...claude, permissions: 'auto' }, { ...info('claude'), ...allowed }).args).toEqual(['--permission-mode', 'auto']);
+    expect(buildLaunch({ ...claude, chat: true, permissions: 'auto' }, { ...info('claude'), ...allowed }).args).toEqual(['--allow-dangerously-skip-permissions', '--permission-mode', 'auto']);
+    // A Round Table sets one level for every seat: Codex has no Auto, so it keeps its own settings (Ask), not full access.
+    expect(buildLaunch({ engine: 'codex', model: '', reasoningEffort: null, permissions: 'auto' }, { ...info('codex'), ...allowed }).args).toEqual([]);
+    expect(launchedLevel({ engine: 'codex', model: '', reasoningEffort: null, permissions: 'auto' }, { ...info('codex'), ...allowed })).toBe('ask');
+    expect(permissionLevel({ engine: 'custom', permissions: 'auto' })).toBe('ask'); expect(permissionLevel({ engine: 'claude', permissions: 'auto' })).toBe('auto');
   });
   it('turns on Claude in Chrome only when asked and only on a Claude Code that advertises --chrome', () => {
     expect(buildLaunch({ ...claude, chrome: true }, { ...info('claude'), supportsChrome: true }).args).toEqual(['--chrome']);
@@ -68,6 +77,9 @@ it('passes an explicitly selected catalog model and raw reasoning effort exactly
 describe('Gemini CLI launch', () => {
   const gemini = { engine: 'gemini' as const, model: '' };
   const agy: EngineInfo = { engine: 'gemini', available: true, executable: '/agy', version: '1.5.12', supportsModel: true, supportsConfig: false, supportsNoDaemon: false, supportsPermissions: true, supportsResume: true, error: null };
+  it('gives Gemini Ask (plan mode) for Auto, which is Claude’s alone', () => {
+    expect(buildLaunch({ ...gemini, permissions: 'auto' }, agy).args).toEqual(['--mode', 'plan']);
+  });
   it('turns on its status reports, and names a model only when one is chosen', () => {
     expect(buildLaunch({ ...gemini, permissions: 'edits' }, agy)).toEqual({ args: ['--mode', 'accept-edits'], env: { AGY_CLI_OSC7501: 'on' } });
     expect(buildLaunch({ ...gemini, model: 'gemini-4-neon-xhigh', permissions: 'edits' }, agy).args).toEqual(['--model', 'gemini-4-neon-xhigh', '--mode', 'accept-edits']);
