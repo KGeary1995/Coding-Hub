@@ -144,7 +144,8 @@ export type ChatRequest =
   /** Compacts the conversation (1.43.0): Claude Code's /compact, Codex's thread/compact/start. Trace asks for it after an automatic handoff. */
   | { action: 'compact'; sessionId: string; runId: string }
   /** `answers`: an AskUserQuestion's answers, question text to the chosen labels or typed text (askedQuestions). */
-  | { action: 'answer'; sessionId: string; runId: string; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }
+  /** `reason`: with allow false, what the person wrote instead of answering (a Claude chat): Claude is told it. */
+  | { action: 'answer'; sessionId: string; runId: string; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string }
   | { action: 'interrupt'; sessionId: string; runId: string }
   /** What the agent may do without asking, from now on (this computer's window only). */
   | { action: 'permissions'; sessionId: string; runId: string; level: PermissionLevel }

@@ -564,7 +564,12 @@ export class PtyManager {
       run.turnOpen = true; if (run.chat.compact() === false) { run.turnOpen = false; throw new HubError('COMPACT_UNAVAILABLE', 'This agent cannot compact its conversation yet.'); }
       try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: '/compact', images: 0 } }); } catch { /* The thread shows it from the window's own send. */ }
     }
-    else if (request.action === 'answer') { if (!run.chat.answer(request.requestId, request.allow, request.allowEdits, request.answers)) throw new HubError('ANSWERED', 'That request was already answered.'); }
+    else if (request.action === 'answer') {
+      const reason = request.allow ? undefined : request.reason;
+      if (!run.chat.answer(request.requestId, request.allow, request.allowEdits, request.answers, reason)) throw new HubError('ANSWERED', 'That request was already answered.');
+      // What was written instead of answering is part of the conversation, as a message is (the phone shows it from this).
+      if (reason) try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: reason, images: 0, ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
+    }
     else if (request.action === 'interrupt') { run.stopped = true; run.chat.interrupt(); }
     else if (request.action === 'permissions') {
       // Only on the computer itself: a phone or linked computer must not be able to give an agent full access.
