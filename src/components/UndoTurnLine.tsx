@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { LoaderCircle, Redo2, Undo2, X } from 'lucide-react';
 import type { UndoPreview, UndoResult, UndoStatus } from '../../shared/undo';
 import { workbench } from '../runtime/workbench';
-import { receiveUndo, setUndoNotice, useUndoStore } from '../state/undo-store';
+import { noteUndo, receiveUndo, setUndoNotice, useUndoStore } from '../state/undo-store';
+import { useWorkspaceStore } from '../state/workspace-store';
+import { isChatRun } from '../../shared/types';
 import { ConfirmStep } from './ConfirmStep';
 
 /** The question before Undo or Redo: what happens, how many files change, and who else works in that folder. */
@@ -29,7 +31,10 @@ export function UndoTurnLine({ sessionId, channel, folder }: { sessionId: string
     setAsking(null); setWorking(true);
     try {
       const result = await workbench<UndoResult>({ action: redo ? 'redo-turn' : 'undo-turn', sessionId }); receiveUndo(result.status);
-      setUndoNotice(sessionId, { text: redo ? 'Files put back as they were before the undo.' : 'Files restored. Tell the agent if it should try again.', failed: false });
+      // A chat's agent is told with the next message (withUndoNote); a terminal's is told by the person.
+      const session = useWorkspaceStore.getState().sessions.find((item) => item.id === sessionId); const chat = session ? isChatRun(session.config) : false;
+      if (chat) noteUndo(sessionId, redo);
+      setUndoNotice(sessionId, { text: redo ? `Files put back as they were before the undo.${chat ? ' The agent is told with your next message.' : ''}` : chat ? 'Files restored. The agent is told with your next message.' : 'Files restored. Tell the agent if it should try again.', failed: false });
     } catch (error) { failed(error); } finally { setWorking(false); }
   }
   if (!status?.available || (!status.canUndo && !status.canRedo && !notice)) return null;
