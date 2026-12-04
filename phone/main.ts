@@ -89,18 +89,23 @@ function tabBar(active: Tab) {
     return button;
   }));
 }
+/** More holds two pages, Memory and Settings: the one shown is pressed. */
+function morePages(settings: boolean) {
+  const page = (label: string, on: boolean) => h('button', { type: 'button', aria: { pressed: String(on) }, onclick: () => { if (!on) showTab('more', label === 'Settings'); } }, label);
+  return h('div', { className: 'more-pages', aria: { role: 'group', label: 'More' } }, page('Memory', !settings), page('Settings', settings));
+}
 /** Usage, Tasks, History or More: a screen of this computer's state (phone/screens.tsx) above the tabs. */
-function showTab(tab: Exclude<Tab, 'channels'>) {
+function showTab(tab: Exclude<Tab, 'channels'>, settings = false) {
   leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
   const label = TABS.find((item) => item.id === tab)!.label;
   const screen = h('div', { className: 'screen-host' });
   // With more than one computer, which one these are from: the one the phone is connected to, whichever the channel
   // list is showing (before 1.31.6 nothing said so, and picking another computer for the list did not change them).
   const from = activeTarget().name ?? homeName(); const many = new Set(channels.flatMap((channel) => channel.computer ? [channel.computer.id] : [])).size > 1;
-  const main = h('main', { className: 'list' }, h('h1', {}, tab === 'more' ? 'Memory' : label), many && from ? h('p', { className: 'dim tab-computer' }, `From ${from}, the computer this phone is connected to`) : '', directNotice(), screen);
-  if (tab === 'more') main.append(h('section', { className: 'phone-card' }, h('h2', {}, 'This computer'), h('button', { type: 'button', onclick: () => void showScreen() }, 'Screen')));
+  const main = h('main', { className: 'list' }, h('h1', {}, tab !== 'more' ? label : settings ? 'Settings' : 'Memory'), tab === 'more' ? morePages(settings) : '', many && from ? h('p', { className: 'dim tab-computer' }, `From ${from}, the computer this phone is connected to`) : '', directNotice(), screen);
+  if (tab === 'more' && !settings) main.append(h('section', { className: 'phone-card' }, h('h2', {}, 'This computer'), h('button', { type: 'button', onclick: () => void showScreen() }, 'Screen')));
   app.replaceChildren(header(), main, tabBar(tab));
-  unmountScreen = mountScreen(screen, tab === 'more' ? 'memory' : tab, me?.canRun ?? false);
+  unmountScreen = mountScreen(screen, tab !== 'more' ? tab : settings ? 'settings' : 'memory', me?.canRun ?? false);
   listen(null);
 }
 /** The chat shown, as it was when it was drawn: it is drawn again when that chat starts, stops or restarts. */

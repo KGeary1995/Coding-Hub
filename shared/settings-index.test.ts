@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findSettings, SETTINGS_INDEX, SETTINGS_SECTIONS } from './settings-section';
+import { findSettings, SETTINGS_INDEX, SETTINGS_SECTIONS } from './settings-index';
 
 const names = (query: string) => findSettings(query).map((entry) => entry.name);
 

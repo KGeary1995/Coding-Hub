@@ -25,6 +25,7 @@ import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import { FROM_PHONE, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
+import { PHONE_SETTINGS, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
 
 /** What the remote needs from the rest of the app: the saved channels, the running CLIs, and a way to type into one. */
 /** A channel's live coaching as phones and linked computers see it: only while it has something to say. */
@@ -46,6 +47,9 @@ export interface RemoteHost {
   /** A channel's settings for a phone, and changing them through the window, as its engine settings do; null for a channel that is gone. */
   channelSettings?(sessionId: string): Promise<RemoteChannelSettings | null>;
   changeChannel?(change: RemoteChannelChange): Promise<void>;
+  /** The everyday settings a phone may read and change (shared/phone-settings.ts), and saving a change to them: the host keeps every other preference as it is. */
+  settings?(): PhoneSettings;
+  changeSettings?(change: PhoneSettingsChange): void | Promise<void>;
   /** A chat request (ChatRequest, validated again there) for a run on this computer, as if its window sent it. */
   chat?(request: ChatRequest): void;
   /** An image a linked computer pasted into a channel here: onto this clipboard, then the CLI's image key. */
@@ -177,6 +181,15 @@ const handoffSchema = z.object({ project: z.string().min(1).max(80), title: z.st
 /** The limits the window's own fields have (a name of 100 characters, a model ID of 160 in its characters). */
 export const channelChangeSchema = z.object({ sessionId: z.string().min(1).max(100), title: z.string().trim().min(1).max(100).optional(), permissions: z.enum(['ask', 'edits', 'full']).optional(),
   model: z.string().max(160).refine((value) => modelValue(value) !== null).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional() }).strict();
+/**
+ * A phone's change to this computer's everyday settings: only the eight fields of shared/phone-settings.ts, in the ranges
+ * the computer's own Settings keeps, and at least one of them. Strict, so any other preference (a folder, sync, phone
+ * access, hooks, an update or screen setting) makes the whole request invalid: nothing of it is saved.
+ */
+export const phoneSettingsSchema = z.object({ safeActions: z.boolean().optional(), taskPullRequests: z.boolean().optional(), autoChecks: z.boolean().optional(), taskTools: z.boolean().optional(), alerts: z.boolean().optional(),
+  dailyTokens: z.number().int().min(1).max(1e12).nullable().optional(), dailyCost: z.number().finite().min(0.01).max(1e6).nullable().optional(), limitWarning: z.number().int().min(50).max(99).nullable().optional() }).strict()
+  .refine((change) => Object.values(change).some((value) => value !== undefined));
+const PHONE_SETTINGS_REFUSED = 'This phone can’t change what agents may do. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
 const controlSchema = z.object({ sessionId: z.string().min(1).max(100), control: z.enum(['start', 'stop', 'restart', 'close']) }).strict();
 /** A pasted image (PNG or JPEG, base64), at most 15 MB. */
 const IMAGE_LIMIT = 15 * 1024 * 1024;
@@ -1042,6 +1055,21 @@ export class RemoteServer {
       try { await this.host.changeChannel(parsed.data); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The settings could not be changed.' }); }
       return this.send(response, 200, (await this.host.channelSettings(parsed.data.sessionId)) ?? { ok: true });
+    }
+    // This computer's everyday settings, for its phones (shared/phone-settings.ts): alerts and budgets for any paired
+    // phone, what agents may do for one that may start and stop agents. A linked computer has its own Settings and its
+    // own preferences file, and sync between computers already carries settings between them: it is refused here, so
+    // linking a computer gives it no new way to change this one.
+    if (url.pathname === '/api/settings' && (request.method === 'GET' || request.method === 'POST')) {
+      if (kind !== 'phone') return this.send(response, 403, { error: 'Only a paired phone can read or change these settings. Change them in Settings on this computer.' });
+      if (!this.host.settings || !this.host.changeSettings) return this.send(response, 409, { error: 'This computer cannot show its settings right now.' });
+      try {
+        if (request.method === 'GET') return this.send(response, 200, this.host.settings());
+        const parsed = phoneSettingsSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'That setting can’t be changed from a phone. Change it in Settings on the computer.' });
+        const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+        if (!this.me(now).canRun && PHONE_SETTINGS.some((setting) => setting.run && parsed.data[setting.field] !== undefined)) return this.send(response, 403, { error: PHONE_SETTINGS_REFUSED });
+        await this.host.changeSettings(parsed.data); return this.send(response, 200, this.host.settings());
+      } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The settings could not be read or saved.' }); }
     }
     // Usage, tasks, CLI history and memory cover this computer only; a phone asks each linked computer directly for its own.
     const unpaired = kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.';

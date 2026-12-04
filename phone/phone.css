@@ -336,3 +336,32 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .note-body { margin: 0; padding: 0 16px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--tr-t-body); }
 .phone-card > [role="status"] { margin-top: 12px; font: 400 13px/20px var(--tr-font-ui); }
 .phone-card > button { width: 100%; }
+/* Settings, under More (phone/screens.tsx): Find a setting, then the computer's sections that hold everyday settings.
+   A setting is a row at least 44 px tall: its name and one line about it at the left, a switch or a field at the right,
+   a faint line between rows; the whole row is the switch's touch target. The switch is the phone's form of the
+   computer's check box. What the search finds is a list of rows; one the phone cannot change is not a button. */
+.more-pages { display: flex; gap: 8px; margin: 0 0 16px; }
+.more-pages button { flex: 1; }
+.more-pages button[aria-pressed="true"] { border-color: var(--tr-accent); background: var(--tr-accent-soft); color: var(--tr-accent); }
+.settings-search { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-dim); }
+.settings-search:focus-within { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); }
+.settings-search svg { flex: none; width: 16px; height: 16px; }
+.settings-search input, .settings-search input:focus { flex: 1; padding: 0; border: 0; background: none; outline: none; }
+.setting-locked { margin: 0 0 4px; font: var(--tr-t-small); }
+.setting-row { display: flex; align-items: center; gap: 16px; min-height: 44px; padding: 12px 0; border-top: 1px solid var(--tr-line-faint); }
+.phone-card > h2 + .setting-row { padding-top: 4px; border-top: 0; }
+.phone-card > .setting-row:last-child { padding-bottom: 0; }
+.setting-row > span { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.setting-row strong { font: 500 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.setting-row small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.setting-row input[type="number"] { flex: none; width: 112px; }
+.setting-row input[type="checkbox"] { appearance: none; flex: none; position: relative; width: 44px; height: 28px; margin: 0; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-chip); background: var(--tr-well); transition: background-color var(--tr-d-fast) var(--tr-ease), border-color var(--tr-d-fast) var(--tr-ease); }
+.setting-row input[type="checkbox"]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--tr-fg-dim); transition: transform var(--tr-d-fast) var(--tr-ease), background-color var(--tr-d-fast) var(--tr-ease); }
+.setting-row input[type="checkbox"]:checked { border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); }
+.setting-row input[type="checkbox"]:checked::after { transform: translateX(16px); background: var(--tr-on-accent); }
+.setting-row input[type="checkbox"]:disabled { opacity: .45; }
+.setting-row.found { border-radius: var(--tr-r-small); outline: 2px solid var(--tr-accent); outline-offset: 4px; }
+.setting-result { width: 100%; min-height: 44px; display: grid; justify-items: start; gap: 4px; padding: 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); text-align: left; white-space: normal; }
+.setting-result strong { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.setting-result .meta { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+button.setting-result { border-color: var(--tr-line-control); background: var(--tr-hover); }

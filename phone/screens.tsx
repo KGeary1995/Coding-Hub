@@ -2,10 +2,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PLAN_NAME, type PlanLimits } from '../shared/plan-limits';
 import type { RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
+import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
+import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
 
 /**
- * The phone's other screens (Usage, Tasks, History, More), in React on the desktop's tokens. Each reads this computer's
+ * The phone's other screens (Usage, Tasks, History, More's Memory and Settings), in React on the desktop's tokens. Each reads this computer's
  * routes (remote-server.ts); acting (moving a task, resuming a conversation) needs Can start and stop agents, which the
  * computer checks and the screen says.
  */
@@ -126,10 +128,60 @@ function MemoryScreen() {
   </>;
 }
 
-export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory';
+/** What a budget field holds as the number to save: null for an empty field, undefined for what the computer would refuse. */
+export function settingNumber(kind: PhoneSetting['kind'], text: string): number | null | undefined {
+  if (!text.trim()) return null; const value = Number(text); if (!Number.isFinite(value)) return undefined;
+  return kind === 'tokens' ? (Number.isInteger(value) && value >= 1 && value <= 1e12 ? value : undefined) : kind === 'dollars' ? (value >= 0.01 && value <= 1e6 ? value : undefined) : Number.isInteger(value) && value >= 50 && value <= 99 ? value : undefined;
+}
+/** A budget's field: saved when it is left or Enter is pressed, if it holds a different number the computer would take. */
+function SettingNumber({ setting, value, onSave, onRefuse }: { setting: PhoneSetting; value: number | null; onSave: (value: number | null) => void; onRefuse: () => void }) {
+  const [text, setText] = useState(value === null ? '' : String(value));
+  const commit = () => { const next = settingNumber(setting.kind, text); if (next === undefined) { onRefuse(); return; } if (next !== value) onSave(next); };
+  return <input type="number" inputMode={setting.kind === 'dollars' ? 'decimal' : 'numeric'} aria-label={setting.name} value={text} placeholder={setting.kind === 'percent' ? '80' : 'None'} onChange={(event) => setText(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
+}
+/**
+ * What Find a setting lists on the phone: the same matching as the computer's (shared/settings-index.ts). A setting the
+ * phone has is a button that goes to it; any other says where it is changed, and is not hidden.
+ */
+export function SettingResults({ query, onOpen }: { query: string; onOpen: (setting: PhoneSetting) => void }) {
+  const found = findSettings(query);
+  if (!found.length) return <Empty title="No setting found">Try another word for it, such as budget, alerts or tasks.</Empty>;
+  return <><p className="dim" role="status">{found.length} {found.length === 1 ? 'setting' : 'settings'} found</p><ul className="rows">{found.map((entry) => {
+    const here = PHONE_SETTINGS.find((setting) => setting.name === entry.name); const section = SETTINGS_SECTIONS.find((item) => item.id === entry.section)?.title;
+    return <li key={entry.name}>{here ? <button type="button" className="setting-result" onClick={() => onOpen(here)}><strong>{entry.name}</strong><span className="meta">{section}</span></button>
+      : <div className="setting-result"><strong>{entry.name}</strong><span className="meta">Change this on your computer{section ? `: Settings → ${section}` : ': Settings'}</span></div>}</li>;
+  })}</ul></>;
+}
+/**
+ * Settings on the phone (More): the computer's everyday settings (shared/phone-settings.ts), under the computer's section
+ * names, each saved as it is changed. The computer decides what a phone may change (POST /api/settings).
+ */
+function SettingsScreen({ canRun }: { canRun: boolean }) {
+  const [values, setValues] = useState<PhoneSettings | null>(null); const [error, setError] = useState(''); const [note, setNote] = useState(''); const [query, setQuery] = useState(''); const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => { let active = true; api('/api/settings').then((response) => response.json() as Promise<PhoneSettings>).then((data) => { if (active) setValues(data); }).catch((e) => { if (active) setError((e as Error).message); }); return () => { active = false; }; }, []);
+  const save = async (change: Partial<PhoneSettings>) => { setNote(''); setError(''); try { setValues(await (await post('/api/settings', change)).json() as PhoneSettings); setNote('Saved on the computer.'); } catch (e) { setError((e as Error).message); } };
+  // A setting chosen in the search: once the sections are drawn again it comes into view, takes the focus and is outlined for a moment.
+  useEffect(() => { if (!target || query.trim()) return; const row = document.getElementById(`setting-${target}`); row?.scrollIntoView({ block: 'center' }); row?.querySelector('input')?.focus({ preventScroll: true }); row?.classList.add('found'); window.setTimeout(() => row?.classList.remove('found'), 2000); setTarget(null); }, [target, query]);
+  const search = <label className="settings-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg><input type="search" aria-label="Find a setting" placeholder="Find a setting" value={query} onChange={(event) => setQuery(event.target.value)} /></label>;
+  if (query.trim()) return <>{search}<SettingResults query={query} onOpen={(setting) => { setQuery(''); setTarget(setting.field); }} /></>;
+  return <>{search}
+    {error && <p className="error" role="alert">{error}</p>}{note && <p className="dim" role="status">{note}</p>}
+    {!values && !error && <p className="dim">Loading…</p>}
+    {values && SETTINGS_SECTIONS.map((section) => { const settings = PHONE_SETTINGS.filter((setting) => setting.section === section.id); return settings.length ? <Section key={section.id} title={section.title}>
+      {settings.some((setting) => setting.run) && !canRun && <p className="dim setting-locked">Changing these needs Can start and stop agents (Settings → Phone access on the computer).</p>}
+      {settings.map((setting) => { const value = values[setting.field]; return <label key={setting.field} id={`setting-${setting.field}`} className="setting-row"><span><strong>{setting.name}</strong><small>{setting.note}</small></span>
+        {setting.kind === 'switch' ? <input type="checkbox" role="switch" checked={value === true} disabled={setting.run && !canRun} onChange={(event) => void save({ [setting.field]: event.target.checked })} />
+          : <SettingNumber key={String(value)} setting={setting} value={value as number | null} onSave={(next) => void save({ [setting.field]: next })} onRefuse={() => { setNote(''); setError(`${setting.name}: ${setting.kind === 'tokens' ? 'a whole number of 1 or more' : setting.kind === 'dollars' ? 'an amount of 0.01 or more' : 'a whole number from 50 to 99'}, or empty.`); }} />}
+      </label>; })}
+    </Section> : null; })}
+    {values && <p className="dim">Everything else in Settings is changed on the computer. Find a setting says where.</p>}
+  </>;
+}
+
+export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'settings';
 /** Shows one of the phone's screens in `container`; returns the function that removes it. */
 export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean) {
   const root = createRoot(container);
-  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : <MemoryScreen />);
+  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : <MemoryScreen />);
   return () => root.unmount();
 }

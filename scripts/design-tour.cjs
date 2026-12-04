@@ -288,7 +288,9 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       // Settings shows one section at a time: 30-settings is General, and each other section and a search follow it.
       if (label === 'Settings') {
         for (const [part, section] of SETTINGS_SECTIONS) { await page.getByRole('tab', { name: section, exact: true }).click(); await page.getByRole('tabpanel', { name: section, exact: true }).waitFor(); await longShot(name + '-' + part); }
-        await page.getByLabel('Find a setting', { exact: true }).fill('phone'); await shot(name + '-search'); await page.getByLabel('Find a setting', { exact: true }).fill(''); await page.getByRole('tab', { name: 'General', exact: true }).click();
+        await page.getByLabel('Find a setting', { exact: true }).fill('phone');
+        // The pointer is moved off the list of sections: left on the section pressed last, it drew that one as hovered, which read as chosen.
+        await page.mouse.move(1, 1); await shot(name + '-search'); await page.getByLabel('Find a setting', { exact: true }).fill(''); await page.getByRole('tab', { name: 'General', exact: true }).click();
       }
     });
     // The Workflow center's tools in their homes (1.31): Failed runs in Session history, Search, Templates in Projects, Support in Settings.

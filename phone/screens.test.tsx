@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { LimitNote } from './screens';
+import { LimitNote, SettingResults, settingNumber } from './screens';
 
 describe('a plan-limits reading without windows on the phone', () => {
   it('shows a failed check in the danger colour', () => {
@@ -11,5 +11,30 @@ describe('a plan-limits reading without windows on the phone', () => {
   });
   it('shows nothing for a reading with windows', () => {
     expect(renderToStaticMarkup(<LimitNote limit={{ error: null, failed: true }} />)).toBe('');
+  });
+});
+describe('Find a setting on the phone', () => {
+  const found = (query: string) => renderToStaticMarkup(<SettingResults query={query} onOpen={() => {}} />);
+  it('lists a setting the phone has as a button, under the computer\'s section name', () => {
+    const markup = found('safe commands');
+    expect(markup).toContain('<button type="button" class="setting-result"><strong>Let agents run safe commands without asking</strong><span class="meta">Agents</span></button>');
+    expect(markup).toContain('1 setting found');
+  });
+  it('shows a computer-only setting with where it is changed, never as a button and never hidden', () => {
+    for (const [query, name, where] of [['backup', 'Local backup and recovery', 'Settings → Backup and data'], ['pair', 'Phone access', 'Settings → Phone and computers'], ['hooks', 'Event hooks', 'Settings → Agents'], ['drive folder', 'Local Drive folder', 'Settings → Phone and computers'], ['updates', 'Application updates', 'Settings → Updates and support'], ['advanced', 'Show advanced tools', 'Settings']]) {
+      const markup = found(query);
+      expect(markup, query).toContain(`<div class="setting-result"><strong>${name}</strong><span class="meta">Change this on your computer: ${where}</span></div>`);
+      expect(markup, query).not.toContain(`<button type="button" class="setting-result"><strong>${name}`);
+    }
+  });
+  it('mixes both kinds in one list, and says when nothing matches', () => {
+    const markup = found('budget');
+    expect(markup).toContain('<button type="button" class="setting-result"><strong>Daily token budget</strong>'); expect(markup).toContain('<div class="setting-result"><strong>Model pricing</strong><span class="meta">Change this on your computer: Settings → Alerts and budget</span></div>');
+    expect(found('no such thing')).toContain('No setting found');
+  });
+  it('takes a budget only in the range the computer keeps, and an empty field as none', () => {
+    expect([settingNumber('tokens', ''), settingNumber('tokens', ' 250000 '), settingNumber('tokens', '0'), settingNumber('tokens', '1.5'), settingNumber('tokens', 'abc')]).toEqual([null, 250000, undefined, undefined, undefined]);
+    expect([settingNumber('dollars', '12.5'), settingNumber('dollars', '0'), settingNumber('dollars', '-3')]).toEqual([12.5, undefined, undefined]);
+    expect([settingNumber('percent', '80'), settingNumber('percent', '49'), settingNumber('percent', '100'), settingNumber('percent', '75.5'), settingNumber('percent', '')]).toEqual([80, undefined, undefined, undefined, null]);
   });
 });

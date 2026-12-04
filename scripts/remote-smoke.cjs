@@ -355,6 +355,35 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.getByRole('textbox', { name: 'Title' }).fill('From the phone'); await phone.getByRole('textbox', { name: 'Note' }).fill('Checked the build.');
     await phone.getByRole('button', { name: 'Save handoff', exact: true }).click();
     await phone.locator('.note').filter({ hasText: 'From the phone' }).waitFor();
+    // Settings on the phone (More → Settings): the computer's everyday settings under its section names, each saved on
+    // the computer as it is changed, and read again by the computer's window. The search finds a computer-only setting
+    // too, and says where it is changed.
+    {
+    const saved = async () => (await page.evaluate(() => window.codingHub.hub({ action: 'preferences' }))).value;
+    const before = await saved(); await phone.getByRole('button', { name: 'Settings', exact: true }).click();
+    const safe = phone.getByRole('switch', { name: /^Let agents run safe commands without asking/ }); await safe.waitFor(); assert.equal(await safe.isChecked(), true);
+    assert.deepEqual(await phone.locator('.phone-card h2').allTextContents(), ['Agents', 'Alerts and budget']);
+    if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings.png') });
+    await safe.click(); await phone.getByText('Saved on the computer.', { exact: true }).waitFor(); assert.equal((await saved()).safeActions, false, 'the phone\'s change is saved in the computer\'s preferences');
+    const tokens = phone.getByRole('spinbutton', { name: 'Daily token budget', exact: true }); await tokens.fill('250000'); await tokens.press('Enter');
+    for (let i = 0; i < 50 && (await saved()).dailyTokens !== 250000; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    const kept = await saved(); assert.equal(kept.dailyTokens, 250000); assert.equal(kept.driveDirectory, before.driveDirectory, 'the phone changed no other preference'); assert.equal(kept.terminalFontSize, before.terminalFontSize);
+    // The computer's window shows the change without being asked to: its Settings would otherwise save an older copy over it.
+    await openSettings(page, 'Agents'); await page.waitForFunction(() => document.querySelector('[aria-label="Let agents run safe commands without asking"]')?.checked === false);
+    const find = phone.getByRole('searchbox', { name: 'Find a setting', exact: true }); await find.fill('backup');
+    await phone.locator('.setting-result').filter({ hasText: 'Local backup and recovery' }).getByText('Change this on your computer: Settings → Backup and data', { exact: true }).waitFor();
+    assert.equal(await phone.locator('button.setting-result').count(), 0, 'a computer-only setting is not a button on the phone');
+    if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings-search.png') });
+    await find.fill('budget'); if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings-search-budget.png') });
+    await phone.locator('button.setting-result').filter({ hasText: 'Daily cost budget in USD' }).click();
+    await phone.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Daily cost budget in USD');
+    // A computer-only preference sent by the phone's own key is refused, and nothing of it is saved.
+    const refused = await phone.evaluate(async () => (await fetch('/api/settings', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ alerts: false, syncDevices: true, driveDirectory: 'C:\\Elsewhere' }) })).status);
+    assert.equal(refused, 400); assert.equal((await saved()).driveDirectory, kept.driveDirectory); assert.notEqual((await saved()).alerts, false);
+    // Back as they were, for the checks that follow.
+    await tokens.fill(''); await tokens.press('Enter'); await safe.click(); for (let i = 0; i < 50 && ((await saved()).safeActions === false || (await saved()).dailyTokens); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.notEqual((await saved()).safeActions, false); assert.equal((await saved()).dailyTokens, null);
+    }
     await phone.locator('.tabbar').getByRole('button', { name: 'Channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
     // A hierarchy Round Table started on the computer: the planner's reply reaches the phone, labelled, under the steps bar.
     await openView(page, 'Workspace'); await startTable(page, 'Round Table (hierarchy)');
