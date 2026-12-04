@@ -48,7 +48,7 @@ export type ChannelControl = 'start' | 'stop' | 'restart' | 'close';
 /** What a linked computer asks this window to do: start, stop or restart a channel, or add a new one. */
 /** `chat` asks for a chat channel (Claude Code or Codex) rather than a terminal one. */
 /** `settings` changes a channel's name, permissions, model or effort (a phone's channel settings). */
-export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string } | { requestId: string; settings: RemoteChannelChange };
+export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true };
 /**
  * One of this computer's channels' settings, as a phone that may start and stop agents sees them (GET
  * /api/channel-settings): its name and, for an agent, what it may do without asking, its model and (Codex) its

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
 const { waitForPage } = require('./lib/wait.cjs');
-const { openView, addChannel, tileControl, setCodexModel, showAdvanced } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 
@@ -326,20 +326,24 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByLabel('Search commands', { exact: true }).fill('settings');
     await page.keyboard.press('Enter');
     await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
-    await page.getByRole('heading', { name: 'Application updates', exact: true }).waitFor();
+    // Settings shows one section at a time: each card is looked for in its section.
+    await page.getByRole('tab', { name: 'Updates and support', exact: true }).click(); await page.getByRole('heading', { name: 'Application updates', exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.codingHub.updates({ action: 'status' }))).value.phase, 'disabled');
     // Model pricing and the other advanced settings show with Settings → Show advanced tools (simple mode, 1.38.0).
     await showAdvanced(page);
     assert.equal((await page.evaluate(() => window.codingHub.updates({ action: 'check' }))).error.code, 'UPDATES_DISABLED');
     assert.equal((await page.evaluate(() => window.codingHub.updates({ action: 'check', url: 'https://untrusted.invalid' }))).error.code, 'INVALID_UPDATE_REQUEST');
-    await page.getByLabel('Local Drive folder', { exact: true }).fill(driveFolder);
+    await page.getByRole('tab', { name: 'Alerts and budget', exact: true }).click();
     await page.getByRole('button', { name: 'Add my own rate', exact: true }).click();
     await page.getByLabel('Rate model 1', { exact: true }).fill('fixture-model');
     await page.getByLabel('input price 1', { exact: true }).fill('2');
     await page.getByLabel('output price 1', { exact: true }).fill('10');
     await page.getByLabel('cacheRead price 1', { exact: true }).fill('1');
     await page.getByLabel('cacheWrite price 1', { exact: true }).fill('2');
+    // A change made in one section is kept, unsaved, in the next: one Save preferences saves both.
+    await page.getByRole('tab', { name: 'Phone and computers', exact: true }).click(); await page.getByLabel('Local Drive folder', { exact: true }).fill(driveFolder);
     await page.getByRole('checkbox', { name: 'Sync settings, rules, templates and usage between computers', exact: true }).check();
+    await page.getByText('Also in Alerts and budget.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Preferences saved locally.' }).waitFor();
     // Sync between computers publishes this computer's settings to the Drive folder and shows the card as on.
@@ -564,7 +568,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await restored.getByRole('button', { name: 'Start channel', exact: true }).count(), 3);
     await restored.keyboard.press('F1');
     await restored.getByRole('heading', { name: 'Help & AI guide', exact: true }).waitFor();
-    await openView(restored, 'Settings');
+    await openSettings(restored, 'General');
     await restored.getByLabel('Interface scale', { exact: true }).selectOption('110');
     await restored.getByLabel('Information density', { exact: true }).selectOption('compact');
     await restored.getByLabel('Higher contrast', { exact: true }).check();

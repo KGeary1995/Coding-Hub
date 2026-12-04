@@ -19,7 +19,7 @@ const templateChannels = (template: ProjectTemplate) => channelsOf(template.work
 /**
  * The tools the Workflow center held, each now in the place it is looked for (1.31): Recovery is Session history's
  * Failed runs, Search a page of its own (Insight, Ctrl+Shift+F, the command menu), Templates part of Projects, and
- * Support part of Settings → This app. Their classes (workflow-columns, search-form, template-list) are unchanged.
+ * Support part of Settings → Updates and support. Their classes (workflow-columns, search-form, template-list) are unchanged.
  */
 export function SearchPage() {
  return <section className="feature-panel hub-panel ui-page workbench-page search-page"><header className="ui-page-head"><span className="ui-page-icon"><Search aria-hidden="true" /></span><div><h1>Search</h1><p>Files, memory notes and shared rules in a folder, and recorded channel output if you ask.</p></div></header><WorkspaceSearch /></section>;

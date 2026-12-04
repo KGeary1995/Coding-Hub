@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, startTable, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, startTable, tileControl } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 /** Not Trace's own port (47821), so the test also runs while an installed Trace is open. */
@@ -50,7 +50,7 @@ ${terminalFixture}
 
     // Off by default: nothing listens until it is turned on.
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
-    await openView(page, 'Settings');
+    await openSettings(page, 'Phone and computers');
     const card = page.locator('.phone-access'); await card.scrollIntoViewIfNeeded();
     await card.getByRole('checkbox', { name: 'Allow paired phones to read and type into channels', exact: true }).check();
     await card.locator('.storage-status').filter({ hasText: /Needs Tailscale|Ready/ }).waitFor();
@@ -216,7 +216,7 @@ else if (args.startsWith('serve --bg --https=443')) {
         dialog.showMessageBox = async () => { globalThis.smokeDialogs++; return { response: 0, checkboxChecked: false }; };
         shell.openExternal = async (url) => { globalThis.smokeOpened.push(url); };
       });
-      await openView(page, 'Settings');
+      await openSettings(page, 'Phone and computers');
       await card.getByText('Connected as', { exact: false }).waitFor();
       await card.getByRole('button', { name: 'Set up Tailscale HTTPS', exact: true }).click();
       const guide = card.getByRole('group', { name: 'Finish Tailscale HTTPS' });
@@ -242,7 +242,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     // channel. A Claude chat's conversation, its approval and the reply work from the phone, and show on the desktop.
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
     assert.equal(await phone.locator('#add-channel').isVisible(), false, 'no + Channel on a phone that may not start agents');
-    await openView(page, 'Settings'); await card.scrollIntoViewIfNeeded();
+    await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded();
     // The box follows the computer's answer (it is checked once the permission is saved), so wait for it rather than check().
     const allow = card.getByRole('checkbox', { name: 'Can start and stop agents' }); await allow.click();
     for (let i = 0; i < 100 && !(await allow.isChecked()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -338,7 +338,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-table.png') });
     await phone.getByRole('button', { name: 'Stop CH3', exact: true }).click();
     await phone.getByRole('button', { name: 'Start CH3', exact: true }).waitFor();
-    await openView(page, 'Settings'); await card.scrollIntoViewIfNeeded();
+    await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded();
 
     // The phone's other tabs: today's usage, the task board, conversation history and memory, from this computer.
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('.tabbar').waitFor();
@@ -355,6 +355,35 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.getByRole('textbox', { name: 'Title' }).fill('From the phone'); await phone.getByRole('textbox', { name: 'Note' }).fill('Checked the build.');
     await phone.getByRole('button', { name: 'Save handoff', exact: true }).click();
     await phone.locator('.note').filter({ hasText: 'From the phone' }).waitFor();
+    // Settings on the phone (More → Settings): the computer's everyday settings under its section names, each saved on
+    // the computer as it is changed, and read again by the computer's window. The search finds a computer-only setting
+    // too, and says where it is changed.
+    {
+    const saved = async () => (await page.evaluate(() => window.codingHub.hub({ action: 'preferences' }))).value;
+    const before = await saved(); await phone.getByRole('button', { name: 'Settings', exact: true }).click();
+    const safe = phone.getByRole('switch', { name: /^Let agents run safe commands without asking/ }); await safe.waitFor(); assert.equal(await safe.isChecked(), true);
+    assert.deepEqual(await phone.locator('.phone-card h2').allTextContents(), ['Agents', 'Alerts and budget']);
+    if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings.png') });
+    await safe.click(); await phone.getByText('Saved on the computer.', { exact: true }).waitFor(); assert.equal((await saved()).safeActions, false, 'the phone\'s change is saved in the computer\'s preferences');
+    const tokens = phone.getByRole('spinbutton', { name: 'Daily token budget', exact: true }); await tokens.fill('250000'); await tokens.press('Enter');
+    for (let i = 0; i < 50 && (await saved()).dailyTokens !== 250000; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    const kept = await saved(); assert.equal(kept.dailyTokens, 250000); assert.equal(kept.driveDirectory, before.driveDirectory, 'the phone changed no other preference'); assert.equal(kept.terminalFontSize, before.terminalFontSize);
+    // The computer's window shows the change without being asked to: its Settings would otherwise save an older copy over it.
+    await openSettings(page, 'Agents'); await page.waitForFunction(() => document.querySelector('[aria-label="Let agents run safe commands without asking"]')?.checked === false);
+    const find = phone.getByRole('searchbox', { name: 'Find a setting', exact: true }); await find.fill('backup');
+    await phone.locator('.setting-result').filter({ hasText: 'Local backup and recovery' }).getByText('Change this on your computer: Settings → Backup and data', { exact: true }).waitFor();
+    assert.equal(await phone.locator('button.setting-result').count(), 0, 'a computer-only setting is not a button on the phone');
+    if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings-search.png') });
+    await find.fill('budget'); if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings-search-budget.png') });
+    await phone.locator('button.setting-result').filter({ hasText: 'Daily cost budget in USD' }).click();
+    await phone.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Daily cost budget in USD');
+    // A computer-only preference sent by the phone's own key is refused, and nothing of it is saved.
+    const refused = await phone.evaluate(async () => (await fetch('/api/settings', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ alerts: false, syncDevices: true, driveDirectory: 'C:\\Elsewhere' }) })).status);
+    assert.equal(refused, 400); assert.equal((await saved()).driveDirectory, kept.driveDirectory); assert.notEqual((await saved()).alerts, false);
+    // Back as they were, for the checks that follow.
+    await tokens.fill(''); await tokens.press('Enter'); await safe.click(); for (let i = 0; i < 50 && ((await saved()).safeActions === false || (await saved()).dailyTokens); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.notEqual((await saved()).safeActions, false); assert.equal((await saved()).dailyTokens, null);
+    }
     await phone.locator('.tabbar').getByRole('button', { name: 'Channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
     // A hierarchy Round Table started on the computer: the planner's reply reaches the phone, labelled, under the steps bar.
     await openView(page, 'Workspace'); await startTable(page, 'Round Table (hierarchy)');
@@ -383,7 +412,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).first().click(); await phone.getByRole('button', { name: 'Back to channels' }).waitFor();
 
     // Removing the phone on the computer locks it out at once.
-    await openView(page, 'Settings');
+    await openSettings(page, 'Phone and computers');
     await card.getByRole('button', { name: 'Remove Phone', exact: true }).click();
     // The removal ends the phone's open stream, so the app may show the pairing page by itself while Back is being
     // clicked: the button is then gone, and the click must not wait 20 s for it (about one run in ten failed that way).

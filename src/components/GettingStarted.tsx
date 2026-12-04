@@ -7,6 +7,7 @@ import { useAutoCheckStore } from '../state/auto-check-store';
 import { openProjectFolder } from './shell/Topbar';
 import { isAgentConfig } from '../../shared/types';
 import { useGuideStore } from '../state/guide-store';
+import { useSettingsSection } from '../state/settings-section';
 
 /** The guide's steps, each done once it has happened, with what does the next ones. */
 export function guideSteps({ root, running, turned, checked, phoneSeen }: { root: string | null; running: boolean; turned: boolean; checked: boolean; phoneSeen: boolean }) {
@@ -15,7 +16,7 @@ export function guideSteps({ root, running, turned, checked, phoneSeen }: { root
     { done: running, title: 'Start an agent', text: 'New channel, top right: Claude Code, Codex or Gemini. Each channel is one agent.', action: running ? null : { label: 'Add Claude Code', run: () => useWorkspaceStore.getState().addSession('claude') } },
     { done: turned, title: 'Ask it for something', text: 'Type in the channel what you want done and press Enter, for example “add a dark mode”.', action: null },
     { done: checked, title: 'Watch Trace check the work', text: 'After each turn that changes files, Trace runs your project’s tests and shows the result on the channel. Undo last turn puts the files back if you do not like a change.', action: null },
-    { done: phoneSeen, title: 'Use it from your phone', text: 'Follow and answer your agents anywhere.', action: { label: 'Set up the phone', run: () => { useGuideStore.setState({ phoneSeen: true }); useWorkspaceStore.getState().setView('settings'); requestAnimationFrame(() => document.getElementById('settings-devices-title')?.scrollIntoView({ block: 'start' })); } } },
+    { done: phoneSeen, title: 'Use it from your phone', text: 'Follow and answer your agents anywhere.', action: { label: 'Set up the phone', run: () => { useGuideStore.setState({ phoneSeen: true }); useSettingsSection.setState({ section: 'devices' }); useWorkspaceStore.getState().setView('settings'); } } },
   ];
 }
 

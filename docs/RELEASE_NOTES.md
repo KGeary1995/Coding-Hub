@@ -1,5 +1,12 @@
 ## What's new
 
+1.58.0 makes Settings shorter and easier to find your way around, on the computer and on the phone.
+
+- **One section at a time.** Settings was one long page. It now has six sections in a list on the left: **General**, **Agents**, **Alerts and budget**, **Phone and computers**, **Backup and data**, and **Updates and support**. Everyday settings come first, and the technical details are at the end.
+- **Find a setting.** Type in the box at the top of Settings, for example "phone", "update", "budget" or "backup", and choose a result to go straight to that setting. It finds advanced settings too, and turns on **Show advanced tools** when you choose one.
+- **Tidier rows.** Each setting shows its name and a line about it on the left, with its control on the right. Unsaved changes stay when you move between sections, and the save bar says which sections hold them.
+- **Settings on the phone.** The phone has **More → Settings**, with the same sections and search. It can change the everyday settings: alerts, the daily budgets and the warning share, and (on a phone that may start and stop agents) what agents may do without asking. Everything else, such as backups, sync, pairing, hooks and updates, is changed on the computer only; the phone's search lists those with **Change this on your computer**.
+
 1.57.1 makes chats end their turns cleanly with every agent.
 
 - **No more cards stuck on "running".** When a reply ends, or a chat stops, a tool step that never reported back now shows as ended with no result, instead of spinning forever.

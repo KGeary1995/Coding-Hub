@@ -8,6 +8,8 @@ import { Duplex } from 'node:stream';
 import type { RunReference, RunningSession } from '../../../shared/ipc';
 import { eventJSON, RemoteServer, type RemoteHost } from './remote-server';
 import { HubError } from '../cli/engine-adapter';
+import { DEFAULT_PREFERENCES, type HubPreferences } from '../../../shared/hub';
+import { phoneSettings, withPhoneSettings } from '../../../shared/phone-settings';
 import { localScreenToken, ScreenService, SHARE_FILE } from './screen-service-server';
 import { openTraceScreen } from './screen-sharing';
 import { serveFailure, stopServing, TAILSCALE_DNS_SETTINGS, tailscaleEnvironment, tailscaleExecutable, tailscalePeers, tailscaleState } from './tailscale';
@@ -296,6 +298,43 @@ describe('phone remote', () => {
     // The desktop's tile focused: the desktop leads again; nothing changes by itself after that.
     server.desktopFocus('s1'); expect(resizes).toEqual([[40, 20], [120, 40]]);
     await new Promise((resolve) => setTimeout(resolve, 100)); expect(resizes).toHaveLength(2);
+  });
+
+  it('lets a phone read and change the everyday settings only, and refuses every computer-only one', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host;
+    // The host as main.ts wires it: the saved preferences, with a phone's change put into them and nothing else touched.
+    let saved: HubPreferences = { ...DEFAULT_PREFERENCES, driveDirectory: 'D:\\Drive', syncDevices: true, dailyTokens: 500000 }; const changes: unknown[] = [];
+    host.settings = () => phoneSettings(saved); host.changeSettings = (change) => { changes.push(change); saved = withPhoneSettings(saved, change); };
+    await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const read = () => fetch(base(server) + '/api/settings', { headers }); const change = (body: unknown, as = headers) => fetch(base(server) + '/api/settings', { method: 'POST', headers: as, body: JSON.stringify(body) });
+    // No key, no settings.
+    expect((await fetch(base(server) + '/api/settings')).status).toBe(401); expect((await change({ alerts: false }, { Authorization: 'Bearer wrong', 'Content-Type': 'application/json' })).status).toBe(401);
+    // Any paired phone reads the eight, and nothing else of the preferences (no folder, no sync).
+    expect(await (await read()).json()).toEqual({ safeActions: true, taskPullRequests: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: 500000, dailyCost: null, limitWarning: null });
+    // Alerts and budgets: any paired phone. What agents may do: only one that may start and stop agents.
+    expect((await change({ alerts: false, dailyCost: 12.5, limitWarning: 90 })).status).toBe(200);
+    expect((await change({ safeActions: false })).status).toBe(403); expect((await change({ alerts: true, autoChecks: false })).status).toBe(403); expect(saved.safeActions).toBeUndefined(); expect(saved.alerts).toBe(false);
+    server.setCanRun(server.status().devices[0].id, true);
+    const answer = await change({ safeActions: false, taskPullRequests: false }); expect(answer.status).toBe(200); expect(await answer.json()).toMatchObject({ safeActions: false, taskPullRequests: false, autoChecks: true, alerts: false, dailyCost: 12.5, limitWarning: 90 });
+    // null clears a budget and puts the warning share back to its default.
+    expect((await change({ dailyTokens: null, limitWarning: null })).status).toBe(200); expect(saved.dailyTokens).toBeNull(); expect('limitWarning' in saved).toBe(false);
+    // The computer's other preferences are as they were.
+    expect(saved).toMatchObject({ driveDirectory: 'D:\\Drive', syncDevices: true, folderId: DEFAULT_PREFERENCES.folderId, terminalFontSize: 13 });
+    // A computer-only field is refused, alone or beside an allowed one, and nothing of that request is saved.
+    const before = JSON.stringify(saved); const count = changes.length;
+    for (const bad of [{ driveDirectory: 'C:\\Elsewhere' }, { syncDevices: false }, { folderId: 'abc' }, { alerts: true, driveDirectory: 'C:\\Elsewhere' }, { alerts: true, syncDevices: false }, { channelTools: true }, { automaticMemory: false }, { advancedTools: true },
+      { openAtLogin: false }, { closeToTray: false }, { quitWarning: false }, { backgroundRunner: false }, { resumeOnStart: false }, { terminalFontSize: 22 }, { terminalWebGL: true }, { prices: [] }, { recentProjects: ['C:\\x'] }, { tablePresets: [] },
+      { canRun: true }, { enabled: true }, { hooks: [{ program: 'C:\\x.exe' }] }, { preferences: { driveDirectory: 'C:\\x' } }, { __proto__: { driveDirectory: 'C:\\x' }, constructor: {} },
+      // In range and of its kind, as the computer's own Settings keeps them; and never nothing at all.
+      { dailyTokens: 0 }, { dailyTokens: 1.5 }, { dailyCost: 0 }, { dailyCost: -1 }, { limitWarning: 49 }, { limitWarning: 100 }, { alerts: 'yes' }, { safeActions: 1 }, {}, [], 'alerts', null]) expect((await change(bad)).status, JSON.stringify(bad)).toBe(400);
+    expect(JSON.stringify(saved)).toBe(before); expect(changes).toHaveLength(count);
+    // A linked computer has its own Settings: it neither reads nor changes this computer's through the phone's route.
+    const laptop = await computer(server); const linked = { Authorization: `Bearer ${laptop}`, 'Content-Type': 'application/json' };
+    expect((await fetch(base(server) + '/api/settings', { headers: linked })).status).toBe(403); expect((await change({ alerts: true }, linked)).status).toBe(403); expect(JSON.stringify(saved)).toBe(before);
+    // A phone removed on the computer is refused.
+    server.revoke(server.status().devices.find((device) => device.kind === 'phone')!.id); expect((await change({ alerts: true })).status).toBe(401); expect(JSON.stringify(saved)).toBe(before);
+    // A host without the hooks (an older wiring) answers that it cannot, and does not fail.
+    delete host.settings; const again = await paired(server); expect((await fetch(base(server) + '/api/settings', { headers: { Authorization: `Bearer ${again}` } })).status).toBe(409);
   });
 
   it('lets a phone that may start agents read and change a channel\'s settings, and no other phone', async () => {

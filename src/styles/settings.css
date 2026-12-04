@@ -48,33 +48,66 @@
 .link-this > * { margin: 0; }
 .link-this > :is(.button, .ui-check) { justify-self: start; }
 
-/* Preferences: one form of three cards with its Save button under them. A field or a hint is no wider than a line of
-   reading, so a two-digit number does not sit in a field across the page. */
+/* The preferences Save preferences saves: a form of the section's cards. A section with none leaves it empty, not drawn. */
 .settings-form { display: flex; flex-direction: column; gap: 16px; }
+.settings-form:empty { display: none; }
 .settings-form .hub-form { margin: 0; }
-.settings-form .hub-form > label:not(.update-checkbox) { max-width: 560px; }
 .settings-form .control-note { max-width: 72ch; }
+
+/* A card of settings as rows (.settings-rows): what the setting is and one line about it at the left, its control at the
+   right, a faint line between settings. The markup is a label and the note after it, so the rows are drawn here: a
+   check box's label is turned round (its box last), a field's label is a grid (its hint under its words). A folder
+   field with its Choose folder button keeps the whole width. */
+.settings-rows { gap: 0; }
+.settings-rows > label { padding-top: 12px; border-top: 1px solid var(--tr-line-faint); margin-top: 12px; font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.settings-rows > .ui-card-head + label { border-top: 0; margin-top: 4px; }
+.settings-rows > label.update-checkbox { flex-direction: row-reverse; justify-content: space-between; gap: 16px; font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.settings-rows > label:not(.update-checkbox, :has(.input-with-button)) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 16px; }
+.settings-rows > label:not(.update-checkbox) > input { grid-column: 2; grid-row: 1; width: 240px; }
+.settings-rows > label:not(.update-checkbox) > input[type="number"] { width: 176px; }
+.settings-rows > label:not(.update-checkbox) > small { grid-column: 1; font-weight: 400; }
+.settings-rows > label:has(.input-with-button) > small { font-weight: 400; }
+.settings-rows > .control-note { margin-top: 0; padding-right: 32px; }
+.settings-rows > .ui-how { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+[data-contrast="high"] .settings-rows > :is(label, .ui-how) { border-top-color: var(--tr-line-strong); }
 
 /* Higher contrast: the wells this sheet draws take the stronger line that shared rows take. */
 [data-contrast="high"] .settings-card :is(.settings-facts, .phone-guide, .phone-pairing) { border-color: var(--tr-line-strong); }
 
-/* The page: "On this page", then sections of cards, 16 px between cards and 32 px between sections. The cards' own
-   margins (.storage-card, .engine-health, .hub-form) give way to the gap. */
-.settings-toc { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.settings-toc > span { margin-right: 4px; font: var(--tr-t-small); color: var(--tr-fg-dim); }
-.settings-section { display: flex; flex-direction: column; gap: 16px; margin-top: 32px; }
-.settings-toc + .settings-section { margin-top: 24px; }
+/* The page: the sections listed at the left (ui.css's tabs, one under the other, with Show advanced tools under them),
+   and the chosen section beside them: its title, one line saying what it is for, and its cards 16 px apart, no wider
+   than a line of reading needs. The list stays in view while a long section scrolls. In a narrow window the list
+   lies across the top. The cards' own margins (.storage-card, .engine-health, .hub-form) give way to the gap. */
+.settings-layout { display: grid; grid-template-columns: 208px minmax(0, 800px); gap: 32px; align-items: start; }
+.settings-nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.settings-nav [role="tablist"] { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+.settings-nav [role="tab"] { height: 36px; }
+.settings-advanced { display: flex; flex-direction: column; gap: 8px; padding: 16px 12px 0; border-top: 1px solid var(--tr-line-faint); }
+/* The note of its "?" opens from the list's left edge: centred on the "?", it ran out of the page at the left. */
+.settings-advanced .ui-help-note { left: auto; right: 0; transform: none; max-width: 200px; }
+.settings-section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .hub-panel .settings-section > * { margin: 0; }
+.settings-section > header > p { margin: 4px 0 0; }
+@container shell (max-width: 1180px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--tr-line-faint); }
+  .settings-nav [role="tablist"] { flex-direction: row; flex-wrap: wrap; }
+  .settings-nav [role="tab"] { height: 32px; }
+  .settings-advanced { padding: 0; border-top: 0; }
+}
+
+/* Find a setting, at the end of the page's heading (the look of Help's search field, a control's height). A setting
+   it goes to is outlined for a moment, so the eye lands on it. */
+.settings-page .settings-search { width: 280px; min-height: 32px; margin: 0; }
+.settings-found { border-radius: var(--tr-r-small); outline: 2px solid var(--tr-accent); outline-offset: 4px; }
 
 /* A card's title here is an h3, under its section's h2, so a sub-heading inside a card is an h4: it keeps the look a
    sub-heading has in a card titled with an h2 (ui.css's h3). */
 .link-this h4 { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
 
-/* Save preferences is the Preferences section's footer: it sticks to the bottom of the page while any of the fields it
-   saves is on screen and settles under the last of them, with what it saves and its notice or error beside it. A number
-   needs no field as wide as a path. Its last shadow is a skirt in the window's colour over the 12 px under it: the
-   fields that scroll past showed there as a sliver of cut letters. */
+/* Save preferences is its section's footer: it sticks to the bottom of the page while the section is on screen and
+   settles under its last card, with what it saves and its notice or error beside it. Its last shadow is a skirt in the
+   window's colour over the 12 px under it: the fields that scroll past showed there as a sliver of cut letters. */
 .settings-save { position: sticky; bottom: 12px; z-index: 2; gap: 8px 16px; padding: 12px 16px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay), 0 16px 0 4px var(--tr-bg); }
 .settings-save .hub-feedback { flex: 1 1 240px; max-width: 72ch; margin: 0; }
 [data-contrast="high"] .settings-save { border-color: var(--tr-fg-dim); }
-.settings-form .hub-form > label > input[type="number"] { max-width: 200px; }

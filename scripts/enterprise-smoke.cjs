@@ -5,7 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
-const { openView, addChannel } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async () => {
@@ -100,7 +100,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       await openView(page, name); await page.waitForTimeout(150);
       if (process.env.CODING_HUB_REVIEW_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CODING_HUB_REVIEW_SCREENSHOTS, 'AI-Coding-Hub-v' + runtime.version + '-' + name.toLowerCase().replaceAll(' ', '-') + '.png') });
     }
-    await page.getByRole('heading', { name: 'Running application', exact: true }).waitFor();
+    await openSettings(page, 'Updates and support'); await page.getByRole('heading', { name: 'Running application', exact: true }).waitFor();
     if (process.env.CODING_HUB_ENTERPRISE_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_ENTERPRISE_SCREENSHOT });
     const created = await wb(page, { action: 'backup-create', includeLogs: true }); assert.ok(created.record.files >= 8);
     const restored = await wb(page, { action: 'backup-restore', id: created.record.id }); assert.equal(restored.restartRequired, true); assert.notEqual(restored.restoredPath, runtime.storagePath);
