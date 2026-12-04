@@ -4,7 +4,6 @@ async function showAdvanced(page) {
   await openView(page, 'Settings', false);
   const box = page.getByLabel('Show advanced tools', { exact: true });
   if (!await box.isChecked()) { await box.check(); await page.waitForFunction(() => document.querySelector('[aria-label="Show advanced tools"]')?.checked === true); }
-  await page.locator('#settings-hooks-title').waitFor();
 }
 async function openView(page, name, advanced = true) {
   const tab = page.locator('.tr-tabs').getByRole('button', { name, exact: true });
@@ -20,6 +19,12 @@ async function openView(page, name, advanced = true) {
   // A view simple mode leaves out of the menus: shown once advanced tools are on.
   if (advanced) { await showAdvanced(page); return openView(page, name, false); }
   throw new Error(`No navigation entry named ${name}`);
+}
+
+/** Settings shows one section at a time: opens Settings at the section with this name in its list (General, Agents, …). */
+async function openSettings(page, section, advanced = true) {
+  await openView(page, 'Settings', advanced);
+  await page.getByRole('tab', { name: section, exact: true }).click(); await page.getByRole('tabpanel', { name: section, exact: true }).waitFor();
 }
 
 /** Adds a channel (session tile) for an engine through + Channel. */
@@ -66,4 +71,4 @@ async function setCodexModel(tile, model) {
   if (await field.locator(`option[value="${model}"]`).count()) { await field.selectOption(model); return; }
   await field.selectOption('other'); await tile.getByLabel('codex model ID', { exact: true }).fill(model);
 }
-module.exports = { setCodexModel, openView, showAdvanced, addChannel, startTable, tileControl };
+module.exports = { setCodexModel, openView, openSettings, showAdvanced, addChannel, startTable, tileControl };

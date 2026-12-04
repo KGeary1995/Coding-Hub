@@ -189,10 +189,8 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
 .ui-page-icon svg { width: 18px; height: 18px; }
 .ui-page-head p { margin: 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
 .ui-page-actions { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
-/* A plain heading over a group of cards on a long form page. It takes focus when "On this page" jumps to it
-   (tabindex -1), so it keeps a little room above it and shows the ring only to the keyboard. */
-.ui-section-title { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); scroll-margin-top: 24px; }
-.ui-section-title:focus:not(:focus-visible) { outline: none; }
+/* A plain heading over a group of cards on a form page: the section Settings shows. */
+.ui-section-title { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); }
 /* Cards in a page: a 12-column grid 16 px apart (a child spans all 12 unless it says .span-N), or a plain stack. */
 .ui-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
 .ui-grid > * { grid-column: span 12; min-width: 0; }

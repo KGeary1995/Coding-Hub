@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, startTable, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, startTable, tileControl } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 /** Not Trace's own port (47821), so the test also runs while an installed Trace is open. */
@@ -50,7 +50,7 @@ ${terminalFixture}
 
     // Off by default: nothing listens until it is turned on.
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
-    await openView(page, 'Settings');
+    await openSettings(page, 'Phone and computers');
     const card = page.locator('.phone-access'); await card.scrollIntoViewIfNeeded();
     await card.getByRole('checkbox', { name: 'Allow paired phones to read and type into channels', exact: true }).check();
     await card.locator('.storage-status').filter({ hasText: /Needs Tailscale|Ready/ }).waitFor();
@@ -216,7 +216,7 @@ else if (args.startsWith('serve --bg --https=443')) {
         dialog.showMessageBox = async () => { globalThis.smokeDialogs++; return { response: 0, checkboxChecked: false }; };
         shell.openExternal = async (url) => { globalThis.smokeOpened.push(url); };
       });
-      await openView(page, 'Settings');
+      await openSettings(page, 'Phone and computers');
       await card.getByText('Connected as', { exact: false }).waitFor();
       await card.getByRole('button', { name: 'Set up Tailscale HTTPS', exact: true }).click();
       const guide = card.getByRole('group', { name: 'Finish Tailscale HTTPS' });
@@ -242,7 +242,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     // channel. A Claude chat's conversation, its approval and the reply work from the phone, and show on the desktop.
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
     assert.equal(await phone.locator('#add-channel').isVisible(), false, 'no + Channel on a phone that may not start agents');
-    await openView(page, 'Settings'); await card.scrollIntoViewIfNeeded();
+    await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded();
     // The box follows the computer's answer (it is checked once the permission is saved), so wait for it rather than check().
     const allow = card.getByRole('checkbox', { name: 'Can start and stop agents' }); await allow.click();
     for (let i = 0; i < 100 && !(await allow.isChecked()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -338,7 +338,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-table.png') });
     await phone.getByRole('button', { name: 'Stop CH3', exact: true }).click();
     await phone.getByRole('button', { name: 'Start CH3', exact: true }).waitFor();
-    await openView(page, 'Settings'); await card.scrollIntoViewIfNeeded();
+    await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded();
 
     // The phone's other tabs: today's usage, the task board, conversation history and memory, from this computer.
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('.tabbar').waitFor();
@@ -383,7 +383,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).first().click(); await phone.getByRole('button', { name: 'Back to channels' }).waitFor();
 
     // Removing the phone on the computer locks it out at once.
-    await openView(page, 'Settings');
+    await openSettings(page, 'Phone and computers');
     await card.getByRole('button', { name: 'Remove Phone', exact: true }).click();
     // The removal ends the phone's open stream, so the app may show the pairing page by itself while Back is being
     // clicked: the button is then gone, and the click must not wait 20 s for it (about one run in ten failed that way).

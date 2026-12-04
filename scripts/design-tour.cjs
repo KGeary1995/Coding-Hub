@@ -14,7 +14,7 @@
 //                 Terminal channel's two commands are then also added to the person's own shell history.
 //   TOUR_DEBUG=1  print the whole error of a skipped scene, not just its first line, and take the window as it stood then
 //                 (skip-<scene>.png)
-// Shots (a view taller than the window is taken as -a, -b, … top to bottom, at most ten: Settings needs seven at 1100x800):
+// Shots (a view taller than the window is taken as -a, -b, … top to bottom, at most ten):
 //   00-start (-1100, -contrast)  empty window, no project      01-workspace-idle   project opened, two channels not started
 //   02-channels-running  Claude, Codex and a Terminal running  03-chat             Round Table chat: messages and an approval
 //   04-tile-detail       detail row under a tile header        05-layout-single    one channel maximised
@@ -25,7 +25,7 @@
 //   11-failed-channel-other-page   its notice, on Tasks
 //   12-close-question    Close on a running channel            13-menu-project … 16-menu-new-channel   the top-bar menus
 //   17-command-menu, 18-command-menu-query                     19-changes          diff of a file, delivery column
-//   20-files … 30-settings, 31-34-workflow-*, 35-ai-coaching, 36-verification-profiles, 38-help-topic
+//   20-files … 30-settings (General; then 30-settings-agents, -alerts, -devices, -data, -about and -search), 31-34-workflow-*, 35-ai-coaching, 36-verification-profiles, 38-help-topic
 //   then 02, 19, 21, 23, 30 again with -1100 (unless --size) and -contrast (Higher contrast on)
 const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
@@ -41,6 +41,8 @@ const flag = (name) => flags.find((value) => value === `--${name}` || value.star
 const only = flag('only')?.split(',').map((word) => word.trim().toLowerCase()).filter(Boolean) ?? [];
 const [width, height] = (flag('size') ?? '1440x900').split('x').map(Number);
 const realUsage = flag('real-usage') !== undefined;
+/** Settings' sections after General, each shot as 30-settings-<part>. */
+const SETTINGS_SECTIONS = [['agents', 'Agents'], ['alerts', 'Alerts and budget'], ['devices', 'Phone and computers'], ['data', 'Backup and data'], ['about', 'Updates and support']];
 /** The letters a long view's shots end in, top to bottom. */
 const PARTS = 'abcdefghij';
 const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history', 'Session history'], ['23-usage', 'Usage'], ['24-projects', 'Projects'],
@@ -283,6 +285,11 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       }
       if (label === 'Usage') { await page.getByRole('button', { name: 'Refresh', exact: true }).first().click(); await page.waitForTimeout(1000); }
       await longShot(name);
+      // Settings shows one section at a time: 30-settings is General, and each other section and a search follow it.
+      if (label === 'Settings') {
+        for (const [part, section] of SETTINGS_SECTIONS) { await page.getByRole('tab', { name: section, exact: true }).click(); await page.getByRole('tabpanel', { name: section, exact: true }).waitFor(); await longShot(name + '-' + part); }
+        await page.getByLabel('Find a setting', { exact: true }).fill('phone'); await shot(name + '-search'); await page.getByLabel('Find a setting', { exact: true }).fill(''); await page.getByRole('tab', { name: 'General', exact: true }).click();
+      }
     });
     // The Workflow center's tools in their homes (1.31): Failed runs in Session history, Search, Templates in Projects, Support in Settings.
     await view(['31-failed-runs', '32-search'], async () => {

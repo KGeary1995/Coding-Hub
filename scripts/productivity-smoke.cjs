@@ -5,7 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
-const { openView, addChannel, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, tileControl } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async () => {
@@ -66,7 +66,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForFunction(()=>document.querySelectorAll('.budget-notice').length===1);
     // An event hook (1.33.1), added in Settings once confirmed, runs when a channel needs you, told which and why.
     const hookOut=path.join(root,'hook.txt');
-    await openView(page,'Settings');await page.getByLabel('Event hook event',{exact:true}).selectOption('needs-you');await page.getByLabel('Event hook program',{exact:true}).fill(process.execPath);
+    await openSettings(page,'Agents');await page.getByLabel('Event hook event',{exact:true}).selectOption('needs-you');await page.getByLabel('Event hook program',{exact:true}).fill(process.execPath);
     await page.getByLabel('Event hook arguments',{exact:true}).fill(['-e',`require('fs').writeFileSync(${JSON.stringify(hookOut)}, [process.env.TRACE_EVENT, process.env.TRACE_CHANNEL, process.env.TRACE_MESSAGE].join('|'))`].join('\n'));
     await page.getByRole('button',{name:'Add event hook',exact:true}).click();await page.locator('.event-hooks li').first().waitFor();
     await openView(page,'Workspace');await tile.locator('.xterm-helper-textarea').focus();await page.keyboard.type('need-approval');await page.keyboard.press('Enter');
@@ -197,7 +197,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal((await wb(page,{action:'verification-list'})).results.length,resultsBefore+1,'the command menu ran the profile');
     // And deleted (1.31.7), after a confirmation; recorded results stay.
     const edited=page.locator('.verification-profile').filter({hasText:'Template check, edited'}).first();await edited.getByRole('button',{name:'Delete Template check, edited',exact:true}).click();await page.getByRole('button',{name:'Delete profile',exact:true}).click();await edited.waitFor({state:'detached'});assert.equal((await wb(page,{action:'verification-list'})).profiles.length,profileCount-1);
-    await openView(page, 'Settings');await page.getByRole('button',{name:'Check running executable signature',exact:true}).click();await page.getByText('Source edition — no installer signature',{exact:true}).waitFor();
+    await openSettings(page, 'Updates and support');await page.getByRole('button',{name:'Check running executable signature',exact:true}).click();await page.getByText('Source edition — no installer signature',{exact:true}).waitFor();
     const reportFile=path.join(root,'report.json');await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({filePath:file,canceled:false});},reportFile);await page.getByRole('button',{name:'Export diagnostic report',exact:true}).click();await page.getByText('Diagnostic report exported.',{exact:true}).waitFor();const report=JSON.parse(await fs.readFile(reportFile,'utf8'));assert.equal(report.appVersion,require('../package.json').version);assert.ok(report.excludes.includes('Credentials'));assert.ok(!JSON.stringify(report).includes('PRIVATE_SECRET'));
     if(process.env.CODING_HUB_PRODUCTIVITY_SCREENSHOT)await page.screenshot({path:process.env.CODING_HUB_PRODUCTIVITY_SCREENSHOT});
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(900,640));await page.waitForTimeout(250);assert.equal(await page.evaluate(()=>document.body.scrollWidth>innerWidth),false);assert.equal(await page.getByRole('button',{name:'Export diagnostic report',exact:true}).isVisible(),true);

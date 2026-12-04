@@ -4,7 +4,7 @@ const { realpath, mkdtemp } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, addChannel, showAdvanced } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, showAdvanced } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async () => {
@@ -101,10 +101,16 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor(); assert.equal(await help.getAttribute('aria-expanded'), 'true');
     await page.keyboard.press('Escape'); await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor({ state: 'detached' });
     // Settings says when the form holds changes not saved yet, and Discard puts them back (1.31.5).
-    await openView(page, 'Settings'); const font = page.getByLabel('Terminal font size', { exact: true }); const fontBefore = await font.inputValue();
+    await openSettings(page, 'General'); const font = page.getByLabel('Terminal font size', { exact: true }); const fontBefore = await font.inputValue();
     assert.equal(await page.getByText('Unsaved changes', { exact: true }).count(), 0); await font.fill(String(Number(fontBefore) + 1));
     await page.getByText('Unsaved changes', { exact: true }).waitFor(); await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await page.getByText('Unsaved changes', { exact: true }).waitFor({ state: 'detached' }); assert.equal(await font.inputValue(), fontBefore);
+    // Find a setting lists what matches what is typed, from every section, and Enter goes to the first: its section opens,
+    // and so does a folded part (crash diagnostics reads its report when opened). Escape clears the field.
+    const find = page.getByLabel('Find a setting', { exact: true }); await find.fill('theme'); assert.deepEqual(await page.locator('#settings-found .ui-row strong').allTextContents(), ['Interface scale', 'Information density', 'Higher contrast']);
+    await page.keyboard.press('Escape'); assert.equal(await find.inputValue(), ''); await page.getByRole('tabpanel', { name: 'General', exact: true }).waitFor();
+    await find.fill('crash'); await page.locator('#settings-found .ui-row').filter({ hasText: 'Application stability & crash diagnostics' }).waitFor(); await page.keyboard.press('Enter');
+    await page.getByRole('tabpanel', { name: 'Updates and support', exact: true }).waitFor(); await page.getByLabel('Application lifecycle report', { exact: true }).waitFor(); assert.equal(await find.inputValue(), '');
     // Higher contrast keeps a focused field's accent border and an error's colour, and compact density leaves the cards
     // drawn edge to edge without padding (1.31.1: a rule for each outweighed them).
     // Search loads when first opened: the field is waited for before it is measured (a slower machine had none yet).
