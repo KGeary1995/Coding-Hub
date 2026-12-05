@@ -15,6 +15,7 @@ import { ChatReplayBuffer, forFollowers } from './chat-replay';
 import { exitNotice, isPersonInput } from '../../../shared/terminal-input';
 import { sessionTopic } from '../../../shared/channel-name';
 import { HubError } from '../cli/engine-adapter';
+import { screenProblem } from './screen-sharing';
 import { load, save } from '../workbench/local-store';
 import { phoneFile } from './phone-files';
 import { ScreenMirror } from './screen-mirror';
@@ -421,7 +422,7 @@ export class RemoteServer {
       const display = Math.min(MAX_DISPLAYS, Math.max(0, Math.trunc(Number(url.searchParams.get('display'))) || 0));
       try { const opened = await service(phone, display); if (opened.displays === undefined) this.screenDisplays.delete(ticket.device); else this.screenDisplays.set(ticket.device, { displays: opened.displays, display: opened.display ?? display }); if (socket.destroyed || !this.screenOwners.has(socket)) { opened.socket.destroy(); this.screens.delete(socket); this.screenOwners.delete(socket); socket.destroy(); return; } this.screenProblems.delete(ticket.device); pipe(opened.socket, opened.head); }
       // A browser is told nothing about a refused WebSocket, so why is kept for the phone to ask (GET /api/phone-screen-problem).
-      catch (error) { this.screenProblems.set(ticket.device, error instanceof Error && error.message ? error.message.slice(0, 500) : 'The screen service did not answer.'); this.screens.delete(socket); this.screenOwners.delete(socket); if (!socket.writableEnded) refuse(502, 'Bad Gateway'); }
+      catch (error) { this.screenProblems.set(ticket.device, screenProblem(error)); this.screens.delete(socket); this.screenOwners.delete(socket); if (!socket.writableEnded) refuse(502, 'Bad Gateway'); }
       return;
     }
     const server = net.connect(target!.port, target!.host);

@@ -5,7 +5,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import type { ScreenEvent } from '../../../shared/screen';
-import { ScreenSharing, screenHost, type SecretCipher } from './screen-sharing';
+import { openTraceScreen, ScreenSharing, screenHost, screenProblem, type SecretCipher } from './screen-sharing';
+import { HubError } from '../cli/engine-adapter';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); });
@@ -29,6 +30,19 @@ function sharing(port: number, options: { cipher?: SecretCipher; linked?: boolea
   cleanup.push(() => screens.closeAll());
   return { screens, events, root };
 }
+
+describe('why a phone’s screen did not open', () => {
+  it('passes on what Trace or the screen service said, and nothing a socket said', async () => {
+    const body = JSON.stringify({ error: 'Share this screen is off on the PC.' }); const refusing = net.createServer((socket) => socket.once('data', () => socket.end(`HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`)));
+    await new Promise<void>((resolve) => refusing.listen(0, '127.0.0.1', resolve)); cleanup.push(() => new Promise<void>((resolve) => refusing.close(() => resolve())));
+    const refused = await openTraceScreen('PC', `http://127.0.0.1:${(refusing.address() as net.AddressInfo).port}/`, 'c'.repeat(43)).catch((error: unknown) => error);
+    expect(screenProblem(refused)).toBe('Share this screen is off on the PC.');
+    expect(screenProblem(new HubError('SCREEN_SERVICE', 'The screen service has not started yet.'))).toBe('The screen service has not started yet.');
+    const closed = net.createServer(); await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve)); const port = (closed.address() as net.AddressInfo).port; await new Promise<void>((resolve) => closed.close(() => resolve()));
+    const unreachable = await openTraceScreen('PC', `http://127.0.0.1:${port}/`, 'c'.repeat(43)).catch((error: unknown) => error);
+    expect(unreachable).toBeInstanceOf(Error); expect(screenProblem(unreachable)).toBe('The screen service did not answer.');
+  });
+});
 
 describe('screen sharing with a linked computer', () => {
   it('connects only to linked computers on their Tailscale name', () => {
