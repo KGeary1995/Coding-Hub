@@ -11,6 +11,7 @@
 .workspace-canvas { flex: 1; min-height: 0; display: flex; gap: 8px; position: relative; }
 .persistence-alert { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .persistence-alert .quiet-button { flex: none; }
+.persistence-alert .restore-layout { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 /* A tile or view that failed to draw (ErrorBoundary): said in place, so the rest of the window keeps working. */
 .view-failed { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; height: 100%; padding: 16px; overflow: auto; border: 1px solid color-mix(in srgb, var(--tr-danger) 40%, transparent); border-radius: var(--tr-r-tile); background: var(--tr-surface); color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); }
 .view-failed strong { font: var(--tr-t-heading); color: var(--tr-danger); }

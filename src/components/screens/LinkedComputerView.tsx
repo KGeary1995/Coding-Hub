@@ -100,10 +100,14 @@ function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: 
   };
   const interrupt = () => { if (channel.runId) void workbench({ action: 'linked-input', id: computer.id, sessionId: channel.sessionId, runId: channel.runId, data: '\x03' }).catch((e: Error) => setError(e.message)); };
   // A channel that stopped with an error there is Failed here too, with why (it read as Idle before 1.31.1).
-  const state = !channel.running ? (channel.failed ? 'failed' : 'idle') : channel.attention ? 'waiting' : 'working';
+  // Done there shows here too; clicking, typing in or moving into this tile is looking at it, which clears it on every screen.
+  const state = !channel.running ? (channel.failed ? 'failed' : 'idle') : channel.attention ? 'waiting' : channel.done ? 'done' : 'working';
+  const told = useRef('');
+  const look = () => { const key = `${channel.sessionId}:${channel.runId}`; if (!channel.done || told.current === key) return; told.current = key; void workbench({ action: 'linked-seen', id: computer.id, sessionId: channel.sessionId }).catch(() => { told.current = ''; }); };
+  useEffect(() => { if (!channel.done) told.current = ''; }, [channel.done]);
   // Whose account it runs on there, coloured as on desktop tiles here (that computer numbers its own accounts).
   const tone = channel.account ? String(channel.account.tone % 4) : undefined; const EngineIcon = ENGINE_ICONS[channel.engine];
-  return <article className={`session-tile tr-tile linked-tile ${channel.engine} state-${state}`} data-account={tone} aria-label={`${computer.name} channel ${channel.channel}: ${channel.title}${channel.account ? `, ${channel.account.name} account` : ''}`}>
+  return <article className={`session-tile tr-tile linked-tile ${channel.engine} state-${state}`} data-account={tone} onFocusCapture={look} onPointerDownCapture={look} onKeyDownCapture={look} aria-label={`${computer.name} channel ${channel.channel}: ${channel.title}${channel.account ? `, ${channel.account.name} account` : ''}`}>
     <header className="tile-header tr-tile-head">
       <span className="tile-drag-handle" title="Drag to move (only here)"><GripVertical size={14} /></span>
       <span className={`ui-avatar small ${channel.engine}`} title={ENGINE_NAME[channel.engine]} aria-hidden="true"><EngineIcon /></span>

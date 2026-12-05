@@ -222,6 +222,8 @@ export interface StorageInfo {
   maxCompletedRuns: number;
   retentionDays: number;
 }
+/** An automatic copy of the saved workspace's layout (`workspace-backups/`): when it was taken, and how many channels it holds. */
+export interface LayoutBackup { savedAt: string; channels: number }
 
 export interface SessionHistoryRun {
   runId: string;

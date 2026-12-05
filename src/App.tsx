@@ -7,7 +7,7 @@ import { EmptyWorkspace, useProjectSetup } from './components/workspace/EmptyWor
 import { SessionGrid } from './components/SessionGrid';
 import { FeaturePanel, preloadScreens } from './components/FeaturePanel';
 import { useWorkspaceStore } from './state/workspace-store';
-import { useNativeHost } from './runtime/use-native-host';
+import { restoreLayout, useNativeHost } from './runtime/use-native-host';
 import { useViewShortcuts } from './runtime/view-shortcuts';
 import { SessionHistory } from './components/SessionHistory';
 import { RepositoryPanel } from './components/RepositoryPanel';
@@ -32,6 +32,14 @@ function WorkspaceView({ explorer, onCloseExplorer }: { explorer: boolean; onClo
   </section>;
 }
 
+/** While the saved workspace cannot be read: the newest automatic layout backup that reads, restored only once the host has asked. */
+function RestoreLayout() {
+  const backup = useWorkspaceStore((s) => s.layoutBackup); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  if (!backup) return null;
+  const restore = () => { setBusy(true); setError(''); void restoreLayout().then((problem) => { setBusy(false); if (problem) setError(problem); }); };
+  return <span className="restore-layout"><button className="quiet-button" disabled={busy} onClick={restore}>Restore the layout saved {new Date(backup.savedAt).toLocaleString()} ({backup.channels === 1 ? '1 channel' : `${backup.channels} channels`})</button>{error && <span className="error-message">{error}</span>}</span>;
+}
+
 export function App() {
   useAccessibility();
   useNativeHost();
@@ -46,7 +54,7 @@ export function App() {
       <Topbar explorer={explorer} onToggleExplorer={() => setExplorer(!explorer)} />
       <main id="main-content" tabIndex={-1} className="main-shell">
         {/* A saving problem stays until a save works; a recording problem can be dismissed, as nothing else clears it. */}
-        {(persistenceError || logError) && <div className="persistence-alert" role="alert"><span>{persistenceError || logError}</span>{!persistenceError && <button className="quiet-button" aria-label="Dismiss this notice" onClick={() => useWorkspaceStore.setState({ logError: null })}><X size={14} /></button>}</div>}
+        {(persistenceError || logError) && <div className="persistence-alert" role="alert"><span>{persistenceError || logError}</span>{persistenceError && <RestoreLayout />}{!persistenceError && <button className="quiet-button" aria-label="Dismiss this notice" onClick={() => useWorkspaceStore.setState({ logError: null })}><X size={14} /></button>}</div>}
         <ErrorBoundary label="This view" resetKey={activeView}>
         {!persistenceReady ? <div className="history-empty">Restoring local workspace…</div>
           : activeView === 'workspace' ? <WorkspaceView explorer={explorer} onCloseExplorer={() => setExplorer(false)} />

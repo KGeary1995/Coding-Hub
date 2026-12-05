@@ -16,6 +16,11 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   topic?: string;
   /** Why its last run stopped with an error, while it is stopped (from 1.15). */
   failed?: string;
+  /**
+   * Its agent finished a turn nobody has looked at yet, on any screen: the computer's tile shows Done.
+   * Looking at it on a phone or a linked computer's tab (POST /api/seen) clears it everywhere. Absent from older computers.
+   */
+  done?: true;
   /** Live coaching on the prompt last sent there: local tips, and the AI review once asked for (from 1.15). */
   coaching?: { id: string; tips: string[]; review: { advice: string; rewrite: string } | null };
   /** A chat channel: its events arrive on the stream as `chat` (with a `chat-replay` first) and it is answered through /api/chat. */
@@ -196,7 +201,9 @@ export type LinkedComputerRequest =
   /** That channel's settings there (RemoteChannelSettings), as its phones read them. */
   | { action: 'linked-settings'; id: string; sessionId: string }
   /** Changes them there (RemoteChannelChange); answers the settings as they now are. */
-  | { action: 'linked-change'; id: string; change: RemoteChannelChange };
+  | { action: 'linked-change'; id: string; change: RemoteChannelChange }
+  /** The person looked at that channel's tile here: its Done clears there, and on every device. */
+  | { action: 'linked-seen'; id: string; sessionId: string };
 /** Live updates about linked computers for the desktop window. */
 export type LinkedComputerEvent =
   | { type: 'computers'; computers: LinkedComputer[] }

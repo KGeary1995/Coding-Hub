@@ -587,6 +587,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-settings'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-change'), id: z.uuid(), change: channelChangeSchema }).strict(),
   z.object({ action: z.literal('linked-fit'), id: z.uuid(), sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), cols: z.number().int().min(20).max(300).optional(), rows: z.number().int().min(6).max(200).optional() }).strict(),
+  z.object({ action: z.literal('linked-seen'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
 ]);
 const previewBounds = z.object({ x: z.number().finite().min(0).max(32000), y: z.number().finite().min(0).max(32000), width: z.number().finite().min(0).max(32000), height: z.number().finite().min(0).max(32000) }).strict();
 const previewSchema = z.discriminatedUnion('action', [
@@ -677,6 +678,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-change') return linked.changeSettings(request.id, request.change);
   if (request.action === 'linked-watch') { linked.watch(request.id); return null; }
   if (request.action === 'linked-unwatch') { linked.unwatch(request.id); return null; }
+  if (request.action === 'linked-seen') { await linked.seen(request.id, request.sessionId); return null; }
   if (request.action === 'linked-fit') { await linked.fit(request.id, request.sessionId, request.runId, request.cols && request.rows ? { cols: request.cols, rows: request.rows } : null); return null; }
   return linked.status();
 }
@@ -1228,6 +1230,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // CODING_HUB_TEST_REMOTE_PORT (source runs only): smoke tests listen elsewhere, so they run while an installed Trace is open.
   }, !app.isPackaged && process.env.CODING_HUB_TEST_REMOTE_PORT ? Number(process.env.CODING_HUB_TEST_REMOTE_PORT) : undefined, path.join(__dirname, '../../dist/phone'));
   remote.version = app.getVersion();
+  // A phone or linked computer looked at a channel showing Done: the window clears it, as looking at its tile does.
+  remote.onSeen = (sessionId) => { sendToRenderer(IPC_CHANNELS.channelSeen, sessionId); };
   const runTailscale = tailscaleRunner(); const phone = remote; let serveConsent = false;
   // This Windows computer's screen, for linked computers, from a service that also runs while Trace is closed.
   screenShare = new ScreenShare(storageRoot, () => hub?.devices.machine.name ?? os.hostname(), runTailscale, testServicePort ?? undefined);
@@ -1492,6 +1496,20 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (!workspaceLoaded) throw new HubError('WORKSPACE_NOT_LOADED', 'Load the saved workspace before saving changes.');
     localStorage().save(payload); remote?.channelsChanged(); return null;
   });
+  // The saved workspace could not be read: the newest automatic layout backup that reads, which the window's notice offers.
+  handle(IPC_CHANNELS.layoutBackup, () => { if (workspaceLoaded) return null; const backup = localStorage().newestBackup(); return backup ? { savedAt: backup.savedAt, channels: backup.channels } : null; });
+  // Never silent: the host asks, never the window, and says what comes back and where the unreadable copy is kept.
+  handle(IPC_CHANNELS.restoreLayoutBackup, async () => {
+    const database = localStorage();
+    if (workspaceLoaded) throw new HubError('WORKSPACE_READABLE', 'The saved workspace is loaded, so there is nothing to restore.');
+    if (manager.hasSessions) throw new HubError('RESTORE_BUSY', 'Stop every channel before restoring the layout.');
+    const backup = database.newestBackup(); if (!backup) throw new HubError('NO_LAYOUT_BACKUP', 'No automatic layout backup could be read.');
+    const { response } = await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restore this layout', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Restore the workspace layout',
+      message: `Restore the layout saved ${new Date(backup.savedAt).toLocaleString()}?`,
+      detail: `Its ${backup.channels === 1 ? 'channel' : `${backup.channels} channels`} and how they were arranged come back as they were then; changes made since are not in it. The saved workspace that could not be read is kept in ${path.dirname(backup.file)}.` });
+    if (response !== 0 || manager.hasSessions) return false;
+    database.restoreBackup(backup.file); hostHealth?.record('layout-backup-restored'); return true;
+  });
   handle(IPC_CHANNELS.listHistory, () => localStorage().history());
   handle(IPC_CHANNELS.readRunLog, (_owner, payload) => localStorage().readLog(payload));
   handle(IPC_CHANNELS.finishWorkspaceFlush, (owner, payload) => {
@@ -1558,6 +1576,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   });
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });
   handle(IPC_CHANNELS.focusChannel, (_owner, payload) => { remote?.desktopFocus(z.object({ sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId); return null; });
+  // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too).
+  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { remote?.setDone(z.object({ sessionIds: z.array(z.string().min(1).max(100)).max(MAX_CHANNELS) }).strict().parse(payload).sessionIds); return null; });
   handle(IPC_CHANNELS.chat, (owner, payload) => { manager.chat(owner, payload); return null; });
   handle(IPC_CHANNELS.resizeSession, (owner, payload) => {
     const parsed = resizeSessionSchema.safeParse(payload);

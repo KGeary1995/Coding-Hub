@@ -439,6 +439,38 @@ describe('channel controls', () => {
   });
 });
 
+describe('Done, seen on any screen', () => {
+  const seen = (server: RemoteServer, token: string, body: unknown) => fetch(base(server) + '/api/seen', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  it('lists the channels the window shows as Done, while they run, and clears one a phone or a linked computer looks at, here and in the window', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const told: string[] = []; server.onSeen = (sessionId) => told.push(sessionId);
+    // s2 is not running: a Done the window still holds for it is not published.
+    server.setDone(['s1', 's2']);
+    expect(server.channels().map((channel) => channel.done)).toEqual([true, undefined]); expect(server.channels('computer')[0].done).toBe(true);
+    const phone = await paired(server);
+    // Seen is for every phone, not only one that may start and stop agents.
+    expect((await seen(server, phone, { sessionId: 's1' })).status).toBe(200);
+    expect(server.channels()[0].done).toBeUndefined(); expect(told).toEqual(['s1']);
+    server.setDone(['s1']); expect((await seen(server, await computer(server), { sessionId: 's1' })).status).toBe(200);
+    expect(server.channels()[0].done).toBeUndefined(); expect(told).toEqual(['s1', 's1']);
+  });
+  it('refuses a request that is not exactly a channel id, an unknown channel, and an unpaired device', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const told: string[] = []; server.onSeen = (sessionId) => told.push(sessionId);
+    const phone = await paired(server); server.setDone(['s1']);
+    expect((await seen(server, phone, { sessionId: 's1', runId: 'r1' })).status).toBe(400);
+    expect((await seen(server, phone, { sessionId: '' })).status).toBe(400);
+    expect((await seen(server, phone, { sessionId: 'elsewhere' })).status).toBe(400);
+    expect((await seen(server, 'not-a-key', { sessionId: 's1' })).status).toBe(401);
+    expect(server.channels()[0].done).toBe(true); expect(told).toEqual([]);
+  });
+  it('tells streams when Done changes, and drops it when the run ends or starts again', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const phone = await paired(server);
+    const got = await events(server, phone, null, 2, () => server.setDone(['s1']));
+    expect(got.filter((event) => event.type === 'channels').map((event) => (event.data as { done?: true }[])[0].done)).toEqual([undefined, true]);
+    server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', engine: 'claude', pid: 1, cwd: '/' } as never); expect(server.channels()[0].done).toBeUndefined();
+    server.setDone(['s1']); server.onSessionEvent({ type: 'exit', sessionId: 's1', runId: 'r1', exitCode: 0, signal: null } as never); expect(server.channels()[0].done).toBeUndefined();
+  });
+});
+
 describe('failures, coaching and updates for other devices', () => {
   it('says why a channel stopped with an error until it starts again, and carries its coaching, reviewed on request', async () => {
     const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host;

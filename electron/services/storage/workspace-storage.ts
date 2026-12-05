@@ -1,8 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
-import { closeSync, mkdirSync, openSync, readSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
-import type { AgentConfig, RunLog, SavedWorkspace, SessionHistoryRun, StorageInfo } from '../../../shared/types';
+import type { AgentConfig, LayoutBackup, RunLog, SavedWorkspace, SessionHistoryRun, StorageInfo } from '../../../shared/types';
 import type { AgentRunningSession } from '../../../shared/ipc';
 import { legacyWorkspaceSchema, readRunLogSchema, savedWorkspaceSchema } from '../../../shared/schemas';
 import { migrateWorkspace } from '../../../shared/workspace-migration';
@@ -23,12 +24,35 @@ function write(fd: number, buffer: Buffer) {
   }
 }
 
+/** Written to a temporary file in the same folder, flushed to disk, then renamed over the name: a reader never sees half a file. */
+function writeAtomic(file: string, text: string) {
+  const temporary = path.join(path.dirname(file), `.${randomUUID()}.tmp`); const fd = openSync(temporary, 'wx', 0o600);
+  try { write(fd, Buffer.from(text, 'utf8')); fsyncSync(fd); closeSync(fd); renameSync(temporary, file); }
+  catch (error) { try { closeSync(fd); } catch { /* Closed. */ } try { unlinkSync(temporary); } catch { /* Gone. */ } throw error; }
+}
+
+/**
+ * Rolling copies of the saved workspace (its channels and their layout, exactly the row saved: no output, no
+ * credentials), as herdr keeps copies of its session layout: at most one every 15 minutes, the newest 48 kept.
+ */
+export const LAYOUT_BACKUP_MS = 15 * 60000; export const LAYOUT_BACKUPS = 48;
+export const LAYOUT_BACKUP_FOLDER = 'workspace-backups';
+/** A copy is named for when it was taken. The unreadable row a restore set aside is named `unreadable-<ms>.json`: kept, never offered or pruned. */
+const LAYOUT_BACKUP = /^workspace-(\d{13})\.json$/;
+/** A copy bigger than this is not read (a Round Table's images make a row a few MB at most). */
+const LAYOUT_BACKUP_LIMIT = 64 * 1024 * 1024;
+
 /** Only the host chooses paths; renderer requests are validated IDs and settings. */
 export class WorkspaceStorage {
   readonly info: StorageInfo;
   private database: DatabaseSync;
   private active = new Map<string, ActiveLog>();
   private closed = false;
+  private readonly backupsDirectory: string;
+  /** When the newest layout backup was taken (ms), read from the folder the first time it is needed. */
+  private lastBackup: number | null = null;
+  /** A backup that could not be written is said once a launch; saving goes on. */
+  private backupFailed = false;
   /**
    * The saved workspace as last read or saved. Phones, linked computers and alerts read it on every keystroke and channel
    * change, and with a table's images it is megabytes to parse and validate. Callers must not change it.
@@ -38,6 +62,7 @@ export class WorkspaceStorage {
   constructor(root: string, private onError: (message: string) => void = () => {}, limits: Partial<Pick<StorageInfo, 'maxLogBytes' | 'maxCompletedRuns' | 'retentionDays'>> = {}) {
     if (!path.isAbsolute(root)) throw new HubError('STORAGE_PATH', 'The local storage folder must be absolute.');
     this.info = { databasePath: path.join(root, 'storage.db'), logsDirectory: path.join(root, 'logs'), maxLogBytes: 5 * 1024 * 1024, maxCompletedRuns: 100, retentionDays: 30, ...limits };
+    this.backupsDirectory = path.join(root, LAYOUT_BACKUP_FOLDER);
     mkdirSync(this.info.logsDirectory, { recursive: true, mode: 0o700 });
     closeSync(openSync(this.info.databasePath, 'a', 0o600));
     this.database = new DatabaseSync(this.info.databasePath);
@@ -79,9 +104,62 @@ export class WorkspaceStorage {
   save(payload: unknown) {
     const result = savedWorkspaceSchema.safeParse(payload);
     if (!result.success) throw new HubError('INVALID_WORKSPACE', result.error.issues.map((issue) => issue.message).join(' '));
-    this.database.prepare('INSERT INTO workspace(id,snapshot) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot').run(JSON.stringify(result.data));
+    const snapshot = JSON.stringify(result.data);
+    this.database.prepare('INSERT INTO workspace(id,snapshot) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot').run(snapshot);
     // What a read of the row just written gives (it has no Gemini seats left to drop), without reading it back.
     this.saved = migrateWorkspace(result.data);
+    this.keepBackup(snapshot);
+  }
+
+  /** A rolling copy of the row just saved, once the newest copy is 15 minutes old (or from a clock set back); old ones beyond 48 go. */
+  private keepBackup(snapshot: string) {
+    const now = Date.now();
+    try {
+      this.lastBackup ??= this.backups()[0]?.at ?? 0;
+      if (now >= this.lastBackup && now - this.lastBackup < LAYOUT_BACKUP_MS) return;
+      mkdirSync(this.backupsDirectory, { recursive: true, mode: 0o700 });
+      writeAtomic(path.join(this.backupsDirectory, `workspace-${now}.json`), snapshot); this.lastBackup = now;
+      for (const old of this.backups().slice(LAYOUT_BACKUPS)) try { unlinkSync(old.file); } catch { /* Tried again after the next copy. */ }
+    } catch {
+      if (!this.backupFailed) { this.backupFailed = true; this.onError('Automatic layout backups could not be written. The workspace itself is still saved.'); }
+    }
+  }
+  /** The layout backups, newest first. */
+  private backups(): { file: string; at: number }[] {
+    let names: string[]; try { names = readdirSync(this.backupsDirectory); } catch { return []; }
+    return names.flatMap((name) => { const match = LAYOUT_BACKUP.exec(name); return match ? [{ file: path.join(this.backupsDirectory, name), at: Number(match[1]) }] : []; }).sort((a, b) => b.at - a.at);
+  }
+  /** A backup's text and the workspace it holds, or null when it is not a file Trace can read as one. */
+  private readBackup(file: string): { text: string; channels: number } | null {
+    try {
+      const stat = lstatSync(file); if (!stat.isFile() || stat.size > LAYOUT_BACKUP_LIMIT) return null;
+      const text = readFileSync(file, 'utf8'); const workspace = migrateWorkspace(legacyWorkspaceSchema.parse(JSON.parse(text))).workspace;
+      return workspace ? { text, channels: workspace.tiles.length } : null;
+    } catch { return null; }
+  }
+  /** Whether the saved workspace reads (or there is none); false only for a row Trace cannot read. */
+  private readable() {
+    try { this.loadMigrated(); return true; }
+    catch (error) { if (error instanceof HubError && error.code === 'INVALID_SAVED_WORKSPACE') return false; throw error; }
+  }
+  /** While the saved workspace cannot be read: the newest layout backup that reads, to offer. Null otherwise, or when none reads. */
+  newestBackup(): (LayoutBackup & { file: string }) | null {
+    if (this.readable()) return null;
+    for (const backup of this.backups()) { const read = this.readBackup(backup.file); if (read) return { file: backup.file, savedAt: new Date(backup.at).toISOString(), channels: read.channels }; }
+    return null;
+  }
+  /**
+   * Puts a layout backup (`file`, as newestBackup gave it once the person agreed) in place of the saved workspace that
+   * cannot be read. That row is kept first, beside the backups; nothing is restored if it cannot be.
+   */
+  restoreBackup(file: string) {
+    if (this.readable()) throw new HubError('WORKSPACE_READABLE', 'The saved workspace can be read, so nothing was restored.');
+    const newest = this.newestBackup(); const read = newest?.file === file ? this.readBackup(file) : null;
+    if (!read) throw new HubError('LAYOUT_BACKUP_CHANGED', 'That layout backup is no longer the newest one that reads. Nothing was restored; try again.');
+    const row = this.database.prepare('SELECT snapshot FROM workspace WHERE id=1').get();
+    if (row) writeAtomic(path.join(this.backupsDirectory, `unreadable-${Date.now()}.json`), String(row.snapshot));
+    this.database.prepare('INSERT INTO workspace(id,snapshot) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot').run(read.text);
+    this.saved = null;
   }
 
   beginRun(run: AgentRunningSession, config: AgentConfig) {
