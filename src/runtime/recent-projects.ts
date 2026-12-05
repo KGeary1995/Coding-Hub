@@ -20,12 +20,28 @@ export function rememberProjects(): () => void {
     void hubCall({ action: 'save-preferences', preferences }).then(() => useHubStore.getState().setPreferences(preferences), () => {});
   };
   const stopWorkspace = useWorkspaceStore.subscribe((state, previous) => { if (state.rootDirectory !== previous.rootDirectory) remember(); });
-  const stopHub = useHubStore.subscribe((state, previous) => { if (state.preferencesLoaded && !previous.preferencesLoaded) remember(); });
-  remember();
+  const stopHub = useHubStore.subscribe((state, previous) => { if (state.preferencesLoaded && !previous.preferencesLoaded) { remember(); void forgetMissing(); } });
+  remember(); void forgetMissing();
   // The other computers' projects, looked at now and every two minutes (sync itself runs on its own schedule).
   const look = () => { void hubCall<SyncedProject[]>({ action: 'synced-projects' }).then((list) => useSyncedProjects.setState({ list: Array.isArray(list) ? list : [] }), () => {}); };
-  look(); const timer = setInterval(look, 120_000);
+  look(); const timer = setInterval(() => { look(); void forgetMissing(); }, 120_000);
   return () => { stopWorkspace(); stopHub(); clearInterval(timer); };
+}
+
+/**
+ * Recent projects whose folders are gone (deleted, or moved) leave the list, when the preferences load and every two
+ * minutes. A folder on a drive or network share that is away stays (ProjectSetup's `missing`).
+ */
+export async function forgetMissing(): Promise<void> {
+  const host = window.codingHub; const before = useHubStore.getState(); const list = before.preferences.recentProjects ?? [];
+  if (!host || !before.preferencesLoaded || !list.length) return;
+  const result = await host.projects({ action: 'missing', directories: list }).catch(() => null);
+  const missing = result?.ok ? (result.value as { missing?: unknown }).missing : null; if (!Array.isArray(missing) || !missing.length) return;
+  // Read again: the list may have changed while the host looked.
+  const hub = useHubStore.getState(); const kept = (hub.preferences.recentProjects ?? []).filter((item) => !missing.includes(item));
+  if (kept.length === (hub.preferences.recentProjects ?? []).length) return;
+  const preferences = { ...hub.preferences, recentProjects: kept };
+  await hubCall({ action: 'save-preferences', preferences }).then(() => useHubStore.getState().setPreferences(preferences), () => {});
 }
 
 /** Projects opened on the person's other computers and not on this one (device sync): offered to clone here. */
