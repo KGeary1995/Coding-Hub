@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { RunReference, RunningSession } from '../../../shared/ipc';
 import type { ChannelControl, LinkedComputerEvent } from '../../../shared/remote';
+import type { AgentLook } from '../../../shared/agent-look';
 import { RemoteServer, type RemoteHost } from './remote-server';
 import { INPUT_TIMEOUT, LINK_LIMIT, LinkedComputers, linkableAddress, tailnetOf } from './linked-computers';
 import { ChatReplayBuffer } from './chat-replay';
@@ -15,12 +16,12 @@ const until = async (check: () => boolean, what: string) => { for (let i = 0; i 
 const temporary = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linked-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true })); return root; };
 
 /** A computer's remote with one running Claude channel, standing in for Trace on the other computer. */
-async function computer(id: string, name: string, sessionId: string, idle?: { seconds: number }, screen?: { locked: boolean | null }, agents?: RemoteHost['agents']) {
+async function computer(id: string, name: string, sessionId: string, idle?: { seconds: number }, screen?: { locked: boolean | null }, agents?: RemoteHost['agents'], agent?: AgentLook) {
   const running: RunningSession[] = [{ sessionId, runId: 'run-' + sessionId, pid: 1, cwd: '/p', engine: 'claude' }];
   const writes: { reference: RunReference; data: string }[] = []; const controls: { sessionId: string; control: ChannelControl }[] = []; const adds: string[] = [];
   const size = { cols: 100, rows: 30 }; const sizes: string[] = []; const images: { reference: RunReference; image: Buffer }[] = [];
   const host: RemoteHost = {
-    sessions: () => [{ id: sessionId, title: 'Claude Code', engine: 'claude', account: { name: 'Work', tone: 1 } }],
+    sessions: () => [agent ? { id: sessionId, title: agent.name, engine: 'custom', agent } : { id: sessionId, title: 'Claude Code', engine: 'claude', account: { name: 'Work', tone: 1 } }],
     running: () => running.map((run) => ({ ...run, ...size })),
     resize: (_reference, cols, rows) => { Object.assign(size, { cols, rows }); sizes.push(`${cols}x${rows}`); },
     write: (reference, data) => { writes.push({ reference, data }); },
@@ -52,6 +53,15 @@ describe('linked computers', () => {
     await mac.add(PC, 'custom', false, 'aider'); expect(pc.adds).toEqual(['custom:aider']);
     // One not turned on there is refused by that computer.
     await expect(mac.add(PC, 'custom', false, 'goose')).rejects.toMatchObject({ message: expect.stringContaining('not turned on') });
+  });
+  it('shows a custom agent’s channel there, with how its agent looks', async () => {
+    const aider = { id: 'aider', name: 'Aider', color: '#7c9cff', initials: 'AI' };
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1', undefined, undefined, undefined, aider);
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop());
+    await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    await until(() => mac.status()[0].connected && mac.status()[0].channels.length === 1, 'the custom channel');
+    expect(mac.status()[0].channels[0]).toMatchObject({ sessionId: 'pc-1', engine: 'custom', agent: aider });
   });
   it('offers no custom agents from a computer that has none to offer', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
