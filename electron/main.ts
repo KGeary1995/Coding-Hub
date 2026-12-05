@@ -1062,6 +1062,8 @@ else app.whenReady().then(() => {
     autoMemory = new AutoMemory({
       memory: memoryHub.memory,
       enabled: () => { try { return memoryHub.preferences().automaticMemory !== false; } catch { return true; } },
+      // Runs that kept going in the runner while Trace was closed keep their memory config files (auto-memory.ts).
+      kept: () => runner()?.keptRuns?.() ?? Promise.resolve([]),
       server: path.join(__dirname, 'services', 'hub', 'memory-server.js'),
       executable: process.execPath, program: serverProgram,
       scratch: path.join(storageRoot, 'auto-memory'),

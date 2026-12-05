@@ -31,6 +31,8 @@ describe.skipIf(!hc)('channels held by herdr-core (trial)', () => {
       const again = new HerdrTerminals(hc!);
       try {
         expect(await again.kept()).toContain(sessionId);
+        // Its run, whose memory config file auto-memory must keep (keptRuns).
+        expect(await again.keptRuns()).toContain(runId);
         const taken = await again.take(sessionId); expect(taken).not.toBeNull();
         expect(taken!.meta).toMatchObject({ session: { sessionId, runId }, attention: 'token-a' });
         expect(taken!.pty.pid).toBe(pty.pid);

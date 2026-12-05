@@ -154,7 +154,7 @@ function codexInstructions(cwd: string, context: string): string {
 }
 
 interface Tracked { engine: CLIEngine; cwd: string; key: string; model: string; startedAt: number; files: string[]; head: string | null; ready?: Promise<void>; /** A hidden Round Table seat: the leading channel's summary covers the table. */ seat?: boolean }
-export interface AutoMemoryOptions { memory: MemoryService; enabled: () => boolean; server: string; executable: string; /** What a launch's memory server runs with, when not `executable` (the runner's kit on Windows, which updates do not stop). */ program?: () => string; scratch: string; onWrite?: (key: string) => void; refresh?: (key: string) => void; onNotice?: (message: string) => void;
+export interface AutoMemoryOptions { memory: MemoryService; enabled: () => boolean; /** The runs the background runner kept going while Trace was closed: their config files stay. */ kept?: () => Promise<Iterable<string>>; server: string; executable: string; /** What a launch's memory server runs with, when not `executable` (the runner's kit on Windows, which updates do not stop). */ program?: () => string; scratch: string; onWrite?: (key: string) => void; refresh?: (key: string) => void; onNotice?: (message: string) => void;
   /** Brings a project's notes up to date from other computers (Drive) before a launch reads them; see ready(). */
   sync?: (key: string) => Promise<unknown>; syncMilliseconds?: number }
 /** How long a launch waits for other computers' notes (Drive offline or slow): it then starts with the local ones. */
@@ -222,10 +222,15 @@ export class AutoMemory {
   /** Notes read by ready() for launches about to be prepared, by memory key. */
   private readied = new Map<string, { notes: MemoryNote[]; at: number }>();
   constructor(private options: AutoMemoryOptions) {
-    // No run is active yet, so every run's MCP config file left in the scratch folder (a crash, a forced quit) is stale.
-    // Listed now, before any launch can write one; removed in the background.
+    // A run's MCP config file left in the scratch folder (a crash, a forced quit) is stale, unless its run kept going in the
+    // background runner: that CLI reads the file again (Claude Code's background sessions start from its arguments), and
+    // removing it made them exit at once with "MCP config file not found" (seen 2026-12-05 after an update). Listed now,
+    // before any launch can write one; removed once the runner says which runs it kept, and not at all if it cannot.
     let names: string[] = []; try { names = fs.readdirSync(options.scratch).filter((name) => RUN_CONFIG.test(name)); } catch { /* No scratch folder yet. */ }
-    for (const name of names) void fs.promises.rm(path.join(options.scratch, name), { force: true }).catch(() => { /* Retried at the next start. */ });
+    if (names.length) void Promise.resolve().then(() => options.kept?.() ?? []).then((kept) => {
+      const keep = new Set(kept);
+      for (const name of names) if (!keep.has(name.slice(0, -'.mcp.json'.length))) void fs.promises.rm(path.join(options.scratch, name), { force: true }).catch(() => { /* Retried at the next start. */ });
+    }, () => { /* The runner did not answer: every file stays until a start that can tell. */ });
   }
 
   /**

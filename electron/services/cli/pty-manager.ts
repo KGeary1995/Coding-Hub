@@ -113,6 +113,8 @@ export interface HeldTerminals {
   spawn(file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta): Promise<IPty>;
   /** The terminal this channel ran before Trace closed, still running there, with its kept output; null when none. */
   take(sessionId: string): Promise<{ pty: IPty; meta: HeldMeta; tail: string } | null>;
+  /** The runs whose terminals kept running while Trace was closed (taken up or not yet): their files must stay. */
+  keptRuns?(): Promise<string[]>;
 }
 
 /**
