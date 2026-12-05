@@ -201,6 +201,19 @@ describe('device sync', () => {
     a.preferences = { ...a.preferences, syncDevices: false }; expect(a.sync.otherUsage()).toEqual([]);
   });
 
+  it('shares Gemini CLI runs in their own file, so an older version still reads the rest', () => {
+    const drive = temporary(); const gemini = { ...record('run-g'), engine: 'gemini' as const, source: 'cli-logs' as const };
+    const usage = [record('run-a'), gemini]; const a = computer(drive, 'desk', usage); const b = computer(drive, 'laptop');
+    a.sync.sync(); b.sync.sync();
+    expect(b.sync.otherUsage().map((item) => [item.runId, item.engine, item.machine]).sort()).toEqual([['run-a', 'claude', 'desk'], ['run-g', 'gemini', 'desk']]);
+    // The Claude and Codex file holds no Gemini record, which an older version's schema would refuse whole.
+    const id = JSON.parse(fs.readFileSync(path.join(a.root, 'machine.json'), 'utf8')).id as string;
+    const main = JSON.parse(fs.readFileSync(path.join(drive, SYNC_FOLDER, 'usage', id + '.json'), 'utf8')) as { value: { engine: string }[] };
+    expect(main.value.map((item) => item.engine)).toEqual(['claude']);
+    // Its Gemini runs gone, the file is emptied, not left to show them.
+    usage.splice(1); a.sync.sync(true); b.sync.sync();
+    expect(b.sync.otherUsage().map((item) => item.runId)).toEqual(['run-a']);
+  });
   it('gathers and publishes this computer’s usage every few minutes, not on every tick, and at once for Sync now', () => {
     const drive = temporary(); const usage = [record('run-a')]; let gathered = 0;
     const root = temporary(); fs.writeFileSync(path.join(root, 'machine.json'), JSON.stringify({ id: randomUUID(), name: 'desk' }));
