@@ -43,7 +43,18 @@ export class WorktreeService {
   /** The branches of the other worktrees Trace manages, which pruning leaves alone. */
   private branches(records: ManagedWorktree[], removed: ManagedWorktree) { return records.filter((item) => item.id !== removed.id).map((item) => item.branch); }
   private save(records: ManagedWorktree[]) { fs.mkdirSync(path.dirname(this.file), { recursive: true }); const temporary = this.file + '.tmp'; fs.writeFileSync(temporary, JSON.stringify(records, null, 2), { mode: 0o600 }); fs.renameSync(temporary, this.file); }
-  async execute(input: unknown): Promise<ProjectToolsResponse> {
+  /**
+   * A finished task's worktree, removed by itself once its pull request is merged or closed (pr-watch.ts): only when
+   * every commit in it is on GitHub too (HEAD is the pull request's last commit, or no commit is missing from the remote
+   * branches), as well as removal's own checks below. null: the folder is not a worktree Trace manages.
+   */
+  async removeFinished(directory: string, pushed: string): Promise<ManagedWorktree | null> {
+    const key = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+    const record = this.list().find((item) => key(item.directory) === key(directory)); if (!record) return null;
+    await this.execute({ action: 'worktree-remove', id: record.id }, pushed); return record;
+  }
+  /** `pushed` (removeFinished only, never from the window): the commit GitHub holds; a worktree with other commits is kept. */
+  async execute(input: unknown, pushed?: string): Promise<ProjectToolsResponse> {
     const parsed = requestSchema.safeParse(input); if (!parsed.success) throw new HubError('INVALID_WORKTREE_REQUEST', 'Invalid worktree request.');
     const request = parsed.data; if (request.action === 'worktree-list') return this.list();
     if (this.busy) throw new HubError('WORKTREE_BUSY', 'A worktree operation is already in progress.');
@@ -98,6 +109,7 @@ export class WorktreeService {
         const head = await git(directory, ['rev-parse', 'HEAD']);
         if (!await git(record.repository, ['for-each-ref', '--count=1', '--format=%(refname)', `--contains=${head}`, 'refs/heads', 'refs/remotes', 'refs/tags'])) throw new HubError('WORKTREE_DIRTY', 'This worktree has commits on a detached HEAD that no branch holds. Create a branch for them before removal.');
       }
+      if (pushed !== undefined && await git(directory, ['rev-parse', 'HEAD']).catch(() => '') !== pushed && await git(directory, ['rev-list', '--count', 'HEAD', '--not', '--remotes']).then(Number, () => 1) !== 0) throw new HubError('WORKTREE_UNPUSHED', 'This worktree has commits that are not on GitHub yet.');
       await git(record.repository, ['worktree', 'remove', record.directory]);
       this.save(records.filter((item) => item.id !== record.id));
       await pruneBranches(record.repository, this.branches(records, record));

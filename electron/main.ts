@@ -2,6 +2,7 @@ import { redactDiagnostic } from '../shared/productivity';
 import { Workflows } from './services/workbench/workflows';
 import { Delivery } from './services/workbench/delivery';
 import { TaskPullRequests } from './services/workbench/task-pr';
+import { PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
 import { inspectAccount } from './services/cli/account-connections';
 import { ChildProcess, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -1409,6 +1410,20 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   projectChecks = new ProjectChecks((directory) => { if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.'); hub.rules.verifyLaunch(directory); });
   handle(IPC_CHANNELS.projectChecks, (_owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); return projectChecks!.execute(payload, async () => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run project code', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run project check', message: 'Run this project’s npm script?', detail: 'Tests, typecheck, or lint scripts and their npm pre/post hooks execute project code with your local permissions. Only run checks in projects you trust. Output is capped and the check stops after 60 seconds.' })).response === 0 && !updateRestart); });
   worktrees = new WorktreeService(storageRoot, directoryInUse);
+  /**
+   * Watching task pull requests (pr-watch.ts): a short read-only look every 2 minutes, so it does not hold updates or
+   * backups back (AGENTS.md rule 9); it waits for them instead (held). Its worktree removal goes through worktrees, whose
+   * `active` does count while it runs.
+   */
+  new PullRequestWatch(storageRoot, { tasks, changed: tasksChanged, read: readPullRequest, excerpt: readFailure,
+    enabled: () => { try { return hub?.preferences().watchPullRequests !== false; } catch { return false; } },
+    cleanup: () => { try { return hub?.preferences().autoCleanup !== false; } catch { return false; } },
+    held: () => updateRestart || scriptUpdate || Boolean(backups?.busy) || !workspaceLoaded,
+    channel: (sessionId) => !channelList().find((item) => item.sessionId === sessionId)?.running ? 'stopped' : channelTools.waitingOf(sessionId) ? 'waiting' : 'ready',
+    send: (sessionId, text) => sendToChannel(sessionId, text),
+    alert: (title, body) => desktopAlert({ title, body, target: { view: 'tasks' } }, true),
+    removeWorktree: (directory, pushed) => worktrees!.removeFinished(directory, pushed),
+  }).start();
   handle(IPC_CHANNELS.projectTools, async (_owner, payload) => {
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate();
     const result = await worktrees!.execute(payload);
