@@ -134,7 +134,7 @@ export class PullRequestWatch {
       // Its branch goes too only when Git counts it merged (pruneBranches); its commits are on GitHub either way.
       if (removed) { cleaned.push(`Removed the worktree of ${quote(task.title)}; its work is on GitHub.`); this.note(task, `Its worktree (branch ${removed.branch}) was removed; its work is on GitHub.`); }
     } catch (error) {
-      const why = error instanceof HubError ? error.code === 'WORKTREE_IN_USE' ? 'a channel still works in it. Close that channel and Trace removes it' : error.code === 'WORKTREE_UNPUSHED' ? 'it has commits that are not on GitHub' : error.code === 'WORKTREE_DIRTY' ? 'it has changes or ignored files (such as .env or build output) that would be lost' : error.code === 'WORKTREE_BUSY' ? '' : error.message.replace(/\.$/, '') : '';
+      const why = error instanceof HubError ? error.code === 'WORKTREE_IN_USE' ? 'a channel still works in it. Close that channel and Trace removes it' : error.code === 'WORKTREE_UNPUSHED' ? 'it has commits that are not on GitHub' : error.code === 'WORKTREE_DIRTY' ? 'it has changes or ignored files (such as .env or build output) that would be lost' : error.code === 'WORKTREE_BUSY' || error.code === 'WORKTREE_SETTING_UP' ? '' : error.message.replace(/\.$/, '') : '';
       // Tried again each look (a channel closed, a push made); the reason is said once.
       if (why && this.once(item, `left:${error instanceof HubError ? error.code : ''}`)) { left.push(`Kept the worktree of ${quote(task.title)}: ${why}.`); this.note(task, `Its worktree was kept: ${why}.`); }
     }

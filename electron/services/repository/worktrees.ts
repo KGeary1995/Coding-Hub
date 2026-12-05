@@ -43,7 +43,8 @@ export class WorktreeService {
   get active() { return this.busy; }
   private file: string;
   private root: string;
-  constructor(storage: string, private inUse: (directory: string) => boolean) { this.file = path.join(storage, 'worktrees.json'); this.root = path.join(storage, 'worktrees'); }
+  /** `settingUp`: a worktree whose dependencies are being installed (worktree-setup.ts) is not removed under the install. */
+  constructor(storage: string, private inUse: (directory: string) => boolean, private settingUp: (id: string) => boolean = () => false) { this.file = path.join(storage, 'worktrees.json'); this.root = path.join(storage, 'worktrees'); }
   list(): ManagedWorktree[] {
     if (!fs.existsSync(this.file)) return [];
     try { return z.array(recordSchema).max(100).parse(JSON.parse(fs.readFileSync(this.file, 'utf8'))); }
@@ -98,6 +99,7 @@ export class WorktreeService {
       const managedLocation = record && (path.dirname(record.directory) === root || (path.basename(record.directory) === record.id && path.basename(path.dirname(record.directory)) === 'worktrees'));
       if (!record || !managedLocation) throw new HubError('UNKNOWN_WORKTREE', 'This worktree is not managed by Trace.');
       if (this.inUse(record.directory)) throw new HubError('WORKTREE_IN_USE', 'Unbind all channels from this worktree before removing it.');
+      if (this.settingUp(record.id)) throw new HubError('WORKTREE_SETTING_UP', 'Its dependencies are being installed. Wait for that to finish, or stop it, before removing the worktree.');
       // Removed outside the app (terminal, agent, restore elsewhere): let Git forget it and drop the record.
       if (!fs.existsSync(record.directory)) {
         if (fs.existsSync(record.repository)) { try { await git(record.repository, ['worktree', 'prune']); } catch { /* The record is still stale. */ } }

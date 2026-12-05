@@ -75,6 +75,15 @@ it('keeps a worktree with node_modules and other ignored files, and never follow
   await service.execute({ action: 'worktree-remove', id: tree.id }); expect(existsSync(tree.directory)).toBe(false);
   expect(readFileSync(path.join(outside, 'keep.js'), 'utf8')).toBe('keep');
 });
+it('does not remove a worktree while its dependencies are being installed', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); const repository = path.join(root, 'repo'); mkdirSync(repository);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repository });
+  git('init'); writeFileSync(path.join(repository, 'app.txt'), 'committed'); git('add', '.'); git('commit', '-m', 'baseline');
+  let installing = true; const service = new WorktreeService(path.join(root, 'storage'), () => false, () => installing);
+  const tree = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree;
+  await expect(service.execute({ action: 'worktree-remove', id: tree.id })).rejects.toMatchObject({ code: 'WORKTREE_SETTING_UP' }); expect(existsSync(tree.directory)).toBe(true);
+  installing = false; await service.execute({ action: 'worktree-remove', id: tree.id }); expect(existsSync(tree.directory)).toBe(false);
+});
 it('reads only node_modules folders inside the worktree as installed dependencies', () => {
   const tree = path.resolve('/w');
   expect(dependencyFolder(tree, '!! node_modules/')).toBe(path.join(tree, 'node_modules')); expect(dependencyFolder(tree, '!! packages/app/node_modules/')).toBe(path.join(tree, 'packages', 'app', 'node_modules'));

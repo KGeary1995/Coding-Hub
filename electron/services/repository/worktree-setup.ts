@@ -44,6 +44,8 @@ export class WorktreeSetup {
   private jobs = new Map<string, { child: ChildProcess | null; stopped: boolean }>();
   constructor(private deps: Deps) {}
   get running() { return this.jobs.size > 0; }
+  /** Whether this worktree is being set up now: it must not be removed meanwhile (WorktreeService). */
+  settingUp(id: string) { return this.jobs.has(id); }
   async execute(input: unknown): Promise<WorktreeSetupResult | null> {
     const parsed = request.safeParse(input); if (!parsed.success) throw new HubError('INVALID_WORKTREE_REQUEST', 'Invalid worktree request.');
     const { action, id } = parsed.data;
