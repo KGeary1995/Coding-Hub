@@ -113,12 +113,14 @@ export function ChatView({ session }: { session: Session }) {
     const message = text.trim(); const attached = images;
     // Claude waiting on an approval or a question: what is written declines it, and Claude is told it (T3 Code does so).
     // A message with images still goes as a message: it joins the reply once the request is answered.
+    // It shows as sent once a request took it: one Claude withdrew meanwhile refuses it, and the text goes back in the box.
     if (declining.length && !attached.length) {
-      chatSent(session.id, message, [], true); setText(''); pinned.current = true;
+      setText(''); pinned.current = true; let delivered = false;
       for (const requestId of declining) {
         const result = await window.codingHub.chat({ action: 'answer', sessionId: session.id, runId: session.runId!, requestId, allow: false, reason: message }).catch(() => null);
-        if (result?.ok) chatAnswered(session.id, requestId, false); else setError(result?.error.message ?? 'The answer could not be delivered.');
+        if (result?.ok) { if (!delivered) chatSent(session.id, message, [], true); delivered = true; chatAnswered(session.id, requestId, false); } else setError(result?.error.message ?? 'The answer could not be delivered.');
       }
+      if (!delivered) { setText((current) => current || message); chatDrafts.set(session.id, { text: chatDrafts.get(session.id)?.text || message, images: chatDrafts.get(session.id)?.images ?? [] }); }
       return;
     }
     chatSent(session.id, message, attached, !hierarchy); setText(''); setImages([]); pinned.current = true;
