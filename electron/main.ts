@@ -28,6 +28,7 @@ import { app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialo
 import path from 'node:path';
 import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
+import { WorktreeSetup } from './services/repository/worktree-setup';
 import { autoUpdater } from 'electron-updater';
 import { UpdateService, updatesEnabled } from './services/updates/update-service';
 import { pathToFileURL } from 'node:url';
@@ -117,6 +118,7 @@ let taskPullRequests: TaskPullRequests | null = null;
 let verification: Verification | null = null;
 let backups: Backups | null = null;
 let worktrees: WorktreeService | null = null;
+let worktreeSetup: WorktreeSetup | null = null;
 const production = process.argv.includes('--production') || app.isPackaged;
 let window: BrowserWindow | null = null;
 let quitting = false;
@@ -1133,7 +1135,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // "From a list" fetches from local repositories in smoke tests, as plugins do; never set in use.
   }, process.env.CODING_HUB_TEST_PLUGIN_GIT ? { github: { url: (owner, name) => path.join(process.env.CODING_HUB_TEST_PLUGIN_GIT!, owner, name) } } : {});
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
-  const readyForBackup = async () => { if (manager.hasSessions || scheduledJobs.running || accounts.active || projectSetup.active || worktrees?.active || projectChecks?.running || verification?.running || delivery?.running || workflows?.running) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
+  const readyForBackup = async () => { if (manager.hasSessions || scheduledJobs.running || accounts.active || projectSetup.active || worktrees?.active || worktreeSetup?.running || projectChecks?.running || verification?.running || delivery?.running || workflows?.running) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
   backups = new Backups(storageBase, storageRoot, profileRoot, app.getVersion(), { ready: readyForBackup,
     exportFile: async () => (await dialog.showSaveDialog(window!, { title: 'Export local backup', defaultPath: `Trace-${app.getVersion()}.hub-backup.gz`, filters: [{ name: 'Trace backup', extensions: ['gz'] }] })).filePath ?? null,
     importFile: async () => { const selected = await dialog.showOpenDialog(window!, { title: 'Import local backup', properties: ['openFile'], filters: [{ name: 'Trace backup', extensions: ['gz'] }] }); return selected.canceled ? null : selected.filePaths[0] ?? null; },
@@ -1409,8 +1411,12 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   projectChecks = new ProjectChecks((directory) => { if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.'); hub.rules.verifyLaunch(directory); });
   handle(IPC_CHANNELS.projectChecks, (_owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); return projectChecks!.execute(payload, async () => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run project code', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run project check', message: 'Run this project’s npm script?', detail: 'Tests, typecheck, or lint scripts and their npm pre/post hooks execute project code with your local permissions. Only run checks in projects you trust. Output is capped and the check stops after 60 seconds.' })).response === 0 && !updateRestart); });
   worktrees = new WorktreeService(storageRoot, directoryInUse);
+  worktreeSetup = new WorktreeSetup({ enabled: () => { try { return hub?.preferences().worktreeSetup !== false; } catch { return false; } }, worktrees: () => worktrees!.list() });
   handle(IPC_CHANNELS.projectTools, async (_owner, payload) => {
+    // Stop is always allowed: it only ends a setup that is running.
+    if ((payload as { action?: string })?.action === 'worktree-setup-stop') return worktreeSetup!.execute(payload);
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate();
+    if ((payload as { action?: string })?.action === 'worktree-setup') return worktreeSetup!.execute(payload);
     const result = await worktrees!.execute(payload);
     // A new worktree: plugins hear it (worktree.created), with its folder and branch.
     const made = result as { directory?: string; branch?: string } | null; if ((payload as { action?: string })?.action === 'worktree-create' && made?.directory) plugins?.fire('worktree.created', made.directory, { project: storage?.load()?.rootDirectory ?? null, folder: made.directory, branch: made.branch ?? null });
@@ -1419,7 +1425,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // On Windows an update leaves the background runner's channels running (it runs outside the install folder), so they do
   // not hold an update back. A Mac's runner still runs from the app an update replaces.
   // A chat does not hold an update back while restarting channels is on: the updated Trace starts it again (and asks one cut off mid-reply to go on).
-  busyJobs = () => manager.blocksUpdate(Boolean(background) && process.platform === 'win32', hub?.preferences().resumeOnStart !== false) || autoChecks.running || turnSnapshots.running || scheduledJobs.running || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(backups?.busy) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active);
+  busyJobs = () => manager.blocksUpdate(Boolean(background) && process.platform === 'win32', hub?.preferences().resumeOnStart !== false) || autoChecks.running || turnSnapshots.running || scheduledJobs.running || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(backups?.busy) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);
   updates = new UpdateService({
     version: app.getVersion(),
     enabled: updatesEnabled(app.isPackaged, process.platform, process.resourcesPath, Boolean(process.env.PORTABLE_EXECUTABLE_DIR), macUpdates()),
@@ -1619,7 +1625,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       const reopening = reopenAfterQuit && !relaunching && !updateRestart && !scriptUpdate;
       // A downloaded update installs now (Install when Trace quits), unless something was left running, Trace opens

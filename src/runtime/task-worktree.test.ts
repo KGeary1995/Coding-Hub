@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../../shared/workbench';
 
-const saved: Record<string, unknown>[] = []; const sent: string[] = []; let startOk = true;
+const saved: Record<string, unknown>[] = []; const sent: string[] = []; const notes: string[] = []; let startOk = true;
+let setup: Record<string, unknown> = { state: 'done', command: 'npm ci', summary: 'npm ci finished.' }; const calls: Record<string, unknown>[] = [];
 vi.mock('./use-native-host', () => ({ startSession: vi.fn(async (id: string) => { const { useWorkspaceStore } = await import('../state/workspace-store'); useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === id ? { ...session, status: startOk ? 'running' : 'error', error: startOk ? null : 'Apply shared rules first.', runId: crypto.randomUUID() } : session) })); }) }));
 let rules = { content: '', revision: 'r1', directories: [], targets: [{ directory: '/worktrees/abc', claudeHash: 'c', codexHash: 'x', applied: false }] }; const rulesSaved: unknown[] = [];
 vi.mock('../state/hub-store', () => ({ hubCall: vi.fn(async (request: Record<string, unknown>) => { if (request.action === 'rules-save') rulesSaved.push(request); return rules; }) }));
-vi.mock('../state/task-store', async () => { const { create } = await import('zustand'); return { useTaskStore: create(() => ({ tasks: [] as Task[] })), saveTask: vi.fn(async (task: Record<string, unknown>) => { saved.push(task); return task; }), sendTask: vi.fn(async (id: string) => { sent.push(id); }) }; });
+vi.mock('../state/task-store', async () => { const { create } = await import('zustand'); return { useTaskStore: create(() => ({ tasks: [] as Task[] })), saveTask: vi.fn(async (task: Record<string, unknown>) => { saved.push(task); return task; }), sendTask: vi.fn(async (id: string, note = '') => { sent.push(id); notes.push(note); }) }; });
 
 const { startTaskInWorktree } = await import('./task-worktree');
 const { useTaskStore } = await import('../state/task-store');
@@ -15,13 +16,13 @@ const tree = { id: crypto.randomUUID(), repository: '/project', directory: '/wor
 
 describe('starting a task in its own worktree', () => {
   beforeEach(() => {
-    saved.length = 0; sent.length = 0; startOk = true; rulesSaved.length = 0; rules = { ...rules, content: '' };
+    saved.length = 0; sent.length = 0; notes.length = 0; calls.length = 0; setup = { state: 'done', command: 'npm ci', summary: 'npm ci finished.' }; startOk = true; rulesSaved.length = 0; rules = { ...rules, content: '' };
     useTaskStore.setState({ tasks: [task] }); const first = createSession('claude');
     useWorkspaceStore.setState({ sessions: [first], tiles: [{ i: first.id, x: 0, y: 0, w: 6, h: 6 }] } as never);
-    (globalThis as { window?: unknown }).window = { codingHub: { projectTools: vi.fn(async () => ({ ok: true, value: tree })) } };
+    (globalThis as { window?: unknown }).window = { codingHub: { projectTools: vi.fn(async (request: Record<string, unknown>) => { calls.push(request); return { ok: true, value: request.action === 'worktree-setup' ? setup : tree }; }) } };
   });
   it('creates the worktree, adds a chat channel there, moves the task to it and sends it', async () => {
-    await expect(startTaskInWorktree(task.id, 'codex')).resolves.toEqual({ ...tree, rulesApplied: false }); expect(rulesSaved).toEqual([]);
+    await expect(startTaskInWorktree(task.id, 'codex')).resolves.toEqual({ ...tree, rulesApplied: false, setup }); expect(rulesSaved).toEqual([]);
     const channel = useWorkspaceStore.getState().sessions.at(-1)!;
     expect(channel.config).toMatchObject({ engine: 'codex', chat: true }); expect(channel.binding).toEqual({ mode: 'independent', cwd: tree.directory });
     expect(saved[0]).toMatchObject({ id: task.id, sessionId: channel.id, directory: tree.directory, verificationId: null }); expect(sent).toEqual([task.id]);
@@ -36,6 +37,22 @@ describe('starting a task in its own worktree', () => {
     await expect(startTaskInWorktree(task.id, 'claude')).resolves.toMatchObject({ rulesApplied: true });
     expect(rulesSaved).toMatchObject([{ targets: [{ directory: 'D:\\WORKTR~1\\abc' }] }]);
     rules = { ...rules, targets: [{ ...rules.targets[0], directory: '/worktrees/abc' }] };
+  });
+  it('installs the worktree\'s dependencies before its channel starts, naming it by id, and sends the task alone', async () => {
+    const heard: unknown[] = []; let channelsDuringSetup = -1;
+    await startTaskInWorktree(task.id, 'claude', (value) => { heard.push(value); if (value) channelsDuringSetup = useWorkspaceStore.getState().sessions.length; });
+    // worktree-list after: refreshWorktrees, once the channel is added.
+    expect(calls.map((call) => call.action)).toEqual(['worktree-create', 'worktree-setup', 'worktree-list']); expect(calls[1]).toEqual({ action: 'worktree-setup', id: tree.id });
+    expect(heard).toEqual([tree, null]); expect(channelsDuringSetup).toBe(1); expect(notes).toEqual(['']);
+  });
+  it('still starts the channel when setup fails, and tells the agent in one line after its task', async () => {
+    setup = { state: 'failed', command: 'npm ci', summary: 'npm ci failed (exit code 1).', output: 'npm ERR!' };
+    await expect(startTaskInWorktree(task.id, 'codex')).resolves.toMatchObject({ setup: { state: 'failed' } });
+    expect(sent).toEqual([task.id]); expect(notes).toEqual(['[Trace setup] This worktree\'s dependencies were not installed: npm ci failed (exit code 1). Install them before building or testing.']);
+  });
+  it('counts a setup request the host refuses as a failed setup, not a failed start', async () => {
+    (window as unknown as { codingHub: { projectTools: unknown } }).codingHub.projectTools = vi.fn(async (request: Record<string, unknown>) => request.action === 'worktree-setup' ? { ok: false, error: { code: 'HOST_CLOSING', message: 'The app is restarting.' } } : { ok: true, value: tree });
+    await expect(startTaskInWorktree(task.id, 'claude')).resolves.toMatchObject({ setup: { state: 'failed', summary: 'The app is restarting.' } }); expect(sent).toEqual([task.id]);
   });
   it('says where it stopped when the channel does not start, and does not send', async () => {
     startOk = false;
