@@ -224,6 +224,25 @@ describe('structured telemetry', () => {
       expect(published.at(-1)?.lastReply).toBe('2026-12-04T12:00:00.000Z');
     } finally { telemetry.close(); vi.useRealTimers(); }
   });
+  it('starts a resumed conversation with its context and last reply, without counting its tokens again', async () => {
+    vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
+    const published: UsageRecord[] = []; const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    const config = { engine: 'claude' as const, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } };
+    try {
+      const reply = (id: string, input: number, timestamp: string) => JSON.stringify({ type: 'assistant', timestamp, message: { id, model: 'm', usage: { input_tokens: input, output_tokens: 10 } } }) + '\n';
+      fs.writeFileSync(file, reply('old-1', 100, '2026-12-03T09:00:00.000Z') + reply('old-2', 250_000, '2026-12-03T18:00:00.000Z'));
+      // Trace restarted the next day: the chat resumes its conversation as a new run.
+      const resumed = { ...run, runId: randomUUID() }; telemetry.setResumeSource(resumed.runId, file, 'claude', '');
+      telemetry.start(resumed, { ...config, resumeId: run.runId } as never);
+      expect(published.at(-1)).toMatchObject({ runId: resumed.runId, input: 0, output: 0, context: { used: 250_010, limit: 0 }, lastReply: '2026-12-03T18:00:00.000Z' });
+      // Its next reply counts as usual, and is the last reply now.
+      fs.appendFileSync(file, reply('new', 7, '2026-12-04T08:00:00.000Z')); vi.advanceTimersByTime(750);
+      expect(telemetry.runUsage(resumed.runId)).toMatchObject({ input: 7, output: 10, context: { used: 17, limit: 0 }, lastReply: '2026-12-04T08:00:00.000Z' });
+      // A second resume carries its own start, not hidden as the first resume's.
+      const again = { ...run, runId: randomUUID() }; telemetry.setResumeSource(again.runId, file, 'claude', ''); telemetry.start(again, { ...config, resumeId: run.runId } as never);
+      expect(telemetry.runUsage(again.runId)).toMatchObject({ input: 0, context: { used: 17, limit: 0 }, lastReply: '2026-12-04T08:00:00.000Z' });
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
   it('does not count a resumed conversation’s earlier subagent usage again, and counts a reply once across runs', async () => {
     vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
     const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
