@@ -18,7 +18,10 @@ interface Snapshot { key: string; model: string; input: number; output: number; 
   /** Claude Code compacted the conversation here: no tokens of its own, only what the context holds afterwards (null when it did not say). */
   compacted?: true;
   /** A resumed Claude conversation's context and last reply as the run starts (setResumeSource): no tokens of its own. */
-  carried?: true }
+  carried?: true;
+  /** Codex's running total as each earlier day ended, oldest first: a run over midnight counts on each day what it used then. */
+  earlier?: DayEnd[] }
+type DayEnd = { day: string; model: string; input: number; output: number; cached: number; cacheWrite: number };
 const reported = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const number = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
 export function parseUsage(engine: 'claude' | 'codex', raw: Json, fallbackModel: string): Snapshot | null {
@@ -439,7 +442,8 @@ export class TelemetryService {
         if (end - start <= 2 * 1024 * 1024) try {
           const raw = JSON.parse(data.subarray(start, end).toString()); if (!subagent && !this.closing && at + start >= (w.quietUntil ?? 0)) try { this.onLine(w.run, w.config, raw); } catch { /* Coaching never affects usage. */ } if (!subagent && raw.type === 'turn_context' && typeof raw.payload?.model === 'string') w.model = raw.payload.model;
           let parsed = w.run.engine === 'gemini' ? null : parseUsage(w.run.engine, raw, w.model); if (parsed && subagent) { if (parsed.compacted) parsed = null; else parsed.context = null; }
-          if (parsed) { if (w.baseline && w.run.engine === 'codex') { for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(0, parsed[key] - w.baseline[key]); if (parsed.reasoning !== null) parsed.reasoning = Math.max(0, parsed.reasoning - (w.baseline.reasoning ?? 0)); } const old = this.select.get(w.run.runId, parsed.key); if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(parsed[key], prev[key]); if (prev.reasoning !== null) parsed.reasoning = Math.max(parsed.reasoning ?? 0, prev.reasoning); }
+          if (parsed) { if (w.baseline && w.run.engine === 'codex') { for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(0, parsed[key] - w.baseline[key]); if (parsed.reasoning !== null) parsed.reasoning = Math.max(0, parsed.reasoning - (w.baseline.reasoning ?? 0)); } const old = this.select.get(w.run.runId, parsed.key); if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(parsed[key], prev[key]); if (prev.reasoning !== null) parsed.reasoning = Math.max(parsed.reasoning ?? 0, prev.reasoning);
+            if (parsed.key === 'cumulative') { const earlier = [...(prev.earlier ?? []), ...(prev.day && parsed.day && prev.day !== parsed.day ? [{ day: prev.day, model: prev.model, input: prev.input, output: prev.output, cached: prev.cached, cacheWrite: prev.cacheWrite }] : [])]; if (earlier.length) parsed.earlier = earlier; } }
             this.upsert.run(w.run.runId, parsed.key, JSON.stringify(parsed)); changed = true;
           }
         } catch { /* Non-usage events and malformed partial records are ignored. */ }
@@ -472,8 +476,13 @@ export class TelemetryService {
         // Claude writes zero-usage `<synthetic>` entries for API errors; they cost nothing and are not the run's model.
         if (!snapshot.input && !snapshot.output && !snapshot.cached && !snapshot.cacheWrite && !snapshot.reasoning) continue;
         // Cost and new tokens are sums over a run's replies (Codex has one running total), so summing by model and day first gives the same.
-        const day = snapshot.day ?? started; const key = `${snapshot.model}\n${day}`; const group = totals.groups.get(key) ?? { model: snapshot.model, day, input: 0, output: 0, cached: 0, cacheWrite: 0 }; totals.groups.set(key, group);
-        for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += snapshot[name]; totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
+        // Codex's total over midnight: each earlier day gets what the total grew by that day, the latest day the rest.
+        let before: Pick<DayEnd, 'input' | 'output' | 'cached' | 'cacheWrite'> = { input: 0, output: 0, cached: 0, cacheWrite: 0 };
+        for (const part of [...(snapshot.earlier ?? []), { ...snapshot, day: snapshot.day ?? started }]) {
+          const key = `${part.model}\n${part.day}`; const group = totals.groups.get(key) ?? { model: part.model, day: part.day, input: 0, output: 0, cached: 0, cacheWrite: 0 }; totals.groups.set(key, group);
+          for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += Math.max(0, part[name] - before[name]); before = part;
+        }
+        totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
     }
     this.totals.set(runId, totals); return totals;
   }

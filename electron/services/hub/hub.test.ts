@@ -319,6 +319,21 @@ describe('structured telemetry', () => {
       expect(telemetry.list()[0].days).toEqual({ [localDay(yesterday)]: { tokens: 110, cost: 0.00011 }, [localDay(today)]: { tokens: 250, cost: 0.00025 } });
     } finally { telemetry.close(); vi.useRealTimers(); }
   });
+  it('counts a Codex run over midnight on each day by what its running total grew then', () => {
+    vi.useFakeTimers(); const { root } = setup(); const codex = path.join(root, 'codex'); const now = new Date(); const dir = path.join(codex, 'sessions', String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), String(now.getUTCDate()).padStart(2, '0')); fs.mkdirSync(dir, { recursive: true });
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, path.join(root, 'claude'), codex); const a = { ...run, runId: randomUUID(), engine: 'codex' as const };
+    try {
+      const today = new Date(); today.setHours(12, 0, 0, 0); const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
+      const total = (at: Date, input: number, output: number) => JSON.stringify({ type: 'event_msg', timestamp: at.toISOString(), payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, output_tokens: output } } } }) + '\n';
+      telemetry.start(a, { engine: 'codex', model: '', reasoningEffort: null } as never); const file = path.join(dir, `rollout-${randomUUID()}.jsonl`);
+      fs.writeFileSync(file, JSON.stringify({ type: 'session_meta', timestamp: new Date().toISOString(), payload: { id: randomUUID(), cwd: a.cwd } }) + '\n' + total(yesterday, 2_000_000, 1000)); vi.advanceTimersByTime(750);
+      fs.appendFileSync(file, total(today, 2_009_000, 2000)); vi.advanceTimersByTime(750);
+      expect(telemetry.list()[0]).toMatchObject({ input: 2_009_000, output: 2000, days: { [localDay(yesterday)]: { tokens: 2_001_000 }, [localDay(today)]: { tokens: 10_000 } } });
+      // Later reports the same day add to that day only.
+      fs.appendFileSync(file, total(today, 2_010_000, 2500)); vi.advanceTimersByTime(750);
+      expect(telemetry.list()[0].days).toMatchObject({ [localDay(yesterday)]: { tokens: 2_001_000 }, [localDay(today)]: { tokens: 11_500 } });
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
   it('correlates Codex thread IDs and refuses ambiguous same-directory sessions', () => {
     vi.useFakeTimers(); const { root } = setup(); const codex = path.join(root, 'codex'); const now = new Date(); const dir = path.join(codex, 'sessions', String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), String(now.getUTCDate()).padStart(2, '0')); fs.mkdirSync(dir, { recursive: true }); const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, path.join(root, 'claude'), codex); const a = { ...run, runId: randomUUID(), engine: 'codex' as const }; const b = { ...a, runId: randomUUID(), sessionId: 'second' }; const config = { engine: 'codex' as const, model: '', reasoningEffort: null }; const thread = randomUUID(); fs.writeFileSync(path.join(dir, `rollout-${thread}.jsonl`), JSON.stringify({ type: 'session_meta', timestamp: now.toISOString(), payload: { id: thread, cwd: a.cwd } }) + '\n' + JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-actual' } }) + '\n' + JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 100, output_tokens: 25 } } } }) + '\n');
     // Starts happen before the file becomes visible to avoid accidental sequential assignment.
