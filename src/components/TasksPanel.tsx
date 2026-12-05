@@ -4,7 +4,8 @@ import { MenuButton } from './shell/MenuButton';
 import { ENGINE_ICONS } from './tile/engine-icons';
 import type { Task, TaskDetail, TaskOutcome, VerificationData, VerificationFreshness } from '../../shared/workbench';
 import { useChatStore } from '../state/chat-store';
-import { startTaskInWorktree } from '../runtime/task-worktree';
+import { setupText, startTaskInWorktree, stopWorktreeSetup } from '../runtime/task-worktree';
+import type { ManagedWorktree } from '../../shared/project-tools';
 import { findingsForTask } from '../state/task-evidence';
 import type { Finding } from '../../shared/findings';
 import { workbench } from '../runtime/workbench';
@@ -58,6 +59,8 @@ export function TasksPanel() {
   const { sessions, rootDirectory } = useWorkspaceStore();
   const { tasks, watch, draftFor, error } = useTaskStore();
   const [form, setForm] = useState(EMPTY_FORM); const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false); const [note, setNote] = useState('');
+  /** A new worktree whose dependencies are installing (Start in worktree), and a setup that failed: its channel started anyway. */
+  const [settingUp, setSettingUp] = useState<ManagedWorktree | null>(null); const [setupFailed, setSetupFailed] = useState<{ text: string; output?: string } | null>(null);
   /** The task whose Remove was pressed: removing has no undo, so it asks first. */
   const [removing, setRemoving] = useState<string | null>(null);
   const [checks, setChecks] = useState<VerificationData>({ profiles: [], results: [], running: false }); const [fresh, setFresh] = useState<VerificationFreshness>({});
@@ -91,7 +94,7 @@ export function TasksPanel() {
     <header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><ClipboardList /></span><div><h1>Tasks</h1>
       <p>Give each channel a job and, if you like, the files it may change.</p></div>
       {!open && <div className="ui-page-actions"><button className="button primary" onClick={() => { setForm({ ...EMPTY_FORM, directory: rootDirectory ?? '' }); setOpen(true); }}><Plus />New task</button></div>}</header>
-    {error && <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}{note && <p className="ui-banner success" role="status"><CircleCheck aria-hidden="true" /><span>{note}</span></p>}
+    {error && <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}{note && <p className="ui-banner success" role="status"><CircleCheck aria-hidden="true" /><span>{note}</span></p>}{settingUp && <p className="ui-banner info" role="status"><GitBranch aria-hidden="true" /><span>Setting up {settingUp.branch}: installing its dependencies before the agent starts.</span><button type="button" className="quiet-button small" onClick={() => stopWorktreeSetup(settingUp.id)}>Stop</button></p>}{setupFailed && <div className="ui-banner warning" role="status"><CircleAlert aria-hidden="true" /><span>{setupFailed.text}{setupFailed.output && <details><summary>Output</summary><pre className="task-notes">{setupFailed.output}</pre></details>}</span></div>}
     <details className="task-howto"><summary>How this works</summary><ol><li><strong>Write a task</strong> and pick the channel to do it, or press <strong>Task</strong> on a channel.</li><li><strong>Send it.</strong> Trace types it into that agent, with its files and a request to say what it changed, and moves it along as the agent works.</li><li><strong>Check the result.</strong> When the agent finishes, the task moves to Ready for review with the files it changed. Look them over and mark it done.</li></ol><p>Trace warns you when an agent changes files outside its task or the same files as another task.</p></details>
     <ScheduledJobsCard />
     {open && <form className="ui-card task-form" onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
@@ -131,7 +134,7 @@ export function TasksPanel() {
             {/* A To do task's one primary action: Send when it has a channel, otherwise starting it in a worktree of its own. */}
             {(task.status === 'queued' || task.status === 'review' || task.status === 'active' && (task.outcome === 'stopped' || task.outcome === 'failed')) && task.sessionId && <button className={`button ${task.status === 'queued' ? 'primary' : 'secondary'} small`} disabled={busy || !running(task.sessionId)} title={running(task.sessionId) ? 'Type this task into its channel' : 'Start that channel first'} onClick={() => void run(() => sendTask(task.id), 'Sent.')}><Send />{task.status === 'queued' ? 'Send' : 'Send again'}</button>}
             {task.status === 'queued' && task.directory && <MenuButton className="task-worktree" buttonClassName={`button ${task.sessionId ? 'secondary' : 'primary'} small`} ariaLabel="Start in worktree" disabled={busy} title="A new branch and folder from the last commit, a new chat channel there, and the task sent to it" label={<><GitBranch aria-hidden="true" />Start in worktree</>}
-              items={(['claude', 'codex', 'gemini'] as const).map((engine) => ({ label: `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[engine]} chat`, icon: <span className={`ui-avatar small ${engine}`} aria-hidden="true">{createElement(ENGINE_ICONS[engine])}</span>, onSelect: () => void run(async () => { const tree = await startTaskInWorktree(task.id, engine); setNote(`Started on ${tree.branch} in ${tree.directory}.${tree.rulesApplied ? ' Shared rules were applied there.' : ''} Uncommitted changes were not copied, and dependencies were not installed.`); }) }))} />}
+              items={(['claude', 'codex', 'gemini'] as const).map((engine) => ({ label: `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[engine]} chat`, icon: <span className={`ui-avatar small ${engine}`} aria-hidden="true">{createElement(ENGINE_ICONS[engine])}</span>, onSelect: () => void run(async () => { setSetupFailed(null); const tree = await startTaskInWorktree(task.id, engine, setSettingUp); const started = `Started on ${tree.branch} in ${tree.directory}.${tree.rulesApplied ? ' Shared rules were applied there.' : ''} Uncommitted changes were not copied.`; if (tree.setup.state === 'failed') setSetupFailed({ text: `${started} ${setupText(tree.setup)} The agent was told.`, output: tree.setup.output }); else setNote(`${started} ${setupText(tree.setup)}`); }) }))} />}
             {task.status === 'active' && <button className="button secondary small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'review'))}>Ready for review</button>}
             {task.status === 'review' && <button className="button secondary small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'done'))}>Mark done</button>}
             {task.status === 'done' && <button className="quiet-button small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'review'))}>Reopen</button>}
