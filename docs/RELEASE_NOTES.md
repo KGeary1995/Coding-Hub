@@ -11,6 +11,7 @@
 - **Seen on one screen, seen everywhere.** A channel marked Done that you look at on your phone, or on another computer's tab, is no longer marked Done on this computer, and the other way round.
 - **Layout backups.** Trace keeps copies of your channel layout, at most one every 15 minutes, the last 48. If the saved layout can ever not be read, Trace offers the newest copy that reads. It asks first, and only while no channel runs.
 - **Quote part of a reply.** Select words in an agent's reply and press **Quote** (or Alt+Q) to put them in your message as a quote, ready for your comment. This works on the phone too.
+- **Claude Code's background sessions keep working after Trace restarts.** A channel that kept running through a Trace restart or update lost a file Trace had made for it, so Claude Code's new background sessions (`claude agents`) started from it failed at once with "MCP config file not found". Trace now keeps the files of channels that are still running.
 - **Fewer "busy" notices.** When Claude's service is busy, a chat now says it is retrying once per reply instead of once per attempt.
 
 1.58.2 tidies the recent projects list.
