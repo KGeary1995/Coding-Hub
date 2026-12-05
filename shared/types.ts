@@ -15,6 +15,11 @@ export interface ClaudeCLIEngineConfig {
   resumeId?: string;
   /** A chat channel: Claude Code in structured mode, drawn by Trace as a conversation (with images) instead of a terminal. */
   chat?: boolean;
+  /**
+   * A side chat: a copy of this conversation (`--resume <id> --fork-session`), so a side question starts from it
+   * and the conversation itself is left as it was. Never a channel of its own, and never saved with the workspace.
+   */
+  forkOf?: string;
   /** Absent selects the existing host CLI login; named profiles are host-owned IDs. */
   accountProfileId?: string;
   permissions?: PermissionLevel;

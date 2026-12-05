@@ -23,6 +23,8 @@ export interface EngineInfo {
   executable: string | null;
   version: string | null;
   supportsResume?: boolean;
+  /** Claude's --fork-session (with --resume): a side chat starts from a copy of the conversation. */
+  supportsFork?: boolean;
   supportsModel: boolean;
   supportsConfig: boolean;
   supportsNoDaemon: boolean;

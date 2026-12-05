@@ -41,6 +41,13 @@ describe('searching inside CLI conversations', () => {
     expect(claude.snippets[1]).toMatchObject({ role: 'assistant', match: 'flaky login' }); expect(claude.snippets[1].before).toMatch(/^…a+ The $/); expect(claude.snippets[1].after).toMatch(/^ was a race in the session b+…$/);
     expect(JSON.stringify(claude.snippets)).not.toContain('\\n'); expect(claude.snippets[1].before.length + claude.snippets[1].after.length).toBeLessThanOrEqual(150);
   });
+  it('leaves side chats (Trace\'s copies of a conversation) out of the list and the search, and finds the conversation itself', async () => {
+    const { claudeChat, sessions } = homes();
+    const own = claudeChat([user('Where is the flaky login test?')]); const side = claudeChat([user('Where is the flaky login test?'), user('btw: what does flaky mean')]);
+    const listing = sessions(); listing.hiddenIds = () => new Set([side]);
+    expect((await listing.list()).map((item) => item.id)).toEqual([own]);
+    expect((await listing.search('flaky')).results.map((item) => item.id)).toEqual([own]);
+  });
   it('leaves out tool calls and their output, and shows at most three snippets however often the words appear', async () => {
     const { claudeChat, sessions } = homes();
     claudeChat([user('List the files.'), reply('m1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'echo zebra' } }]), user([{ type: 'tool_result', tool_use_id: 't1', content: 'zebra.txt' }])]);

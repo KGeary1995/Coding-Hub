@@ -1,0 +1,22 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { useChatStore } from '../../state/chat-store';
+import { useSideChats } from '../../state/side-chats';
+import { SideChat, SidePanel } from './SideChat';
+import type { ChatThread } from '../../state/chat-store';
+
+afterEach(() => { useChatStore.setState({ threads: {} }); useSideChats.setState({ sides: {} }); });
+const thread = (busy: boolean): ChatThread => ({ runId: 'r', busy, model: null, results: {}, items: [{ kind: 'user', id: 'u', text: 'why?', images: [], at: '' }, { kind: 'assistant', id: 'a', blocks: [{ type: 'text', text: 'Because.' }], streaming: '' }] });
+const panel = (busy = false) => renderToStaticMarkup(<SidePanel leadId="lead" side={{ id: 'side-1', runId: 'r', status: 'running', leadRunId: 'l', error: null }} thread={thread(busy)} onAdd={() => {}} />);
+
+describe('the side question panel', () => {
+  it('shows nothing for a chat without a side chat', () => { expect(renderToStaticMarkup(<SideChat leadId="lead" onAdd={() => {}} />)).toBe(''); });
+  it('shows the side conversation, says the chat does not see it, and offers Add to chat for an answer that has ended', () => {
+    const html = panel();
+    expect(html).toContain('Side question'); expect(html).toContain('The chat does not see this unless you add it.'); expect(html).toContain('Because.'); expect(html).toContain('Add to chat');
+  });
+  it('offers no Add to chat while Claude still answers, and Stop instead of Ask', () => {
+    const html = panel(true);
+    expect(html).not.toContain('Add to chat'); expect(html).toContain('Stop the side answer');
+  });
+});

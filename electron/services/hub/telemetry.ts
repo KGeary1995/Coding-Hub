@@ -442,8 +442,12 @@ export class TelemetryService {
     try {
       for (let end = data.indexOf(10); end >= 0; end = data.indexOf(10, start)) {
         if (end - start <= 2 * 1024 * 1024) try {
-          const raw = JSON.parse(data.subarray(start, end).toString()); if (!subagent && !this.closing && at + start >= (w.quietUntil ?? 0)) try { this.onLine(w.run, w.config, raw); } catch { /* Coaching never affects usage. */ } if (!subagent && raw.type === 'turn_context' && typeof raw.payload?.model === 'string') w.model = raw.payload.model;
-          let parsed = w.run.engine === 'gemini' ? null : parseUsage(w.run.engine, raw, w.model); if (parsed && subagent) { if (parsed.compacted) parsed = null; else parsed.context = null; }
+          const raw = JSON.parse(data.subarray(start, end).toString());
+          // A side chat's transcript starts with the conversation it was copied from, each line with its own time (Claude
+          // Code 2.1.337): those replies are the other run's, and only what the side chat adds counts for it.
+          const copied = w.config.engine === 'claude' && Boolean(w.config.forkOf) && typeof raw.timestamp === 'string' && Date.parse(raw.timestamp) < w.start;
+          if (!subagent && !copied && !this.closing && at + start >= (w.quietUntil ?? 0)) try { this.onLine(w.run, w.config, raw); } catch { /* Coaching never affects usage. */ } if (!subagent && raw.type === 'turn_context' && typeof raw.payload?.model === 'string') w.model = raw.payload.model;
+          let parsed = w.run.engine === 'gemini' || copied ? null : parseUsage(w.run.engine, raw, w.model); if (parsed && subagent) { if (parsed.compacted) parsed = null; else parsed.context = null; }
           if (parsed) { if (w.baseline && w.run.engine === 'codex') { for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(0, parsed[key] - w.baseline[key]); if (parsed.reasoning !== null) parsed.reasoning = Math.max(0, parsed.reasoning - (w.baseline.reasoning ?? 0)); } const old = this.select.get(w.run.runId, parsed.key); if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(parsed[key], prev[key]); if (prev.reasoning !== null) parsed.reasoning = Math.max(parsed.reasoning ?? 0, prev.reasoning);
             if (parsed.key === 'cumulative') { const earlier = [...(prev.earlier ?? []), ...(prev.day && parsed.day && prev.day !== parsed.day ? [{ day: prev.day, model: prev.model, input: prev.input, output: prev.output, cached: prev.cached, cacheWrite: prev.cacheWrite }] : [])]; if (earlier.length) parsed.earlier = earlier; } }
             this.upsert.run(w.run.runId, parsed.key, JSON.stringify(parsed)); changed = true;

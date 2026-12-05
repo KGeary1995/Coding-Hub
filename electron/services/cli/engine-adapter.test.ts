@@ -11,6 +11,16 @@ describe('engine-specific CLI launch policy', () => {
     expect(buildLaunch(claude, info('claude'))).toEqual({ args: [], env: {} });
     expect(buildLaunch({ engine: 'codex', model: '', reasoningEffort: null }, info('codex'))).toEqual({ args: [], env: {} });
   });
+  it('starts a side chat on a copy of the conversation (Claude Code 2.1.337\'s --resume with --fork-session), only as a chat and where the CLI says it can', () => {
+    const conversation = '11111111-2222-4333-8444-555555555555'; const forking = { ...info('claude'), supportsPermissions: true, supportsResume: true, supportsFork: true, supportsSessionId: true };
+    const side = { ...claude, chat: true, permissions: 'ask' as const, forkOf: conversation };
+    expect(buildLaunch(side, forking).args).toEqual(['--allow-dangerously-skip-permissions', '--resume', conversation, '--fork-session']);
+    expect(startSessionSchema.safeParse({ sessionId: 'side-1', cwd: '/p', config: side, cols: 80, rows: 24 }).success).toBe(true);
+    expect(startSessionSchema.safeParse({ sessionId: 'side-1', cwd: '/p', config: { ...side, forkOf: '--resume' }, cols: 80, rows: 24 }).success).toBe(false);
+    expect(() => buildLaunch({ ...side, chat: false }, forking)).toThrow(/chat of its own/);
+    expect(() => buildLaunch({ ...side, resumeId: conversation }, forking)).toThrow(/chat of its own/);
+    expect(() => buildLaunch(side, { ...forking, supportsFork: false })).toThrow(/--fork-session/);
+  });
   it('maps the channel’s permission level to each CLI’s flags, and refuses a level the CLI cannot take', () => {
     const allowed = { supportsPermissions: true };
     expect(buildLaunch({ ...claude, permissions: 'edits' }, { ...info('claude'), ...allowed }).args).toEqual(['--permission-mode', 'acceptEdits']);

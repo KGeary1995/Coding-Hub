@@ -234,6 +234,9 @@ export class WorkspaceStorage {
     this.prune();
   }
 
+  /** The runs of side chats (a Claude conversation's copy, `forkOf`): each run's id is its copy's conversation id. */
+  sideRuns(): string[] { return this.database.prepare("SELECT runId FROM runs WHERE json_extract(config,'$.forkOf') IS NOT NULL").all().map((row) => String(row.runId)); }
+
   history(): SessionHistoryRun[] {
     for (const runId of this.active.keys()) this.flush(runId, false, true);
     return (this.database.prepare('SELECT * FROM runs ORDER BY startedAt DESC, rowid DESC LIMIT ?').all(this.info.maxCompletedRuns + Math.max(4, this.active.size)) as unknown as StoredRow[]).map((row) => ({ ...row, config: JSON.parse(row.config) as AgentConfig, logTruncated: Boolean(row.logTruncated) }));

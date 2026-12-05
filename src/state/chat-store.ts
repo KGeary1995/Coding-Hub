@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ChatBlock, ChatEnvelope, ChatImage, RoundTableState } from '../../shared/chat';
+import { isSideChat, type ChatBlock, type ChatEnvelope, type ChatImage, type RoundTableState } from '../../shared/chat';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
  * Round Table can merge two agents' threads in time. Tool results are kept by tool call and shown on its card. */
@@ -101,8 +101,10 @@ function keepThreads(keep: (key: string) => boolean) {
   if (Object.keys(threads).every(keep)) return;
   useChatStore.setState({ threads: Object.fromEntries(Object.entries(threads).filter(([key]) => keep(key))) });
 }
-/** Frees the conversations (with their images) of channels no longer in the workspace. Linked computers' threads stay. */
-export function forgetChatsExcept(sessionIds: Iterable<string>) { const kept = new Set(sessionIds); keepThreads((key) => isLinked(key) || kept.has(key)); }
+/** Frees the conversations (with their images) of channels no longer in the workspace. Linked computers' threads stay, and side chats' (forgetChat frees each as it closes). */
+export function forgetChatsExcept(sessionIds: Iterable<string>) { const kept = new Set(sessionIds); keepThreads((key) => isLinked(key) || isSideChat(key) || kept.has(key)); }
+/** Frees one thread: a side chat's, as it closes. */
+export function forgetChat(sessionId: string) { keepThreads((key) => key !== sessionId); }
 /** Frees the threads of linked computers no longer listed; this computer's own threads stay. */
 export function forgetLinkedChatsExcept(computerIds: Iterable<string>) { const prefixes = [...computerIds].map((id) => `${id}:`); keepThreads((key) => !isLinked(key) || prefixes.some((prefix) => key.startsWith(prefix))); }
 

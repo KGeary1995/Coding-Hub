@@ -36,6 +36,7 @@ import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { chatHistory, chatText, taskHistory } from './services/chat/transcript';
+import { isSideChat } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
 import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSession, type HostResult, type SessionEvent } from '../shared/ipc';
 import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironment, hostEnvironment } from './services/cli/discovery';
@@ -353,8 +354,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // After the window has the event: naming the channel reads the saved workspace, which can fail, and a failed alert
   // must not leave a stopped channel showing as running.
   try {
-    if (event.type === 'attention') desktopAlert({ title: `${channelLabel(event.sessionId)} needs you`, body: event.message, target: { sessionId: event.sessionId } });
-    if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic) desktopAlert({ title: `${channelLabel(event.sessionId)} stopped with an error`, body: event.diagnostic.split('\n')[0], target: { sessionId: event.sessionId } });
+    if (event.type === 'attention' && !isSideChat(event.sessionId)) desktopAlert({ title: `${channelLabel(event.sessionId)} needs you`, body: event.message, target: { sessionId: event.sessionId } });
+    if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic && !isSideChat(event.sessionId)) desktopAlert({ title: `${channelLabel(event.sessionId)} stopped with an error`, body: event.diagnostic.split('\n')[0], target: { sessionId: event.sessionId } });
   } catch { hostHealth?.record('desktop-alert-failed'); }
 }), {
   ...(process.platform === 'win32' ? { jobs: { add: (pid: number) => jobs().add(pid), kill: (pid: number) => jobs().kill(pid), drop: (pid: number) => jobs().drop(pid) } } : {}),
@@ -406,6 +407,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     }
     return;
   }
+  // A side chat copies the conversation as Claude saved it: one Claude has not replied in yet has nothing to copy.
+  if (config.engine === 'claude' && config.forkOf && !nativeSessions.source('claude', config.forkOf, config.accountProfileId)) throw new HubError('NATIVE_SESSION', 'Claude has not saved this conversation yet. Ask a side question once Claude has replied.');
   if (config.resumeId) { if (hub?.telemetry?.isConversationActive(config.engine, config.resumeId)) throw new HubError('RESUME_BUSY', 'This conversation is still active in another tile. Stop it before resuming.'); const source = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); if (!source) throw new HubError('NATIVE_SESSION', 'This native conversation is unavailable. Refresh CLI history before resuming.'); hub?.telemetry?.setResumeSource(run.runId, source, config.engine, config.model); }
   if (config.engine === 'claude' && config.tokenLimits.maxSessionTokens !== null && !hub?.telemetry) throw new HubError('TELEMETRY_UNAVAILABLE', 'Token limits require writable local telemetry storage.');
   hub?.telemetry?.prepare(run, config, info, launch);
@@ -446,6 +449,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   runOwners.set(run.runId, owner);
   try { storage?.beginRun(run, config); }
   catch { reportStorageError('This run could not be recorded in local history. The CLI session is still available.'); }
+  // A side chat writes no session summary: the conversation it was copied from has its own.
+  if (config.engine === 'claude' && config.forkOf) autoMemory?.seated([run.runId]);
   // A custom agent has no usage files Trace reads (docs/custom-agents.md).
   if (!isBuiltInRun(run) || !isBuiltInAgent(config)) return;
   if (config.engine === 'gemini') { try { hub?.telemetry?.startGemini(run, config); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
@@ -1023,6 +1028,8 @@ else app.whenReady().then(() => {
   catch { hostHealth.record('crash-dump-setup-unavailable'); }
   try { storage = new WorkspaceStorage(storageRoot, reportStorageError); }
   catch (error) { if (error instanceof HubError) storageFailure = error.message; }
+  // Side chats' copies of Claude conversations are left out of the conversations to resume.
+  nativeSessions.hiddenIds = () => new Set(storage?.sideRuns() ?? []);
   try {
     hub = new HubService(storageRoot);
     // A newer price list and model names from the downloads page, once a day (an installed Trace only: tests and source runs keep what they were built with).
@@ -1532,7 +1539,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (response !== 0 || manager.hasSessions) return false;
     database.restoreBackup(backup.file); hostHealth?.record('layout-backup-restored'); return true;
   });
-  handle(IPC_CHANNELS.listHistory, () => localStorage().history());
+  // Side chats are asked from a chat channel and are not conversations of their own (their usage still counts).
+  handle(IPC_CHANNELS.listHistory, () => localStorage().history().filter((run) => !(run.config.engine === 'claude' && run.config.forkOf)));
   handle(IPC_CHANNELS.readRunLog, (_owner, payload) => localStorage().readLog(payload));
   handle(IPC_CHANNELS.finishWorkspaceFlush, (owner, payload) => {
     const request = z.object({ requestId: z.string().uuid() }).passthrough().safeParse(payload);

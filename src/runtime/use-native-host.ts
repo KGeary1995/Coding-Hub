@@ -7,6 +7,7 @@ import { promptFits } from '../../shared/agent-definition';
 import { refreshLinked, routeLinkedEvent } from './linked-terminals';
 import { linkedChatKey, receiveChat, receiveReplay } from '../components/chat/RemoteChat';
 import { archiveFindings, forgetTable, rememberTable, restoreTables } from './round-table';
+import { sideEvent, watchSideChats } from './side-chat';
 import { applyChatEvent, chatEnded, chatStarted } from '../state/chat-store';
 import { arrangeTiles, channelsFullNote, channelsOf, createSession, hiddenSeats, resumeConfig, RESUMED_TITLE, leadOf, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
 import { focusTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, terminalDimensions } from './terminals';
@@ -140,12 +141,16 @@ export function useNativeHost() {
       if (envelope.event.type === 'table' && envelope.event.closed) void forgetTable(envelope.sessionId); });
     // A saved Round Table is opened again once both of its chats run (after a restart).
     const unsubscribeTables = useWorkspaceStore.subscribe(restoreTables);
+    // A side chat closes with its channel's run.
+    const unsubscribeSides = watchSideChats();
     const stopRecent = rememberProjects();
     const stopTasks = startTaskAutomation();
     // A closed Round Table's findings that could not be written to shared memory stay with its channel (Needs you lists
     // them, with Save to memory): they are tried again every few minutes, so a Drive folder that came back needs no click.
     const findingsTimer = setInterval(() => { const sessions = useWorkspaceStore.getState().sessions; for (const session of sessions) { const record = session.roundTable; if (record?.findings?.length && !hiddenSeatIds(record, session.id).some((seat) => sessions.some((other) => other.id === seat))) void forgetTable(session.id); } }, 5 * 60000);
     const unsubscribe = host.onSessionEvent((event) => {
+      // A side chat's run has no channel: its start and end go to its panel.
+      if (sideEvent(event)) { routeTerminalEvent(event); return; }
       // A chat's turn end also comes as its 'done' (chatTurnDone), which asks for the handoff: asked twice, a turn counted
       // twice, and the wait for the saved handoff (three turns) gave up after one and a half.
       if (event.type === 'answered' && event.finished) { turnDone(event.sessionId); taskTurnDone(event.sessionId); const ended = useWorkspaceStore.getState().sessions.find((item) => item.id === event.sessionId); if (!ended || !isChatRun(ended.config)) void askForHandoff(event.sessionId).catch(() => {}); }
@@ -228,7 +233,7 @@ export function useNativeHost() {
     });
     void load(); reloadWorkspace = () => { void load(); };
     void refreshEngines();
-    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribePreview(); };
+    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribePreview(); };
   }, []);
   useEffect(() => { releaseRemovedTerminals(sessions.map((session) => session.id)); }, [sessions]);
 }
