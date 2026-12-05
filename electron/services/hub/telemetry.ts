@@ -397,7 +397,7 @@ export class TelemetryService {
       const conversationId = path.basename(w.file).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
       if (conversationId) { const record = this.database.prepare('SELECT value FROM metadata WHERE run=?').get(w.run.runId); if (record) { const metadata = JSON.parse(String(record.value)); if (metadata.conversationId !== conversationId || metadata.following === conversationId) { const { following, ...rest } = metadata; this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...rest, ...(following && following !== conversationId ? { following } : {}), conversationId }), w.run.runId); this.totals.delete(w.run.runId); } } }
 
-      let changed = this.ingest(w, w.file, w, false);
+      let changed = this.ingest(w, w.file, w, false); let failure: unknown = null;
       // Claude Code writes subagents' (the Task tool's, a workflow's) turns to their own transcripts under the
       // conversation's `subagents/` folder (see subagentLogs). They are this run's usage too, and count toward its token limit.
       if (w.run.engine === 'claude' && conversationId) {
@@ -409,10 +409,12 @@ export class TelemetryService {
         const logs = all ? subagentLogs(folder) : [...subagentLogs(folder, 0).filter((log) => !subagents.get(log.name)?.file), ...[...subagents].flatMap(([name, state]) => state.file && now - (state.grown ?? 0) < 60000 ? [{ name, file: state.file }] : [])];
         for (const log of logs) {
           let state = subagents.get(log.name); if (!state) { state = { offset: 0, partial: Buffer.alloc(0) }; subagents.set(log.name, state); } state.file = log.file;
-          const before = state.offset; changed = this.ingest(w, log.file, state, true) || changed; if (state.offset !== before) state.grown = now;
+          // One agent's transcript failing to read (removed since it was listed) must not keep what was read from being published and checked against the limit.
+          const before = state.offset; try { changed = this.ingest(w, log.file, state, true) || changed; } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') subagents.delete(log.name); else failure ??= error; } if (state.offset !== before) state.grown = now;
         }
       }
       if (changed) { const usage = this.runUsage(w.run.runId); if (usage) { this.publish(usage); if (w.config.engine === 'claude' && w.config.tokenLimits.maxSessionTokens && totalTokens(usage) >= w.config.tokenLimits.maxSessionTokens && !w.stopped) { w.stopped = true; this.stopAtLimit(w.run); } } }
+      if (failure) throw failure;
       w.errors = 0;
     } catch (error) {
       // Telemetry failures cannot stop interactive terminal output, but they must not go unnoticed: usage would be

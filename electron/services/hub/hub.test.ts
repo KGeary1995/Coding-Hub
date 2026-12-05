@@ -206,6 +206,22 @@ describe('structured telemetry', () => {
       fs.appendFileSync(file, usage('after', 40, 5)); vi.advanceTimersByTime(750); expect(published.at(-1)?.context).toEqual({ used: 45, limit: 1_000_000 });
     } finally { telemetry.close(); vi.useRealTimers(); }
   });
+  it('publishes what subagents wrote when another subagent’s transcript was removed meanwhile, and reports no error', async () => {
+    vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
+    const published: UsageRecord[] = []; const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    const errors: string[] = []; telemetry.onError = (_run, message) => errors.push(message);
+    try {
+      const usage = (id: string, input: number) => JSON.stringify({ type: 'assistant', message: { id, model: 'm', usage: { input_tokens: input, output_tokens: 1 } } }) + '\n';
+      fs.writeFileSync(file, usage('main', 100)); const subagents = path.join(dir, run.runId, 'subagents'); fs.mkdirSync(subagents, { recursive: true });
+      fs.writeFileSync(path.join(subagents, 'agent-a.jsonl'), usage('a-1', 10)); fs.writeFileSync(path.join(subagents, 'agent-b.jsonl'), usage('b-1', 20));
+      telemetry.start(run, { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } });
+      vi.advanceTimersByTime(750); expect(published.at(-1)).toMatchObject({ input: 130 });
+      // Between full walks, only recently grown transcripts are read: one grows, the other is gone.
+      vi.advanceTimersByTime(1500); fs.appendFileSync(path.join(subagents, 'agent-b.jsonl'), usage('b-2', 5)); fs.rmSync(path.join(subagents, 'agent-a.jsonl'));
+      vi.advanceTimersByTime(750); expect(published.at(-1)).toMatchObject({ input: 135 });
+      vi.advanceTimersByTime(5000); expect(errors).toEqual([]);
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
   it('records when the conversation last replied or compacted, not when the run started or a subagent replied', async () => {
     vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
     const published: UsageRecord[] = []; const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
