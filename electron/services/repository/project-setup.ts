@@ -11,8 +11,25 @@ const directory = z.string().min(1).max(4096).refine((value) => path.isAbsolute(
 const owner = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/);
 const folder = z.string().regex(/^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/).refine((value) => !value.endsWith('.') && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value), 'Choose a regular folder name.');
 const repository = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/);
-const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('github-list'), owner: owner.optional() }).strict(), z.object({ action: z.literal('github-clone'), repository, parent: directory }).strict(), z.object({ action: z.literal('create'), parent: directory, name: folder, initializeGit: z.boolean() }).strict(), z.object({ action: z.literal('validate'), directory }).strict()]);
+const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('github-list'), owner: owner.optional() }).strict(), z.object({ action: z.literal('github-clone'), repository, parent: directory }).strict(), z.object({ action: z.literal('create'), parent: directory, name: folder, initializeGit: z.boolean() }).strict(), z.object({ action: z.literal('validate'), directory }).strict(), z.object({ action: z.literal('missing'), directories: z.array(directory).max(50) }).strict()]);
 const CLONE_TIMEOUT = 30 * 60_000;
+/** Where removable drives and shares are mounted on a Mac or Linux: a folder under one that is away is not gone. */
+const MOUNTS = ['/Volumes', '/media', '/mnt', '/run/media'];
+/**
+ * A folder that is gone (deleted, or moved): nothing at its path, and the nearest folder above it that is there is an
+ * ordinary folder. When that is a drive's root or a mount folder, the folder may be on a drive that is unplugged or a
+ * share that is away, so it is not gone; nor is one that cannot be read (no permission, a share not answering).
+ */
+export function gone(folder: string): boolean {
+  try { fs.statSync(folder); return false; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false; }
+  let up = path.dirname(folder);
+  for (;;) {
+    try { fs.statSync(up); break; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false; }
+    const next = path.dirname(up); if (next === up) return false; up = next;
+  }
+  // /Volumes/Drive, /media/someone or /mnt/drive: the drive's own folder is not there, or is the mount folder itself.
+  return up !== path.parse(folder).root && !MOUNTS.includes(up) && !MOUNTS.includes(path.dirname(up));
+}
 const repoSchema =z.array(z.object({ nameWithOwner: repository, description: z.string().max(10000).nullable(), isPrivate: z.boolean(), updatedAt: z.string().max(100) }).strict()).max(100);
 /** A timed-out clone must not go on in the background (gh runs git): execFileTree ends the whole tree. */
 async function execute(file: string, args: string[], cwd?: string, timeout = 120_000): Promise<string> {
@@ -27,6 +44,7 @@ export class ProjectSetup {
   async execute(input: unknown): Promise<ProjectResponse> {
     const parsed = schema.safeParse(input); if (!parsed.success) throw new HubError('INVALID_PROJECT_REQUEST', 'Use an absolute folder path, a regular project name, and an owner/repository GitHub name.'); const request = parsed.data;
     if (request.action === 'validate') return { directory: this.canonical(request.directory) };
+    if (request.action === 'missing') return { missing: request.directories.filter(gone) };
     if (this.busy) throw new HubError('PROJECT_BUSY', 'A project operation is already in progress.'); this.busy = true;
     const run = this.dependencies.execute ?? execute;
     try {

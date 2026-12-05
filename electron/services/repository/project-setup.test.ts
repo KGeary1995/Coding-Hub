@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'no
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ProjectSetup } from './project-setup';
+import { gone, ProjectSetup } from './project-setup';
 const roots: string[] = []; afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
 function fixture() { const parent = mkdtempSync(path.join(os.tmpdir(), 'hub-project-')); roots.push(parent); const execute = vi.fn(async (_file: string, _args: string[], _cwd?: string, _timeout?: number) => ''); const findGitHub = vi.fn(async () => ({ file: '/gh', prefixArgs: [], extraEnv: {}, displayPath: '/gh' })); return { parent, execute, findGitHub, service: new ProjectSetup({ execute, findGitHub }) }; }
 it('creates local folders without login, validates paths, and preserves existing files', async () => {
@@ -11,6 +11,16 @@ it('creates local folders without login, validates paths, and preserves existing
   await expect(service.execute({ action: 'create', parent, name: 'new-project', initializeGit: true })).rejects.toMatchObject({ code: 'PROJECT_EXISTS' }); expect(readFileSync(path.join(parent, 'new-project', 'preserve.txt'), 'utf8')).toBe('keep');
   expect(await service.execute({ action: 'validate', directory: parent })).toEqual({ directory: parent });
   for (const name of ['../outside', 'CON', 'bad.', '--flags']) await expect(service.execute({ action: 'create', parent, name, initializeGit: false })).rejects.toMatchObject({ code: 'INVALID_PROJECT_REQUEST' });
+});
+it('says which recent project folders are gone, not those on a drive that is away', async () => {
+  const { parent, service } = fixture(); const deleted = path.join(parent, 'deleted');
+  // A drive letter (or root) that is not there: the folder may be on an unplugged drive, so it is not gone.
+  const away = process.platform === 'win32' ? 'Q:\\nowhere\\project' : '/nonexistent-volume-for-trace-test/project';
+  const result = await service.execute({ action: 'missing', directories: [parent, deleted, path.join(deleted, 'inside'), away] });
+  expect(result).toEqual({ missing: [deleted, path.join(deleted, 'inside')] });
+  // Under a mount folder (an unplugged drive on a Mac or Linux): not gone.
+  expect(gone('/Volumes/Unplugged-Trace-Test/code/app')).toBe(false); expect(gone('/media/someone/USB-Trace-Test/app')).toBe(false);
+  await expect(service.execute({ action: 'missing', directories: ['relative/path'] })).rejects.toMatchObject({ code: 'INVALID_PROJECT_REQUEST' });
 });
 it('uses fixed GitHub CLI listing/clone arguments and never accepts URLs or arbitrary commands', async () => {
   const { parent, service, execute } = fixture(); const repos = [{ nameWithOwner: 'owner/project', description: 'Code', isPrivate: true, updatedAt: '2026-01-01' }]; execute.mockResolvedValueOnce(JSON.stringify(repos));

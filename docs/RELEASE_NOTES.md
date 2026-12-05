@@ -1,5 +1,9 @@
 ## What's new
 
+1.58.2 tidies the recent projects list.
+
+- **Deleted projects leave the list.** A project folder you deleted or moved stayed in the project menu's recent projects, and choosing it failed. Trace now drops it by itself, when it opens and within two minutes after. A project on a drive that is unplugged, or a network share that is away, stays in the list.
+
 1.58.1 fixes the idle compact offer, and a set of smaller bugs in chats, usage and linked computers.
 
 - **Compact is offered only when a chat really was idle.** A long Claude chat offered **Compact** ("idle for over an hour") after nearly every reply once it had been open an hour: it counted from when the chat started, not from Claude's last reply. It now counts from the last reply, and **Keep** stays kept when you maximize the tile or open another page.
