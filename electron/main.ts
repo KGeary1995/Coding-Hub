@@ -51,6 +51,7 @@ import { HerdrTerminals } from './services/runner/herdr';
 import { Jobs } from './services/runner/jobs';
 import { readPorts, runnerPlace, writePorts } from './services/runner/kit';
 import { ChannelTools } from './services/cli/channel-tools';
+import { Drafts, type MessageDelivery } from './services/cli/drafts';
 import { EventHooks } from './services/workbench/event-hooks';
 import { AutoChecks } from './services/workbench/auto-checks';
 import { claudeLookOnlyRules, claudeMemoryRules, geminiSafeSettings, LOOK_ONLY_TOOLS, safeActionRules } from '../shared/safe-actions';
@@ -181,11 +182,19 @@ function agentName(sessionId: string, engine: ChannelEngine): string { return (e
 /** A channel's last `count` replies, from its CLI's own conversation, as text. */
 function channelReplies(sessionId: string, count: number) { return (channelTranscript(sessionId)?.messages ?? []).flatMap((message) => message.role === 'assistant' ? [message.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n').trim()] : []).filter(Boolean).slice(-count).map((text) => text.slice(-8000)); }
 /** Types a message into a running channel: a chat gets it as a message (a Round Table's lead passes it to the table), a terminal as a line. */
-async function sendToChannel(sessionId: string, text: string) {
+async function typeIntoChannel(sessionId: string, text: string) {
   const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
   // A Round Table's lead passes it to the table, as a message typed there does (1.33.2; before, the lead alone got it).
   if (workspaceChannels().find((session) => session.id === sessionId)?.chat) manager.chatRemote({ action: manager.leadsTable(run.runId) ? 'table-send' : 'send', sessionId, runId: run.runId, text, images: [] }); else await manager.submitRemote({ sessionId, runId: run.runId }, text);
 }
+/**
+ * Hold while typing: what the person types in a terminal channel (the window or a phone) is followed here, and a message
+ * for a channel where they have an unsent draft waits until it is sent or cleared, or 60 s after their last key
+ * (services/cli/drafts.ts). A chat channel has its own message box, so nothing typed there is mixed and it gets no draft.
+ */
+const drafts: Drafts = new Drafts({ deliver: (sessionId, text) => typeIntoChannel(sessionId, text), ready: (sessionId): boolean => !channelTools.waitingOf(sessionId) });
+/** A message from an agent, a plugin or Trace's checks: typed in now, or 'held' while the person is typing there. */
+function sendToChannel(sessionId: string, text: string, dropped?: (reason: string) => void): Promise<MessageDelivery> { return drafts.send(sessionId, text, dropped); }
 /** What a plugin action is about (docs/plugins.md, section 3): the project, the channel it was asked on, its folder and branch. */
 function pluginContext(sessionId?: string, repository?: string): PluginContext {
   const channel = sessionId ? channelList().find((item) => item.sessionId === sessionId) : undefined; const folder = repository ?? channel?.folder ?? storage?.load()?.rootDirectory ?? null;
@@ -209,13 +218,13 @@ const channelTools = new ChannelTools({
   channels: () => channelList(),
   sessionOf: (runId) => manager.running().find((run) => run.runId === runId)?.sessionId ?? null,
   replies: (sessionId, count) => channelReplies(sessionId, count),
-  send: (sessionId, text) => sendToChannel(sessionId, text),
+  send: (sessionId, text, dropped) => sendToChannel(sessionId, text, dropped),
 });
 /** Automatic project checks (1.38.0): the project's own checks after an agent's turn changes files; a failure goes back to that agent. */
 const autoChecks = new AutoChecks({
   enabled: () => { try { return hub?.preferences().autoChecks !== false; } catch { return false; } },
   canMessage: (sessionId) => { const channel = channelList().find((item) => item.sessionId === sessionId); return Boolean(channel?.running && !channelTools.waitingOf(sessionId)); },
-  send: (sessionId, text) => sendToChannel(sessionId, text),
+  send: async (sessionId, text) => { await sendToChannel(sessionId, text); },
   publish: (status) => { sendToRenderer(IPC_CHANNELS.autoCheckEvent, status); },
 });
 /**
@@ -235,7 +244,8 @@ function previewEvent(event: SessionEvent) {
 /** The VS Code extension's way in (1.38.0): it lists the running agent channels and sends one the code selected there. */
 const editorBridge = new EditorBridge({
   channels: () => channelList().filter((channel) => channel.running && channel.engine !== 'shell').map((channel) => ({ channel: channel.channel, sessionId: channel.sessionId, name: channel.name, engine: agentName(channel.sessionId, channel.engine as ChannelEngine), waiting: Boolean(channelTools.waitingOf(channel.sessionId)) })),
-  send: (sessionId, text) => sendToChannel(sessionId, text),
+  // The person's own selection, sent from their editor: typed in at once, as before (not held like an agent's message).
+  send: (sessionId, text) => typeIntoChannel(sessionId, text),
 });
 /** Undo last turn (1.39.0): hidden snapshots of each agent channel's files before its turns, put back from its tile. */
 const turnSnapshots = new TurnSnapshots({ publish: (status) => { sendToRenderer(IPC_CHANNELS.undoEvent, status); } });
@@ -316,6 +326,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   } catch { reportStorageError('Session output could not be saved. Live terminal output remains available.'); }
   if (event.type === 'exit') { attention.unregister(event.runId); runOwners.delete(event.runId); const file = channelToolFiles.get(event.runId); if (file) { channelToolFiles.delete(event.runId); fs.rm(file, { force: true }, () => {}); } }
   try { channelTools.onSessionEvent(event); } catch { hostHealth?.record('channel-tools-event-failed'); }
+  // A stopped channel drops the messages held for it; an approval answered lets them go.
+  if (event.type === 'exit') drafts.ended(event.sessionId); else if (event.type === 'answered' || event.type === 'started') drafts.retry(event.sessionId);
   turnSnapshots.activity(event);
   if (event.type === 'started' || event.type === 'exit') try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); }
   if (event.type === 'attention') hookEvent('needs-you', event.sessionId, event.message);
@@ -1160,7 +1172,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Channels still called by their engine's name are named after their folder, as on the desktop.
     sessions: () => workspaceChannels(),
     running: () => manager.running(),
-    write: (reference, data) => manager.writeRemote(reference, data),
+    write: (reference, data) => { manager.writeRemote(reference, data); drafts.input(reference.sessionId, data); },
     control: (sessionId, control) => controlChannel(sessionId, control),
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
@@ -1541,7 +1553,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   });
   handle(IPC_CHANNELS.writeSession, (owner, payload) => {
     manager.write(owner, payload);
-    const input = payload as { sessionId?: unknown; data?: unknown }; if (typeof input.sessionId === 'string' && typeof input.data === 'string') remote?.personInput(input.sessionId, input.data);
+    const input = payload as { sessionId?: unknown; data?: unknown }; if (typeof input.sessionId === 'string' && typeof input.data === 'string') { remote?.personInput(input.sessionId, input.data); drafts.input(input.sessionId, input.data); }
     return null;
   });
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });
@@ -1619,7 +1631,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       const reopening = reopenAfterQuit && !relaunching && !updateRestart && !scriptUpdate;
       // A downloaded update installs now (Install when Trace quits), unless something was left running, Trace opens
