@@ -1,5 +1,9 @@
 ## What's new
 
+1.59.1 lets you talk to one agent at a Round Table.
+
+- **@name a seat.** Start a Round Table message with an agent's name, like `@Codex is this safe?`, and only that agent gets it and answers. The others aren't asked and there's no discussion round. You can name more than one (`@Claude @Gemini compare these`). `@Claude` reaches every Claude seat; a seat you've named, like `@Reviewer`, is reached by its own name. The other agents still see what you asked and what was answered, at the start of their next message, so they don't lose track. A name no seat has is refused, with the seats' names, instead of going to everyone. Without an `@` at the start, a message goes to everyone as before. This works on the phone too.
+
 1.59.0 brings ideas from T3 Code and herdr, two other open-source apps for running coding agents: side questions, pull requests watched for you, worktrees set up and cleaned up by themselves, and messages that wait while you type.
 
 - **Agents' messages wait while you type.** When an agent sends a message to a terminal channel where you have half-typed a line, it now waits instead of being mixed into your line. It goes in once you press Enter or clear the line, or a minute after your last key. In Claude Code and Codex, Ctrl+C also clears the line; Gemini CLI keeps the line on Ctrl+C, so there it waits for Enter or the minute.
