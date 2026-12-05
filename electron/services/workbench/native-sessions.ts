@@ -21,6 +21,8 @@ interface Candidate { source: Source; file: string; id: string; modified: number
 
 export class NativeSessions {
   private sources = new Map<string, string>();
+  /** Conversations that are Trace's own side chats (copies of a conversation), left out of the list; main sets it once storage is known. */
+  hiddenIds: () => ReadonlySet<string> = () => new Set();
   /** `hidden`: folders whose conversations are Trace's own (live coaching's reviews), left out of the list. */
   constructor(private profiles: ClaudeProfiles, private hidden: string[] = [], private claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'), private gemini: { list: typeof geminiConversations; file: typeof geminiConversationFile } = { list: geminiConversations, file: geminiConversationFile }) {}
   private roots(): Source[] {
@@ -78,7 +80,8 @@ export class NativeSessions {
   /** The most recent conversations across every CLI home, newest first; read without blocking the app. */
   async list(): Promise<NativeConversation[]> {
     const sources = new Map<string, string>(); const result: NativeConversation[] = [];
-    const candidates = (await Promise.all(this.roots().map((source) => this.listed(source)))).flat();
+    let hidden: ReadonlySet<string> = new Set(); try { hidden = this.hiddenIds(); } catch { /* Listed as they are. */ }
+    const candidates = (await Promise.all(this.roots().map((source) => this.listed(source)))).flat().filter((candidate) => !hidden.has(candidate.id));
     // Gemini CLI keeps a list of its conversations (agy's own database), so they are named there, not found as files.
     const gemini = this.gemini.list(); const geminiSource: Source = { engine: 'gemini', root: '' };
     const all: (Candidate & { directory?: string | null })[] = [...candidates, ...gemini.map((item) => ({ source: geminiSource, file: item.file, id: item.id, modified: Number.isFinite(item.modified) ? item.modified : 0, directory: item.directory }))].sort((a, b) => b.modified - a.modified);

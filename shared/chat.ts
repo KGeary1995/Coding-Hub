@@ -212,3 +212,14 @@ export function askedQuestions(toolName: string, input: unknown): ChatQuestion[]
 /** Starts of the prompts Trace itself sends a hierarchy Round Table's builder (review-chain.ts, round-table.ts); a person's own "[WIP] …" message is not one. */
 const TRACE_PROMPT = /^\[(Step: |Trace Round Table|The person answers\])/;
 export function isTracePrompt(text: string): boolean { return TRACE_PROMPT.test(text); }
+
+/**
+ * Side chats (T3 Code's `/btw`): a quick question asked with a chat's conversation in view, on a copy of it, so the
+ * conversation itself never sees it. Their runs are named `side-…`: they have no channel, and the window keeps their threads apart.
+ */
+export const SIDE_CHAT_PREFIX = 'side-';
+export const isSideChat = (sessionId: string) => sessionId.startsWith(SIDE_CHAT_PREFIX);
+/** The question of a message typed as `/btw <question>` ('' for `/btw` alone, which opens an empty side chat), or null for any other message. */
+export function sideQuestion(text: string): string | null { const match = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim()); return match ? (match[1] ?? '').trim() : null; }
+/** What Add to chat sends the conversation: the side question and its answer, as the person's own message. */
+export function fromSideQuestion(question: string, answer: string): string { return `From a side question: ${question.trim()}\n\n${answer.trim()}`; }

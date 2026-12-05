@@ -126,6 +126,14 @@
 .chat-attachments img { display: block; height: 56px; max-width: 110px; object-fit: cover; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); }
 .chat-attachments button { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--tr-line-strong); border-radius: 50%; background: var(--tr-surface); color: var(--tr-fg-muted); }
 .chat-input-row { display: flex; align-items: flex-end; gap: 8px; }
+/* A side question: a panel over the message box, framed apart from the conversation, at most half the chat's height. */
+.side-chat { flex-shrink: 0; max-height: 50%; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px; border-top: 1px solid var(--tr-line-strong); background: var(--tr-surface); box-shadow: var(--tr-shadow-card); }
+.side-chat-head { display: flex; align-items: center; gap: 8px; color: var(--tr-accent); }
+.side-chat-head strong { color: var(--tr-fg-strong); font: 600 13px/20px var(--tr-font-ui); white-space: nowrap; }
+.side-chat-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); }
+.side-chat-thread { flex: 1 1 auto; min-height: 48px; padding: 8px; gap: 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-surface-2); font-size: 13px; line-height: 20px; }
+.side-chat-add { display: flex; justify-content: flex-end; }
+.side-chat-add .button { gap: 4px; }
 /* What the agent may do without asking; full access stands out, since nothing is asked then. */
 /* Full access asks once more, above the message box. */
 .chat-confirm { margin-bottom: 8px; }

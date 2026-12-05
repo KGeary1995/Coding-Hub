@@ -1,0 +1,84 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fromSideQuestion, sideQuestion } from '../../shared/chat';
+import type { SessionEvent } from '../../shared/ipc';
+import { applyChatEvent, chatSent, forgetChatsExcept, useChatStore } from '../state/chat-store';
+import { latestAnswer, sideOf, useSideChats } from '../state/side-chats';
+import { useHubStore } from '../state/hub-store';
+import { createSession, useWorkspaceStore } from '../state/workspace-store';
+import { askAside, canAskAside, closeAside, sideEvent, watchSideChats } from './side-chat';
+
+const RUN = '11111111-1111-4111-8111-111111111111'; const CONVERSATION = '22222222-2222-4222-8222-222222222222';
+afterEach(() => { vi.unstubAllGlobals(); useChatStore.setState({ threads: {} }); useSideChats.setState({ sides: {} }); useHubStore.setState({ usage: [] }); });
+
+/** A running Claude chat on an account profile, whose usage names the conversation it is in. */
+function chat() {
+  const base = createSession('claude');
+  const lead = { ...base, status: 'running' as const, runId: RUN, runningCwd: '/project', config: { engine: 'claude' as const, chat: true, accountProfileId: '33333333-3333-4333-8333-333333333333', permissions: 'full' as const, model: 'claude-opus-5-5', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } } };
+  useWorkspaceStore.setState({ sessions: [lead], engines: [] });
+  useHubStore.setState({ usage: [{ runId: RUN, sessionId: lead.id, engine: 'claude', cwd: '/project', model: 'm', timestamp: new Date().toISOString(), input: 1, output: 1, cached: 0, cacheWrite: 0, reasoning: null, context: null, cost: null, conversationId: CONVERSATION }] });
+  return lead;
+}
+/** A desktop host whose side chat starts at once (its `started` before the call returns, as the real one sends it). */
+function host() {
+  const starts: { sessionId: string; cwd: string; config: Record<string, unknown> }[] = []; const stops: string[] = []; const chats: Record<string, unknown>[] = [];
+  const codingHub = {
+    startSession: vi.fn(async (request: { sessionId: string; cwd: string; config: Record<string, unknown> }) => {
+      starts.push(request); const value = { sessionId: request.sessionId, runId: '44444444-4444-4444-8444-444444444444', pid: 7, cwd: request.cwd, engine: 'claude' as const };
+      sideEvent({ type: 'started', ...value }); return { ok: true, value };
+    }),
+    stopSession: vi.fn(async ({ sessionId, runId }: { sessionId: string; runId: string }) => { stops.push(sessionId); sideEvent({ type: 'exit', sessionId, runId, exitCode: 0 } as SessionEvent); return { ok: true, value: null }; }),
+    chat: vi.fn(async (request: Record<string, unknown>) => { chats.push(request); return { ok: true, value: null }; }),
+  };
+  vi.stubGlobal('window', { codingHub }); return { starts, stops, chats };
+}
+
+describe('a side question', () => {
+  it('is typed as /btw and its question, and goes back to the chat as the person\'s message with the question it answers', () => {
+    expect(sideQuestion('/btw what does this regex match?')).toBe('what does this regex match?');
+    expect(sideQuestion('  /BTW\nwhy two lines?  ')).toBe('why two lines?'); expect(sideQuestion('/btw')).toBe('');
+    expect(sideQuestion('/btwx no')).toBeNull(); expect(sideQuestion('please /btw')).toBeNull();
+    expect(fromSideQuestion(' Why? ', 'Because.\n')).toBe('From a side question: Why?\n\nBecause.');
+  });
+  it('is offered for a running Claude chat only, not at a Round Table or on a Claude Code that cannot copy a conversation', () => {
+    const lead = chat();
+    expect(canAskAside(lead, false)).toBe(true); expect(canAskAside(lead, true)).toBe(false);
+    expect(canAskAside({ ...lead, roundTable: { partner: 'x', driver: 'claude', rounds: 2 } } as never, false)).toBe(false);
+    expect(canAskAside({ ...lead, config: { engine: 'codex', chat: true, model: '', reasoningEffort: null } }, false)).toBe(false);
+    useWorkspaceStore.setState({ engines: [{ engine: 'claude', available: true, executable: 'claude', version: '2.1.0', supportsFork: false, supportsModel: true, supportsConfig: false, supportsNoDaemon: false, error: null }] });
+    expect(canAskAside(lead, false)).toBe(false);
+  });
+  it('starts a copy of the chat\'s conversation on its account and model, asks there, and stops and lets go of it on Close', async () => {
+    const lead = chat(); const { starts, stops, chats } = host();
+    expect(await askAside(lead.id, 'what is this file for?')).toBeNull();
+    const side = sideOf(lead.id)!; expect(side).toMatchObject({ status: 'running', leadRunId: RUN }); expect(side.id).toMatch(/^side-/);
+    // Its own run, never a channel; the conversation it copies is the one the chat's usage names, asked about with Claude's own settings (plan mode on the host).
+    expect(starts).toEqual([{ sessionId: side.id, cwd: '/project', cols: 80, rows: 24, config: { engine: 'claude', chat: true, forkOf: CONVERSATION, permissions: 'ask', model: 'claude-opus-5-5', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null }, accountProfileId: '33333333-3333-4333-8333-333333333333' } }]);
+    expect(useWorkspaceStore.getState().sessions).toHaveLength(1);
+    expect(chats).toEqual([{ action: 'send', sessionId: side.id, runId: side.runId, text: 'what is this file for?', images: [] }]);
+    // Its thread outlives the channels' clean-up, until it closes.
+    forgetChatsExcept([lead.id]); expect(useChatStore.getState().threads[side.id]?.items).toHaveLength(1);
+    await closeAside(lead.id);
+    expect(stops).toEqual([side.id]); expect(sideOf(lead.id)).toBeNull(); expect(useChatStore.getState().threads[side.id]).toBeUndefined();
+  });
+  it('closes when the chat\'s run stops or the channel goes', async () => {
+    const lead = chat(); const { stops } = host(); const unsubscribe = watchSideChats();
+    try {
+      await askAside(lead.id); const first = sideOf(lead.id)!.id;
+      useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => ({ ...session, status: 'exited' as const })) }));
+      await vi.waitFor(() => expect(stops).toEqual([first])); expect(sideOf(lead.id)).toBeNull();
+      useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => ({ ...session, status: 'running' as const })) }));
+      await askAside(lead.id); const second = sideOf(lead.id)!.id;
+      useWorkspaceStore.setState({ sessions: [] });
+      await vi.waitFor(() => expect(stops).toEqual([first, second]));
+    } finally { unsubscribe(); }
+  });
+  it('offers the latest answer, with the question it answers, once the reply has ended', () => {
+    const id = 'side-x'; useChatStore.setState({ threads: { [id]: { runId: 'r', items: [], results: {}, busy: false, model: null } } });
+    chatSent(id, 'first?', []); applyChatEvent({ sessionId: id, runId: 'r', event: { type: 'assistant', messageId: 'm1', blocks: [{ type: 'text', text: 'One.' }] } }); applyChatEvent({ sessionId: id, runId: 'r', event: { type: 'done', isError: false, error: null } });
+    chatSent(id, 'second?', []); applyChatEvent({ sessionId: id, runId: 'r', event: { type: 'assistant', messageId: 'm2', blocks: [{ type: 'thinking', text: 'hm' }, { type: 'text', text: 'Two,' }] } });
+    applyChatEvent({ sessionId: id, runId: 'r', event: { type: 'assistant', messageId: 'm3', blocks: [{ type: 'text', text: 'and more.' }] } });
+    expect(latestAnswer(useChatStore.getState().threads[id])).toBeNull();
+    applyChatEvent({ sessionId: id, runId: 'r', event: { type: 'done', isError: false, error: null } });
+    expect(latestAnswer(useChatStore.getState().threads[id])).toEqual({ question: 'second?', answer: 'Two,\n\nand more.' });
+  });
+});

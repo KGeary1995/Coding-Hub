@@ -183,3 +183,12 @@ describe('local workspace storage', () => {
     expect(Buffer.byteLength(log.text)).toBeLessThanOrEqual(1024 * 1024);
   });
 });
+
+describe('side chats', () => {
+  it('are named by their runs, which are their copies\' conversation ids, apart from every other run', () => {
+    const { storage } = open(); run(storage);
+    const side = { sessionId: 'side-1', runId: randomUUID(), pid: 1, engine: 'claude' as const, cwd: '/projects/root' };
+    storage.beginRun(side, { engine: 'claude', chat: true, forkOf: randomUUID(), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } });
+    expect(storage.sideRuns()).toEqual([side.runId]);
+  });
+});
