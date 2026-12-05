@@ -122,3 +122,24 @@ export function seatNames(seats: readonly { name?: string; engine: SeatEngine; d
     return count === 1 ? base : `${base} ${count}`;
   });
 }
+
+/** A name as it may follow @: letters and digits only, any case ("@claudecode", "@Claude-Code" and "@ClaudeCode" are one). */
+const mentionKey = (value: string) => value.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/** The names each agent answers to besides its seat's own: Claude's seats to @Claude too. */
+const agentKeys = (seat: { engine: SeatEngine; agentName?: string }) => seat.engine === 'claude' ? ['claude', 'claudecode'] : seat.engine === 'custom' ? [mentionKey(seat.agentName ?? 'agent')] : [seat.engine];
+/**
+ * The seats a discussion table message is for, from the @names it starts with ("@Codex is this safe?", "@Claude @Gemini
+ * compare these"): by index, in seat order; null when it starts with none. A name matches a seat's own name, its
+ * numbered name ("Claude Code 2", from seatNames) or its agent (@Claude reaches every Claude seat). Only a message's start
+ * is read, so an address later in the text, or an e-mail address, is just text. `unknown`: a name no seat answers to.
+ */
+export function mentionedSeats(text: string, seats: readonly { engine: SeatEngine; agentName?: string; name?: string }[], names: readonly string[]): { seats: number[] } | { unknown: string } | null {
+  const start = /^\s*(?:@[\p{L}\p{N}_.-]+(?:\s+and\s+|[\s,;:&]+|$))+/iu.exec(text); if (!start) return null;
+  const picked = new Set<number>();
+  for (const [, token] of start[0].matchAll(/@([\p{L}\p{N}_.-]+)/gu)) {
+    const wanted = mentionKey(token); let found = false;
+    seats.forEach((seat, index) => { if ([mentionKey(names[index] ?? ''), mentionKey(seat.name ?? ''), ...agentKeys(seat)].includes(wanted)) { picked.add(index); found = true; } });
+    if (!found) return { unknown: token };
+  }
+  return { seats: [...picked].sort((a, b) => a - b) };
+}

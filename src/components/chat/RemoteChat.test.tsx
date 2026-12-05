@@ -55,7 +55,7 @@ describe('a Round Table with several seats on the phone and other computers', ()
     expect(html.indexOf('I will edit.')).toBeLessThan(html.indexOf('Looks fine.')); expect(html.indexOf('Looks fine.')).toBeLessThan(html.indexOf('Missing a test.'));
     expect(html).toContain('Claude Code · Driver'); expect(html).toContain('Codex · Review'); expect(html).toContain('Tester · Review'); expect(html).toContain('Codex 2 wants to use Bash'); expect(html).not.toContain('Trace prompt');
     expect(html).toContain('Codex and Tester are working'); expect(html).toContain('Stop all agents'); expect(html).toContain('Stop all'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('>Seats<');
-    expect(html).toContain('placeholder="Message all 4 agents"');
+    expect(html).toContain('placeholder="Message all 4 agents, or start with @name for one"');
   });
   it('lists every other seat to follow, and none for a chat that leads no table', () => {
     expect(tableSeatIds(discussion, 'lead')).toEqual(['b', 'c', 'd']); expect(tableSeatIds({ ...discussion, seats: undefined }, 'lead')).toEqual(['b']);

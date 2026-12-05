@@ -429,3 +429,45 @@ describe('a read-only seat at Full access', () => {
     expect(answered).toEqual(['b1']);
   });
 });
+
+describe('a message for some seats only (@names at its start, from 1.59.1)', () => {
+  it('goes to the named seat alone, with no rounds, and the other seat sees it and the answer with its next message', () => {
+    const { tables, sent, say, done, last, events } = setup();
+    tables.open(1, CLAUDE, CODEX, 'claude', 2);
+    tables.send(CLAUDE, '@Codex is the cache safe here?', []);
+    expect(sent.map((item) => item.runId)).toEqual([CODEX]);
+    expect(sent[0].text).toContain('@Codex is the cache safe here?'); expect(sent[0].text).toContain('The person wrote this to you only');
+    expect(events.some((envelope) => envelope.event.type === 'notice' && envelope.event.text.startsWith('Sent to Codex only.'))).toBe(true);
+    say(CODEX, 'Yes, it is keyed per user.'); done(CODEX);
+    // No discussion round follows: the table rests.
+    expect(sent).toHaveLength(1); expect(last().table?.phase).toBe('idle');
+    // The next message to everyone brings Claude up to date first, once.
+    tables.send(CLAUDE, 'Then ship it.', []);
+    const toClaude = sent.filter((item) => item.runId === CLAUDE).map((item) => item.text);
+    expect(toClaude).toHaveLength(1); expect(toClaude[0]).toContain('The person wrote to Codex only'); expect(toClaude[0]).toContain('Yes, it is keyed per user.');
+    expect(toClaude[0].indexOf('keyed per user')).toBeLessThan(toClaude[0].indexOf('Then ship it.'));
+    expect(sent.filter((item) => item.runId === CODEX).at(-1)!.text).not.toContain('while you waited');
+  });
+  it('lets the driver edit when it alone is asked, and keeps the reviewer read-only', () => {
+    const { tables, modes } = setup();
+    tables.open(1, CLAUDE, CODEX, 'claude', 2);
+    tables.send(CLAUDE, '@Claude fix the typo in the README', []);
+    expect(modes[CLAUDE]).toBe(false); expect(modes[CODEX]).toBe(true);
+  });
+  it('refuses a name no seat answers to, and does not merge a waiting message for other seats', () => {
+    const { tables, sent } = setup();
+    tables.open(1, CLAUDE, CODEX, 'claude', 0);
+    expect(() => tables.send(CLAUDE, '@Gemini hi', [])).toThrow(expect.objectContaining({ code: 'TABLE_NAME', message: expect.stringContaining('@ClaudeCode and @Codex') }));
+    expect(sent).toEqual([]);
+    // Codex is busy with the first, so the next ones wait: another for Codex joins it, one for everyone is refused.
+    tables.send(CLAUDE, '@Codex first', []); tables.send(CLAUDE, '@Codex and also this', []);
+    expect(() => tables.send(CLAUDE, 'everyone now', [])).toThrow(expect.objectContaining({ code: 'TABLE_WAITING_OTHER', message: expect.stringContaining('A message for Codex is already waiting') }));
+    expect(sent.map((item) => item.runId)).toEqual([CODEX]);
+  });
+  it('treats every seat named as a message to everyone, with its discussion', () => {
+    const { tables, sent } = setup();
+    tables.open(1, CLAUDE, CODEX, 'claude', 1);
+    tables.send(CLAUDE, '@Claude @Codex what do you both think?', []);
+    expect(sent.map((item) => item.runId)).toEqual([CLAUDE, CODEX]); expect(sent[0].text).toContain('Discuss this first');
+  });
+});
