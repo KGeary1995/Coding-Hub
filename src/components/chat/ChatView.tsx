@@ -21,6 +21,7 @@ import { AGENT, type BarSeat, ChainBar, type ChainSeat, EMPTY, joinsReply, model
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
+import { QuoteButton, useQuoteInto } from './Quote';
 import type { SetupMode } from './table-setup-model';
 
 const live = (session: Session | null | undefined) => session?.status === 'running' || session?.status === 'starting';
@@ -76,7 +77,9 @@ export function ChatView({ session }: { session: Session }) {
   /** The seat whose own conversation the thread shows instead of the table's; the setup panel, when open. */
   const [shown, setShown] = useState<string | null>(null); const [setup, setSetup] = useState<SetupMode | null>(null);
   const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const [away, setAway] = useState(false); const input = useRef<HTMLTextAreaElement>(null); const file = useRef<HTMLInputElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null); const root = useRef<HTMLDivElement>(null);
+  /** Words quoted from a reply join the message box below what is written (Quote.tsx); the draft keeps them as typed text. */
+  const { quote, note } = useQuoteInto(input, text, setText);
   useEffect(() => { if (viewing) dialog.current?.showModal(); else dialog.current?.close(); }, [viewing]);
   useLayoutEffect(() => { const area = input.current; if (area) { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; } }, [text]);
 
@@ -190,7 +193,7 @@ export function ChatView({ session }: { session: Session }) {
     ...(record.seats?.length ? { seats: seatsOf(useWorkspaceStore.getState().sessions, session.id).map(({ seat, session: found }) => ({ sessionId: seat.session, runId: '', engine: found ? seatEngineOf(found.config) : 'claude' as const, ...(seat.name ? { name: seat.name } : {}), ...(seat.duties ? { duties: seat.duties } : {}) })) } : {}),
     ...(record.chain ? { chain: record.chain } : {}), ...(record.findings ? { findings: record.findings } : {}) } : null;
 
-  return <div className={`chat-view ${table ? 'at-table' : ''}`} data-chat-session={session.id} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={onDrop}>
+  return <div ref={root} className={`chat-view ${table ? 'at-table' : ''}`} data-chat-session={session.id} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={onDrop}>
     {table && hierarchy && <ChainBar table={table} busy={busy} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={request}
       show={showable ? { seats: others.filter((view) => bySeat.get(view.id)?.session).map(({ id, name }) => ({ id, name })), showing: shownSeat?.session ? shown : null, onShow: setShown } : undefined} />}
     {table && !hierarchy && <TableBar leadEngine={engine} table={table} busy={busy} seats={barSeats} showing={shownSeat?.session ? shown : null} onShow={showable ? setShown : undefined} onSeats={editSeats} onRequest={request} />}
@@ -218,6 +221,7 @@ export function ChatView({ session }: { session: Session }) {
     <div className="chat-composer">
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={11} /></button></li>)}</ul>}
       {error && <p className="chat-notice error" role="alert">{error}</p>}
+      {note && <p className="chat-notice" role="status">{note}</p>}
       {/* A long Claude chat left idle is offered a compact first (T3 Code's idle compaction). */}
       {engine === 'claude' && running && session.runId && !chat.busy && !table && !seatedAt && <IdleCompact sessionId={session.id} runId={session.runId} usage={idleUsage} />}
       {confirmFull && <div className="ui-banner warning chat-confirm" role="alertdialog" aria-label="Turn on Full access?"><TriangleAlert aria-hidden="true" /><div><p><strong>Turn on Full access?</strong> {permissionHelp(engine, 'full', true, agent)}{tableNote}</p>
@@ -239,6 +243,7 @@ export function ChatView({ session }: { session: Session }) {
     <dialog ref={dialog} className="pasted-viewer" onClose={() => setViewing(null)} onClick={(event) => { if (event.target === event.currentTarget) setViewing(null); }}>
       {viewing && <><header><span>Image</span><button className="icon-button" aria-label="Close image" onClick={() => setViewing(null)}><X size={14} /></button></header><img src={viewing} alt="" /></>}
     </dialog>
+    <QuoteButton root={root} onQuote={quote} disabled={!running || Boolean(seatedAt)} />
     {setup && <TableSetup mode={setup} onClose={() => setSetup(null)} />}
   </div>;
 }
