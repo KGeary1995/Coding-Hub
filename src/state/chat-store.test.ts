@@ -14,6 +14,12 @@ describe('chat threads', () => {
     expect(thread.items.filter((item) => item.kind === 'user').map((item) => (item as { text: string }).text)).toEqual(['from here', 'from the phone']);
     expect(thread.busy).toBe(true);
   });
+  it('leaves a hierarchy table’s builder at rest when a phone gives the table a task (it goes to the planner first)', () => {
+    event({ type: 'table', table: { kind: 'hierarchy' } as never });
+    event({ type: 'user', text: 'build the thing', images: 0, remote: true });
+    expect(useChatStore.getState().threads.s.busy).toBe(false);
+    expect(items().at(-1)).toMatchObject({ kind: 'user', text: 'build the thing' });
+  });
   it('streams a reply, then merges the per-block messages Claude sends under one id', () => {
     chatSent('s', 'hello', [{ mediaType: 'image/png', data: 'AAAA' }]);
     expect(items()[0]).toMatchObject({ kind: 'user', text: 'hello', images: ['data:image/png;base64,AAAA'] });
