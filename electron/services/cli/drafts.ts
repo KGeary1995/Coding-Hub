@@ -7,7 +7,9 @@ import { HubError } from './engine-adapter';
  * into it and their Enter would send both. While the person has a draft, such messages wait here, in order, and go in once
  * the draft is sent or cleared, or 60 s after the person's last key. A channel that stops drops them, and each sender is told.
  *
- * A draft is printable text typed (or pasted) since the last Enter or Ctrl+C. Backspace and Delete take one character
+ * A draft is printable text typed (or pasted) since the last Enter, or Ctrl+C where it clears the line (Claude Code and
+ * Codex do; Gemini CLI keeps the line and only offers to exit, seen 2026-12-05 with agy 1.5.22, so elsewhere a draft
+ * stays until Enter or the 60 s pass). Backspace and Delete take one character
  * back, so backspacing everything also ends it. Keys that change the line without typing (arrows, history, Tab
  * completion, an image paste key) are not counted: a line recalled from history is not seen as a draft, and one emptied
  * another way stays a draft until the 60 s pass.
@@ -21,6 +23,8 @@ export interface DraftsHost {
   deliver(sessionId: string, text: string): Promise<void>;
   /** False while the channel waits for the person to answer an approval: its Enter would answer it, so held messages wait on. */
   ready(sessionId: string): boolean;
+  /** Whether Ctrl+C empties the channel's input line (its CLI's own behaviour; false when unknown). */
+  interruptClears?(sessionId: string): boolean;
 }
 
 const PASTE_START = '\x1b[200~'; const PASTE_END = '\x1b[201~'; const DELETE = '\x1b[3~';
@@ -28,7 +32,7 @@ const PASTE_START = '\x1b[200~'; const PASTE_END = '\x1b[201~'; const DELETE = '
 const ESCAPE = /^\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|O.|[\s\S])?/;
 
 /** The draft after a piece of the person's input. A bracketed paste can arrive split over pieces, so `pasting` carries over. */
-export function afterInput(draft: Draft, data: string): Draft {
+export function afterInput(draft: Draft, data: string, interruptClears = false): Draft {
   let { length, pasting } = draft;
   const text = withoutTerminalReplies(data).replace(/\x1b\[[IO]|\x1b\[<\d+;\d+;\d+[mM]|\x1b\[M[\s\S]{3}/g, '');
   for (let index = 0; index < text.length; index++) {
@@ -37,7 +41,7 @@ export function afterInput(draft: Draft, data: string): Draft {
     const char = text[index];
     // A pasted line break is part of the draft, not its Enter.
     if (pasting) { length++; continue; }
-    if (char === '\r' || char === '\x03') { length = 0; continue; }
+    if (char === '\r' || (char === '\x03' && interruptClears)) { length = 0; continue; }
     if (char === '\x7f' || char === '\b') { length = Math.max(0, length - 1); continue; }
     if (text.startsWith(DELETE, index)) { length = Math.max(0, length - 1); index += DELETE.length - 1; continue; }
     if (char === '\x1b') { index += (ESCAPE.exec(text.slice(index))?.[0].length ?? 1) - 1; continue; }
@@ -62,7 +66,7 @@ export class Drafts {
   input(sessionId: string, data: string) {
     if (!isPersonInput(data)) return;
     const old = this.drafts.get(sessionId); if (old?.timer) clearTimeout(old.timer);
-    const next = afterInput(old ?? { length: 0, pasting: false }, data);
+    const next = afterInput(old ?? { length: 0, pasting: false }, data, this.host.interruptClears?.(sessionId) ?? false);
     if (next.length > 0 || next.pasting) this.drafts.set(sessionId, { ...next, timer: setTimeout(() => this.expire(sessionId), this.expiryMs) });
     else { this.drafts.delete(sessionId); void this.flush(sessionId); }
   }

@@ -196,7 +196,9 @@ async function typeIntoChannel(sessionId: string, text: string) {
  * for a channel where they have an unsent draft waits until it is sent or cleared, or 60 s after their last key
  * (services/cli/drafts.ts). A chat channel has its own message box, so nothing typed there is mixed and it gets no draft.
  */
-const drafts: Drafts = new Drafts({ deliver: (sessionId, text) => typeIntoChannel(sessionId, text), ready: (sessionId): boolean => !channelTools.waitingOf(sessionId) });
+const drafts: Drafts = new Drafts({ deliver: (sessionId, text) => typeIntoChannel(sessionId, text), ready: (sessionId): boolean => !channelTools.waitingOf(sessionId),
+  // Checked live 2026-12-05: Ctrl+C empties Claude Code's and Codex's input line; Gemini CLI keeps it (drafts.ts).
+  interruptClears: (sessionId) => { const engine = manager.running().find((run) => run.sessionId === sessionId)?.engine; return engine === 'claude' || engine === 'codex'; } });
 /** A message from an agent, a plugin or Trace's checks: typed in now, or 'held' while the person is typing there. */
 function sendToChannel(sessionId: string, text: string, dropped?: (reason: string) => void): Promise<MessageDelivery> { return drafts.send(sessionId, text, dropped); }
 /** What a plugin action is about (docs/plugins.md, section 3): the project, the channel it was asked on, its folder and branch. */

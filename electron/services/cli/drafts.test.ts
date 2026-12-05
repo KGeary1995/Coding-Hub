@@ -5,7 +5,7 @@ import { HubError } from './engine-adapter';
 const empty = { length: 0, pasting: false };
 function setup() {
   const typed: [string, string][] = []; let ready = true; let fail = false;
-  const drafts = new Drafts({ deliver: async (sessionId, text) => { if (fail) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.'); typed.push([sessionId, text]); }, ready: () => ready });
+  const drafts = new Drafts({ deliver: async (sessionId, text) => { if (fail) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.'); typed.push([sessionId, text]); }, ready: () => ready, interruptClears: () => true });
   return { drafts, typed, waiting: (value: boolean) => { ready = !value; }, failing: () => { fail = true; } };
 }
 /** Lets the held messages' typing (a chain of promises) run. */
@@ -16,7 +16,9 @@ describe('a person\'s draft', () => {
   it('is printable text since the last Enter or Ctrl+C, less what Backspace and Delete took back', () => {
     expect(afterInput(empty, 'fix the')).toEqual({ length: 7, pasting: false });
     expect(afterInput(afterInput(empty, 'fix the'), 'm\r').length).toBe(0);
-    expect(afterInput(afterInput(empty, 'ab'), '\x03').length).toBe(0);
+    expect(afterInput(afterInput(empty, 'ab'), '\x03', true).length).toBe(0);
+    // Gemini CLI keeps the line on Ctrl+C (and an unknown CLI may): the draft stays until Enter or the 60 s pass.
+    expect(afterInput(afterInput(empty, 'ab'), '\x03').length).toBe(2);
     expect(afterInput(afterInput(empty, 'ab'), '\x7f\x7f').length).toBe(0);
     expect(afterInput(afterInput(empty, 'abc'), '\x1b[3~').length).toBe(2);
   });
