@@ -206,6 +206,24 @@ describe('structured telemetry', () => {
       fs.appendFileSync(file, usage('after', 40, 5)); vi.advanceTimersByTime(750); expect(published.at(-1)?.context).toEqual({ used: 45, limit: 1_000_000 });
     } finally { telemetry.close(); vi.useRealTimers(); }
   });
+  it('records when the conversation last replied or compacted, not when the run started or a subagent replied', async () => {
+    vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
+    const published: UsageRecord[] = []; const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    try {
+      const reply = (id: string, timestamp: string) => JSON.stringify({ type: 'assistant', timestamp, message: { id, model: 'm', usage: { input_tokens: 100, output_tokens: 10 } } }) + '\n';
+      fs.writeFileSync(file, reply('first', '2026-12-04T09:00:00.000Z'));
+      telemetry.start(run, { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } });
+      vi.advanceTimersByTime(750); expect(published.at(-1)?.lastReply).toBe('2026-12-04T09:00:00.000Z');
+      fs.appendFileSync(file, reply('second', '2026-12-04T10:30:00.000Z')); vi.advanceTimersByTime(750);
+      expect(published.at(-1)?.lastReply).toBe('2026-12-04T10:30:00.000Z'); expect(published.at(-1)?.timestamp).not.toBe('2026-12-04T10:30:00.000Z');
+      // A subagent works inside a turn of the conversation; its replies are not the conversation's.
+      const subagents = path.join(dir, run.runId, 'subagents'); fs.mkdirSync(subagents, { recursive: true });
+      fs.writeFileSync(path.join(subagents, 'agent-a1.jsonl'), reply('sub', '2026-12-04T11:00:00.000Z')); vi.advanceTimersByTime(750);
+      expect(published.at(-1)).toMatchObject({ input: 300, lastReply: '2026-12-04T10:30:00.000Z' });
+      fs.appendFileSync(file, JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'c1', timestamp: '2026-12-04T12:00:00.000Z', compactMetadata: { trigger: 'manual', preTokens: 110, postTokens: 30 } }) + '\n'); vi.advanceTimersByTime(750);
+      expect(published.at(-1)?.lastReply).toBe('2026-12-04T12:00:00.000Z');
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
   it('does not count a resumed conversation’s earlier subagent usage again, and counts a reply once across runs', async () => {
     vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
     const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));

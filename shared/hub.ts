@@ -51,7 +51,9 @@ export interface MemoryConflict { id: string; local: MemoryNote; remote: MemoryN
 /** `incomplete`: Trace could not read all of the run's usage log, so its totals may be low. */
 export interface UsageRecord { machine?: string; conversationId?: string; incomplete?: boolean; source?: 'claude-session-jsonl' | 'codex-rollout-jsonl' | 'cli-logs'; confidence?: 'reported'; costBasis?: 'configured-model-rates' | 'unpriced'; eventCount?: number; runId: string; sessionId: string; /** `gemini`: only the day records made from Gemini's conversation files (logRecords); Trace keeps no run records for it. */ engine: ChatEngine | 'gemini'; model: string; cwd: string; timestamp: string; input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null; context: { used: number; limit: number } | null; cost: number | null;
   /** New tokens and cost by the local day they were used on (`localDay`), for runs that span midnight. */
-  days?: Record<string, { tokens: number; cost: number | null }> }
+  days?: Record<string, { tokens: number; cost: number | null }>;
+  /** When the agent last replied (or compacted) in the run's own conversation, not a subagent's; absent until it has. Not `timestamp`, the run's start. */
+  lastReply?: string }
 export interface PriceRate { model: string; input: number; output: number; cacheRead: number; cacheWrite: number }
 /** The published prices and Claude Code's models (IDs, most capable first), as of `asOf` (a date). */
 export interface PublishedCatalog { asOf: string; prices: PriceRate[]; claudeModels: string[] }

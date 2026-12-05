@@ -13,13 +13,15 @@ type Json = Record<string, any>;
 interface Snapshot { key: string; model: string; input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null; context: UsageRecord['context'];
   /** The local day the event was logged on. Codex reports a running total, so a Codex run counts on its latest day. */
   day?: string;
+  /** When it was logged (ISO): a reply's time, which the run's `timestamp` (when it started) is not. */
+  at?: string;
   /** Claude Code compacted the conversation here: no tokens of its own, only what the context holds afterwards (null when it did not say). */
   compacted?: true }
 const reported = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const number = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
 export function parseUsage(engine: 'claude' | 'codex', raw: Json, fallbackModel: string): Snapshot | null {
   const snapshot = parseSnapshot(engine, raw, fallbackModel); const at = new Date(typeof raw.timestamp === 'string' ? raw.timestamp : NaN);
-  if (snapshot && !Number.isNaN(at.getTime())) snapshot.day = localDay(at);
+  if (snapshot && !Number.isNaN(at.getTime())) { snapshot.day = localDay(at); snapshot.at = at.toISOString(); }
   return snapshot;
 }
 function parseSnapshot(engine: 'claude' | 'codex', raw: Json, fallbackModel: string): Snapshot | null {
@@ -125,7 +127,7 @@ interface Watcher { requiresThread: boolean; baseline: Snapshot | null; claudeHo
   /** While the CLI's log is not found: since when it has been looked for, and when to look next. */
   searching?: number; nextFind?: number }
 /** Totals of a run's recorded usage, kept between reads: `list()` runs every 30 s and grows with a year of history. */
-interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; events: number }
+interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; lastReply?: string; events: number }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * A Gemini CLI run. It writes no log of its own: its requests are rows of its conversation's file (gemini-usage.ts), so
@@ -455,18 +457,18 @@ export class TelemetryService {
     if (totals) { const started = localDay(new Date(totals.meta.timestamp));
       for (const row of rows) { const snapshot = JSON.parse(String(row.snapshot)) as Snapshot;
         // A compaction: the context is what it kept (unknown when it did not say), until the next reply reports its own.
-        if (snapshot.compacted) { totals.context = snapshot.context; continue; }
+        if (snapshot.compacted) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; continue; }
         // Claude writes zero-usage `<synthetic>` entries for API errors; they cost nothing and are not the run's model.
         if (!snapshot.input && !snapshot.output && !snapshot.cached && !snapshot.cacheWrite && !snapshot.reasoning) continue;
         // Cost and new tokens are sums over a run's replies (Codex has one running total), so summing by model and day first gives the same.
         const day = snapshot.day ?? started; const key = `${snapshot.model}\n${day}`; const group = totals.groups.get(key) ?? { model: snapshot.model, day, input: 0, output: 0, cached: 0, cacheWrite: 0 }; totals.groups.set(key, group);
-        for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += snapshot[name]; totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) totals.context = snapshot.context; }
+        for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += snapshot[name]; totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
     }
     this.totals.set(runId, totals); return totals;
   }
   runUsage(runId: string, rates = this.safeRates()): UsageRecord | null {
     const totals = this.tally(runId); if (!totals) return null;
-    const usage: UsageRecord = { ...totals.meta, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: totals.reasoning, context: totals.context && { ...totals.context }, cost: null } as UsageRecord; if (totals.model !== null) usage.model = totals.model;
+    const usage: UsageRecord = { ...totals.meta, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: totals.reasoning, context: totals.context && { ...totals.context }, cost: null } as UsageRecord; if (totals.model !== null) usage.model = totals.model; if (totals.lastReply) usage.lastReply = totals.lastReply;
     let cost = 0; let priced = true; const days: NonNullable<UsageRecord['days']> = {};
     for (const group of totals.groups.values()) {
       const event = { ...usage, ...group }; const eventCost = usageCost(event, rates); if (eventCost === null) priced = false; else cost += eventCost;
