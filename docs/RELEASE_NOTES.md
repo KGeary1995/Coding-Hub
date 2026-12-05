@@ -1,5 +1,18 @@
 ## What's new
 
+1.59.0 brings ideas from T3 Code and herdr, two other open-source apps for running coding agents: side questions, pull requests watched for you, worktrees set up and cleaned up by themselves, and messages that wait while you type.
+
+- **Agents' messages wait while you type.** When an agent sends a message to a terminal channel where you have half-typed a line, it now waits instead of being mixed into your line. It goes in once you press Enter or clear the line, or a minute after your last key. In Claude Code and Codex, Ctrl+C also clears the line; Gemini CLI keeps the line on Ctrl+C, so there it waits for Enter or the minute.
+- **Talk to Codex while it works.** In a Codex chat, Send now stays on during a reply. Your message joins the reply under way, as it already did with Claude.
+- **Side questions.** In a Claude chat, press the **?** button beside the message box, or type `/btw` and your question, to ask something without adding to the main conversation. The side question starts from a copy of the conversation and can only look, never change files. **Add to chat** sends its answer into the main chat as your message. Side questions aren't offered for Codex yet.
+- **Pull requests watched for you.** After Trace opens a pull request for a finished task, it checks it every 2 minutes. When its checks fail, the task's channel is told which ones, with a few lines of the failure, and asked to fix them. When the checks pass, a review arrives, or the pull request is merged or closed, you get a notice. Each thing is said once. Turn it off under Settings → Agents → **Watch each task's pull request**.
+- **Finished work tidied up.** When a task's pull request is merged, the task moves to Done by itself. Its worktree is removed when nothing in it would be lost: no changes, no commits missing from GitHub, and nothing extra apart from installed packages. Otherwise it's kept, and the task says why. Turn it off under Settings → Agents → **Clean up finished work by itself**.
+- **New worktrees are ready to build.** When Trace starts a task in a new worktree, it first installs the project's packages from its lockfile (npm, pnpm, yarn or bun), so the agent's first build or test doesn't fail. If that fails, the agent still starts and is told why. Installing runs the project's own install scripts. Turn it off under Settings → Agents → **Set up new worktrees before their agent starts**.
+- **Seen on one screen, seen everywhere.** A channel marked Done that you look at on your phone, or on another computer's tab, is no longer marked Done on this computer, and the other way round.
+- **Layout backups.** Trace keeps copies of your channel layout, at most one every 15 minutes, the last 48. If the saved layout can ever not be read, Trace offers the newest copy that reads. It asks first, and only while no channel runs.
+- **Quote part of a reply.** Select words in an agent's reply and press **Quote** (or Alt+Q) to put them in your message as a quote, ready for your comment. This works on the phone too.
+- **Fewer "busy" notices.** When Claude's service is busy, a chat now says it is retrying once per reply instead of once per attempt.
+
 1.58.2 tidies the recent projects list.
 
 - **Deleted projects leave the list.** A project folder you deleted or moved stayed in the project menu's recent projects, and choosing it failed. Trace now drops it by itself, when it opens and within two minutes after. A project on a drive that is unplugged, or a network share that is away, stays in the list.
