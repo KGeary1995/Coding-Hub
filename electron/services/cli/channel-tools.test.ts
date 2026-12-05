@@ -33,6 +33,13 @@ describe('channel tools', () => {
     await expect(item.run(RUN, 'send', { channel: 9, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_CHANNEL' });
     expect(sent).toHaveLength(1);
   });
+  it('answers at once when the message is held while the person types there, and tells the sender in its own channel if it is dropped', async () => {
+    const sent: [string, string][] = []; let drop: ((reason: string) => void) | undefined;
+    const { item } = setup({ send: async (sessionId, text, dropped) => { sent.push([sessionId, text]); if (sessionId !== 'other') return 'sent'; drop = dropped; return 'held'; } });
+    expect(await item.run(RUN, 'send', { channel: 2, text: 'Review the diff' })).toMatchObject({ sent: false, held: true, channel: 2, message: expect.stringMatching(/The person is typing in CH2/) });
+    drop!('The channel stopped before the person finished typing there.'); await Promise.resolve();
+    expect(sent[1]).toEqual(['me', '[Message from Trace: not the person]\nYour message to CH2 (Codex) was not delivered. The channel stopped before the person finished typing there.']);
+  });
   it('reads a channel\'s last replies', async () => {
     expect(await setup().item.run(RUN, 'read', { channel: 2, replies: 2 })).toEqual({ channel: 2, name: 'Codex', replies: ['other:2'] });
   });
