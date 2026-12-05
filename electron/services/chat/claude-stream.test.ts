@@ -103,6 +103,17 @@ describe('Claude chat protocol', () => {
     event('allowed'); event('allowed_warning'); event('allowed_warning'); event('rejected'); event('rejected');
     expect(events.map((item) => item.type)).toEqual(['notice', 'notice']);
   });
+  it('says Claude’s API is retrying once a reply, not once per retry, and again in the next reply', () => {
+    const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));
+    const push = (message: Record<string, unknown>) => stream.push(JSON.stringify(message) + '\n');
+    // The fields Claude Code 2.1.337 sends with each retry.
+    const retry = (attempt: number) => push({ type: 'system', subtype: 'api_retry', attempt, max_retries: 10, retry_delay_ms: 500 * attempt, error_status: 529, error: 'overloaded_error' });
+    stream.send('hi', []); retry(1); retry(2); retry(3);
+    expect(events).toEqual([{ type: 'notice', text: 'Claude’s API was busy; retrying (up to 10 times).' }]);
+    push({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+    stream.send('again', []); push({ type: 'system', subtype: 'api_retry', attempt: 1 }); retry(2);
+    expect(events.filter((event) => event.type === 'notice').map((event) => event.type === 'notice' && event.text)).toEqual(['Claude’s API was busy; retrying (up to 10 times).', 'Claude’s API was busy; retrying.']);
+  });
   it('switches a running chat to Auto, and says so when a chat started at Auto is not in it', () => {
     const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {}, 'edits');
     stream.setPermissions('auto');
