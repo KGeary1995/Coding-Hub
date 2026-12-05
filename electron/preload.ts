@@ -54,6 +54,8 @@ const host: CodingHubHost = {
   gitCommit: (request) => ipcRenderer.invoke('coding-hub:git-commit', request),
   loadWorkspace: () => ipcRenderer.invoke('coding-hub:load-workspace'),
   saveWorkspace: (workspace) => ipcRenderer.invoke('coding-hub:save-workspace', workspace),
+  layoutBackup: () => ipcRenderer.invoke('coding-hub:layout-backup'),
+  restoreLayoutBackup: () => ipcRenderer.invoke('coding-hub:restore-layout-backup'),
   listHistory: () => ipcRenderer.invoke('coding-hub:list-history'),
   readRunLog: (request) => ipcRenderer.invoke('coding-hub:read-run-log', request),
   finishWorkspaceFlush: (request) => ipcRenderer.invoke('coding-hub:finish-workspace-flush', request),
@@ -75,6 +77,12 @@ const host: CodingHubHost = {
   resizeSession: (request) => ipcRenderer.invoke('coding-hub:resize-session', request),
   ackSession: (request) => ipcRenderer.invoke('coding-hub:ack-session', request),
   focusChannel: (request) => ipcRenderer.invoke('coding-hub:focus-channel', request),
+  channelsDone: (request) => ipcRenderer.invoke('coding-hub:channels-done', request),
+  onChannelSeen: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, sessionId: string) => listener(sessionId);
+    ipcRenderer.on('coding-hub:channel-seen', receive);
+    return () => ipcRenderer.removeListener('coding-hub:channel-seen', receive);
+  },
   stopSession: (request) => ipcRenderer.invoke('coding-hub:stop-session', request),
   onSessionEvent: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, payload: SessionEvent) => listener(payload);

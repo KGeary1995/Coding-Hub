@@ -205,6 +205,24 @@ describe('linked computers', () => {
     expect(mac.server.channels('computer').map((channel) => channel.sessionId)).toEqual(['mac-1']);
   });
 
+  it('shares Done: the other computer’s tab and phones see it, and looking at it here or on a phone clears it there; an older Trace there is left as it is', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = await computer(MAC, 'MacBook', 'mac-1'); const cleared: string[] = []; pc.server.onSeen = (sessionId) => cleared.push(sessionId);
+    const link = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => mac.server.relayChanged() });
+    cleanup.push(() => link.stop()); mac.server.setRelay(link);
+    await link.link(PC, pc.server.pair('computer').pairing!.code); await until(() => link.channels().length === 1, 'the PC channels');
+    pc.server.setDone(['pc-1']); await until(() => link.status()[0].channels[0]?.done === true, 'Done on the tab');
+    // The tab here: looking at the tile clears it on the PC (its window is told, and every device).
+    await link.seen(PC, 'pc-1'); expect(cleared).toEqual(['pc-1']); await until(() => link.status()[0].channels[0]?.done === undefined, 'Done cleared on the tab');
+    // A phone of the Mac looking at the PC's channel: through the Mac to the PC.
+    pc.server.setDone(['pc-1']); await until(() => link.channels()[0]?.done === true, 'Done again');
+    const phone = await phoneToken(mac.server);
+    const answer = await fetch(`${mac.url}api/seen`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'pc-1' }) });
+    expect(answer.status).toBe(200); expect(cleared).toEqual(['pc-1', 'pc-1']);
+    // A Trace there before seen state answers 404: nothing to clear, and no error for the person.
+    (link as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
+    await expect(link.seen(PC, 'pc-1')).resolves.toBeUndefined();
+  });
+
   it('gives a phone on one computer its own key to the other, so it can reach that one directly when the first is off', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = await computer(MAC, 'MacBook', 'mac-1');
     const link = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => mac.server.relayChanged() });

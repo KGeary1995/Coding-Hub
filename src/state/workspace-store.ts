@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AgentConfig, ChannelEngine, CLIEngine, CLIEngineConfig, GridTile, Session, WorkspaceBinding, SavedWorkspace, StorageInfo, SessionHistoryRun } from '../../shared/types';
+import type { AgentConfig, ChannelEngine, CLIEngine, CLIEngineConfig, GridTile, LayoutBackup, Session, WorkspaceBinding, SavedWorkspace, StorageInfo, SessionHistoryRun } from '../../shared/types';
 import type { EngineInfo, SessionEvent } from '../../shared/ipc';
 import { MAX_CHANNELS, type LegacySavedWorkspace } from '../../shared/schemas';
 import { isAgentConfig } from '../../shared/types';
@@ -119,6 +119,8 @@ interface WorkspaceState {
   persistenceStatus: 'loading' | 'saving' | 'saved' | 'error' | 'browser';
   persistenceError: string | null;
   logError: string | null;
+  /** The newest automatic layout backup that reads, offered while the saved workspace cannot be read. */
+  layoutBackup: LayoutBackup | null;
   storageInfo: StorageInfo | null;
   /**
    * Takes a saved workspace in. One saved by 1.20 can hold hidden Gemini seats, which are dropped (migrateWorkspace)
@@ -199,6 +201,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   persistenceStatus: 'loading',
   persistenceError: null,
   logError: null,
+  layoutBackup: null,
   storageInfo: null,
   loadNotice: null,
   hydrate: (saved, storageInfo, removedByHost = 0, keptRoot) => {
