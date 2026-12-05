@@ -95,3 +95,17 @@ it('refuses to remove a worktree whose detached HEAD holds commits no branch has
   git(orphan.directory, 'checkout', '-q', '--orphan', 'fresh'); git(orphan.directory, 'rm', '-q', '-rf', '.');
   await service.execute({ action: 'worktree-remove', id: orphan.id }); expect(service.list()).toHaveLength(0);
 }, 60_000);
+it('removes a finished task\'s worktree only when its commits are on GitHub', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); const repository = path.join(root, 'repo'); const remote = path.join(root, 'remote.git'); mkdirSync(repository);
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd }).toString().trim();
+  git(root, 'init', '--bare', remote); git(repository, 'init'); writeFileSync(path.join(repository, 'app.txt'), 'committed'); git(repository, 'add', '.'); git(repository, 'commit', '-m', 'baseline'); git(repository, 'remote', 'add', 'origin', remote); git(repository, 'push', 'origin', 'HEAD:refs/heads/main');
+  const service = new WorktreeService(path.join(root, 'storage'), () => false);
+  expect(await service.removeFinished(repository, '')).toBeNull(); // Not a worktree Trace manages: nothing to do.
+  const a = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree; const b = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree;
+  writeFileSync(path.join(a.directory, 'app.txt'), 'agent A'); git(a.directory, 'commit', '-am', 'A');
+  await expect(service.removeFinished(a.directory, 'f'.repeat(40))).rejects.toMatchObject({ code: 'WORKTREE_UNPUSHED' }); expect(service.list()).toHaveLength(2);
+  // The pull request's last commit is this one (its branch may be gone from GitHub after a squash merge): nothing is lost.
+  expect(await service.removeFinished(a.directory, git(a.directory, 'rev-parse', 'HEAD'))).toMatchObject({ id: a.id }); expect(git(repository, 'branch', '--list', a.branch)).toContain(a.branch);
+  writeFileSync(path.join(b.directory, 'app.txt'), 'agent B'); git(b.directory, 'commit', '-am', 'B'); git(b.directory, 'push', 'origin', `HEAD:refs/heads/${b.branch}`);
+  expect(await service.removeFinished(b.directory, 'f'.repeat(40))).toMatchObject({ id: b.id }); expect(service.list()).toHaveLength(0);
+});
