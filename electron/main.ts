@@ -1448,8 +1448,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     cleanup: () => { try { return hub?.preferences().autoCleanup !== false; } catch { return false; } },
     held: () => updateRestart || scriptUpdate || Boolean(backups?.busy) || !workspaceLoaded,
     channel: (sessionId) => !channelList().find((item) => item.sessionId === sessionId)?.running ? 'stopped' : channelTools.waitingOf(sessionId) ? 'waiting' : 'ready',
-    // Held while the person types in that channel (drafts.ts), it still goes in once they send or clear their line.
-    send: async (sessionId, text) => { await sendToChannel(sessionId, text); },
+    // Held while the person types in that channel (drafts.ts), it still goes in once they send or clear their line; if the
+    // channel stops first, the person is told, since the watch already counts it as said.
+    send: async (sessionId, text) => { await sendToChannel(sessionId, text, (reason) => desktopAlert({ title: 'A pull request note was not delivered', body: `${reason} Its failing checks are listed on the task's pull request.`, target: { view: 'tasks' } }, true)); },
     alert: (title, body) => desktopAlert({ title, body, target: { view: 'tasks' } }, true),
     removeWorktree: (directory, pushed) => worktrees!.removeFinished(directory, pushed),
   }).start();

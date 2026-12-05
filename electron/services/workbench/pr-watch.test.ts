@@ -43,6 +43,12 @@ describe('watching a task\'s pull request', () => {
     set(open({ head: 'b'.repeat(40), checks: [{ name: 'test', bucket: 'fail', link: '', workflow: 'CI' }] }));
     await make().look(); expect(sent).toHaveLength(2);
   });
+  it('says many long failing checks once, also after a restart (their names never make the saved record unreadable)', async () => {
+    const { make, set, sent } = await setup();
+    const matrix = Array.from({ length: 12 }, (_, index) => ({ name: `CI / test (windows-latest, node ${index}.x, with a long matrix label)`, bucket: 'fail' as const, link: '', workflow: 'CI' }));
+    set(open({ checks: matrix })); await make().look(); expect(sent).toHaveLength(1);
+    await make().look(); await make().look(); expect(sent).toHaveLength(1);
+  });
   it('waits while the channel waits on an approval, and tells the person when it is not running', async () => {
     const waiting = await setup({ channel: 'waiting' }); waiting.set(open({ checks: [{ name: 'test', bucket: 'fail', link: '', workflow: 'CI' }] }));
     await waiting.make().look(); expect(waiting.sent).toHaveLength(0); expect(waiting.alerts).toHaveLength(0);

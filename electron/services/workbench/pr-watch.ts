@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { z } from 'zod';
 import type { Task } from '../../../shared/workbench';
@@ -59,7 +60,11 @@ export class PullRequestWatch {
   constructor(private root: string, private deps: PullRequestWatchDeps) {}
   start() { this.first = setTimeout(() => void this.look(), 30_000); this.first.unref?.(); this.timer = setInterval(() => void this.look(), WATCH_INTERVAL); this.timer.unref?.(); }
   stop() { if (this.first) clearTimeout(this.first); if (this.timer) clearInterval(this.timer); }
-  private records(): Record<string, WatchRecord> { try { return load(this.root, FILE, z.record(z.string().max(64), record), {}); } catch { return {}; } }
+  /** One record that does not read (an older Trace, a damaged file) loses only its own task's history, never every task's. */
+  private records(): Record<string, WatchRecord> {
+    let raw: Record<string, unknown> = {}; try { raw = load(this.root, FILE, z.record(z.string().max(64), z.unknown()), {}); } catch { return {}; }
+    return Object.fromEntries(Object.entries(raw).flatMap(([id, value]) => { const parsed = record.safeParse(value); return parsed.success ? [[id, parsed.data]] : []; }));
+  }
   /** One look at every watched pull request. Never throws; a look still going when the next is due is not doubled. */
   async look(): Promise<void> {
     if (this.looking || this.deps.held()) return; this.looking = true;
@@ -101,7 +106,9 @@ export class PullRequestWatch {
     }
     const failed = pr.checks.filter((check) => check.bucket === 'fail'); const pending = pr.checks.some((check) => check.bucket === 'pending');
     if (failed.length) {
-      const key = `fail:${pr.head}:${failed.map((check) => check.name).sort().join('|')}`;
+      // The failing checks as a short fingerprint: their names can be long and many (a matrix), and a key over the saved
+      // limit (300) made the whole file unreadable, so everything was said again every 2 minutes.
+      const key = `fail:${pr.head.slice(0, 64)}:${createHash('sha256').update(failed.map((check) => check.name).sort().join('\n')).digest('hex').slice(0, 32)}`;
       if (item.said.includes(key) || quiet) { this.once(item, key); return; }
       const channel = task.sessionId ? this.deps.channel(task.sessionId) : 'stopped';
       if (channel === 'ready') {
