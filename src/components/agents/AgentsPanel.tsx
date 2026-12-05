@@ -40,7 +40,7 @@ export function AgentsPanel() {
       <article className="ui-card agents-add"><div className="ui-card-head"><Wand2 aria-hidden="true" /><h2>Add an agent</h2></div>
         <p>Type the program’s name. Trace reads its help and asks your Claude Code to fill in the details; you check them before saving.</p>
         <form className="hub-form" onSubmit={(event) => { event.preventDefault(); if (program.trim()) void draft(); }}>
-          <label>Program<input aria-label="Program to add" value={program} spellCheck={false} onChange={(event) => setProgram(event.target.value)} placeholder="aider, goose, opencode…" /></label>
+          <label>Program<input aria-label="Program to add" value={program} spellCheck={false} onChange={(event) => setProgram(event.target.value)} placeholder="aider, goose…" /></label>
           <div className="ui-actions"><button className="button primary" disabled={busy || !program.trim()}><Sparkles size={14} aria-hidden="true" />{busy ? 'Drafting… (up to 2 minutes)' : 'Draft it for me'}</button>
             <button type="button" className="button secondary" disabled={busy} onClick={() => setForm({ draft: { schema: 1, id: '', name: '', program: { command: program.trim() }, status: { quietSeconds: 4 } } })}><FilePlus2 size={14} aria-hidden="true" />Fill in the form myself</button></div>
         </form>

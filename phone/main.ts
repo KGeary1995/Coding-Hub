@@ -20,7 +20,7 @@ import type { ChannelEngine } from '../shared/types';
 import { PAIRING_PREFIX, type ChannelControl, type ChannelTranscript, type RemoteChannel, type RemoteChannelChange, type RemoteMe, type RemoteTask } from '../shared/remote';
 import { modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, chat, control, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, chat, control, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { dictationSupported, startDictation, withSpoken } from '../src/runtime/dictation';
@@ -111,11 +111,22 @@ function showTab(tab: Exclude<Tab, 'channels'>, settings = false) {
 /** The chat shown, as it was when it was drawn: it is drawn again when that chat starts, stops or restarts. */
 let shownChat: string | null = null;
 
-const state = (channel: RemoteChannel) => channel.attention ? 'waiting' : channel.running ? 'running' : channel.failed ? 'failed' : 'idle';
-/** The state in the words the computer's tiles use (src/state/channel-state.ts); the phone knows four of the seven. */
-const word = { waiting: 'Needs you', running: 'Working', failed: 'Failed', idle: 'Idle' } as const;
+const state = (channel: RemoteChannel) => channel.attention ? 'waiting' : channel.running && channel.done ? 'done' : channel.running ? 'running' : channel.failed ? 'failed' : 'idle';
+/** The state in the words the computer's tiles use (src/state/channel-state.ts); the phone knows five of the eight. */
+const word = { waiting: 'Needs you', done: 'Done', running: 'Working', failed: 'Failed', idle: 'Idle' } as const;
 /** The state as a badge in its colour: working in the engine's, as on the computer's tiles. */
-const badge = (channel: RemoteChannel, className = '') => { const now = state(channel); return h('span', { className: `badge ${{ waiting: 'waiting', running: channel.engine, failed: 'danger', idle: 'neutral' }[now]} ${className}` }, word[now]); };
+const badge = (channel: RemoteChannel, className = '') => { const now = state(channel); return h('span', { className: `badge ${{ waiting: 'waiting', done: 'done', running: channel.engine, failed: 'danger', idle: 'neutral' }[now]} ${className}` }, word[now]); };
+/**
+ * Showing a channel marked Done, with the phone in front, is looking at it: its Done clears on the computer and every
+ * other screen (herdr's shared "seen"). Once per run while it stays Done; a failed request is tried at the next change.
+ */
+let seenAsked = '';
+function seenHere() {
+  const channel = current ? channels.find((item) => item.sessionId === current) : undefined;
+  if (!channel?.done || document.visibilityState !== 'visible') { if (!channel?.done) seenAsked = ''; return; }
+  const key = `${channel.sessionId}:${channel.runId}`; if (key === seenAsked) return; seenAsked = key;
+  void seeChannel(channel.sessionId).catch(() => { seenAsked = ''; });
+}
 /** An engine's avatar, as on the computer's tiles. The SVG is fixed markup, not data. */
 /** A custom agent's is its initials on its colour (1.40.0), as on the computer's tiles; text, never markup. */
 function avatar(engine: RemoteChannel['engine'], agent?: RemoteChannel['agent']) {
@@ -821,7 +832,7 @@ async function showConversation(sessionId: string) {
 
 function renderChannel() {
   const channel = channels.find((item) => item.sessionId === current); if (!channel) return;
-  updateSwitcher();
+  updateSwitcher(); seenHere();
   const title = document.getElementById('channel-title');
   // Two lines, so the name keeps its room beside the channel's buttons: CH2 and the name, then the state and the account.
   title?.replaceChildren(h('span', { className: 'title-line' }, h('span', { className: 'chip', dataset: { engine: channel.engine } }, `CH${channel.channel}`), h('span', { className: 'title-name' }, channel.title)), h('span', { className: 'title-line' }, badge(channel, `state-${state(channel)}`), account(channel)));
@@ -930,7 +941,7 @@ window.addEventListener('resize', () => requestSize()); window.visualViewport?.a
 document.addEventListener('visibilitychange', () => {
   if (!current) return;
   // Coming back asks for nothing until the phone is touched (herdr: only use moves the size).
-  if (document.visibilityState === 'visible') { sentSize = ''; fitText(); }
+  if (document.visibilityState === 'visible') { sentSize = ''; fitText(); seenHere(); }
   else { void releaseChannel(current).catch(() => {}); sentSize = ''; holding = false; granted = false; }
 });
 /** Back at the front, or back online: a stream that died while the phone slept is replaced (after a moment for what was held up to arrive). */

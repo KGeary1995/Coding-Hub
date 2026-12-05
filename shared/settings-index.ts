@@ -7,7 +7,7 @@ import type { HubPreferences } from './hub';
  */
 export const SETTINGS_SECTIONS = [
   { id: 'general', title: 'General', about: 'How Trace looks, and what it does when it opens and closes.', fields: ['terminalFontSize', 'terminalFontFit', 'terminalWebGL', 'closeToTray', 'openAtLogin', 'quitWarning', 'backgroundRunner', 'resumeOnStart'] },
-  { id: 'agents', title: 'Agents', about: 'What agents may do by themselves, and the tools Trace gives them.', fields: ['safeActions', 'autoChecks', 'taskPullRequests', 'taskTools', 'channelTools', 'automaticMemory'] },
+  { id: 'agents', title: 'Agents', about: 'What agents may do by themselves, and the tools Trace gives them.', fields: ['safeActions', 'autoChecks', 'worktreeSetup', 'taskPullRequests', 'watchPullRequests', 'autoCleanup', 'taskTools', 'channelTools', 'automaticMemory'] },
   { id: 'alerts', title: 'Alerts and budget', about: 'When Trace tells you something, and how much you want to spend in a day.', fields: ['alerts', 'dailyTokens', 'dailyCost', 'limitWarning', 'prices'] },
   { id: 'devices', title: 'Phone and computers', about: 'Use Trace from your phone, and share settings and channels between your computers.', fields: ['driveDirectory', 'folderId', 'syncDevices'] },
   { id: 'data', title: 'Backup and data', about: 'Copies of what Trace keeps on this computer, and where it keeps it.', fields: [] },
@@ -36,7 +36,10 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { section: 'general', name: 'Start channels again when Trace opens', words: 'resume restore restart conversations' },
   { section: 'agents', name: 'Let agents run safe commands without asking', words: 'permissions approvals prompts allow' },
   { section: 'agents', name: 'Check the project after each agent turn', words: 'tests typecheck automatic checks build' },
+  { section: 'agents', name: 'Set up new worktrees before their agent starts', words: 'install dependencies npm ci pnpm yarn bun node_modules lockfile' },
   { section: 'agents', name: 'Open a pull request when a task is ready for review', words: 'github pr push commit branch' },
+  { section: 'agents', name: 'Watch each task\'s pull request', words: 'github pr checks ci review merge notify' },
+  { section: 'agents', name: 'Clean up finished work by itself', words: 'cleanup tidy worktree remove merged done archive' },
   { section: 'agents', name: 'Let agents read and update Tasks', words: 'task board tools' },
   { section: 'agents', name: 'Let agents see and message other channels', words: 'channel tools talk', advanced: true },
   { section: 'agents', name: 'Automatic shared memory for every project', words: 'handoff notes remember' },

@@ -90,6 +90,9 @@ export const sizeChannel = async (sessionId: string, runId: string, cols: number
 /** `keepalive`: sent as the phone is locked or the app put away, when a browser drops an ordinary request and the computer would keep the phone's size. */
 export const releaseChannel = (sessionId: string) => api('/api/size', { method: 'DELETE', body: JSON.stringify({ sessionId }), keepalive: true });
 
+/** The phone shows a channel marked Done: its Done clears on the computer and every other screen. A computer before seen state answers 404. */
+export const seeChannel = (sessionId: string) => api('/api/seen', { method: 'POST', body: JSON.stringify({ sessionId }) });
+
 /** Removes this phone from its computer and from every other computer it could reach directly. */
 export const unpair = async () => {
   await Promise.all(siblings.list().map((sibling) => api('/api/unpair', { method: 'POST' }, direct(sibling)).catch(() => {})));

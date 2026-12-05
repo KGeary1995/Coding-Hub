@@ -128,6 +128,47 @@ describe('a Claude run the background runner kept while Trace was closed', () =>
   });
 });
 
+describe('a side chat (a copy of a Claude conversation, --fork-session)', () => {
+  // Claude Code 2.1.337 writes the copy's transcript with every line of the conversation it came from, each with the same
+  // message id and time as there, then its own replies (checked live with haiku on 2026-12-05).
+  const fork = (parent: string) => ({ ...claude, chat: true, forkOf: parent }) as never;
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  const service = (root: string, home: string, lines: unknown[] = []) => { const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex')); telemetry.onLine = (_run, _config, raw) => { lines.push(raw); }; return telemetry; };
+  it('counts only its own replies, beside the run that wrote the conversation', async () => {
+    vi.useFakeTimers(); const { root, home, dir } = setup(); const telemetry = service(root, home);
+    const main = { runId: randomUUID(), sessionId: 'main', engine: 'claude' as const, cwd: '/project', pid: 1 }; const side = { ...main, runId: randomUUID(), sessionId: 'side-1', pid: 2 };
+    try {
+      fs.writeFileSync(path.join(dir, main.runId + '.jsonl'), reply('a', 100, 10, at(-60000)) + reply('b', 200, 20, at(-30000)));
+      telemetry.start(main, { ...claude, chat: true } as never); vi.advanceTimersByTime(750);
+      telemetry.start(side, fork(main.runId)); fs.writeFileSync(path.join(dir, side.runId + '.jsonl'), reply('a', 100, 10, at(-60000)) + reply('b', 200, 20, at(-30000)) + reply('c', 7, 3, at(5000)));
+      vi.advanceTimersByTime(750); await telemetry.end(side.runId);
+      expect(telemetry.runUsage(side.runId)).toMatchObject({ input: 7, output: 3, context: { used: 10 } });
+      expect(telemetry.runUsage(main.runId)).toMatchObject({ input: 300, output: 30 });
+    } finally { telemetry.close(); }
+  });
+  it('leaves the copied replies to the run that recorded them first by their message ids, even without their times', async () => {
+    vi.useFakeTimers(); const { root, home, dir } = setup(); const telemetry = service(root, home);
+    const main = { runId: randomUUID(), sessionId: 'main', engine: 'claude' as const, cwd: '/project', pid: 1 }; const side = { ...main, runId: randomUUID(), sessionId: 'side-1', pid: 2 };
+    try {
+      fs.writeFileSync(path.join(dir, main.runId + '.jsonl'), reply('a', 100, 10) + reply('b', 200, 20));
+      telemetry.start(main, claude); vi.advanceTimersByTime(750);
+      // Lines with no time are not known to be copies: the dedupe by message id keeps each reply with the main run.
+      telemetry.start(side, fork(main.runId)); fs.writeFileSync(path.join(dir, side.runId + '.jsonl'), reply('a', 100, 10) + reply('b', 200, 20) + reply('c', 7, 3));
+      vi.advanceTimersByTime(750); await telemetry.end(side.runId);
+      expect(telemetry.runUsage(side.runId)).toMatchObject({ input: 7, output: 3 }); expect(telemetry.runUsage(main.runId)).toMatchObject({ input: 300, output: 30 });
+    } finally { telemetry.close(); }
+  });
+  it('does not count a conversation Trace never recorded (made outside it) for the copy', async () => {
+    vi.useFakeTimers(); const { root, home, dir } = setup(); const lines: unknown[] = []; const telemetry = service(root, home, lines);
+    const side = { runId: randomUUID(), sessionId: 'side-1', engine: 'claude' as const, cwd: '/project', pid: 2 };
+    try {
+      telemetry.start(side, fork(randomUUID())); fs.writeFileSync(path.join(dir, side.runId + '.jsonl'), reply('old', 300000, 1, at(-3600000)) + reply('new', 5, 1, at(2000)));
+      vi.advanceTimersByTime(750); await telemetry.end(side.runId);
+      expect(telemetry.runUsage(side.runId)).toMatchObject({ input: 5, output: 1 }); expect(lines).toHaveLength(1);
+    } finally { telemetry.close(); }
+  });
+});
+
 describe('subagents started by a workflow', () => {
   it('count toward the run, apart from another workflow run\'s agent of the same name and from files that are not transcripts', async () => {
     vi.useFakeTimers(); const { root, home, dir } = setup(); const run = { runId: randomUUID(), sessionId: 's', engine: 'claude' as const, cwd: '/project', pid: 1 };

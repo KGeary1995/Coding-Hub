@@ -20,8 +20,8 @@ const REPLAYED = 40;
 const modelParts = (model: string) => { const at = model.lastIndexOf('-'); return at > 0 ? { model: model.slice(0, at), level: model.slice(at + 1) } : { model, level: '' }; };
 /**
  * The values of a session's `model` config option, its select's options flat (ACP lets them come in groups); null when
- * it has none. OpenCode 2.4.4 offers its models only so (no `models` object) and refuses `session/set_model` as "Method
- * not found": it takes `session/set_config_option` with `configId: "model"`, and answers with the options it now has.
+ * it has none. An agent may offer its models only so (no `models` object) and refuse `session/set_model` as "Method
+ * not found": it then takes `session/set_config_option` with `configId: "model"`, and answers with the options it now has.
  */
 const modelOption = (options: unknown) => {
   const option = (Array.isArray(options) ? options : []).map(record).find((item) => item.id === 'model'); if (!option) return null;

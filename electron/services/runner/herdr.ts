@@ -180,6 +180,8 @@ const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export class HerdrTerminals implements HeldTerminals, PtyOwner {
   private connection: HcConnection | null = null; private connecting: Promise<HcConnection> | null = null;
   private left = new Map<string, Facts>(); private listed: Promise<void> | null = null;
+  /** The runs whose terminals herdr-core kept while Trace was closed (labels.run). */
+  async keptRuns(): Promise<string[]> { await this.leftOver(); return [...this.left.values()].flatMap((facts) => facts.labels?.run ? [facts.labels.run] : []); }
   /** The names in hc's own environment (Unix), which a terminal would inherit unless unset (spawn). */
   private coreNames: Promise<string[]> | null = null;
   /** Sizes not yet kept as labels (sized), by terminal: kept at once when Trace lets go of hc (close). */

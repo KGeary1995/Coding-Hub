@@ -15,6 +15,11 @@ export interface ClaudeCLIEngineConfig {
   resumeId?: string;
   /** A chat channel: Claude Code in structured mode, drawn by Trace as a conversation (with images) instead of a terminal. */
   chat?: boolean;
+  /**
+   * A side chat: a copy of this conversation (`--resume <id> --fork-session`), so a side question starts from it
+   * and the conversation itself is left as it was. Never a channel of its own, and never saved with the workspace.
+   */
+  forkOf?: string;
   /** Absent selects the existing host CLI login; named profiles are host-owned IDs. */
   accountProfileId?: string;
   permissions?: PermissionLevel;
@@ -222,6 +227,8 @@ export interface StorageInfo {
   maxCompletedRuns: number;
   retentionDays: number;
 }
+/** An automatic copy of the saved workspace's layout (`workspace-backups/`): when it was taken, and how many channels it holds. */
+export interface LayoutBackup { savedAt: string; channels: number }
 
 export interface SessionHistoryRun {
   runId: string;

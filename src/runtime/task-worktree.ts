@@ -1,5 +1,5 @@
 import { MAX_CHANNELS } from '../../shared/schemas';
-import type { ManagedWorktree } from '../../shared/project-tools';
+import { setupNote, type ManagedWorktree, type WorktreeSetupResult } from '../../shared/project-tools';
 import { movedTask } from '../state/task-move';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { refreshWorktrees } from '../state/projects';
@@ -10,8 +10,7 @@ import type { SharedRules } from '../../shared/hub';
 
 /**
  * Project setup for a new worktree: the shared rules, applied to its CLAUDE.md and AGENTS.md as Save and apply would (a
- * launch there is refused without them). Dependencies are not installed: that runs project code, which the person does
- * themselves. Returns whether rules were applied.
+ * launch there is refused without them). Dependencies are installed next (installWorktree). Returns whether rules were applied.
  */
 export async function setUpWorktree(directory: string): Promise<boolean> {
   const rules = await hubCall<SharedRules>({ action: 'rules-read', directories: [directory] });
@@ -25,11 +24,25 @@ export async function setUpWorktree(directory: string): Promise<boolean> {
 }
 
 /**
+ * A new worktree's dependencies, installed by the host from its lockfile before its channel starts (worktree-setup.ts;
+ * Settings → Agents can turn it off). A request that fails counts as a failed setup: the channel still starts.
+ */
+export async function installWorktree(id: string): Promise<WorktreeSetupResult> {
+  try { const result = await window.codingHub!.projectTools({ action: 'worktree-setup', id }); return result.ok ? result.value as WorktreeSetupResult : { state: 'failed', command: null, summary: result.error.message }; }
+  catch { return { state: 'failed', command: null, summary: 'Trace could not run the setup.' }; }
+}
+/** Stops a worktree's setup; its channel then starts without the dependencies. */
+export function stopWorktreeSetup(id: string) { void window.codingHub?.projectTools({ action: 'worktree-setup-stop', id }); }
+/** What the person is told about a worktree's setup, after it. */
+export function setupText(result: WorktreeSetupResult) { return result.state === 'done' ? `Dependencies were installed (${result.command}).` : result.state === 'failed' ? `Setup failed: ${result.summary}` : result.summary; }
+
+/**
  * Starts a task in a worktree of its own, in one step: a new `coding-hub/<id>` branch from the folder's committed HEAD
  * (uncommitted changes are not copied), a new chat channel there, the task moved to it, then sent. Parallel tasks then
  * never edit the same files; combine the branches through normal Git review. Each step that fails says where it stopped.
+ * `settingUp` hears the worktree while its dependencies install, then null; a failed setup is the first line the agent reads after its task.
  */
-export async function startTaskInWorktree(id: string, engine: 'claude' | 'codex' | 'gemini') {
+export async function startTaskInWorktree(id: string, engine: 'claude' | 'codex' | 'gemini', settingUp?: (tree: ManagedWorktree | null) => void) {
   const task = useTaskStore.getState().tasks.find((item) => item.id === id); if (!task) throw new Error('This task is no longer here.');
   if (!window.codingHub) throw new Error('Worktrees need the desktop app.');
   if (useWorkspaceStore.getState().sessions.length >= MAX_CHANNELS) throw new Error(`Trace runs at most ${MAX_CHANNELS} channels. Close one first.`);
@@ -37,6 +50,8 @@ export async function startTaskInWorktree(id: string, engine: 'claude' | 'codex'
   if (!created.ok) throw new Error(`The worktree could not be created: ${created.error.message}`);
   const tree = created.value as ManagedWorktree;
   const ruled = await setUpWorktree(tree.directory);
+  settingUp?.(tree); let setup: WorktreeSetupResult;
+  try { setup = await installWorktree(tree.id); } finally { settingUp?.(null); }
   // A chat channel takes the task at once; a terminal would first show the CLI's folder-trust question.
   const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id));
   useWorkspaceStore.getState().addChatSession(engine);
@@ -48,6 +63,6 @@ export async function startTaskInWorktree(id: string, engine: 'claude' | 'codex'
   await startSession(channel.id);
   const started = useWorkspaceStore.getState().sessions.find((session) => session.id === channel.id);
   if (!started || started.status !== 'running') throw new Error(`The worktree ${tree.branch} and its channel are ready, but the channel did not start${started?.error ? `: ${started.error}` : ''}. The task waits in To do.`);
-  await sendTask(id);
-  return { ...tree, rulesApplied: ruled };
+  await sendTask(id, setupNote(setup));
+  return { ...tree, rulesApplied: ruled, setup };
 }

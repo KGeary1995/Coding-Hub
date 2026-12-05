@@ -41,7 +41,7 @@ const receivedSchema = z.object({ received: z.record(z.string().regex(AGENT_ID),
 const RECEIVED = 'agents-received.json';
 /** What a probe (version, help, model list) may take: 10 seconds and 64 KB of output. */
 export const PROBE_MS = 10_000; export const PROBE_BYTES = 64 * 1024;
-/** The most models a program's list gives (OpenCode 2.4.4 printed 177 for two providers); a linked computer takes up to 500. */
+/** The most models a program's list gives (one agent printed 177 for two providers); a linked computer takes up to 500. */
 const MAX_LISTED_MODELS = 300;
 /** Claude Code drafting a definition: at most two minutes. */
 export const DRAFT_MS = 120_000;

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage } from '../../../shared/chat';
 import type { ChatStream } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
@@ -9,7 +10,7 @@ const shorten = (value: string) => value.length > TOOL_RESULT_LIMIT ? value.slic
 const record = (value: unknown) => (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
 
 /** How a Codex thread starts: the model and reasoning chosen for the channel, and a saved thread to resume. */
-export interface CodexThreadOptions { cwd: string; model: string; reasoningEffort: string | null; resumeId?: string; permissions?: PermissionLevel }
+export interface CodexThreadOptions { cwd: string; model: string; reasoningEffort: string | null; resumeId?: string; permissions?: PermissionLevel; /** Where a steered message's id comes from (random); a replay gives the same ones (runner step 2). */ ids?: () => string }
 /** Codex's approval policy and sandbox per level (the app server's names); `ask` keeps what Codex started with. */
 const APPROVAL = { edits: 'on-request', full: 'never' } as const;
 const SANDBOX = { edits: 'workspace-write', full: 'danger-full-access' } as const;
@@ -39,6 +40,18 @@ export class CodexStream implements ChatStream {
   private failed: string | null = null;
   /** Stop was pressed before Codex named the turn; it is interrupted as soon as it has an id. */
   private interruptWanted = false;
+  /** A turn of Trace's is under way: from turn/start (or a compaction) until it ends. */
+  private turning = false;
+  /**
+   * Messages sent while a turn runs, by the id Trace gives each. Checked against codex-cli 0.171 (2026-12-05): turn/steer
+   * (threadId, expectedTurnId, clientUserMessageId, input) answers `{ turnId }` and the message joins that turn; Codex
+   * echoes it as a `userMessage` item whose `clientId` is that id when it takes it in. With no turn running, or another
+   * one, it answers an error (-32600). An accepted message the turn ended without taking in (Stop) is dropped by Codex,
+   * so Trace sends it as the next turn (as Claude answers a message waiting at Stop, 1.56.0).
+   * `waiting`: not sent yet; `steering`: its answer not come; `joined`: accepted, not yet taken in.
+   * A turn that ends with any left does not end the reply: they start the next turn (next), as with Claude.
+   */
+  private steered = new Map<string, { input: unknown[]; state: 'waiting' | 'steering' | 'joined' }>();
   private readOnly = false; private policyChanged = false;
   private level: BasicLevel;
   /**
@@ -82,38 +95,68 @@ export class CodexStream implements ChatStream {
   }
   /** Codex compacts a thread as a turn of its own (thread/compact/start, then turn/started and turn/completed: `done`). */
   compact() {
-    const go = () => { this.turnId = null; this.interruptWanted = false; this.active = true; this.request('thread/compact/start', { threadId: this.threadId }, (response) => { if (response.error) { this.active = false; this.emit({ type: 'done', isError: true, error: text(record(response.error).message) || 'Codex did not compact the conversation.' }); } }); };
+    const go = () => { this.turnId = null; this.interruptWanted = false; this.active = true; this.turning = true; this.request('thread/compact/start', { threadId: this.threadId }, (response) => { if (response.error) { this.active = false; this.turning = false; this.end(true, text(record(response.error).message) || 'Codex did not compact the conversation.'); } }); };
     if (this.failed) { this.emit({ type: 'done', isError: true, error: `${this.failed} Restart the channel to try again.` }); return; }
     if (this.threadId) go(); else this.queued.push(go);
   }
   send(message: string, images: ChatImage[]) {
-    const go = () => {
-      const input = [...images.map((image) => ({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` })), ...(message ? [{ type: 'text', text: message, text_elements: [] }] : [])];
-      this.turnId = null; this.interruptWanted = false; this.active = true;
-      // The sandbox and approval policy carry over to later turns, so they are sent whenever they changed
-      // (read-only for a Round Table reviewer, or the person's permission level).
-      const sentLevel = this.policyChanged ? this.level : null; const policy = this.policyChanged ? this.policy() : {}; this.policyChanged = false;
-      this.request('turn/start', { threadId: this.threadId, input, ...policy }, (response) => {
-        const turn = record(record(response.result).turn);
-        if (response.error) {
-          if (sentLevel !== null) {
-            // The turn (and the policy with it) was refused: Codex is still on what it last accepted. The next turn sends
-            // the policy again, and a level changed for this turn goes back, unless the person chose another meanwhile.
-            this.policyChanged = true;
-            if (sentLevel !== this.applied && this.level === sentLevel) { this.level = this.applied; this.emit({ type: 'notice', text: `Codex did not take the new permissions: ${text(record(response.error).message) || 'it refused them'}.` }); this.emit({ type: 'permissions', level: this.applied }); }
-          }
-          this.active = false; this.emit({ type: 'done', isError: true, error: text(record(response.error).message) || 'Codex did not accept the message.' });
-        }
-        else { if (sentLevel !== null) this.applied = sentLevel; if (text(turn.id)) this.started(text(turn.id)); }
-      });
-    };
+    const input = [...images.map((image) => ({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` })), ...(message ? [{ type: 'text', text: message, text_elements: [] }] : [])];
+    // A turn under way: the message joins it (turn/steer), as a message sent during Claude's reply does.
+    // Between turns while an earlier message's steer has no answer yet, it waits behind that one (next), keeping their order.
+    const go = () => { if (this.turning || this.steered.size) { this.steered.set((this.options.ids ?? randomUUID)(), { input, state: 'waiting' }); this.steer(); } else this.begin(input); };
     if (this.failed) { this.emit({ type: 'done', isError: true, error: `${this.failed} Restart the channel to try again.` }); return; }
     if (this.threadId) go(); else this.queued.push(go);
   }
-  /** The turn has an id (from turn/start's reply or the turn/started notification): a Stop pressed meanwhile applies. */
+  private begin(input: unknown[]) {
+    this.turnId = null; this.interruptWanted = false; this.active = true; this.turning = true;
+    // The sandbox and approval policy carry over to later turns, so they are sent whenever they changed
+    // (read-only for a Round Table reviewer, or the person's permission level).
+    const sentLevel = this.policyChanged ? this.level : null; const policy = this.policyChanged ? this.policy() : {}; this.policyChanged = false;
+    this.request('turn/start', { threadId: this.threadId, input, ...policy }, (response) => {
+      const turn = record(record(response.result).turn);
+      if (response.error) {
+        if (sentLevel !== null) {
+          // The turn (and the policy with it) was refused: Codex is still on what it last accepted. The next turn sends
+          // the policy again, and a level changed for this turn goes back, unless the person chose another meanwhile.
+          this.policyChanged = true;
+          if (sentLevel !== this.applied && this.level === sentLevel) { this.level = this.applied; this.emit({ type: 'notice', text: `Codex did not take the new permissions: ${text(record(response.error).message) || 'it refused them'}.` }); this.emit({ type: 'permissions', level: this.applied }); }
+        }
+        this.active = false; this.turning = false; this.end(true, text(record(response.error).message) || 'Codex did not accept the message.');
+      }
+      else { if (sentLevel !== null) this.applied = sentLevel; if (text(turn.id)) this.started(text(turn.id)); }
+    });
+  }
+  /** Sends the messages waiting to join the running turn, once Codex has named it. */
+  private steer() {
+    const turnId = this.turnId; if (!turnId) return;
+    for (const [id, message] of this.steered) {
+      if (message.state !== 'waiting') continue; message.state = 'steering';
+      this.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, clientUserMessageId: id, input: message.input }, (response) => {
+        if (this.steered.get(id) !== message) return;
+        // Refused (the turn ended first, a compaction, or a Codex without turn/steer) or accepted by a turn that has ended
+        // since: it starts the next turn instead.
+        message.state = response.error || this.turnId !== turnId ? 'waiting' : 'joined';
+        if (!this.turning) this.next();
+      });
+    }
+  }
+  /** Messages no turn took in start the next one, together, once every steer has its answer. */
+  private next() {
+    const left = [...this.steered.values()]; if (left.some((message) => message.state === 'steering')) return;
+    this.steered.clear(); if (left.length) this.begin(left.flatMap((message) => message.input));
+  }
+  /** A turn ended. With a message it did not take in, the reply goes on with that message (after Stop or an error too, and the thread says so). */
+  private end(isError: boolean, error: string | null) {
+    if (!this.steered.size) { this.emit({ type: 'done', isError, error }); return; }
+    for (const message of this.steered.values()) if (message.state === 'joined') message.state = 'waiting';
+    if (isError) this.emit({ type: 'notice', text: `${error === 'Interrupted.' ? 'Stopped.' : error} Codex goes on with the message you sent since.` });
+    this.next();
+  }
+  /** The turn has an id (from turn/start's reply or the turn/started notification): a Stop pressed meanwhile applies, and messages sent meanwhile join it. */
   private started(turnId: string) {
     if (this.turnId === turnId) return; this.turnId = turnId;
     if (this.interruptWanted) { this.interruptWanted = false; this.interrupt(); }
+    else this.steer();
   }
   answer(requestId: string, allow: boolean, allowEdits = false) {
     const approval = this.approvals.get(requestId); if (!approval) return false;
@@ -161,16 +204,16 @@ export class CodexStream implements ChatStream {
       } else this.line({ id: message.id, error: { code: -32601, message: `Trace does not handle ${method}.` } });
       return;
     }
-    if (method === 'turn/started') { this.active = true; const id = text(record(params.turn).id); if (id) this.started(id); return; }
+    if (method === 'turn/started') { this.active = true; this.turning = true; const id = text(record(params.turn).id); if (id) this.started(id); return; }
     if (!this.active && (method === 'item/agentMessage/delta' || method === 'item/started' || method === 'item/completed')) return;
     if (method === 'item/agentMessage/delta') { this.emit({ type: 'delta', messageId: text(params.itemId), text: text(params.delta) }); return; }
     if (method === 'item/started' || method === 'item/completed') { this.item(record(params.item), method === 'item/completed'); return; }
     if (method === 'turn/completed') {
       const turn = record(params.turn); const failed = turn.status === 'failed';
-      this.turnId = null; this.interruptWanted = false; this.active = false;
+      this.turnId = null; this.interruptWanted = false; this.active = false; this.turning = false;
       // Approvals belong to their turn: one that ended (an interruption, say) leaves nothing to approve.
       this.close();
-      this.emit({ type: 'done', isError: failed || turn.status === 'interrupted', error: failed ? text(record(turn.error).message) || 'Codex ended the turn with an error.' : turn.status === 'interrupted' ? 'Interrupted.' : null });
+      this.end(failed || turn.status === 'interrupted', failed ? text(record(turn.error).message) || 'Codex ended the turn with an error.' : turn.status === 'interrupted' ? 'Interrupted.' : null);
       return;
     }
     if (method === 'error') { const error = record(params.error); if (text(error.message)) this.emit({ type: 'notice', text: text(error.message) }); }
@@ -180,6 +223,8 @@ export class CodexStream implements ChatStream {
   private item(item: Record<string, unknown>, completed: boolean) {
     const id = text(item.id);
     switch (item.type) {
+      // A message of Trace's taken into the turn: a steered one (its clientId) is answered by this turn.
+      case 'userMessage': this.steered.delete(text(item.clientId)); return;
       case 'agentMessage': if (completed && text(item.text)) this.emit({ type: 'assistant', messageId: id, blocks: [{ type: 'text', text: text(item.text) }] }); return;
       case 'reasoning': {
         const summary = (Array.isArray(item.summary) ? item.summary : []).map(text).filter(Boolean).join('\n\n');

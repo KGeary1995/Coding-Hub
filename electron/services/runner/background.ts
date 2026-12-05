@@ -39,6 +39,8 @@ export class BackgroundRunner implements HeldTerminals {
 
   /** The channels whose terminals kept running while Trace was closed. Only asks a runner that is already running. */
   async kept(): Promise<string[]> { await this.leftOver(); return [...this.left.keys()]; }
+  /** Their runs. Called before any is taken up (auto-memory's start), so none has left `left` yet. */
+  async keptRuns(): Promise<string[]> { await this.leftOver(); return [...this.left.values()].flatMap((terminal) => { const runId = (terminal.meta as HeldMeta | undefined)?.session?.runId; return typeof runId === 'string' ? [runId] : []; }); }
 
   /**
    * What Trace's MCP servers (shared memory, channel tools) run with on Windows: the kit's copy of Electron, never

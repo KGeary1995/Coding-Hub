@@ -6,8 +6,9 @@ import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat'
 import type { ChatReplay } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, useChatStore } from '../../state/chat-store';
-import { AGENT, ChainBar, EMPTY, joinsReply, readImage, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
+import { AGENT, ChainBar, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
 import { followSeats, joinNames, seatRun, seatViews, tableSeatIds } from './seat-view';
+import { QuoteButton, useQuoteInto } from './Quote';
 
 /**
  * A chat channel that runs on another device's computer: on the phone, and in another computer's tab on the desktop. The
@@ -61,6 +62,8 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
   const [text, setText] = useState(''); const [images, setImages] = useState<ChatImage[]>([]); const [error, setError] = useState(''); const [sending, setSending] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const [away, setAway] = useState(false); const file = useRef<HTMLInputElement>(null); const input = useRef<HTMLTextAreaElement>(null);
+  /** Words quoted from a reply join the message box below what is written, as on the computer (Quote.tsx). */
+  const root = useRef<HTMLDivElement>(null); const { quote, note } = useQuoteInto(input, text, setText);
   // Every seat's events are followed while the table is open.
   useEffect(() => follow && hiddenIds.length ? followSeats(follow, hiddenIds) : undefined, [hiddenKey, follow]);
   const [listening, setListening] = useState(false); const stopListening = useRef<(() => void) | null>(null);
@@ -77,7 +80,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
   const live = running && runId !== null;
   const act = async (request: ChatRequest) => { setError(''); try { await send(request); return true; } catch (e) { setError((e as Error).message); return false; } };
   /** Requests Claude is waiting on here (not at a table): a message written now declines them, saying why, as on the computer. */
-  const declining = !table && joinsReply(engine) && live ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
+  const declining = !table && declinesWithMessage(engine) && live ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
   const submit = async () => {
     const message = text.trim(); if (!live || sending || (!message && !images.length) || (chat.busy && !table && !joinsReply(engine))) return;
     setSending(true); pinned.current = true;
@@ -108,7 +111,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
   /** The message box's hint, then shorter forms for a narrow tile or the phone (useHint). */
   const placeholder = useHint(input, !live ? ['Not running'] : hierarchy ? (table?.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : ['Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? ['Or write here to decline and say why', 'Decline and say why'] : [`Message ${agent}`]);
 
-  return <div className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}`}>
+  return <div ref={root} className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}`}>
     {table && runId && hierarchy && <ChainBar table={table} busy={busy} plannerName="The planner" builderName="The builder" onRequest={(request) => void act({ ...request, sessionId, runId })} />}
     {table && runId && !hierarchy && <TableBar leadEngine={engine} table={table} busy={busy} onRequest={(request) => void act({ ...request, sessionId, runId })} />}
     <div className="chat-thread" ref={scroller} role="log" aria-label="Conversation" aria-live="polite" onScroll={(event) => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; setAway(!pinned.current); }}>
@@ -121,6 +124,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
     <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button type="button" aria-label={`Remove image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={11} /></button></li>)}</ul>}
       {error && <p className="chat-notice error" role="alert">{error}</p>}
+      {note && <p className="chat-notice" role="status">{note}</p>}
       <div className="chat-input-row">
         <button type="button" className="chat-icon" aria-label="Attach images or take a photo" disabled={!live} onClick={() => file.current?.click()}><ImagePlus size={18} /></button>
         {openTable && !table && live && <button type="button" className="chat-icon" aria-label={`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`} title={opening ? 'Adding the other agent…' : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={() => { setOpening(true); setError(''); void openTable().then((failure) => { setOpening(false); if (failure) setError(failure); }); }}><Users size={18} /></button>}
@@ -133,6 +137,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
         {(!busy || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!live || sending || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine))}><Send size={18} /></button>}
       </div>
     </form>
+    <QuoteButton root={root} onQuote={quote} disabled={!live} />
     {viewing && <div className="phone-image" role="dialog" aria-label="Image"><button type="button" className="button secondary" onClick={() => setViewing(null)}>Close</button><img src={viewing} alt="" /></div>}
   </div>;
 }

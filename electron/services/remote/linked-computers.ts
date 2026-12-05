@@ -29,7 +29,7 @@ type Link = z.infer<typeof linkSchema>;
 /** The most computers one Trace links. */
 export const LINK_LIMIT = 20;
 const limitReached = () => new HubError('LINK_LIMIT', `Trace links at most ${LINK_LIMIT} computers. Unlink one in Settings → Other computers, then link again.`);
-const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.number().int(), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), runId: z.string().max(100).nullable(), running: z.boolean(), attention: z.string().max(2000).nullable(), cols: dimensions.cols.nullable().catch(null), rows: dimensions.rows.nullable().catch(null), topic: z.string().max(200).optional(), failed: z.string().max(300).optional(), coaching: z.object({ id: z.uuid(), tips: z.array(z.string().max(500)).max(4), review: z.object({ advice: z.string().max(2000), rewrite: z.string().max(8000) }).nullable() }).optional(), chat: z.literal(true).optional(), table: z.enum(['claude', 'codex', 'gemini']).optional(), account: z.object({ name: z.string().min(1).max(120), tone: z.number().int().min(0).max(20) }).optional(),
+const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.number().int(), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), runId: z.string().max(100).nullable(), running: z.boolean(), attention: z.string().max(2000).nullable(), cols: dimensions.cols.nullable().catch(null), rows: dimensions.rows.nullable().catch(null), topic: z.string().max(200).optional(), failed: z.string().max(300).optional(), done: z.literal(true).optional(), coaching: z.object({ id: z.uuid(), tips: z.array(z.string().max(500)).max(4), review: z.object({ advice: z.string().max(2000), rewrite: z.string().max(8000) }).nullable() }).optional(), chat: z.literal(true).optional(), table: z.enum(['claude', 'codex', 'gemini']).optional(), account: z.object({ name: z.string().min(1).max(120), tone: z.number().int().min(0).max(20) }).optional(),
   // A custom agent's channel (1.40.0) and how it looks: without it, its channels were dropped here. No `preview`: GET /api/preview is for this computer's own channels.
   agent: z.object({ id: z.string().regex(AGENT_ID), name: z.string().min(1).max(120), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), initials: z.string().min(1).max(4), chat: z.literal(true).optional(), chatOnly: z.literal(true).optional() }).optional() });
 /** Another computer's conversation list (its RemoteHistoryItem[], at most HISTORY_LIMIT there): the key as /api/history-resume takes it, long titles cut. */
@@ -389,6 +389,14 @@ export class LinkedComputers implements RemoteRelay {
     const read = SETTINGS_SCHEMA.safeParse(body); if (!read.success) throw new HubError('LINK_FAILED', `${link.name} sent channel settings Trace could not read.`);
     return read.data;
   }
+  /**
+   * The person looked at that computer's channel here (its tile on the computer's tab, or a phone of this computer): its
+   * Done clears there and on every device. A Trace there without seen state answers 404, which changes nothing.
+   */
+  async seen(id: string, sessionId: string) {
+    try { await this.request(this.linked(id), 'api/seen', { method: 'POST', body: JSON.stringify({ sessionId }), signal: AbortSignal.timeout(15000) }); }
+    catch (error) { if (!(error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message))) throw error; }
+  }
   async control(id: string, sessionId: string, control: ChannelControl) { await this.request(this.linked(id), 'api/control', { method: 'POST', body: JSON.stringify({ sessionId, control }), signal: AbortSignal.timeout(60000) }); }
   /** A phone key from a linked computer for one of this computer's phones, so the phone can reach it directly. */
   async phoneKey(id: string, name: string, relayKey: string) {
@@ -469,6 +477,11 @@ export class LinkedComputers implements RemoteRelay {
     const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === request.sessionId));
     if (!connection) throw new HubError('LINK_CHANNEL', 'That channel’s computer is not connected.');
     await this.chat(connection.link.id, request);
+  }
+  async relaySeen(sessionId: string) {
+    const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId));
+    if (!connection) throw new HubError('LINK_CHANNEL', 'That channel’s computer is not connected.');
+    await this.seen(connection.link.id, sessionId);
   }
   relayChatReplay(sessionId: string): ChatReplay | null {
     const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId));

@@ -7,6 +7,7 @@ import { promptFits } from '../../shared/agent-definition';
 import { refreshLinked, routeLinkedEvent } from './linked-terminals';
 import { linkedChatKey, receiveChat, receiveReplay } from '../components/chat/RemoteChat';
 import { archiveFindings, forgetTable, rememberTable, restoreTables } from './round-table';
+import { sideEvent, watchSideChats } from './side-chat';
 import { applyChatEvent, chatEnded, chatStarted } from '../state/chat-store';
 import { arrangeTiles, channelsFullNote, channelsOf, createSession, hiddenSeats, resumeConfig, RESUMED_TITLE, leadOf, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
 import { focusTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, terminalDimensions } from './terminals';
@@ -46,6 +47,8 @@ export function seenOnReturn() {
   const state = useWorkspaceStore.getState(); if (state.activeView !== 'workspace') return;
   const id = document.activeElement?.closest('.session-tile')?.getAttribute('data-session'); if (id) state.markSeen(id);
 }
+/** The channels showing Done, as phones and linked computers are told of them (looking at one there clears it here: onChannelSeen). */
+export function doneChannels(sessions: Session[]) { return channelsOf(sessions).filter((session) => session.unseen && session.status === 'running').map((session) => session.id); }
 function turnDone(sessionId: string) {
   guideTurnEnded();
   const state = useWorkspaceStore.getState(); if (!channelsOf(state.sessions).some((session) => session.id === sessionId)) return;
@@ -90,6 +93,21 @@ export async function refreshSynced() {
   store.setUsage([...merged, ...store.usage.filter((record) => !record.machine && !fetched.has(record.runId))]);
 }
 
+/** Loads the saved workspace again (after a layout backup was restored); null until the window has tried once. */
+let reloadWorkspace: (() => void) | null = null;
+/**
+ * Restores the newest automatic layout backup that reads, while the saved workspace cannot be read. The host asks the
+ * person first and keeps the unreadable copy; the workspace is then loaded again. Returns why it could not, or null.
+ */
+export async function restoreLayout(): Promise<string | null> {
+  const host = window.codingHub; if (!host) return 'Restoring a layout needs the desktop app.';
+  try {
+    const result = await host.restoreLayoutBackup(); if (!result.ok) return result.error.message;
+    if (result.value) { useWorkspaceStore.setState({ layoutBackup: null }); reloadWorkspace?.(); }
+    return null;
+  } catch { return 'The layout backup could not be restored.'; }
+}
+
 export function useNativeHost() {
   const sessions = useWorkspaceStore((state) => state.sessions);
   useEffect(() => {
@@ -123,12 +141,16 @@ export function useNativeHost() {
       if (envelope.event.type === 'table' && envelope.event.closed) void forgetTable(envelope.sessionId); });
     // A saved Round Table is opened again once both of its chats run (after a restart).
     const unsubscribeTables = useWorkspaceStore.subscribe(restoreTables);
+    // A side chat closes with its channel's run.
+    const unsubscribeSides = watchSideChats();
     const stopRecent = rememberProjects();
     const stopTasks = startTaskAutomation();
     // A closed Round Table's findings that could not be written to shared memory stay with its channel (Needs you lists
     // them, with Save to memory): they are tried again every few minutes, so a Drive folder that came back needs no click.
     const findingsTimer = setInterval(() => { const sessions = useWorkspaceStore.getState().sessions; for (const session of sessions) { const record = session.roundTable; if (record?.findings?.length && !hiddenSeatIds(record, session.id).some((seat) => sessions.some((other) => other.id === seat))) void forgetTable(session.id); } }, 5 * 60000);
     const unsubscribe = host.onSessionEvent((event) => {
+      // A side chat's run has no channel: its start and end go to its panel.
+      if (sideEvent(event)) { routeTerminalEvent(event); return; }
       // A chat's turn end also comes as its 'done' (chatTurnDone), which asks for the handoff: asked twice, a turn counted
       // twice, and the wait for the saved handoff (three turns) gave up after one and a half.
       if (event.type === 'answered' && event.finished) { turnDone(event.sessionId); taskTurnDone(event.sessionId); const ended = useWorkspaceStore.getState().sessions.find((item) => item.id === event.sessionId); if (!ended || !isChatRun(ended.config)) void askForHandoff(event.sessionId).catch(() => {}); }
@@ -149,6 +171,12 @@ export function useNativeHost() {
     const unsubscribeLinkedChat = host.onLinkedChatEvent((event) => { const keyOf = linkedChatKey(event.id); if (event.type === 'chat') receiveChat(event.envelope, keyOf); else receiveReplay(event.replay, keyOf); });
     const unsubscribeCoaching = host.onCoachingEvent(receiveTip); void loadLiveCoaching();
     window.addEventListener('focus', seenOnReturn);
+    // "Seen" is shared (herdr's idea): the host publishes which channels show Done, and a phone or linked computer that
+    // looks at one clears it here. The whole set goes each time it changes, so a reloaded window also clears what it no longer shows.
+    let shownDone: string | null = null;
+    const publishDone = (state: ReturnType<typeof useWorkspaceStore.getState>) => { const ids = doneChannels(state.sessions); const key = ids.join('\n'); if (key === shownDone) return; shownDone = key; void host.channelsDone({ sessionIds: ids }).catch(() => { shownDone = null; }); };
+    publishDone(useWorkspaceStore.getState()); const unsubscribeDone = useWorkspaceStore.subscribe(publishDone);
+    const unsubscribeSeen = host.onChannelSeen((sessionId) => useWorkspaceStore.getState().markSeen(sessionId));
     const unsubscribeChecks = host.onAutoCheckEvent(receiveAutoCheck); const unsubscribeUndo = host.onUndoEvent(receiveUndo);
     // App preview (1.39.0): addresses channels printed, and the open preview's state; read once for a reloaded window.
     const unsubscribePreview = host.onPreviewEvent(receivePreview); void loadPreviews();
@@ -167,9 +195,15 @@ export function useNativeHost() {
     const unsubscribeFlush = host.onWorkspaceFlush((requestId) => {
       void host.finishWorkspaceFlush({ requestId, ...(loaded ? { workspace: savedWorkspace() } : {}) }).catch(() => {});
     });
-    void host.loadWorkspace().then((result) => {
-      if (cancelled) return;
-      if (!result.ok) { useWorkspaceStore.setState({ persistenceReady: true, persistenceStatus: 'error', persistenceError: result.error.message }); return; }
+    const load = () => host.loadWorkspace().then((result) => {
+      if (cancelled || loaded) return;
+      if (!result.ok) {
+        useWorkspaceStore.setState({ persistenceReady: true, persistenceStatus: 'error', persistenceError: result.error.message });
+        // The newest automatic layout backup that reads is offered in the notice (restoreLayout); restoring is the person's choice.
+        void host.layoutBackup().then((found) => { if (!cancelled) useWorkspaceStore.setState({ layoutBackup: found.ok ? found.value : null }); }).catch(() => {});
+        return;
+      }
+      useWorkspaceStore.setState({ layoutBackup: null });
       useWorkspaceStore.getState().hydrate(result.value.workspace, result.value.info, result.value.removedChannels, result.value.rootDirectory);
       loaded = true;
       // Channels that were running come back first; Start in order then runs only if none did (src/runtime/start-order.ts).
@@ -197,8 +231,9 @@ export function useNativeHost() {
     }).catch(() => {
       if (!cancelled) useWorkspaceStore.setState({ persistenceReady: true, persistenceStatus: 'error', persistenceError: 'The saved workspace could not be loaded. Automatic saving is disabled.' });
     });
+    void load(); reloadWorkspace = () => { void load(); };
     void refreshEngines();
-    return () => { cancelled = true; window.removeEventListener('focus', seenOnReturn); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribePreview(); };
+    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribePreview(); };
   }, []);
   useEffect(() => { releaseRemovedTerminals(sessions.map((session) => session.id)); }, [sessions]);
 }

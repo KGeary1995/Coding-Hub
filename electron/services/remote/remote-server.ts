@@ -116,6 +116,8 @@ export interface RemoteRelay {
   relayChat?(request: ChatRequest): Promise<void>;
   /** A linked computer's chat's recent events, as this computer received them; null when none of them runs it. */
   relayChatReplay?(sessionId: string): ChatReplay | null;
+  /** One of this computer's phones looked at a linked computer's channel: its Done clears there. */
+  relaySeen?(sessionId: string): Promise<void>;
 }
 /**
  * `held` collects what is sent while a phone waits for its channel's screen, so nothing arrives ahead of it. A linked
@@ -161,6 +163,7 @@ const HANDOFF_INTERVAL = 5000;
 const phoneKeySchema = z.object({ name: z.string().max(200), relayKey: z.string().min(1).max(100) }).strict();
 const phoneKeyRevokeSchema = z.object({ relayKey: z.string().min(1).max(100) }).strict();
 const computerKeySchema = z.object({ id: z.uuid() }).strict();
+const seenSchema = z.object({ sessionId: z.string().min(1).max(100) }).strict();
 /** JSON for one server-sent event line. U+2028/U+2029 are escaped: JSON allows them raw, but phone and computer apps
  * from before 1.11.4 read events with a pattern that ends lines there, which broke the stream. */
 export const eventJSON = (value: unknown) => JSON.stringify(value).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -236,6 +239,13 @@ export class RemoteServer {
   private attention = new Map<string, { runId: string; message: string }>();
   /** Why a channel's last run stopped with an error, until it starts again; linked computers alert on it. */
   private failures = new Map<string, string>();
+  /**
+   * Channels whose agent finished a turn nobody has looked at yet: the window's Done, which it sets (`setDone`). Looking
+   * at one on a phone or a linked computer's tab clears it here and in the window (`onSeen`), as herdr's seen state does.
+   */
+  private done = new Set<string>();
+  /** A phone or linked computer looked at a channel of this computer: the window clears its Done. */
+  onSeen: (sessionId: string) => void = () => {};
   private pairing: { code: string; expires: number; attempts: number; kind: RemoteDeviceKind } | null = null;
   private relay: RemoteRelay | null = null;
   /** This Trace's version, told to each phone as its stream opens, so the phone app reloads itself after an update (it is saved on the phone and would otherwise stay the old one until reloaded by hand). */
@@ -496,7 +506,7 @@ export class RemoteServer {
     if (event.type === 'started' || event.type === 'exit') { this.phoneSizes.delete(event.sessionId); this.wants.delete(event.sessionId); }
     if (event.type === 'started') {
       this.forget(event.sessionId); if (this.server) this.mirror(event.sessionId, event.runId);
-      this.attention.delete(event.sessionId); this.failures.delete(event.sessionId); this.broadcastChannels(); return;
+      this.attention.delete(event.sessionId); this.failures.delete(event.sessionId); this.done.delete(event.sessionId); this.broadcastChannels(); return;
     }
     if (event.type === 'data') { this.output(event.sessionId, event.runId, event.data); return; }
     if (event.type === 'attention') {
@@ -511,8 +521,16 @@ export class RemoteServer {
     // A run that failed carries a diagnostic; a run the person stopped does not.
     if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic) this.failures.set(event.sessionId, event.diagnostic.split('\n')[0].slice(0, 160));
     if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic && this.server) void this.alert(event.sessionId, 'failed', `${this.channelLabel(event.sessionId)} stopped with an error`, event.diagnostic.split('\n')[0].slice(0, 160)).catch(() => {});
+    if (event.type === 'exit') this.done.delete(event.sessionId);
     if (event.type === 'answered' || event.type === 'exit') { this.attention.delete(event.sessionId); this.broadcastChannels(); }
   }
+  /** The channels the window shows as Done now (the whole set each time); phones and linked computers are told of a change. */
+  setDone(sessionIds: string[]) {
+    const next = new Set(sessionIds); if (next.size === this.done.size && [...next].every((id) => this.done.has(id))) return;
+    this.done = next; this.broadcastChannels();
+  }
+  /** Someone looked at one of this computer's channels elsewhere: its Done clears for every device, and in the window. */
+  private seen(sessionId: string) { if (this.done.delete(sessionId)) this.broadcastChannels(); this.onSeen(sessionId); }
   /**
    * Every chat event the owning window gets: kept for replay, and sent to phones following that channel and to linked
    * computers (which pass it on to their own phones and tabs).
@@ -556,6 +574,7 @@ export class RemoteServer {
     for (const id of this.chats.sessionIds()) if (!current.has(id)) this.chats.forget(id);
     for (const id of [...this.attention.keys()]) if (!current.has(id)) this.attention.delete(id);
     for (const id of [...this.failures.keys()]) if (!current.has(id)) this.failures.delete(id);
+    for (const id of [...this.done]) if (!current.has(id)) this.done.delete(id);
     for (const key of [...this.alerted.keys()]) if (!current.has(key.slice(0, key.lastIndexOf(':')))) this.alerted.delete(key);
     if (this.channelsTimer || !this.streams.size) return;
     this.channelsTimer = setTimeout(() => { this.channelsTimer = null; if (JSON.stringify(this.channels()) !== this.sentChannels) this.broadcastChannels(); }, 250);
@@ -657,7 +676,7 @@ export class RemoteServer {
       const seatRun = seat ? running.get(seat.id) : undefined; const seatWaiting = seat ? this.attention.get(seat.id) : undefined;
       const waiting = run && own?.runId === run.runId ? own : seat && seatRun && seatWaiting?.runId === seatRun.runId ? { runId: run?.runId ?? '', message: `${seat.engine === 'codex' ? 'Codex' : seat.engine === 'gemini' ? 'Gemini' : 'Claude'}: ${seatWaiting.message}` } : undefined;
       const topic = run?.title ? sessionTopic(run.title, session.engine, session.title) : null;
-      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}) };
+      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}) };
     });
     if (kind !== 'phone') return local;
     // Phones are told which computer each channel is on, so one app can switch between them.
@@ -910,6 +929,17 @@ export class RemoteServer {
       // Typing there is using that channel there: a viewer that only watched now leads (`used`).
       const hold = this.phoneSizes.get(parsed.data.sessionId); if (hold?.device === device.id) hold.at = Date.now();
       if (this.local(parsed.data.sessionId) && isPersonInput(parsed.data.data)) this.used(device.id, parsed.data.sessionId);
+      return this.send(response, 200, { ok: true });
+    }
+    // Looking at a channel on a phone or a linked computer's tab: its Done clears here, in the window and on every other device.
+    if (request.method === 'POST' && url.pathname === '/api/seen') {
+      const parsed = seenSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid request.' });
+      if (!this.current(device.id)) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      const { sessionId } = parsed.data;
+      if (this.local(sessionId)) { this.seen(sessionId); return this.send(response, 200, { ok: true }); }
+      // A linked computer is never given channels this one passes on, so only a phone's request goes on to one.
+      if (kind !== 'phone' || !this.relay?.relaySeen) return this.send(response, 400, { error: 'Unknown channel.' });
+      try { await this.relay.relaySeen(sessionId); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'That computer could not be told.' }); }
       return this.send(response, 200, { ok: true });
     }
     if (request.method === 'POST' && url.pathname === '/api/phone-key/revoke') {

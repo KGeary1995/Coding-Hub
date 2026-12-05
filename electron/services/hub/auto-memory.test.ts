@@ -142,6 +142,17 @@ describe('launch context', () => {
     track(new AutoMemory({ memory, enabled: () => true, server: '/s', executable: '/e', scratch }));
     return vi.waitFor(() => { expect(fs.existsSync(stale)).toBe(false); expect(fs.existsSync(other)).toBe(true); });
   });
+  it('keeps the config files of runs the background runner kept going, and removes none when the runner cannot say', async () => {
+    const root = temp(); const scratch = path.join(root, 'scratch'); fs.mkdirSync(scratch); const memory = new MemoryService(path.join(root, 'memory'));
+    const running = randomUUID(); const ended = randomUUID(); const file = (runId: string) => path.join(scratch, `${runId}.mcp.json`);
+    fs.writeFileSync(file(running), '{}'); fs.writeFileSync(file(ended), '{}');
+    // A channel's CLI that kept running reads its file again (Claude Code's background sessions start from its arguments).
+    track(new AutoMemory({ memory, enabled: () => true, server: '/s', executable: '/e', scratch, kept: async () => [running] }));
+    await vi.waitFor(() => { expect(fs.existsSync(file(ended))).toBe(false); }); expect(fs.existsSync(file(running))).toBe(true);
+    fs.writeFileSync(file(ended), '{}');
+    track(new AutoMemory({ memory, enabled: () => true, server: '/s', executable: '/e', scratch, kept: () => Promise.reject(new Error('no runner')) }));
+    await new Promise((resolve) => setTimeout(resolve, 50)); expect(fs.existsSync(file(running))).toBe(true); expect(fs.existsSync(file(ended))).toBe(true);
+  });
   it('pulls newer shared notes before building the launch context and starts without them when sync fails', () => {
     const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory')); const key = projectMemoryKey(project);
     const synced: string[] = [];

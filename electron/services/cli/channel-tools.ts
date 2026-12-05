@@ -23,8 +23,8 @@ export interface ChannelToolsHost {
   sessionOf(runId: string): string | null;
   /** The last `count` replies of a channel's conversation, as text. */
   replies(sessionId: string, count: number): string[];
-  /** Types `text` into a running channel as a message, as a phone would. */
-  send(sessionId: string, text: string): Promise<void>;
+  /** Types `text` into a running channel as a message, as a phone would; 'held' while the person is typing there (drafts.ts), and `dropped` is called if it never goes in. */
+  send(sessionId: string, text: string, dropped?: (reason: string) => void): Promise<'sent' | 'held' | void>;
 }
 export type WaitOutcome = 'turn-ended' | 'waiting' | 'stopped' | 'timeout';
 type Action = 'list' | 'read' | 'send' | 'wait' | 'tools' | TaskAction;
@@ -122,7 +122,11 @@ export class ChannelTools {
       if (!channel.running) throw new HubError('CHANNEL_TOOLS_STOPPED', `CH${channel.channel} is not running. The person can start it.`);
       // Its Enter would answer the approval it waits for: that is the person's to answer.
       if (channel.waiting) throw new HubError('CHANNEL_TOOLS_WAITING', `CH${channel.channel} is waiting for the person to answer: ${channel.waiting}. It can be messaged once they have.`);
-      await this.host.send(channel.sessionId, `[Message from ${from ? `CH${from.channel} (${from.name})` : 'another channel'}: an agent, not the person]\n${request.text}`);
+      // Dropped while held (the channel stopped first): the sender hears so in its own channel, as a message from Trace.
+      const dropped = (reason: string) => { if (self) this.host.send(self, `[Message from Trace: not the person]\nYour message to CH${channel.channel} (${channel.name}) was not delivered. ${reason}`).catch(() => {}); };
+      const delivery = await this.host.send(channel.sessionId, `[Message from ${from ? `CH${from.channel} (${from.name})` : 'another channel'}: an agent, not the person]\n${request.text}`, dropped);
+      // Held: answered at once rather than after up to 60 s, so the agent can go on meanwhile.
+      if (delivery === 'held') return { sent: false, held: true, channel: channel.channel, message: `The person is typing in CH${channel.channel}. Your message goes in, in order, once they send or clear what they are typing, or 60 seconds after their last key. If CH${channel.channel} stops first, it is dropped and you are told in your channel.` };
       return { sent: true, channel: channel.channel };
     }
     const request = waitSchema.parse(body); const channel = target(request.channel);

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { WorkspaceStorage } from './workspace-storage';
+import { LAYOUT_BACKUP_FOLDER, LAYOUT_BACKUPS, WorkspaceStorage } from './workspace-storage';
 import type { SavedWorkspace } from '../../../shared/types';
 
 const directories: string[] = [];
@@ -181,5 +181,89 @@ describe('local workspace storage', () => {
     expect(log.tailOnly).toBe(true);
     expect(log.text.endsWith('\nFINAL')).toBe(true);
     expect(Buffer.byteLength(log.text)).toBeLessThanOrEqual(1024 * 1024);
+  });
+});
+
+describe('automatic layout backups', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const START = Date.UTC(2026, 11, 5, 9, 0, 0);
+  const at = (minutes: number) => vi.setSystemTime(START + minutes * 60000);
+  const folder = (root: string) => path.join(root, LAYOUT_BACKUP_FOLDER);
+  const copies = (root: string) => readdirSync(folder(root)).filter((name) => name.startsWith('workspace-')).sort();
+  /** Replaces the saved row with text Trace cannot read as a workspace, and opens the storage again, as a restart would. */
+  function breakRow(root: string, storage: WorkspaceStorage) {
+    storage.close(); databases.splice(databases.indexOf(storage), 1);
+    const database = new DatabaseSync(path.join(root, 'storage.db')); database.prepare('UPDATE workspace SET snapshot=? WHERE id=1').run('{"version":1,"broken'); database.close();
+    const reopened = new WorkspaceStorage(root); databases.push(reopened); return reopened;
+  }
+
+  it('keeps a copy of the saved row at most every 15 minutes, written whole, and only the newest 48', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); at(0);
+    const { root, storage } = open(); const snapshot = workspace();
+    storage.save(snapshot); at(5); storage.save({ ...snapshot, layoutMode: 'rows' });
+    expect(copies(root)).toEqual([`workspace-${START}.json`]);
+    // The row as it was saved then (the channels and their layout, nothing else); the row itself holds the later save.
+    const reader = new DatabaseSync(path.join(root, 'storage.db'), { readOnly: true }); let row: string;
+    try { row = String(reader.prepare('SELECT snapshot FROM workspace WHERE id=1').get()?.snapshot); } finally { reader.close(); }
+    const copy = readFileSync(path.join(folder(root), copies(root)[0]), 'utf8'); expect(JSON.parse(copy)).toEqual(snapshot); expect(JSON.parse(row)).toEqual({ ...snapshot, layoutMode: 'rows' });
+    at(15); storage.save({ ...snapshot, layoutMode: 'grid' }); expect(copies(root)).toHaveLength(2);
+    for (let step = 2; step < 52; step++) { at(step * 15); storage.save(snapshot); }
+    const kept = copies(root); expect(kept).toHaveLength(LAYOUT_BACKUPS); expect(kept.at(-1)).toBe(`workspace-${START + 51 * 15 * 60000}.json`); expect(kept[0]).toBe(`workspace-${START + 4 * 15 * 60000}.json`);
+    // Written through a temporary file that is renamed: none is left behind.
+    expect(readdirSync(folder(root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    // A storage opened again knows when the newest copy was taken.
+    storage.close(); databases.splice(databases.indexOf(storage), 1); const reopened = new WorkspaceStorage(root); databases.push(reopened);
+    at(51 * 15 + 5); reopened.save(snapshot); expect(copies(root)).toEqual(kept);
+  });
+
+  it('offers nothing while the saved workspace reads', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); at(0);
+    const { storage } = open(); storage.save(workspace());
+    expect(storage.newestBackup()).toBeNull();
+    expect(() => storage.restoreBackup('anything')).toThrow(expect.objectContaining({ code: 'WORKSPACE_READABLE' }));
+  });
+
+  it('offers the newest copy that reads when the saved workspace cannot be read, and restores it only as asked, keeping the unreadable row', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); at(0);
+    const { root, storage } = open(); const first = workspace(); const second = { ...workspace(), layoutMode: 'grid' as const };
+    storage.save(first); at(15); storage.save(second); at(30); storage.save({ ...second, layoutMode: 'rows' });
+    // The newest copy was damaged too: the one before it is offered.
+    writeFileSync(path.join(folder(root), `workspace-${START + 30 * 60000}.json`), '{"not a workspace"');
+    const broken = breakRow(root, storage);
+    expect(() => broken.loadMigrated()).toThrow(expect.objectContaining({ code: 'INVALID_SAVED_WORKSPACE' }));
+    const offered = broken.newestBackup();
+    expect(offered).toMatchObject({ savedAt: new Date(START + 15 * 60000).toISOString(), channels: 2 });
+    // Nothing changes until it is restored; a file that is not the one offered is refused.
+    expect(() => broken.loadMigrated()).toThrow();
+    expect(() => broken.restoreBackup(path.join(folder(root), `workspace-${START}.json`))).toThrow(expect.objectContaining({ code: 'LAYOUT_BACKUP_CHANGED' }));
+    broken.restoreBackup(offered!.file);
+    expect(broken.load()).toEqual(second);
+    const aside = readdirSync(folder(root)).filter((name) => name.startsWith('unreadable-'));
+    expect(aside).toHaveLength(1); expect(readFileSync(path.join(folder(root), aside[0]), 'utf8')).toBe('{"version":1,"broken');
+    expect(broken.newestBackup()).toBeNull();
+  });
+
+  it('offers nothing when no copy reads', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); at(0);
+    const { root, storage } = open(); storage.save(workspace());
+    writeFileSync(path.join(folder(root), copies(root)[0]), 'garbage');
+    expect(breakRow(root, storage).newestBackup()).toBeNull();
+  });
+});
+
+describe('side chats', () => {
+  it('are named by their runs, which are their copies\' conversation ids, apart from every other run', () => {
+    const { storage } = open(); run(storage);
+    const side = { sessionId: 'side-1', runId: randomUUID(), pid: 1, engine: 'claude' as const, cwd: '/projects/root' };
+    storage.beginRun(side, { engine: 'claude', chat: true, forkOf: randomUUID(), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } });
+    expect(storage.sideRuns()).toEqual([side.runId]);
+  });
+  it('stay known after their runs are pruned, and take no history slot', () => {
+    const { root, storage } = open({ maxCompletedRuns: 1 }); const done = run(storage); storage.endRun(done, 0);
+    const side = { sessionId: 'side-1', runId: randomUUID(), pid: 1, engine: 'claude' as const, cwd: '/projects/root' };
+    storage.beginRun(side, { engine: 'claude', chat: true, forkOf: randomUUID(), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }); storage.endRun(side.runId, 0);
+    // Opened again (pruning runs then): the side chat's run is gone, its id is still known, and the one real run is kept.
+    storage.close(); databases.splice(databases.indexOf(storage), 1); const reopened = new WorkspaceStorage(root, undefined, { maxCompletedRuns: 1 }); databases.push(reopened);
+    expect(reopened.history().map((item) => item.runId)).toEqual([done]); expect(reopened.sideRuns()).toEqual([side.runId]);
   });
 });

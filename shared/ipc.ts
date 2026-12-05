@@ -9,7 +9,7 @@ import type { PreviewEvent } from './app-preview';
 import type { DesignRequest, DesignResponse } from './design';
 import type { ProjectRequest, ProjectResponse } from './projects';
 import type { AccountRequest, AccountResponse, AccountEvent } from './accounts';
-import type { ChannelConfig, ChannelEngine, CLIEngine, SavedWorkspace, StorageInfo, SessionHistoryRun, RunLog, RepositoryContext, DirectoryListing, FilePreview, GitStatus, GitFileDiff, DiffArea, GitLog, GitCommitDetail } from './types';
+import type { ChannelConfig, ChannelEngine, CLIEngine, LayoutBackup, SavedWorkspace, StorageInfo, SessionHistoryRun, RunLog, RepositoryContext, DirectoryListing, FilePreview, GitStatus, GitFileDiff, DiffArea, GitLog, GitCommitDetail } from './types';
 import type { ProjectCheckRequest, ProjectAudit, CheckResult } from './project-checks';
 import type { ProjectToolsRequest, ProjectToolsResponse } from './project-tools';
 import type { UpdateRequest, UpdateStatus } from './updates';
@@ -23,6 +23,8 @@ export interface EngineInfo {
   executable: string | null;
   version: string | null;
   supportsResume?: boolean;
+  /** Claude's --fork-session (with --resume): a side chat starts from a copy of the conversation. */
+  supportsFork?: boolean;
   supportsModel: boolean;
   supportsConfig: boolean;
   supportsNoDaemon: boolean;
@@ -102,6 +104,10 @@ export interface CodingHubHost {
   /** `resume`: the channels running when Trace last quit, to start again (1.32.0). */
   loadWorkspace(): Promise<HostResult<{ workspace: SavedWorkspace | null; info: StorageInfo; removedChannels?: number; rootDirectory?: string; resume?: string[]; /** Chats among `resume` cut off mid-reply when Trace quit: asked to go on once started. */ interrupted?: string[]; /** Channels whose terminals the background runner kept running while Trace was closed: taken up, conversation or not. */ kept?: string[] }>>;
   saveWorkspace(workspace: SavedWorkspace): Promise<HostResult<null>>;
+  /** While the saved workspace cannot be read: the newest automatic layout backup that reads (null when there is none). */
+  layoutBackup(): Promise<HostResult<LayoutBackup | null>>;
+  /** Restores it after the host asks the person (false when they cancel); the window then loads the workspace again. */
+  restoreLayoutBackup(): Promise<HostResult<boolean>>;
   listHistory(): Promise<HostResult<SessionHistoryRun[]>>;
   readRunLog(request: { runId: string }): Promise<HostResult<RunLog>>;
   onStorageError(listener: (message: string) => void): () => void;
@@ -118,6 +124,10 @@ export interface CodingHubHost {
   ackSession(request: RunReference & { bytes: number }): Promise<HostResult<null>>;
   /** The person focused a channel's tile: this computer's desktop leads that channel's size again (1.35.2). */
   focusChannel(request: { sessionId: string }): Promise<HostResult<null>>;
+  /** The channels this window shows as Done (all of them, each time they change), for phones and linked computers. */
+  channelsDone(request: { sessionIds: string[] }): Promise<HostResult<null>>;
+  /** A phone or a linked computer looked at a channel: its Done clears here too. */
+  onChannelSeen(listener: (sessionId: string) => void): () => void;
   stopSession(request: RunReference): Promise<HostResult<null>>;
   onSessionEvent(listener: (event: SessionEvent) => void): () => void;
   clipboardImage(): Promise<HostResult<ClipboardImage | null>>;
@@ -167,7 +177,7 @@ export function clipboardPreviewType(type: string, bytes: number): 'image/png' |
   return (name === 'image/png' || name === 'image/jpeg') && bytes > 0 && bytes <= CLIPBOARD_PREVIEW_LIMIT ? name : null;
 }
 /** What a desktop notification opens: a channel here, another computer's tab, or Usage. */
-export type AlertTarget = { sessionId: string } | { computerId: string } | { view: 'usage' | 'settings' | 'skills' };
+export type AlertTarget = { sessionId: string } | { computerId: string } | { view: 'usage' | 'settings' | 'skills' | 'tasks' };
 /** What the window reports about itself (windowHealthSchema): `ms` is how long a task or stall took, `detail` a short label. */
 export interface WindowHealthReport { kind: 'long-task' | 'stall' | 'context-lost' | 'context-restored'; ms?: number; detail?: string }
 export const IPC_CHANNELS = {
@@ -193,6 +203,8 @@ export const IPC_CHANNELS = {
   gitCommit: 'coding-hub:git-commit',
   loadWorkspace: 'coding-hub:load-workspace',
   saveWorkspace: 'coding-hub:save-workspace',
+  layoutBackup: 'coding-hub:layout-backup',
+  restoreLayoutBackup: 'coding-hub:restore-layout-backup',
   listHistory: 'coding-hub:list-history',
   readRunLog: 'coding-hub:read-run-log',
   storageError: 'coding-hub:storage-error',
@@ -206,6 +218,8 @@ export const IPC_CHANNELS = {
   resizeSession: 'coding-hub:resize-session',
   ackSession: 'coding-hub:ack-session',
   focusChannel: 'coding-hub:focus-channel',
+  channelsDone: 'coding-hub:channels-done',
+  channelSeen: 'coding-hub:channel-seen',
   stopSession: 'coding-hub:stop-session',
   sessionEvent: 'coding-hub:session-event',
   clipboardImage: 'coding-hub:clipboard-image',

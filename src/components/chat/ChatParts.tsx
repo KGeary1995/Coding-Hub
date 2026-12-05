@@ -142,9 +142,12 @@ export function Permission({ item, agent, engine, answer }: { item: Extract<Chat
 
 /**
  * Whether a message can be sent while the agent replies: Claude Code takes it into the reply under way (1.56.0,
- * ClaudeStream.waiting). Codex, Gemini and custom agents answer one message at a time, so theirs waits in the box.
+ * ClaudeStream.waiting), Codex into its running turn (turn/steer, CodexStream.steered). Gemini and custom agents answer
+ * one message at a time, so theirs waits in the box.
  */
-export const joinsReply = (engine: SeatEngine) => engine === 'claude';
+export const joinsReply = (engine: SeatEngine) => engine === 'claude' || engine === 'codex';
+/** Whether a message written while the agent waits for an approval declines it and says why: Claude alone takes a reason (`answer`'s `reason`). */
+export const declinesWithMessage = (engine: SeatEngine) => engine === 'claude';
 /** `custom`: a custom agent's own name is used where its session is known (agentLabel). */
 export const AGENT = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', custom: 'Agent' } as const;
 const PHASE = (many: boolean): Record<RoundTableState['phase'], string> => ({ joining: many ? 'Catching the others up' : 'Catching the other agent up', answering: many ? 'All answering' : 'Both answering', discussing: 'Discussing', acting: 'Making the changes', idle: 'Your turn' });

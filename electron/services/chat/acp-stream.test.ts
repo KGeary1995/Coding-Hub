@@ -123,35 +123,35 @@ describe('custom agent chat over ACP (AcpStream)', () => {
     expect(events.find((event) => event.type === 'notice')).toMatchObject({ text: 'Fixture ACP does not take images, so only the text was sent.' });
     expect(received().find((item) => item.method === 'session/prompt')?.params).toMatchObject({ prompt: [{ type: 'text', text: 'look' }] });
   });
-  it('sets the model through the model config option when the agent has no models object (OpenCode 2.4.4), and refuses one it does not list', async () => {
-    const opencode = (model: string, confirmMs?: number) => {
+  it('sets the model through the model config option when the agent has no models object (as some agents do), and refuses one it does not list', async () => {
+    const agentWith = (model: string, confirmMs?: number) => {
       const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];
-      const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p', model, ...(confirmMs ? { confirmMs } : {}) }, { ...AGENT, name: 'OpenCode', modes: { ask: 'plan', edits: 'build', full: 'build' } });
+      const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p', model, ...(confirmMs ? { confirmMs } : {}) }, { ...AGENT, name: 'Example', modes: { ask: 'plan', edits: 'build', full: 'build' } });
       const answer = (result: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', id: written.at(-1)!.id, result }) + '\n');
-      const options = (current: string) => [{ id: 'model', category: 'model', type: 'select', currentValue: current, options: [{ value: 'bedrock/claude-a', name: 'A' }, { group: 'opencode', name: 'OpenCode', options: [{ value: 'opencode/free-b', name: 'B' }] }] }, { id: 'mode', category: 'mode', type: 'select', currentValue: 'build', options: [] }];
+      const options = (current: string) => [{ id: 'model', category: 'model', type: 'select', currentValue: current, options: [{ value: 'bedrock/claude-a', name: 'A' }, { group: 'example', name: 'Example', options: [{ value: 'example/free-b', name: 'B' }] }] }, { id: 'mode', category: 'mode', type: 'select', currentValue: 'build', options: [] }];
       stream.start(); answer({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
       answer({ sessionId: 'ses_1', configOptions: options('bedrock/claude-a') });
       return { written, events, answer, options };
     };
     // A model in a group of options is offered too; set_model is never sent.
-    const chosen = opencode('opencode/free-b');
-    expect(chosen.written.at(-1)).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_1', configId: 'model', value: 'opencode/free-b' } });
-    chosen.answer({ configOptions: chosen.options('opencode/free-b') });
+    const chosen = agentWith('example/free-b');
+    expect(chosen.written.at(-1)).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_1', configId: 'model', value: 'example/free-b' } });
+    chosen.answer({ configOptions: chosen.options('example/free-b') });
     expect(chosen.written.at(-1)).toMatchObject({ method: 'session/set_mode', params: { modeId: 'plan' } });
     chosen.answer({});
-    expect(chosen.events.find((event) => event.type === 'ready')).toEqual({ type: 'ready', conversationId: 'ses_1', model: 'opencode/free-b' });
+    expect(chosen.events.find((event) => event.type === 'ready')).toEqual({ type: 'ready', conversationId: 'ses_1', model: 'example/free-b' });
     expect(chosen.written.some((item) => item.method === 'session/set_model')).toBe(false);
     // Its own model already: nothing is set.
-    const same = opencode('bedrock/claude-a');
+    const same = agentWith('bedrock/claude-a');
     expect(same.written.at(-1)).toMatchObject({ method: 'session/set_mode' });
-    const missing = opencode('other/model');
-    expect(missing.events[0]).toEqual({ type: 'notice', text: 'OpenCode does not offer other/model on this account. Choose another model for this seat.' });
+    const missing = agentWith('other/model');
+    expect(missing.events[0]).toEqual({ type: 'notice', text: 'Example does not offer other/model on this account. Choose another model for this seat.' });
     // An answer that reports another model is not taken as confirmation.
-    const ignored = opencode('opencode/free-b', 30);
+    const ignored = agentWith('example/free-b', 30);
     ignored.answer({ configOptions: ignored.options('bedrock/claude-a') }); ignored.answer({});
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(ignored.events.some((event) => event.type === 'ready')).toBe(false);
-    expect(ignored.events.at(-1)).toMatchObject({ type: 'notice', text: expect.stringContaining('OpenCode did not confirm opencode/free-b') });
+    expect(ignored.events.at(-1)).toMatchObject({ type: 'notice', text: expect.stringContaining('Example did not confirm example/free-b') });
   });
   it('starts a new session, and says so, when the agent cannot load one', () => {
     const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];

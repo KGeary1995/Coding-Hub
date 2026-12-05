@@ -441,6 +441,28 @@ describe('Chat channels', () => {
     expect(() => manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: 'gone', allow: false, reason: '  ' })).toThrow(/Invalid chat request/);
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('starts a side chat on a copy of the conversation, in plan mode, declining edits, and never lists it to go on after a restart', async () => {
+    const chats: ChatEnvelope[] = []; let launched: string[] = []; const written: string[] = [];
+    const forking = () => { const engine = chatEngine(); engine.info = { ...engine.info, supportsResume: true, supportsFork: true, supportsSessionId: true }; return engine; };
+    const manager = new PtyManager(() => {}, { discover: async () => forking(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: (file, args, options) => { launched = args; const child = spawnChatProcess(file, args, options); const write = child.write.bind(child); child.write = (data: string) => { written.push(data); write(data); }; return child; } });
+    managers.push(manager);
+    const parent = '11111111-2222-4333-8444-555555555555'; const base = chatRequest('side-0d9f');
+    const session = await manager.start(1, { ...base, config: { ...base.config, forkOf: parent } });
+    expect(launched.join(' ')).toContain(`--resume ${parent} --fork-session`);
+    expect(written.some((line) => line.includes('"set_permission_mode"') && line.includes('"plan"'))).toBe(true);
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'please write a file', images: [] });
+    expect(manager.interrupted()).toEqual([]);
+    await until(() => chats.some((chat) => chat.event.type === 'done'));
+    // No card: the edit was declined at once, with a line saying why.
+    expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false);
+    expect(chats.find((chat) => chat.event.type === 'notice')?.event).toMatchObject({ text: expect.stringContaining('Trace declined Write') });
+    expect(chats.find((chat) => chat.event.type === 'tool-result')?.event).toMatchObject({ text: 'Denied.', isError: true });
+    await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+    // A copy needs the CLI to say it can make one.
+    await expect(new PtyManager(() => {}, { discover: async () => chatEngine(), environment: () => ({}) }).start(1, { ...base, config: { ...base.config, forkOf: parent } })).rejects.toMatchObject({ code: 'FORK_UNAVAILABLE' });
+  });
   it('lists chats cut off mid-reply for the next start, never one waiting for the person or one they stopped, and lets an update go past chats', async () => {
     const chats: ChatEnvelope[] = [];
     const manager = new PtyManager(() => {}, { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope) });
