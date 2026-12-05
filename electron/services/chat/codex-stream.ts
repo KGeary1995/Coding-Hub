@@ -46,8 +46,9 @@ export class CodexStream implements ChatStream {
    * Messages sent while a turn runs, by the id Trace gives each. Checked against codex-cli 0.171 (2026-12-05): turn/steer
    * (threadId, expectedTurnId, clientUserMessageId, input) answers `{ turnId }` and the message joins that turn; Codex
    * echoes it as a `userMessage` item whose `clientId` is that id when it takes it in. With no turn running, or another
-   * one, it answers an error (-32600). An accepted message the turn ended without taking in (Stop) is dropped, not
-   * answered next. `waiting`: not sent yet; `steering`: its answer not come; `joined`: accepted, not yet taken in.
+   * one, it answers an error (-32600). An accepted message the turn ended without taking in (Stop) is dropped by Codex,
+   * so Trace sends it as the next turn (as Claude answers a message waiting at Stop, 1.56.0).
+   * `waiting`: not sent yet; `steering`: its answer not come; `joined`: accepted, not yet taken in.
    * A turn that ends with any left does not end the reply: they start the next turn (next), as with Claude.
    */
   private steered = new Map<string, { input: unknown[]; state: 'waiting' | 'steering' | 'joined' }>();
@@ -101,7 +102,8 @@ export class CodexStream implements ChatStream {
   send(message: string, images: ChatImage[]) {
     const input = [...images.map((image) => ({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` })), ...(message ? [{ type: 'text', text: message, text_elements: [] }] : [])];
     // A turn under way: the message joins it (turn/steer), as a message sent during Claude's reply does.
-    const go = () => { if (this.turning) { this.steered.set((this.options.ids ?? randomUUID)(), { input, state: 'waiting' }); this.steer(); } else this.begin(input); };
+    // Between turns while an earlier message's steer has no answer yet, it waits behind that one (next), keeping their order.
+    const go = () => { if (this.turning || this.steered.size) { this.steered.set((this.options.ids ?? randomUUID)(), { input, state: 'waiting' }); this.steer(); } else this.begin(input); };
     if (this.failed) { this.emit({ type: 'done', isError: true, error: `${this.failed} Restart the channel to try again.` }); return; }
     if (this.threadId) go(); else this.queued.push(go);
   }

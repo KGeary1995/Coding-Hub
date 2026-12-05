@@ -71,6 +71,16 @@ describe('Codex messages sent during a reply (turn/steer)', () => {
     expect(last(sent)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: 'during', text_elements: [] }] } });
     expect(dones(events)).toHaveLength(1);
   });
+  it('keeps the order when a message is sent between turns while an earlier steer has no answer yet', () => {
+    const { stream, sent, reply, notify } = open();
+    stream.send('first', []); const steer = last(sent).id;
+    notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    stream.send('second', []);
+    // Not a turn of its own ahead of the first: both go together once the first steer is answered.
+    expect(sent.filter((line) => line.method === 'turn/start')).toHaveLength(1);
+    fail(stream, steer, 'no active turn to steer');
+    expect(last(sent)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: 'first', text_elements: [] }, { type: 'text', text: 'second', text_elements: [] }] } });
+  });
   it('after Stop, goes on with an accepted message the turn did not take in, and says so', () => {
     const { stream, sent, events, reply, notify } = open();
     stream.send('instead', []); reply(last(sent).id, { turnId: 'u1' });
