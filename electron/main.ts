@@ -336,10 +336,13 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (event.type === 'exit') drafts.ended(event.sessionId); else if (event.type === 'answered' || event.type === 'started') drafts.retry(event.sessionId);
   turnSnapshots.activity(event);
   if (event.type === 'started' || event.type === 'exit') try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); }
-  if (event.type === 'attention') hookEvent('needs-you', event.sessionId, event.message);
+  // A side chat is no channel: its approvals, turns and end are not the person's hooks' or checks' business.
+  if (isSideChat(event.sessionId)) { /* Its panel shows them. */ }
+  else if (event.type === 'attention') hookEvent('needs-you', event.sessionId, event.message);
   else if (event.type === 'answered' && event.finished) { hookEvent('turn-ended', event.sessionId, 'The agent ended its turn.'); checkEvent('turn-ended', event.sessionId); }
   else if (event.type === 'exit' && event.diagnostic) hookEvent('failed', event.sessionId, event.diagnostic);
-  if (event.type === 'started') { hookEvent('started', event.sessionId, 'The channel started.'); checkEvent('started', event.sessionId); }
+  if (isSideChat(event.sessionId)) { /* As above. */ }
+  else if (event.type === 'started') { hookEvent('started', event.sessionId, 'The channel started.'); checkEvent('started', event.sessionId); }
   else if (event.type === 'exit') hookEvent('stopped', event.sessionId, event.diagnostic ?? 'The channel stopped.');
   // A Gemini CLI terminal names its conversation as it quits (pty-manager): its usage is read from that conversation's
   // file, before the run is ended below. For any other run this is nothing new to telemetry.
@@ -350,7 +353,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     const ended = hub?.telemetry ? hub.telemetry.end(event.runId).catch(() => { hostHealth?.record('telemetry-finalization-failed'); reportStorageError('Usage recording could not finish for this run. The CLI exit is still reported.'); return transcript; }) : Promise.resolve(null);
     void autoMemory?.finish(event.runId, ended).catch(() => hostHealth?.record('auto-memory-summary-failed'));
   }
-  try { remote?.onSessionEvent(event); } catch { hostHealth?.record('remote-event-failed'); }
+  // Phones and linked computers show channels: a side chat, which lives in its chat's panel here, is not one.
+  try { if (!isSideChat(event.sessionId)) remote?.onSessionEvent(event); } catch { hostHealth?.record('remote-event-failed'); }
   sendToRenderer(IPC_CHANNELS.sessionEvent, event, owner);
   try { previewEvent(event); } catch { hostHealth?.record('app-preview-failed'); }
   // After the window has the event: naming the channel reads the saved workspace, which can fail, and a failed alert
@@ -416,7 +420,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   hub?.telemetry?.prepare(run, config, info, launch);
   // The channel tools' address for this run (null when both settings are off), added to the CLI below. Registered once:
   // each registration makes a new secret.
-  const toolsUrl = channelTools.register(run.runId);
+  // A side chat (a read-only copy of a Claude conversation) gets neither the channel tools nor shared memory: it would
+  // otherwise write handoffs and message channels from a question the main chat never sees.
+  const side = config.engine === 'claude' && Boolean(config.forkOf);
+  const toolsUrl = side ? null : channelTools.register(run.runId);
   // Let the agent say when it is waiting for the person. Older CLIs run without it.
   if (config.engine === 'claude' && info.supportsSettings && supportsHttpHooks(info.version)) {
     const url = attention.register(run.runId);
@@ -426,12 +433,12 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // At Allow edits, the safe commands run without asking unless the person turned that off (shared/safe-actions.ts).
     // Trace's tools that only look, and its shared memory tools, run without asking at every level, as for Codex (the
     // owner's decisions of 2026-11-25). A rule for a server this run does not have matches nothing.
-    const allow = [...(permissionLevel(config) === 'edits' && hub?.preferences().safeActions !== false ? safeActionRules() : []), ...(toolsUrl && info.supportsMcpConfig ? claudeLookOnlyRules() : []), ...(info.supportsMcpConfig ? claudeMemoryRules() : [])];
+    const allow = [...(permissionLevel(config) === 'edits' && hub?.preferences().safeActions !== false ? safeActionRules() : []), ...(toolsUrl && info.supportsMcpConfig ? claudeLookOnlyRules() : []), ...(info.supportsMcpConfig && !side ? claudeMemoryRules() : [])];
     if (url) { launch.args.push('--settings', claudeAttentionSettings(url, supportsSessionHook(info.version) ? systemCurl() : null, statusLine, allow)); Object.assign(launch.env, withLoopbackNoProxy({ ...process.env, ...launch.env })); }
   }
   if (config.engine === 'codex' && info.supportsConfig) for (const value of CODEX_ATTENTION_CONFIG) launch.args.push('--config', value);
   // Last: Claude's --mcp-config takes a list of values.
-  autoMemory?.prepare(run, config.model, info, launch, config.memoryKey);
+  if (!side) autoMemory?.prepare(run, config.model, info, launch, config.memoryKey);
   // Then the channel tools, when turned on, join that list (or start it). Codex takes the three that only look (list,
   // read, wait) without asking, so a Codex chat, which has no prompt for it, can use them too (1.33.2; checked with
   // codex-cli 0.171.0); sending a message still asks, which a chat shows as a card (an MCP elicitation, codex-stream.ts). The task tools ride the same

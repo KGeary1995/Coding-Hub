@@ -258,4 +258,12 @@ describe('side chats', () => {
     storage.beginRun(side, { engine: 'claude', chat: true, forkOf: randomUUID(), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } });
     expect(storage.sideRuns()).toEqual([side.runId]);
   });
+  it('stay known after their runs are pruned, and take no history slot', () => {
+    const { root, storage } = open({ maxCompletedRuns: 1 }); const done = run(storage); storage.endRun(done, 0);
+    const side = { sessionId: 'side-1', runId: randomUUID(), pid: 1, engine: 'claude' as const, cwd: '/projects/root' };
+    storage.beginRun(side, { engine: 'claude', chat: true, forkOf: randomUUID(), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }); storage.endRun(side.runId, 0);
+    // Opened again (pruning runs then): the side chat's run is gone, its id is still known, and the one real run is kept.
+    storage.close(); databases.splice(databases.indexOf(storage), 1); const reopened = new WorkspaceStorage(root, undefined, { maxCompletedRuns: 1 }); databases.push(reopened);
+    expect(reopened.history().map((item) => item.runId)).toEqual([done]); expect(reopened.sideRuns()).toEqual([side.runId]);
+  });
 });

@@ -75,6 +75,9 @@ export class WorkspaceStorage {
         CREATE TABLE runs (runId TEXT PRIMARY KEY, sessionId TEXT NOT NULL, engine TEXT NOT NULL, config TEXT NOT NULL, cwd TEXT NOT NULL, startedAt TEXT NOT NULL, endedAt TEXT, status TEXT NOT NULL, exitCode INTEGER, recordedBytes INTEGER NOT NULL DEFAULT 0, logTruncated INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX runs_started ON runs(startedAt DESC);
         PRAGMA user_version=1; COMMIT;`);
+      // Side chats' conversation ids, kept apart from the runs (which are pruned) so their copies of a Claude conversation
+      // stay out of the conversations to resume for good. A table an older Trace ignores: the version stays 1.
+      this.database.exec("CREATE TABLE IF NOT EXISTS side_chats (runId TEXT PRIMARY KEY, startedAt TEXT NOT NULL); INSERT OR IGNORE INTO side_chats(runId,startedAt) SELECT runId, startedAt FROM runs WHERE json_extract(config,'$.forkOf') IS NOT NULL;");
       // A prior host cannot own processes after this restart. Never reattach old PIDs.
       const interrupted = this.database.prepare("SELECT runId FROM runs WHERE status='running'").all();
       for (const row of interrupted) {
@@ -165,7 +168,9 @@ export class WorkspaceStorage {
   beginRun(run: AgentRunningSession, config: AgentConfig) {
     const file = openSync(this.logPath(run.runId), 'wx', 0o600);
     try {
-      this.database.prepare("INSERT INTO runs(runId,sessionId,engine,config,cwd,startedAt,status) VALUES(?,?,?,?,?,?,'running')").run(run.runId, run.sessionId, run.engine, JSON.stringify(config), run.cwd, new Date().toISOString());
+      const startedAt = new Date().toISOString();
+      this.database.prepare("INSERT INTO runs(runId,sessionId,engine,config,cwd,startedAt,status) VALUES(?,?,?,?,?,?,'running')").run(run.runId, run.sessionId, run.engine, JSON.stringify(config), run.cwd, startedAt);
+      if (config.engine === 'claude' && config.forkOf) this.database.prepare('INSERT OR IGNORE INTO side_chats(runId,startedAt) VALUES(?,?)').run(run.runId, startedAt);
       this.active.set(run.runId, { fd: file, bytes: 0, head: 0, tail: null, truncated: false, pending: '' });
     } catch (error) { closeSync(file); throw error; }
   }
@@ -235,7 +240,8 @@ export class WorkspaceStorage {
   }
 
   /** The runs of side chats (a Claude conversation's copy, `forkOf`): each run's id is its copy's conversation id. */
-  sideRuns(): string[] { return this.database.prepare("SELECT runId FROM runs WHERE json_extract(config,'$.forkOf') IS NOT NULL").all().map((row) => String(row.runId)); }
+  /** Side chats' runs (their copies' conversation ids), newest first; kept after their runs are pruned. */
+  sideRuns(): string[] { return this.database.prepare('SELECT runId FROM side_chats ORDER BY startedAt DESC LIMIT 5000').all().map((row) => String(row.runId)); }
 
   history(): SessionHistoryRun[] {
     for (const runId of this.active.keys()) this.flush(runId, false, true);
@@ -278,9 +284,11 @@ export class WorkspaceStorage {
 
   private prune() {
     const cutoff = new Date(Date.now() - this.info.retentionDays * 86400000).toISOString();
-    const completed = this.database.prepare("SELECT runId, endedAt FROM runs WHERE status!='running' ORDER BY startedAt DESC, rowid DESC").all();
-    completed.forEach((row, index) => {
-      if (index < this.info.maxCompletedRuns && String(row.endedAt) >= cutoff) return;
+    // A side chat's run is no conversation of its own (side_chats keeps its id): it goes once ended, using no history slot.
+    const completed = this.database.prepare("SELECT runId, endedAt, json_extract(config,'$.forkOf') IS NOT NULL AS side FROM runs WHERE status!='running' ORDER BY startedAt DESC, rowid DESC").all();
+    let kept = 0;
+    completed.forEach((row) => {
+      if (!row.side && kept < this.info.maxCompletedRuns && String(row.endedAt) >= cutoff) { kept++; return; }
       // A log Windows will not delete now (locked, read-only) stays, with its record, and is tried again next time:
       // one stubborn file must not turn storage off for the whole launch.
       const [head, ...tail] = this.logFiles(String(row.runId));
