@@ -1,9 +1,9 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { WorktreeService } from './worktrees';
+import { dependencyFolder, WorktreeService } from './worktrees';
 import type { ManagedWorktree } from '../../../shared/project-tools';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
@@ -46,7 +46,7 @@ it('refuses removal of untracked files even when Git is configured to hide them'
   await expect(service.execute({ action: 'worktree-remove', id: tree.id })).rejects.toMatchObject({ code: 'WORKTREE_DIRTY' });
   expect(readFileSync(path.join(tree.directory, 'important.txt'), 'utf8')).toBe('keep');
 });
-it('drops a record whose worktree was removed outside the app and refuses large ignored folders as dirty', async () => {
+it('drops a record whose worktree was removed outside the app, and removes one whose only extra files are a large node_modules', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); const repository = path.join(root, 'repo'); mkdirSync(repository);
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repository });
   git('init'); writeFileSync(path.join(repository, '.gitignore'), 'node_modules/\n'); git('add', '.'); git('commit', '-m', 'baseline');
@@ -56,8 +56,30 @@ it('drops a record whose worktree was removed outside the app and refuses large 
   const big = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree; const modules = path.join(big.directory, 'node_modules'); mkdirSync(modules);
   // About 1.2 MB of `git status --untracked-files=all` output: more than the helper's 1 MB buffer.
   for (let index = 0; index < 12000; index++) writeFileSync(path.join(modules, `package-file-${index}-${'x'.repeat(60)}.js`), '');
-  await expect(service.execute({ action: 'worktree-remove', id: big.id })).rejects.toMatchObject({ code: 'WORKTREE_DIRTY' });
+  // Installed dependencies can be installed again (Setup for new worktrees puts them there): they alone keep no worktree.
+  await service.execute({ action: 'worktree-remove', id: big.id }); expect(existsSync(big.directory)).toBe(false); expect(service.list()).toHaveLength(0);
 }, 60_000);
+it('keeps a worktree with node_modules and other ignored files, and never follows a link out of node_modules', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); const repository = path.join(root, 'repo'); mkdirSync(repository);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repository });
+  git('init'); writeFileSync(path.join(repository, '.gitignore'), 'node_modules/\n.env\n'); git('add', '.'); git('commit', '-m', 'baseline');
+  const service = new WorktreeService(path.join(root, 'storage'), () => false);
+  const tree = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree;
+  mkdirSync(path.join(tree.directory, 'node_modules', 'left-pad'), { recursive: true }); writeFileSync(path.join(tree.directory, 'node_modules', 'left-pad', 'index.js'), '');
+  writeFileSync(path.join(tree.directory, '.env'), 'SECRET=1');
+  await expect(service.execute({ action: 'worktree-remove', id: tree.id })).rejects.toMatchObject({ code: 'WORKTREE_DIRTY' });
+  expect(existsSync(path.join(tree.directory, 'node_modules', 'left-pad', 'index.js'))).toBe(true); expect(readFileSync(path.join(tree.directory, '.env'), 'utf8')).toBe('SECRET=1');
+  // A linked package (npm link, a workspace) points outside the worktree: removing the worktree leaves its target alone.
+  rmSync(path.join(tree.directory, '.env')); const outside = path.join(root, 'outside-package'); mkdirSync(outside); writeFileSync(path.join(outside, 'keep.js'), 'keep');
+  symlinkSync(outside, path.join(tree.directory, 'node_modules', 'linked'), 'junction');
+  await service.execute({ action: 'worktree-remove', id: tree.id }); expect(existsSync(tree.directory)).toBe(false);
+  expect(readFileSync(path.join(outside, 'keep.js'), 'utf8')).toBe('keep');
+});
+it('reads only node_modules folders inside the worktree as installed dependencies', () => {
+  const tree = path.resolve('/w');
+  expect(dependencyFolder(tree, '!! node_modules/')).toBe(path.join(tree, 'node_modules')); expect(dependencyFolder(tree, '!! packages/app/node_modules/')).toBe(path.join(tree, 'packages', 'app', 'node_modules'));
+  for (const line of ['!! .env', '!! dist/', '?? node_modules/', ' M node_modules/', '!! "odd name/node_modules/"', '!! ../node_modules/', '!! node_modules_old/']) expect(dependencyFolder(tree, line)).toBeNull();
+});
 it('deletes a removed worktree branch, and earlier leftover ones, only when their commits exist elsewhere', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); const repository = path.join(root, 'repo'); mkdirSync(repository);
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repository }).toString();

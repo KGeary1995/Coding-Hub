@@ -17,7 +17,7 @@ export const PHONE_SETTINGS: PhoneSetting[] = [
   { field: 'safeActions', section: 'agents', run: true, kind: 'switch', name: 'Let agents run safe commands without asking', note: 'Look-only commands, tests and builds skip the prompt. For channels started after this.' },
   { field: 'taskPullRequests', section: 'agents', run: true, kind: 'switch', name: 'Open a pull request when a task is ready for review', note: 'Pushes a new branch to GitHub, never to main and never forced.' },
   { field: 'autoChecks', section: 'agents', run: true, kind: 'switch', name: 'Check the project after each agent turn', note: 'Runs the project’s own checks and sends a failure back to the agent, up to 3 times.' },
-  { field: 'taskTools', section: 'agents', run: true, kind: 'switch', name: 'Let agents read and update Tasks', note: 'Only you move a task to Done or remove it. For channels started after this.' },
+  { field: 'taskTools', section: 'agents', run: true, kind: 'switch', name: 'Let agents read and update Tasks', note: 'Agents can’t move a task to Done or remove it: you do, or Trace once its pull request is merged. For channels started after this.' },
   { field: 'alerts', section: 'alerts', kind: 'switch', name: 'Desktop notifications', note: 'On the computer, when a channel needs you or fails, or a limit gets close.' },
   { field: 'dailyTokens', section: 'alerts', kind: 'tokens', name: 'Daily token budget', note: 'New tokens on the computer. Leave empty for none.' },
   { field: 'dailyCost', section: 'alerts', kind: 'dollars', name: 'Daily cost budget in USD', note: 'Leave empty for none.' },

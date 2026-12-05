@@ -29,6 +29,15 @@ export async function pruneBranches(repository: string, keep: string[] = []) {
     try { await git(repository, ['branch', '-d', branch], true); } catch { /* Not merged: kept. */ }
   }
 }
+/**
+ * An ignored dependency folder in `git status --porcelain --ignored` output (`!! node_modules/`, also one in a workspace
+ * package), as a path inside the worktree; null for any other line. A quoted path (unusual characters) is not one.
+ */
+export function dependencyFolder(worktree: string, line: string): string | null {
+  const match = /^!! ([^"].*)\/$/.exec(line); if (!match || path.posix.basename(match[1]) !== 'node_modules') return null;
+  const folder = path.resolve(worktree, match[1]); const inside = path.relative(worktree, folder);
+  return inside && !inside.startsWith('..') && !path.isAbsolute(inside) ? folder : null;
+}
 export class WorktreeService {
   private busy = false;
   get active() { return this.busy; }
@@ -102,7 +111,11 @@ export class WorktreeService {
       // `normal` collapses ignored folders (`!! node_modules/`) so large ones stay within the output limit; it is
       // explicit because `status.showUntrackedFiles=no` would otherwise hide untracked files that removal deletes.
       // Submodules are not looked into (their own filters would run); `git worktree remove` refuses one that has them.
-      if (await git(directory, ['status', '--porcelain', '--ignored', '--untracked-files=normal', '--ignore-submodules=dirty'])) throw new HubError('WORKTREE_DIRTY', 'This worktree has changes or ignored files (for example .env or build output). Review and preserve them before removal.');
+      // Installed dependencies (`node_modules`, which Setup for new worktrees puts there) can always be installed again,
+      // so they alone do not keep a worktree; anything else ignored or changed does.
+      const status = await git(directory, ['status', '--porcelain', '--ignored', '--untracked-files=normal', '--ignore-submodules=dirty']);
+      const lines = status.split('\n').filter(Boolean); const dependencies = lines.map((line) => dependencyFolder(directory, line));
+      if (dependencies.some((folder) => folder === null)) throw new HubError('WORKTREE_DIRTY', 'This worktree has changes or ignored files (for example .env or build output). Review and preserve them before removal.');
       // Commits made on a detached HEAD belong to no branch, and would be lost with the worktree.
       // `symbolic-ref` fails only on a detached HEAD; a branch with no commit yet (`checkout --orphan`) is not one.
       if (await git(directory, ['symbolic-ref', '-q', 'HEAD']).then(() => false, () => true)) {
@@ -110,6 +123,9 @@ export class WorktreeService {
         if (!await git(record.repository, ['for-each-ref', '--count=1', '--format=%(refname)', `--contains=${head}`, 'refs/heads', 'refs/remotes', 'refs/tags'])) throw new HubError('WORKTREE_DIRTY', 'This worktree has commits on a detached HEAD that no branch holds. Create a branch for them before removal.');
       }
       if (pushed !== undefined && await git(directory, ['rev-parse', 'HEAD']).catch(() => '') !== pushed && await git(directory, ['rev-list', '--count', 'HEAD', '--not', '--remotes']).then(Number, () => 1) !== 0) throw new HubError('WORKTREE_UNPUSHED', 'This worktree has commits that are not on GitHub yet.');
+      // Removed by Trace first: `rm` takes a link inside them (a workspace package, `npm link`) away without following it,
+      // so nothing outside the worktree is touched.
+      for (const folder of dependencies) fs.rmSync(folder!, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
       await git(record.repository, ['worktree', 'remove', record.directory]);
       this.save(records.filter((item) => item.id !== record.id));
       await pruneBranches(record.repository, this.branches(records, record));
