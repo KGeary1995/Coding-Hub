@@ -11,7 +11,9 @@ const compact = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M`
 /**
  * A plan window's reset as a stable key. Claude Code words it itself and the minute drifts between checks ("Nov 4,
  * 10:59am", then "Nov 4, 11am"), so its time is taken to the nearest hour, carried over midnight ("Nov 4, 11:59pm" is
- * "Nov 5, 12am"). With no reset given, the day stands in for it, so a later window is still warned about.
+ * "Nov 5, 12am"). With no reset given, the day stands in for it, so a later window is still warned about. A time with
+ * no date ("11pm", Claude's session window) gets the day too: `warned` is kept, so without it every later window
+ * resetting at that hour went unwarned. One checked either side of midnight may be warned about twice.
  */
 export function resetKey(resets: string | null, day: string): string {
   if (!resets) return `day ${day}`; if (/^\d{4}-/.test(resets)) return resets;
@@ -20,7 +22,8 @@ export function resetKey(resets: string | null, day: string): string {
   const hour = Math.round(((Number(time[1]) % 12 + (time[3] === 'pm' ? 12 : 0)) * 60 + Number(time[2] ?? 0)) / 60);
   text = text.replace(time[0], `${hour % 24}h`);
   const date = new RegExp(String.raw`\b(${MONTHS.join('|')})[a-z]*\.? (\d{1,2})\b`).exec(text);
-  if (hour === 24 && date) { const next = new Date(Date.UTC(Number(day.slice(0, 4)) || 2000, MONTHS.indexOf(date[1]), Number(date[2]) + 1)); text = text.replace(date[0], `${MONTHS[next.getUTCMonth()]} ${next.getUTCDate()}`); }
+  if (!date) return `${day} ${text}`;
+  if (hour === 24) { const next = new Date(Date.UTC(Number(day.slice(0, 4)) || 2000, MONTHS.indexOf(date[1]), Number(date[2]) + 1)); text = text.replace(date[0], `${MONTHS[next.getUTCMonth()]} ${next.getUTCDate()}`); }
   return text;
 }
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
