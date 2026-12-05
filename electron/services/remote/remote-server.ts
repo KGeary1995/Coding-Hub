@@ -1128,7 +1128,11 @@ export class RemoteServer {
       return this.send(response, 200, { ok: true });
     }
     if (request.method === 'POST' && url.pathname === '/api/coaching-review') {
+      // A review runs Claude Code or Codex on this computer, on the person's account: only for a key that may run agents, still paired once the request is read.
+      if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       const parsed = z.object({ id: z.uuid() }).strict().safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Unknown prompt.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       if (!this.host.askCoach) return this.send(response, 409, { error: 'Live coaching is not available on this computer.' });
       try { await this.host.askCoach(parsed.data.id); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The prompt could not be reviewed.' }); }
       this.channelsChanged(); return this.send(response, 200, { ok: true });

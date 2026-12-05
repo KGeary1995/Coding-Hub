@@ -447,7 +447,9 @@ describe('failures, coaching and updates for other devices', () => {
     await server.setEnabled(true);
     expect(server.channels()[0].coaching).toEqual({ id: tip.id, tips: ['Say what done looks like.'], review: null }); expect(server.channels()[1].coaching).toBeUndefined();
     const review = (token: string) => fetch(base(server) + '/api/coaching-review', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: tip.id }) });
-    expect((await review(await paired(server))).status).toBe(200); expect(server.channels()[0].coaching?.review?.advice).toBe('Name the page.');
+    // A review runs an agent here: a phone not allowed to start agents may not ask for one; a linked computer may.
+    expect((await review(await paired(server))).status).toBe(403); expect(server.channels()[0].coaching?.review).toBeNull();
+    expect((await review(await computer(server))).status).toBe(200); expect(server.channels()[0].coaching?.review?.advice).toBe('Name the page.');
     server.onSessionEvent({ type: 'exit', sessionId: 's2', runId: 'r2', exitCode: 1, signal: null, diagnostic: 'Claude Code exited with code 1\nmore' } as never);
     expect(server.channels()[1].failed).toBe('Claude Code exited with code 1');
     server.onSessionEvent({ type: 'started', sessionId: 's2', runId: 'r3', engine: 'claude', pid: 1, cwd: '/' } as never); expect(server.channels()[1].failed).toBeUndefined();
