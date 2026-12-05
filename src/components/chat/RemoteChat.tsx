@@ -6,7 +6,7 @@ import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat'
 import type { ChatReplay } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, useChatStore } from '../../state/chat-store';
-import { AGENT, ChainBar, EMPTY, joinsReply, readImage, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
+import { AGENT, ChainBar, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
 import { followSeats, joinNames, seatRun, seatViews, tableSeatIds } from './seat-view';
 import { QuoteButton, useQuoteInto } from './Quote';
 
@@ -80,7 +80,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
   const live = running && runId !== null;
   const act = async (request: ChatRequest) => { setError(''); try { await send(request); return true; } catch (e) { setError((e as Error).message); return false; } };
   /** Requests Claude is waiting on here (not at a table): a message written now declines them, saying why, as on the computer. */
-  const declining = !table && joinsReply(engine) && live ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
+  const declining = !table && declinesWithMessage(engine) && live ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
   const submit = async () => {
     const message = text.trim(); if (!live || sending || (!message && !images.length) || (chat.busy && !table && !joinsReply(engine))) return;
     setSending(true); pinned.current = true;

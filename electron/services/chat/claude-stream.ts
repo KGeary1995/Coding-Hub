@@ -86,6 +86,8 @@ export class ClaudeStream implements ChatStream {
   /** Claude repeats its init with every turn, carrying the mode then in force: after Trace changed the mode, that is no longer the person's own. */
   /** Usage-limit notices already shown (limitNotice's key): each window's warning and its reset once. */
   private limitsSaid = new Set<string>();
+  /** Whether this reply already said Claude's API is retrying: once per reply, until its result. */
+  private retrySaid = false;
   private modeChanged = false;
   /** Whether a start at Auto has been checked against the mode Claude names in its first init. */
   private autoSaid = false;
@@ -186,7 +188,8 @@ export class ClaudeStream implements ChatStream {
     }
     if (type === 'rate_limit_event') { const said = limitNotice(message.rate_limit_info); if (said && !this.limitsSaid.has(said.key)) { this.limitsSaid.add(said.key); this.emit({ type: 'notice', text: said.text }); } return; }
     if (type === 'system' && message.subtype === 'permission_denied') { this.emit({ type: 'notice', text: text(message.message) || `${text(message.tool_name)} was not allowed.` }); return; }
-    if (type === 'system' && message.subtype === 'api_retry') { this.emit({ type: 'notice', text: 'Claude’s API was busy; retrying.' }); return; }
+    // Said once a reply: Claude Code sends one for every retry (2.1.337: attempt, max_retries, retry_delay_ms, error_status), which filled the chat in an outage.
+    if (type === 'system' && message.subtype === 'api_retry') { if (!this.retrySaid) { this.retrySaid = true; const most = message.max_retries; this.emit({ type: 'notice', text: `Claude’s API was busy; retrying${typeof most === 'number' && most > 0 ? ` (up to ${most} times)` : ''}.` }); } return; }
     if (type === 'stream_event') {
       const event = message.event as { type?: string; delta?: { type?: string; text?: string } } | undefined;
       const id = text((message as { message_id?: unknown }).message_id) || text((message.event as { message?: { id?: unknown } } | undefined)?.message?.id);
@@ -239,6 +242,7 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     if (type === 'result') {
+      this.retrySaid = false;
       // The context window of the model this chat runs (its init message named it); subagents' models are not it.
       const usage = message.modelUsage && typeof message.modelUsage === 'object' ? message.modelUsage as Record<string, { contextWindow?: unknown }> : {};
       const own = usage[this.model] ?? (Object.keys(usage).length === 1 ? Object.values(usage)[0] : undefined);
