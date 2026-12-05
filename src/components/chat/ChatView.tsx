@@ -17,7 +17,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, type BarSeat, ChainBar, type ChainSeat, EMPTY, joinsReply, modelName, readImage, seatState, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
+import { AGENT, type BarSeat, ChainBar, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, seatState, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -103,10 +103,10 @@ export function ChatView({ session }: { session: Session }) {
     catch (e) { setError((e as Error).message); }
   };
   /** Requests Claude is waiting on in this chat (not at a table): a message written now declines them, saying why. */
-  const declining = !table && joinsReply(engine) && running ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
+  const declining = !table && declinesWithMessage(engine) && running ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
   const send = async () => {
     // At a table a message may be written while the agents work: it goes to all of them once they finish their turn.
-    // Claude takes one during its reply too (joinsReply); another agent's waits until its reply ends.
+    // Claude and Codex take one during their reply too (joinsReply); another agent's waits until its reply ends.
     if (!running || seatedAt || (chat.busy && !table && !joinsReply(engine)) || (!text.trim() && !images.length) || !window.codingHub) return;
     // A hierarchy channel whose table is not open would send to the builder alone: the message stays in the box.
     const detachedWhy = hierarchyDetached(session.id); if (detachedWhy) { setError(detachedWhy); return; }
