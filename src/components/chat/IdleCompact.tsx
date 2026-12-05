@@ -12,18 +12,24 @@ import { chatFailed, chatSent } from '../../state/chat-store';
 export const IDLE_COMPACT_TOKENS = 200_000;
 export const IDLE_COMPACT_MS = 60 * 60 * 1000;
 
-/** Whether to offer it: a Claude chat at rest whose last reply (the run's usage) is over an hour old and over the size. */
-export function idleCompactDue(usage: Pick<UsageRecord, 'timestamp' | 'context'> | undefined, now: number) {
-  const used = usage?.context?.used ?? 0; const at = usage ? Date.parse(usage.timestamp) : NaN;
+/**
+ * Whether to offer it: a Claude chat at rest whose last reply is over an hour old and over the size. `lastReply`, not
+ * `timestamp`: that is when the run started, so a long chat open an hour was offered it after every reply (2026-12-04).
+ */
+export function idleCompactDue(usage: Pick<UsageRecord, 'lastReply' | 'context'> | undefined, now: number) {
+  const used = usage?.context?.used ?? 0; const at = usage?.lastReply ? Date.parse(usage.lastReply) : NaN;
   return used > IDLE_COMPACT_TOKENS && Number.isFinite(at) && now - at >= IDLE_COMPACT_MS;
 }
 
+/** Keep, by channel: outside the component, so maximising the tile or opening another page (a new ChatView) keeps it, like chatDrafts. */
+export const idleCompactKept = new Map<string, string>();
+
 /** Above the message box: Compact (Claude's /compact, as one turn) or Keep (until the conversation moves on). */
 export function IdleCompact({ sessionId, runId, usage }: { sessionId: string; runId: string; usage: UsageRecord | undefined }) {
-  const [now, setNow] = useState(() => Date.now()); const [kept, setKept] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now()); const [, setKept] = useState(0);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(timer); }, []);
-  // Keep holds for this reply only: a new reply (a new usage timestamp) may be offered again an hour later.
-  if (!idleCompactDue(usage, now) || kept === `${runId}:${usage!.timestamp}`) return null;
+  // Keep holds for this reply only: a new reply may be offered again an hour later.
+  if (!idleCompactDue(usage, now) || idleCompactKept.get(sessionId) === `${runId}:${usage!.lastReply}`) return null;
   const compact = async () => {
     if (!window.codingHub) return;
     chatSent(sessionId, '/compact', []);
@@ -33,6 +39,6 @@ export function IdleCompact({ sessionId, runId, usage }: { sessionId: string; ru
   return <div className="ui-banner info chat-idle-compact" role="status">
     <Minimize2 size={14} aria-hidden="true" />
     <p>This conversation is long ({short(usage!.context!.used)} tokens) and has been idle for over an hour. Compacting it first makes your next message smaller.</p>
-    <div className="ui-actions"><button className="button secondary small" onClick={() => void compact()}>Compact</button><button className="button secondary small" onClick={() => setKept(`${runId}:${usage!.timestamp}`)}>Keep</button></div>
+    <div className="ui-actions"><button className="button secondary small" onClick={() => void compact()}>Compact</button><button className="button secondary small" onClick={() => { idleCompactKept.set(sessionId, `${runId}:${usage!.lastReply}`); setKept((count) => count + 1); }}>Keep</button></div>
   </div>;
 }

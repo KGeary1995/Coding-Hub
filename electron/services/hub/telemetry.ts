@@ -13,13 +13,20 @@ type Json = Record<string, any>;
 interface Snapshot { key: string; model: string; input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null; context: UsageRecord['context'];
   /** The local day the event was logged on. Codex reports a running total, so a Codex run counts on its latest day. */
   day?: string;
+  /** When it was logged (ISO): a reply's time, which the run's `timestamp` (when it started) is not. */
+  at?: string;
   /** Claude Code compacted the conversation here: no tokens of its own, only what the context holds afterwards (null when it did not say). */
-  compacted?: true }
+  compacted?: true;
+  /** A resumed Claude conversation's context and last reply as the run starts (setResumeSource): no tokens of its own. */
+  carried?: true;
+  /** Codex's running total as each earlier day ended, oldest first: a run over midnight counts on each day what it used then. */
+  earlier?: DayEnd[] }
+type DayEnd = { day: string; model: string; input: number; output: number; cached: number; cacheWrite: number };
 const reported = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const number = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
 export function parseUsage(engine: 'claude' | 'codex', raw: Json, fallbackModel: string): Snapshot | null {
   const snapshot = parseSnapshot(engine, raw, fallbackModel); const at = new Date(typeof raw.timestamp === 'string' ? raw.timestamp : NaN);
-  if (snapshot && !Number.isNaN(at.getTime())) snapshot.day = localDay(at);
+  if (snapshot && !Number.isNaN(at.getTime())) { snapshot.day = localDay(at); snapshot.at = at.toISOString(); }
   return snapshot;
 }
 function parseSnapshot(engine: 'claude' | 'codex', raw: Json, fallbackModel: string): Snapshot | null {
@@ -125,7 +132,7 @@ interface Watcher { requiresThread: boolean; baseline: Snapshot | null; claudeHo
   /** While the CLI's log is not found: since when it has been looked for, and when to look next. */
   searching?: number; nextFind?: number }
 /** Totals of a run's recorded usage, kept between reads: `list()` runs every 30 s and grows with a year of history. */
-interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; events: number }
+interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; lastReply?: string; events: number }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * A Gemini CLI run. It writes no log of its own: its requests are rows of its conversation's file (gemini-usage.ts), so
@@ -147,15 +154,21 @@ const GEMINI_EVERY = 2000; const GEMINI_FIND_EVERY = 6000;
 export class TelemetryService {
   private database: DatabaseSync;
   private watches = new Map<string, Watcher>();
-  private baselines = new Map<string, { file: string; offset: number; usage: Snapshot | null; subagents?: Map<string, number> }>();
+  private baselines = new Map<string, { file: string; offset: number; usage: Snapshot | null; subagents?: Map<string, number>; carried?: Snapshot }>();
   isConversationActive(engine: 'claude' | 'codex', id: string) { return [...this.watches.values()].some((watch) => !watch.stopped && watch.run.engine === engine && (watch.config.resumeId === id || Boolean(watch.file && path.basename(watch.file).includes(id)) || (engine === 'claude' ? !watch.config.resumeId && watch.run.runId === id : watch.thread === id))); }
   setResumeSource(runId: string, file: string, engine: 'claude' | 'codex', model: string) {
     const size = fs.statSync(file).size; let usage: Snapshot | null = null; let actualModel = model || 'CLI default';
     // The resumed run counts what the rollout's running total gains after its last report. After a long tool output that
     // report can be further back than 256 KB, and without it the whole conversation would count again, so look further.
-    if (engine === 'codex') { const fd = fs.openSync(file, 'r'); try { for (const tail of [262144, 2097152, 8388608]) { const bytes = Buffer.alloc(Math.min(size, tail)); fs.readSync(fd, bytes, 0, bytes.length, size - bytes.length); for (const line of bytes.toString().split('\n')) if (line.includes('token_count') || line.includes('turn_context')) try { const event = JSON.parse(line); if (event.type === 'turn_context' && typeof event.payload?.model === 'string') actualModel = event.payload.model; usage = parseUsage(engine, event, actualModel) ?? usage; } catch {} if (usage || bytes.length === size) break; } } finally { fs.closeSync(fd); } }
+    // A resumed Claude conversation counts only its new replies, but starts with its context and last reply (its last reply
+    // or compaction before now), so the idle compact, near-limit and handoff offers see it before Claude answers again.
+    let carried: Snapshot | null = null;
+    const fd = fs.openSync(file, 'r'); try { for (const tail of [262144, 2097152, 8388608]) { const bytes = Buffer.alloc(Math.min(size, tail)); fs.readSync(fd, bytes, 0, bytes.length, size - bytes.length); for (const line of bytes.toString().split('\n')) {
+      if (engine === 'codex' && (line.includes('token_count') || line.includes('turn_context'))) try { const event = JSON.parse(line); if (event.type === 'turn_context' && typeof event.payload?.model === 'string') actualModel = event.payload.model; usage = parseUsage(engine, event, actualModel) ?? usage; } catch {}
+      if (engine === 'claude' && (line.includes('"usage"') || line.includes('compact_boundary'))) try { const event = parseUsage(engine, JSON.parse(line), actualModel); if (event && (event.context || event.compacted)) carried = event; } catch {}
+    } if (usage || carried || bytes.length === size) break; } } finally { fs.closeSync(fd); }
     // A resumed Claude conversation's subagent transcripts were counted by the runs that wrote them; only what they gain now is this run's.
-    this.baselines.set(runId, { file, offset: size, usage, subagents: engine === 'claude' ? subagentSizes(file) : new Map() });
+    this.baselines.set(runId, { file, offset: size, usage, subagents: engine === 'claude' ? subagentSizes(file) : new Map(), ...(carried ? { carried: { key: `carried:${runId}`, model: carried.model, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: null, context: carried.context, ...(carried.at ? { at: carried.at } : {}), carried: true } } : {}) });
   }
   /**
    * A Claude run moved to another conversation inside its terminal (`/clear`, `/resume`), so Claude Code writes there
@@ -326,11 +339,14 @@ export class TelemetryService {
     // `progress`: its read positions are kept (a transcript with none was not read yet), unlike a run recorded before they were.
     if (!kept) this.database.prepare('INSERT OR REPLACE INTO metadata(run,value) VALUES(?,?)').run(run.runId, JSON.stringify({ runId: run.runId, sessionId: run.sessionId, engine: run.engine, model: watch.model, cwd: run.cwd, timestamp: new Date(watch.start).toISOString(), ...(run.engine === 'claude' ? { progress: true } : {}) }));
     else if (!kept.progress) this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...kept, progress: true }), run.runId);
+    if (baseline?.carried && !kept) this.upsert.run(run.runId, baseline.carried.key, JSON.stringify(baseline.carried));
     this.totals.delete(run.runId);
     // Where a resumed transcript and its subagents start counting for this run, kept for a restart (adopt).
     if (baseline?.file && run.engine === 'claude') try { this.reached.run(run.runId, baseline.file, baseline.offset); const folder = path.join(path.dirname(baseline.file), path.basename(baseline.file, '.jsonl'), 'subagents'); for (const [name, offset] of baseline.subagents ?? []) this.reached.run(run.runId, path.join(folder, name), offset); } catch { /* Counted from where the next read gets to. */ }
     if (run.engine === 'codex') for (const other of this.watches.values()) { if (other.run.engine === 'codex' && other.run.cwd === run.cwd && !other.stopped) { other.requiresThread = true; watch.requiresThread = true; } }
-    this.watches.set(run.runId, watch); watch.timer = setInterval(() => timed('telemetry-poll', () => this.poll(watch)), 750); this.poll(watch);
+    this.watches.set(run.runId, watch); watch.timer = setInterval(() => timed('telemetry-poll', () => this.poll(watch)), 750);
+    if (baseline?.carried && !kept) { const usage = this.runUsage(run.runId); if (usage) this.publish(usage); }
+    this.poll(watch);
   }
   private find(w: Watcher): string | null {
     if (w.run.engine === 'claude') {
@@ -381,7 +397,7 @@ export class TelemetryService {
       const conversationId = path.basename(w.file).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
       if (conversationId) { const record = this.database.prepare('SELECT value FROM metadata WHERE run=?').get(w.run.runId); if (record) { const metadata = JSON.parse(String(record.value)); if (metadata.conversationId !== conversationId || metadata.following === conversationId) { const { following, ...rest } = metadata; this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...rest, ...(following && following !== conversationId ? { following } : {}), conversationId }), w.run.runId); this.totals.delete(w.run.runId); } } }
 
-      let changed = this.ingest(w, w.file, w, false);
+      let changed = this.ingest(w, w.file, w, false); let failure: unknown = null;
       // Claude Code writes subagents' (the Task tool's, a workflow's) turns to their own transcripts under the
       // conversation's `subagents/` folder (see subagentLogs). They are this run's usage too, and count toward its token limit.
       if (w.run.engine === 'claude' && conversationId) {
@@ -393,10 +409,12 @@ export class TelemetryService {
         const logs = all ? subagentLogs(folder) : [...subagentLogs(folder, 0).filter((log) => !subagents.get(log.name)?.file), ...[...subagents].flatMap(([name, state]) => state.file && now - (state.grown ?? 0) < 60000 ? [{ name, file: state.file }] : [])];
         for (const log of logs) {
           let state = subagents.get(log.name); if (!state) { state = { offset: 0, partial: Buffer.alloc(0) }; subagents.set(log.name, state); } state.file = log.file;
-          const before = state.offset; changed = this.ingest(w, log.file, state, true) || changed; if (state.offset !== before) state.grown = now;
+          // One agent's transcript failing to read (removed since it was listed) must not keep what was read from being published and checked against the limit.
+          const before = state.offset; try { changed = this.ingest(w, log.file, state, true) || changed; } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') subagents.delete(log.name); else failure ??= error; } if (state.offset !== before) state.grown = now;
         }
       }
       if (changed) { const usage = this.runUsage(w.run.runId); if (usage) { this.publish(usage); if (w.config.engine === 'claude' && w.config.tokenLimits.maxSessionTokens && totalTokens(usage) >= w.config.tokenLimits.maxSessionTokens && !w.stopped) { w.stopped = true; this.stopAtLimit(w.run); } } }
+      if (failure) throw failure;
       w.errors = 0;
     } catch (error) {
       // Telemetry failures cannot stop interactive terminal output, but they must not go unnoticed: usage would be
@@ -426,7 +444,8 @@ export class TelemetryService {
         if (end - start <= 2 * 1024 * 1024) try {
           const raw = JSON.parse(data.subarray(start, end).toString()); if (!subagent && !this.closing && at + start >= (w.quietUntil ?? 0)) try { this.onLine(w.run, w.config, raw); } catch { /* Coaching never affects usage. */ } if (!subagent && raw.type === 'turn_context' && typeof raw.payload?.model === 'string') w.model = raw.payload.model;
           let parsed = w.run.engine === 'gemini' ? null : parseUsage(w.run.engine, raw, w.model); if (parsed && subagent) { if (parsed.compacted) parsed = null; else parsed.context = null; }
-          if (parsed) { if (w.baseline && w.run.engine === 'codex') { for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(0, parsed[key] - w.baseline[key]); if (parsed.reasoning !== null) parsed.reasoning = Math.max(0, parsed.reasoning - (w.baseline.reasoning ?? 0)); } const old = this.select.get(w.run.runId, parsed.key); if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(parsed[key], prev[key]); if (prev.reasoning !== null) parsed.reasoning = Math.max(parsed.reasoning ?? 0, prev.reasoning); }
+          if (parsed) { if (w.baseline && w.run.engine === 'codex') { for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(0, parsed[key] - w.baseline[key]); if (parsed.reasoning !== null) parsed.reasoning = Math.max(0, parsed.reasoning - (w.baseline.reasoning ?? 0)); } const old = this.select.get(w.run.runId, parsed.key); if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(parsed[key], prev[key]); if (prev.reasoning !== null) parsed.reasoning = Math.max(parsed.reasoning ?? 0, prev.reasoning);
+            if (parsed.key === 'cumulative') { const earlier = [...(prev.earlier ?? []), ...(prev.day && parsed.day && prev.day !== parsed.day ? [{ day: prev.day, model: prev.model, input: prev.input, output: prev.output, cached: prev.cached, cacheWrite: prev.cacheWrite }] : [])]; if (earlier.length) parsed.earlier = earlier; } }
             this.upsert.run(w.run.runId, parsed.key, JSON.stringify(parsed)); changed = true;
           }
         } catch { /* Non-usage events and malformed partial records are ignored. */ }
@@ -455,18 +474,23 @@ export class TelemetryService {
     if (totals) { const started = localDay(new Date(totals.meta.timestamp));
       for (const row of rows) { const snapshot = JSON.parse(String(row.snapshot)) as Snapshot;
         // A compaction: the context is what it kept (unknown when it did not say), until the next reply reports its own.
-        if (snapshot.compacted) { totals.context = snapshot.context; continue; }
+        if (snapshot.compacted || snapshot.carried) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; continue; }
         // Claude writes zero-usage `<synthetic>` entries for API errors; they cost nothing and are not the run's model.
         if (!snapshot.input && !snapshot.output && !snapshot.cached && !snapshot.cacheWrite && !snapshot.reasoning) continue;
         // Cost and new tokens are sums over a run's replies (Codex has one running total), so summing by model and day first gives the same.
-        const day = snapshot.day ?? started; const key = `${snapshot.model}\n${day}`; const group = totals.groups.get(key) ?? { model: snapshot.model, day, input: 0, output: 0, cached: 0, cacheWrite: 0 }; totals.groups.set(key, group);
-        for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += snapshot[name]; totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) totals.context = snapshot.context; }
+        // Codex's total over midnight: each earlier day gets what the total grew by that day, the latest day the rest.
+        let before: Pick<DayEnd, 'input' | 'output' | 'cached' | 'cacheWrite'> = { input: 0, output: 0, cached: 0, cacheWrite: 0 };
+        for (const part of [...(snapshot.earlier ?? []), { ...snapshot, day: snapshot.day ?? started }]) {
+          const key = `${part.model}\n${part.day}`; const group = totals.groups.get(key) ?? { model: part.model, day: part.day, input: 0, output: 0, cached: 0, cacheWrite: 0 }; totals.groups.set(key, group);
+          for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += Math.max(0, part[name] - before[name]); before = part;
+        }
+        totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
     }
     this.totals.set(runId, totals); return totals;
   }
   runUsage(runId: string, rates = this.safeRates()): UsageRecord | null {
     const totals = this.tally(runId); if (!totals) return null;
-    const usage: UsageRecord = { ...totals.meta, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: totals.reasoning, context: totals.context && { ...totals.context }, cost: null } as UsageRecord; if (totals.model !== null) usage.model = totals.model;
+    const usage: UsageRecord = { ...totals.meta, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: totals.reasoning, context: totals.context && { ...totals.context }, cost: null } as UsageRecord; if (totals.model !== null) usage.model = totals.model; if (totals.lastReply) usage.lastReply = totals.lastReply;
     let cost = 0; let priced = true; const days: NonNullable<UsageRecord['days']> = {};
     for (const group of totals.groups.values()) {
       const event = { ...usage, ...group }; const eventCost = usageCost(event, rates); if (eventCost === null) priced = false; else cost += eventCost;

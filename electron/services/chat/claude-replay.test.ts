@@ -36,8 +36,11 @@ const load = (name: string): Fixture => JSON.parse(fs.readFileSync(path.join(FIX
 const dones = (events: ChatEvent[]) => events.filter((event) => event.type === 'done');
 
 describe('Claude Code recordings replayed through ClaudeStream', () => {
-  it.each(['reply', 'question', 'mid-reply', 'approve'])('writes back to Claude exactly what it wrote when recorded (%s)', (name) => {
+  it.each(['reply', 'question', 'mid-reply', 'approve', 'compact'])('writes back to Claude exactly what it wrote when recorded (%s)', (name) => {
     const { written, expected } = replay(load(name)); expect(written).toEqual(expected);
+  });
+  it('ends Compact (/compact sent as a message) as a reply of its own, so the chat does not stay working', () => {
+    expect(dones(replay(load('compact')).events)).toEqual([{ type: 'done', isError: false, error: null }, { type: 'done', isError: false, error: null }]);
   });
   it('ends a plain reply once, with its text', () => {
     const { events } = replay(load('reply'));
@@ -77,6 +80,12 @@ describe.runIf(process.env.CLAUDE_RECORD === '1')('recording Claude Code', () =>
     await record('approve', 'ask', (stream) => stream.send('Create a file named a.txt containing x. Then reply DONE.', []),
       (event, stream) => { if (event.type === 'permission') stream.answer(event.requestId, true); });
   }, 600000);
+  // Compact (IdleCompact, the Compact button) sends /compact as a message: it must end as a reply, or the chat stays working.
+  it('records the compact fixture', async () => {
+    fs.mkdirSync(FIXTURES, { recursive: true }); let compacting = false;
+    await record('compact', 'edits', (stream) => stream.send('Reply with exactly the word PONG and nothing else.', []),
+      (event, stream) => { if (!compacting && event.type === 'done') { compacting = true; stream.send('/compact', []); } }, 2);
+  }, 600000);
 });
 
 /** Haiku, without this account's own settings, CLAUDE.md and MCP servers (a recording must not depend on, or hold, them). */
@@ -85,7 +94,8 @@ const MODE = { ask: 'default', edits: 'acceptEdits', full: 'bypassPermissions' }
 /** The Claude lines a stream reads; the rest (its commands, hooks, limits, thinking counts) is left out of a fixture. */
 const KEPT = new Set(['assistant', 'user', 'result', 'control_request', 'control_response', 'stream_event']);
 
-async function record(name: string, level: Fixture['level'], begin: (stream: ClaudeStream) => void, react: (event: ChatEvent, stream: ClaudeStream) => void) {
+/** `turns`: how many replies the recording waits to end (each `done`). */
+async function record(name: string, level: Fixture['level'], begin: (stream: ClaudeStream) => void, react: (event: ChatEvent, stream: ClaudeStream) => void, turns = 1) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-record-')); const entries: Entry[] = [];
   const scrub = (line: string) => line.split(dir).join('<project>').split(dir.replace(/\\/g, '\\\\')).join('<project>').split(os.homedir()).join('<home>').split(os.homedir().replace(/\\/g, '\\\\')).join('<home>')
     // Streamed tool input comes in pieces that can split a path: the account name goes wherever it is.
@@ -93,12 +103,12 @@ async function record(name: string, level: Fixture['level'], begin: (stream: Cla
   const launch = [...LAUNCH, '--permission-mode', MODE[level]];
   const child = spawn('claude', [...CHAT_ARGS, ...launch], { cwd: dir, shell: process.platform === 'win32' });
   let finished!: () => void; const ended = new Promise<void>((resolve) => { finished = resolve; }); const timer = setTimeout(() => finished(), 180000);
-  let stream!: ClaudeStream; let acting = false;
+  let stream!: ClaudeStream; let acting = false; let ended_ = 0;
   // What Trace does in reply is recorded as an act, in place; its writes are recorded too, for the replay to compare.
   const act = <T>(entry: Entry, run: () => T) => { entries.push(entry); acting = true; try { return run(); } finally { acting = false; } };
   // Claude gets the real lines and paths; the fixture keeps them scrubbed, and its replay reads and writes the scrubbed ones.
   stream = new ClaudeStream((line) => { entries.push({ in: scrub(line.trim()) }); child.stdin.write(line.endsWith('\n') ? line : `${line}\n`); },
-    (event) => { if (event.type === 'done') finished(); if (!acting) react(event, proxy); }, level, level, counter());
+    (event) => { if (event.type === 'done' && ++ended_ >= turns) finished(); if (!acting) react(event, proxy); }, level, level, counter());
   const proxy = new Proxy(stream, { get: (target, key) => key === 'send' ? (text: string, images: never[]) => act({ act: 'send', text }, () => target.send(text, images))
     : key === 'answer' ? (requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>) => act({ act: 'answer', requestId, allow, ...(answers ? { answers } : {}) }, () => target.answer(requestId, allow, allowEdits, answers))
     : key === 'interrupt' ? () => act({ act: 'interrupt' }, () => target.interrupt()) : Reflect.get(target, key) });

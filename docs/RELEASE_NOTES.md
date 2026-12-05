@@ -1,5 +1,22 @@
 ## What's new
 
+1.58.1 fixes the idle compact offer, and a set of smaller bugs in chats, usage and linked computers.
+
+- **Compact is offered only when a chat really was idle.** A long Claude chat offered **Compact** ("idle for over an hour") after nearly every reply once it had been open an hour: it counted from when the chat started, not from Claude's last reply. It now counts from the last reply, and **Keep** stays kept when you maximize the tile or open another page.
+- **Coming back to a long chat.** A chat that continues its conversation after Trace restarts now knows the conversation's size and last reply at once. So the compact offer, the near-limit warning and the automatic handoff work before Claude answers again.
+- **Another computer's custom agents.** Custom agent channels (such as OpenCode) running on a linked computer were missing from its tab and from your phone. They now show.
+- **Usage limit alerts kept coming.** When a plan limit's reset was given only as a time ("resets 11pm"), its alert was shown once and then never again on later days. Each day's window is now warned about.
+- **Gemini usage on your other computers.** Gemini CLI usage now syncs to your other computers' Usage pages. Computers on an older Trace still read the rest of this computer's usage.
+- **Codex past midnight.** A Codex channel that worked across midnight counted all of its tokens as today. Each day now gets what was used on it.
+- **Round Table from the phone.** Giving a hierarchy Round Table a task from the phone no longer leaves its builder showing "working" while the planner plans.
+- **Declining with a message.** If Claude withdrew its request just as you sent a message to decline it, your text was lost. It now goes back in the box.
+- **Smaller fixes.**
+  - Stopping a reply and sending a message at once says "Stopped", not that the reply failed.
+  - The coaching page puts evening runs on the right day.
+  - The phone says why the screen did not open in plain words.
+  - Asking for an AI review of a prompt from another device needs **Can start and stop agents**, since it runs an agent on this computer.
+  - A helper agent's transcript removed while Trace read it no longer delays usage updates or the session token limit.
+
 1.58.0 makes Settings shorter and easier to find your way around, on the computer and on the phone.
 
 - **One section at a time.** Settings was one long page. It now has six sections in a list on the left: **General**, **Agents**, **Alerts and budget**, **Phone and computers**, **Backup and data**, and **Updates and support**. Everyday settings come first, and the technical details are at the end.

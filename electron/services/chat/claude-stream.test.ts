@@ -47,6 +47,11 @@ describe('Claude chat protocol', () => {
     stream.interrupt(); result({ subtype: 'error_during_execution', is_error: true, result: '' });
     expect(events.at(-1)).toEqual({ type: 'notice', text: 'Stopped. Claude goes on with the message you sent since.' }); expect(dones()).toBe(2);
     echo(sixth); result(); expect(dones()).toBe(3);
+    // Stop, then a message written at once: the stopped reply still says it was stopped, not that it failed.
+    stream.send('seventh', []); echo(written.at(-1)!.uuid); stream.interrupt(); stream.send('eighth', []); const eighth = written.at(-1)!.uuid;
+    result({ subtype: 'error_during_execution', is_error: true, result: '' });
+    expect(events.at(-1)).toEqual({ type: 'notice', text: 'Stopped. Claude goes on with the message you sent since.' });
+    echo(eighth); result(); expect(dones()).toBe(4); expect(events.at(-1)).toMatchObject({ type: 'done', isError: false });
   });
   it('without echoes (an older Claude, the fixtures) ends the reply at each result, as before', () => {
     const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));

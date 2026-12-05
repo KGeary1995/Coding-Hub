@@ -15,6 +15,7 @@ import { ChatReplayBuffer, forFollowers } from './chat-replay';
 import { exitNotice, isPersonInput } from '../../../shared/terminal-input';
 import { sessionTopic } from '../../../shared/channel-name';
 import { HubError } from '../cli/engine-adapter';
+import { screenProblem } from './screen-sharing';
 import { load, save } from '../workbench/local-store';
 import { phoneFile } from './phone-files';
 import { ScreenMirror } from './screen-mirror';
@@ -421,7 +422,7 @@ export class RemoteServer {
       const display = Math.min(MAX_DISPLAYS, Math.max(0, Math.trunc(Number(url.searchParams.get('display'))) || 0));
       try { const opened = await service(phone, display); if (opened.displays === undefined) this.screenDisplays.delete(ticket.device); else this.screenDisplays.set(ticket.device, { displays: opened.displays, display: opened.display ?? display }); if (socket.destroyed || !this.screenOwners.has(socket)) { opened.socket.destroy(); this.screens.delete(socket); this.screenOwners.delete(socket); socket.destroy(); return; } this.screenProblems.delete(ticket.device); pipe(opened.socket, opened.head); }
       // A browser is told nothing about a refused WebSocket, so why is kept for the phone to ask (GET /api/phone-screen-problem).
-      catch (error) { this.screenProblems.set(ticket.device, error instanceof Error && error.message ? error.message.slice(0, 500) : 'The screen service did not answer.'); this.screens.delete(socket); this.screenOwners.delete(socket); if (!socket.writableEnded) refuse(502, 'Bad Gateway'); }
+      catch (error) { this.screenProblems.set(ticket.device, screenProblem(error)); this.screens.delete(socket); this.screenOwners.delete(socket); if (!socket.writableEnded) refuse(502, 'Bad Gateway'); }
       return;
     }
     const server = net.connect(target!.port, target!.host);
@@ -1127,7 +1128,11 @@ export class RemoteServer {
       return this.send(response, 200, { ok: true });
     }
     if (request.method === 'POST' && url.pathname === '/api/coaching-review') {
+      // A review runs Claude Code or Codex on this computer, on the person's account: only for a key that may run agents, still paired once the request is read.
+      if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       const parsed = z.object({ id: z.uuid() }).strict().safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Unknown prompt.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       if (!this.host.askCoach) return this.send(response, 409, { error: 'Live coaching is not available on this computer.' });
       try { await this.host.askCoach(parsed.data.id); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The prompt could not be reviewed.' }); }
       this.channelsChanged(); return this.send(response, 200, { ok: true });

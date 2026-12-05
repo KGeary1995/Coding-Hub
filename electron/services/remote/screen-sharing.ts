@@ -29,6 +29,13 @@ interface Stream { socket: net.Socket; owner: number; name: string; closing: boo
 class Aborted extends Error {}
 /** The other computer's screen service answered but refused: say why, rather than try its system's. */
 class Refused extends Error {}
+/**
+ * Why a phone's screen did not open, for the phone (GET /api/phone-screen-problem): what Trace or the screen service
+ * said, written for people; anything else (a socket's `connect ECONNREFUSED 127.0.0.1:…`) is not passed on as is.
+ */
+export function screenProblem(error: unknown): string {
+  return (error instanceof HubError || error instanceof Refused || error instanceof Aborted) && error.message ? error.message.slice(0, 500) : 'The screen service did not answer.';
+}
 
 /** A linked computer's Tailscale name, the only place a system screen connection may go (never a name the window supplies). */
 export function screenHost(url: string | null): string | null {

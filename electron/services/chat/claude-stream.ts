@@ -132,7 +132,7 @@ export class ClaudeStream implements ChatStream {
   /** Claude Code takes /compact as a message in this mode too (seen with 2.1.332: a compact_boundary, then its result). */
   compact() { this.send('/compact', []); }
   send(message: string, images: ChatImage[]) {
-    this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
+    this.stopNotice ||= this.stopped; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
     const content = [...images.map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.line({ type: 'user', uuid, message: { role: 'user', content } });
   }
@@ -257,8 +257,8 @@ export class ClaudeStream implements ChatStream {
         }
       }
       // A message Claude has not taken in yet starts the next reply: the reply goes on (after Stop too, and the thread says so).
-      if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.release(false); return; }
-      this.stopped = false; this.release(false); this.owed = 0; this.waiting.clear();
+      if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped || this.stopNotice ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.stopNotice = false; this.release(false); return; }
+      this.stopped = false; this.stopNotice = false; this.release(false); this.owed = 0; this.waiting.clear();
       this.emit({ type: 'done', isError, error: isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null , ...this.stillOpen() });
     }
   }
@@ -269,5 +269,7 @@ export class ClaudeStream implements ChatStream {
   }
   /** Background subagents running now, whether a `done` is held for them, the wait for a result after they end, and whether Stop was pressed since the last send. */
   private agents = 0; private held = false; private timer: ReturnType<typeof setTimeout> | null = null; private stopped = false;
+  /** Stop was pressed before a message sent since (which clears `stopped`, as that turn is the next one): the interrupted turn's end still says Stopped. */
+  private stopNotice = false;
   private streaming: string | null = null;
 }
