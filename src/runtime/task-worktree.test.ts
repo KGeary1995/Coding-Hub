@@ -77,6 +77,17 @@ describe('a worktree made for a stopped channel (Create isolated worktree)', () 
     tellWhenStarted(agent.id, { state: 'skipped', command: null, summary: 'Nothing to do.' }); tellWhenStarted(shell.id, failed);
     expect(session(agent.id).preparedRequest).toEqual({ prompt: 'Read the report.', label: 'Send coaching request' }); expect(session(shell.id).preparedRequest).toBeUndefined();
   });
+  it('keeps another prepared request with the note after it, so both go, and takes only the note away', () => {
+    const agent = createSession('claude'); agent.preparedRequest = { prompt: 'Read the report.', label: 'Send coaching request' }; useWorkspaceStore.setState({ sessions: [agent] } as never);
+    const note = '[Trace setup] This worktree\'s own setup did not finish: npm ci finished. npm run build failed (exit code 1). Finish it before building or testing.';
+    tellWhenStarted(agent.id, failed); expect(session(agent.id).preparedRequest).toEqual({ prompt: `Read the report.\n\n${note}`, label: 'Send coaching request' });
+    // A second failure replaces the note; a setup that finished takes it away and leaves the request.
+    tellWhenStarted(agent.id, failed); expect(session(agent.id).preparedRequest!.prompt).toBe(`Read the report.\n\n${note}`);
+    tellWhenStarted(agent.id, { state: 'done', command: 'npm ci', summary: 'npm ci finished.' }); expect(session(agent.id).preparedRequest).toEqual({ prompt: 'Read the report.', label: 'Send coaching request' });
+    // A request with no room left stays whole.
+    const full = 'x'.repeat(4000); useWorkspaceStore.setState({ sessions: [{ ...agent, preparedRequest: { prompt: full, label: 'Send first request' } }] } as never);
+    tellWhenStarted(agent.id, failed); expect(session(agent.id).preparedRequest!.prompt).toBe(full);
+  });
   it('tells the person what the project\'s own setup did, or that dependencies were installed', () => {
     expect(setupText({ state: 'done', command: 'npm ci', summary: 'npm ci finished.' })).toBe('Dependencies were installed (npm ci).');
     expect(setupText({ state: 'done', command: 'copy .env', summary: 'copy .env finished.', project: true })).toBe('copy .env finished.');

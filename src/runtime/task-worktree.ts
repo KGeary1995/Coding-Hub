@@ -44,15 +44,25 @@ export async function readProjectSetup(directory: string): Promise<WorktreeProje
 export async function saveProjectSetup(directory: string, copy: string[], command: string | null): Promise<WorktreeProjectSetup> {
   const result = await window.codingHub!.projectTools({ action: 'worktree-project-setup-save', directory, copy, command }); if (!result.ok) throw new Error(result.error.message); return result.value as WorktreeProjectSetup;
 }
+/** A setup note (setupNote: one line) added after another prepared request, found again to replace or take it away. */
+const NOTE_AFTER = /\n\n\[Trace setup\] [^\n]*$/;
 /**
  * A worktree made for a stopped channel (Create isolated worktree): a failed setup is kept on the channel as its
  * prepared request, which startSession sends to the agent once it is ready, as the task flow adds it to the task. A
- * setup that finished takes an earlier note away. Only for an agent's channel: a shell has no one to tell.
+ * setup that finished takes an earlier note away. Only for an agent's channel: a shell has no one to tell. A channel
+ * that already has another prepared request (a coaching request, an unsent first request) keeps it, with the note
+ * after it (as much as fits), so both go when it is sent.
  */
 export function tellWhenStarted(sessionId: string, result: WorktreeSetupResult | null) {
   const note = result ? setupNote(result).slice(0, 4000) : '';
   useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => {
     if (session.id !== sessionId) return session;
+    const other = session.preparedRequest?.label !== SETUP_NOTE_LABEL ? session.preparedRequest : undefined;
+    if (other) {
+      const base = other.prompt.replace(NOTE_AFTER, ''); const room = 4000 - base.length - 2;
+      const prompt = note && isAgentConfig(session.config) && room > 0 ? `${base}\n\n${note.slice(0, room)}` : base;
+      return prompt === other.prompt ? session : { ...session, preparedRequest: { ...other, prompt } };
+    }
     if (note && isAgentConfig(session.config)) return { ...session, preparedRequest: { prompt: note, label: SETUP_NOTE_LABEL } };
     if (session.preparedRequest?.label !== SETUP_NOTE_LABEL) return session;
     const { preparedRequest: _note, ...rest } = session; return rest;
