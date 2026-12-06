@@ -242,7 +242,9 @@ export class TelemetryService {
   addAgentUsage(runId: string, usage: { tokens?: { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null }; cost?: number }) {
     const turns = this.customs.get(runId); if (turns === undefined || this.closed) return;
     const record = this.database.prepare('SELECT value FROM metadata WHERE run=?').get(runId); if (!record) return; const meta = JSON.parse(String(record.value)) as Json;
-    if (usage.tokens) { this.customs.set(runId, turns + 1); const snapshot: Snapshot = { key: `acp:${turns + 1}`, model: String(meta.model), ...usage.tokens, context: null, day: localDay(new Date()), at: new Date().toISOString() }; this.upsert.run(runId, snapshot.key, JSON.stringify(snapshot)); }
+    // The run id is in the key: usage rows' keys are shared across runs (a Claude reply counts once), so a bare turn number
+    // would count only the first run to record it.
+    if (usage.tokens) { this.customs.set(runId, turns + 1); const snapshot: Snapshot = { key: `acp:${runId}:${turns + 1}`, model: String(meta.model), ...usage.tokens, context: null, day: localDay(new Date()), at: new Date().toISOString() }; this.upsert.run(runId, snapshot.key, JSON.stringify(snapshot)); }
     if (usage.cost !== undefined) this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...meta, reportedCost: usage.cost }), runId);
     this.totals.delete(runId); const updated = this.runUsage(runId); if (updated) this.publish(updated);
   }

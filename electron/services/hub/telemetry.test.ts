@@ -272,6 +272,15 @@ describe('custom agents’ runs', () => {
       await telemetry.end(chat.runId); telemetry.addAgentUsage(chat.runId, { tokens: turn }); expect(telemetry.runUsage(chat.runId)!.input).toBe(28424);
     } finally { telemetry.close(); }
   });
+  it('count every run’s turns, not only the first run’s', () => {
+    const { root, home } = setup(); const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const turn = { input: 100, output: 0, cached: 0, cacheWrite: 0, reasoning: null }; const a = { runId: randomUUID(), sessionId: 'a', cwd: '/project' }; const b = { runId: randomUUID(), sessionId: 'b', cwd: '/project' };
+      telemetry.startCustom(a, 'm', 'ACP'); for (let i = 0; i < 2; i++) telemetry.addAgentUsage(a.runId, { tokens: turn });
+      telemetry.startCustom(b, 'm', 'ACP'); for (let i = 0; i < 3; i++) telemetry.addAgentUsage(b.runId, { tokens: turn });
+      expect(telemetry.runUsage(a.runId)!.input).toBe(200); expect(telemetry.runUsage(b.runId)!.input).toBe(300);
+    } finally { telemetry.close(); }
+  });
 });
 
 describe('run totals', () => {
