@@ -122,6 +122,8 @@ interface Table {
    * summary): raising Rounds meanwhile does not start it again. Cleared by the person's next message.
    */
   over?: boolean;
+  /** The lead's joining summary ended in an error: it is not passed on as a summary (noSummary). */
+  summaryFailed?: boolean;
 }
 
 /**
@@ -334,6 +336,14 @@ export class RoundTables {
     const recent = table.recent.slice(-RECENT).join('\n\n');
     for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [keepNote(`You are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}${recent ? `\n\nThe latest messages:\n\n${recent}` : ''}`)];
   }
+  /**
+   * The lead's summary failed or was stopped: what it wrote is no summary and is not passed on. The newcomers get the
+   * latest messages from before it with their next message, and are told the summary could not be written.
+   */
+  private noSummary(table: Table) {
+    table.summaryFailed = false; const recent = table.recent.slice(-RECENT).join('\n\n');
+    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [keepNote(`You are joining a conversation already under way. ${this.nameOf(table, table.lead)} could not write a summary of it for you${table.halted ? ' (it was stopped)' : ''}.${recent ? ` The latest messages:\n\n${recent}` : ''}`)];
+  }
   /** What a seat missed (endDirect), given once, before its next message. */
   private catchUp(seat: Seat) {
     if (!seat.missed?.length) return ''; const notes = seat.missed.join('\n\n'); seat.missed = [];
@@ -471,6 +481,8 @@ export class RoundTables {
     seat.busy = false; seat.answer = seat.text.trim(); seat.text = '';
     // A turn that failed (a usage limit, an API error) or was interrupted from the tile, not one the table's Stop ended,
     // ends the discussion: the others are not sent "(no answer)" for every round left. Worded to fit either cause.
+    // The lead's joining summary failed: remembered, since a newcomer's old turn may settle the table later (stale branch).
+    if (event.isError && table.phase === 'joining' && seat === table.lead) table.summaryFailed = true;
     if (event.isError && !table.halted) {
       table.round = table.rounds; table.over = true; table.act = false;
       this.notice(table, `${this.nameOf(table, seat)} ended its turn early, so the Round Table discussion ends here${event.error ? `: ${event.error}` : '.'}`);
@@ -484,13 +496,14 @@ export class RoundTables {
     if (this.busy(table)) { this.publish(table); return; }
     // A message waited while the lead summed up (an @name that seated an agent, from 1.59.1): the newcomers get the
     // summary and the latest messages with it, as they would have before their first message.
+    const unsummed = table.phase === 'joining' && (table.halted || failed || table.summaryFailed === true);
     if (table.phase === 'joining' && table.queued && !table.kept) {
-      if (!table.halted && !failed) this.joinNote(table, seat.answer || '(no summary)');
+      if (unsummed) this.noSummary(table); else this.joinNote(table, seat.answer || '(no summary)');
       const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return;
     }
     if (table.phase === 'joining') {
-      // Stop, or a failed summary, leaves the newcomers unbriefed (a later message briefs them) instead of starting them anyway.
-      if (table.halted || failed) { table.phase = 'idle'; this.publish(table); return; }
+      // Stop, or a failed summary, does not start the newcomers: their next message brings the latest messages instead.
+      if (unsummed) { this.noSummary(table); table.phase = 'idle'; this.publish(table); return; }
       const summary = seat.answer || '(no summary)';
       const recent = table.recent.slice(-RECENT).join('\n\n');
       table.phase = 'answering'; table.round = table.rounds; table.over = true;
