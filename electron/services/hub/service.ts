@@ -75,12 +75,14 @@ export class HubService {
   }
   /** One at a time: a slow Drive folder can take longer to list than the 30 seconds between ticks. */
   private ticking = false;
+  /** Set by main.ts: while true (a backup copying storage, an update restart), the tick writes nothing and the next one runs as usual. */
+  held: () => boolean = () => false;
   private async tick() {
-    if (this.ticking) return; this.ticking = true;
+    if (this.ticking || this.held()) return; this.ticking = true;
     try {
-      for (const project of [...this.projects]) try { await this.drive.syncLater(project); } catch { /* Offline sync retries; originals remain local. */ }
+      for (const project of [...this.projects]) { if (this.held()) return; try { await this.drive.syncLater(project); } catch { /* Offline sync retries; originals remain local. */ } }
       // Labelled for the stall record: device sync reads and writes the Drive folder synchronously.
-      try { timed('hub-tick', () => this.devices.sync()); } catch { /* Reported in Settings; the next tick retries. */ }
+      if (this.held()) return; try { timed('hub-tick', () => this.devices.sync()); } catch { /* Reported in Settings; the next tick retries. */ }
     } finally { this.ticking = false; }
   }
   preferences(): HubPreferences {

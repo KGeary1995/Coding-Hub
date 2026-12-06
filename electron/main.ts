@@ -1071,6 +1071,8 @@ else app.whenReady().then(() => {
   nativeSessions.hiddenIds = () => new Set(storage?.sideRuns() ?? []);
   try {
     hub = new HubService(storageRoot);
+    // Its sync tick waits out a backup copying storage and an update restart, as the window's writes do (refuseDataWrite).
+    hub.held = () => Boolean(backups?.busy) || updateRestart;
     // A newer price list and model names from the downloads page, once a day (an installed Trace only: tests and source runs keep what they were built with).
     if (app.isPackaged) { const catalog = hub.catalog; void catalog.refresh(); setInterval(() => void catalog.refresh(), 6 * 60 * 60 * 1000).unref(); }
     hub.telemetry = new TelemetryService(path.join(path.dirname(hub.preferencesPath), 'telemetry'), () => preference((saved) => saved.prices, []), (usage) => {
