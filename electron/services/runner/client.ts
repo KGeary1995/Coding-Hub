@@ -33,7 +33,7 @@ export class RunnerPty {
 export class RunnerClient {
   private socket: net.Socket | null = null; private ptys = new Map<number, RunnerPty>();
   private spawns = new Map<string, { resolve: (pty: RunnerPty) => void; reject: (error: Error) => void; request: SpawnRequest }>();
-  private lists: ((terminals: RunnerTerminal[]) => void)[] = []; private tails = new Map<number, ((bytes: Buffer) => void)[]>();
+  private lists: { resolve: (terminals: RunnerTerminal[]) => void; reject: (error: Error) => void }[] = []; private tails = new Map<number, ((bytes: Buffer) => void)[]>();
   private journals = new Map<number, ((journal: { overflowed: boolean; entries: JournalEntry[] } | null) => void)[]>();
   private decoders = new Map<number, TextDecoder>();
   /** The runner went away (it was stopped, or it failed): its terminals are reported ended. */
@@ -82,9 +82,10 @@ export class RunnerClient {
     if (!this.connected) return Promise.reject(new Error('The background runner is not connected.'));
     return new Promise((resolve, reject) => { this.spawns.set(request.id, { resolve, reject, request }); this.send(Kind.spawn, 0, request); });
   }
+  /** Rejects when the runner is not connected or goes away before answering: what it holds is then unknown, not none. */
   list(): Promise<RunnerTerminal[]> {
-    if (!this.connected) return Promise.resolve([]);
-    return new Promise((resolve) => { this.lists.push(resolve); this.send(Kind.list, 0); });
+    if (!this.connected) return Promise.reject(new Error('The background runner is not connected.'));
+    return new Promise((resolve, reject) => { this.lists.push({ resolve, reject }); this.send(Kind.list, 0); });
   }
   tail(term: number): Promise<Buffer> {
     if (!this.connected) return Promise.resolve(Buffer.alloc(0));
@@ -97,6 +98,8 @@ export class RunnerClient {
   }
   /** A terminal the runner kept while Trace was closed, taken up again. */
   adopt(terminal: RunnerTerminal): RunnerPty { const pty = new RunnerPty(this, terminal.term, terminal.pid, terminal.cols, terminal.rows); this.ptys.set(terminal.term, pty); return pty; }
+  /** Whether this connection already has the terminal (one it started, or took up). */
+  has(term: number) { return this.ptys.has(term); }
   forget(term: number) { this.send(Kind.forget, term); }
   /** Lets go without stopping anything: the runner keeps every terminal running. */
   close() { const socket = this.socket; this.socket = null; socket?.end(); }
@@ -113,7 +116,7 @@ export class RunnerClient {
       const pty = this.ptys.get(frame.term); if (!pty) return; const { exitCode, signal } = json<{ exitCode: number; signal?: number }>(frame);
       this.ptys.delete(frame.term); this.decoders.delete(frame.term); pty.emitExit(exitCode, signal); this.forget(frame.term); return;
     }
-    if (frame.kind === Kind.list) { this.lists.shift()?.(json<RunnerTerminal[]>(frame)); return; }
+    if (frame.kind === Kind.list) { this.lists.shift()?.resolve(json<RunnerTerminal[]>(frame)); return; }
     if (frame.kind === Kind.tail) { const waiting = this.tails.get(frame.term); waiting?.shift()?.(frame.payload); if (waiting && !waiting.length) this.tails.delete(frame.term); return; }
     if (frame.kind === Kind.stderr) { const pty = this.ptys.get(frame.term); if (pty) pty.emitStderr(frame.payload.toString('utf8')); return; }
     if (frame.kind === Kind.journal) { const waiting = this.journals.get(frame.term); let journal: { overflowed: boolean; entries: JournalEntry[] } | null = null; try { journal = decodeJournal(frame.payload); } catch { /* Not one: none. */ } waiting?.shift()?.(journal); if (waiting && !waiting.length) this.journals.delete(frame.term); return; }
@@ -132,7 +135,7 @@ export class RunnerClient {
   private lost() {
     this.socket = null;
     for (const waiting of this.spawns.values()) waiting.reject(new Error('The background runner went away.')); this.spawns.clear();
-    for (const resolve of this.lists.splice(0)) resolve([]); for (const waiting of this.tails.values()) for (const resolve of waiting) resolve(Buffer.alloc(0)); this.tails.clear();
+    for (const waiting of this.lists.splice(0)) waiting.reject(new Error('The background runner went away.')); for (const waiting of this.tails.values()) for (const resolve of waiting) resolve(Buffer.alloc(0)); this.tails.clear();
     for (const waiting of this.journals.values()) for (const resolve of waiting) resolve(null); this.journals.clear();
     const ptys = [...this.ptys.values()]; this.ptys.clear(); this.decoders.clear();
     for (const pty of ptys) pty.emitExit(1);

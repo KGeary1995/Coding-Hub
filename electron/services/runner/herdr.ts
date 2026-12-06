@@ -275,13 +275,16 @@ export class HerdrTerminals implements HeldTerminals, PtyOwner {
       .then((result) => result.code === 0 ? Buffer.from(result.stdout, 'base64').toString('utf8').split(windows ? /\r?\n/ : '\0').map((entry) => entry.split('=')[0]).filter((variable) => VARIABLE.test(variable)) : [], () => []);
     return this.coreNames;
   }
+  /** Fails when hc cannot be reached or listed (what it keeps is then unknown, and keptRuns rejects); a failure is not kept. */
   private leftOver(): Promise<void> {
-    this.listed ??= (async () => {
-      let connection: HcConnection; try { connection = await this.connect(); } catch { return; }
-      const listed = await connection.call<{ terminals: Facts[] }>('terminal.list', { labels: { trace: '1' } }).catch(() => ({ terminals: [] }));
+    if (this.listed) return this.listed;
+    const listing = this.listed = (async () => {
+      const connection = await this.connect();
+      const listed = await connection.call<{ terminals: Facts[] }>('terminal.list', { labels: { trace: '1' } });
       for (const terminal of listed.terminals) { const sessionId = terminal.labels?.session; if (terminal.state === 'live' && sessionId) this.left.set(sessionId, terminal); }
     })();
-    return this.listed;
+    listing.catch(() => { if (this.listed === listing) this.listed = null; });
+    return listing;
   }
   /** The connection to hc: one at a time, made once however many ask together, made again after a lost line; none once closed. */
   connect(): Promise<HcConnection> {
