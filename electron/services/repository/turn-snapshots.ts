@@ -23,6 +23,8 @@ export interface SnapshotChannel { id: string; engine: string; seatedAt?: string
 export const snapshotsFor = (channel: SnapshotChannel) => channel.engine !== 'shell' && !channel.seatedAt;
 const prefix = (sessionId: string) => `refs/trace/snapshots/${sessionId}`;
 const redoRef = (sessionId: string) => `refs/trace/redo/${sessionId}`;
+/** The snapshot an Undo put back, kept with its Redo: what the files must still be for Redo to change nothing else. */
+const redoFromRef = (sessionId: string) => `refs/trace/redo-from/${sessionId}`;
 const unavailable = (sessionId: string, reason = NOT_GIT): UndoStatus => ({ sessionId, available: false, canUndo: false, canRedo: false, reason });
 
 interface Entry { n: number; ref: string; commit: string; tree: string }
@@ -104,7 +106,7 @@ async function changes(repo: Repo, from: string, to: string) {
     if (before !== '000000' && before !== '160000' && (status === 'D' || after === '160000')) remove.push(name);
     if (status !== 'D' && after !== '160000') write.push(name);
   }
-  return { remove, write, count: new Set([...remove, ...write]).size };
+  const names = new Set([...remove, ...write]); return { remove, write, names, count: names.size };
 }
 
 /** Paths in groups short enough for one Windows command line. */
@@ -172,7 +174,7 @@ export class TurnSnapshots {
     if (last?.tree !== tree) {
       await run(repo, ['update-ref', `${prefix(sessionId)}/${(last?.n ?? 0) + 1}`, await commit(repo, tree)]);
       // Files changed since an undo: taking it back now would lose them.
-      await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {});
+      await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {}); await run(repo, ['update-ref', '-d', redoFromRef(sessionId)]).catch(() => {});
       for (const old of list.slice(0, Math.max(0, list.length + 1 - SNAPSHOT_KEEP))) await run(repo, ['update-ref', '-d', old.ref]);
     }
     this.deps.publish(await this.statusOf(repo, sessionId));
@@ -190,8 +192,15 @@ export class TurnSnapshots {
   private async plan(repo: Repo, sessionId: string, redo: boolean) {
     const now = await currentTree(repo);
     if (redo) {
-      const sha = await redoCommit(repo, sessionId); if (!sha) throw new HubError('REDO_NOTHING', 'There is nothing to redo. Files changed after the undo, or it was already taken back.');
-      return { now, target: { commit: sha, tree: (await run(repo, ['rev-parse', `${sha}^{tree}`])).trim() }, drop: null };
+      const sha = await redoCommit(repo, sessionId); const from = await run(repo, ['rev-parse', '-q', '--verify', `${redoFromRef(sessionId)}^{tree}`]).then((out) => out.trim() || null, () => null);
+      // No record of what Undo put back (a Redo kept by an older Trace): nothing tells whether files changed since, so no Redo.
+      if (!sha || !from) throw new HubError('REDO_NOTHING', 'There is nothing to redo. Files changed after the undo, or it was already taken back.');
+      const tree = (await run(repo, ['rev-parse', `${sha}^{tree}`])).trim();
+      // A file changed since the undo (by the person, another channel or a pull) that Redo would write or delete: refused, so
+      // that work is kept. Files Redo already holds (an undo stopped halfway) are no change, so Redo can still finish it.
+      const edited = (await changes(repo, from, now)).names;
+      if ([...(await changes(repo, now, tree)).names].some((name) => edited.has(name))) throw new HubError('REDO_CHANGED', 'Files changed after the undo, so Redo would overwrite them. Trace left every file as it is.');
+      return { now, target: { commit: sha, tree }, drop: null };
     }
     const list = await entries(repo, sessionId); const last = list.at(-1);
     // Files changed after the last snapshot (a turn whose end has not settled yet): that snapshot is how they were before it.
@@ -210,11 +219,11 @@ export class TurnSnapshots {
     return this.serial(root, async () => {
       const repo = await open(root); const plan = await this.plan(repo, channel.id, redo);
       // Kept before a single file changes, so a restore stopped halfway can still be taken back.
-      if (!redo) await run(repo, ['update-ref', redoRef(channel.id), await commit(repo, plan.now)]);
+      if (!redo) { await run(repo, ['update-ref', redoFromRef(channel.id), plan.target.commit]); await run(repo, ['update-ref', redoRef(channel.id), await commit(repo, plan.now)]); }
       const files = await restoreFiles(repo, plan.now, plan.target.tree);
       if (plan.drop) await run(repo, ['update-ref', '-d', plan.drop.ref]);
       if (redo) {
-        await run(repo, ['update-ref', '-d', redoRef(channel.id)]);
+        await run(repo, ['update-ref', '-d', redoRef(channel.id)]); await run(repo, ['update-ref', '-d', redoFromRef(channel.id)]).catch(() => {});
         const last = (await entries(repo, channel.id)).at(-1); if (last?.tree !== plan.target.tree) await run(repo, ['update-ref', `${prefix(channel.id)}/${(last?.n ?? 0) + 1}`, plan.target.commit]);
       }
       const status = await this.statusOf(repo, channel.id); this.deps.publish(status); return { files, status };

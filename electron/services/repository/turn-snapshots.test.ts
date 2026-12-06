@@ -80,6 +80,25 @@ describe('Undo last turn', () => {
     write('keep.txt', 'turn 3\n'); expect((await snapshots.turnEnded(agent, repo), await snapshots.status(agent, repo))).toMatchObject({ canUndo: true, canRedo: false });
   });
 
+  it('refuses a Redo that would overwrite or delete files changed after the undo, and finishes one stopped halfway', async () => {
+    const { repo, git, write, read, snapshots } = fixture();
+    await snapshots.started(agent, repo); write('src/edit.txt', 'agent edit\n'); write('src/added.txt', 'agent file\n'); await snapshots.turnEnded(agent, repo);
+    await snapshots.restore(agent, repo); expect(read('src/edit.txt')).toBe('original\n');
+    // The person edits a file the turn changed, and adds a file where the turn had one: no snapshot has run since.
+    write('src/edit.txt', 'person edit\n'); write('src/added.txt', 'person file\n');
+    await expect(snapshots.preview(agent, repo, true)).rejects.toMatchObject({ code: 'REDO_CHANGED' });
+    await expect(snapshots.restore(agent, repo, true)).rejects.toMatchObject({ code: 'REDO_CHANGED' });
+    expect([read('src/edit.txt'), read('src/added.txt')]).toEqual(['person edit\n', 'person file\n']);
+    // A file the turn never touched counts too: Redo would write it back as it was.
+    write('src/edit.txt', 'original\n'); fs.rmSync(path.join(repo, 'src', 'added.txt')); write('keep.txt', 'person\n');
+    await expect(snapshots.restore(agent, repo, true)).rejects.toMatchObject({ code: 'REDO_CHANGED' }); expect(read('keep.txt')).toBe('person\n');
+    // Files already as Redo has them (an undo that stopped halfway): Redo finishes the rest.
+    write('keep.txt', 'one\n'); write('src/added.txt', 'agent file\n');
+    expect(await snapshots.restore(agent, repo, true)).toMatchObject({ files: 1 });
+    expect([read('src/edit.txt'), read('src/added.txt')]).toEqual(['agent edit\n', 'agent file\n']);
+    expect(refs(git).filter((ref) => ref.includes('redo'))).toEqual([]);
+  });
+
   it('puts back files changed by a turn whose end has not settled yet', async () => {
     const { repo, write, read, snapshots } = fixture();
     await snapshots.started(agent, repo); write('keep.txt', 'mid-turn\n');
