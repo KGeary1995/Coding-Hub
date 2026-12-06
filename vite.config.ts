@@ -22,7 +22,10 @@ export default defineConfig({
   server: { host: '127.0.0.1', port: 5173, strictPort: true, hmr: process.env.CODING_HUB_NO_HMR === '1' ? false : undefined },
   // Built apps under release/ hold copies of the compiled tests, and agents' worktrees under .claude/ whole copies of the
   // repository (each run four times over made the heavy tests time out); only the sources are tested.
-  test: { setupFiles: ['./vitest.setup.ts'], exclude: [...configDefaults.exclude, 'release/**', '.claude/**'] },
+  // At most half the processors at once: each test file runs in a process of its own, and with one per processor (32 on the
+  // owner's PC) a run took about 9 GB of Windows' commit limit; on a computer already busy with agents that ran out, and
+  // tests failed at random as their workers, git or node children could not start (2026-12-05).
+  test: { setupFiles: ['./vitest.setup.ts'], exclude: [...configDefaults.exclude, 'release/**', '.claude/**'], maxWorkers: '50%' },
   // noVNC (the linked-screen viewer) awaits at the top of a module; Electron's Chromium runs that, Vite's default target refuses it.
   optimizeDeps: { esbuildOptions: { target: 'es2022' } },
   build: {
