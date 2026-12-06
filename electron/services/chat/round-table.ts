@@ -1,4 +1,4 @@
-import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState } from '../../../shared/chat';
+import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, MISSED_NOTE_LENGTH, MISSED_NOTES, type MissedNotes, type RoundTableState } from '../../../shared/chat';
 import { HubError } from '../cli/engine-adapter';
 import type { PermissionLevel, SeatEngine } from '../../../shared/types';
 import { apply, type Finding, findingsFor, makeRoomForFinding, MAX_FINDINGS, parseAnswers, parseFindings, unreadLines, unreadNotice } from '../../../shared/findings';
@@ -54,7 +54,9 @@ export const cut = (text: string) => text.length > RELAY_LIMIT ? `[… earlier p
 /** Messages kept per chat run, so a newcomer gets the recent ones word for word. */
 const RECENT = 8;
 /** The messages to other seats a seat keeps to catch up on (the newest; each is cut like a relayed answer). */
-const MISSED = 4;
+const MISSED = MISSED_NOTES;
+/** A catch-up note as kept, short enough to save with the table (MISSED_NOTE_LENGTH): its start, the person's message, stays. */
+const keepNote = (note: string) => note.length > MISSED_NOTE_LENGTH ? `${note.slice(0, MISSED_NOTE_LENGTH - 40)}\n[… the rest shortened by Trace]` : note;
 /** Whether two messages are for the same seats (null: every seat). */
 const sameSeats = (a: readonly object[] | null, b: readonly object[] | null) => a === b || (a !== null && b !== null && a.length === b.length && a.every((seat) => b.includes(seat)));
 /** Images in one message (chatRequestSchema). */
@@ -173,7 +175,12 @@ export class RoundTables {
   private state(table: Table): RoundTableState {
     const partner = table.seats[1];
     return { seats: table.seats.map((seat) => ({ sessionId: seat.sessionId, runId: seat.runId, engine: seat.engine, ...(seat.agentName ? { agentName: seat.agentName } : {}), ...settings(seat) })), driverSeat: table.driver.sessionId,
-      partner: { sessionId: partner.sessionId, runId: partner.runId, engine: partner.engine }, driver: table.driver.engine, rounds: table.rounds, round: table.round, phase: table.phase, agreed: table.agreed, findings: table.findings.map((finding) => ({ ...finding })), ...(table.queued ? { waiting: table.queued.text, ...this.keptImages(table.queued.images), ...(table.kept ? { waitingKept: true } : {}) } : {}) };
+      partner: { sessionId: partner.sessionId, runId: partner.runId, engine: partner.engine }, driver: table.driver.engine, rounds: table.rounds, round: table.round, phase: table.phase, agreed: table.agreed, findings: table.findings.map((finding) => ({ ...finding })), ...(table.queued ? { waiting: table.queued.text, ...this.keptImages(table.queued.images), ...(table.kept ? { waitingKept: true } : {}) } : {}), ...this.missedState(table) };
+  }
+  /** The seats' catch-up notes not yet given, so the window saves them with the table and a restart keeps them. */
+  private missedState(table: Table): { missed?: MissedNotes[] } {
+    const missed = table.seats.flatMap((seat) => seat.missed?.length ? [{ session: seat.sessionId, notes: [...seat.missed] }] : []);
+    return missed.length ? { missed } : {};
   }
   /** A waiting message's images go with the saved table up to KEEP_IMAGES of base64; beyond that they are counted as dropped. */
   private keptImages(images: ChatImage[]) {
@@ -217,7 +224,7 @@ export class RoundTables {
    * the person set for each (the lead's own entry may be among them). `driver`: the seat that edits, by session id, or
    * an engine for the first seat of that agent.
    */
-  open(owner: number, leadRunId: string, seats: string | readonly SeatInput[], driver: string, rounds: number, saved: { findings?: Finding[]; waiting?: string; waitingImages?: ChatImage[]; rejoin?: boolean } = {}): RoundTableState {
+  open(owner: number, leadRunId: string, seats: string | readonly SeatInput[], driver: string, rounds: number, saved: { findings?: Finding[]; waiting?: string; waitingImages?: ChatImage[]; missed?: MissedNotes[]; rejoin?: boolean } = {}): RoundTableState {
     const inputs = leadFirst(leadRunId, typeof seats === 'string' ? [{ runId: seats }] : seats);
     if (inputs.some((input) => this.tableOf(input.runId))) throw new HubError('TABLE_TAKEN', 'One of these chats is already at a Round Table.');
     const runs = checkTable(this.host, owner, 'discussion', inputs);
@@ -225,6 +232,8 @@ export class RoundTables {
     const table: Table = { owner, lead, seats: made, driver: this.driverOf(made, driver), rounds: Math.max(0, Math.min(5, rounds)), round: 0, phase: 'idle', agreed: false, act: false, queued: null, recent: [...(this.recent.get(leadRunId) ?? [])], cwd: runs[0].cwd, findings: (saved.findings ?? []).slice(0, MAX_FINDINGS).map((finding) => ({ ...finding })), turnStart: null, reviewing: false, kept: false, halted: false };
     if (saved.waiting !== undefined || saved.waitingImages?.length) table.queued = { text: saved.waiting ?? '', images: (saved.waitingImages ?? []).slice(0, MAX_IMAGES) };
     table.kept = Boolean(table.queued);
+    // Catch-up notes kept through a restart go to their seats again, for their next message.
+    for (const { session, notes } of saved.missed ?? []) { const seat = made.find((each) => each.sessionId === session); if (seat && notes.length) seat.missed = notes.slice(-MISSED).map(keepNote); }
     this.tables.set(leadRunId, table); this.roles(table);
     // A seat still at work from before (a table closed while it worked) is stopped; nothing is sent to it until that
     // turn has ended.
@@ -318,12 +327,12 @@ export class RoundTables {
     const direct = table.direct; if (!direct) return; table.direct = null;
     const answers = direct.seats.map((seat) => `${this.nameOf(table, seat)} answered:\n\n${cut(seat.answer || '(no answer)')}`).join('\n\n');
     const note = `[Trace Round Table · while you waited] The person wrote to ${this.whom(table, direct.seats)} only:\n\n${cut(direct.text)}\n\n${answers}`;
-    for (const seat of table.seats) if (!direct.seats.includes(seat)) seat.missed = [...(seat.missed ?? []), note].slice(-MISSED);
+    for (const seat of table.seats) if (!direct.seats.includes(seat)) seat.missed = [...(seat.missed ?? []), keepNote(note)].slice(-MISSED);
   }
   /** The newcomers' summary of a conversation under way, given with their first message (catchUp). */
   private joinNote(table: Table, summary: string) {
     const recent = table.recent.slice(-RECENT).join('\n\n');
-    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [`You are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}${recent ? `\n\nThe latest messages:\n\n${recent}` : ''}`];
+    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [keepNote(`You are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}${recent ? `\n\nThe latest messages:\n\n${recent}` : ''}`)];
   }
   /** What a seat missed (endDirect), given once, before its next message. */
   private catchUp(seat: Seat) {

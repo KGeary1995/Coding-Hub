@@ -589,7 +589,7 @@ export class PtyManager {
     else if (request.action === 'table-open') {
       // Every seat's run belongs to the window that shows the table; the lead's own entry (if listed) is this chat.
       for (const seat of request.seats ?? [request.partner, ...(request.planner ? [request.planner] : [])]) if (find(seat).owner !== owner) throw new HubError('STALE_SESSION', 'Those chats are not in the same window.');
-      const saved = { ...(request.findings ? { findings: request.findings } : {}), ...(request.waiting !== undefined ? { waiting: request.waiting } : {}), ...(request.waitingImages?.length ? { waitingImages: request.waitingImages } : {}) };
+      const saved = { ...(request.findings ? { findings: request.findings } : {}), ...(request.waiting !== undefined ? { waiting: request.waiting } : {}), ...(request.waitingImages?.length ? { waitingImages: request.waitingImages } : {}), ...(request.missed?.length ? { missed: request.missed } : {}) };
       let table: RoundTableState;
       if (request.kind === 'hierarchy') {
         // Without `seats` (before 1.26): the builder (this chat), the reviewer (partner) and the planner.

@@ -134,7 +134,16 @@ export interface RoundTableState {
   waitingImages?: ChatImage[]; waitingImagesDropped?: number;
   /** What phones and linked computers get instead of waitingImages (forFollowers): how many there are, not their data. */
   waitingImageCount?: number;
+  /**
+   * A discussion seat's catch-up notes (the @name messages it was not sent, and a newcomer's summary), given with its
+   * next message; kept with the table so a restart does not lose them (from 1.59.2). Not sent to phones (forFollowers).
+   */
+  missed?: MissedNotes[];
 }
+/** One seat's catch-up notes, by its session: at most MISSED_NOTES, each at most MISSED_NOTE_LENGTH characters. */
+export interface MissedNotes { session: string; notes: string[] }
+export const MISSED_NOTES = 4;
+export const MISSED_NOTE_LENGTH = 40_000;
 /** How many images a waiting message has: their data on the owning computer, only the count on a phone or linked computer. */
 export const waitingImageCount = (table: Pick<RoundTableState, 'waitingImages' | 'waitingImageCount'> | undefined) => table?.waitingImages?.length ?? table?.waitingImageCount ?? 0;
 export const ROUND_TABLE_MAX_ROUNDS = 5;
@@ -151,7 +160,7 @@ export type ChatRequest =
   /** What the agent may do without asking, from now on (this computer's window only). */
   | { action: 'permissions'; sessionId: string; runId: string; level: PermissionLevel }
   /** Seats a partner chat run (another engine, same folder) at this chat's Round Table. */
-  | { action: 'table-open'; sessionId: string; runId: string; partner: { sessionId: string; runId: string }; driver: SeatEngine; rounds: number; findings?: import('./findings').Finding[]; waiting?: string; waitingImages?: ChatImage[]; kind?: 'hierarchy'; planner?: { sessionId: string; runId: string }; chain?: SavedChain;
+  | { action: 'table-open'; sessionId: string; runId: string; partner: { sessionId: string; runId: string }; driver: SeatEngine; rounds: number; findings?: import('./findings').Finding[]; waiting?: string; waitingImages?: ChatImage[]; missed?: MissedNotes[]; kind?: 'hierarchy'; planner?: { sessionId: string; runId: string }; chain?: SavedChain;
     /** From 1.26: every seat, the lead's own entry included (in any place), with what the person set for each; `partner` and `planner` are then not read. Absent: Claude Code with Codex, or planner, builder and reviewer, as before 1.26. */
     seats?: SeatReference[]; driverSeat?: string;
     /** A saved table seated again (after a restart, or a seat started again): both conversations resumed, so no joining summary. */

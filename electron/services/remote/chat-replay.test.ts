@@ -43,4 +43,9 @@ describe('chat replay', () => {
     expect(sent.event).toMatchObject({ table: { waiting: 'w', waitingImageCount: 2, chain: { task: 't' } } }); expect(table.chain.images).toHaveLength(1); expect(table.waitingImages).toHaveLength(2);
     const plain = { sessionId: 's', runId: 'r', event: { type: 'table' as const, table: null } }; expect(forFollowers(plain)).toBe(plain);
   });
+  it('leaves a discussion table’s catch-up notes out for followers (only the owning window saves them)', () => {
+    const table = { partner: { sessionId: 'p', runId: 'r', engine: 'codex' as const }, driver: 'claude' as const, rounds: 2, round: 0, phase: 'idle' as const, agreed: false, missed: [{ session: 'p', notes: ['x'.repeat(40_000)] }] };
+    const sent = forFollowers({ sessionId: 's', runId: 'r', event: { type: 'table', table } });
+    expect(sent.event).toMatchObject({ table: { phase: 'idle' } }); expect((sent.event as { table: object }).table).not.toHaveProperty('missed');
+  });
 });

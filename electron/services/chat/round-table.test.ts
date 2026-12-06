@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
+import { chatRequestSchema } from '../../../shared/schemas';
 import { allowAtFull, KEEP_IMAGES, RoundTables, type TableHost } from './round-table';
 
 const CLAUDE = '11111111-1111-4111-8111-111111111111'; const CODEX = '22222222-2222-4222-8222-222222222222';
@@ -361,6 +362,21 @@ describe('Round Table after a restart', () => {
     after.tables.waiting(CLAUDE, true);
     expect(after.sent.map((item) => item.runId)).toEqual([CLAUDE, CODEX]); expect(after.sent[0].text).toContain('Then check the docs.');
     expect(after.last().table!.waiting).toBeUndefined();
+  });
+  it('keeps a seat’s @name catch-up note through a restart, and gives it with the seat’s next message', () => {
+    const before = setup(); before.tables.open(1, CLAUDE, CODEX, 'claude', 0);
+    before.tables.send(CLAUDE, '@Codex is the cache safe?', []); before.say(CODEX, 'Yes, keyed per user.'); before.done(CODEX);
+    const saved = before.last().table!;
+    expect(saved.missed).toEqual([{ session: 'lead', notes: [expect.stringContaining('Yes, keyed per user.')] }]);
+    // The window saves it, and the host takes it back when the table opens again.
+    expect(chatRequestSchema.safeParse({ action: 'table-open', sessionId: 'lead', runId: CLAUDE, partner: { sessionId: 'partner', runId: CODEX }, driver: 'claude', rounds: 0, rejoin: true, missed: saved.missed }).success).toBe(true);
+    const after = setup(); after.tables.open(1, CLAUDE, CODEX, 'claude', 0, { rejoin: true, missed: saved.missed });
+    after.tables.send(CLAUDE, 'Then ship it.', []);
+    const toClaude = after.sent.find((item) => item.runId === CLAUDE)!.text;
+    expect(toClaude).toContain('The person wrote to Codex only'); expect(toClaude).toContain('Yes, keyed per user.');
+    expect(after.sent.find((item) => item.runId === CODEX)!.text).not.toContain('while you waited');
+    // Given once: the state no longer carries it.
+    expect(after.last().table!.missed).toBeUndefined();
   });
   it('refuses to send a kept @name message whose seat is gone, and keeps it to drop', () => {
     const { tables, sent, last } = setup();
