@@ -129,7 +129,7 @@ export class DeviceSync {
   advertise: () => string | null = () => null;
   /** Custom agents, once their store is open (main.ts); without it they are not synced. */
   agents: SyncedAgents | null = null;
-  constructor(private root: string, private preferences: () => HubPreferences, private savePreferences: (preferences: HubPreferences) => void, private rules: RulesService, private localUsage: () => UsageRecord[]) {
+  constructor(private root: string, private preferences: () => HubPreferences, private savePreferences: (preferences: HubPreferences) => void, private rules: RulesService, private localUsage: () => UsageRecord[] | null) {
     const name = (os.hostname() || 'This computer').slice(0, 100);
     // A damaged identity file must not stop the rest of the hub: keep the file, report it, and leave sync off. A
     // stand-in identity would publish this computer's history a second time under another name.
@@ -301,8 +301,10 @@ export class DeviceSync {
     const own = path.join(folder, 'usage', this.machine.id + '.json');
     // Rebuilding every run's totals takes tens of milliseconds, and while an agent works they change on every tick: gather
     // and publish them every few minutes (at once for Sync now, a new Drive folder or a deleted usage file), not each tick.
-    if (now || this.usageChecked.folder !== folder || Date.now() - this.usageChecked.at >= USAGE_EVERY || !fs.existsSync(own)) {
-      const local = this.localUsage().filter((record) => !record.machine).slice(0, 2000);
+    // No usage store here (usage.db could not be opened): nothing is published, so the files other computers read keep this one's history.
+    const all = now || this.usageChecked.folder !== folder || Date.now() - this.usageChecked.at >= USAGE_EVERY || !fs.existsSync(own) ? this.localUsage() : null;
+    if (all) {
+      const local = all.filter((record) => !record.machine).slice(0, 2000);
       const records = local.flatMap(({ days: _days, ...record }) => { const parsed = usageSchema.safeParse(record); return parsed.success ? [parsed.data] : []; });
       const gemini = local.flatMap(({ days: _days, ...record }) => { const parsed = geminiUsageSchema.safeParse(record); return parsed.success ? [parsed.data] : []; });
       const geminiFile = path.join(folder, 'usage', this.machine.id + '.gemini.json');

@@ -69,8 +69,9 @@ export class HubService {
     this.memory = new MemoryService(path.join(root, 'memory')); this.drive = new DriveMirror(this.memory, () => this.preferences());
     this.devices = new DeviceSync(root, () => this.preferences(), (preferences) => this.execute({ action: 'save-preferences', preferences }), this.rules,
       // Every run, Gemini CLI's too: device sync keeps Gemini records out of `<id>.json` (an older Trace refuses that whole
-      // file for one record it does not know) and writes them to `<id>.gemini.json` instead.
-      () => this.telemetry?.list() ?? []);
+      // file for one record it does not know) and writes them to `<id>.gemini.json` instead. Without a usage store (usage.db
+      // could not be opened) there is nothing to publish: null, not an empty list that would wipe this computer's shared history.
+      () => this.telemetry?.list() ?? null);
     this.interval = setInterval(() => void this.tick(), 30000);
   }
   /** One at a time: a slow Drive folder can take longer to list than the 30 seconds between ticks. */

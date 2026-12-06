@@ -119,6 +119,13 @@ describe('device sync from the hub', () => {
     const read = (suffix: string) => (JSON.parse(fs.readFileSync(usage(suffix), 'utf8')) as { value: UsageRecord[] }).value.map((record) => record.runId);
     expect(read('.json')).toEqual(['run-c']); expect(read('.gemini.json')).toEqual(['run-g']);
   });
+  it('keeps this computer’s shared usage when its usage store could not be opened', () => {
+    const { service, usage } = syncing(() => [run('run-c', 'claude')]);
+    service.execute({ action: 'device-sync-now' }); const before = fs.readFileSync(usage('.json'), 'utf8');
+    // A locked or damaged usage.db leaves the hub without telemetry: before, an empty list was published over the history.
+    service.telemetry = null; service.execute({ action: 'device-sync-now' });
+    expect(fs.readFileSync(usage('.json'), 'utf8')).toBe(before);
+  });
   it('labels the device sync in the 30-second tick for the stall record', async () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const service = new HubService(path.join(root, 'hub'));
     const timed = vi.spyOn(mainStalls, 'timed'); const sync = vi.spyOn(service.devices, 'sync');
