@@ -290,6 +290,7 @@ export async function discoverEngine(engine: CLIEngine, environment?: Record<str
     info.version = (version.stdout.trim() || version.stderr.trim()).split(/\r?\n/)[0]?.trim().slice(0, 120) || null;
     info.supportsResume = engine === 'claude' ? advertisesFlag(help, '--resume') : engine === 'gemini' ? advertisesFlag(help, '--conversation') : /^\s*resume\b/m.test(help);
     info.supportsFork = engine === 'claude' && advertisesFlag(help, '--fork-session');
+    info.supportsPromptSuggestions = engine === 'claude' && advertisesFlag(help, '--prompt-suggestions');
     info.supportsModel = advertisesFlag(help, '--model');
     info.supportsConfig = advertisesFlag(help, '--config');
     info.supportsNoDaemon = advertisesFlag(help, '--no-daemon');

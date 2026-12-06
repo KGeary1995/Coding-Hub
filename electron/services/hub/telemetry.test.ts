@@ -218,6 +218,23 @@ describe('subagents started by a workflow', () => {
   });
 });
 
+describe('suggested replies Trace asked for (1.60)', () => {
+  it('count with their chat run at the small model’s price, once each, without becoming the run’s model', () => {
+    const { root, home } = setup(); const published: UsageRecord[] = [];
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    try {
+      const run = { runId: randomUUID(), sessionId: 's', engine: 'gemini' as const, cwd: '/project', pid: 1 };
+      telemetry.startGemini(run, { engine: 'gemini', chat: true, model: 'gemini-4-argon-high' } as never);
+      const used = { model: 'gemini-4-hydrogen', input: 16478, output: 194, cached: 0, reasoning: 186 };
+      telemetry.addSuggestion(run.runId, 'one', used); telemetry.addSuggestion(run.runId, 'one', used);
+      const usage = telemetry.runUsage(run.runId)!;
+      expect(usage).toMatchObject({ model: 'gemini-4-argon-high', input: 16478, output: 194, reasoning: 186, context: null });
+      expect(usage.cost).toBeCloseTo((16478 * 1.5 + 194 * 7.5) / 1e6, 9); expect(published.at(-1)).toMatchObject({ input: 16478 });
+      telemetry.addSuggestion(randomUUID(), 'two', used); expect(telemetry.list()).toHaveLength(1);
+    } finally { telemetry.close(); }
+  });
+});
+
 describe('run totals', () => {
   it('follow new usage and changed rates without reading every row again', () => {
     vi.useFakeTimers(); const { root, home, dir } = setup(); const run = { runId: randomUUID(), sessionId: 's', engine: 'claude' as const, cwd: '/project', pid: 1 };

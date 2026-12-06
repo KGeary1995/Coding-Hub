@@ -25,6 +25,8 @@ export interface EngineInfo {
   supportsResume?: boolean;
   /** Claude's --fork-session (with --resume): a side chat starts from a copy of the conversation. */
   supportsFork?: boolean;
+  /** Claude's --prompt-suggestions (2.1.337 has it): a chat gets a suggested next message after each reply. */
+  supportsPromptSuggestions?: boolean;
   supportsModel: boolean;
   supportsConfig: boolean;
   supportsNoDaemon: boolean;

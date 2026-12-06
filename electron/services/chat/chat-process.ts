@@ -3,7 +3,8 @@ import os from 'node:os';
 import type { IPty, IPtyForkOptions } from 'node-pty';
 
 /** A chat run's process: a plain child process shaped like the pseudo-terminal the run manager expects. */
-export interface ChatProcess extends IPty { onStderr(listener: (data: string) => void): void }
+/** `end`: closes its stdin, for a one-shot run that reads its whole prompt from there (chat/suggest.ts). */
+export interface ChatProcess extends IPty { onStderr(listener: (data: string) => void): void; end?(): void }
 
 /**
  * Starts Claude Code in structured mode with plain pipes (no terminal): stdout carries one JSON message per line, stdin
@@ -37,6 +38,7 @@ export function spawnChatProcess(file: string, args: string[], options: IPtyFork
     },
     onStderr: (listener: (data: string) => void) => { child.stderr.on('data', listener); },
     write: (data: string) => { if (!exited && child.stdin.writable) child.stdin.write(data); },
+    end: () => { if (!exited && child.stdin.writable) child.stdin.end(); },
     resize: () => {}, clear: () => {},
     kill: (signal?: string) => { if (!exited) child.kill((signal as NodeJS.Signals) ?? 'SIGTERM'); },
     pause: () => child.stdout.pause(), resume: () => child.stdout.resume(),

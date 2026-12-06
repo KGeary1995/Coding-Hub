@@ -353,3 +353,20 @@ describe('Claude chat protocol', () => {
     stream.interrupt(); expect(events.filter((event) => event.type === 'done')).toHaveLength(1); stream.close();
   });
 });
+
+describe('Claude Code’s suggested next message (--prompt-suggestions, 1.60)', () => {
+  /** As Claude Code 2.1.337 sent it, about a second after the second reply's result (recorded 2026-12-06; ids replaced). */
+  const SUGGESTION = '{"type":"prompt_suggestion","suggestion":"What\'s the capital of Spain?","uuid":"00000000-0000-4000-8000-000000000001","session_id":"00000000-0000-4000-8000-000000000002","written_at":"2026-12-06T19:43:35.104Z"}\n';
+  const RESULT = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Paris' }) + '\n';
+  it('shows it once the reply has ended', () => {
+    const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));
+    stream.send('Now name the capital of France in one word.', []); stream.push(RESULT); stream.push(SUGGESTION);
+    expect(events.filter((event) => event.type === 'suggestion')).toEqual([{ type: 'suggestion', text: 'What\'s the capital of Spain?' }]);
+  });
+  it('drops one that comes after the next message was sent, and an empty one', () => {
+    const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));
+    stream.send('One.', []); stream.push(RESULT); stream.send('Two.', []); stream.push(SUGGESTION);
+    stream.push(RESULT); stream.push('{"type":"prompt_suggestion","suggestion":"  "}\n');
+    expect(events.filter((event) => event.type === 'suggestion')).toEqual([]);
+  });
+});

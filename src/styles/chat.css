@@ -132,6 +132,14 @@
 @container (max-height: 240px) { .chat-composer { padding-top: 4px; padding-bottom: 4px; } }
 /* A message or answer that did not go through: a danger banner above the box, not a faint centred line. */
 .chat-composer > .chat-notice.error { padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--tr-danger) 40%, transparent); border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); text-align: left; }
+/* A suggested next message (1.60): one quiet line above the box, the text greyed as the box's own hint is. */
+.chat-suggestion { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; border: 1px dashed var(--tr-line); border-radius: var(--tr-r-control); background: transparent; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); text-align: left; cursor: pointer; }
+.chat-suggestion:hover, .chat-suggestion:focus-visible { border-color: var(--tr-accent); color: var(--tr-fg); }
+.chat-suggestion-label { flex-shrink: 0; font: 500 11px/18px var(--tr-font-ui); text-transform: uppercase; letter-spacing: .04em; }
+.chat-suggestion-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
+.chat-suggestion kbd { flex-shrink: 0; padding: 0 4px; border: 1px solid var(--tr-line); border-radius: 4px; font: 400 11px/16px var(--tr-font-ui); }
+/* No Tab key on a touch screen: tapping it is the way. */
+@media (pointer: coarse) { .chat-suggestion kbd { display: none; } }
 .chat-attachments { display: flex; gap: 8px; margin: 0; padding: 8px 0 0; list-style: none; overflow-x: auto; }
 .chat-attachments li { position: relative; flex-shrink: 0; }
 .chat-attachments img { display: block; height: 56px; max-width: 110px; object-fit: cover; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); }

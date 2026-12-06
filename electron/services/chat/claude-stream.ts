@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type SubagentStep } from '../../../shared/chat';
+import { cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type SubagentStep } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
@@ -193,6 +193,9 @@ export class ClaudeStream implements ChatStream {
     // Claude at work on the turn that brings that result (writing, a tool, an approval asked): the grace period starts
     // again, so a follow-up longer than it is not ended in the middle (and a hierarchy step not cut off).
     if (this.timer && (type === 'assistant' || type === 'stream_event' || type === 'user' || type === 'control_request')) this.hold();
+    // Claude Code's predicted next message (--prompt-suggestions; 2.1.337 sends `{ type, suggestion, uuid, session_id,
+    // written_at }` about a second after the result, from the second reply on). One that comes after a message was sent is stale.
+    if (type === 'prompt_suggestion') { const suggestion = cleanSuggestion(message.suggestion); if (suggestion && this.owed === 0) this.emit({ type: 'suggestion', text: suggestion }); return; }
     if (type === 'rate_limit_event') { const said = limitNotice(message.rate_limit_info); if (said && !this.limitsSaid.has(said.key)) { this.limitsSaid.add(said.key); this.emit({ type: 'notice', text: said.text }); } return; }
     if (type === 'system' && message.subtype === 'permission_denied') { this.emit({ type: 'notice', text: text(message.message) || `${text(message.tool_name)} was not allowed.` }); return; }
     // Said once a reply: Claude Code sends one for every retry (2.1.337: attempt, max_retries, retry_delay_ms, error_status), which filled the chat in an outage.

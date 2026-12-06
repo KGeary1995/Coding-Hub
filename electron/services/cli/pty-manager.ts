@@ -30,6 +30,8 @@ import { AcpStream, type AcpAgent } from '../chat/acp-stream';
 import { isEdit, RoundTables, type TableHost } from '../chat/round-table';
 import { legacySeats, ReviewChains } from '../chat/review-chain';
 import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
+import { suggest, suggestionPrompt, type SuggestEngine, type SuggestionUsage } from '../chat/suggest';
+import type { Executable } from './discovery';
 import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type RoundTableState } from '../../../shared/chat';
 import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
@@ -196,6 +198,10 @@ interface ManagedRun {
   side?: boolean;
   /** A chat kept in the background runner: what Trace does to its stream is noted in its journal (chat-tape.ts). */
   tape?: ChatTape;
+  /** A Codex or Gemini chat: the CLI and environment its suggested replies are asked through (chat/suggest.ts). */
+  oneShot?: { engine: SuggestEngine; executable: Executable; env: Record<string, string> };
+  /** The person's last message and the reply's text so far, for a suggestion once it ends; the suggestion being asked for. */
+  lastAsk?: string; lastReply?: string; suggesting?: { cancel(): void };
 }
 
 /** What the window needs of a kept chat once its journal is replayed: its conversation and model, a refused change of permissions, its context window, and the approvals still open. */
@@ -234,6 +240,12 @@ export class PtyManager {
       abandonLaunch?: (session: AgentRunningSession) => void;
       /** Runs just seated at a Round Table without a tile of their own (partner, reviewer, planner). */
       onSeated?: (runIds: string[]) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
+      /** Whether chats suggest the person's next message: Claude Code's own, and (`others`) one Trace asks for in Codex and Gemini chats. */
+      suggestions?: () => { claude: boolean; others: boolean };
+      /** The tokens a suggestion Trace asked for used, by an id of its own: counted with the chat's run. */
+      onSuggestionUsage?: (runId: string, id: string, usage: SuggestionUsage) => void;
+      /** Starts a suggestion run (tests replace it). */
+      suggest?: typeof suggest;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
       chatHistory?: (config: CLIEngineConfig) => Extract<ChatEvent, { type: 'history' }> | null;
       /** The Gemini CLI conversation a run in `cwd` started at `since` (ms) wrote to, when agy did not print it. */
@@ -437,7 +449,7 @@ export class PtyManager {
         if (!(await stat(cwd)).isDirectory()) throw new Error('Not a directory');
       } catch { throw new HubError('INVALID_DIRECTORY', 'The working folder does not exist or is not accessible.'); }
       const baseEnvironment = await this.environment();
-      let file: string; let args: string[]; let env: Record<string, string>; let session: RunningSession; let level: PermissionLevel = 'ask'; let customStatus: AgentDefinition['status'] | null = null; let prompted = false;
+      let file: string; let args: string[]; let env: Record<string, string>; let session: RunningSession; let level: PermissionLevel = 'ask'; let customStatus: AgentDefinition['status'] | null = null; let prompted = false; let oneShot: ManagedRun['oneShot'];
       let agentName: string | undefined; let acp: AcpAgent | undefined;
       // A chat run: Claude Code or Codex in structured mode, or an agent protocol (ACP) server: Gemini's, or a custom agent's.
       const chat = isChatRun(request.config);
@@ -482,6 +494,7 @@ export class PtyManager {
         const mergedEnvironment = { ...discoveryEnvironment, ...engine.executable.extraEnv, ...launch.env };
         env = { ...(profileEnvironment ? profileEnvironment(mergedEnvironment, profileId) : mergedEnvironment), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
         file = engine.executable.file; args = [...engine.executable.prefixArgs, ...(codexChat ? ['app-server'] : geminiSeat ? [] : chat ? CHAT_ARGS : []), ...launch.args];
+        if (codexChat || geminiSeat) oneShot = { engine: request.config.engine as SuggestEngine, executable: engine.executable, env };
       }
       let pty: IPty; const options: IPtyForkOptions = { name: 'xterm-256color', cwd, cols: request.cols, rows: request.rows, env };
       // A terminal run starts in the background runner when there is one; without it (it failed to start), here.
@@ -508,6 +521,7 @@ export class PtyManager {
       if (prompted) { run.custom?.begin(); session.prompted = true; }
       this.runs.set(request.sessionId, run); prepared = null;
       if (isSideConfig(request.config)) run.side = true;
+      if (oneShot) run.oneShot = oneShot;
       if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, note: (bytes) => (held as unknown as NotedChat).note(bytes) } : undefined);
       else this.watchTerminal(run);
       // A side question is asked in Claude's plan mode (Codex's read-only sandbox), whatever the channel's permissions: it must not change the files the conversation it came from is working on.
@@ -610,6 +624,10 @@ export class PtyManager {
         return;
       }
       if (run.finished && event.type !== 'permission-done') return;
+      // A suggested reply is shown in a chat of its own (not at a Round Table, not a side chat), with the setting on, and only until a new turn starts.
+      if (event.type === 'suggestion' && (run.side || run.turnOpen || this.leadsTableOrSeat(runId) || !this.suggestionsOn(run))) return;
+      // The reply's text, for the suggestion Trace asks for once it ends (the last message with text is the reply's end).
+      if (event.type === 'assistant' && run.oneShot) { const said = event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n'); if (said.trim()) run.lastReply = said; }
       // The window size goes with the run's usage (and from there to every view), not into the conversation.
       if (event.type === 'context-window') { try { this.dependencies.onContextWindow?.(runId, event.size, event.used); } catch { this.dependencies.onEventError?.(); } return; }
       // A Round Table's reviewer asking to edit is declined at once: a line in the thread instead of an approval card.
@@ -627,6 +645,7 @@ export class PtyManager {
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); }
       // After the window has it, so a reply that ends a round reaches the window before the next round starts.
       if (event.type !== 'permission') { try { this.tables.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } try { this.chains.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } }
+      if (event.type === 'done' && !event.isError) this.suggestFor(run);
     };
     const ids = kept ? seededIds(kept.seed) : undefined;
     const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers);
@@ -699,6 +718,28 @@ export class PtyManager {
     catch { throw new HubError('STOP_FAILED', 'This chat kept running while Trace was closed, and Trace could neither take it up nor stop it. End its program in your system’s process manager, then start the channel again.'); }
   }
 
+  /** Whether this chat's suggested replies are on: Claude Code's own, or (Codex and Gemini) the ones Trace asks for. */
+  private suggestionsOn(run: ManagedRun) { const on = this.dependencies.suggestions?.() ?? { claude: true, others: false }; return run.session.engine === 'claude' ? on.claude : run.oneShot ? on.others : false; }
+  /**
+   * Once a Codex or Gemini chat's reply with text ends, asks for a suggested next message (chat/suggest.ts), in a chat
+   * of its own with the setting on. Its tokens are counted with the run even when no suggestion comes of it; it is not
+   * shown once a new message was sent, the run ended or joined a table, or the setting was turned off.
+   */
+  private suggestFor(run: ManagedRun) {
+    run.suggesting?.cancel(); run.suggesting = undefined;
+    const shot = run.oneShot; const reply = run.lastReply?.trim(); const { sessionId, runId } = run.session;
+    if (!shot || !reply || run.side || run.finished || this.leadsTableOrSeat(runId) || !this.suggestionsOn(run)) return;
+    const id = randomUUID(); let handle: { cancel(): void } | undefined;
+    handle = (this.dependencies.suggest ?? suggest)(shot.engine, shot.executable, shot.env, suggestionPrompt(run.lastAsk ?? '', reply), (result) => {
+      if (handle && run.suggesting === handle) run.suggesting = undefined;
+      if (result?.usage) try { this.dependencies.onSuggestionUsage?.(runId, id, result.usage); } catch { this.dependencies.onEventError?.(); }
+      if (!result?.text || run.finished || run.turnOpen || this.leadsTableOrSeat(runId) || !this.suggestionsOn(run)) return;
+      const by = result.usage ? { by: { model: result.usage.model, tokens: result.usage.input + result.usage.output } } : {};
+      try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event: { type: 'suggestion', text: result.text, ...by } }); } catch { this.dependencies.onEventError?.(); }
+    });
+    run.suggesting = handle;
+  }
+
   /** The window's messages, approvals and interruptions for a chat run. */
   chat(owner: number, payload: unknown) { this.chatRequest(payload, false, (reference) => this.ownedRun(owner, reference)); }
   /**
@@ -734,12 +775,15 @@ export class PtyManager {
       // a review comment) is refused, so the run's turn and its reply stay one.
       if (run.turnOpen && run.session.engine !== 'claude' && run.session.engine !== 'codex') throw new HubError('CHAT_BUSY', `${run.agentName ?? 'Gemini'} answers one message at a time. Send this once its reply has finished.`);
       // Before the send: a stream that fails at once emits `done` during send(), which must leave the run not busy.
+      // A suggestion still being asked for is no longer wanted; this message and its reply are what the next one starts from.
+      run.suggesting?.cancel(); run.suggesting = undefined; run.lastAsk = request.text; run.lastReply = '';
       run.turnOpen = true; run.stopped = false; run.chat.send(request.text, request.images);
       try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: request.text, images: request.images.length, ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
     }
     else if (request.action === 'compact') {
       if (!run.chat.compact) throw new HubError('COMPACT_UNAVAILABLE', 'This agent cannot compact its conversation from Trace.');
       if (run.turnOpen) throw new HubError('CHAT_BUSY', 'The agent is still answering. Compact once its turn has ended.');
+      run.suggesting?.cancel(); run.suggesting = undefined; run.lastReply = '';
       run.turnOpen = true; if (run.chat.compact() === false) { run.turnOpen = false; throw new HubError('COMPACT_UNAVAILABLE', 'This agent cannot compact its conversation yet.'); }
       try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: '/compact', images: 0 } }); } catch { /* The thread shows it from the window's own send. */ }
     }
@@ -957,7 +1001,7 @@ export class PtyManager {
       if (!printed && conversationId && run.gemini.known.has(conversationId.toLowerCase())) conversationId = null;
       if (conversationId) this.send(run.owner, { type: 'conversation', sessionId: run.session.sessionId, runId: run.session.runId, conversationId: conversationId.toLowerCase() });
     }
-    run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close();
+    run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close(); run.suggesting?.cancel(); run.suggesting = undefined;
     // A run being stopped lets go of its job once Stop has ended it (terminate), not before.
     if (run.job && !run.stopping) void this.dependencies.jobs?.drop(run.pty.pid);
     if (run.chat) { try { this.tables.ended(run.session.runId); } catch { /* The table is gone with it. */ } try { this.chains.ended(run.session.runId); } catch { /* The table is gone with it. */ } }

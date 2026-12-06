@@ -60,6 +60,12 @@ export type ChatEvent =
    */
   | { type: 'history'; messages: ChatHistoryMessage[]; results: Record<string, { text: string; isError: boolean; image: boolean }>; working?: true }
   /**
+   * A predicted next message for the person once a reply has ended (from 1.60): Claude Code's own `prompt_suggestion`,
+   * or one Trace asked a small model for (electron/services/chat/suggest.ts). Shown by the message box, never sent by
+   * itself. `by`: the model Trace asked and the tokens it took, which the chat's usage counts.
+   */
+  | { type: 'suggestion'; text: string; by?: { model: string; tokens: number } }
+  /**
    * The Round Table this chat leads changed (sent on the leading channel); null when it ended. `closed`: the person
    * closed it (from any window, phone or computer), so the lead forgets it and its partner is stopped; without it, one
    * of the runs ended and the table is seated again when both run.
@@ -278,5 +284,18 @@ export const isSideChat = (sessionId: string) => sessionId.startsWith(SIDE_CHAT_
 export const isSideConfig = (config: object): boolean => 'forkOf' in config && Boolean(config.forkOf);
 /** The question of a message typed as `/btw <question>` ('' for `/btw` alone, which opens an empty side chat), or null for any other message. */
 export function sideQuestion(text: string): string | null { const match = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim()); return match ? (match[1] ?? '').trim() : null; }
+/** The longest suggested reply shown: a suggestion is one short line, so a longer one is cut there. */
+export const SUGGESTION_LENGTH = 300;
+/**
+ * A suggested reply as the message box shows it: its first line, without wrapping quotes, at most SUGGESTION_LENGTH
+ * characters; null when nothing is left. Read defensively: it comes from a model.
+ */
+export function cleanSuggestion(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const line = value.split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? '';
+  const text = line.replace(/^(["'`])(.*)\1$/, '$2').replace(/^[“‘](.*)[”’]$/, '$1').trim();
+  return text ? text.slice(0, SUGGESTION_LENGTH) : null;
+}
+
 /** What Add to chat sends the conversation: the side question and its answer, as the person's own message. */
 export function fromSideQuestion(question: string, answer: string): string { return `From a side question: ${question.trim()}\n\n${answer.trim()}`; }

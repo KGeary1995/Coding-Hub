@@ -1,0 +1,67 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { ChatProcess } from './chat-process';
+import { readSuggestion, suggest, suggestArgs, suggestionPrompt, SUGGEST_MODEL } from './suggest';
+
+/** What the one-shot runs printed, recorded 2026-12-06 (codex-cli 0.171.0 `exec --json`, agy 1.5.25 `-p --output-format json`). */
+const CODEX_OUTPUT = [
+  '{"type":"thread.started","thread_id":"01a24ce7-ea9b-75b3-b955-af3f6a809217"}',
+  '{"type":"turn.started"}',
+  '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Now commit it and push the branch."}}',
+  '{"type":"turn.completed","usage":{"input_tokens":24107,"cached_input_tokens":11776,"cache_write_input_tokens":0,"output_tokens":12,"reasoning_output_tokens":0}}',
+].join('\n');
+const AGY_OUTPUT = '{"conversation_id":"7d32e1f9-5d1f-49ca-93b8-90d9201f695c","status":"SUCCESS","response":"Add a test for --verbose.\\n","duration_seconds":2.1517026,"num_turns":1,"usage":{"input_tokens":16478,"output_tokens":194,"thinking_tokens":186,"cache_read_tokens":0,"total_tokens":16672}}';
+
+describe('suggested replies Trace asks for (Codex, Gemini)', () => {
+  it('gives the model the last message and the end of a long reply, never the conversation', () => {
+    const prompt = suggestionPrompt('Add a --verbose flag.', `${'x'.repeat(5000)}THE END`);
+    expect(prompt).toContain('The person wrote:\nAdd a --verbose flag.'); expect(prompt).toContain('THE END');
+    expect(prompt.length).toBeLessThan(5000); expect(suggestionPrompt('', 'Done.')).toContain('(an image)');
+  });
+  it('runs Codex ephemeral and read-only on the small model, with the prompt on stdin; agy with slash commands off', () => {
+    expect(suggestArgs('codex', 'P')).toEqual({ args: ['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '-m', 'gpt-6-luna', '--json', '-'], stdin: 'P' });
+    expect(suggestArgs('gemini', 'P')).toEqual({ args: ['-p', 'P', '--output-format', 'json', '--model', 'gemini-4-hydrogen-low', '--disable-slash-commands'], stdin: null });
+  });
+  it('reads the suggestion and its tokens from what each CLI printed', () => {
+    expect(readSuggestion('codex', CODEX_OUTPUT)).toEqual({ text: 'Now commit it and push the branch.', usage: { model: 'gpt-6-luna', input: 24107, output: 12, cached: 11776, reasoning: 0 }, conversation: null });
+    expect(readSuggestion('gemini', AGY_OUTPUT)).toEqual({ text: 'Add a test for --verbose.', usage: { model: SUGGEST_MODEL.gemini.priced, input: 16478, output: 194, cached: 0, reasoning: 186 }, conversation: '7d32e1f9-5d1f-49ca-93b8-90d9201f695c' });
+    expect(readSuggestion('gemini', '{"status":"ERROR","usage":{"input_tokens":5,"output_tokens":0}}')).toMatchObject({ text: null, usage: { input: 5 } });
+    expect(readSuggestion('codex', 'not json')).toEqual({ text: null, usage: null, conversation: null });
+  });
+
+  /** A one-shot process: what it was given, and a way to end it with output. */
+  function fakeRun() {
+    let data: (text: string) => void = () => {}; let exit: (event: { exitCode: number }) => void = () => {};
+    const child = { pid: 4242, write: vi.fn(), end: vi.fn(), onData: (listener: typeof data) => { data = listener; return { dispose() {} }; }, onExit: (listener: typeof exit) => { exit = listener; return { dispose() {} }; } } as unknown as ChatProcess & { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
+    return { child, print: (text: string) => data(text), exit: () => exit({ exitCode: 0 }) };
+  }
+  const executable = { file: '/bin/cli', prefixArgs: ['entry.js'], extraEnv: { EXTRA: '1' }, displayPath: '/bin/cli' };
+
+  it('writes Codex its prompt and closes stdin, then reports the suggestion with its usage', () => {
+    const run = fakeRun(); const spawn = vi.fn(() => run.child); const done = vi.fn();
+    suggest('codex', executable, { PATH: '/bin' }, 'the prompt', done, { spawn });
+    expect(spawn).toHaveBeenCalledWith('/bin/cli', ['entry.js', ...suggestArgs('codex', 'x').args], expect.objectContaining({ env: { PATH: '/bin', EXTRA: '1' } }));
+    expect(run.child.write).toHaveBeenCalledWith('the prompt'); expect(run.child.end).toHaveBeenCalled();
+    run.print(CODEX_OUTPUT.slice(0, 100)); run.print(CODEX_OUTPUT.slice(100)); run.exit();
+    expect(done).toHaveBeenCalledWith({ text: 'Now commit it and push the branch.', usage: expect.objectContaining({ input: 24107 }) });
+  });
+  it('deletes the conversation agy saved for a suggestion, also one no longer wanted', () => {
+    const run = fakeRun(); const clean = vi.fn(); const done = vi.fn();
+    suggest('gemini', executable, {}, 'p', done, { spawn: () => run.child, clean }); run.print(AGY_OUTPUT); run.exit();
+    expect(clean).toHaveBeenCalledWith(executable, {}, '7d32e1f9-5d1f-49ca-93b8-90d9201f695c'); expect(done.mock.calls[0][0]).toMatchObject({ text: 'Add a test for --verbose.' });
+    const late = fakeRun(); const cleanLate = vi.fn(); const stop = vi.fn(async () => {}); const doneLate = vi.fn();
+    const handle = suggest('gemini', executable, {}, 'p', doneLate, { spawn: () => late.child, clean: cleanLate, stop });
+    handle.cancel(); expect(stop).toHaveBeenCalled(); expect(doneLate).toHaveBeenCalledWith(null);
+    late.print(AGY_OUTPUT); late.exit(); expect(cleanLate).toHaveBeenCalled(); expect(doneLate).toHaveBeenCalledTimes(1);
+  });
+  it('gives up after its time limit, stopping the run', () => {
+    vi.useFakeTimers();
+    try {
+      const run = fakeRun(); const stop = vi.fn(async () => {}); const done = vi.fn();
+      suggest('codex', executable, {}, 'p', done, { spawn: () => run.child, stop, timeoutMs: 1000 });
+      vi.advanceTimersByTime(1001); expect(done).toHaveBeenCalledWith(null); expect(stop).toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it('reports nothing when the CLI cannot be started', () => {
+    const done = vi.fn(); suggest('codex', executable, {}, 'p', done, { spawn: () => { throw new Error('gone'); } }); expect(done).toHaveBeenCalledWith(null);
+  });
+});
