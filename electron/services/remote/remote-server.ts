@@ -452,14 +452,17 @@ export class RemoteServer {
     this.closeScreens((owner) => ids.has(owner.device));
     for (const [value, ticket] of [...this.screenTickets]) if (ids.has(ticket.device)) this.screenTickets.delete(value);
   }
+  /**
+   * Phones removed here, or whose key here was replaced: linked computers forget the keys they gave them through this
+   * one, and do the same for keys they in turn gave through themselves, so a removal reaches every key derived from it.
+   */
+  private cascade(devices: Device[]) { for (const device of devices) if ((device.kind ?? 'phone') === 'phone') void this.relay?.revokePhone?.(device.id).catch(() => {}); }
   revoke(id: string) {
     const devices = this.devices(); const device = devices.find((item) => item.id === id); if (!device) throw new HubError('REMOTE_DEVICE', 'That phone is no longer paired.');
     // A linked computer's phones were given keys here through it (relayKey `<its id>:<phone>`): they go with it.
     const removed = new Set([id, ...devices.filter((item) => item.relayKey?.startsWith(id + ':')).map((item) => item.id)]);
     this.saveDevices(devices.filter((item) => !removed.has(item.id)));
-    this.dropped(removed);
-    // A phone of this computer was given keys on linked computers through this one: ask them to forget those too.
-    if (!device.kind || device.kind === 'phone') void this.relay?.revokePhone?.(id).catch(() => {});
+    this.dropped(removed); this.cascade(devices.filter((item) => removed.has(item.id)));
     return this.status();
   }
   /** Lets a phone start, stop, restart and add channels, or takes that away; its open streams hear at once (`me`). */
@@ -913,8 +916,8 @@ export class RemoteServer {
       // A linked computer removed one of its phones: the key this computer gave that phone through it stops working.
       if (kind !== 'computer') return this.send(response, 403, { error: 'Only a linked computer can withdraw a phone key.' });
       const parsed = phoneKeyRevokeSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid request.' });
-      const relayKey = `${device.id}:${parsed.data.relayKey}`; const gone = this.devices().filter((item) => item.relayKey === relayKey).map((item) => item.id);
-      if (gone.length) { this.saveDevices(this.devices().filter((item) => !gone.includes(item.id))); this.dropped(new Set(gone)); }
+      const relayKey = `${device.id}:${parsed.data.relayKey}`; const all = this.devices(); const gone = all.filter((item) => item.relayKey === relayKey);
+      if (gone.length) { const ids = new Set(gone.map((item) => item.id)); this.saveDevices(all.filter((item) => !ids.has(item.id))); this.dropped(ids); this.cascade(gone); }
       return this.send(response, 200, { ok: true, removed: gone.length });
     }
     if (request.method === 'POST' && url.pathname === '/api/phone-key') {
@@ -927,8 +930,8 @@ export class RemoteServer {
       if (kept.length >= 20) return this.send(response, 409, { error: 'Up to 20 phones and computers can be paired. Remove one first.' });
       const token = randomBytes(32).toString('base64url'); const name = parsed.data.name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 60) || 'Phone';
       // The phone's earlier key here stops working, and whatever it had open closes.
-      const replaced = new Set(this.devices().filter((item) => item.relayKey === relayKey).map((item) => item.id));
-      this.saveDevices([...kept, { id: randomUUID(), name, tokenHash: hash(token), createdAt: new Date().toISOString(), lastSeen: null, relayKey }]); this.dropped(replaced);
+      const replaced = this.devices().filter((item) => item.relayKey === relayKey);
+      this.saveDevices([...kept, { id: randomUUID(), name, tokenHash: hash(token), createdAt: new Date().toISOString(), lastSeen: null, relayKey }]); this.dropped(new Set(replaced.map((item) => item.id))); this.cascade(replaced);
       return this.send(response, 200, { token, computer: this.identity, url: this.status().url });
     }
     if (request.method === 'GET' && url.pathname === '/api/computers') {

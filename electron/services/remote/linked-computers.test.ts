@@ -297,6 +297,31 @@ describe('linked computers', () => {
     await until(() => !owed().includes(phoneId), 'the revocation to be sent'); expect(await works()).toBe(false);
   });
 
+  it('removing a phone, or replacing its key, reaches every key derived from it, however many computers it passed through', async () => {
+    const HOME = '55555555-5555-4555-8555-555555555555'; const sink = { output: () => {}, resize: () => {}, changed: () => {} };
+    const home = await computer(HOME, 'Home', 'home-1'); const mac = await computer(MAC, 'MacBook', 'mac-1'); const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
+    const fromHome = new LinkedComputers(temporary(), () => ({ id: HOME, name: 'Home' }), () => [{ id: MAC, name: 'MacBook', url: mac.url }], () => {}, sink); cleanup.push(() => fromHome.stop()); home.server.setRelay(fromHome);
+    const fromMac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, sink); cleanup.push(() => fromMac.stop()); mac.server.setRelay(fromMac);
+    await fromHome.link(MAC, mac.server.pair('computer').pairing!.code); await fromMac.link(PC, pc.server.pair('computer').pairing!.code);
+    const keyFor = async (url: string, token: string, id: string) => (await (await fetch(`${url}api/computer-key`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) })).json() as { token: string }).token;
+    const works = async (url: string, token: string) => (await fetch(`${url}api/channels`, { headers: { Authorization: `Bearer ${token}` } })).status === 200;
+    const gone = async (url: string, token: string) => { for (let i = 0; i < 200; i++) { if (!await works(url, token)) return true; await new Promise((resolve) => setTimeout(resolve, 10)); } return false; };
+    // A phone paired at home gets a key to the Mac through home, and with it one to the PC through the Mac.
+    const phone = await phoneToken(home.server); const atMac = await keyFor(home.url, phone, MAC); const atPc = await keyFor(mac.url, atMac, PC);
+    expect(await works(mac.url, atMac)).toBe(true); expect(await works(pc.url, atPc)).toBe(true);
+    // Its key at the Mac replaced (asked for again): the PC key it got with the old one stops working too.
+    const again = await keyFor(home.url, phone, MAC); expect(await gone(pc.url, atPc)).toBe(true); expect(await works(mac.url, again)).toBe(true);
+    const atPcAgain = await keyFor(mac.url, again, PC); expect(await works(pc.url, atPcAgain)).toBe(true);
+    // Removed at home: its key at the Mac goes, and so does the one the Mac gave on for it at the PC.
+    home.server.revoke(home.server.status().devices.find((device) => device.kind === 'phone')!.id);
+    expect(await gone(mac.url, again)).toBe(true); expect(await gone(pc.url, atPcAgain)).toBe(true);
+    // The home computer removed at the Mac: the phones it passed on go with it, and so do their keys at the PC.
+    const second = await phoneToken(home.server); const viaMac = await keyFor(home.url, second, MAC); const viaPc = await keyFor(mac.url, viaMac, PC);
+    expect(await works(pc.url, viaPc)).toBe(true);
+    mac.server.revoke(mac.server.status().devices.find((device) => device.kind === 'computer')!.id);
+    expect(await works(mac.url, viaMac)).toBe(false); expect(await gone(pc.url, viaPc)).toBe(true);
+  });
+
   it('drops a link the other computer removed, offers a code instead, and does not link it again by itself', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const root = temporary();
     const make = () => new LinkedComputers(root, () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
