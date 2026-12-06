@@ -99,6 +99,26 @@ describe('Undo last turn', () => {
     expect(refs(git).filter((ref) => ref.includes('redo'))).toEqual([]);
   });
 
+  it('never deletes ignored files where a file and a folder swap places', async () => {
+    const { repo, write, read, snapshots } = fixture();
+    write('out', 'a file\n'); write('dist/a.txt', 'a\n');
+    await snapshots.started(agent, repo);
+    // The turn makes the file `out` a folder (ignored files land in it) and the folder `dist` a file with an ignored file beside it.
+    fs.rmSync(path.join(repo, 'out')); write('out/kept.txt', 'tracked\n'); write('out/run.log', 'ignored\n');
+    fs.rmSync(path.join(repo, 'dist'), { recursive: true }); write('dist', 'now a file\n');
+    await snapshots.turnEnded(agent, repo);
+    await expect(snapshots.preview(agent, repo)).rejects.toMatchObject({ code: 'UNDO_IGNORED_IN_WAY', message: expect.stringContaining('out') });
+    await expect(snapshots.restore(agent, repo)).rejects.toMatchObject({ code: 'UNDO_IGNORED_IN_WAY' });
+    expect([read('out/run.log'), read('out/kept.txt'), read('dist')]).toEqual(['ignored\n', 'tracked\n', 'now a file\n']);
+    // With the ignored file moved away, Undo puts both back.
+    fs.rmSync(path.join(repo, 'out', 'run.log'));
+    await snapshots.restore(agent, repo); expect([read('out'), read('dist/a.txt')]).toEqual(['a file\n', 'a\n']);
+    // Redo the other way: an ignored file where the folder `dist` would go back is a file in the way too.
+    write('dist/b.log', 'ignored\n');
+    await expect(snapshots.restore(agent, repo, true)).rejects.toMatchObject({ code: 'UNDO_IGNORED_IN_WAY', message: expect.stringContaining('dist') });
+    expect(read('dist/b.log')).toBe('ignored\n');
+  });
+
   it('puts back files changed by a turn whose end has not settled yet', async () => {
     const { repo, write, read, snapshots } = fixture();
     await snapshots.started(agent, repo); write('keep.txt', 'mid-turn\n');

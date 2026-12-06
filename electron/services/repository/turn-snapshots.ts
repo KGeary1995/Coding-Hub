@@ -109,6 +109,28 @@ async function changes(repo: Repo, from: string, to: string) {
   const names = new Set([...remove, ...write]); return { remove, write, names, count: names.size };
 }
 
+/**
+ * Refuses a restore that would delete a file Git does not track (one .gitignore lists): `checkout-index -f` puts a file
+ * back by removing a folder in its place with everything in it, and a folder back by removing a file in its place. That
+ * happens where a turn turned a file into a folder (or the reverse) and ignored files have landed there since.
+ */
+async function guardIgnored(repo: Repo, remove: string[], write: string[]) {
+  const leaving = new Set(remove.map((name) => path.resolve(repo.root, name))); const checked = new Set<string>();
+  const kept = async (file: string): Promise<string | null> => {
+    const stat = await fs.promises.lstat(file).catch(() => null); if (!stat) return null;
+    if (!stat.isDirectory()) return leaving.has(file) ? null : file;
+    for (const entry of await fs.promises.readdir(file)) { const found = await kept(path.join(file, entry)); if (found) return found; }
+    return null;
+  };
+  for (const name of write) {
+    const file = path.resolve(repo.root, name); let found = (await fs.promises.lstat(file).catch(() => null))?.isDirectory() ? await kept(file) : null;
+    for (let folder = path.dirname(file); !found && folder.length > repo.root.length && folder.startsWith(repo.root) && !checked.has(folder); folder = path.dirname(folder)) {
+      checked.add(folder); const stat = await fs.promises.lstat(folder).catch(() => null); if (stat && !stat.isDirectory() && !leaving.has(folder)) found = folder;
+    }
+    if (found) throw new HubError('UNDO_IGNORED_IN_WAY', `Putting the files back would delete ${path.relative(repo.root, found).replace(/\\/g, '/')}, which Git does not track, because a file and a folder changed places. Move it out of the way, then try again. No file was changed.`);
+  }
+}
+
 /** Paths in groups short enough for one Windows command line. */
 function groups(names: string[], limit = 6000) {
   const result: string[][] = []; let group: string[] = []; let length = 0;
@@ -118,7 +140,7 @@ function groups(names: string[], limit = 6000) {
 
 /** Makes the working tree match `to` where it differs from `from`: deletes what `to` lacks, writes the rest. Ignored files and .git are never touched. */
 async function restoreFiles(repo: Repo, from: string, to: string) {
-  const { remove, write, count } = await changes(repo, from, to);
+  const { remove, write, count } = await changes(repo, from, to); await guardIgnored(repo, remove, write);
   for (const name of remove) {
     const file = path.resolve(repo.root, name); if (path.relative(repo.root, file).startsWith('..')) continue;
     const stat = await fs.promises.lstat(file).catch(() => null); if (stat && !stat.isDirectory()) await fs.promises.rm(file, { force: true });
@@ -211,7 +233,7 @@ export class TurnSnapshots {
   /** How many files Undo (or Redo) would change, and the repository's top folder. */
   async preview(channel: SnapshotChannel, folder: string, redo = false): Promise<{ root: string; files: number }> {
     const root = await this.rootOf(channel, folder);
-    return this.serial(root, async () => { const repo = await open(root); const plan = await this.plan(repo, channel.id, redo); return { root, files: (await changes(repo, plan.now, plan.target.tree)).count }; });
+    return this.serial(root, async () => { const repo = await open(root); const plan = await this.plan(repo, channel.id, redo); const { remove, write, count } = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, remove, write); return { root, files: count }; });
   }
   /** Undo: the files as they were before the channel's last turn, keeping the current ones for Redo. Redo: those back. */
   async restore(channel: SnapshotChannel, folder: string, redo = false): Promise<UndoResult> {
