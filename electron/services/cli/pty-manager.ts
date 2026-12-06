@@ -425,7 +425,9 @@ export class PtyManager {
       }
       let pty: IPty; const options: IPtyForkOptions = { name: 'xterm-256color', cwd, cols: request.cols, rows: request.rows, env };
       // A terminal run starts in the background runner when there is one; without it (it failed to start), here.
-      const held = !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { session: { ...session }, ...(nativeKey ? { nativeKey } : {}), config: request.config }).catch(() => null) : null;
+      // A Gemini terminal's start is kept with it, so a Trace that takes it up again still finds the conversation it wrote (adopt).
+      const since = Date.now(); const geminiTerminal = session.engine === 'gemini' && !chat;
+      const held = !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { session: { ...session }, ...(nativeKey ? { nativeKey } : {}), config: request.config, ...(geminiTerminal ? { geminiSince: since } : {}) }).catch(() => null) : null;
       if (reservation.cancelled || this.closing) { if (held) try { held.kill(); } catch { /* Gone. */ } throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); }
       try {
         pty = held ?? (chat ? this.dependencies.spawnChat ?? spawnChatProcess : this.spawn)(file, args, options);
@@ -433,7 +435,7 @@ export class PtyManager {
       session.pid = pty.pid;
       let resolveExit!: () => void;
       const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' && !chat ? { gemini: { reader: new GeminiStatusReader(), last: null, since: Date.now(), known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
       if (held) run.held = true; else if (this.dependencies.jobs) { run.job = true; void this.dependencies.jobs.add(pty.pid); }
       if (request.config.engine === 'custom') { run.agentName = agentName; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
       // The first request went in as arguments: the agent's first turn is under way without an Enter, and is not typed again.
@@ -466,8 +468,11 @@ export class PtyManager {
    */
   private adopt(owner: number, held: { pty: IPty; meta: HeldMeta; tail: string }): RunningSession {
     const session: RunningSession = { ...held.meta.session, pid: held.pty.pid };
+    // Gemini: the conversations agy has now include the one this run wrote, so they are not taken as others'. It is looked
+    // for among those changed since the run's own start (kept with it); one kept by an older Trace has none, as before.
+    const geminiSince = typeof held.meta.geminiSince === 'number' ? held.meta.geminiSince : null;
     let resolveExit!: () => void; const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-    const run: ManagedRun = { owner, session, pty: held.pty, ...(held.meta.nativeKey ? { nativeKey: held.meta.nativeKey } : {}), outputTail: held.tail.slice(-OUTPUT_TAIL), pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' ? { gemini: { reader: new GeminiStatusReader(), last: null, since: Date.now(), known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+    const run: ManagedRun = { owner, session, pty: held.pty, ...(held.meta.nativeKey ? { nativeKey: held.meta.nativeKey } : {}), outputTail: held.tail.slice(-OUTPUT_TAIL), pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' ? { gemini: { reader: new GeminiStatusReader(), last: null, since: geminiSince ?? Date.now(), known: geminiSince === null ? this.geminiKnown() : new Set<string>() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
     run.held = true; this.runs.set(session.sessionId, run);
     if (held.meta.config.engine === 'custom') { let status: AgentDefinition['status'] | null = null; try { status = this.dependencies.customStatus?.(held.meta.config.agentId) ?? null; } catch { /* Read without signals. */ } run.custom = this.customReader(run, status, held.pty.cols, held.pty.rows); }
     this.watchTerminal(run); held.pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));
