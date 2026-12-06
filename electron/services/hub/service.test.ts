@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { HubService } from './service';
 import { defaultDriveDirectory } from './preferences';
 import { mainStalls } from '../storage/host-health';
-import { DEFAULT_PREFERENCES, type MemoryNote, type UsageRecord } from '../../../shared/hub';
+import { DEFAULT_PREFERENCES, type HubPreferences, type MemoryNote, type UsageRecord } from '../../../shared/hub';
 import { SYNC_FOLDER } from './device-sync';
 import type { TelemetryService } from './telemetry';
 
@@ -91,6 +91,24 @@ describe('the Drive folder of a computer with no saved preferences', () => {
     // Off Windows the line above holds without the variable too: a folder named by it shows that the hub reads it.
     const named = path.join(root, 'named'); vi.stubEnv('CODING_HUB_DEFAULT_DRIVE_DIR', named); expect(service.preferences().driveDirectory).toBe(named);
     service.execute({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, driveDirectory: root } }); expect(service.preferences().driveDirectory).toBe(root);
+  });
+});
+
+describe('saving some settings', () => {
+  // A window saved its whole copy, up to a minute old, so a setting synced from another computer meanwhile was put back.
+  it('changes only the given settings on top of the saved ones, and answers with the result', () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const service = new HubService(path.join(root, 'hub'));
+    cleanup.push(() => { service.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    service.execute({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, prices: [], limitWarning: 70 } });
+    // Synced from another computer after the window read its copy.
+    service.execute({ action: 'save-preferences', preferences: { ...service.preferences(), terminalFontSize: 17 } });
+    const saved = service.execute({ action: 'update-preferences', changes: { guideSeen: true }, unset: ['limitWarning'] }) as HubPreferences;
+    expect(saved).toMatchObject({ terminalFontSize: 17, guideSeen: true }); expect(saved.limitWarning).toBeUndefined(); expect(service.preferences()).toEqual(saved);
+    // A value the settings do not allow, an unknown setting, or unsetting a required one is refused, and nothing changes.
+    expect(() => service.execute({ action: 'update-preferences', changes: { terminalFontSize: 99 } })).toThrow(); expect(() => service.execute({ action: 'update-preferences', changes: { other: 1 } })).toThrow();
+    expect(() => service.execute({ action: 'update-preferences', changes: {}, unset: ['driveDirectory'] })).toThrow(); expect(service.preferences()).toEqual(saved);
+    // With none saved yet, the defaults are the base.
+    fs.rmSync(service.preferencesPath); expect(service.execute({ action: 'update-preferences', changes: { advancedTools: true } })).toMatchObject({ advancedTools: true, terminalFontSize: DEFAULT_PREFERENCES.terminalFontSize });
   });
 });
 

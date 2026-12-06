@@ -14,6 +14,8 @@ import { defaultDriveDirectory, preferencesSchema } from './preferences';
 import { PublishedCatalogService } from './catalog';
 import { DeviceSync } from './device-sync';
 import { timed } from '../storage/host-health';
+/** The settings that may be left out (each then means its default), which update-preferences can unset. */
+const OPTIONAL_PREFERENCES = Object.keys(preferencesSchema.shape).filter((key) => preferencesSchema.shape[key as keyof typeof preferencesSchema.shape].safeParse(undefined).success) as [keyof HubPreferences, ...(keyof HubPreferences)[]];
 const dir = z.string().min(1).max(4096).refine((value) => !value.includes('\0'), 'Invalid folder.'); const id = z.uuid(); const name = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).refine((value) => !['__proto__', 'constructor', 'prototype'].includes(value), 'Choose another server name.');
 export const hubRequestSchema = z.discriminatedUnion('action', [
   // The registry holds up to 200 folders (100 projects plus prepared coaching folders) and the panel adds workspace folders.
@@ -37,6 +39,7 @@ export const hubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('memory-write-many'), notes: z.array(z.object({ project: projectSchema, title: z.string().min(1).max(200), content: z.string().min(1).max(60000), author: z.enum(['claude', 'codex', 'human']), supersedes: z.uuid().optional() }).strict()).min(1).max(100) }).strict(),
   z.object({ action: z.literal('memory-install'), project: projectSchema.optional(), directory: dir }).strict(),
   z.object({ action: z.literal('save-preferences'), preferences: preferencesSchema }).strict(),
+  z.object({ action: z.literal('update-preferences'), changes: preferencesSchema.partial(), unset: z.array(z.enum(OPTIONAL_PREFERENCES)).max(OPTIONAL_PREFERENCES.length).optional() }).strict(),
   z.object({ action: z.literal('device-sync-resolve'), document: z.enum(['settings', 'rules']), keep: z.enum(['local', 'remote']) }).strict(),
   ...(['usage', 'catalog', 'preferences', 'drive-status', 'drive-connect', 'drive-disconnect', 'device-sync-status', 'device-sync-now', 'synced-projects'] as const).map((action) => z.object({ action: z.literal(action) }).strict()),
   z.object({ action: z.literal('drive-sync'), project: projectSchema }).strict(),
@@ -87,6 +90,20 @@ export class HubService {
   preferences(): HubPreferences {
     const cfg = readConfig(this.preferencesPath); if (!cfg.text) return { ...DEFAULT_PREFERENCES, driveDirectory: defaultDriveDirectory(), prices: [], ...(process.env.CODING_HUB_TEST_NO_GUIDE === '1' ? { guideSeen: true } : {}) };
     const result = preferencesSchema.safeParse(cfg.data); if (!result.success) throw new HubError('PREFERENCES_INVALID', 'Saved preferences are invalid. Existing file was preserved.'); return result.data;
+  }
+  /**
+   * The saved settings (the defaults with none saved) with only `changes` applied and `unset` returned to their defaults,
+   * checked whole before they replace the file, and the result. A window's copy may be out of date, so it sends only
+   * what the person changed (update-preferences).
+   */
+  private updatePreferences(changes: Partial<HubPreferences>, unset: (keyof HubPreferences)[]): HubPreferences {
+    let saved!: HubPreferences;
+    updateConfig(this.preferencesPath, null, (data) => {
+      const next: Record<string, unknown> = { ...(Object.keys(data).length ? data : this.preferences()), ...changes }; for (const key of unset) delete next[key];
+      const result = preferencesSchema.safeParse(next); if (!result.success) throw new HubError('PREFERENCES_INVALID', 'These settings could not be saved. Saved preferences were kept.');
+      saved = result.data; for (const key of Object.keys(data)) delete data[key]; Object.assign(data, saved);
+    });
+    return saved;
   }
   /**
    * Requests that wait on other programs (Git) or read many notes (Google Drive answers each file in about half a
@@ -143,6 +160,7 @@ export class HubService {
       case 'catalog': { const { asOf, claudeModels } = this.catalog.current(); return { asOf, claudeModels }; }
       case 'preferences': return this.preferences();
       case 'save-preferences': updateConfig(this.preferencesPath, null, (data) => { for (const key of Object.keys(data)) delete data[key]; Object.assign(data, request.preferences); }); return null;
+      case 'update-preferences': return this.updatePreferences(request.changes, request.unset ?? []);
       case 'usage': {
         const local = this.telemetry?.list() ?? []; const runs = new Set(local.map((record) => record.runId)); const rates = this.preferences().prices;
         // Other computers' runs are priced with this computer's rates, like its own (by the run's last model).

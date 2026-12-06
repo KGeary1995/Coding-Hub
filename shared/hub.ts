@@ -30,6 +30,12 @@ export type HubRequest =
   | { action: 'catalog' }
   | { action: 'preferences' }
   | { action: 'save-preferences'; preferences: HubPreferences }
+  /**
+   * Changes only the given settings, on top of the saved ones (`unset` returns optional ones to their defaults), and
+   * answers with the saved result. The window's copy can be a minute old: saving all of it put back settings changed
+   * meanwhile (synced from another computer, or the Drive folder moved), and sync then sent the old values everywhere.
+   */
+  | { action: 'update-preferences'; changes: Partial<HubPreferences>; unset?: (keyof HubPreferences)[] }
   | { action: 'drive-connect' }
   | { action: 'drive-disconnect' }
   | { action: 'drive-status' }
