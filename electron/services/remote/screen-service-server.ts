@@ -33,11 +33,10 @@ export function ensureLocalScreenToken(root: string) {
 type RunSync = (file: string, args: string[]) => string;
 const runSync: RunSync = (file, args) => execFileSync(file, args, { windowsHide: true, encoding: 'utf8', timeout: 15000 });
 /**
- * Windows: the key file (which also lets a program into the administrator input relay, input-relay.ts) readable only by
- * this user and SYSTEM, its inherited access removed, so another account, an administrator's other programs or an app
- * container that can read Trace's data folder cannot take it. A program running as this user still can: nothing on
- * this computer tells it apart from Trace, as with the protected helper's pipe (native/trace-input.c).
- * By full paths, as the administrator side reads this file too.
+ * Windows: the key file (Trace's own key to its screen service, for phones it lets in) readable only by this user and
+ * SYSTEM, its inherited access removed, so another account or an app container that can read Trace's data folder cannot
+ * take it. A program running as this user still can (it could also run Trace). By full paths: whoami and icacls are
+ * otherwise looked up in the current folder and on PATH first.
  */
 export function protectLocalToken(root: string, run: RunSync = runSync, platform = process.platform) {
   if (platform !== 'win32') return;
