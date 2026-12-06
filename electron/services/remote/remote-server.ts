@@ -52,7 +52,8 @@ export interface RemoteHost {
   settings?(): PhoneSettings;
   changeSettings?(change: PhoneSettingsChange): void | Promise<void>;
   /** A chat request (ChatRequest, validated again there) for a run on this computer, as if its window sent it. */
-  chat?(request: ChatRequest): void;
+  /** A promise when the message waits for its turn's snapshot (TurnGate). */
+  chat?(request: ChatRequest): void | Promise<void>;
   /** An image a linked computer pasted into a channel here: onto this clipboard, then the CLI's image key. */
   pasteImage?(reference: RunReference, image: Buffer): Promise<void>;
   /** Live coaching on a channel's last prompt, and its AI review on request (see LiveCoach). */
@@ -873,7 +874,7 @@ export class RemoteServer {
       const seats = chat.action === 'table-open' ? [chat.partner, ...(chat.planner ? [chat.planner] : []), ...(chat.seats ?? [])] : chat.action === 'table-seats' ? chat.seats : [];
       if (seating && local && !seats.every((seat) => this.local(seat.sessionId))) return this.send(response, 400, { error: 'Unknown channel.' });
       try {
-        if (local) { if (!this.host.chat) return this.send(response, 409, { error: 'This computer cannot take chat messages from here right now.' }); this.host.chat(chat); }
+        if (local) { if (!this.host.chat) return this.send(response, 409, { error: 'This computer cannot take chat messages from here right now.' }); await this.host.chat(chat); }
         else if (kind === 'phone' && this.relay?.relayChat) {
           if (chat.action === 'table-open') return this.send(response, 403, { error: 'Open a Round Table on another computer’s channel from that computer.' });
           if (chat.action === 'table-seats') return this.send(response, 403, { error: 'Change the seats of a Round Table on another computer from that computer.' });

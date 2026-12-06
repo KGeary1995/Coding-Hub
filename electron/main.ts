@@ -58,7 +58,7 @@ import { Drafts, type MessageDelivery } from './services/cli/drafts';
 import { EventHooks } from './services/workbench/event-hooks';
 import { AutoChecks } from './services/workbench/auto-checks';
 import { claudeLookOnlyRules, claudeMemoryRules, geminiSafeSettings, LOOK_ONLY_TOOLS, safeActionRules } from '../shared/safe-actions';
-import { TurnSnapshots } from './services/repository/turn-snapshots';
+import { TurnGate, TurnSnapshots } from './services/repository/turn-snapshots';
 import { PreviewOffers } from './services/workbench/preview-offers';
 import { AppPreview } from './services/workbench/app-preview';
 import { EditorBridge, installVSCodeExtension, vscodeStatus } from './services/editor/editor-bridge';
@@ -189,7 +189,8 @@ function channelReplies(sessionId: string, count: number) { return (channelTrans
 async function typeIntoChannel(sessionId: string, text: string) {
   const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
   // A Round Table's lead passes it to the table, as a message typed there does (1.33.2; before, the lead alone got it).
-  if (workspaceChannels().find((session) => session.id === sessionId)?.chat) manager.chatRemote({ action: manager.leadsTable(run.runId) ? 'table-send' : 'send', sessionId, runId: run.runId, text, images: [] }); else await manager.submitRemote({ sessionId, runId: run.runId }, text);
+  // A turn starts: its snapshot first (turnGate), then the message.
+  if (workspaceChannels().find((session) => session.id === sessionId)?.chat) await turnGate.deliver(sessionId, true, () => manager.chatRemote({ action: manager.leadsTable(run.runId) ? 'table-send' : 'send', sessionId, runId: run.runId, text, images: [] })); else await turnGate.deliver(sessionId, true, () => manager.submitRemote({ sessionId, runId: run.runId }, text));
 }
 /**
  * Hold while typing: what the person types in a terminal channel (the window or a phone) is followed here, and a message
@@ -255,6 +256,20 @@ const editorBridge = new EditorBridge({
 });
 /** Undo last turn (1.39.0): hidden snapshots of each agent channel's files before its turns, put back from its tile. */
 const turnSnapshots = new TurnSnapshots({ publish: (status) => { sendToRenderer(IPC_CHANNELS.undoEvent, status); } });
+/**
+ * A turn's start (the person's chat message, Enter in a terminal, an agent's typed message) waits for Undo's snapshot
+ * of the files, at most 3 s, so the snapshot is taken before the agent gets it. A seat's turn counts only as its table's.
+ */
+const turnGate = new TurnGate({
+  snapshot: (sessionId) => {
+    const own = workspaceChannels().find((session) => session.id === sessionId); if (!own || own.seatedAt || own.engine === 'shell') return null;
+    const folder = manager.running().find((run) => run.sessionId === sessionId)?.cwd; return folder ? turnSnapshots.turnStarting(own, folder) : null;
+  },
+  notStarted: (sessionId) => turnSnapshots.turnNotStarted(sessionId),
+  problem: (kind) => hostHealth?.record(kind === 'slow' ? 'turn-snapshot-slow' : 'turn-snapshot-failed'),
+});
+/** Chat requests that start a turn. */
+const startsTurn = (request: unknown) => { const action = (request as { action?: unknown } | null)?.action; return action === 'send' || action === 'table-send'; };
 /** Passes an agent channel's start and turn ends to the automatic checks and Undo last turn, by its folder; a seat's turn counts only as its table's. */
 function checkEvent(event: 'started' | 'turn-ended', sessionId: string) {
   try {
@@ -521,7 +536,7 @@ async function undoRequest(payload: unknown) {
   if (request.action === 'undo-preview') {
     const preview = await turnSnapshots.preview(channel, folder, request.redo === true); const inside = (other: string) => { const relative = path.relative(preview.root, other); return !relative.startsWith('..') && !path.isAbsolute(relative); };
     // Other agents in the same project: their changes since the last turn go back too, so the question names them.
-    return { files: preview.files, others: channelList().filter((item) => item.sessionId !== request.sessionId && item.running && item.engine !== 'shell' && item.folder && inside(item.folder)).map((item) => `CH${item.channel}`) };
+    return { files: preview.files, between: preview.between, others: channelList().filter((item) => item.sessionId !== request.sessionId && item.running && item.engine !== 'shell' && item.folder && inside(item.folder)).map((item) => `CH${item.channel}`) };
   }
   if (turnSnapshots.busy(request.sessionId)) throw new HubError('UNDO_BUSY', `${channelLabel(request.sessionId).split(' · ')[0]} is still working. Wait until its turn ends, then try again.`);
   if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
@@ -1195,7 +1210,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Channels still called by their engine's name are named after their folder, as on the desktop.
     sessions: () => workspaceChannels(),
     running: () => manager.running(),
-    write: (reference, data) => { manager.writeRemote(reference, data); drafts.input(reference.sessionId, data); },
+    write: (reference, data) => { const held = turnGate.deliver(reference.sessionId, data.includes('\r'), () => manager.writeRemote(reference, data)); if (held instanceof Promise) void held.catch(() => hostHealth?.record('held-input-failed')); drafts.input(reference.sessionId, data); },
     control: (sessionId, control) => controlChannel(sessionId, control),
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
@@ -1203,7 +1218,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     settings: () => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot show its settings right now.'); return phoneSettings(hub.preferences()); },
     changeSettings: (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), change) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); },
     add: (engine, chat, like, agent) => addChannel(engine, chat, like, agent), agents: () => customAgents?.looks() ?? [],
-    chat: (request) => manager.chatRemote(request),
+    chat: (request) => turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on
     // Windows, Ctrl+V on a Mac), so the pasted image is put there first, as a paste here would.
     pasteImage: async (reference, data) => {
@@ -1446,7 +1461,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   projectChecks = new ProjectChecks((directory) => { if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.'); hub.rules.verifyLaunch(directory); });
   handle(IPC_CHANNELS.projectChecks, (_owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); return projectChecks!.execute(payload, async () => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run project code', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run project check', message: 'Run this project’s npm script?', detail: 'Tests, typecheck, or lint scripts and their npm pre/post hooks execute project code with your local permissions. Only run checks in projects you trust. Output is capped and the check stops after 60 seconds.' })).response === 0 && !updateRestart); });
   worktrees = new WorktreeService(storageRoot, directoryInUse, (id) => worktreeSetup?.settingUp(id) ?? false);
-  worktreeSetup = new WorktreeSetup({ enabled: () => { try { return hub?.preferences().worktreeSetup !== false; } catch { return false; } }, worktrees: () => worktrees!.list() });
+  worktreeSetup = new WorktreeSetup({ enabled: () => { try { return hub?.preferences().worktreeSetup !== false; } catch { return false; } }, worktrees: () => worktrees!.list(), removing: (id) => worktrees?.removing(id) ?? false });
   /**
    * Watching task pull requests (pr-watch.ts): a short read-only look every 2 minutes, so it does not hold updates or
    * backups back (AGENTS.md rule 9); it waits for them instead (held). Its worktree removal goes through worktrees, whose
@@ -1603,6 +1618,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.discoverEngines, async () => (await Promise.all([discoverEngine('claude'), discoverEngine('codex'), discoverEngine('gemini')])).map((engine) => engine.info));
   handle(IPC_CHANNELS.startSession, (owner, payload) => {
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is preparing to install an update.'); refuseDuringScriptUpdate();
+    // A worktree being removed (its folder about to go) takes no new channel.
+    const cwd = (payload as { cwd?: unknown } | null)?.cwd; if (typeof cwd === 'string' && worktrees?.removingFolder(cwd)) throw new HubError('WORKTREE_BUSY', 'This worktree is being removed. Choose another folder for the channel.');
     // The manager validates the complete request. This guard also covers pending
     // login discovery, preventing a session from racing a credential replacement.
     if (payload && typeof payload === 'object' && 'config' in payload) {
@@ -1612,7 +1629,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     return manager.start(owner, payload);
   });
   handle(IPC_CHANNELS.writeSession, (owner, payload) => {
-    manager.write(owner, payload);
+    // Enter in a terminal that is not mid-turn starts a turn: it waits for Undo's snapshot (turnGate); other keys go at once.
+    const typed = payload as { sessionId?: unknown; data?: unknown } | null;
+    if (typeof typed?.sessionId !== 'string') manager.write(owner, payload);
+    else { const held = turnGate.deliver(typed.sessionId, typeof typed.data === 'string' && typed.data.includes('\r'), () => manager.write(owner, payload)); if (held instanceof Promise) void held.catch(() => hostHealth?.record('held-input-failed')); }
     const input = payload as { sessionId?: unknown; data?: unknown }; if (typeof input.sessionId === 'string' && typeof input.data === 'string') { remote?.personInput(input.sessionId, input.data); drafts.input(input.sessionId, input.data); }
     return null;
   });
@@ -1620,7 +1640,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.focusChannel, (_owner, payload) => { remote?.desktopFocus(z.object({ sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId); return null; });
   // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too).
   handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { remote?.setDone(z.object({ sessionIds: z.array(z.string().min(1).max(100)).max(MAX_CHANNELS) }).strict().parse(payload).sessionIds); return null; });
-  handle(IPC_CHANNELS.chat, (owner, payload) => { manager.chat(owner, payload); return null; });
+  // A message that starts a turn goes once Undo's snapshot is taken (turnGate).
+  handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; if (typeof sessionId === 'string') await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)); else manager.chat(owner, payload); return null; });
   handle(IPC_CHANNELS.resizeSession, (owner, payload) => {
     const parsed = resizeSessionSchema.safeParse(payload);
     // A channel a phone is showing keeps the phone's size; the desktop's new size is applied when the phone lets go.

@@ -140,7 +140,10 @@ export class ScheduledJobs {
         if (due.missed) { this.update(item.id, (current) => ({ ...current, checkedAt: now.toISOString(), lastRun: { at: due.at.toISOString(), result: 'missed', note: MISSED_NOTE } })); this.host.changed(); continue; }
         if (this.host.held()) continue;
         this.update(item.id, (current) => ({ ...current, checkedAt: now.toISOString() }));
-        await this.run(item, due.at);
+        // Its time is used up above, so a run that fails in a way run() did not foresee is recorded, not lost silently,
+        // and the jobs after it still get their turn.
+        try { await this.run(item, due.at); }
+        catch (error) { try { this.update(item.id, (current) => ({ ...current, lastRun: { at: due.at.toISOString(), result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}`.slice(0, 500) } })); this.host.changed(); } catch { /* Storage unwritable: nothing more can be kept. */ } }
       }
     } finally { this.ticking = false; }
   }
@@ -159,7 +162,10 @@ export class ScheduledJobs {
     this.starting.add(item.id);
     try {
       if (this.host.channelsFull(replace)) {
-        const task = await this.host.addTask({ ...base, sessionId: null, notes: `Scheduled run at ${localTime(at)} skipped: all ${MAX_CHANNELS} channels were in use. Close a channel, then press Run now under Scheduled jobs.` });
+        // The task that says so may not be saved (the board is full): the run's own line still says it was skipped.
+        let task: Task;
+        try { task = await this.host.addTask({ ...base, sessionId: null, notes: `Scheduled run at ${localTime(at)} skipped: all ${MAX_CHANNELS} channels were in use. Close a channel, then press Run now under Scheduled jobs.` }); }
+        catch (error) { return record({ at: when, result: 'skipped', note: `Skipped: all ${MAX_CHANNELS} channels were in use, and no task could be added for it (${error instanceof HubError ? error.message.replace(/\.$/, '') : 'the task could not be saved'}). Close a channel, then press Run now.`.slice(0, 500) }); }
         return record({ at: when, result: 'skipped', note: `Skipped: all ${MAX_CHANNELS} channels were in use.`, taskId: task.id });
       }
       const sessionId = randomUUID(); let task: Task;

@@ -7,7 +7,7 @@ import type { Task } from '../../../shared/workbench';
 import { Delivery } from './delivery';
 import { Tasks } from './tasks';
 import type { Verification } from './verification';
-import { branchName, TaskPullRequests, withNote, type GitHubSignIn, type TaskPullRequestDeps } from './task-pr';
+import { branchName, looksSecret, TaskPullRequests, withNote, type GitHubSignIn, type TaskPullRequestDeps } from './task-pr';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -22,13 +22,13 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user
 const PR = 'https://github.com/owner/repo/pull/12';
 
 /** A project on "GitHub" (a bare repository standing in for it) with one commit on main, and a Tasks board with one task in review. */
-async function setup(options: { remote?: boolean; knownHead?: boolean; signIn?: GitHubSignIn; checks?: { passed: boolean; summary: string } | null; agent?: { name: string | null; reply: string | null }; task?: Partial<Task> } = {}) {
+async function setup(options: { remote?: boolean; knownHead?: boolean; signIn?: GitHubSignIn; checks?: { passed: boolean; summary: string } | null; agent?: { name: string | null; reply: string | null }; task?: Partial<Task>; scope?: string[] } = {}) {
   const work = folder(); const remote = folder();
   git(remote, 'init', '--bare', '-b', 'main');
   git(work, 'init', '-b', 'main'); git(work, 'config', 'commit.gpgsign', 'false'); fs.writeFileSync(path.join(work, 'README.md'), 'hello\n'); git(work, 'add', '.'); git(work, 'commit', '-m', 'Start');
   if (options.remote !== false) { git(work, 'remote', 'add', 'origin', remote); git(work, 'push', 'origin', 'main'); if (options.knownHead !== false) git(work, 'remote', 'set-head', 'origin', 'main'); }
   const tasks = new Tasks(folder(), {} as Verification);
-  const created = await tasks.execute({ action: 'task-save', title: 'Add a dark mode switch', details: 'In Settings.', directory: work, sessionId: '00000000-0000-4000-8000-000000000001', scope: ['**'], status: 'review', notes: 'Look at the colours.', verificationId: null }) as Task;
+  const created = await tasks.execute({ action: 'task-save', title: 'Add a dark mode switch', details: 'In Settings.', directory: work, sessionId: '00000000-0000-4000-8000-000000000001', scope: options.scope ?? ['**'], status: 'review', notes: 'Look at the colours.', verificationId: null }) as Task;
   if (options.task?.pullRequest) await tasks.execute({ action: 'task-pr', id: created.id, url: options.task.pullRequest });
   const opened: { folder: string; head: string; base: string; title: string; body: string }[] = []; let changed = 0;
   const deps: TaskPullRequestDeps = { enabled: () => true, tasks, delivery: new Delivery(async () => true, () => {}), changed: () => { changed++; },
@@ -68,13 +68,39 @@ describe('a pull request for a task ready for review', () => {
     expect(opened[0].body).toContain('- `switch.ts`'); expect(opened[0].body).toContain('## Checks\nChecks passed: npm test'); expect(opened[0].body).not.toContain('Gemini CLI');
     expect(task().pullRequest).toBe(PR);
   });
-  it('keeps a branch the project is already on, and picks a free name off main', async () => {
+  it('never pushes to a shared branch it is on (develop, release/…): makes the task its own, and picks a free name', async () => {
     const { work, remote, service, opened, id } = await setup();
-    git(work, 'switch', '-c', 'feature/colours'); fs.writeFileSync(path.join(work, 'a.ts'), 'a\n');
+    git(work, 'switch', '-c', 'develop'); git(work, 'push', 'origin', 'develop'); const developBefore = remoteBranch(remote, 'develop'); fs.writeFileSync(path.join(work, 'a.ts'), 'a\n');
     await service.ready(id);
-    expect(opened[0].head).toBe('feature/colours'); expect(remoteBranch(remote, 'feature/colours')).toBe(git(work, 'rev-parse', 'HEAD'));
+    expect(opened[0].head).toBe('trace/add-a-dark-mode-switch'); expect(git(work, 'branch', '--show-current')).toBe('trace/add-a-dark-mode-switch');
+    expect(remoteBranch(remote, 'develop')).toBe(developBefore); expect(git(work, 'rev-parse', 'develop')).toBe(developBefore);
     const second = await setup(); git(second.work, 'branch', 'trace/add-a-dark-mode-switch'); fs.writeFileSync(path.join(second.work, 'b.ts'), 'b\n');
     await second.service.ready(second.id); expect(second.opened[0].head).toBe('trace/add-a-dark-mode-switch-2');
+    // A branch Trace made for the task (its numbered name too) is used again.
+    const third = await setup(); git(third.work, 'switch', '-c', 'trace/add-a-dark-mode-switch-3'); fs.writeFileSync(path.join(third.work, 'c.ts'), 'c\n');
+    await third.service.ready(third.id); expect(third.opened[0].head).toBe('trace/add-a-dark-mode-switch-3');
+  });
+  it('commits only the task\'s files when it has some, and never new files that look like secrets', async () => {
+    const { work, remote, service, opened, task, id } = await setup({ scope: ['src/**', 'README.md'] });
+    fs.mkdirSync(path.join(work, 'src')); fs.writeFileSync(path.join(work, 'src', 'switch.ts'), 'export const dark = true;\n'); fs.writeFileSync(path.join(work, 'README.md'), 'hello, dark mode\n');
+    // Another channel's half-done work, staged and not, and new secret files, in and out of the task's files.
+    fs.writeFileSync(path.join(work, 'other.ts'), 'half done\n'); git(work, 'add', 'other.ts'); fs.writeFileSync(path.join(work, 'notes.md'), 'draft\n');
+    fs.writeFileSync(path.join(work, 'src', '.env'), 'TOKEN=x\n'); fs.writeFileSync(path.join(work, 'src', 'server.pem'), 'key\n'); fs.writeFileSync(path.join(work, 'src', '.env.example'), 'TOKEN=\n');
+    await service.ready(id);
+    expect(git(work, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual(['README.md', 'src/.env.example', 'src/switch.ts']);
+    expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBe(git(work, 'rev-parse', 'HEAD'));
+    // What was left is still there, as it was: staged stays staged.
+    expect(git(work, 'status', '--porcelain', '--untracked-files=all').split('\n').sort()).toEqual(['?? notes.md', '?? src/.env', '?? src/server.pem', 'A  other.ts']);
+    expect(opened[0].body).not.toContain('other.ts');
+    expect(task().notes).toContain("Left out of the commit: 2 files outside the task's files (other.ts, notes.md); new files that may hold secrets (src/.env, src/server.pem).");
+  });
+  it('commits every change but new secret-looking files when the task covers the whole project', async () => {
+    const { work, service, task, id } = await setup();
+    fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n'); fs.writeFileSync(path.join(work, '.env'), 'TOKEN=x\n'); fs.writeFileSync(path.join(work, 'id_rsa'), 'key\n');
+    await service.ready(id);
+    expect(git(work, 'show', '--name-only', '--format=', 'HEAD')).toBe('switch.ts'); expect(git(work, 'status', '--porcelain')).toBe('?? .env\n?? id_rsa');
+    expect(task().notes).toContain('Left out of the commit: new files that may hold secrets (.env, id_rsa).');
+    expect([looksSecret('a/.env.local'), looksSecret('cert.key'), looksSecret('.env.sample'), looksSecret('keys.ts'), looksSecret('credentials.json')]).toEqual([true, true, false, false, true]);
   });
   it('only pushes when the task already has its pull request', async () => {
     const { work, remote, service, opened, task, id } = await setup({ task: { pullRequest: 'https://github.com/owner/repo/pull/3' } });
@@ -112,12 +138,12 @@ describe('when something is missing, nothing changes and the task says why', () 
   it('GitHub refused the push: never forced, and the note says the changes are committed on the branch', async () => {
     const { work, remote, service, opened, task, id } = await setup();
     // Someone else pushed the same branch first: a push of ours would not be a fast-forward.
-    const other = folder(); git(other, 'clone', remote, '.'); git(other, 'switch', '-c', 'feature/x'); fs.writeFileSync(path.join(other, 'theirs.ts'), 't\n'); git(other, 'add', '.'); git(other, '-c', 'commit.gpgsign=false', 'commit', '-m', 'Theirs'); git(other, 'push', 'origin', 'feature/x');
-    const theirs = remoteBranch(remote, 'feature/x');
-    git(work, 'switch', '-c', 'feature/x'); fs.writeFileSync(path.join(work, 'ours.ts'), 'o\n');
+    const other = folder(); git(other, 'clone', remote, '.'); git(other, 'switch', '-c', 'trace/add-a-dark-mode-switch'); fs.writeFileSync(path.join(other, 'theirs.ts'), 't\n'); git(other, 'add', '.'); git(other, '-c', 'commit.gpgsign=false', 'commit', '-m', 'Theirs'); git(other, 'push', 'origin', 'trace/add-a-dark-mode-switch');
+    const theirs = remoteBranch(remote, 'trace/add-a-dark-mode-switch');
+    git(work, 'switch', '-c', 'trace/add-a-dark-mode-switch'); fs.writeFileSync(path.join(work, 'ours.ts'), 'o\n');
     await service.ready(id);
-    expect(remoteBranch(remote, 'feature/x')).toBe(theirs); expect(opened).toEqual([]);
-    expect(task().notes).toContain('Trace: No pull request: GitHub did not accept the push of branch feature/x. Your changes are committed on it here.');
+    expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBe(theirs); expect(opened).toEqual([]);
+    expect(task().notes).toContain('Trace: No pull request: GitHub did not accept the push of branch trace/add-a-dark-mode-switch. Your changes are committed on it here.');
   });
   it('does nothing when turned off, or for a task not in review', async () => {
     const { work, tasks, service, opened, task, id } = await setup(); fs.writeFileSync(path.join(work, 'x.ts'), 'x\n');

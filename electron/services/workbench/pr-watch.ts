@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { z } from 'zod';
 import type { Task } from '../../../shared/workbench';
@@ -41,6 +40,8 @@ export interface PullRequestWatchDeps {
 export const WATCH_INTERVAL = 120_000;
 /** A pull request older than this when Trace first sees it: what already happened on it is taken as known, not told again. */
 const SETTLED_AGE = 24 * 60 * 60_000;
+/** Failed checks wait for the others on the same commit to finish (a matrix fails job by job); a check still running after this no longer holds them back. */
+const FAIL_WAIT = 20 * 60_000;
 const record = z.object({ url: z.string().max(300), said: z.array(z.string().max(300)).max(200), head: z.string().max(64).optional(), ended: z.enum(['MERGED', 'CLOSED']).optional(), cleaned: z.boolean().optional() }).strict();
 type WatchRecord = z.infer<typeof record>;
 const FILE = 'pr-watch.json';
@@ -73,8 +74,12 @@ export class PullRequestWatch {
       const told: string[] = []; const cleaned: string[] = []; const left: string[] = [];
       for (const task of tasks) {
         if (!task.pullRequest) continue;
-        const known = saved[task.id]?.url === task.pullRequest ? saved[task.id] : undefined; const item: WatchRecord = known ?? { url: task.pullRequest, said: [] }; next[task.id] = item;
-        if (!item.ended && this.deps.enabled()) await this.watch(task, item, !known, told).catch(() => { /* gh could not be reached: the next look tries again. */ });
+        const known = saved[task.id]?.url === task.pullRequest ? saved[task.id] : undefined; const item: WatchRecord = known ?? { url: task.pullRequest, said: [] };
+        // A pull request is first recorded once it has been read with the watch on: until then its next look is still its
+        // first, so an old one's past stays unsaid (the watch turned on later, or gh not reached).
+        let seen = Boolean(known);
+        if (!item.ended && this.deps.enabled()) seen = await this.watch(task, item, !known, told).then(() => true, () => seen);
+        if (!seen) continue; next[task.id] = item;
         if (item.ended && !item.cleaned && this.deps.cleanup()) await this.clean(task, item, cleaned, left);
       }
       try { save(this.root, FILE, next); } catch { /* Storage unwritable: the next look reads the old record and may say an event again. */ }
@@ -106,14 +111,21 @@ export class PullRequestWatch {
     }
     const failed = pr.checks.filter((check) => check.bucket === 'fail'); const pending = pr.checks.some((check) => check.bucket === 'pending');
     if (failed.length) {
-      // The failing checks as a short fingerprint: their names can be long and many (a matrix), and a key over the saved
-      // limit (300) made the whole file unreadable, so everything was said again every 2 minutes.
-      const key = `fail:${pr.head.slice(0, 64)}:${createHash('sha256').update(failed.map((check) => check.name).sort().join('\n')).digest('hex').slice(0, 32)}`;
-      if (item.said.includes(key) || quiet) { this.once(item, key); return; }
+      // Once per commit (keys from older versions also carried the failing checks' fingerprint), with every failure: while other
+      // checks on it still run, a matrix whose jobs fail minutes apart would otherwise be told job by job. A check that
+      // stays pending (stuck, or waiting on someone) holds them back only FAIL_WAIT from the first failure seen.
+      const head = pr.head.slice(0, 64); const key = `fail:${head}`;
+      if (item.said.some((said) => said === key || said.startsWith(`${key}:`)) || quiet) { this.once(item, key); return; }
+      if (pending) {
+        const first = Number(item.said.find((said) => said.startsWith(`failing:${head}:`))?.split(':').at(-1)) || 0;
+        if (!first) this.once(item, `failing:${head}:${Date.now()}`);
+        if (!first || Date.now() - first < FAIL_WAIT) return;
+      }
+      const running = pending ? ' Other checks are still running.' : '';
       const channel = task.sessionId ? this.deps.channel(task.sessionId) : 'stopped';
       if (channel === 'ready') {
         const excerpt = await this.deps.excerpt(task.pullRequest!, failed[0]).catch(() => null);
-        await this.deps.send(task.sessionId!, `[Trace] Checks failed on the pull request for your task ${quote(task.title)} (${task.pullRequest}): ${list(failed.map((check) => check.name))}.${excerpt ? `\n\nFrom the log of ${failed[0].name}:\n${excerpt}` : ''}\n\nFind the cause and fix it, run the checks here if you can, then commit and push to branch ${pr.branch} (never force).`);
+        await this.deps.send(task.sessionId!, `[Trace] Checks failed on the pull request for your task ${quote(task.title)} (${task.pullRequest}): ${list(failed.map((check) => check.name))}.${running}${excerpt ? `\n\nFrom the log of ${failed[0].name}:\n${excerpt}` : ''}\n\nFind the cause and fix it, run the checks here if you can, then commit and push to branch ${pr.branch} (never force).`);
         this.once(item, key); told.push(`Checks failed: ${list(failed.map((check) => check.name))} on ${quote(task.title)}. Its channel was asked to fix them.`);
       // Waiting on an approval: said at a later look, once it can be read.
       } else if (channel === 'stopped') {
