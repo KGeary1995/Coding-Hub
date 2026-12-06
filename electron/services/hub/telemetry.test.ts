@@ -5,7 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { randomUUID } from 'node:crypto';
 import type { UsageRecord } from '../../../shared/hub';
-import { rateFor, TelemetryService, usageCost } from './telemetry';
+import { rateFor, repriced, TelemetryService, usageCost } from './telemetry';
 import { mainStalls } from '../storage/host-health';
 
 const roots: string[] = [];
@@ -190,6 +190,22 @@ describe('subagents started by a workflow', () => {
       expect(walks()).toBe(0); vi.advanceTimersByTime(4250);
       expect(walks()).toBeGreaterThan(0); expect(published.at(-1)).toMatchObject({ input: 11111, output: 5 });
       await telemetry.end(run.runId); expect(telemetry.runUsage(run.runId)).toMatchObject({ input: 11111, output: 5 });
+    } finally { telemetry.close(); }
+  });
+  it('never name the run\'s model, and their tokens are kept by model so another computer prices each at its rate', async () => {
+    vi.useFakeTimers(); const { root, home, dir } = setup(); const run = { runId: randomUUID(), sessionId: 's', engine: 'claude' as const, cwd: '/project', pid: 1 };
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const said = (id: string, model: string, input: number, output: number) => JSON.stringify({ type: 'assistant', message: { id, model, usage: { input_tokens: input, output_tokens: output } } }) + '\n';
+      const agent = path.join(dir, run.runId, 'subagents', 'agent-x.jsonl'); fs.mkdirSync(path.dirname(agent), { recursive: true });
+      fs.writeFileSync(path.join(dir, run.runId + '.jsonl'), said('main', 'claude-opus-5-5', 100, 10)); telemetry.start(run, claude); vi.advanceTimersByTime(750);
+      // The subagent replies last, on another model.
+      fs.writeFileSync(agent, said('x', 'claude-haiku-5-5', 1000, 100)); vi.advanceTimersByTime(5000); await telemetry.end(run.runId);
+      const usage = telemetry.runUsage(run.runId)!;
+      expect(usage).toMatchObject({ model: 'claude-opus-5-5', input: 1100, output: 110 });
+      expect(usage.models).toEqual([{ model: 'claude-opus-5-5', input: 100, output: 10, cached: 0, cacheWrite: 0 }, { model: 'claude-haiku-5-5', input: 1000, output: 100, cached: 0, cacheWrite: 0 }]);
+      // Priced so, the other computer's estimate is this computer's.
+      expect(repriced({ ...usage, cost: null }, []).cost).toBeCloseTo(usage.cost!, 12);
     } finally { telemetry.close(); }
   });
   it('are counted for a resumed run only by what they gain after the resume', async () => {

@@ -8,6 +8,7 @@ import type { ProjectTemplate } from '../../../shared/productivity';
 import { DeviceSync, githubRepository, SYNC_FOLDER } from './device-sync';
 import { execFileSync } from 'node:child_process';
 import { RulesService } from './rules';
+import { repriced } from './telemetry';
 import { load, save } from '../workbench/local-store';
 import { templateSchema } from '../workbench/workflows';
 import { z } from 'zod';
@@ -251,6 +252,16 @@ describe('device sync', () => {
     const file = fs.readdirSync(path.join(drive, SYNC_FOLDER, 'usage')).map((name) => path.join(drive, SYNC_FOLDER, 'usage', name))[0];
     const document = JSON.parse(fs.readFileSync(file, 'utf8')); document.value[0].addedLater = 1; fs.writeFileSync(file, JSON.stringify(document));
     a.sync.sync(); expect(a.sync.otherUsage()).toEqual([expect.objectContaining({ runId: 'run-b', machine: 'laptop' })]);
+  });
+  it('shares a run’s tokens by model, so the other computer prices each at its own rate, and still reads a run without them', () => {
+    const drive = temporary(); const a = computer(drive, 'desk');
+    const mixed = { ...record('run-m'), model: 'claude-opus-5-5', input: 1000, output: 100, models: [{ model: 'claude-opus-5-5', input: 900, output: 90, cached: 0, cacheWrite: 0 }, { model: 'claude-haiku-5-5', input: 100, output: 10, cached: 0, cacheWrite: 0 }] };
+    const b = computer(drive, 'laptop', [mixed, record('run-old')]); b.sync.sync(); a.sync.sync();
+    const synced = a.sync.otherUsage(); expect(synced.find((item) => item.runId === 'run-m')?.models).toEqual(mixed.models);
+    const rates = [{ model: 'claude-opus-5-5', input: 10, output: 50, cacheRead: 0, cacheWrite: 0 }, { model: 'claude-haiku-5-5', input: 1, output: 5, cacheRead: 0, cacheWrite: 0 }, { model: 'm', input: 2, output: 2, cacheRead: 0, cacheWrite: 0 }];
+    expect(repriced(synced.find((item) => item.runId === 'run-m')!, rates).cost).toBeCloseTo((900 * 10 + 90 * 50 + 100 * 1 + 10 * 5) / 1e6, 12);
+    // An older Trace's record has totals only: priced at its model.
+    expect(repriced(synced.find((item) => item.runId === 'run-old')!, rates).cost).toBeCloseTo(30 / 1e6, 12);
   });
   it('takes the shared templates back when this computer’s template file is missing, instead of deleting them for everyone', () => {
     const drive = temporary(); const a = computer(drive, 'desk'); const b = computer(drive, 'laptop'); const item = template('Web app');

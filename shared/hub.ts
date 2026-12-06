@@ -59,7 +59,9 @@ export interface UsageRecord { machine?: string; conversationId?: string; incomp
   /** New tokens and cost by the local day they were used on (`localDay`), for runs that span midnight. */
   days?: Record<string, { tokens: number; cost: number | null }>;
   /** When the agent last replied (or compacted) in the run's own conversation, not a subagent's; absent until it has. Not `timestamp`, the run's start. */
-  lastReply?: string }
+  lastReply?: string;
+  /** The run's tokens by model (its own, its subagents', suggested replies'), synced so another computer prices each at its own rate (from 1.60; an older Trace drops it). */
+  models?: { model: string; input: number; output: number; cached: number; cacheWrite: number }[] }
 export interface PriceRate { model: string; input: number; output: number; cacheRead: number; cacheWrite: number }
 /** The published prices and Claude Code's models (IDs, most capable first), as of `asOf` (a date). */
 export interface PublishedCatalog { asOf: string; prices: PriceRate[]; claudeModels: string[] }

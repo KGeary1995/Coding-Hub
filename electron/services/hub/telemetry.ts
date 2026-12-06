@@ -129,11 +129,14 @@ export function usageCost(usage: UsageRecord, rates: PriceRate[]): number | null
   return (input * rate.input + usage.output * rate.output + usage.cached * rate.cacheRead + usage.cacheWrite * rate.cacheWrite) / 1000000;
 }
 /**
- * Another computer's run priced with this computer's rates, so every estimate follows the rates configured here. Its
- * tokens are priced at its last model's rate (a synced run keeps only totals); a model with no rate leaves it unpriced.
+ * Another computer's run priced with this computer's rates, so every estimate follows the rates configured here: each
+ * model's tokens at its own rate (`models`, from 1.60), or, from an older Trace that synced only totals, all of them at
+ * the run's model's. A model with no rate leaves it unpriced.
  */
 export function repriced(usage: UsageRecord, rates: PriceRate[]): UsageRecord {
-  const cost = usageCost(usage, rates); return { ...usage, cost, costBasis: cost === null ? 'unpriced' : 'configured-model-rates' };
+  const parts = usage.models?.length ? usage.models.map((part) => usageCost({ ...usage, ...part }, rates)) : [usageCost(usage, rates)];
+  const cost = parts.some((part) => part === null) ? null : parts.reduce<number>((sum, part) => sum + part!, 0);
+  return { ...usage, cost, costBasis: cost === null ? 'unpriced' : 'configured-model-rates' };
 }
 /** The tokens a session limit counts: new tokens, as shown everywhere in Trace (cache re-reads are not counted). */
 export function totalTokens(usage: UsageRecord) { return newTokens(usage); }
@@ -516,7 +519,7 @@ export class TelemetryService {
           // Code 2.1.337): those replies are the other run's, and only what the side chat adds counts for it.
           const copied = w.config.engine === 'claude' && Boolean(w.config.forkOf) && typeof raw.timestamp === 'string' && Date.parse(raw.timestamp) < w.start;
           if (!subagent && !copied && !this.closing && at + start >= (w.quietUntil ?? 0)) try { this.onLine(w.run, w.config, raw); } catch { /* Coaching never affects usage. */ } if (!subagent && raw.type === 'turn_context' && typeof raw.payload?.model === 'string') w.model = raw.payload.model;
-          let parsed = w.run.engine === 'gemini' || copied ? null : parseUsage(w.run.engine, raw, w.model); if (parsed && subagent) { if (parsed.compacted) parsed = null; else parsed.context = null; }
+          let parsed = w.run.engine === 'gemini' || copied ? null : parseUsage(w.run.engine, raw, w.model); if (parsed && subagent) { if (parsed.compacted) parsed = null; else { parsed.context = null; parsed.sub = true; } }
           // A Codex side chat's rollout (thread/fork) holds none of the thread's lines, but its running total goes on from the
           // thread's (codex-cli 0.171, 2026-12-06): its first report is the thread's total plus that request. That total is the
           // other run's, so it is where this run counts from.
@@ -561,17 +564,23 @@ export class TelemetryService {
           const key = `${part.model}\n${part.day}`; const group = totals.groups.get(key) ?? { model: part.model, day: part.day, input: 0, output: 0, cached: 0, cacheWrite: 0 }; totals.groups.set(key, group);
           for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += Math.max(0, part[name] - before[name]); before = part;
         }
-        if (!snapshot.extra && !snapshot.sub) totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
+        // The run's model is its own conversation's: not a suggestion's nor a subagent's (a Claude subagent's reply recorded
+        // before `sub` was kept is told by its context, which only the conversation's own replies carry).
+        if (!snapshot.extra && !snapshot.sub && (totals.meta.engine !== 'claude' || snapshot.context)) totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
     }
     this.totals.set(runId, totals); return totals;
   }
   runUsage(runId: string, rates = this.safeRates()): UsageRecord | null {
     const totals = this.tally(runId); if (!totals) return null;
     const usage: UsageRecord = { ...totals.meta, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: totals.reasoning, context: totals.context && { ...totals.context }, cost: null } as UsageRecord; if (totals.model !== null) usage.model = totals.model; if (totals.lastReply) usage.lastReply = totals.lastReply;
-    let cost = 0; let priced = true; const days: NonNullable<UsageRecord['days']> = {};
+    let cost = 0; let priced = true; const days: NonNullable<UsageRecord['days']> = {}; const models = new Map<string, NonNullable<UsageRecord['models']>[number]>();
     for (const group of totals.groups.values()) {
       const event = { ...usage, ...group }; const eventCost = usageCost(event, rates); if (eventCost === null) priced = false; else cost += eventCost;
-      const day = days[group.day] ??= { tokens: 0, cost: 0 }; day.tokens += newTokens(event); day.cost = eventCost === null || day.cost === null ? null : day.cost + eventCost; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) usage[key] += group[key]; }
+      const day = days[group.day] ??= { tokens: 0, cost: 0 }; day.tokens += newTokens(event); day.cost = eventCost === null || day.cost === null ? null : day.cost + eventCost;
+      const model = models.get(group.model) ?? { model: group.model, input: 0, output: 0, cached: 0, cacheWrite: 0 }; models.set(group.model, model);
+      for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) { usage[key] += group[key]; model[key] += group[key]; } }
+    // Each model's tokens, so another computer prices a run with subagents or suggestions on other models right (repriced).
+    if (models.size) usage.models = [...models.values()];
     // Claude's transcript has the tokens in context but not the window; a running Claude reports that elsewhere.
     const window = this.windows.get(runId); const used = this.inUse.get(runId);
     if (used !== undefined && window) usage.context = { used, limit: window };
