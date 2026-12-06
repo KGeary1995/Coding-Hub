@@ -107,8 +107,10 @@ export class TaskPullRequests {
       // Only the task's files when it has some (paths from the repository's top, scopes from the task's folder); other
       // channels' work stays as it is, uncommitted. New files that look like secrets are never added.
       const within = path.relative(root, task.directory).replace(/\\/g, '/'); const inScope = (file: string) => !limited(task) || (!within ? matchesScope(file, task.scope) : file.startsWith(`${within}/`) && matchesScope(file.slice(within.length + 1), task.scope));
+      // New is untracked, or added to the index since the last commit (an agent may have run git add on its .env).
       const untracked = new Set((await this.git(root, ['ls-files', '-z', '--others', '--exclude-standard'])).split('\0').filter(Boolean));
-      const outside = all.filter((file) => !inScope(file)); const secrets = all.filter((file) => inScope(file) && untracked.has(file) && looksSecret(file));
+      const added = new Set((await this.git(root, ['diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=A'])).split('\0').filter(Boolean));
+      const outside = all.filter((file) => !inScope(file)); const secrets = all.filter((file) => inScope(file) && (untracked.has(file) || added.has(file)) && looksSecret(file));
       const changes = all.filter((file) => inScope(file) && !secrets.includes(file));
       const left = [...(outside.length ? [`${outside.length === 1 ? '1 file' : `${outside.length} files`} outside the task's files (${some(outside)})`] : []), ...(secrets.length ? [`new files that may hold secrets (${some(secrets)})`] : [])];
       const leftOut = left.length ? ` Left out of the commit: ${left.join('; ')}.` : '';
@@ -125,6 +127,9 @@ export class TaskPullRequests {
         await this.git(root, [...noHookGitOptions(), 'switch', '-c', branch]);
       }
       if (branch === base) throw new Refusal('No pull request: Trace never pushes to the main branch.');
+      // The commit leaves them out (--only); out of the index too, so a later commit does not take them. Only the index: the files stay.
+      const stagedSecrets = secrets.filter((file) => added.has(file));
+      if (stagedSecrets.length) await this.git(root, ['rm', '--cached', '-f', '-q', '--', ...stagedSecrets]);
       if (changes.length) {
         // As Ship commits: the repository's own hooks run.
         // Exactly these paths (literal, GIT_LITERAL_PATHSPECS), from a file: no command-line limit. A renamed file's old path goes too.

@@ -103,6 +103,14 @@ describe('a pull request for a task ready for review', () => {
     expect(task().notes).toContain('Left out of the commit: new files that may hold secrets (.env, id_rsa).');
     expect([looksSecret('a/.env.local'), looksSecret('cert.key'), looksSecret('.env.sample'), looksSecret('keys.ts'), looksSecret('credentials.json')]).toEqual([true, true, false, false, true]);
   });
+  it('leaves out new secret-looking files an agent already staged, and unstages them', async () => {
+    const { work, service, task, id } = await setup();
+    fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n'); fs.writeFileSync(path.join(work, '.env'), 'TOKEN=x\n'); fs.writeFileSync(path.join(work, 'id_rsa'), 'key\n'); git(work, 'add', '.env', 'id_rsa', 'switch.ts');
+    await service.ready(id);
+    expect(git(work, 'show', '--name-only', '--format=', 'HEAD')).toBe('switch.ts'); expect(git(work, 'status', '--porcelain')).toBe('?? .env\n?? id_rsa');
+    expect(fs.readFileSync(path.join(work, '.env'), 'utf8')).toBe('TOKEN=x\n');
+    expect(task().notes).toContain('Left out of the commit: new files that may hold secrets (.env, id_rsa).');
+  });
   it('only pushes when the task already has its pull request', async () => {
     const { work, remote, service, opened, task, id } = await setup({ task: { pullRequest: 'https://github.com/owner/repo/pull/3' } });
     git(work, 'switch', '-c', 'trace/add-a-dark-mode-switch'); fs.writeFileSync(path.join(work, 'c.ts'), 'c\n');
