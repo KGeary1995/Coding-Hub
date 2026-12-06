@@ -174,6 +174,8 @@ const releaseSchema = z.object({ sessionId: z.string().min(1).max(100) }).strict
 const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional() }).strict().refine((value) => !(value.chat && value.engine === 'shell'), 'A terminal can’t be a chat.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.');
 /** A chat message may carry 10 images of up to 14 MB of base64 each (chatRequestSchema). */
 const CHAT_BODY = 10 * 14 * 1024 * 1024 + 256 * 1024;
+/** Chat requests one device may have in progress at once (each up to CHAT_BODY), and streams it may hold open (its oldest goes). */
+const CHAT_AT_ONCE = 2; const STREAMS_PER_DEVICE = 4;
 /** How much of a body past its limit is read and dropped so the sender gets the 413; past that the connection is cut. */
 const DROP_MAX = 64 * 1024 * 1024;
 /** A Windows computer's screen (Trace's screen service) asks no password of its own, so a phone needs the same setting as starting agents. */
@@ -262,6 +264,8 @@ export class RemoteServer {
   private starting: Promise<void> | null = null; private stopping: Promise<void> | null = null;
   /** When each device last wrote a handoff. */
   private handoffs = new Map<string, number>();
+  /** Chat requests in progress, per device (CHAT_AT_ONCE). */
+  private chatting = new Map<string, number>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private channelsTimer: ReturnType<typeof setTimeout> | null = null; private sentChannels = '';
   tailscale: TailscaleState = { installed: false, running: false, host: null, serving: false, funnel: false, error: null };
@@ -800,6 +804,28 @@ export class RemoteServer {
     return value === `http://127.0.0.1:${port}` || value === `http://localhost:${port}` || Boolean(this.tailscale.host) && value === `https://${this.tailscale.host!.toLowerCase()}`;
   }
 
+  /** POST /api/chat from a device, once it has a place (see CHAT_AT_ONCE). */
+  private async chatRequest(request: http.IncomingMessage, response: http.ServerResponse, device: Device, kind: RemoteDeviceKind) {
+    const parsed = chatRequestSchema.safeParse(await this.body(request, CHAT_BODY)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid chat request. Images must be PNG, JPEG, GIF or WebP, at most 10 per message.' });
+    const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+    const chat = parsed.data; const local = this.local(chat.sessionId);
+    // Seating agents joins more running agents to the conversation: that takes the same permission as starting one.
+    const seating = chat.action === 'table-open' || chat.action === 'table-seats';
+    if (seating && !this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+    // Every seat, as the partner and planner before 1.26, is a channel of this computer.
+    const seats = chat.action === 'table-open' ? [chat.partner, ...(chat.planner ? [chat.planner] : []), ...(chat.seats ?? [])] : chat.action === 'table-seats' ? chat.seats : [];
+    if (seating && local && !seats.every((seat) => this.local(seat.sessionId))) return this.send(response, 400, { error: 'Unknown channel.' });
+    try {
+      if (local) { if (!this.host.chat) return this.send(response, 409, { error: 'This computer cannot take chat messages from here right now.' }); this.host.chat(chat); }
+      else if (kind === 'phone' && this.relay?.relayChat) {
+        if (chat.action === 'table-open') return this.send(response, 403, { error: 'Open a Round Table on another computer’s channel from that computer.' });
+        if (chat.action === 'table-seats') return this.send(response, 403, { error: 'Change the seats of a Round Table on another computer from that computer.' });
+        await this.relay.relayChat(chat);
+      }
+      else return this.send(response, 400, { error: 'Unknown channel.' });
+    } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The chat request could not be delivered.' }); }
+    return this.send(response, 200, { ok: true });
+  }
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
     if (!this.allowedHost(request.headers.host)) return this.send(response, 421, { error: 'Unknown host.' });
     // Tailscale Funnel would put the remote on the public internet; refuse rather than rely on the device key alone.
@@ -845,31 +871,21 @@ export class RemoteServer {
     if (request.method === 'GET' && url.pathname === '/api/channels') return this.send(response, 200, this.channels(kind));
     if (request.method === 'GET' && url.pathname === '/api/me') return this.send(response, 200, this.me(device));
     if (request.method === 'POST' && url.pathname === '/api/chat') {
-      const parsed = chatRequestSchema.safeParse(await this.body(request, CHAT_BODY)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid chat request. Images must be PNG, JPEG, GIF or WebP, at most 10 per message.' });
-      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
-      const chat = parsed.data; const local = this.local(chat.sessionId);
-      // Seating agents joins more running agents to the conversation: that takes the same permission as starting one.
-      const seating = chat.action === 'table-open' || chat.action === 'table-seats';
-      if (seating && !this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
-      // Every seat, as the partner and planner before 1.26, is a channel of this computer.
-      const seats = chat.action === 'table-open' ? [chat.partner, ...(chat.planner ? [chat.planner] : []), ...(chat.seats ?? [])] : chat.action === 'table-seats' ? chat.seats : [];
-      if (seating && local && !seats.every((seat) => this.local(seat.sessionId))) return this.send(response, 400, { error: 'Unknown channel.' });
-      try {
-        if (local) { if (!this.host.chat) return this.send(response, 409, { error: 'This computer cannot take chat messages from here right now.' }); this.host.chat(chat); }
-        else if (kind === 'phone' && this.relay?.relayChat) {
-          if (chat.action === 'table-open') return this.send(response, 403, { error: 'Open a Round Table on another computer’s channel from that computer.' });
-          if (chat.action === 'table-seats') return this.send(response, 403, { error: 'Change the seats of a Round Table on another computer from that computer.' });
-          await this.relay.relayChat(chat);
-        }
-        else return this.send(response, 400, { error: 'Unknown channel.' });
-      } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The chat request could not be delivered.' }); }
-      return this.send(response, 200, { ok: true });
+      // Each request may hold up to CHAT_BODY in memory until it is answered: a device gets CHAT_AT_ONCE at a time, and
+      // one more is drained unread (not buffered) and refused.
+      const busy = this.chatting.get(device.id) ?? 0;
+      if (busy >= CHAT_AT_ONCE) { request.resume(); return this.send(response, 429, { error: 'This device is still sending earlier messages. Wait for them to arrive, then send again.' }); }
+      this.chatting.set(device.id, busy + 1);
+      try { return await this.chatRequest(request, response, device, kind); }
+      finally { const left = (this.chatting.get(device.id) ?? 1) - 1; if (left > 0) this.chatting.set(device.id, left); else this.chatting.delete(device.id); }
     }
     if (request.method === 'GET' && url.pathname === '/api/stream') {
       const sessionId = url.searchParams.get('sessionId'); const all = url.searchParams.get('all') === '1';
       if (all && kind !== 'computer') return this.send(response, 403, { error: 'Only a linked computer can follow every channel.' });
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff' });
       const stream: Stream = { device: device.id, kind, response, sessionId: all ? null : sessionId, all }; this.streams.add(stream);
+      // At most STREAMS_PER_DEVICE each: the oldest goes (most likely a connection the device left behind), not the new one.
+      for (const old of [...this.streams].filter((item) => item.device === device.id).slice(0, -STREAMS_PER_DEVICE)) { old.response.end(); this.streams.delete(old); }
       // Once the opening replay has gone out, the ordinary limit applies again.
       response.on('drain', () => { stream.opening = 0; });
       request.on('close', () => {

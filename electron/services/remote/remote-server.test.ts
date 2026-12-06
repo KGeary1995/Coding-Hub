@@ -105,6 +105,25 @@ describe('phone remote', () => {
     const garbled = await pair('not json'); expect(garbled.status).toBe(400); expect(await garbled.json()).toEqual({ error: 'The request was not valid JSON.' });
   });
 
+  it('takes two chat requests from a device at a time, and keeps at most four of its streams', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const token = await paired(server); const other = await paired(server);
+    // Two requests still sending their bodies hold the device's places.
+    const open = () => { const req = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/chat', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }); const answer = new Promise<number>((resolve) => req.on('response', (response) => { response.resume(); resolve(response.statusCode!); })); req.on('error', () => {}); req.write('{"action":"send",'); return { req, answer }; };
+    const chat = (key: string) => fetch(base(server) + '/api/chat', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: '{}' });
+    const first = open(); const second = open(); await new Promise((resolve) => setTimeout(resolve, 50));
+    const refused = await chat(token); expect(refused.status).toBe(429); expect(((await refused.json()) as { error: string }).error).toMatch(/still sending/);
+    // Another device is not held up; a finished request gives its place back.
+    expect((await chat(other)).status).toBe(400);
+    first.req.end('"x":1}'); expect(await first.answer).toBe(400); expect((await chat(token)).status).toBe(400);
+    second.req.end('}'); await second.answer;
+    // A fifth stream of the same device ends its oldest, not itself.
+    const streams = Array.from({ length: 5 }, () => new AbortController()); cleanup.push(() => { for (const controller of streams) controller.abort(); });
+    const readers = []; for (const controller of streams) readers.push((await fetch(base(server) + '/api/stream?sessionId=s1', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })).body!.getReader());
+    const ended = async (reader: ReadableStreamDefaultReader<Uint8Array>) => { for (;;) { const { done } = await reader.read(); if (done) return true; } };
+    expect(await ended(readers[0])).toBe(true);
+    expect((server as unknown as { streams: Set<{ device: string }> }).streams.size).toBe(4);
+  });
+
   it('keeps a pairing code when the list filled up after it was made, and says what to do', async () => {
     const { server, root } = await remote(); await server.setEnabled(true); const code = server.pair().pairing!.code;
     const full = Array.from({ length: 20 }, (_, index) => ({ id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, name: `Phone ${index}`, tokenHash: 'a'.repeat(64), createdAt: new Date().toISOString(), lastSeen: null }));
