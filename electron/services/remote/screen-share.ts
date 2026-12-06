@@ -99,12 +99,21 @@ export function registerTaskScript(helper: string, sha256: string, user: string)
     `Register-ScheduledTask -TaskName ${quote(TASK_NAME)} -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null`,
   ].join('\n');
 }
+const UNREGISTER = `Unregister-ScheduledTask -TaskName ${quote(TASK_NAME)} -Confirm:$false -ErrorAction SilentlyContinue`;
 /**
  * Removes the task, ends the helper and deletes its folder (and a task from before 1.46, which ran Trace itself). Ends
  * with `exit 0`: PowerShell's exit code is otherwise whether the last command succeeded, so a folder that was never made
  * (set up before 1.46) failed the removal with code 1 although nothing was left. A real error stops it before (`Stop`).
  */
-export const removeTaskScript = () => ["$ErrorActionPreference = 'Stop'", `Unregister-ScheduledTask -TaskName ${quote(TASK_NAME)} -Confirm:$false -ErrorAction SilentlyContinue`, ...HELPER_PLACE, STOP_HELPER, STOP_LEGACY, 'Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue', 'exit 0'].join('\n');
+export const removeTaskScript = () => ["$ErrorActionPreference = 'Stop'", UNREGISTER, ...HELPER_PLACE, STOP_HELPER, STOP_LEGACY, 'Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue', 'exit 0'].join('\n');
+/**
+ * Replaces the old relay (a task from before 1.46 that runs Trace itself as administrator) with the protected helper. If
+ * that fails, the old task is removed in the same run (its folder is kept: the error is noted there), so with the one
+ * permission prompt it never stays set up.
+ */
+export function replaceLegacyScript(helper: string, sha256: string, user: string) {
+  return ['try {', registerTaskScript(helper, sha256, user), '} catch {', '  $failure = $_', `  try { ${UNREGISTER}; ${STOP_LEGACY} } catch { }`, '  throw $failure', '}'].join('\n');
+}
 /** The helper this Trace ships (dist-electron/native, built by scripts/build-jobs-helper.cjs) and its SHA-256, or null. */
 export function shippedHelper(appPath: string): { file: string; sha256: string } | null {
   const file = path.join(appPath, 'dist-electron', 'native', 'trace-input.exe');
@@ -189,10 +198,16 @@ export class ScreenShare {
     return this.status();
   }
 
-  /** When Trace starts: the service runs again (an update closes it), and the Tailscale path is put back if it went. */
+  /**
+   * When Trace starts: the service runs again (an update closes it), and the Tailscale path is put back if it went. The
+   * screen is shared before the administrator side is settled: that may wait up to 2 minutes on Windows' prompt, with
+   * nobody there after an update. Its task runs after, so the old relay is never started before it is replaced.
+   */
   async ensure() {
     const setting = shareSetting(this.root); if (!this.supported || !setting.enabled) return;
-    this.login(true); await this.serve().catch(() => {}); await this.settleHelper(); await this.start(); await this.verify();
+    this.login(true); await this.serve().catch(() => {}); await this.start(false); await this.settleHelper();
+    if (shareSetting(this.root).elevated === true) await this.startInput();
+    await this.verify();
   }
 
   /**
@@ -203,11 +218,16 @@ export class ScreenShare {
    *   helper, which still works, and is said.
    * - The old relay (a task from before 1.46 that runs Trace itself as administrator, from files this account can
    *   change, so any program running as this user could have Windows run its code as administrator) is never used
-   *   again: the protected helper replaces it in the same way, with one prompt. Refused, or with no helper in this
-   *   Trace, administrator control is turned off here (that task's Trace then quits at once), and the person is told
-   *   once how to turn it back on.
+   *   again: the protected helper replaces it in the same way, with one prompt. With no helper in this Trace, that one
+   *   prompt removes the old task instead; a replacement that fails removes it in the same run. Either way
+   *   administrator control is turned off here (that task's Trace then quits at once), and the person is told once how
+   *   to turn it back on. When Windows' permission is refused (or not given in time), Trace tries to delete the task
+   *   itself and, if it cannot, says in the same message how to.
+   * Two at once (Trace's start and Tailscale coming back) share one run, so Windows asks once.
    */
-  private async settleHelper() {
+  private settling: Promise<void> | null = null;
+  private settleHelper() { return this.settling ??= this.settle().finally(() => { this.settling = null; }); }
+  private async settle() {
     const setting = shareSetting(this.root); const helper = this.helper();
     const plan = adminPlan(setting.elevated === true, helper?.sha256 ?? null, this.installedHelper(), app.isPackaged);
     if (plan === 'none') return;
@@ -217,10 +237,16 @@ export class ScreenShare {
       catch (error) { try { this.onProblem(`Trace could not update the part of it that controls apps running as administrator, so the older one keeps running. ${(error as Error).message}`); } catch { /* Telling the person must not stop sharing. */ } }
       return;
     }
-    let why = 'This copy of Trace has no administrator helper to set up instead (it was built without the Windows C++ build tools).';
-    if (plan === 'replace') { try { await this.elevate(registerTaskScript(helper!.file, helper!.sha256, this.user()), true); return; } catch (error) { why = (error as Error).message; } }
+    let why = 'This copy of Trace has no administrator helper to set up instead (it was built without the Windows C++ build tools).'; let removed = true;
+    try { await this.elevate(plan === 'replace' ? replaceLegacyScript(helper!.file, helper!.sha256, this.user()) : removeTaskScript(), plan === 'replace'); if (plan === 'replace') return; }
+    catch (error) {
+      if (plan === 'replace') why = (error as Error).message;
+      // No step noted that it ran as administrator (refused, or not answered in time): this user may be allowed to delete it.
+      if (!this.adminRan) removed = (await this.run('schtasks.exe', ['/Delete', '/TN', TASK_NAME, '/F']).catch(() => ({ code: 1 }))).code === 0;
+    }
     save(this.root, SHARE_FILE, { enabled: setting.enabled });
-    try { this.onProblem(`Trace no longer uses the older part of it that controlled apps running as administrator, because it ran from files your account can change. Its replacement could not be set up: ${why} So apps running as administrator are no longer controlled from other computers. To control them again, turn “Also control apps running as administrator” on under Settings → Other computers, and choose Yes when Windows asks.`); } catch { /* Telling the person must not stop sharing. */ }
+    const left = removed ? '' : ` Its task could not be removed, so “${TASK_NAME}” may still start that older part as administrator when you sign in: open Task Scheduler as administrator and delete that task.`;
+    try { this.onProblem(`Trace no longer uses the older part of it that controlled apps running as administrator, because it ran from files your account can change. Its replacement could not be set up: ${why} So apps running as administrator are no longer controlled from other computers.${left} To control them again, turn “Also control apps running as administrator” on under Settings → Other computers, and choose Yes when Windows asks.`); } catch { /* Telling the person must not stop sharing. */ }
   }
 
   /**
@@ -270,7 +296,8 @@ export class ScreenShare {
   private async running() { return (await this.health()) !== null; }
   /** Waits for whatever answers on a port to quit (it saw the switch, or its task was ended). */
   private async gone(port = this.port) { for (let waited = 0; waited < GIVE_WAY_MS && await this.health(port); waited += 250) await new Promise((resolve) => setTimeout(resolve, 250)); }
-  private async start() {
+  /** `input` false: only the ordinary service (ensure runs the administrator side after settling it). */
+  private async start(input = true) {
     const elevated = shareSetting(this.root).elevated === true; const health = await this.health();
     // A service from another version of Trace: an update replaced Trace's files under it, and it can no longer capture
     // the screen though it still answers. The ordinary one is closed by the update, and from 1.27 makes way by itself.
@@ -281,7 +308,7 @@ export class ScreenShare {
       spawn(process.execPath, this.args(false), { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       for (let i = 0; i < 40 && !(await this.running()); i++) await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    if (elevated) await this.startInput();
+    if (elevated && input) await this.startInput();
   }
   /** The protected helper: its task starts it (no prompt; the task was registered with permission) when its pipe does not answer. */
   private async startInput() {
@@ -305,13 +332,15 @@ export class ScreenShare {
       return id?.trim() === run ? rest.join(' ').trim() : '';
     } catch { return ''; }
   };
+  /** Whether the last administrator step ran and noted its error (so it got past Windows' prompt). */
+  private adminRan = false;
   private async elevate(script: string, adding: boolean) {
-    const run = randomUUID();
+    const run = randomUUID(); this.adminRan = false;
     const result = await this.run(POWERSHELL, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encode(elevatedScript(notedScript(script, run)))]);
     if (result.code === 0) return;
     // Trace stopped waiting; a prompt still open may yet be answered, so whether it changed is checked again by turning the option on or off.
     if (result.timedOut) throw new HubError('SCREEN_ELEVATE', `Windows’ permission prompt was not answered within ${RUN_TIMEOUT / 60000} minutes, so Trace stopped waiting. It may be behind other windows or flashing on the taskbar: close it, then try again and choose Yes.`);
-    const said = this.adminError(run) || powershellText(result.output); const refused = /cancel/i.test(said);
+    const noted = this.adminError(run); this.adminRan = noted !== ''; const said = noted || powershellText(result.output); const refused = /cancel/i.test(said);
     throw new HubError('SCREEN_ELEVATE', refused
       ? `Windows did not give permission, so ${adding ? 'apps running as administrator still cannot be controlled' : 'the administrator screen service is still set up'}. Try again and choose Yes when Windows asks.`
       : `Windows could not ${adding ? 'set up' : 'remove'} the administrator screen service (${said.split('\n')[0]?.slice(0, 300) || `code ${result.code}`}).`);

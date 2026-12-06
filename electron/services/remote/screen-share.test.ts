@@ -8,7 +8,7 @@ import path from 'node:path';
 
 const login: { openAtLogin: boolean; args: string[] }[] = [];
 vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '1.27.0', getAppPath: () => '', setLoginItemSettings: (settings: { openAtLogin: boolean; args: string[] }) => login.push(settings) } }));
-const { ADMIN_ERROR_FILE, adminPlan, commandLine, elevatedScript, notedScript, powershellText, registerTaskScript, removeTaskScript, ScreenShare, STOP_LEGACY, TASK_NAME } = await import('./screen-share');
+const { ADMIN_ERROR_FILE, adminPlan, commandLine, elevatedScript, notedScript, powershellText, registerTaskScript, removeTaskScript, replaceLegacyScript, ScreenShare, STOP_LEGACY, TASK_NAME } = await import('./screen-share');
 const { SHARE_FILE } = await import('./screen-service-server');
 const { POWERSHELL } = await import('./screen-input');
 
@@ -30,15 +30,17 @@ const health = async (port: number, version: string) => {
  * one from before it told its version); once it is ended the ordinary one starts. `installed`: the helper in Program
  * Files (null: none, a setup from before 1.46). `shipped`: false for a Trace built without the helper.
  */
-async function share(options: { refuse?: boolean; left?: string; installed?: string | null; shipped?: boolean; fail?: { code: number; output: string; timedOut?: boolean } } = {}) {
+async function share(options: { delay?: number; undeletable?: boolean; refuse?: boolean; left?: string; installed?: string | null; shipped?: boolean; fail?: { code: number; output: string; timedOut?: boolean } } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-share-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
   const port = await freePort(); const calls: { file: string; args: string[] }[] = [];
   let whole: http.Server | null = options.left !== undefined ? await health(port, options.left) : null; if (!whole) await health(port, '1.27.0');
   let piped = false;
   const run = async (file: string, args: string[]) => {
     calls.push({ file, args });
+    if (file === POWERSHELL && options.delay) await new Promise((resolve) => setTimeout(resolve, options.delay));
     if (file === POWERSHELL && options.fail) return options.fail;
     if (file === POWERSHELL && options.refuse) return { code: 1, output: 'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.' };
+    if (file === 'schtasks.exe' && args[0] === '/Delete' && options.undeletable) return { code: 1, output: 'ERROR: Access is denied.' };
     if (file === 'schtasks.exe' && args[0] === '/End') { piped = false; if (whole) { await stop(whole); whole = null; await health(port, '1.27.0'); } }
     // The task runs the protected helper (1.46), which answers on its pipe.
     if (file === 'schtasks.exe' && args[0] === '/Run' && !whole) piped = true;
@@ -145,13 +147,37 @@ describe('sharing the screen as administrator', () => {
       const told: string[] = []; legacy.screen.onProblem = (message) => told.push(message);
       await legacy.screen.ensure();
       // Never run again: the option is off, so its task's Trace quits at once, and the task is not run.
-      expect(legacy.setting()).toEqual({ enabled: true }); expect(legacy.calls.some((call) => call.file === 'schtasks.exe')).toBe(false);
+      expect(legacy.setting()).toEqual({ enabled: true }); expect(legacy.calls.some((call) => call.file === 'schtasks.exe' && call.args[0] === '/Run')).toBe(false);
+      // Before, the old task stayed registered and ran Trace as administrator at every sign-in. Now the one prompt
+      // removes it (with no helper to set up), or, refused, Trace deletes it itself.
+      const prompts = legacy.calls.filter((call) => call.file === POWERSHELL); expect(prompts).toHaveLength(1);
+      const script = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(prompts[0].args))![1], 'base64').toString('utf16le');
+      expect(script).toContain(`Unregister-ScheduledTask -TaskName '${TASK_NAME}'`); expect(script).toContain(STOP_LEGACY);
+      expect(legacy.calls.some((call) => call.file === 'schtasks.exe' && call.args[0] === '/Delete')).toBe(options.refuse === true);
       expect(told).toHaveLength(1); expect(told[0]).toContain('no longer uses the older part'); expect(told[0]).toContain('turn “Also control apps running as administrator” on under Settings → Other computers');
-      expect(told[0]).toContain(options.refuse ? 'did not give permission' : 'no administrator helper');
+      expect(told[0]).toContain(options.refuse ? 'did not give permission' : 'no administrator helper'); expect(told[0]).not.toContain('Task Scheduler');
       expect((await legacy.screen.status()).elevated).toBe(false);
       // Started again: nothing more is asked or said.
       const asked = legacy.calls.length; await legacy.screen.ensure(); expect(legacy.calls.slice(asked).some((call) => call.file === POWERSHELL)).toBe(false); expect(told).toHaveLength(1);
     }
+    // Refused, and this user may not delete the task either: the one message says exactly how to.
+    const stuck = await share({ installed: null, refuse: true, undeletable: true }); fs.writeFileSync(path.join(stuck.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    const told: string[] = []; stuck.screen.onProblem = (message) => told.push(message);
+    await stuck.screen.ensure(); expect(told).toHaveLength(1); expect(told[0]).toContain(`“${TASK_NAME}” may still start`); expect(told[0]).toContain('open Task Scheduler as administrator and delete that task');
+    // A replacement that fails once it runs as administrator removes the old task in the same run.
+    const script = replaceLegacyScript('C:\\Trace\\trace-input.exe', 'ab12', 'PC\\me'); const failed = script.slice(script.indexOf('\n} catch {'));
+    expect(script.startsWith('try {')).toBe(true); expect(failed).toContain(`Unregister-ScheduledTask -TaskName '${TASK_NAME}'`); expect(failed).toContain(STOP_LEGACY); expect(failed).toContain('throw $failure');
+  });
+
+  it('shares the screen before asking Windows about the administrator side, and asks once when two starts overlap', async () => {
+    // Windows' prompt takes a while to answer, so the two starts overlap on it.
+    const legacy = await share({ installed: null, delay: 300 }); fs.writeFileSync(path.join(legacy.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    const screen = legacy.screen as unknown as { start: (input?: boolean) => Promise<void> }; const start = screen.start.bind(screen);
+    screen.start = async (input) => { legacy.calls.push({ file: 'start', args: [String(input)] }); await start(input); };
+    await Promise.all([legacy.screen.ensure(), legacy.screen.ensure()]);
+    // Before, the prompt (up to 2 minutes, nobody there after an update) came first and sharing waited for it.
+    expect(legacy.calls.findIndex((call) => call.file === 'start')).toBeLessThan(legacy.calls.findIndex((call) => call.file === POWERSHELL));
+    expect(legacy.calls.filter((call) => call.file === POWERSHELL)).toHaveLength(1);
   });
 
   it('registers a task for this user, with their highest rights, never stopped for running long, that runs the protected helper', () => {
