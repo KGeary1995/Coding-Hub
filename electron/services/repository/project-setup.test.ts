@@ -21,7 +21,14 @@ it('says which recent project folders are gone, not those on a drive that is awa
   const result = await service.execute({ action: 'missing', directories: [parent, deleted, path.join(deleted, 'inside'), away] });
   expect(result).toEqual({ missing: [deleted, path.join(deleted, 'inside')] });
   // Under a mount folder (an unplugged drive on a Mac or Linux): not gone.
-  expect(gone('/Volumes/Unplugged-Trace-Test/code/app')).toBe(false); expect(gone('/media/someone/USB-Trace-Test/app')).toBe(false);
+  expect(await gone('/Volumes/Unplugged-Trace-Test/code/app')).toBe(false); expect(await gone('/media/someone/USB-Trace-Test/app')).toBe(false);
+  // A share that does not answer is not gone either: it is left as unknown after the timeout, and never blocks.
+  const hanging = () => new Promise(() => {}); const started = Date.now();
+  expect(await gone(deleted, 50, hanging)).toBe(false); expect(Date.now() - started).toBeLessThan(1000);
+  // A path not there whose parent answers late (a share waking up) is not gone; one under a folder that is there is.
+  const enoent = () => Promise.reject(Object.assign(new Error('no'), { code: 'ENOENT' }));
+  expect(await gone(path.join(parent, 'x'), 50, (item) => item === parent ? new Promise(() => {}) : enoent())).toBe(false);
+  expect(await gone(path.join(parent, 'x'), 50, (item) => item === parent ? Promise.resolve({}) : enoent())).toBe(true);
   await expect(service.execute({ action: 'missing', directories: ['relative/path'] })).rejects.toMatchObject({ code: 'INVALID_PROJECT_REQUEST' });
 });
 it('reads Git and shows in the file manager only the projects Trace knows, a few folders at a time', async () => {
@@ -45,6 +52,10 @@ it('reads a project’s branch and changed files as Changes counts them, and say
   execFileSync('git', ['init', '-b', 'trunk', repository], { windowsHide: true }); writeFileSync(path.join(repository, 'a.txt'), 'a'); writeFileSync(path.join(repository, 'b.txt'), 'b');
   expect(await gitSummary(repository)).toEqual({ directory: repository, git: true, branch: 'trunk', changed: 2, limited: false });
   expect(await gitSummary(parent)).toEqual({ directory: parent, git: false });
+  // A repository Git cannot read (here a worktree whose repository is gone) is not "no Git".
+  const broken = path.join(parent, 'broken'); mkdirSync(path.join(broken, 'src'), { recursive: true }); writeFileSync(path.join(broken, '.git'), `gitdir: ${path.join(parent, 'nowhere')}
+`);
+  expect(await gitSummary(broken)).toEqual({ directory: broken, git: false, unavailable: true }); expect(await gitSummary(path.join(broken, 'src'))).toEqual({ directory: path.join(broken, 'src'), git: false, unavailable: true });
 });
 it('uses fixed GitHub CLI listing/clone arguments and never accepts URLs or arbitrary commands', async () => {
   const { parent, service, execute } = fixture(); const repos = [{ nameWithOwner: 'owner/project', description: 'Code', isPrivate: true, updatedAt: '2026-01-01' }]; execute.mockResolvedValueOnce(JSON.stringify(repos));

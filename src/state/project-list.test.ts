@@ -3,7 +3,7 @@ import type { UsageRecord } from '../../shared/hub';
 import type { ManagedWorktree } from '../../shared/project-tools';
 import type { Session } from '../../shared/types';
 import type { Task } from '../../shared/workbench';
-import { buildProjects, finishedWorktrees, matchesProject, type ProjectSources } from './project-list';
+import { buildProjects, container, finishedWorktrees, matchesProject, type ProjectSources } from './project-list';
 
 const now = new Date(2026, 11, 6, 12);
 const session = (id: string, cwd: string | null, status: Session['status'] = 'running') => ({ id, title: id, status, binding: cwd ? { mode: 'independent', cwd } : { mode: 'workspace' }, config: { engine: 'claude' } } as unknown as Session);
@@ -26,9 +26,23 @@ describe('the Projects page list', () => {
     expect(cards[0]).toMatchObject({ directory: 'C:/code/app', running: 1, tasks: { open: 1, review: 1 }, week: { tokens: 150, cost: 1, runs: 1, unpriced: 0 } });
     expect(cards[0].worktrees).toEqual([{ tree, tasks: [expect.objectContaining({ id: 'tree' })], channels: 1 }]);
   });
-  it('joins folders that are not projects of their own to the outermost one they share', () => {
-    const cards = buildProjects(sources({ usage: [run('C:/code/lib/src', 1, 1, 1, 0), run('C:/code/lib', 1, 1, 1, 0)] }));
-    expect(cards.map((card) => card.directory)).toEqual(['C:/code/lib']); expect(cards[0].week.runs).toBe(2);
+  it('joins a folder to a project opened here, or a managed worktree’s repository, that it is in', () => {
+    const cards = buildProjects(sources({ openedAt: { 'C:/code/lib': '2026-11-01T00:00:00.000Z' }, worktrees: [tree], usage: [run('C:/code/lib/src', 1, 1, 1, 0), run('C:/code/lib', 1, 1, 1, 0), run('C:/code/app/docs', 1, 1, 1, 0)] }));
+    expect(cards.map((card) => [card.directory, card.week.runs])).toEqual([['C:/code/app', 1], ['C:/code/lib', 2]]);
+  });
+  it('gives each folder of runs its own card when no project opened here holds it: a parent folder takes in none', () => {
+    // A channel once ran in the home folder, and in projects under it that are not among the recent ones.
+    const usage = [run('C:/Users/me', 1, 1, 1, 0), run('C:/Users/me/one', 2, 1, 1, 0), run('C:/Users/me/one', 2, 1, 1, 0), run('C:/Users/me/two/src', 3, 1, 1, 0), run('D:/work', 4, 1, 1, 0), run('D:/work/three', 5, 1, 1, 0)];
+    const cards = buildProjects(sources({ recent: ['C:/Users/me/open'], usage, tasks: [task('t', 'C:/Users/me/four', 'queued')] }));
+    expect(cards.map((card) => card.directory).sort()).toEqual(['C:/Users/me', 'C:/Users/me/four', 'C:/Users/me/one', 'C:/Users/me/open', 'C:/Users/me/two/src', 'D:/work', 'D:/work/three']);
+    expect(cards.find((card) => card.directory === 'C:/Users/me')!.week.runs).toBe(1); expect(cards.find((card) => card.directory === 'C:/Users/me/one')!.week.runs).toBe(2);
+  });
+  it('never lets a home folder or a drive root take in the folders inside it, even opened as a project', () => {
+    const cards = buildProjects(sources({ rootDirectory: 'C:\\Users\\me', recent: ['C:\\Users\\me', 'D:\\', '/home/me'], usage: [run('C:/Users/me/one', 1, 1, 1, 0), run('D:/two', 1, 1, 1, 0), run('/home/me/three', 1, 1, 1, 0), run('C:/Users/me', 1, 1, 1, 0)] }));
+    expect(cards.map((card) => card.key).sort()).toEqual(['/home/me', '/home/me/three', 'c:/users/me', 'c:/users/me/one', 'd:', 'd:/two']);
+    expect(cards.find((card) => card.key === 'c:/users/me')!.week.runs).toBe(1);
+    for (const key of ['c:', '', '//server/share', 'c:/users', 'c:/users/me', '/users/me', '/home/me']) expect(container(key)).toBe(true);
+    for (const key of ['c:/code', 'c:/users/me/one', '/users/me/one', 'd:/home']) expect(container(key)).toBe(false);
   });
   it('counts the last 7 days of this computer’s runs as the Usage page does, and dates the last opening', () => {
     const cards = buildProjects(sources({ recent: ['C:/code/app'], openedAt: { 'C:/code/app': '2026-12-05T10:00:00.000Z' }, usage: [run('C:/code/app', 0, 1000, 500, 2), run('C:/code/app', 3, 100, 100, null), run('C:/code/app', 9, 5000, 5000, 9), run('C:/code/app', 1, 7, 7, 7, 'Laptop')] }));

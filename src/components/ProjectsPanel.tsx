@@ -2,20 +2,21 @@ import { HelpTip } from './HelpTip';
 import { HowThisWorks } from './HowThisWorks';
 import { Templates } from './WorkflowCenter';
 import { ProjectSetup } from './WorktreeControls';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ChartColumn, CircleAlert, Clock, Folder, FolderOpen, FolderPlus, FolderSearch, GitBranch, Github, Info, ListChecks, Plus, RefreshCw, CircleUserRound, Search, SearchX, Settings2, SquareTerminal, X } from 'lucide-react';
 import type { GitHubRepository, ProjectGitSummary, ProjectRequest, ProjectResponse } from '../../shared/projects';
 import type { ChannelEngine } from '../../shared/types';
 import { MAX_CHANNELS } from '../../shared/schemas';
 import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
-import { openProject, refreshWorktrees, useWorktrees } from '../state/projects';
+import { clean, folderName, openProject, refreshWorktrees, useWorktrees } from '../state/projects';
 import { buildProjects, finishedWorktrees, matchesProject, type ProjectCard } from '../state/project-list';
 import { dollars, useHubStore } from '../state/hub-store';
 import { loadTasks, useTaskStore } from '../state/task-store';
 import { useSettingsSection } from '../state/settings-section';
 import { cloneSyncedProject, useSyncedProjects } from '../runtime/recent-projects';
-import { cleanUpWorktrees, findMissing, hideProject, loadProjectGit, revealProject, useProjectGit, type CleanupResult } from '../runtime/project-actions';
+import { cleanUpWorktrees, findMissing, hideProject, loadProjectGit, revealProject, showProject, useProjectGit, type CleanupResult } from '../runtime/project-actions';
+import { ConfirmStep } from './ConfirmStep';
 import { compact } from './shell/StatusBar';
 import { MenuButton } from './shell/MenuButton';
 import { ENGINE_ICONS } from './tile/engine-icons';
@@ -27,9 +28,13 @@ export const SEARCH_FROM = 5;
 /** Cards shown at first, and added by Show more: Git is read only for the cards shown (project-actions.ts). */
 export const PAGE_SIZE = 12;
 
-export function ProjectsPanel() { return <ProjectsPage cards={useProjectCards()} />; }
-/** The page for a given list (render tests give their own: a store's state is its initial one when rendered to a string). */
-export function ProjectsPage({ cards }: { cards: ProjectCard[] }) {
+export function ProjectsPanel() { const hidden = useHubStore((state) => state.preferences.hiddenProjects); return <ProjectsPage cards={useProjectCards()} hidden={hidden ?? NONE} />; }
+const NONE: string[] = [];
+/**
+ * The page for a given list (render tests give their own: a store's state is its initial one when rendered to a string).
+ * `hidden`: the projects removed from the list (`hiddenProjects`).
+ */
+export function ProjectsPage({ cards, hidden = NONE }: { cards: ProjectCard[]; hidden?: readonly string[] }) {
   const [path, setPath] = useState(''); const [parent, setParent] = useState(''); const [name, setName] = useState('my-project'); const [initializeGit, setInitializeGit] = useState(true);
   const [owner, setOwner] = useState(''); const [query, setQuery] = useState(''); const [repos, setRepos] = useState<GitHubRepository[]>([]); const [loaded, setLoaded] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   /** The forms to add a project: shown by Add project, and at once while there is no project to list. */
@@ -57,7 +62,7 @@ export function ProjectsPage({ cards }: { cards: ProjectCard[] }) {
         {repos.length > 0 && !shown.length && <div className="ui-empty"><SearchX aria-hidden="true" /><h3>No repositories match</h3><p>Nothing in the {repos.length} loaded matches “{query.trim()}”.</p><button className="button secondary" onClick={() => setQuery('')}>Clear filter</button></div>}
         <CloneByName disabled={busy || !parent} clone={(repository) => run(async () => { const result = await call({ action: 'github-clone', repository, parent }) as { directory: string }; open(result.directory); })} /></article>
     </div>}
-    <YourProjects cards={cards} />
+    <YourProjects cards={cards} hidden={hidden} />
     {/* Project templates (until 1.31 in the Workflow center): save this workspace's setup, or apply one. */}
     <div className="workbench-page tr-project-templates"><Templates /></div></section>;
 }
@@ -72,7 +77,7 @@ function useProjectCards(): ProjectCard[] {
   return useMemo(() => buildProjects({ rootDirectory, recent: recent ?? [], openedAt: openedAt ?? {}, hidden: hidden ?? [], synced, worktrees, channels: channelsOf(sessions), tasks, usage }), [rootDirectory, sessions, recent, openedAt, hidden, usage, synced, worktrees, tasks]);
 }
 
-function YourProjects({ cards }: { cards: ProjectCard[] }) {
+function YourProjects({ cards, hidden }: { cards: ProjectCard[]; hidden: readonly string[] }) {
   const [query, setQuery] = useState(''); const [limit, setLimit] = useState(PAGE_SIZE);
   const { byFolder, missing } = useProjectGit(useShallow((state) => ({ byFolder: state.byFolder, missing: state.missing })));
   const full = useWorkspaceStore((state) => state.sessions.length >= MAX_CHANNELS);
@@ -90,7 +95,19 @@ function YourProjects({ cards }: { cards: ProjectCard[] }) {
       : !matched.length ? <div className="ui-empty"><SearchX aria-hidden="true" /><h3>No projects match</h3><p>None of your {cards.length} projects has “{query.trim()}” in its name or folder.</p><button className="button secondary" onClick={() => setQuery('')}>Clear search</button></div>
       : <ul className="tr-projects-cards">{shown.map((card) => <li key={card.key}><ProjectCardView card={card} git={card.directory ? byFolder[card.directory] : undefined} missing={Boolean(card.directory && missing.includes(card.directory))} full={full} /></li>)}</ul>}
     {matched.length > shown.length && <button className="button secondary tr-projects-more" onClick={() => setLimit(limit + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, matched.length - shown.length)} more of {matched.length - shown.length}</button>}
+    <HiddenProjects cards={cards} hidden={hidden} />
   </section>;
+}
+
+/** The projects removed from the list, each with Show again; one still listed (open, or with channels) is not among them. */
+export function HiddenProjects({ cards, hidden }: { cards: ProjectCard[]; hidden: readonly string[] }) {
+  const [error, setError] = useState('');
+  const listed = new Set(cards.map((card) => card.key)); const entries = hidden.filter((entry) => !listed.has(entry.startsWith('github:') ? entry : clean(entry)));
+  if (!entries.length) return null;
+  return <details className="ui-how tr-projects-hidden"><summary>Show hidden projects ({entries.length})</summary>
+    {error && <p className="error-message" role="alert">{error}</p>}
+    <ul className="ui-list">{entries.map((entry) => { const repository = entry.startsWith('github:') ? entry.slice(7) : null; return <li className="ui-row" key={entry}><Folder size={16} aria-hidden="true" /><span className="ui-row-main"><strong>{repository ? repository.split('/')[1] : folderName(entry)}</strong><small><code>{repository ?? entry}</code></small></span>
+      <button className="button secondary small" aria-label={`Show ${repository ?? entry} again`} onClick={() => { setError(''); void showProject(entry).catch((e) => setError(e instanceof Error ? e.message : 'That did not work.')); }}>Show again</button></li>; })}</ul></details>;
 }
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -98,7 +115,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 export function gitText(git: ProjectGitSummary | 'loading' | undefined, missing: boolean) {
   if (missing) return 'Folder not found';
   if (!git || git === 'loading') return 'Reading Git…';
-  if (!git.git) return 'Not a Git repository';
+  if (!git.git) return git.unavailable ? 'Git status unavailable' : 'Not a Git repository';
   return `${git.branch ?? 'Detached HEAD'} · ${git.changed === 0 ? 'no changes' : `${git.limited ? 'over ' : ''}${plural(git.changed, 'changed file')}`}`;
 }
 /** This week's use of a project, as the Usage page counts 7 d: its tokens and their cost. */
@@ -108,23 +125,31 @@ export function weekText(week: ProjectCard['week']) {
 }
 const NEW_CHANNELS: { engine: ChannelEngine; label: string }[] = [{ engine: 'shell', label: 'Terminal' }, { engine: 'claude', label: 'Claude Code' }, { engine: 'codex', label: 'Codex' }, { engine: 'gemini', label: 'Gemini' }];
 
+/** Remove from list's question: the files stay, and it can be shown again. */
+export function RemoveStep({ card, busy, onRemove, onCancel }: { card: ProjectCard; busy: boolean; onRemove: () => void; onCancel: () => void }) {
+  return <ConfirmStep question={`Remove ${card.name} from the list? ${card.synced ? 'Nothing on the other computer changes' : 'Its files are not touched'}; Show hidden projects brings it back.`} action="Remove from list" className="button secondary small" actionClassName="button primary small" busy={busy} onConfirm={onRemove} onCancel={onCancel} />;
+}
 /** One project's card: what is going on there, and what can be done with it. */
 export function ProjectCardView({ card, git, missing, full, now = Date.now() }: { card: ProjectCard; git: ProjectGitSummary | 'loading' | undefined; missing: boolean; full: boolean; now?: number }) {
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [settings, setSettings] = useState(false);
-  const [confirming, setConfirming] = useState(false); const [cleanup, setCleanup] = useState<CleanupResult | null>(null);
-  const act = (operation: () => Promise<unknown>) => void (async () => { setBusy(true); setError(''); try { await operation(); } catch (e) { setError(e instanceof Error ? e.message : 'That did not work.'); } finally { setBusy(false); } })();
+  const [confirming, setConfirming] = useState(false); const [cleanup, setCleanup] = useState<CleanupResult | null>(null); const [removing, setRemoving] = useState(false);
+  const act =(operation: () => Promise<unknown>) => void (async () => { setBusy(true); setError(''); try { await operation(); } catch (e) { setError(e instanceof Error ? e.message : 'That did not work.'); } finally { setBusy(false); } })();
   const directory = card.directory; const usable = Boolean(directory) && !missing; const desktop = Boolean(window.codingHub);
   const open = () => { openProject(directory!); useWorkspaceStore.getState().setView('workspace'); };
   const newChannel = (engine: ChannelEngine) => { openProject(directory!); const state = useWorkspaceStore.getState(); state.addSession(engine); state.setView('workspace'); };
-  const finished = finishedWorktrees(card);
-  const remove = <button className="button secondary small" disabled={busy || card.open} title={card.open ? 'The open project stays in the list.' : undefined} onClick={() => act(() => hideProject(directory ?? card.key, directory))}>Remove from list</button>;
+  const finished = finishedWorktrees(card); const ids = useId();
+  // buildProjects keeps the open project and one with channels, so removing them would do nothing.
+  const kept = card.open ? 'The open project stays in the list.' : card.channels.length ? 'A project with channels stays in the list.' : null;
+  // Asked first; Show hidden projects, under the list, brings it back.
+  const remove = removing ? <RemoveStep card={card} busy={busy} onRemove={() => act(() => hideProject(directory ?? card.key, directory))} onCancel={() => setRemoving(false)} />
+    : <button className="button secondary small" disabled={busy || Boolean(kept)} aria-describedby={kept ? `${ids}-kept` : undefined} onClick={() => setRemoving(true)}>Remove from list</button>;
   return <article className={`ui-card tr-project-card${card.open ? ' open' : ''}${missing ? ' missing' : ''}`} aria-label={`Project ${card.name}`}>
     <div className="ui-card-head"><Folder aria-hidden="true" /><h3 title={directory ?? card.synced?.repository}>{card.name}</h3>
       {card.open && <span className="ui-badge accent dot">Open</span>}{missing && <span className="ui-badge danger">Folder not found</span>}{card.synced && <span className="ui-badge neutral">On {card.synced.machine}</span>}
       <div className="ui-card-actions">{card.synced
         ? <button className="button primary small" disabled={busy || !desktop} onClick={() => act(async () => { /* A failed clone is said here too (the project menu says it as well). */ if (!await cloneSyncedProject(card.synced!)) { const said = useSyncedProjects.getState().error; if (said) throw new Error(said); } })}><Github size={16} aria-hidden="true" />Clone here</button>
         : <><button className="button primary small" disabled={!usable} onClick={open}>{card.open ? 'Go to channels' : 'Open'}</button>
-          <MenuButton buttonClassName="button secondary small" ariaLabel={`New channel in ${card.name}`} disabled={!usable || full} title={full ? `Trace runs at most ${MAX_CHANNELS} channels. Close one first.` : undefined} label={<><Plus size={16} aria-hidden="true" />New channel here</>} items={NEW_CHANNELS.map(({ engine, label }) => { const Icon = ENGINE_ICONS[engine]; return { label, icon: <span className={`ui-avatar small ${engine}`} aria-hidden="true"><Icon /></span>, onSelect: () => newChannel(engine) }; })} /></>}</div></div>
+          <MenuButton buttonClassName="button secondary small" ariaLabel={`New channel in ${card.name}`} disabled={!usable || full} describedBy={usable && full ? `${ids}-full` : undefined} label={<><Plus size={16} aria-hidden="true" />New channel here</>} items={NEW_CHANNELS.map(({ engine, label }) => { const Icon = ENGINE_ICONS[engine]; return { label, icon: <span className={`ui-avatar small ${engine}`} aria-hidden="true"><Icon /></span>, onSelect: () => newChannel(engine) }; })} /></>}</div></div>
     <p className="tr-project-path"><code>{directory ?? card.synced?.repository}</code></p>
     {card.synced ? <p className="ui-hint">Opened on {card.synced.machine}, not on this computer. Clone here picks a folder for it and opens it.</p>
       : <ul className="tr-project-facts">
@@ -138,7 +163,7 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
     {card.worktrees.length > 0 && <div className="tr-project-worktrees"><h4>Worktrees <span className="ui-count neutral">{card.worktrees.length}</span></h4>
       <ul className="ui-list">{card.worktrees.map(({ tree, tasks, channels }) => <li className="ui-row" key={tree.id}><GitBranch size={16} aria-hidden="true" /><span className="ui-row-main"><strong>{tree.branch}</strong><small>{tasks.length ? tasks.map((task) => `${task.title} (${task.status === 'queued' ? 'to do' : task.status === 'active' ? 'working' : task.status === 'review' ? 'ready for review' : 'done'})`).join(' · ') : 'No task'}</small></span>{channels > 0 && <span className="ui-badge accent">{plural(channels, 'channel')}</span>}</li>)}</ul>
       {confirming ? <div className="tr-project-confirm"><p className="control-note">Remove {plural(finished.length, 'worktree folder')} with no channel and no open task? Branches and commits are kept, and any worktree with changes or ignored files stays.</p><div className="ui-actions"><button className="button danger solid small" disabled={busy} onClick={() => act(async () => { setCleanup(await cleanUpWorktrees(finished)); setConfirming(false); })}>Remove {plural(finished.length, 'worktree')}</button><button className="button secondary small" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button></div></div>
-        : <div className="ui-actions"><button className="button secondary small" disabled={busy || !finished.length || !desktop} title={finished.length ? undefined : 'Each worktree has a channel or a task not done yet.'} onClick={() => { setCleanup(null); setConfirming(true); }}>Clean up finished worktrees{finished.length ? ` (${finished.length})` : ''}</button></div>}
+        : <div className="ui-actions"><button className="button secondary small" disabled={busy || !finished.length || !desktop} aria-describedby={finished.length ? undefined : `${ids}-unfinished`} onClick={() => { setCleanup(null); setConfirming(true); }}>Clean up finished worktrees{finished.length ? ` (${finished.length})` : ''}</button>{!finished.length && <small className="ui-hint" id={`${ids}-unfinished`}>Each worktree has a channel or a task not done yet.</small>}</div>}
       {cleanup && <div className="tr-project-cleanup" role="status"><p className="control-note">{cleanup.removed.length ? `Removed ${plural(cleanup.removed.length, 'worktree')}.` : 'No worktree was removed.'}{cleanup.kept.length ? ` Kept ${cleanup.kept.length}:` : ''}</p>{cleanup.kept.length > 0 && <ul>{cleanup.kept.map(({ tree, reason }) => <li key={tree.id}><code>{tree.branch}</code>: {reason}</li>)}</ul>}</div>}
     </div>}
     {usable && desktop && settings && <div className="tr-project-settings"><h4>New worktrees</h4><ProjectSetup directory={directory!} />
@@ -150,5 +175,7 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
       {usable && desktop && <button className="button secondary small" disabled={busy} onClick={() => act(() => revealProject(directory!))}><FolderSearch size={16} aria-hidden="true" />Show folder</button>}
       {remove}
     </div>
+    {usable && full && !card.synced && <p className="ui-hint tr-project-why" id={`${ids}-full`}>Trace runs at most {MAX_CHANNELS} channels. Close one to start another here.</p>}
+    {kept && <p className="ui-hint tr-project-why" id={`${ids}-kept`}>{kept}</p>}
   </article>;
 }
