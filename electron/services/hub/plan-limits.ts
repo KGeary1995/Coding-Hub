@@ -2,7 +2,8 @@ import { execFile, spawn } from 'node:child_process';
 import os from 'node:os';
 import { codexWindows, parseClaudeUsage, parseGeminiUsage, type PlanLimits } from '../../../shared/plan-limits';
 import type { ClaudeAccountProfile } from '../../../shared/accounts';
-import { findExecutable, GEMINI_USAGE_ARGS, GEMINI_USAGE_COMMAND, closeInput, hostEnvironment, probeCLI, type Executable } from '../cli/discovery';
+import { findExecutable, GEMINI_USAGE_ARGS, GEMINI_USAGE_COMMAND, closeInput, freshHostEnvironment, probeCLI, type Executable } from '../cli/discovery';
+import { ALL_ENGINES_ON, type EngineUse } from '../../../shared/engine-use';
 import { atLeast } from '../cli/attention';
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
@@ -91,7 +92,11 @@ export async function inBatches<T>(tasks: (() => Promise<T>)[], limit: number): 
  */
 export class PlanLimitsService {
   private latest: PlanLimits[] = []; private reading: Promise<PlanLimits[]> | null = null; private last = 0;
-  constructor(private profiles: () => ClaudeAccountProfile[], private profileEnvironment: (base: Record<string, string>, id?: string) => Record<string, string>, private environment = hostEnvironment, private concurrency = 2, private defaultName: () => string | null = () => null) {}
+  /**
+   * `environment`: Windows' PATH as it is now (freshHostEnvironment), so a CLI installed while Trace runs is checked
+   * without a restart. `inUse`: the engines the person uses (Settings → Agents); one switched off is not run at all.
+   */
+  constructor(private profiles: () => ClaudeAccountProfile[], private profileEnvironment: (base: Record<string, string>, id?: string) => Record<string, string>, private environment: () => Record<string, string> | Promise<Record<string, string>> = freshHostEnvironment, private concurrency = 2, private defaultName: () => string | null = () => null, private inUse: () => EngineUse = () => ALL_ENGINES_ON) {}
   current() { return this.latest; }
   refresh(force = false): Promise<PlanLimits[]> {
     if (this.reading) return this.reading;
@@ -100,15 +105,17 @@ export class PlanLimitsService {
     // Stamped as the read starts: the window asks every five minutes exactly, and a read that ended later would refuse every second request.
     this.last = Date.now();
     this.reading = (async () => {
-      const env = this.environment(); const accounts: (() => Promise<PlanLimits>)[] = [];
-      const claude = await findExecutable('claude', env).catch(() => null);
+      const env = await this.environment(); const accounts: (() => Promise<PlanLimits>)[] = [];
+      let use = ALL_ENGINES_ON; try { use = this.inUse(); } catch { /* Unreadable preferences: every engine, as before. */ }
+      const find = (engine: 'claude' | 'codex' | 'gemini') => use[engine] ? findExecutable(engine, env).catch(() => null) : Promise.resolve(null);
+      const claude = await find('claude');
       if (claude) {
         let signedInAs: string | null = null; try { signedInAs = this.defaultName(); } catch { /* Unknown. */ }
         accounts.push(async () => (await guarded('claude', 'Default', 'Claude Code', async () => ({ ...await readClaudeLimits(claude, this.profileEnvironment(env), 'Default'), signedInAs })))!);
         let profiles: ClaudeAccountProfile[] = []; try { profiles = this.profiles(); } catch { /* Unreadable registry: default account only. */ }
         for (const profile of profiles) accounts.push(async () => (await guarded('claude', profile.name, 'Claude Code', () => readClaudeLimits(claude, this.profileEnvironment(env, profile.id), profile.name)))!);
       }
-      const [codex, gemini] = await Promise.all([findExecutable('codex', env).catch(() => null), findExecutable('gemini', env).catch(() => null)]);
+      const [codex, gemini] = await Promise.all([find('codex'), find('gemini')]);
       const [claudeLimits, codexLimits, geminiLimits] = await Promise.all([inBatches(accounts, this.concurrency), codex ? guarded('codex', 'Default', 'Codex', () => readCodexLimits(codex, env)) : null, gemini ? guarded('gemini', 'Default', 'Gemini', () => readGeminiLimits(gemini, env)) : null]);
       this.latest = [...claudeLimits, ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : [])];
       return this.latest;

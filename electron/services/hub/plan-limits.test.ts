@@ -89,6 +89,14 @@ describe('the plan limits service', () => {
     expect(limits.find((item) => item.account === 'Default')).toMatchObject({ error: 'Trace could not check Claude Code\'s usage limits.' });
     fs.rmSync(dir, { recursive: true, force: true });
   });
+  it('runs no check for an engine switched off in Settings, and takes its PATH as Windows has it now (an async environment)', async () => {
+    const dir = claudeOnPath(); let profileReads = 0;
+    const off = new PlanLimitsService(() => [], (base) => { profileReads++; return base; }, async () => ({ PATH: dir }), 1, () => null, () => ({ claude: false, codex: true, gemini: true }));
+    expect(await off.refresh(true)).toEqual([]); expect(profileReads).toBe(0);
+    const on = new PlanLimitsService(() => [], (base) => { profileReads++; return base; }, async () => ({ PATH: dir }), 1, () => null, () => { throw new Error('unreadable'); });
+    expect((await on.refresh(true)).map((item) => item.engine)).toEqual(['claude']); expect(profileReads).toBe(1);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   it('does not wait for the input Claude Code would otherwise wait 3 seconds for', async () => {
     const waiting = fake(`process.stdin.on('end', () => console.log(JSON.stringify({ result: 'Current session: 5% used' }))); process.stdin.resume();`);
     expect(await readClaudeLimits(waiting, env, 'Default')).toMatchObject({ windows: [{ label: 'Session', usedPercent: 5 }], failed: false });

@@ -1104,7 +1104,7 @@ describe('chats kept in the background runner', () => {
 describe('suggested replies (1.60)', () => {
   type Used = { model: string; input: number; output: number; cached: number; reasoning: number | null };
   /** A Codex chat run whose app server has answered its start; `finish` ends a turn whose reply said `reply`. */
-  async function codexChat(on: { claude: boolean; others: boolean }) {
+  async function codexChat(on: { claude: boolean; others: boolean; engines?: Partial<Record<string, boolean>> }) {
     const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = []; const usage: unknown[] = [];
     const asked: { engine: string; prompt: string; done: (result: { text: string | null; usage: Used | null } | null) => void; cancel: ReturnType<typeof vi.fn> }[] = [];
     const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
@@ -1143,6 +1143,10 @@ describe('suggested replies (1.60)', () => {
     off.send('Hi.'); off.finish('Hello.'); expect(off.asked).toEqual([]);
     const on = await codexChat({ claude: true, others: true });
     on.send('Hi.'); on.finish(''); expect(on.asked).toEqual([]);
+  });
+  it('asks for none in an open Codex chat once Codex is switched off in Settings → Agents (the chat itself goes on)', async () => {
+    const chat = await codexChat({ claude: true, others: true, engines: { claude: true, codex: false, gemini: true } });
+    chat.send('Hi.'); chat.finish('Hello.'); expect(chat.asked).toEqual([]);
   });
   it('asks for them in a Codex chat taken up from the background runner, its CLI and environment found again', async () => {
     // A stand-in runner holding one Codex app server: what Trace writes and the server's answers go to its journal.

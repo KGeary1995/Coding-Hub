@@ -13,6 +13,8 @@ import { Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from '
 import { useAccountStore } from '../../state/account-store';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 import { channelProject, inActiveProject, useAllProjects, useWorktrees } from '../../state/projects';
+import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
+import { useEngineUse } from '../../state/engine-use';
 
 /** Compact token counts for status cells: 812, 48.2k, 1.3M. */
 export const compact = (value: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value).toLowerCase();
@@ -88,7 +90,7 @@ const clock = (time: string) => new Date(time).toLocaleTimeString([], { hour: 'n
  * percentage, which turn amber and then red as they fill. Hover for every limit, account and reset; click for Usage.
  */
 function PlanLimitCells() {
-  const limits = usePlanLimits((state) => state.limits); const stale = usePlanLimits((state) => state.stale);
+  const limits = usePlanLimits((state) => state.limits); const stale = usePlanLimits((state) => state.stale); const use = useEngineUse();
   // The Claude accounts this computer's channels run on, by the name their readings carry.
   const profiles = useAccountStore((state) => state.profiles); const sessions = useWorkspaceStore((state) => state.sessions);
   const inUse = new Set(sessions.flatMap((session) => { const id = session.config.engine === 'claude' ? session.config.accountProfileId : undefined; const name = id ? profiles.find((profile) => profile.id === id)?.name : undefined; return name ? [name] : []; }));
@@ -100,7 +102,8 @@ function PlanLimitCells() {
     window.addEventListener('focus', focus);
     return () => { clearInterval(timer); window.removeEventListener('focus', focus); };
   }, []);
-  return <>{(['claude', 'codex', 'gemini'] as const).map((engine) => {
+  // Only the engines used on this computer (Settings → Agents): one switched off is not checked, and a reading kept from before is not shown.
+  return <>{BUILT_IN_ENGINES.filter((engine) => use[engine]).map((engine) => {
     const all = limits.filter((item) => item.engine === engine); const shown = planReading(all);
     if (!shown) return null;
     const worst = Math.max(0, ...shown.map((window) => window.usedPercent));

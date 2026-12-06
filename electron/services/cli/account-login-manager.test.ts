@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { IPty } from 'node-pty';
 import type { AccountEvent, AccountProvider } from '../../../shared/accounts';
 import { AccountLoginManager } from './account-login-manager';
-import { githubAuthentication, LOGIN_ARGUMENTS } from './account-connections';
+import { githubAuthentication, hermesSignIn, LOGIN_ARGUMENTS } from './account-connections';
 class FakePty {
   pid = 99999999; data = (_value: string) => {}; exit = (_value: { exitCode: number }) => {};
   write = vi.fn(); resize = vi.fn(); kill = vi.fn(() => queueMicrotask(() => this.exit({ exitCode: 1 })));
@@ -72,7 +72,7 @@ describe('account setup independent of project sessions', () => {
   });
   it('lists Gemini (agy) with the others, signs in by starting it plainly, and has no installation page to open (1.43.0)', async () => {
     const { manager, spawn, openGuide } = fixture();
-    expect(((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider)).toEqual(['claude', 'codex', 'gemini', 'github']);
+    expect(((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider)).toEqual(['claude', 'codex', 'gemini', 'github', 'hermes']);
     await manager.execute(7, { action: 'login', provider: 'gemini', cols: 80, rows: 24 }); expect(spawn.mock.calls[0][1]).toEqual([]);
     await manager.close();
     const other = fixture(); await expect(other.manager.execute(7, { action: 'install-guide', provider: 'gemini' })).rejects.toMatchObject({ code: 'NO_INSTALL_GUIDE' }); expect(other.openGuide).not.toHaveBeenCalled(); expect(openGuide).not.toHaveBeenCalled();
@@ -98,5 +98,26 @@ describe('GitHub multi-account status', () => {
     const output = 'github.com\n  ✓ Logged in to github.com account alice (keyring)\n  - Active account: true\n  - Git operations protocol: https\n  X Failed to log in to github.com account old (keyring)\n  - Active account: false\n  - The token in keyring is invalid.\n';
     expect(githubAuthentication(output, '', 1)).toBe('authenticated'); expect(githubAuthentication(output, '', 0)).toBe('authenticated');
     expect(githubAuthentication('', 'github.com\n  X Failed to log in to github.com account alice (keyring)\n  - Active account: true\n', 1)).toBe('not-authenticated');
+  });
+});
+
+describe('engines switched off, and Hermes Agent', () => {
+  it('neither checks nor lists an engine switched off in Settings → Agents, and lists Hermes only where it is installed', async () => {
+    const inspect = vi.fn(async (provider: AccountProvider) => discovery(provider, provider !== 'hermes'));
+    const manager = new AccountLoginManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, inspect, spawn: vi.fn(), openGuide: async () => {}, engines: () => ({ claude: true, codex: false, gemini: false }) });
+    expect(((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider)).toEqual(['claude', 'github']);
+    expect(inspect.mock.calls.map(([provider]) => provider)).toEqual(['claude', 'github', 'hermes']);
+    await manager.close();
+  });
+  it('signs in to Hermes with hermes portal', async () => {
+    const { manager, spawn } = fixture(); expect(LOGIN_ARGUMENTS.hermes).toEqual(['portal']);
+    await manager.execute(7, { action: 'login', provider: 'hermes', cols: 80, rows: 24 }); expect(spawn.mock.calls[0][1]).toEqual(['portal']);
+    await manager.close();
+  });
+  it('reads Hermes’ sign-in from the three lines of hermes status that carry no secret', () => {
+    // As Hermes Agent 0.23.6 printed it (2026-12-06).
+    const status = '┌──┐\n│  ☤ Hermes Agent Status  │\n└──┘\n\n  Model:        anthropic/claude-opus-4.6\n  Provider:     AWS Bedrock\n  Providers:    Nous Portal, AWS Bedrock, Anthropic\n  Gateway:      ✓ running\n  Platforms:    none configured\n  Jobs:         0\n';
+    expect(hermesSignIn(status)).toEqual({ state: 'authenticated', message: 'Hermes is signed in to Nous Portal, AWS Bedrock, Anthropic. It uses anthropic/claude-opus-4.6 through AWS Bedrock; change it with hermes model.' });
+    expect(hermesSignIn('  Model:        (not set)\n  Platforms:    none configured\n')).toMatchObject({ state: 'unknown', message: expect.stringContaining('hermes portal') });
   });
 });

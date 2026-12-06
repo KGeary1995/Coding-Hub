@@ -161,6 +161,27 @@ describe('custom agent chat over ACP (AcpStream)', () => {
   });
 });
 
+describe('Hermes Agent over ACP (0.23.6, seen 2026-12-06)', () => {
+  it('shows a reply once when the agent sends it whole again as its last chunk, with only the note it added after it', () => {
+    const events: ChatEvent[] = [];
+    const stream = new AcpStream(() => {}, (event) => events.push(event), { cwd: '/p' }, { ...AGENT, modes: {} });
+    const push = (message: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+    const chunk = (messageId: string, text: string) => push({ method: 'session/update', params: { sessionId: 'sess', update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } } } });
+    stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: {} } }); push({ id: 2, result: { sessionId: 'sess' } });
+    stream.send('Create hello.txt', []);
+    chunk('m1', '\n\nThe write'); chunk('m1', ' was blocked'); chunk('m1', ' twice.');
+    // Hermes' last chunk: the whole message, then its file-mutation note.
+    chunk('m1', '\n\nThe write was blocked twice.\n\nNote: 2 file edits FAILED this turn.');
+    // A new message (its own id) that happens to start like the one before is shown whole.
+    chunk('m2', '\n\nThe write was blocked twice. Again.');
+    // A short text so far is never taken for a repeat: "ab" then "ab" is "abab".
+    chunk('m3', 'ab'); chunk('m3', 'ab');
+    push({ id: 3, result: { stopReason: 'end_turn' } });
+    const reply = events.filter((event) => event.type === 'assistant').map((event) => event.type === 'assistant' ? event.blocks.map((block) => block.type === 'text' ? block.text : '').join('') : '').join('|');
+    expect(reply).toBe('\n\nThe write was blocked twice.\n\nNote: 2 file edits FAILED this turn.\n\nThe write was blocked twice. Again.abab');
+  });
+});
+
 describe('a custom agent’s usage over ACP', () => {
   it('passes on a turn’s tokens and the session’s cost in dollars when the agent reports them, and nothing it did not say', () => {
     const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];

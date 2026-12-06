@@ -4,7 +4,9 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { TERMINAL_FONT, TERMINAL_THEME } from '../runtime/terminal-theme';
 import { measureLikeTheCLIs } from '../../shared/terminal-width';
-import { CircleUserRound, RefreshCw, ExternalLink, Square, TerminalSquare, Github, UsersRound, Info, BookOpen, TriangleAlert } from 'lucide-react';
+import { Bot, CircleUserRound, RefreshCw, ExternalLink, Square, TerminalSquare, Github, UsersRound, Info, BookOpen, TriangleAlert } from 'lucide-react';
+import { BUILT_IN_ENGINES } from '../../shared/engine-use';
+import { useEngineUse } from '../state/engine-use';
 import type { ClaudeAccountProfile, AccountConnection, AccountLabels, AccountLogin, AccountProvider, AccountResponse, AccountRequest } from '../../shared/accounts';
 import { useAccountStore, refreshClaudeProfiles } from '../state/account-store';
 import { refreshEngines } from '../runtime/use-native-host';
@@ -14,19 +16,19 @@ import { ENGINE_ICONS } from './tile/engine-icons';
 import { HowThisWorks } from './HowThisWorks';
 import { HelpTip } from './HelpTip';
 
-const names: Record<AccountProvider, string> = { claude: 'Claude Code', codex: 'OpenAI Codex', gemini: 'Gemini', github: 'GitHub' };
-/** Each tool's mark, in its engine's colour, as on a channel tile; GitHub is no engine, so it stays neutral. */
-const glyphs: Record<AccountProvider, typeof Github> = { claude: ENGINE_ICONS.claude, codex: ENGINE_ICONS.codex, gemini: ENGINE_ICONS.gemini, github: Github };
-const tones: Record<AccountProvider, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', github: 'neutral' };
+const names: Record<AccountProvider, string> = { claude: 'Claude Code', codex: 'OpenAI Codex', gemini: 'Gemini', github: 'GitHub', hermes: 'Hermes Agent' };
+/** Each tool's mark, in its engine's colour, as on a channel tile; GitHub and Hermes (a custom agent) are no engine, so they stay neutral. */
+const glyphs: Record<AccountProvider, typeof Github> = { claude: ENGINE_ICONS.claude, codex: ENGINE_ICONS.codex, gemini: ENGINE_ICONS.gemini, github: Github, hermes: Bot };
+const tones: Record<AccountProvider, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', github: 'neutral', hermes: 'neutral' };
 /** The state badge's colour: connected is green, anything left to do is amber, not yet known is neutral. */
 const stateTone = (connection: AccountConnection | null | undefined) => !connection ? 'neutral' : connection.state === 'authenticated' ? 'success' : !connection.installed || connection.state === 'not-authenticated' ? 'warning' : 'neutral';
-const commands: Record<AccountProvider, string> = { claude: 'claude auth login', codex: 'codex login', gemini: 'agy', github: 'gh auth login --hostname github.com --web --git-protocol https' };
+const commands: Record<AccountProvider, string> = { claude: 'claude auth login', codex: 'codex login', gemini: 'agy', github: 'gh auth login --hostname github.com --web --git-protocol https', hermes: 'hermes portal' };
 /** npm.cmd on Windows, where PowerShell may refuse npm's script shim; Homebrew for the GitHub CLI on a Mac. */
 /** Gemini (agy) has no command here: Trace has no checked install command for it. */
-const installation: Record<AccountProvider, string | null> = MAC ? { claude: 'npm install -g @anthropic-ai/claude-code', codex: 'npm install -g @openai/codex', gemini: null, github: 'brew install gh' } : { claude: 'npm.cmd install -g @anthropic-ai/claude-code', codex: 'npm.cmd install -g @openai/codex', gemini: null, github: 'winget install --id GitHub.cli --exact' };
+const installation: Record<AccountProvider, string | null> = MAC ? { claude: 'npm install -g @anthropic-ai/claude-code', codex: 'npm install -g @openai/codex', gemini: null, github: 'brew install gh', hermes: null } : { claude: 'npm.cmd install -g @anthropic-ai/claude-code', codex: 'npm.cmd install -g @openai/codex', gemini: null, github: 'winget install --id GitHub.cli --exact', hermes: null };
 export function AccountsPanel() {
   const profiles = useAccountStore((s) => s.profiles); const sameAccount = useAccountStore((s) => s.labels.sameAccount) ?? [];
-  const [selectedProfileId, setSelectedProfileId] = useState('');
+  const [selectedProfileId, setSelectedProfileId] = useState(''); const use = useEngineUse();
   const selectedProfileRef = useRef('');
   const [profileConnection, setProfileConnection] = useState<AccountConnection | null>(null);
   const [profileName, setProfileName] = useState('');
@@ -100,7 +102,7 @@ export function AccountsPanel() {
   return <section className="feature-panel hub-panel accounts-panel">
     <header className="ui-page-head"><span className="ui-page-icon"><CircleUserRound aria-hidden="true" /></span><div><h1>Accounts & connections</h1><p>Sign in to the CLIs, and choose a Claude account for each channel.</p></div><div className="ui-page-actions"><button className="button secondary" disabled={busy || !window.codingHub} aria-label="Refresh account status" onClick={() => void refresh()}><RefreshCw size={14} />Refresh</button></div></header>
     {error && <p className="hub-feedback error-message" role="alert">{error}</p>}{notice && <p className="hub-feedback success" role="status">{notice}</p>}
-    <article className="ui-card accounts-clis"><div className="ui-card-head"><TerminalSquare aria-hidden="true" /><h2>Command-line tools</h2></div><ul className="ui-list account-cards">{(['claude', 'codex', 'gemini', 'github'] as const).map((provider) => {
+    <article className="ui-card accounts-clis"><div className="ui-card-head"><TerminalSquare aria-hidden="true" /><h2>Command-line tools</h2></div><ul className="ui-list account-cards">{[...BUILT_IN_ENGINES.filter((engine) => use[engine]), 'github' as const, ...(connections.some((item) => item.provider === 'hermes') ? ['hermes' as const] : [])].map((provider) => {
       const connection = connections.find((item) => item.provider === provider); const Glyph = glyphs[provider];
       const detail = [connection?.message ?? 'Inspecting the installed CLI.', connection?.version].filter(Boolean).join(' · ');
       // Primary only while signing in is what is left to do: a connected tool's Reconnect is not the card's action.

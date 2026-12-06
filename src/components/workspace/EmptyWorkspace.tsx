@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CircleAlert, Cpu, Folder, FolderOpen, FolderPlus, Github, History, type LucideIcon } from 'lucide-react';
+import { Bot, CircleAlert, Cpu, Folder, FolderOpen, FolderPlus, Github, History, type LucideIcon } from 'lucide-react';
 import type { AccountConnection } from '../../../shared/accounts';
 import type { SessionHistoryRun } from '../../../shared/types';
 import { useWorkspaceStore } from '../../state/workspace-store';
@@ -39,9 +39,9 @@ export function recentProjects(runs: SessionHistoryRun[], limit = 5) {
   return [...latest].sort((a, b) => b[1].localeCompare(a[1])).slice(0, limit).map(([directory, at]) => ({ directory, at }));
 }
 
-const ENGINE_NAMES: Record<AccountConnection['provider'], string> = { claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Gemini', github: 'GitHub CLI' };
+const ENGINE_NAMES: Record<AccountConnection['provider'], string> = { claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Gemini', github: 'GitHub CLI', hermes: 'Hermes Agent' };
 /** The same marks and tones as the new-channel menu (Topbar.tsx); GitHub is not an engine, so it stays neutral. */
-const ENGINE_MARKS: Record<AccountConnection['provider'], { icon: LucideIcon; tone: string }> = { claude: { icon: ENGINE_ICONS.claude, tone: 'claude' }, codex: { icon: ENGINE_ICONS.codex, tone: 'codex' }, gemini: { icon: ENGINE_ICONS.gemini, tone: 'gemini' }, github: { icon: Github, tone: 'neutral' } };
+const ENGINE_MARKS: Record<AccountConnection['provider'], { icon: LucideIcon; tone: string }> = { claude: { icon: ENGINE_ICONS.claude, tone: 'claude' }, codex: { icon: ENGINE_ICONS.codex, tone: 'codex' }, gemini: { icon: ENGINE_ICONS.gemini, tone: 'gemini' }, github: { icon: Github, tone: 'neutral' }, hermes: { icon: Bot, tone: 'neutral' } };
 
 /** Workspace with no project: a centred welcome with the ways in, then recent folders and what is installed. */
 export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {

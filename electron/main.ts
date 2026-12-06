@@ -20,7 +20,8 @@ import { CoachingService } from './services/coaching/service';
 import { LiveCoach } from './services/coaching/live';
 import { HandoffImport } from './services/design/handoff';
 import type { AccountLabel, AccountLabels } from '../shared/accounts';
-import type { ChannelEngine, CustomChannelConfig } from '../shared/types';
+import type { ChannelEngine, CLIEngine, CustomChannelConfig } from '../shared/types';
+import { ALL_ENGINES_ON, BUILT_IN_ENGINES, ENGINE_TITLE, engineOffered, enginesInUse } from '../shared/engine-use';
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
 import { CLAUDE_MODELS, modelLabel } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
@@ -172,8 +173,8 @@ const channelAccount = (config: { engine: string; accountProfileId?: string }): 
 const dayUsage = new DayUsage(() => [{ engine: 'claude' as const, root: process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude') }, { engine: 'codex' as const, root: process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex') }, ...(() => { try { return claudeProfiles.list().map((profile) => ({ engine: 'claude' as const, root: claudeProfiles.directory(profile.id) })); } catch { return []; } })()], () => hub?.preferences().prices ?? [], undefined, path.join(storageRoot, 'day-usage.json'),
   // Gemini CLI's own conversation files: its terminal channels' and Round Table seats' usage.
   () => geminiHome());
-const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null);
-const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
+const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse());
+const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
 const modelCatalog = new ModelCatalog({ clientVersion: app.getVersion() });
@@ -326,6 +327,8 @@ function preference<T>(read: (preferences: ReturnType<HubService['preferences']>
   try { return read(hub.preferences()); }
   catch { if (!preferencesNoticed) { preferencesNoticed = true; hostHealth?.record('preferences-unreadable'); reportStorageError('Trace’s saved settings could not be read, so it is using its default settings for now.'); } return fallback; }
 }
+/** The built-in engines used on this computer (Settings → Agents; shared/engine-use.ts). */
+function engineUse() { return preference((saved) => enginesInUse(saved), ALL_ENGINES_ON); }
 function runnerOn() { if (process.env.CODING_HUB_NO_RUNNER) return false; return Boolean(herdrCore()) || process.env.CODING_HUB_RUNNER === '1' || (app.isPackaged && preference((saved) => saved.backgroundRunner !== false, true)); }
 /** What Trace's MCP servers run with: on Windows the background runner's kit, which an update does not stop (background.ts). */
 function serverProgram() { const held = runner(); return (held instanceof BackgroundRunner ? held.serverProgram() : null) ?? process.execPath; }
@@ -430,7 +433,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
 }, geminiConversation: (cwd, since, known) => geminiConversationSince(cwd, since, known), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); return file ? chatHistory(config.engine, file) : null; }, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id) => claudeProfiles.environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
-  suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true }), { claude: true, others: false }),
+  suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true, engines: enginesInUse(saved) }), { claude: true, others: false, engines: ALL_ENGINES_ON }),
   onAgentUsage: (runId, usage) => { try { hub?.telemetry?.addAgentUsage(runId, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
@@ -792,7 +795,10 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : {}), models, ...(agent ? { agent } : {}) };
 }
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
-function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string): Promise<void> { return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}) }); }
+function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string): Promise<void> {
+  // A phone, a linked computer or a plugin can't add a channel of an engine switched off here (Settings → Agents).
+  if (!engineOffered(engineUse(), engine)) return Promise.reject(new HubError('ENGINE_OFF', `${ENGINE_TITLE[engine as CLIEngine]} is switched off on this computer. Turn it on in Settings → Agents to add its channels.`));
+  return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}) }); }
 /**
  * A phone resumes a conversation from Session history here: the window adds the channel, as Resume there does. The key
  * must be one the history lists, and the conversation's own folder is used (a phone cannot choose another).
@@ -1290,7 +1296,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // every other preference kept; the window then reads them again, so its Settings does not save an older copy over them.
     settings: () => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot show its settings right now.'); return phoneSettings(hub.preferences()); },
     changeSettings: (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), change) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); },
-    add: (engine, chat, like, agent) => addChannel(engine, chat, like, agent), agents: () => customAgents?.looks() ?? [],
+    add: (engine, chat, like, agent) => addChannel(engine, chat, like, agent), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
     chat: (request) => turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on
     // Windows, Ctrl+V on a Mac), so the pasted image is put there first, as a paste here would.
@@ -1704,7 +1710,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     hostHealth?.recordFromWindow(report.kind, report.ms ?? null, report.detail ?? null); return null;
   });
   handle(IPC_CHANNELS.builtInScreen, (_owner, payload) => { z.undefined().parse(payload); return builtInScreen(window); });
-  handle(IPC_CHANNELS.discoverEngines, async () => (await Promise.all([discoverEngine('claude'), discoverEngine('codex'), discoverEngine('gemini')])).map((engine) => engine.info));
+  // An engine switched off in Settings → Agents is not run for its version and help (its open channels start without this).
+  handle(IPC_CHANNELS.discoverEngines, async () => { const use = engineUse(); return (await Promise.all(BUILT_IN_ENGINES.filter((engine) => use[engine]).map((engine) => discoverEngine(engine)))).map((engine) => engine.info); });
   handle(IPC_CHANNELS.startSession, (owner, payload) => {
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is preparing to install an update.'); refuseDuringScriptUpdate();
     // A worktree being removed (its folder about to go) takes no new channel.

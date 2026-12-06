@@ -15,8 +15,9 @@ import type { AgentConversation } from '../../../shared/agents';
 export function CustomAgentControls({ config, directory = null, onChange }: { config: CustomChannelConfig; directory?: string | null; onChange: (config: AgentConfig) => void }) {
   const agent = useAgent(config.agentId); const definition = agent?.definition ?? null;
   const [models, setModels] = useState<string[]>(definition?.models?.choices ?? []); const [other, setOther] = useState(false); const [typed, setTyped] = useState(config.model);
-  // The program's own list (models.listArgs) is asked for once the settings open; its choices show meanwhile.
-  useEffect(() => { setModels(definition?.models?.choices ?? []); if (definition?.models?.listArgs && agent?.active) void workbench<string[]>({ action: 'agent-models', id: config.agentId }).then(setModels).catch(() => {}); }, [config.agentId, agent?.active, definition]);
+  // The program's own list (models.listArgs), or for a chat with no list what it offers over ACP, is asked for once the settings open; its choices show meanwhile.
+  const asks = Boolean(definition?.models?.listArgs || (config.chat === true && definition?.acp && definition.models));
+  useEffect(() => { setModels(definition?.models?.choices ?? []); if (asks && agent?.active) void workbench<string[]>({ action: 'agent-models', id: config.agentId }).then(setModels).catch(() => {}); }, [config.agentId, agent?.active, definition, asks]);
   const [conversation, setConversation] = useState(config.resumeId ?? '');
   // Its list runs a program, so only when asked; null until then. Typing stays for an ID it does not list.
   const [listed, setListed] = useState<AgentConversation[] | null>(null); const [listing, setListing] = useState(false); const [listError, setListError] = useState('');

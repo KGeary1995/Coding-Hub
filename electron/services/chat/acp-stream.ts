@@ -27,6 +27,11 @@ const modelOption = (options: unknown) => {
   const option = (Array.isArray(options) ? options : []).map(record).find((item) => item.id === 'model'); if (!option) return null;
   return (Array.isArray(option.options) ? option.options : []).flatMap((item) => { const entry = record(item); return Array.isArray(entry.options) ? entry.options.map(record) : [entry]; }).map((item) => text(item.value)).filter(Boolean);
 };
+/** The models a new session offers (`session/new`'s answer): its `models` list, else, with no `models` object, its model config option's values. */
+export function offeredModels(answer: unknown): string[] {
+  const result = record(answer); const models = record(result.models);
+  return Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : !result.models ? modelOption(result.configOptions) ?? [] : [];
+}
 
 /** An MCP server as ACP's `session/new` takes it (stdio): Trace's shared memory and channel tools for a custom agent. */
 export interface AcpMcpServer { name: string; command: string; args: string[]; env: { name: string; value: string }[] }
@@ -87,6 +92,8 @@ export class AcpStream implements ChatStream {
   private confirmTimer: ReturnType<typeof setTimeout> | undefined;
   /** The turn under way: the message being streamed (text and thinking), and whether one is running. */
   private turn = { busy: false, count: 0, messageId: '', text: '', thinking: '', segment: 0 };
+  /** The agent's own id for the message it streams (ACP's `messageId`) and its text so far. */
+  private said = { id: '', text: '' };
   private tools = new Map<string, { title: string; kind: string }>();
   /** The commands the agent lists (`available_commands_update`): agy's `compact` is run by a prompt of `/compact`. */
   private commands = new Set<string>();
@@ -145,7 +152,7 @@ export class AcpStream implements ChatStream {
         const models = record(result.models);
         // An agent with no `models` object whose config options name the model is set through that option (not agy, held to set_model as before).
         const byOption = !this.agent.agy && !result.models ? modelOption(result.configOptions) : null;
-        const offered = Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : byOption ?? [];
+        const offered = this.agent.agy ? (Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : []) : offeredModels(result);
         // The protocol's own report of the mode and model (agy's config options say the same, and are what Gemini is held to).
         if (!this.agent.agy) { this.startMode = text(record(result.modes).currentModeId) || undefined; this.config.mode = this.startMode ?? this.config.mode; this.config.model = text(models.currentModelId) || this.config.model; }
         const wanted = this.model;
@@ -209,7 +216,7 @@ export class AcpStream implements ChatStream {
     // An agent that does not take images gets the text, and the thread says so.
     if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return; } }
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
-    this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0 }; this.drifts = 0;
+    this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0 }; this.said = { id: '', text: '' }; this.drifts = 0;
     const count = this.turn.count;
     this.request('session/prompt', { sessionId: this.sessionId, prompt }, (response) => {
       if (count !== this.turn.count) return;
@@ -310,7 +317,7 @@ export class AcpStream implements ChatStream {
     }
     if (this.replay && (kind === 'user_message_chunk' || kind === 'agent_message_chunk')) { this.replayed(kind === 'user_message_chunk' ? 'user' : 'assistant', text(record(update.content).text)); return; }
     if (!this.turn.busy) return;
-    if (kind === 'agent_message_chunk') { const piece = text(record(update.content).text); if (piece) { this.turn.text += piece; this.emit({ type: 'delta', messageId: this.messageId(), text: piece }); } return; }
+    if (kind === 'agent_message_chunk') { const piece = this.newPart(text(update.messageId), text(record(update.content).text)); if (piece) { this.turn.text += piece; this.emit({ type: 'delta', messageId: this.messageId(), text: piece }); } return; }
     if (kind === 'agent_thought_chunk') { this.turn.thinking += text(record(update.content).text); return; }
     if (kind === 'tool_call') {
       const id = text(update.toolCallId); const tool = { title: text(update.title) || text(update.name) || 'Tool', kind: text(update.kind) };
@@ -333,6 +340,18 @@ export class AcpStream implements ChatStream {
     if (last?.role === 'user' && role === 'user') last.text += piece;
     else if (last?.role === 'assistant' && role === 'assistant' && last.blocks[0]?.type === 'text') last.blocks[0] = { type: 'text', text: last.blocks[0].text + piece };
     else this.replay.push(role === 'user' ? { role, text: piece, images: 0 } : { role, messageId: `${this.agent.prefix}-replay-${this.replay.length}`, blocks: [{ type: 'text', text: piece }] });
+  }
+  /**
+   * What a message chunk adds. Hermes Agent 0.23.6 streams a reply, then sends it whole once more as its last chunk, under
+   * the same `messageId` and sometimes with a note after it (seen 2026-12-06); shown as sent, the reply came twice. A chunk
+   * that starts with everything already said under its id (at least 16 characters, so a short start is never taken for it)
+   * adds only the rest.
+   */
+  private newPart(id: string, piece: string) {
+    if (!id) return piece;
+    if (id !== this.said.id) { this.said = { id, text: piece }; return piece; }
+    const added = this.said.text.length >= 16 && piece.startsWith(this.said.text) ? piece.slice(this.said.text.length) : piece;
+    this.said.text += added; return added;
   }
   private paths(update: Record<string, unknown>) { return Array.isArray(update.locations) ? update.locations.map((item) => text(record(item).path)).filter(Boolean) : []; }
   private approval(message: Record<string, unknown>) {

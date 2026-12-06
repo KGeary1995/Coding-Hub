@@ -15,6 +15,9 @@ import { load, save } from '../workbench/local-store';
 import { topicList, type Git, type RepoUrl } from '../plugins/github';
 import type { SyncedAgents } from '../hub/device-sync';
 import { fetchDefinition } from './from-github';
+import { offeredModels } from '../chat/acp-stream';
+import { stopTree } from '../repository/process-tree';
+import { readyAgent, type ReadyAgent } from '../../../shared/agent-catalog';
 
 /**
  * Custom agents' store (docs/custom-agents.md): `agents/<id>.json` in Trace's storage, one definition per file, written
@@ -32,6 +35,7 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('agent-models'), id: z.string().regex(AGENT_ID) }).strict(),
   z.object({ action: z.literal('agent-browse') }).strict(),
   z.object({ action: z.literal('agent-fetch'), repo: z.string().min(1).max(300) }).strict(),
+  z.object({ action: z.literal('agent-ready'), id: z.string().regex(AGENT_ID) }).strict(),
   z.object({ action: z.literal('agent-conversations'), id: z.string().regex(AGENT_ID), directory: z.string().min(1).max(4096).refine((value) => !value.includes('\0')).optional() }).strict(),
 ]);
 const confirmedSchema = z.object({ confirmed: z.record(z.string().regex(AGENT_ID), z.string().regex(/^[a-f0-9]{64}$/)) }).strict();
@@ -94,6 +98,22 @@ export async function findProgram(command: string, env: Record<string, string>, 
   throw new HubError('AGENT_NOT_FOUND', `${command} was not found on PATH. Install it, check that it runs in a terminal, then try again (or give its full path).`);
 }
 
+/**
+ * A ready-made agent's program (shared/agent-catalog.ts): on PATH, else where its installer puts it (an installer that
+ * changed PATH while Trace ran, before Windows told Trace). `command` is what its definition names: the bare name when
+ * PATH has it, else the full path.
+ */
+export async function findReady(ready: ReadyAgent, env: Record<string, string>, platform: NodeJS.Platform = process.platform): Promise<{ command: string; executable: Executable }> {
+  const name = ready.definition.program.command;
+  try { return { command: name, executable: await findProgram(name, env, platform) }; }
+  catch {
+    const place = platform === 'win32' && ready.windowsDefault && env[ready.windowsDefault.variable] ? path.join(env[ready.windowsDefault.variable]!, ...ready.windowsDefault.parts) : null;
+    let found = false; try { found = Boolean(place) && fs.statSync(place!).isFile(); } catch { /* Not there either. */ }
+    if (!found) throw new HubError('AGENT_NOT_FOUND', `${ready.definition.name} was not found on this computer. ${ready.install}`);
+    return { command: place!, executable: { file: place!, prefixArgs: [], extraEnv: {}, displayPath: place! } };
+  }
+}
+
 /** Runs a program without a shell and keeps what it prints, at most `limit` bytes; stopped after `timeout`. */
 export function runCaptured(executable: Executable, args: string[], options: { env: Record<string, string>; timeout: number; limit: number; input?: string; cwd?: string }): Promise<{ output: string; exitCode: number | null; timedOut: boolean }> {
   return new Promise((resolve) => {
@@ -108,6 +128,39 @@ export function runCaptured(executable: Executable, args: string[], options: { e
     child.once('error', (error) => { output += `It could not start: ${error.message}`; finish(null); });
     child.once('close', (code) => finish(code));
     child.stdin?.on('error', () => {}); child.stdin?.end(options.input ?? '');
+  });
+}
+
+/**
+ * The models an ACP agent offers (docs/custom-agents.md): `initialize`, then `session/new` in Trace's probe folder, whose
+ * answer lists them; no prompt is sent, so no model runs. For an agent whose definition gives no list to print (Hermes
+ * Agent offers 84 for one sign-in, and lists them only so). The program is ended with everything it started (its
+ * launcher starts Python); at most 10 seconds and 256 KB. Empty when it does not answer.
+ */
+export function acpModels(executable: Executable, args: string[], env: Record<string, string>, timeout = PROBE_MS): Promise<string[]> {
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try { child = spawn(executable.file, [...executable.prefixArgs, ...args], { cwd: probeDirectory(), env: { ...env, ...executable.extraEnv }, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore'] }); }
+    catch { resolve([]); return; }
+    let buffer = ''; let bytes = 0; let done = false;
+    const finish = (models: string[]) => { if (done) return; done = true; clearTimeout(timer); child.stdin?.end(); stopTree(child.pid); resolve([...new Set(models.filter(validModel))].slice(0, MAX_LISTED_MODELS)); };
+    const timer = setTimeout(() => finish([]), timeout);
+    const send = (message: Record<string, unknown>) => { try { child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n'); } catch { finish([]); } };
+    child.stdout?.on('data', (chunk: Buffer) => {
+      bytes += chunk.length; if (bytes > 4 * PROBE_BYTES) return finish([]);
+      buffer += chunk.toString('utf8'); let end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, end).trim(); buffer = buffer.slice(end + 1); let message: Record<string, unknown>;
+        try { message = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+        // A request of its own (none is expected before a prompt) is refused, as AcpStream refuses what it does not serve.
+        if (message.method !== undefined) { if (message.id !== undefined) send({ id: message.id, error: { code: -32601, message: 'Trace does not serve this.' } }); continue; }
+        if (message.error) return finish([]);
+        if (message.id === 1) send({ id: 2, method: 'session/new', params: { cwd: probeDirectory(), mcpServers: [] } });
+        else if (message.id === 2) return finish(offeredModels(message.result));
+      }
+    });
+    child.once('error', () => finish([])); child.once('close', () => finish([])); child.stdin?.on('error', () => {});
+    send({ id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } } });
   });
 }
 
@@ -170,7 +223,7 @@ export class CustomAgents implements SyncedAgents {
   private browsed?: () => Promise<PluginBrowseItem[]>;
   /** What each agent's own model list printed when the window last asked, for phones (which never run it). */
   private listed = new Map<string, string[]>();
-  constructor(private root: string, private dialogs: AgentDialogs, private options: { environment?: () => Promise<Record<string, string>>; claude?: (env: Record<string, string>) => Promise<Executable>; github?: { git?: Git; url?: RepoUrl; fetcher?: typeof fetch } } = {}) { this.folder = path.join(root, 'agents'); }
+  constructor(private root: string, private dialogs: AgentDialogs, private options: { environment?: () => Promise<Record<string, string>>; claude?: (env: Record<string, string>) => Promise<Executable>; github?: { git?: Git; url?: RepoUrl; fetcher?: typeof fetch }; acpModels?: typeof acpModels; platform?: NodeJS.Platform } = {}) { this.folder = path.join(root, 'agents'); }
   private environment() { return (this.options.environment ?? freshHostEnvironment)(); }
   private confirmed() { return load(this.root, CONFIRMED, confirmedSchema, { confirmed: {} }).confirmed; }
   private setConfirmed(id: string, hash: string | null) { const confirmed = { ...this.confirmed() }; if (hash) confirmed[id] = hash; else delete confirmed[id]; save(this.root, CONFIRMED, { confirmed }); }
@@ -243,6 +296,19 @@ export class CustomAgents implements SyncedAgents {
     return this.list();
   }
 
+  /**
+   * Ready-made (shared/agent-catalog.ts): its definition, with the program found on PATH or, when PATH does not have it
+   * (an installer that changed PATH while Trace ran, before Windows told it), where its installer puts it. Saved as any
+   * definition is, after the native confirmation that names the exact program.
+   */
+  async addReady(id: string): Promise<AgentList> {
+    const ready = readyAgent(id); if (!ready) throw new HubError('AGENT_ID', 'Trace has no ready-made agent by that id.');
+    const { definition } = ready; const platform = this.options.platform ?? process.platform;
+    if (fs.existsSync(this.file(definition.id))) throw new HubError('AGENT_EXISTS', `${definition.name} is already added: it is under Your agents.`);
+    const { command } = await findReady(ready, await this.environment(), platform);
+    return this.save({ ...definition, program: { ...definition.program, command } });
+  }
+
   /** Removes a definition; a private copy is kept with Trace's other configuration backups. */
   remove(id: string) {
     const file = this.file(id);
@@ -285,11 +351,15 @@ export class CustomAgents implements SyncedAgents {
     return { command, ...await runCaptured(program, args, { env, timeout: PROBE_MS, limit: PROBE_BYTES }) };
   }
 
-  /** The models the program lists (`models.listArgs`), one per line; only names that can fill {model}. */
+  /**
+   * The models the program lists (`models.listArgs`), one per line; only names that can fill {model}. An agent with `acp`
+   * and `models` but no list to run is asked over ACP instead (`acpModels`): what its chat offers.
+   */
   async models(id: string): Promise<string[]> {
     const env = await this.environment(); const { definition, executable } = await this.launchable(id, env);
     const listed = definition.models?.listArgs ? await runCaptured(executable, definition.models.listArgs, { env: { ...env, ...definition.env }, timeout: PROBE_MS, limit: PROBE_BYTES }) : null;
-    const names = (listed?.exitCode === 0 ? listed.output.split(/\r?\n/).map((line) => line.trim().split(/\s+/)[0] ?? '') : []).filter(validModel);
+    const names = definition.models && !definition.models.listArgs && definition.acp ? await (this.options.acpModels ?? acpModels)(executable, definition.acp.args, { ...env, ...definition.env })
+      : (listed?.exitCode === 0 ? listed.output.split(/\r?\n/).map((line) => line.trim().split(/\s+/)[0] ?? '') : []).filter(validModel);
     if (names.length) this.listed.set(id, names.slice(0, MAX_LISTED_MODELS));
     return [...new Set([...(definition.models?.choices ?? []), ...names])].slice(0, MAX_LISTED_MODELS);
   }
@@ -340,6 +410,7 @@ export class CustomAgents implements SyncedAgents {
     if (request.action === 'agent-browse') return (this.browsed ??= topicList('trace-agent', this.options.github?.fetcher))();
     if (request.action === 'agent-fetch') return fetchDefinition(request.repo, this.options.github?.git, this.options.github?.url);
     if (request.action === 'agent-save') return this.save(request.definition, request.replaces);
+    if (request.action === 'agent-ready') return this.addReady(request.id);
     if (request.action === 'agent-remove') { this.remove(request.id); return this.list(); }
     if (request.action === 'agent-activate') return this.activate(request.id);
     if (request.action === 'agent-test') return this.test(request.definition);

@@ -54,7 +54,7 @@ Field rules (validated with zod in `shared/agent-definition.ts`; unknown fields 
 - **Arguments** are arrays of strings. The placeholders `{model}`, `{prompt}`, `{id}`, `{file}` and `{text}` are replaced whole, only inside an argument and only with validated values. A model comes from `choices` or the list, or is a typed name matching `^[\w.:/@+-]{1,120}$`. A prompt is at most 4000 characters, as `preparedRequest` allows. Nothing is ever split into further arguments.
 - `models`: `choices` (at most 50), `listArgs` (prints one model per line; Trace keeps up to 300) and `arg` (with `{model}`), for the terminal's model argument. `arg` may be left out only when the definition has `acp`: the models are then its chat's alone (Trace sets them over ACP), and its terminal has no model setting.
 - `status`:
-  - `osc`: OSC 9, OSC 777 and OSC 99 notifications mean the turn ended, or that the agent is waiting when their text matches a `waiting` pattern.
+  - `osc`: OSC 9, OSC 777 and OSC 99 notifications mean the turn ended, or that the agent is waiting when their text matches a `waiting` pattern. OSC 7501 program status reports (`state=working|done|blocked|error|idle`, as Hermes Agent sends) are read too: `done` and `error` end the turn, `blocked` is Needs you (its base64 `msg`, else its `kind`) until another state comes, and `working` opens a turn that no Enter started.
   - `waiting`: regexes over the visible screen. A match means the agent waits for the person, and its line becomes the message.
   - `turnEnd`: regexes over the last non-empty screen line. A match after output means the turn ended.
   - `quietSeconds` (2–60): no output for that long after output also means the turn ended. 0 turns this off.
@@ -74,7 +74,7 @@ Field rules (validated with zod in `shared/agent-definition.ts`; unknown fields 
 
 ## Adding one (the person's flow)
 
-Agent setup → **Agents**. Built-in agents are listed read-only, and custom ones with Edit and Remove. **Add an agent** offers three ways:
+Agent setup → **Agents**. Built-in agents are listed read-only, and custom ones with Edit and Remove. **Add an agent** starts with **Ready-made** agents, added with one click ([Ready-made agents](#ready-made-agents)), and offers three ways for any other:
 
 1. **From a list:** shared definitions on GitHub with the topic `trace-agent`, fetched as plugins are (1.37). Each needs the same preview and confirmation.
 2. **Draft it for me:** the person names the program. After a confirmation, Trace runs `<program> --help` (and `--version`) itself, with a 10 s limit and 64 KB of output at most. It asks Claude Code in print mode (`claude -p`, the person's own CLI and sign-in; Trace has no model API of its own) to fill in a definition, using this document's format section and the help text. Trace validates the draft and shows it as a form, not raw JSON. When Claude Code is missing, the person starts from a blank form.
@@ -203,3 +203,42 @@ Gaps closed after 1.40.0.
 - **Linked computers.** Another computer's tab lists that computer's turned-on agents under **+ Channel** (`linked-agents`, read from its `/api/me` as its phones read them; names and colours only, checked again here; none from an older Trace there). Choosing one asks that computer to add the channel (`linked-add` with `engine: 'custom'` and `agent`), which refuses an agent not turned on there.
 - **Channel settings.** On the computer and the phone, a custom terminal channel shows the permission levels only when its definition maps them; otherwise the note "This agent has no permission levels in Trace." A custom chat always shows them (Trace keeps the level over ACP). The phone shows the model list only when the channel takes a model (a terminal: `models.arg`; a chat: `models` and `acp`; `CustomAgents.settings(id, chat)`), from its `choices` plus what its `models.listArgs` printed when the computer last asked (the phone never runs it). `RemoteChannelSettings.agent` carries the agent's name and these two facts.
 - **Usage.** CLIs report usage in no common form, so no file or output of a custom agent is read. Its runs are recorded (`TelemetryService.startCustom`: agent, model, start, end) and listed in **Usage → Sessions**, as "not reported" unless an ACP chat reports its tokens (the prompt response's `usage`) or cost (a `usage_update`'s `cost` in USD; `addAgentUsage`). They are left out of the totals and the chart, and are not synced to other computers. The Usage page says so under **By engine** when custom agents exist; the channel's settings say it too.
+
+## Ready-made agents
+
+Definitions Trace ships for agents it was checked against (`shared/agent-catalog.ts`, `READY_AGENTS`), so the person adds one with one click: Agents → Add an agent → **Ready-made** → **Add**. The window sends only the id (`agent-ready { id }`); the host takes the definition from the catalog, finds its program (`findReady`: on PATH, else where its installer puts it, `windowsDefault`), and saves it through `save()`, so the native confirmation names the exact program and arguments as for any definition. An agent already added says **Added**. The definition is then an ordinary one: it can be edited, removed, synced and turned on elsewhere.
+
+**Models over ACP.** An agent with `acp` and `models` but no `models.listArgs` gets its chat's model list from the agent itself: `agent-models` starts its ACP server in Trace's probe folder, sends `initialize` and `session/new`, reads the models the session offers (`offeredModels`: its `models.availableModels`, else its `model` config option), and stops the program and everything it started (`acpModels`, 10 s, 256 KB). No prompt is sent, so no model runs. The chat's settings ask for it when they open.
+
+**Repeated final chunk.** Hermes streams a reply, then sends it whole again as its last `agent_message_chunk` under the same `messageId`, sometimes with a note after it. `AcpStream` now adds only what such a chunk adds beyond what was already said under that id (at least 16 characters said, so a short start is never taken for a repeat).
+
+### Hermes Agent (`hermes`)
+
+Checked 2026-12-06 with Hermes Agent v0.23.6 on Windows 11 (`%LOCALAPPDATA%\hermes\bin\hermes.exe`, a launcher that starts Python). The definition:
+
+```json
+{ "schema": 1, "id": "hermes", "name": "Hermes Agent", "color": "#d4a64a",
+  "program": { "command": "hermes", "args": ["chat", "--cli"] },
+  "version": { "args": ["--version"] },
+  "models": {},
+  "permissions": { "ask": [], "edits": [], "full": ["--yolo"] },
+  "resume": { "args": ["--resume", "{id}"] },
+  "firstRequest": { "args": ["-q", "{prompt}"] },
+  "status": { "osc": true },
+  "acp": { "args": ["acp"], "modes": { "ask": "default", "edits": "accept_edits", "full": "dont_ask" } } }
+```
+
+What its ACP server (`hermes acp`) did, driven by a JSON-RPC script, with three model requests in all:
+
+| Feature | Seen |
+|---|---|
+| `initialize` | `loadSession: true`, `promptCapabilities.image: true`, `sessionCapabilities` `fork`, `list`, `resume`; auth methods `bedrock` and `hermes-setup` (a terminal running `hermes acp --setup`). |
+| `session/new` | Session ids `local-<64 hex>`. `modes`: `default` ("Ask before edits."), `accept_edits` ("Auto-allow workspace and temp-dir edits; still asks for sensitive paths."), `dont_ask` ("Auto-allow file edits for this session except sensitive paths."). `models`: 84 for that sign-in, `provider:model` ids (`auto:anthropic/claude-opus-4.6`, `nous:openai/gpt-5.5`, `anthropic:claude-sonnet-5-5`, `bedrock:…`). `configOptions`: `edit_approval_policy`, `model`, `reasoning_effort` (category `thought_level`, none to ultra). Then `available_commands_update` (help, model, tools, context, reset, compress, steer, queue, usage, status, version, title, undo, retry). |
+| `session/set_model`, `session/set_mode` | Both answered `{}`; a `config_option_update` then reported the model. |
+| `session/prompt` | Streams `agent_thought_chunk` and `agent_message_chunk` (with `messageId`), `tool_call` and `tool_call_update` (kinds `edit` and `execute`), `session_info_update` (a title), `usage_update` (`{ used, size }` only: context, no cost), then `{ stopReason: "end_turn", usage: { inputTokens, outputTokens, thoughtTokens, cachedReadTokens, totalTokens } }`, where total = input + output + cache reads. A turn whose provider failed sent its reason as message text and answered JSON-RPC error -32603 (`admitted_turn_failed`). |
+| `session/request_permission` | In `default` mode, for each file write: options `allow_once` and `reject_once` (`deny`), a `diff` in the tool call. Declined, it said the file was not modified and did not try another way. A plain shell command (`ls`) ran with no request. |
+| `session/list`, `session/load` | `list` gave the folder's sessions with titles. `load` replayed the conversation (user message, thinking, tool calls, the reply once) and answered with the session's options. |
+
+Its terminal (`hermes chat --cli`, the prompt_toolkit REPL, in a 120×32 PTY): a banner, then a `❯` prompt with a placeholder and a status line under it. It sent OSC 7501 `state=idle` at start and `state=working` / `state=done` around a turn (on by default, `display.program_status`). Its OSC 9 notifications are off by default (`display.bell_on_complete`, `bell_on_prompt`). In the terminal it wrote a file with no question at all: only ACP has edit approval, and the terminal's approvals are for commands its "smart" policy finds risky, bypassed by `--yolo`. The `--tui` interface also ran in a PTY (a `─ ready │` status line, a window title of `✓ <model> · <folder>`); the classic one was chosen as the simpler screen. `hermes sessions list` prints Title, Workspace, Last Active and ID, the ID last, which `conversationsFrom` does not read, so the definition has no `resume.listArgs`. `--usage-file` writes `estimated_cost_usd`, tokens, model and provider, only in one-shot `-z` mode.
+
+Not checked with a real run: `-q` as a first request in the terminal, `--resume <id>` in the terminal, `--yolo`, a dangerous-command approval in either interface, `hermes portal` from Accounts, Trace's own MCP servers in `session/new` (Hermes' own configuration already listed a `coding-hub-memory` server on that computer), a Round Table seat, and the Mac and Linux install paths (only PATH is searched there).

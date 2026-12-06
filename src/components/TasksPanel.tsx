@@ -17,6 +17,8 @@ import { ConfirmStep } from './ConfirmStep';
 import { ScheduledJobsCard } from './ScheduledJobsCard';
 import { useDraft } from '../state/drafts';
 import { channelDirectory } from '../state/channel-names';
+import { BUILT_IN_ENGINES } from '../../shared/engine-use';
+import { useEngineUse } from '../state/engine-use';
 
 const EMPTY_FORM = { id: '', title: '', details: '', sessionId: '', directory: '', files: '', notes: '', verificationId: '' };
 /** "Only these files": blank means the whole project. */
@@ -57,7 +59,7 @@ function TaskEverything({ task, channel, changed, check }: { task: Task; channel
 }
 
 export function TasksPanel() {
-  const { sessions, rootDirectory } = useWorkspaceStore();
+  const { sessions, rootDirectory } = useWorkspaceStore(); const use = useEngineUse();
   const { tasks, watch, draftFor, error } = useTaskStore();
   // The form outlives the page (useDraft): opening another page or view and coming back keeps what was written.
   const [form, setForm] = useDraft('tasks:form', EMPTY_FORM); const [open, setOpen] = useDraft('tasks:open', false); const [busy, setBusy] = useState(false); const [note, setNote] = useState('');
@@ -136,7 +138,7 @@ export function TasksPanel() {
             {/* A To do task's one primary action: Send when it has a channel, otherwise starting it in a worktree of its own. */}
             {(task.status === 'queued' || task.status === 'review' || task.status === 'active' && (task.outcome === 'stopped' || task.outcome === 'failed')) && task.sessionId && <button className={`button ${task.status === 'queued' ? 'primary' : 'secondary'} small`} disabled={busy || !running(task.sessionId)} title={running(task.sessionId) ? 'Type this task into its channel' : 'Start that channel first'} onClick={() => void run(() => sendTask(task.id), 'Sent.')}><Send />{task.status === 'queued' ? 'Send' : 'Send again'}</button>}
             {task.status === 'queued' && task.directory && <MenuButton className="task-worktree" buttonClassName={`button ${task.sessionId ? 'secondary' : 'primary'} small`} ariaLabel="Start in worktree" disabled={busy} title="A new branch and folder from the last commit, a new chat channel there, and the task sent to it" label={<><GitBranch aria-hidden="true" />Start in worktree</>}
-              items={(['claude', 'codex', 'gemini'] as const).map((engine) => ({ label: `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[engine]} chat`, icon: <span className={`ui-avatar small ${engine}`} aria-hidden="true">{createElement(ENGINE_ICONS[engine])}</span>, onSelect: () => void run(async () => { setSetupFailed(null); const tree = await startTaskInWorktree(task.id, engine, setSettingUp); const started = `Started on ${tree.branch} in ${tree.directory}.${tree.rulesApplied ? ' Shared rules were applied there.' : ''} Uncommitted changes were not copied.`; if (tree.setup.state === 'failed') setSetupFailed({ text: `${started} ${setupText(tree.setup)} The agent was told.`, output: tree.setup.output }); else setNote(`${started} ${setupText(tree.setup)}`); }) }))} />}
+              items={BUILT_IN_ENGINES.filter((engine) => use[engine]).map((engine) => ({ label: `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[engine]} chat`, icon: <span className={`ui-avatar small ${engine}`} aria-hidden="true">{createElement(ENGINE_ICONS[engine])}</span>, onSelect: () => void run(async () => { setSetupFailed(null); const tree = await startTaskInWorktree(task.id, engine, setSettingUp); const started = `Started on ${tree.branch} in ${tree.directory}.${tree.rulesApplied ? ' Shared rules were applied there.' : ''} Uncommitted changes were not copied.`; if (tree.setup.state === 'failed') setSetupFailed({ text: `${started} ${setupText(tree.setup)} The agent was told.`, output: tree.setup.output }); else setNote(`${started} ${setupText(tree.setup)}`); }) }))} />}
             {task.status === 'active' && <button className="button secondary small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'review'))}>Ready for review</button>}
             {task.status === 'review' && <button className="button secondary small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'done'))}>Mark done</button>}
             {task.status === 'done' && <button className="quiet-button small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'review'))}>Reopen</button>}

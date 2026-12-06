@@ -1,4 +1,4 @@
-import type { ChannelEngine } from './types';
+import type { ChannelEngine, CLIEngine } from './types';
 import type { AgentLook } from './agent-look';
 
 /** A channel's engine as phones and linked computers see it. */
@@ -40,7 +40,8 @@ export interface RemoteDevice { id: string; name: string; createdAt: string; las
 /** What GET /api/me (and the stream's `me` event) tells a phone or computer about its own key. */
 /** `computer`: this computer's sync identity, so a phone can tell its channels from those passed on by linked computers. */
 /** `agents`: the custom agents turned on there, for + Channel (1.40.0; absent from older computers). */
-export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[] }
+/** `engines`: the built-in engines used on that computer (Settings → Agents; absent from an older Trace, which offers all three). */
+export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[]; engines?: CLIEngine[] }
 /**
  * A chat channel's recent events (the stream's `chat-replay` event): its current run's last
  * 300 events or 2 MB, streamed text folded into its finished message. `runId` is null when nothing was kept.

@@ -15,6 +15,8 @@ import { ConfirmStep } from '../ConfirmStep';
 import { modelProblem } from './seat-model';
 import { addSeat, draftFromPreset, draftFromTable, draftProblem, patchSeat, pickPreset, placeholders, removePreset, removeSeat, roomNote, roundsRange, runSetup, saveAsPreset, setDriver, setDuty, updatePreset, withKind, type Draft, type SetupDeps, type SetupMode } from './table-setup-model';
 import { channelDirectory } from '../../state/channel-names';
+import { engineOffered } from '../../../shared/engine-use';
+import { useEngineUse } from '../../state/engine-use';
 
 const DEPS: SetupDeps = { startTable, openTable, changeSeats };
 const AGENTS = [{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }, { value: 'gemini', label: 'Gemini' }];
@@ -92,9 +94,10 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
     return () => { dialog.current?.close(); if (before?.isConnected) before.focus(); };
   }, []);
 
-  const editing = mode.type === 'edit'; const hierarchy = draft.kind === 'hierarchy';
+  const editing = mode.type === 'edit'; const hierarchy = draft.kind === 'hierarchy'; const use = useEngineUse();
   const room = seatRoom(mode.type === 'new' ? undefined : mode.leadId); const space = roomNote(draft, room, MAX_SEATS); const names = placeholders(draft, nameOf);
-  const choices = [...AGENTS, ...agents.filter((agent) => agent.active && agent.look.chat).map((agent) => ({ value: `custom:${agent.id}`, label: agent.look.name })),
+  // An engine switched off in Settings → Agents is not offered, unless a seat (a preset's) already has it, so it can be changed.
+  const choices = [...AGENTS.filter((item) => engineOffered(use, item.value) || draft.seats.some((seat) => seat.engine === item.value)), ...agents.filter((agent) => agent.active && agent.look.chat).map((agent) => ({ value: `custom:${agent.id}`, label: agent.look.name })),
     ...draft.seats.filter((seat) => seat.engine === 'custom' && seat.agent && !agents.some((agent) => agent.active && agent.look.chat && agent.id === seat.agent)).map((seat) => ({ value: agentValue(seat), label: nameOf(seat.agent!) }))];
   // More seats than the eight agents and terminals leave room for: the host would refuse it, so it is said here.
   const problem = draftProblem(draft) ?? (draft.seats.length > room ? `This table has ${draft.seats.length} seats, but only ${room} fit now: Trace runs at most ${MAX_CHANNELS} agents and terminals at once, and every seat is one. Take a seat away or close a channel.` : null); const [low, high] = roundsRange(draft.kind);

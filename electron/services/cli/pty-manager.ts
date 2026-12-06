@@ -242,7 +242,8 @@ export class PtyManager {
       /** Runs just seated at a Round Table without a tile of their own (partner, reviewer, planner). */
       onSeated?: (runIds: string[]) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
       /** Whether chats suggest the person's next message: Claude Code's own, and (`others`) one Trace asks for in Codex and Gemini chats. */
-      suggestions?: () => { claude: boolean; others: boolean };
+      /** `engines`: those used on this computer (Settings → Agents); a channel of one switched off asks for no suggestion. */
+      suggestions?: () => { claude: boolean; others: boolean; engines?: Partial<Record<string, boolean>> };
       /** The tokens a suggestion Trace asked for used, by an id of its own: counted with the chat's run and in the day's totals (`conversation`: agy's, for Gemini). */
       onSuggestionUsage?: (runId: string, id: string, usage: SuggestionUsage, engine: SuggestEngine, conversation: string | null) => void;
       /** What a custom agent reported over ACP: its turn's tokens, or its session's cost so far. */
@@ -738,7 +739,7 @@ export class PtyManager {
   }
 
   /** Whether this chat's suggested replies are on: Claude Code's own, or (Codex and Gemini) the ones Trace asks for. */
-  private suggestionsOn(run: ManagedRun) { const on = this.dependencies.suggestions?.() ?? { claude: true, others: false }; return run.session.engine === 'claude' ? on.claude : run.oneShot ? on.others : false; }
+  private suggestionsOn(run: ManagedRun) { const on = this.dependencies.suggestions?.() ?? { claude: true, others: false }; if (on.engines?.[run.session.engine] === false) return false; return run.session.engine === 'claude' ? on.claude : run.oneShot ? on.others : false; }
   /**
    * Once a Codex or Gemini chat's reply with text ends, asks for a suggested next message (chat/suggest.ts), in a chat
    * of its own with the setting on. Its tokens are counted with the run even when no suggestion comes of it; it is not

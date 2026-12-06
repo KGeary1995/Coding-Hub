@@ -22,6 +22,8 @@ import { MenuButton } from './shell/MenuButton';
 import { ENGINE_ICONS } from './tile/engine-icons';
 import { ago } from './workspace/EmptyWorkspace';
 import { examplePath } from './platform';
+import { engineOffered } from '../../shared/engine-use';
+import { useEngineUse } from '../state/engine-use';
 
 /** Past this many projects the list has a search. */
 export const SEARCH_FROM = 5;
@@ -137,7 +139,7 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
   const directory = card.directory; const usable = Boolean(directory) && !missing; const desktop = Boolean(window.codingHub);
   const open = () => { openProject(directory!); useWorkspaceStore.getState().setView('workspace'); };
   const newChannel = (engine: ChannelEngine) => { openProject(directory!); const state = useWorkspaceStore.getState(); state.addSession(engine); state.setView('workspace'); };
-  const finished = finishedWorktrees(card); const ids = useId();
+  const finished = finishedWorktrees(card); const ids = useId(); const use = useEngineUse();
   // buildProjects keeps the open project and one with channels, so removing them would do nothing.
   const kept = card.open ? 'The open project stays in the list.' : card.channels.length ? 'A project with channels stays in the list.' : null;
   // Asked first; Show hidden projects, under the list, brings it back.
@@ -149,7 +151,7 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
       <div className="ui-card-actions">{card.synced
         ? <button className="button primary small" disabled={busy || !desktop} onClick={() => act(async () => { /* A failed clone is said here too (the project menu says it as well). */ if (!await cloneSyncedProject(card.synced!)) { const said = useSyncedProjects.getState().error; if (said) throw new Error(said); } })}><Github size={16} aria-hidden="true" />Clone here</button>
         : <><button className="button primary small" disabled={!usable} onClick={open}>{card.open ? 'Go to channels' : 'Open'}</button>
-          <MenuButton buttonClassName="button secondary small" ariaLabel={`New channel in ${card.name}`} disabled={!usable || full} describedBy={usable && full ? `${ids}-full` : undefined} label={<><Plus size={16} aria-hidden="true" />New channel here</>} items={NEW_CHANNELS.map(({ engine, label }) => { const Icon = ENGINE_ICONS[engine]; return { label, icon: <span className={`ui-avatar small ${engine}`} aria-hidden="true"><Icon /></span>, onSelect: () => newChannel(engine) }; })} /></>}</div></div>
+          <MenuButton buttonClassName="button secondary small" ariaLabel={`New channel in ${card.name}`} disabled={!usable || full} describedBy={usable && full ? `${ids}-full` : undefined} label={<><Plus size={16} aria-hidden="true" />New channel here</>} items={NEW_CHANNELS.filter(({ engine }) => engineOffered(use, engine)).map(({ engine, label }) => { const Icon = ENGINE_ICONS[engine]; return { label, icon: <span className={`ui-avatar small ${engine}`} aria-hidden="true"><Icon /></span>, onSelect: () => newChannel(engine) }; })} /></>}</div></div>
     <p className="tr-project-path"><code>{directory ?? card.synced?.repository}</code></p>
     {card.synced ? <p className="ui-hint">Opened on {card.synced.machine}, not on this computer. Clone here picks a folder for it and opens it.</p>
       : <ul className="tr-project-facts">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Bot, Download, FilePlus2, Pencil, Power, Search, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { Bot, Download, FilePlus2, Pencil, Plus, Power, Search, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import type { AgentDraft, AgentEntry, AgentFetched, AgentList } from '../../../shared/agents';
+import { READY_AGENTS } from '../../../shared/agent-catalog';
 import type { PluginBrowseItem } from '../../../shared/plugins';
 import { workbench } from '../../runtime/workbench';
 import { refreshAgents, setAgents, useAgentStore } from '../../state/agent-store';
@@ -38,7 +39,8 @@ export function AgentsPanel() {
     {(error || listError) && <p className="error-message" role="alert">{error || listError}</p>}
     {form ? <AgentDefinitionForm key={form.editing ?? 'new'} initial={form.draft} editing={form.editing} problems={form.problems} note={form.note} onSaved={saved} onCancel={() => setForm(null)} /> : <>
       <article className="ui-card agents-add"><div className="ui-card-head"><Wand2 aria-hidden="true" /><h2>Add an agent</h2></div>
-        <p>Type the program’s name. Trace reads its help and asks your Claude Code to fill in the details; you check them before saving.</p>
+        <ReadyAgents added={agents.map((agent) => agent.id)} busy={busy} onAdd={(id) => void run(async () => saved(await workbench<AgentList>({ action: 'agent-ready', id })))} />
+        <p>Or type the program’s name. Trace reads its help and asks your Claude Code to fill in the details; you check them before saving.</p>
         <form className="hub-form" onSubmit={(event) => { event.preventDefault(); if (program.trim()) void draft(); }}>
           <label>Program<input aria-label="Program to add" value={program} spellCheck={false} onChange={(event) => setProgram(event.target.value)} placeholder="aider, goose…" /></label>
           <div className="ui-actions"><button className="button primary" disabled={busy || !program.trim()}><Sparkles size={14} aria-hidden="true" />{busy ? 'Drafting… (up to 2 minutes)' : 'Draft it for me'}</button>
@@ -69,6 +71,15 @@ export function AgentsPanel() {
         <ul className="ui-list">{BUILT_IN.map((item) => <li className="ui-row" key={item.engine}><EngineAvatar engine={item.engine} size="" /><span className="ui-row-main"><strong>{item.name}</strong><small>{item.note}</small></span></li>)}</ul>
       </article>
     </>}
+  </section>;
+}
+
+/** Ready-made agents (shared/agent-catalog.ts): one click adds one, through the host's usual confirmation dialog. */
+export function ReadyAgents({ added, busy, onAdd }: { added: string[]; busy: boolean; onAdd: (id: string) => void }) {
+  return <section className="agents-ready" aria-labelledby="agents-ready-title">
+    <h3 id="agents-ready-title">Ready-made</h3>
+    <ul className="ui-list">{READY_AGENTS.map(({ definition, about }) => <li key={definition.id} className="ui-row"><span className="ui-row-main"><strong>{definition.name}</strong><small>{about}</small></span>
+      {added.includes(definition.id) ? <span className="ui-badge dot neutral">Added</span> : <button type="button" className="button secondary small" disabled={busy} aria-label={`Add ${definition.name}`} onClick={() => onAdd(definition.id)}><Plus size={14} aria-hidden="true" />Add</button>}</li>)}</ul>
   </section>;
 }
 
