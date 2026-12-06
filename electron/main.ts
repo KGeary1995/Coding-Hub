@@ -399,7 +399,11 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   } catch { hostHealth?.record('desktop-alert-failed'); }
 }), {
   ...(process.platform === 'win32' ? { jobs: { add: (pid: number) => jobs().add(pid), kill: (pid: number) => jobs().kill(pid), drop: (pid: number) => jobs().drop(pid) } } : {}),
-  held: { spawn: (file, args, options, meta) => runner()?.spawn(file, args, options, meta) ?? Promise.reject(new Error('The background runner is off.')), take: (sessionId) => runner()?.take(sessionId) ?? Promise.resolve(null) },
+  held: { spawn: (file, args, options, meta) => runner()?.spawn(file, args, options, meta) ?? Promise.reject(new Error('The background runner is off.')), take: (sessionId) => runner()?.take(sessionId) ?? Promise.resolve(null),
+    // Chats only in Trace's own runner (herdr-core holds terminals alone), and only one that keeps notes (background.ts).
+    spawnChat: (file, args, options, meta) => { const held = runner(); return held instanceof BackgroundRunner ? held.spawnChat(file, args, options, meta) : Promise.reject(new Error('The background runner does not keep chats.')); } },
+  // Preferences → Keep chats running after Trace quits (off unless turned on): with the runner on, new Claude Code and Codex chats start in it.
+  chatsHeld: () => preference((saved) => saved.chatsInRunner === true, false),
   // A channel taken up after a restart: its agent's hooks and channel tools call with the tokens it was started with.
   // Claude's usage is followed again (telemetry.adopt), so its context, tokens and limits do not stop where Trace closed.
   onAdopted: (session, meta, owner) => {

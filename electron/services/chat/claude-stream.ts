@@ -3,6 +3,7 @@ import { shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_L
 import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
+import { realTimers, type ChatTimers } from './chat-tape';
 
 /**
  * The flags that run Claude Code in structured mode, answering its permission prompts here (see ClaudeStream).
@@ -93,8 +94,8 @@ export class ClaudeStream implements ChatStream {
   private modeChanged = false;
   /** Whether a start at Auto has been checked against the mode Claude names in its first init. */
   private autoSaid = false;
-  /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). */
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID) {}
+  /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). `timers`: its timer for a held reply's end, which a replay fires where the first run did (chat-tape.ts). */
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID, private readonly timers: ChatTimers = realTimers) {}
   private mode() { return this.level === 'ask' ? this.ownMode : CLAUDE_MODE[this.level]; }
   private setMode(mode: string, previous: PermissionLevel = this.level) { this.modeChanged = true; const id = this.ids(); this.modeRequests.set(id, { previous, seq: ++this.modeSeq }); this.line({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }); }
 
@@ -184,7 +185,7 @@ export class ClaudeStream implements ChatStream {
     if (type === 'system' && message.subtype === 'background_tasks_changed') {
       // Only subagents hold a turn open: a background shell command may run for ever.
       this.agents = (Array.isArray(message.tasks) ? message.tasks as { task_type?: unknown }[] : []).filter((task) => task?.task_type === 'local_agent').length;
-      if (this.agents > 0) { clearTimeout(this.timer ?? undefined); this.timer = null; }
+      if (this.agents > 0) { this.timers.clear(this.timer); this.timer = null; }
       // The result that ended the turn may never be followed by another: emit the held done after a grace period.
       else if (this.held && !this.timer) this.hold();
       return;
@@ -294,16 +295,16 @@ export class ClaudeStream implements ChatStream {
    * work, and never while an approval waits for the person (that turn is still going).
    */
   private hold() {
-    clearTimeout(this.timer ?? undefined);
-    this.timer = setTimeout(() => { this.timer = null; if (this.pending.size) this.hold(); else this.release(true); }, HELD_DONE_MS); this.timer.unref?.();
+    this.timers.clear(this.timer);
+    this.timer = this.timers.set(() => { this.timer = null; if (this.pending.size) this.hold(); else this.release(true); }, HELD_DONE_MS);
   }
   /** Drops the held `done` and its timer; with `emit`, sends it first. */
   private release(emit: boolean) {
-    clearTimeout(this.timer ?? undefined); this.timer = null;
+    this.timers.clear(this.timer); this.timer = null;
     const held = this.held; this.held = false; if (emit && held && !this.queued()) { this.owed = 0; this.emit({ type: 'done', isError: false, error: null, ...this.stillOpen() }); }
   }
   /** Background subagents running now, whether a `done` is held for them, the wait for a result after they end, and whether Stop was pressed since the last send. */
-  private agents = 0; private held = false; private timer: ReturnType<typeof setTimeout> | null = null; private stopped = false;
+  private agents = 0; private held = false; private timer: unknown = null; private stopped = false;
   /** Stop was pressed before a message sent since (which clears `stopped`, as that turn is the next one): the interrupted turn's end still says Stopped. */
   private stopNotice = false;
   private streaming: string | null = null;

@@ -14,8 +14,14 @@ export class RunnerPty {
   cols: number; rows: number; private data: Listener<string>[] = []; private errors: Listener<string>[] = []; private redraws: Listener<string>[] = []; private exits: Listener<{ exitCode: number; signal?: number }>[] = []; ended = false;
   /** How it ended, told to a listener that comes later (PtyManager listens only once take has returned), as HerdrPty does. */
   private exit: { exitCode: number; signal?: number } | null = null;
+  /**
+   * A chat being taken up (RunnerClient.adoptChat): its output is kept here, not passed on, until something listens.
+   * What came before its journal is in the journal and is dropped as the journal comes (receive); what came after is
+   * given to the first listener, so the replayed chat goes on from exactly where its journal ended.
+   */
+  held: string[] | null = null;
   constructor(private client: RunnerClient, readonly term: number, readonly pid: number, cols: number, rows: number) { this.cols = cols; this.rows = rows; }
-  onData(listener: Listener<string>) { this.data.push(listener); return { dispose: () => { this.data = this.data.filter((item) => item !== listener); } }; }
+  onData(listener: Listener<string>) { this.data.push(listener); const held = this.held; if (held) { this.held = null; for (const text of held) listener(text); } return { dispose: () => { this.data = this.data.filter((item) => item !== listener); } }; }
   onExit(listener: Listener<{ exitCode: number; signal?: number }>) {
     this.exits.push(listener); const exit = this.exit; if (exit) queueMicrotask(() => listener(exit));
     return { dispose: () => { this.exits = this.exits.filter((item) => item !== listener); } }; }
@@ -24,12 +30,14 @@ export class RunnerPty {
   /** A pipe run's stderr (chat-process.ts's ChatProcess has the same). */
   onStderr(listener: Listener<string>) { this.errors.push(listener); }
   write(data: string) { this.client.send(Kind.input, this.term, Buffer.from(data, 'utf8')); }
+  /** A note for a chat's journal (Kind.note): kept in order with what is written, never written to the program. */
+  note(bytes: Buffer) { this.client.send(Kind.note, this.term, bytes); }
   resize(cols: number, rows: number) { if (this.ended) throw new Error('The terminal has ended.'); this.cols = cols; this.rows = rows; this.client.send(Kind.resize, this.term, { cols, rows }); }
   pause() { this.client.send(Kind.pause, this.term); }
   resume() { this.client.send(Kind.resume, this.term); }
   /** Closes the terminal. Trace's stopProcess ends the process tree by its id first, as for a terminal of its own. */
   kill() { if (!this.ended) this.client.send(Kind.signal, this.term, { signal: 'stop' }); }
-  /** @internal */ emitData(text: string) { if (!this.ended) for (const listener of this.data) listener(text); }
+  /** @internal */ emitData(text: string) { if (this.held) { if (!this.ended) this.held.push(text); return; } if (!this.ended) for (const listener of this.data) listener(text); }
   /** @internal */ emitRedraw(kept: string) { if (!this.ended) for (const listener of this.redraws) listener(kept); }
   /** @internal */ emitStderr(text: string) { if (!this.ended) for (const listener of this.errors) listener(text); }
   /** @internal */ emitExit(exitCode: number, signal?: number) { if (this.ended) return; this.ended = true; const exit = this.exit = { exitCode, ...(signal ? { signal } : {}) }; for (const listener of this.exits) listener(exit); }
@@ -56,6 +64,8 @@ export class RunnerClient {
   onLost?: () => void;
   /** Whether the runner answering takes chats too (pipe runs, 1.47.0); an older one only takes terminals. */
   pipes = false;
+  /** Whether it keeps Trace's notes in a chat's journal (Kind.note): only such a runner is given chats to keep. */
+  notes = false;
   /** Spawns given up on (not answered in time): the terminal is stopped if the runner starts it after all, and forgotten once it ends. */
   private abandoned = new Set<string>(); private abandonedTerms = new Set<number>();
   /** `requestMs`: how long a request waits for its answer (REQUEST_TIMEOUT_MS). */
@@ -64,7 +74,7 @@ export class RunnerClient {
   get connected() { return Boolean(this.socket && !this.socket.destroyed); }
 
   /** Connects and says hello; resolves with the runner's welcome. Rejects when nothing answers, or on another protocol. */
-  connect(timeoutMs = 3000): Promise<{ version: number; pid: number; draining: boolean; home?: string; pipes?: boolean }> {
+  connect(timeoutMs = 3000): Promise<{ version: number; pid: number; draining: boolean; home?: string; pipes?: boolean; notes?: boolean }> {
     return new Promise((resolve, reject) => {
       const socket = net.connect(this.address); const reader = new FrameReader(); let welcomed = false;
       const timer = setTimeout(() => { socket.destroy(); reject(new Error('The background runner did not answer.')); }, timeoutMs);
@@ -75,9 +85,9 @@ export class RunnerClient {
         for (const frame of frames) {
           if (!welcomed) {
             if (frame.kind !== Kind.welcome) { socket.destroy(); return; }
-            welcomed = true; clearTimeout(timer); const welcome = json<{ version: number; pid: number; draining: boolean; home?: string; pipes?: boolean }>(frame);
+            welcomed = true; clearTimeout(timer); const welcome = json<{ version: number; pid: number; draining: boolean; home?: string; pipes?: boolean; notes?: boolean }>(frame);
             if (welcome.version !== RUNNER_PROTOCOL || welcome.draining) { socket.destroy(); reject(Object.assign(new Error(`The background runner speaks protocol ${welcome.version}.`), { welcome })); return; }
-            this.socket = socket; this.pipes = welcome.pipes === true; resolve(welcome); continue;
+            this.socket = socket; this.pipes = welcome.pipes === true; this.notes = welcome.notes === true; resolve(welcome); continue;
           }
           this.receive(frame);
         }
@@ -132,6 +142,15 @@ export class RunnerClient {
     if (ended) { this.endedEarly.delete(terminal.term); pty.emitExit(ended.exitCode, ended.signal); this.forget(terminal.term); } else this.ptys.set(terminal.term, pty);
     return pty;
   }
+  /**
+   * A chat the runner kept while Trace was closed, taken up again with its journal (null when it cannot be read). Its
+   * output is held from now (RunnerPty.held): what arrives before the journal is in it, and what arrives after waits
+   * for the replayed chat's listener.
+   */
+  async adoptChat(terminal: RunnerTerminal): Promise<{ pty: RunnerPty; journal: { overflowed: boolean; entries: JournalEntry[] } | null }> {
+    const pty = this.adopt(terminal); if (pty.ended) return { pty, journal: null };
+    pty.held = []; return { pty, journal: await this.journal(terminal.term) };
+  }
   /** Lets go of a terminal taken up, still running: adopt can take it again. False when it already ended (or is not ours). */
   release(term: number) { const pty = this.ptys.get(term); if (!pty || pty.ended) return false; this.ptys.delete(term); this.decoders.delete(term); this.redrawing.delete(term); return true; }
   /** Whether this connection already has the terminal (one it started, or took up). */
@@ -162,7 +181,8 @@ export class RunnerClient {
     if (frame.kind === Kind.list) { this.lists.shift()?.resolve(json<RunnerTerminal[]>(frame)); return; }
     if (frame.kind === Kind.tail) { const waiting = this.tails.get(frame.term); waiting?.shift()?.(frame.payload); if (waiting && !waiting.length) this.tails.delete(frame.term); return; }
     if (frame.kind === Kind.stderr) { const pty = this.ptys.get(frame.term); if (pty) pty.emitStderr(frame.payload.toString('utf8')); return; }
-    if (frame.kind === Kind.journal) { const waiting = this.journals.get(frame.term); let journal: { overflowed: boolean; entries: JournalEntry[] } | null = null; try { journal = decodeJournal(frame.payload); } catch { /* Not one: none. */ } waiting?.shift()?.(journal); if (waiting && !waiting.length) this.journals.delete(frame.term); return; }
+    // A chat being taken up: the output held so far came before its journal, so the journal has it.
+    if (frame.kind === Kind.journal) { const held = this.ptys.get(frame.term); if (held?.held) held.held = []; const waiting = this.journals.get(frame.term); let journal: { overflowed: boolean; entries: JournalEntry[] } | null = null; try { journal = decodeJournal(frame.payload); } catch { /* Not one: none. */ } waiting?.shift()?.(journal); if (waiting && !waiting.length) this.journals.delete(frame.term); return; }
     // Output was dropped from here on: what is pending in the decoder belongs to the gap. The screen is drawn again from the tail.
     // The redraw happens as the tail frame is read, not a step later, so frames after it in the same chunk come after it.
     if (frame.kind === Kind.skipped) {

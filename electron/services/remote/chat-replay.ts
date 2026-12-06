@@ -81,5 +81,5 @@ function fitHistory(event: Extract<ChatEvent, { type: 'history' }>): ChatEvent {
   // Tool results for messages no longer kept go too.
   const ids = new Set(messages.flatMap((message) => message.role === 'assistant' ? message.blocks.flatMap((block) => block.type === 'tool' ? [block.id] : []) : []));
   const results = Object.fromEntries(Object.entries(event.results).filter(([id]) => ids.has(id)));
-  return { type: 'history', messages, results };
+  return { type: 'history', messages, results, ...(event.working ? { working: true as const } : {}) };
 }

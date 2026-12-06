@@ -155,6 +155,23 @@ describe('RunnerClient', () => {
     await back.spawn(request('term-1')); const terminals = await back.list(); expect(await back.journal(terminals[1].term)).toBeNull();
   });
 
+  it('keeps Trace\'s notes in a chat\'s journal, and takes a chat up with its journal, holding what came after it for the replayed chat', async () => {
+    const { ptys, client } = await start(); const trace = await client(); expect(trace.notes).toBe(true);
+    const chat = await trace.spawn({ ...request('chat-1'), pipe: true });
+    chat.note(Buffer.from('noted')); chat.write('{"in":1}\n'); await until(() => ptys[0].written.length === 1);
+    ptys[0].emit('{"out":1}\n'); await new Promise((resolve) => setTimeout(resolve, 30)); trace.close();
+    ptys[0].emit('{"out":2}\n');
+    const back = await client(); const [listed] = await back.list();
+    // Written while the journal is asked for: it is in the journal, and is not given to the chat a second time.
+    const taking = back.adoptChat(listed); ptys[0].emit('{"raced":1}\n');
+    const { pty, journal } = await taking;
+    expect(journal?.entries.map((entry) => [entry.dir, entry.data.toString()])).toEqual([['note', 'noted'], ['in', '{"in":1}\n'], ['out', '{"out":1}\n{"out":2}\n{"raced":1}\n']]);
+    // Written after the journal: held until the replayed chat listens, then given to it once, before what comes later.
+    ptys[0].emit('{"after":1}\n'); await new Promise((resolve) => setTimeout(resolve, 30));
+    const seen: string[] = []; pty.onData((text) => seen.push(text)); expect(seen).toEqual(['{"after":1}\n']);
+    ptys[0].emit('{"live":1}\n'); await until(() => seen.length === 2); expect(seen[1]).toBe('{"live":1}\n');
+  });
+
   it('gives up on requests a runner that hangs does not answer, and stops a channel it starts too late', async () => {
     const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-runner-client-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-runner-client-${randomBytes(6).toString('hex')}.sock`);
     const seen: Frame[] = []; let socket!: net.Socket;

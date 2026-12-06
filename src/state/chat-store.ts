@@ -197,12 +197,14 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       // At a discussion table one for other seats only ("@Codex …") leaves this chat idle: no reply of its own would end it.
       case 'user': return event.remote ? { ...current, busy: current.busy || (current.table?.kind !== 'hierarchy' && (!current.table?.seats?.length || leadAddressed(event.text, current.table.seats))), items: [...items, { kind: 'user', order: ++counter, id: nextId(), text: event.text, images: [], at: new Date().toISOString() }] } : current;
       case 'history': {
-        // A resumed conversation's earlier messages, unless this window still shows the conversation itself.
-        if (items.some((item) => item.kind === 'user' || item.kind === 'assistant') || !event.messages.length) return current;
+        // A resumed conversation's earlier messages, unless this window still shows the conversation itself. A chat taken up
+        // in the middle of a reply is working either way (its Stop and working line), until that reply's `done`.
+        const busy = current.busy || event.working === true;
+        if (items.some((item) => item.kind === 'user' || item.kind === 'assistant') || !event.messages.length) return busy === current.busy ? current : { ...current, busy };
         const earlier: ChatItem[] = event.messages.map((message) => message.role === 'user'
           ? { kind: 'user', order: ++counter, id: nextId(), text: message.images ? `${message.text}${message.text ? '\n' : ''}[${message.images} image${message.images === 1 ? '' : 's'}]` : message.text, images: [], at: '' }
           : { kind: 'assistant', order: ++counter, id: nextId(), blocks: message.blocks, streaming: '' });
-        return { ...current, results: { ...event.results, ...current.results }, items: [...earlier, { kind: 'notice', order: ++counter, id: nextId(), text: 'Resumed. The messages above are from the saved conversation.', error: false }] };
+        return { ...current, busy, results: { ...event.results, ...current.results }, items: [...earlier, { kind: 'notice', order: ++counter, id: nextId(), text: 'Resumed. The messages above are from the saved conversation.', error: false }] };
       }
       // `settled` ends a reply Claude started by itself: the same for what the thread shows, and it carries no error.
       case 'done': case 'settled': {
