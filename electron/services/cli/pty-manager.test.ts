@@ -739,6 +739,18 @@ describe('the background runner', () => {
     expect(giveBack).toHaveBeenCalledWith('tile-a'); expect(processes[0].kill).not.toHaveBeenCalled(); expect(events.some((event) => event.type === 'started')).toBe(false);
   });
 
+  it('resets and draws a held tile again, as a replay, when the runner skipped output', async () => {
+    const { manager, events, held } = heldFixture(); let redraw!: (kept: string) => void;
+    const pty = Object.assign(new FakePty(), { onRedraw: (listener: (kept: string) => void) => { redraw = listener; } });
+    held.spawn.mockImplementationOnce(async () => pty as unknown as IPty);
+    const session = await manager.start(1, request('tile-a'));
+    pty.data('before '); redraw('all it kept');
+    expect(events.filter((event) => event.type === 'data')).toEqual([
+      { type: 'data', sessionId: 'tile-a', runId: session.runId, data: 'before ' },
+      { type: 'data', sessionId: 'tile-a', runId: session.runId, data: 'call it kept', replay: true },
+    ]);
+  });
+
   it('starts a terminal here when the runner cannot', async () => {
     const { manager, local, held } = heldFixture(); held.spawn.mockRejectedValueOnce(new Error('The background runner is not connected.'));
     await manager.start(1, request('tile-a')); expect(local).toHaveBeenCalledTimes(1);

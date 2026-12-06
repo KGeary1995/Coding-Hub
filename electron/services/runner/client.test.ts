@@ -104,6 +104,13 @@ describe('RunnerClient', () => {
     expect(seen.join('')).toBe('✓!'); expect(ptys).toHaveLength(1);
   });
 
+  it('draws the screen again from the kept output when the runner skipped output Trace fell behind on', async () => {
+    const { ptys, client } = await start(); const trace = await client(); const pty = await trace.spawn(request('run-1'));
+    const seen: string[] = []; pty.onData((text) => seen.push(text)); const redrawn: string[] = []; pty.onRedraw((kept) => redrawn.push(kept));
+    ptys[0].emit('one '); ptys[0].emit('two'); await until(() => seen.join('') === 'one two');
+    (trace as unknown as { receive(frame: { kind: number; term: number; payload: Buffer }): void }).receive({ kind: 14, term: pty.term, payload: Buffer.alloc(0) });
+    await until(() => redrawn.length === 1); expect(redrawn).toEqual(['one two']);
+  });
   it('reports its terminals ended when the runner goes away', async () => {
     const { client, dropAll } = await start(); const trace = await client(); const pty = await trace.spawn(request('run-1'));
     let exit: number | null = null; pty.onExit(({ exitCode }) => { exit = exitCode; }); let lost = false; trace.onLost = () => { lost = true; };

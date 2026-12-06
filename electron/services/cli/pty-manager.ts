@@ -108,6 +108,8 @@ type Spawn = (file: string, args: string[], options: IPtyForkOptions) => IPty;
 
 /** What the background runner keeps with a terminal so a Trace that opens again knows its channel (docs/background-runner.md). */
 export interface HeldMeta { session: RunningSession; nativeKey?: string; config: ChannelConfig; [extra: string]: unknown }
+/** A held terminal that can say its output was skipped (runner/client.ts's RunnerPty): `kept` is all it kept, to draw again. */
+export interface Redrawable { onRedraw(listener: (kept: string) => void): unknown }
 /** The background runner, for terminal runs: they start there and outlive Trace. */
 export interface HeldTerminals {
   spawn(file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta): Promise<IPty>;
@@ -492,6 +494,13 @@ export class PtyManager {
       if (run.gemini) for (const status of run.gemini.reader.push(data)) this.geminiStatus(run, status);
       if (run.status7501) for (const status of run.status7501.reader.push(data)) this.agentStatus(run, run.status7501, status);
       run.custom?.push(data);
+    });
+    // The background runner skipped output Trace fell behind on (RunnerPty.onRedraw, with the whole kept output): the
+    // tile is reset and drawn again from it, as a replay (the skipped part is not saved: it never reached Trace).
+    (pty as Partial<Redrawable>).onRedraw?.((kept) => {
+      if (run.finished) return;
+      this.flush(run); const data = 'c' + kept; run.outputTail = kept.slice(-OUTPUT_TAIL); run.screen?.write(data);
+      for (let offset = 0; offset < data.length; offset += 16 * 1024) this.send(run.owner, { type: 'data', sessionId: session.sessionId, runId: session.runId, data: data.slice(offset, offset + 16 * 1024), replay: true });
     });
     // Claude Code and Codex terminals: their screen is read too, to catch an approval their own signal missed and to
     // clear a "needs you" once they work again (rules after herdr's).

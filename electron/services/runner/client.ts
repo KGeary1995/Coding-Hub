@@ -9,7 +9,7 @@ type Listener<T> = (value: T) => void;
  * stop-process.ts), so PtyManager treats it as any terminal.
  */
 export class RunnerPty {
-  cols: number; rows: number; private data: Listener<string>[] = []; private errors: Listener<string>[] = []; private exits: Listener<{ exitCode: number; signal?: number }>[] = []; ended = false;
+  cols: number; rows: number; private data: Listener<string>[] = []; private errors: Listener<string>[] = []; private redraws: Listener<string>[] = []; private exits: Listener<{ exitCode: number; signal?: number }>[] = []; ended = false;
   /** How it ended, told to a listener that comes later (PtyManager listens only once take has returned), as HerdrPty does. */
   private exit: { exitCode: number; signal?: number } | null = null;
   constructor(private client: RunnerClient, readonly term: number, readonly pid: number, cols: number, rows: number) { this.cols = cols; this.rows = rows; }
@@ -17,6 +17,8 @@ export class RunnerPty {
   onExit(listener: Listener<{ exitCode: number; signal?: number }>) {
     this.exits.push(listener); const exit = this.exit; if (exit) queueMicrotask(() => listener(exit));
     return { dispose: () => { this.exits = this.exits.filter((item) => item !== listener); } }; }
+  /** The runner skipped output Trace fell behind on: `kept` is the terminal's whole kept output, to draw the screen again from. */
+  onRedraw(listener: Listener<string>) { this.redraws.push(listener); }
   /** A pipe run's stderr (chat-process.ts's ChatProcess has the same). */
   onStderr(listener: Listener<string>) { this.errors.push(listener); }
   write(data: string) { this.client.send(Kind.input, this.term, Buffer.from(data, 'utf8')); }
@@ -26,6 +28,7 @@ export class RunnerPty {
   /** Closes the terminal. Trace's stopProcess ends the process tree by its id first, as for a terminal of its own. */
   kill() { if (!this.ended) this.client.send(Kind.signal, this.term, { signal: 'stop' }); }
   /** @internal */ emitData(text: string) { if (!this.ended) for (const listener of this.data) listener(text); }
+  /** @internal */ emitRedraw(kept: string) { if (!this.ended) for (const listener of this.redraws) listener(kept); }
   /** @internal */ emitStderr(text: string) { if (!this.ended) for (const listener of this.errors) listener(text); }
   /** @internal */ emitExit(exitCode: number, signal?: number) { if (this.ended) return; this.ended = true; const exit = this.exit = { exitCode, ...(signal ? { signal } : {}) }; for (const listener of this.exits) listener(exit); }
 }
@@ -44,8 +47,6 @@ export class RunnerClient {
   private endedEarly = new Map<number, { exitCode: number; signal?: number }>();
   /** The runner went away (it was stopped, or it failed): its terminals are reported ended. */
   onLost?: () => void;
-  /** The runner held output back because Trace fell behind; `redraw` gets the terminal's whole kept output. */
-  onSkipped?: (pty: RunnerPty, redraw: Buffer) => void;
   /** Whether the runner answering takes chats too (pipe runs, 1.47.0); an older one only takes terminals. */
   pipes = false;
   constructor(private address: string, private secret: string) {}
@@ -133,7 +134,8 @@ export class RunnerClient {
     if (frame.kind === Kind.tail) { const waiting = this.tails.get(frame.term); waiting?.shift()?.(frame.payload); if (waiting && !waiting.length) this.tails.delete(frame.term); return; }
     if (frame.kind === Kind.stderr) { const pty = this.ptys.get(frame.term); if (pty) pty.emitStderr(frame.payload.toString('utf8')); return; }
     if (frame.kind === Kind.journal) { const waiting = this.journals.get(frame.term); let journal: { overflowed: boolean; entries: JournalEntry[] } | null = null; try { journal = decodeJournal(frame.payload); } catch { /* Not one: none. */ } waiting?.shift()?.(journal); if (waiting && !waiting.length) this.journals.delete(frame.term); return; }
-    if (frame.kind === Kind.skipped) { const pty = this.ptys.get(frame.term); if (pty) void this.tail(frame.term).then((bytes) => this.onSkipped?.(pty, bytes)); return; }
+    // Output was dropped from here on: what is pending in the decoder belongs to the gap. The screen is drawn again from the tail.
+    if (frame.kind === Kind.skipped) { const pty = this.ptys.get(frame.term); if (pty) { this.decoders.delete(frame.term); void this.tail(frame.term).then((bytes) => { if (bytes.length) pty.emitRedraw(bytes.toString('utf8')); }); } return; }
     if (frame.kind === Kind.error) {
       const { id, message } = json<{ id?: string; message: string }>(frame); const waiting = id ? this.spawns.get(id) : undefined;
       if (waiting && id) { this.spawns.delete(id); waiting.reject(new Error(message)); }
