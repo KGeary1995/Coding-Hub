@@ -314,6 +314,11 @@ export class RoundTables {
     const note = `[Trace Round Table · while you waited] The person wrote to ${this.whom(table, direct.seats)} only:\n\n${cut(direct.text)}\n\n${answers}`;
     for (const seat of table.seats) if (!direct.seats.includes(seat)) seat.missed = [...(seat.missed ?? []), note].slice(-MISSED);
   }
+  /** The newcomers' summary of a conversation under way, given with their first message (catchUp). */
+  private joinNote(table: Table, summary: string) {
+    const recent = table.recent.slice(-RECENT).join('\n\n');
+    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [`You are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}${recent ? `\n\nThe latest messages:\n\n${recent}` : ''}`];
+  }
   /** What a seat missed (endDirect), given once, before its next message. */
   private catchUp(seat: Seat) {
     if (!seat.missed?.length) return ''; const notes = seat.missed.join('\n\n'); seat.missed = [];
@@ -458,7 +463,12 @@ export class RoundTables {
   /** `failed`: the seat's turn ended in an error. */
   private settle(table: Table, seat: Seat, failed = false) {
     if (this.busy(table)) { this.publish(table); return; }
-    if (table.phase === 'joining' && table.queued && !table.kept) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return; }
+    // A message waited while the lead summed up (an @name that seated an agent, from 1.59.1): the newcomers get the
+    // summary and the latest messages with it, as they would have before their first message.
+    if (table.phase === 'joining' && table.queued && !table.kept) {
+      if (!table.halted && !failed) this.joinNote(table, seat.answer || '(no summary)');
+      const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return;
+    }
     if (table.phase === 'joining') {
       // Stop, or a failed summary, leaves the newcomers unbriefed (a later message briefs them) instead of starting them anyway.
       if (table.halted || failed) { table.phase = 'idle'; this.publish(table); return; }

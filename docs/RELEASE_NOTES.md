@@ -1,8 +1,9 @@
 ## What's new
 
-1.59.1 lets you talk to one agent at a Round Table.
+1.59.1 lets you talk to one agent at a Round Table, and call another agent into a chat with @.
 
 - **@name a seat.** Start a Round Table message with an agent's name, like `@Codex is this safe?`, and only that agent gets it and answers. The others aren't asked and there's no discussion round. You can name more than one (`@Claude @Gemini compare these`). `@Claude` reaches every Claude seat; a seat you've named, like `@Reviewer`, is reached by its own name. The other agents still see what you asked and what was answered, at the start of their next message, so they don't lose track. A name no seat has is refused, with the seats' names, instead of going to everyone. Without an `@` at the start, a message goes to everyone as before. This works on the phone too.
+- **Call an agent in with @.** In a Claude chat, start a message with `@Codex` (or `@Gemini`, or an agent you've added) and Trace brings that agent into the chat: the chat becomes a Round Table, Claude writes the newcomer a short summary of the conversation so far, and the newcomer answers your message with that summary and the latest messages in view. Claude stays the one that edits files. At a Round Table, `@` an agent that isn't seated yet and it takes a new seat the same way. Wait for a reply under way to finish first: Trace says so if one is. On this computer for now; on the phone, an `@name` for an agent that isn't there isn't added.
 
 1.59.0 brings ideas from T3 Code and herdr, two other open-source apps for running coding agents: side questions, pull requests watched for you, worktrees set up and cleaned up by themselves, and messages that wait while you type.
 

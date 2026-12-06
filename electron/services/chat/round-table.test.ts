@@ -471,3 +471,23 @@ describe('a message for some seats only (@names at its start, from 1.59.1)', () 
     expect(sent.map((item) => item.runId)).toEqual([CLAUDE, CODEX]); expect(sent[0].text).toContain('Discuss this first');
   });
 });
+
+describe('an agent seated by an @name in a chat under way (from 1.59.1)', () => {
+  it('gets the lead’s summary and the latest messages with the message that called it, and answers it alone', () => {
+    const { tables, sent, say, done, runs } = setup();
+    // The chat so far, before any table.
+    tables.observe({ sessionId: runs[CLAUDE].sessionId, runId: CLAUDE, event: { type: 'user', text: 'Add a dark mode', images: 0 } });
+    say(CLAUDE, 'Dark mode added behind a setting.');
+    tables.open(1, CLAUDE, CODEX, 'claude', 2);
+    // The lead sums the conversation up for Codex first; the message that called Codex waits for that.
+    expect(sent.map((item) => item.runId)).toEqual([CLAUDE]); expect(sent[0].text).toContain('Write a short summary');
+    tables.send(CLAUDE, '@Codex does the dark mode look right?', []);
+    say(CLAUDE, 'Summary: dark mode is in, behind a setting.'); done(CLAUDE);
+    const toCodex = sent.filter((item) => item.runId === CODEX).map((item) => item.text);
+    expect(toCodex).toHaveLength(1);
+    expect(toCodex[0]).toContain('Summary: dark mode is in'); expect(toCodex[0]).toContain('Dark mode added behind a setting.');
+    expect(toCodex[0].indexOf('Summary: dark mode')).toBeLessThan(toCodex[0].indexOf('@Codex does the dark mode look right?'));
+    // Only Codex was asked.
+    expect(sent.filter((item) => item.runId === CLAUDE)).toHaveLength(1);
+  });
+});

@@ -124,7 +124,7 @@ export function seatNames(seats: readonly { name?: string; engine: SeatEngine; d
 }
 
 /** A name as it may follow @: letters and digits only, any case ("@claudecode", "@Claude-Code" and "@ClaudeCode" are one). */
-const mentionKey = (value: string) => value.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+export const mentionKey = (value: string) => value.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 /** The names each agent answers to besides its seat's own: Claude's seats to @Claude too. */
 const agentKeys = (seat: { engine: SeatEngine; agentName?: string }) => seat.engine === 'claude' ? ['claude', 'claudecode'] : seat.engine === 'custom' ? [mentionKey(seat.agentName ?? 'agent')] : [seat.engine];
 /**
@@ -134,12 +134,22 @@ const agentKeys = (seat: { engine: SeatEngine; agentName?: string }) => seat.eng
  * is read, so an address later in the text, or an e-mail address, is just text. `unknown`: a name no seat answers to.
  */
 export function mentionedSeats(text: string, seats: readonly { engine: SeatEngine; agentName?: string; name?: string }[], names: readonly string[]): { seats: number[] } | { unknown: string } | null {
-  const start = /^\s*(?:@[\p{L}\p{N}_.-]+(?:\s+and\s+|[\s,;:&]+|$))+/iu.exec(text); if (!start) return null;
+  const tokens = leadingMentions(text); if (!tokens.length) return null;
   const picked = new Set<number>();
-  for (const [, token] of start[0].matchAll(/@([\p{L}\p{N}_.-]+)/gu)) {
+  for (const token of tokens) {
     const wanted = mentionKey(token); let found = false;
     seats.forEach((seat, index) => { if ([mentionKey(names[index] ?? ''), mentionKey(seat.name ?? ''), ...agentKeys(seat)].includes(wanted)) { picked.add(index); found = true; } });
     if (!found) return { unknown: token };
   }
   return { seats: [...picked].sort((a, b) => a - b) };
+}
+
+/** The @names a message starts with, as written ("@Codex, @Gemini: …" → Codex, Gemini); none when it starts otherwise. */
+export function leadingMentions(text: string): string[] {
+  const start = /^\s*(?:@[\p{L}\p{N}_.-]+(?:\s+and\s+|[\s,;:&]+|$))+/iu.exec(text); if (!start) return [];
+  return [...start[0].matchAll(/@([\p{L}\p{N}_.-]+)/gu)].map((match) => match[1]);
+}
+/** The built-in agent an @name calls (@Claude, @ClaudeCode, @Codex, @Gemini), or null. */
+export function mentionedEngine(token: string): 'claude' | 'codex' | 'gemini' | null {
+  const key = mentionKey(token); return key === 'claude' || key === 'claudecode' ? 'claude' : key === 'codex' ? 'codex' : key === 'gemini' ? 'gemini' : null;
 }
