@@ -139,7 +139,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const preview=page.getByRole('region',{name:'Preview of GitHub board'});await preview.waitFor();assert.match(await preview.textContent(),/Action: Hello: .*hello\.js[\s\S]*nobody has reviewed it|nobody has reviewed it[\s\S]*Action: Hello: .*hello\.js/);
     await preview.getByRole('button',{name:'Install',exact:true}).click();await page.locator('.trace-plugin').filter({hasText:'GitHub board'}).filter({hasText:'GitHub: owner/board'}).waitFor();await preview.waitFor({state:'detached'});
     await openView(page,'Workspace');
-    const usage=await page.evaluate(()=>window.usages.at(-1));assert.ok(usage.conversationId);
+    // The channel's own run: a custom agent's run (1.60.0) also reports usage, with no CLI conversation.
+    const usage=await page.evaluate(()=>window.usages.filter((item)=>item.engine!=='custom').at(-1));assert.ok(usage.conversationId);
     await (await tileControl(tile, 'Stop')).click();await page.waitForFunction(()=>document.querySelectorAll('.session-tile[data-status="running"]').length===0);
     const saved=await native(page,'loadWorkspace');assert.equal(saved.workspace.sessions[1].config.resumeId,usage.conversationId);assert.equal(saved.workspace.sessions[1].title,'Implementation');
     await openView(page, 'Session history');await page.getByRole('button',{name:'View native CLI conversations',exact:true}).click();
