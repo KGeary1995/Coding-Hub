@@ -115,6 +115,11 @@ interface Table {
   act: boolean;
   /** The person's message went to these seats only (it began with their @names): they answer, with no discussion. */
   direct?: { seats: Seat[]; text: string } | null;
+  /**
+   * The current message's discussion ended before its rounds ran out (an @name turn, Stop, a failed turn, a joining
+   * summary): raising Rounds meanwhile does not start it again. Cleared by the person's next message.
+   */
+  over?: boolean;
 }
 
 /**
@@ -262,7 +267,7 @@ export class RoundTables {
   }
   private ask(table: Table, text: string, images: ChatImage[]) {
     const to = this.to(table, text, false); if (to) { this.askDirect(table, to, text, images); return; }
-    table.round = 0; table.agreed = false; table.halted = false; table.phase = 'answering'; this.snapshot(table);
+    table.round = 0; table.over = false; table.agreed = false; table.halted = false; table.phase = 'answering'; this.snapshot(table);
     // With rounds to discuss in, nobody changes files yet: the driver does once the discussion is over.
     table.act = table.rounds > 0; this.roles(table);
     const first = table.act ? `\n\n[Trace Round Table] Discuss this first: say how you would handle it and what to watch for, and change no files yet. You will see what the ${table.seats.length === 2 ? 'other says' : 'others say'}; once the discussion is over, ${this.nameOf(table, table.driver)} carries it out.` : '';
@@ -294,7 +299,7 @@ export class RoundTables {
    * with their next message (endDirect), so they are not left without what was said.
    */
   private askDirect(table: Table, to: Seat[], text: string, images: ChatImage[]) {
-    table.round = table.rounds; table.agreed = false; table.halted = false; table.phase = 'answering'; table.act = false; this.snapshot(table);
+    table.round = table.rounds; table.over = true; table.agreed = false; table.halted = false; table.phase = 'answering'; table.act = false; this.snapshot(table);
     table.direct = { seats: to, text }; this.roles(table);
     for (const seat of table.seats) { seat.answer = null; seat.text = ''; this.remember(seat.runId, { type: 'user', text, images: images.length }); }
     const others = table.seats.filter((seat) => !to.includes(seat));
@@ -396,7 +401,7 @@ export class RoundTables {
    * all as soon as they have stopped (it was shown as sent, so it is not dropped).
    */
   stop(leadRunId: string) {
-    const table = this.leading(leadRunId); table.round = table.rounds; table.halted = true; table.act = false;
+    const table = this.leading(leadRunId); table.round = table.rounds; table.over = true; table.halted = true; table.act = false;
     for (const seat of table.seats) if (seat.busy) this.host.interrupt(seat.runId);
     table.phase = this.busy(table) ? table.phase : 'idle'; this.publish(table);
   }
@@ -454,7 +459,7 @@ export class RoundTables {
     // A turn that failed (a usage limit, an API error) or was interrupted from the tile, not one the table's Stop ended,
     // ends the discussion: the others are not sent "(no answer)" for every round left. Worded to fit either cause.
     if (event.isError && !table.halted) {
-      table.round = table.rounds; table.act = false;
+      table.round = table.rounds; table.over = true; table.act = false;
       this.notice(table, `${this.nameOf(table, seat)} ended its turn early, so the Round Table discussion ends here${event.error ? `: ${event.error}` : '.'}`);
     }
     this.settle(table, seat, event.isError);
@@ -475,7 +480,7 @@ export class RoundTables {
       if (table.halted || failed) { table.phase = 'idle'; this.publish(table); return; }
       const summary = seat.answer || '(no summary)';
       const recent = table.recent.slice(-RECENT).join('\n\n');
-      table.phase = 'answering'; table.round = table.rounds;
+      table.phase = 'answering'; table.round = table.rounds; table.over = true;
       // All busy before any is sent to (as in ask).
       const joining = table.seats.filter((each) => each !== table.lead && !each.briefed);
       for (const each of joining) { each.briefed = true; each.newcomer = false; each.busy = true; }
@@ -512,7 +517,7 @@ export class RoundTables {
     const answers = table.seats.map((seat) => seat.answer ?? '');
     // The driver's own last turn is not part of the discussion: whether they agreed stays as the discussion left it.
     if (table.phase !== 'acting') table.agreed = table.round > 0 && answers.every((answer) => AGREES.test(answer));
-    if (table.phase === 'acting' || table.agreed || table.round >= table.rounds || answers.every((answer) => !answer)) {
+    if (table.phase === 'acting' || table.agreed || table.over || table.round >= table.rounds || answers.every((answer) => !answer)) {
       // Stop, a failed turn or no answer at all ends it without the work; so does a table that lost its rounds meanwhile.
       if (table.act && !table.halted && answers.some(Boolean)) { this.carryOut(table); return; }
       table.act = false; this.roles(table); table.phase = 'idle'; this.publish(table); return;

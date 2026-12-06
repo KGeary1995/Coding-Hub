@@ -492,6 +492,26 @@ describe('an agent seated by an @name in a chat under way (from 1.59.1)', () => 
   });
 });
 
+describe('raising Rounds while a turn is under way', () => {
+  it('does not start a discussion after an @name turn, Stop, a failed turn or a joining summary', () => {
+    for (const how of ['direct', 'stop', 'error', 'joining'] as const) {
+      const { tables, sent, say, done, observe, last } = setup();
+      if (how === 'joining') { tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Build it', images: 0 } }); say(CLAUDE, 'Started.'); }
+      tables.open(1, CLAUDE, CODEX, 'claude', 0);
+      if (how === 'direct') tables.send(CLAUDE, '@Codex is it safe?', []);
+      if (how === 'stop' || how === 'error') tables.send(CLAUDE, 'Plan?', []);
+      if (how === 'stop') tables.stop(CLAUDE);
+      if (how === 'joining') { say(CLAUDE, 'Summary.'); done(CLAUDE); }
+      const before = sent.length;
+      tables.setRounds(CLAUDE, 3);
+      if (how === 'error') { say(CLAUDE, 'A.'); done(CLAUDE); say(CODEX, 'B.'); observe(CODEX, 'Usage limit reached.'); }
+      else { if (how === 'stop') { say(CLAUDE, 'A.'); done(CLAUDE); } say(CODEX, 'B.'); done(CODEX); }
+      expect(sent.slice(before).filter((item) => item.text.includes('round 1 of 3'))).toEqual([]);
+      expect(last().table).toMatchObject({ phase: 'idle', rounds: 3 });
+    }
+  });
+});
+
 describe('a seat whose chat already failed (its done comes inside send)', () => {
   it('does not settle the table, or lift the driver’s read-only, while the other seats are still to start', () => {
     const { tables, sent, modes, last, runs } = setup();
