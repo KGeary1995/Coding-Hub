@@ -108,7 +108,8 @@ export class BackgroundRunner implements HeldTerminals {
       while (!found) { await new Promise((resolve) => setTimeout(resolve, 200)); found = await attempt().catch(() => null); if (!found && Date.now() > until) throw new Error('The background runner did not start.'); }
     }
     const { client, welcome } = found;
-    client.onLost = () => { if (this.client === client) { this.client = null; this.onProblem?.('The background runner stopped, and the channels it held ended with it.'); } };
+    // Its terminals ended with it: none is left to take up (a runner started later numbers its own from 1 again).
+    client.onLost = () => { if (this.client === client) { this.client = null; this.left.clear(); this.taken.clear(); this.onProblem?.('The background runner stopped, and the channels it held ended with it.'); } };
     this.client = client; if (welcome.home) this.home = welcome.home;
     try { removeOldKits(this.place, [...this.made, ...(welcome.home ? [welcome.home] : [])]); } catch { /* Tried again next time. */ }
     return client;

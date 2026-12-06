@@ -40,10 +40,15 @@ describe('the runs the runner kept', () => {
     await expect(runner.keptRuns()).rejects.toThrow(); await expect(runner.keptRuns()).rejects.toThrow();
     await new Promise((resolve) => draining.close(resolve)); servers.length = 0;
     // A runner that answers, holding a channel's terminal from before: its run is kept, asked again by the same Trace.
-    const real = new Runner(secret, { spawn: stillPty, exit: () => {} }); const server = net.createServer((socket) => real.connect(socket)); await listen(server, place.address);
+    const sockets: net.Socket[] = [];
+    const real = new Runner(secret, { spawn: stillPty, exit: () => {} }); const server = net.createServer((socket) => { sockets.push(socket); real.connect(socket); }); await listen(server, place.address);
     const before = new RunnerClient(place.address, secret); await before.connect();
     await before.spawn({ id: 'run-1', file: 'claude', args: [], cwd: root, env: {}, cols: 80, rows: 24, meta: { session: { sessionId: 'tile-1', runId: 'run-1' } } }); before.close();
     await expect(runner.keptRuns()).resolves.toEqual(['run-1']); expect(await runner.kept()).toEqual(['tile-1']);
+    // The runner goes away: its terminals went with it, so none is left to take up.
+    let lost = false; runner.onProblem = () => { lost = true; }; for (const socket of sockets) socket.destroy();
+    for (const end = Date.now() + 3000; !lost && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await runner.kept()).toEqual([]); expect(await runner.take('tile-1')).toBeNull();
     runner.close();
   });
 });

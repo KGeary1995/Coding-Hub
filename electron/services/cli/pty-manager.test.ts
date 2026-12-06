@@ -765,6 +765,14 @@ describe('the background runner', () => {
     ]);
   });
 
+  it('stops a held terminal whose holder gave no process id through its holder, signalling no id', async () => {
+    const { manager, held, events } = heldFixture(); const pty = new FakePty(); pty.pid = 0;
+    held.spawn.mockImplementationOnce(async () => pty as unknown as IPty);
+    const session = await manager.start(1, request('tile-a'));
+    await manager.stop(1, { sessionId: 'tile-a', runId: session.runId });
+    expect(pty.kill).toHaveBeenCalledWith(); expect(events.at(-1)).toMatchObject({ type: 'exit', runId: session.runId });
+  });
+
   it('starts a terminal here when the runner cannot', async () => {
     const { manager, local, held } = heldFixture(); held.spawn.mockRejectedValueOnce(new Error('The background runner is not connected.'));
     await manager.start(1, request('tile-a')); expect(local).toHaveBeenCalledTimes(1);

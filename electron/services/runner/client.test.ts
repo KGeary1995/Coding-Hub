@@ -112,6 +112,10 @@ describe('RunnerClient', () => {
     (trace as unknown as { receive(frame: { kind: number; term: number; payload: Buffer }): void }).receive({ kind: 14, term: pty.term, payload: Buffer.alloc(0) });
     await until(() => redrawn.length === 1); expect(redrawn).toEqual(['one two']);
   });
+  it('answers a tail asked of a terminal the runner no longer has at once, empty', async () => {
+    const { client } = await start(); const trace = await client();
+    const started = Date.now(); expect((await trace.tail(42)).length).toBe(0); expect(Date.now() - started).toBeLessThan(2000);
+  });
   it('reports its terminals ended when the runner goes away', async () => {
     const { client, dropAll } = await start(); const trace = await client(); const pty = await trace.spawn(request('run-1'));
     let exit: number | null = null; pty.onExit(({ exitCode }) => { exit = exitCode; }); let lost = false; trace.onLost = () => { lost = true; };

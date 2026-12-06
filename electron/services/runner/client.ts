@@ -156,8 +156,14 @@ export class RunnerClient {
     if (frame.kind === Kind.error) {
       const { id, message } = json<{ id?: string; message: string }>(frame); const waiting = id ? this.spawns.get(id) : undefined;
       if (waiting && id) { this.spawns.delete(id); waiting.reject(new Error(message)); }
-      // A journal asked of a terminal that is not a chat.
-      else if (frame.term) { const journals = this.journals.get(frame.term); journals?.shift()?.(null); if (journals && !journals.length) this.journals.delete(frame.term); }
+      else if (id) this.abandoned.delete(id);
+      // A journal asked of a terminal that is not a chat, or a request for one the runner no longer has (each request
+      // for it then fails, in order): its journal waiter first, as only a journal fails on a terminal that is there.
+      else if (frame.term) {
+        const journals = this.journals.get(frame.term); const tails = this.tails.get(frame.term);
+        if (journals?.length) { journals.shift()!(null); if (!journals.length) this.journals.delete(frame.term); }
+        else if (tails?.length) { tails.shift()!(Buffer.alloc(0)); if (!tails.length) this.tails.delete(frame.term); }
+      }
     }
   }
 

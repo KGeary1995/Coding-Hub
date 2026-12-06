@@ -813,6 +813,15 @@ export class PtyManager {
 
   private async terminate(run: ManagedRun): Promise<void> {
     const jobs = run.job ? this.dependencies.jobs : undefined;
+    // A held terminal whose process id its holder could not say (herdr-core reports none for some): no id is signalled
+    // (never 0); its holder ends it (HerdrPty.kill: hangup, terminate, kill).
+    if (run.held && (!Number.isSafeInteger(run.pty.pid) || run.pty.pid <= 1)) {
+      try { run.pty.kill(); } catch { /* Ended. */ }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const ended = await Promise.race([run.exit.then(() => true), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), this.dependencies.stopDependencies?.waitMilliseconds ?? 5000); })]); clearTimeout(timer);
+      if (!ended) { run.stopping = null; throw new HubError('STOP_FAILED', 'The channel did not stop. Its program may still be running in the background runner.'); }
+      return;
+    }
     try { if (await stopProcess(run.pty, run.exit, jobs ? { ...this.dependencies.stopDependencies, endJob: (pid) => jobs.kill(pid) } : this.dependencies.stopDependencies)) this.finish(run, 130); }
     catch (error) { run.stopping = null; throw error; }
     finally { if (jobs && run.finished) void jobs.drop(run.pty.pid); }
