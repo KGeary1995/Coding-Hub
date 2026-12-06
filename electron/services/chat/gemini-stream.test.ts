@@ -109,6 +109,8 @@ describe('Gemini seat over ACP (agy acp)', () => {
     // As agy sent them on 2026-11-25: 0 as the session opens, then the turn's total.
     usage({ used: 0, size: 1_048_576 }); stream.send('Reply ok', []); usage({ used: 14_986, size: 1_048_576 }); answer('session/prompt');
     expect(events.filter((event) => event.type === 'context-window')).toEqual([{ type: 'context-window', size: 1_048_576, used: 0 }, { type: 'context-window', size: 1_048_576, used: 14_986 }]);
+    // agy's tokens and cost are read from its conversation files: its prompt response's `usage` is not passed on as well.
+    expect(events.some((event) => event.type === 'agent-usage')).toBe(false);
     // No window, or numbers that are not counts: no share is made up.
     const before = events.length; usage({ used: 500, size: 0 }); usage({ used: 500 }); usage({ used: '500', size: 1000 }); usage({ used: -1, size: 1000 });
     expect(events.slice(before).some((event) => event.type === 'context-window')).toBe(false);

@@ -52,6 +52,12 @@ export type ChatEvent =
    * `used`: the tokens in it now, from an agent that reports both (an ACP `usage_update`: agy, from 1.47).
    */
   | { type: 'context-window'; size: number; used?: number }
+  /**
+   * What a custom agent reported over ACP (never agy's: Gemini's usage is read from its conversation files): `tokens`, a
+   * turn's (the prompt response's `usage`, unstable in the spec), and `cost`, the session's so far in US dollars (a
+   * `usage_update`'s `cost`). The host keeps them with the run's usage (never sent on).
+   */
+  | { type: 'agent-usage'; tokens?: { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null }; cost?: number }
   /** The person's message as the agent received it (the window shows it already; it is kept in the run's history). */
   | { type: 'user'; text: string; images: number; remote?: true }
   /**

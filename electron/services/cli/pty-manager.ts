@@ -242,8 +242,10 @@ export class PtyManager {
       onSeated?: (runIds: string[]) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
       /** Whether chats suggest the person's next message: Claude Code's own, and (`others`) one Trace asks for in Codex and Gemini chats. */
       suggestions?: () => { claude: boolean; others: boolean };
-      /** The tokens a suggestion Trace asked for used, by an id of its own: counted with the chat's run. */
-      onSuggestionUsage?: (runId: string, id: string, usage: SuggestionUsage) => void;
+      /** The tokens a suggestion Trace asked for used, by an id of its own: counted with the chat's run and in the day's totals (`conversation`: agy's, for Gemini). */
+      onSuggestionUsage?: (runId: string, id: string, usage: SuggestionUsage, engine: SuggestEngine, conversation: string | null) => void;
+      /** What a custom agent reported over ACP: its turn's tokens, or its session's cost so far. */
+      onAgentUsage?: (runId: string, usage: Extract<ChatEvent, { type: 'agent-usage' }>) => void;
       /** Starts a suggestion run (tests replace it). */
       suggest?: typeof suggest;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
@@ -630,6 +632,7 @@ export class PtyManager {
       if (event.type === 'assistant' && run.oneShot) { const said = event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n'); if (said.trim()) run.lastReply = said; }
       // The window size goes with the run's usage (and from there to every view), not into the conversation.
       if (event.type === 'context-window') { try { this.dependencies.onContextWindow?.(runId, event.size, event.used); } catch { this.dependencies.onEventError?.(); } return; }
+      if (event.type === 'agent-usage') { try { this.dependencies.onAgentUsage?.(runId, event); } catch { this.dependencies.onEventError?.(); } return; }
       // A Round Table's reviewer asking to edit is declined at once: a line in the thread instead of an approval card.
       // At Full access its commands are allowed at once ('' : nothing to show), with no card or alert either.
       // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread. A Codex side chat's every
@@ -732,7 +735,7 @@ export class PtyManager {
     const id = randomUUID(); let handle: { cancel(): void } | undefined;
     handle = (this.dependencies.suggest ?? suggest)(shot.engine, shot.executable, shot.env, suggestionPrompt(run.lastAsk ?? '', reply), (result) => {
       if (handle && run.suggesting === handle) run.suggesting = undefined;
-      if (result?.usage) try { this.dependencies.onSuggestionUsage?.(runId, id, result.usage); } catch { this.dependencies.onEventError?.(); }
+      if (result?.usage) try { this.dependencies.onSuggestionUsage?.(runId, id, result.usage, shot.engine, result.conversation ?? null); } catch { this.dependencies.onEventError?.(); }
       if (!result?.text || run.finished || run.turnOpen || this.leadsTableOrSeat(runId) || !this.suggestionsOn(run)) return;
       const by = result.usage ? { by: { model: result.usage.model, tokens: result.usage.input + result.usage.output } } : {};
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event: { type: 'suggestion', text: result.text, ...by } }); } catch { this.dependencies.onEventError?.(); }

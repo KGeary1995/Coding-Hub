@@ -160,3 +160,21 @@ describe('custom agent chat over ACP (AcpStream)', () => {
     expect(written.at(-1)).toMatchObject({ method: 'session/new' }); expect(events[0]).toEqual({ type: 'notice', text: 'Fixture ACP can\'t open an earlier conversation, so this is a new one.' });
   });
 });
+
+describe('a custom agent’s usage over ACP', () => {
+  it('passes on a turn’s tokens and the session’s cost in dollars when the agent reports them, and nothing it did not say', () => {
+    const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];
+    const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p' }, { ...AGENT, modes: {} });
+    const push = (message: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+    stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: {} } }); push({ id: 2, result: { sessionId: 'sess' } });
+    const usage = () => events.filter((event) => event.type === 'agent-usage');
+    // The prompt response's `usage` (ACP's unstable Usage), shaped as agy 1.5.6 sent it (scripts/fixtures/agy-acp-1.5.6.jsonl).
+    stream.send('Hi', []); push({ id: 3, result: { stopReason: 'end_turn', usage: { inputTokens: 14212, outputTokens: 1396, cachedReadTokens: 15149, cachedWriteTokens: 0, thoughtTokens: 871, totalTokens: 30757 } } });
+    // A usage_update with the session's cost (ACP's Cost), in dollars, in another unit, and without one.
+    const update = (extra: Record<string, unknown>) => push({ method: 'session/update', params: { sessionId: 'sess', update: { sessionUpdate: 'usage_update', used: 30000, size: 200000, ...extra } } });
+    update({ cost: { amount: 0.042, currency: 'USD' } }); update({ cost: { amount: 12, currency: 'credits' } }); update({});
+    // A turn whose response says no usage.
+    stream.send('Again', []); push({ id: 4, result: { stopReason: 'end_turn' } });
+    expect(usage()).toEqual([{ type: 'agent-usage', tokens: { input: 14212, output: 1396, cached: 15149, cacheWrite: 0, reasoning: 871 } }, { type: 'agent-usage', cost: 0.042 }]);
+  });
+});

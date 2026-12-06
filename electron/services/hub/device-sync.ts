@@ -37,6 +37,8 @@ const usageSchema = z.object({
   costBasis: z.enum(['configured-model-rates', 'unpriced']).optional(), incomplete: z.literal(true).optional(), eventCount: z.number().int().min(0).optional(), runId: z.string().min(1).max(100), sessionId: z.string().min(1).max(100),
   engine: z.enum(['claude', 'codex']), model: z.string().max(200), cwd: z.string().max(4096), timestamp: z.iso.datetime(), input: z.number().min(0), output: z.number().min(0), cached: z.number().min(0),
   cacheWrite: z.number().min(0), reasoning: z.number().min(0).nullable(), context: z.object({ used: z.number().min(0), limit: z.number().min(0) }).nullable(), cost: z.number().min(0).nullable(),
+  // Each model's tokens (from 1.60), so a run with subagents or suggestions on other models is priced right here; optional, so older files still read, and an older Trace drops it.
+  models: z.array(z.object({ model: z.string().max(200), input: z.number().min(0), output: z.number().min(0), cached: z.number().min(0), cacheWrite: z.number().min(0) })).max(50).optional(),
 });
 /**
  * Gemini CLI runs, in their own file (`<id>.gemini.json`): a Gemini record in `<id>.json` would fail an older version's

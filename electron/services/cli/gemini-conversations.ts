@@ -44,6 +44,26 @@ export function geminiConversations(home = geminiHome(), limit = 500): GeminiCon
   } catch { return []; } finally { try { database?.close(); } catch { /* Already closed. */ } }
 }
 
+/**
+ * The conversations of a conversation's subagents, and of theirs: agy writes each subagent's turns to a conversation of
+ * its own (`conversations/<id>.db`), named in its summary list with the conversation that started it
+ * (`parent_conversation_id`, `nesting_depth` 1 and down; seen with agy 1.5, 2026-12-06: eight `research` agents under one
+ * conversation). Empty when there are none or the list cannot be read.
+ */
+export function geminiSubagents(parent: string, home = geminiHome()): string[] {
+  const list = path.join(home, 'conversation_summaries.db'); if (!UUID.test(parent) || !fs.existsSync(list)) return [];
+  let database: DatabaseSync | null = null;
+  try {
+    database = openGeminiDatabase(list);
+    const rows = database.prepare("SELECT conversation_id id, parent_conversation_id parent FROM conversation_summaries WHERE parent_conversation_id <> '' LIMIT 20000").all() as { id: unknown; parent: unknown }[];
+    const children = new Map<string, string[]>();
+    for (const row of rows) if (typeof row.id === 'string' && typeof row.parent === 'string' && UUID.test(row.id)) { const key = row.parent.toLowerCase(); children.set(key, [...(children.get(key) ?? []), row.id.toLowerCase()]); }
+    const found: string[] = []; const queue = [parent.toLowerCase()];
+    for (let next = queue.shift(); next !== undefined && found.length < 2000; next = queue.shift()) for (const child of children.get(next) ?? []) if (!found.includes(child)) { found.push(child); queue.push(child); }
+    return found;
+  } catch { return []; } finally { try { database?.close(); } catch { /* Already closed. */ } }
+}
+
 const sameFolder = (a: string, b: string) => process.platform === 'win32' || process.platform === 'darwin' ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
 
 /**

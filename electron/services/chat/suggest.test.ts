@@ -42,7 +42,7 @@ describe('suggested replies Trace asks for (Codex, Gemini)', () => {
     expect(spawn).toHaveBeenCalledWith('/bin/cli', ['entry.js', ...suggestArgs('codex', 'x').args], expect.objectContaining({ env: { PATH: '/bin', EXTRA: '1' } }));
     expect(run.child.write).toHaveBeenCalledWith('the prompt'); expect(run.child.end).toHaveBeenCalled();
     run.print(CODEX_OUTPUT.slice(0, 100)); run.print(CODEX_OUTPUT.slice(100)); run.exit();
-    expect(done).toHaveBeenCalledWith({ text: 'Now commit it and push the branch.', usage: expect.objectContaining({ input: 24107 }) });
+    expect(done).toHaveBeenCalledWith({ text: 'Now commit it and push the branch.', usage: expect.objectContaining({ input: 24107 }), conversation: null });
   });
   it('deletes the conversation agy saved for a suggestion, also one no longer wanted', () => {
     const run = fakeRun(); const clean = vi.fn(); const done = vi.fn();
@@ -51,7 +51,15 @@ describe('suggested replies Trace asks for (Codex, Gemini)', () => {
     const late = fakeRun(); const cleanLate = vi.fn(); const stop = vi.fn(async () => {}); const doneLate = vi.fn();
     const handle = suggest('gemini', executable, {}, 'p', doneLate, { spawn: () => late.child, clean: cleanLate, stop });
     handle.cancel(); expect(stop).toHaveBeenCalled(); expect(doneLate).toHaveBeenCalledWith(null);
-    late.print(AGY_OUTPUT); late.exit(); expect(cleanLate).toHaveBeenCalled(); expect(doneLate).toHaveBeenCalledTimes(1);
+    // Its answer came before it was stopped: the tokens it used are reported, the suggestion is not.
+    late.print(AGY_OUTPUT); late.exit(); expect(cleanLate).toHaveBeenCalled(); expect(doneLate).toHaveBeenCalledTimes(2);
+    expect(doneLate.mock.calls[1][0]).toEqual({ text: null, usage: expect.objectContaining({ input: 16478 }), conversation: '7d32e1f9-5d1f-49ca-93b8-90d9201f695c' });
+  });
+  it('leaves a run stopped before it reported its usage uncounted: its tokens are not known', () => {
+    const run = fakeRun(); const done = vi.fn(); const handle = suggest('codex', executable, {}, 'p', done, { spawn: () => run.child, stop: vi.fn(async () => {}) });
+    // Stopped mid-turn: no `turn.completed`, so no usage line.
+    run.print(CODEX_OUTPUT.split('\n').slice(0, 2).join('\n')); handle.cancel(); run.exit();
+    expect(done.mock.calls).toEqual([[null]]);
   });
   it('gives up after its time limit, stopping the run', () => {
     vi.useFakeTimers();

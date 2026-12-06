@@ -177,7 +177,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       case 'suggestion': return current.busy ? current : { ...current, suggestion: { text: event.text, ...(event.by ? { by: event.by } : {}) } };
       case 'table': return { ...current, table: event.table };
       // The channel's setting, not the thread (handled where chat events arrive).
-      case 'permissions': case 'context-window': return current;
+      case 'permissions': case 'context-window': case 'agent-usage': return current;
       case 'assistant': {
         // Claude sends each block of a reply (thinking, text, a tool call) as its own message with the same id.
         const index = assistant(event.messageId); const item = items[index] as Extract<ChatItem, { kind: 'assistant' }>; const blocks = [...item.blocks];

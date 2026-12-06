@@ -35,6 +35,9 @@ describe('usage summary', () => {
     // A run left going past midnight adds to each day it was used on.
     const spanning = dailySeries([record({ timestamp: at(23), days: { '2026-10-23': { tokens: 40, cost: 0.5 }, '2026-10-24': { tokens: 60, cost: null } } })], 3, now);
     expect(spanning[1]).toMatchObject({ claude: 40, cost: 0.5 }); expect(spanning[2]).toMatchObject({ claude: 60, cost: null });
+    // A custom agent's run is no bar of the chart (it is listed in Sessions only).
+    const custom = dailySeries([record({ engine: 'custom', timestamp: at(24), input: 100, output: 50, cost: 2 })], 3, now);
+    expect(custom[2]).toMatchObject({ claude: 0, codex: 0, gemini: 0, cost: null });
   });
 
   it('compares windows and picks readable axis steps', () => {
