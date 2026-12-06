@@ -205,7 +205,8 @@ interface ManagedRun {
 }
 
 /** What the window needs of a kept chat once its journal is replayed: its conversation and model, a refused change of permissions, its context window, and the approvals still open. */
-interface Replayed { ready?: ChatEvent; permissions?: ChatEvent; contextWindow?: ChatEvent; open: Map<string, ChatEvent> }
+/** `live`: starts hearing the chat; called once the window has the run, as it hands over output held since the journal at once. */
+interface Replayed { ready?: ChatEvent; permissions?: ChatEvent; contextWindow?: ChatEvent; open: Map<string, ChatEvent>; live?: () => void }
 /** What Needs you says for an approval or a question, cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes. */
 function askMessage(event: Extract<ChatEvent, { type: 'permission' }>) { const asked = askedQuestions(event.toolName, event.input)?.[0]; return cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`); }
 
@@ -662,8 +663,9 @@ export class PtyManager {
     if (!journal || !tape) { listen(); stream.start(); return null; }
     const failure = tape.replay(journal, stream, (action) => this.redo(run, action));
     if (failure) return failure;
-    // Live from here: what the program wrote after its journal was read waits in the runner's pty for this listener.
-    const replayed = quiet!; quiet = null; listen(); return replayed;
+    // Live from here: what the program wrote after its journal was read waits in the runner's pty for this listener,
+    // attached by adoptChat once the run is registered and the window has it (an approval or a done in it is not lost).
+    const replayed = quiet!; quiet = null; replayed.live = listen; return replayed;
   }
 
   /** What a note says Trace did to a chat, done again as chatRequest did it (the run's turn and Stop with it). */
@@ -711,6 +713,7 @@ export class PtyManager {
     if (replayed.permissions) said(replayed.permissions);
     if (replayed.contextWindow?.type === 'context-window') try { this.dependencies.onContextWindow?.(session.runId, replayed.contextWindow.size, replayed.contextWindow.used); } catch { this.dependencies.onEventError?.(); }
     for (const asked of replayed.open.values()) { said(asked); if (asked.type === 'permission') this.notifyAttention(session.runId, askMessage(asked)); }
+    replayed.live?.();
     return session;
   }
 

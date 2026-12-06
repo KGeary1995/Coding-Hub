@@ -1003,7 +1003,8 @@ describe('chats kept in the background runner', () => {
     }
     /** Trace quit: it hears nothing more of the chat, which goes on. */
     quit() { this.connection++; }
-    take(overflowed = false): HeldRun { const journal = decodeJournal(this.journal.encode()); this.held = []; return { pty: this.facade() as unknown as IPty, meta: this.meta, tail: '', journal: overflowed ? { overflowed: true, entries: [] } : journal }; }
+    /** `later`: output the CLI wrote after the journal was read, held for the listener (as one socket chunk can bring it). */
+    take(overflowed = false, later: string[] = []): HeldRun { const journal = decodeJournal(this.journal.encode()); this.held = [...later]; return { pty: this.facade() as unknown as IPty, meta: this.meta, tail: '', journal: overflowed ? { overflowed: true, entries: [] } : journal }; }
   }
   function trace(holder: Holder, options: { kept?: () => HeldRun | null; chatsHeld?: boolean } = {}) {
     const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; const adopted: string[] = []; const windows: [string, number][] = [];
@@ -1051,6 +1052,25 @@ describe('chats kept in the background runner', () => {
       await second.manager.dispose(false); holder.quit();
       const third = trace(holder, { kept: () => holder.take() }); await third.manager.start(1, chatRequest('kept'));
       expect(third.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready']); expect(third.said('history')[0]).not.toHaveProperty('working');
+    } finally { holder.child?.kill(); }
+  });
+
+  it('hears output that came after the journal only once the window has the run, so an approval and a done in it are not lost', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('late'));
+      first.manager.chat(1, { action: 'send', sessionId: 'late', runId: session.runId, text: 'slow-fixture-reply', images: [] });
+      await until(() => first.said('ready').length === 1);
+      await first.manager.dispose(false); holder.quit();
+      // Written after the runner read the journal: an approval, and the turn's end, held for Trace's listener.
+      const line = (message: unknown) => JSON.stringify(message) + '\n';
+      const later = [line({ type: 'control_request', request_id: 'perm-late', request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input: { command: 'ls' }, description: 'List files', tool_use_id: 'toolu_late' } }) + line({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage: { input_tokens: 1, output_tokens: 1 } })];
+      const second = trace(holder, { kept: () => holder.take(false, later) });
+      await second.manager.start(1, chatRequest('late'));
+      expect(second.events.map((event) => event.type)).toEqual(['started', 'attention']);
+      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'permission', 'done']);
+      expect(second.chats.every((chat) => chat.runId === session.runId)).toBe(true);
+      expect(second.manager.midTurn('late')).toBe(false);
     } finally { holder.child?.kill(); }
   });
 
