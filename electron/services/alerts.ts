@@ -29,6 +29,23 @@ export function resetKey(resets: string | null, day: string): string {
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**
+ * One reading per account: the default sign-in and a Claude profile signed in to the same account report the same limits,
+ * which warned twice. The default is left out when it is signed in to a profile's account (`signedInAs` names that
+ * profile, by the email both keep). Where that is unknown (no email beside a sign-in), a reading whose windows match an
+ * earlier one of the same engine exactly (each share and reset time, read in the same check) is taken for the same account.
+ */
+export function distinctAccounts(limits: PlanLimits[]): PlanLimits[] {
+  const same = (a: PlanLimits, b: PlanLimits) => JSON.stringify(a.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets])) === JSON.stringify(b.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets]));
+  const kept: PlanLimits[] = [];
+  for (const plan of limits) {
+    if (plan.account === 'Default' && plan.signedInAs && limits.some((other) => other !== plan && other.engine === plan.engine && other.account === plan.signedInAs)) continue;
+    if (plan.windows.length && kept.some((other) => other.engine === plan.engine && other.account !== plan.account && same(other, plan))) continue;
+    kept.push(plan);
+  }
+  return kept;
+}
+
+/**
  * Warnings for today's usage against the daily budgets set in Settings, and for each plan limit the CLIs report, each
  * at most once: at the warning share and again when it is reached (a plan limit once per window, by when it resets).
  * `warned` holds what was already said and is updated.
@@ -44,7 +61,7 @@ export function usageAlerts(today: DayUsage, limits: PlanLimits[], preferences: 
   };
   budget('tokens', tokens, preferences.dailyTokens, (value) => `${compact(value)} tokens`);
   budget('cost', today.cost, preferences.dailyCost, (value) => `$${value.toFixed(2)}`);
-  for (const plan of limits) for (const window of plan.windows) {
+  for (const plan of distinctAccounts(limits)) for (const window of plan.windows) {
     const share = window.usedPercent / 100; const level = share >= 1 ? 100 : share >= warning ? Math.round(warning * 100) : 0; if (!level) continue;
     const name = `${PLAN_NAME[plan.engine]}${plan.account !== 'Default' ? ` (${plan.account})` : ''} ${window.label.toLowerCase()} limit`;
     once(`${plan.engine}:${plan.account}:${window.label}:${resetKey(window.resets, today.day)}:${level}`, { title: level === 100 ? `${name} reached` : `${Math.round(window.usedPercent)}% of the ${name} used`, body: window.resets ? `It resets ${/^\d{4}-/.test(window.resets) ? new Date(window.resets).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : window.resets}.` : 'Open Usage for details.', target: { view: 'usage' } });
