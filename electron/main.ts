@@ -1008,6 +1008,8 @@ function applicationMenu(): MenuItemConstructorOptions[] {
 if (process.platform === 'darwin' && app.isPackaged) adoptLoginShellPath();
 /** Trace was opened again while this one was quitting: it starts again once this one has finished. */
 let reopenAfterQuit = false;
+/** The quit under way, across its Try stopping again retries; cleared when the person keeps Trace open. */
+let quitAttempt: { kept: boolean } | null = null;
 /** app.relaunch() was already called (Restart); a second call would start two copies. */
 let relaunching = false;
 // Opening Trace again (Start menu, shortcut, Dock) while it runs shows the window it already has, instead of nothing.
@@ -1662,17 +1664,19 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (delivery?.running || workflows?.running || worktrees?.active) { if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }
   quitting = true; editorBridge.stop();
+  // Try stopping again runs this again with only the stuck runs left: the list, and whether channels were kept, are the first try's.
+  const first = !quitAttempt; const attempt = quitAttempt ??= { kept: false };
   // The channels running now start again on their conversations when Trace next opens, unless that is turned off.
   // Chats cut off mid-reply are asked to go on (PtyManager.interrupted), unless restarting is off.
-  try { const again = hub?.preferences().resumeOnStart !== false; saveResume(storageRoot, again ? manager.running().map((run) => run.sessionId) : [], again ? manager.interrupted() : []); } catch { hostHealth?.record('resume-list-failed'); }
+  if (first) try { const again = hub?.preferences().resumeOnStart !== false; saveResume(storageRoot, again ? manager.running().map((run) => run.sessionId) : [], again ? manager.interrupted() : []); } catch { hostHealth?.record('resume-list-failed'); }
   // Where today's usage was read to, so the next start reads only what the logs gain (never rejects).
   const savingUsage = dayUsage.save();
   // Channels the background runner keeps running after this quit (read as they close to new starts): a Mac installs a
   // downloaded update only without them.
-  let kept = false; let leftBehind = false;
+  let leftBehind = false;
   // Channels in the background runner keep running (Trace takes them up when it opens), unless the tray's Stop all
-  // channels and quit was chosen.
-  void flushWorkspace().then(() => { kept = !stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close()]); }).then(() => background?.close()).catch(() => hostHealth?.record('shutdown-stop-failed'))
+  // channels and quit was chosen. A retry finds none held (the first try let them go), so it keeps the first's answer.
+  void flushWorkspace().then(() => { if (!stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions) attempt.kept = true; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close()]); }).then(() => background?.close()).catch(() => hostHealth?.record('shutdown-stop-failed'))
     .then(async () => {
       // Quitting would leave these running with nothing to control them; let the person decide.
       const left = [...manager.processIds(), ...accounts.processIds()];
@@ -1683,6 +1687,7 @@ app.on('before-quit', (event) => {
       quitting = false; manager.reopen(); accounts.reopen();
       // Trying again keeps a request to reopen, so the relaunch after that quit still happens.
       if (choice === 'retry') { app.quit(); return false; }
+      quitAttempt = null;
       // Kept open after being opened again while this was asking: show a window rather than start another copy later.
       if (reopenAfterQuit && (!window || window.isDestroyed())) createWindow(); reopenAfterQuit = false;
       return false;
@@ -1701,7 +1706,7 @@ app.on('before-quit', (event) => {
       // and only Trace starts it again). On a Mac the updater quits once Squirrel has it; if it fails, or has not within
       // a minute, Trace quits anyway, opening again if asked to meanwhile.
       const giveUp = () => { if (reopenAfterQuit && !relaunching) app.relaunch(); app.quit(); };
-      let installing = false; try { installing = Boolean(updates?.quitting({ safe: !leftBehind && !reopening && !relaunching && !updateRestart && !scriptUpdate && !screenShare?.shared, kept, giveUp })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
+      let installing = false; try { installing = Boolean(updates?.quitting({ safe: !leftBehind && !reopening && !relaunching && !updateRestart && !scriptUpdate && !screenShare?.shared, kept: attempt.kept, giveUp })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
       if (reopening) app.relaunch();
       // Its windows go while Squirrel fetches the update: storage is closed, so nothing done in them would be kept.
       if (installing) { for (const open of BrowserWindow.getAllWindows()) if (!open.isDestroyed()) open.destroy(); setTimeout(giveUp, 60_000); } else app.quit();
