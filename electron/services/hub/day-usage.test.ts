@@ -91,6 +91,21 @@ describe("today's usage from the CLIs' own logs", () => {
     fs.renameSync(file, away); const restarted = new DayUsage(sources, () => [], () => now, saved); await restarted.refresh(); await restarted.save();
     fs.renameSync(away, file); const again = new DayUsage(sources, () => [], () => now, saved); await again.refresh(); expect(again.totals().codex).toBe(2200);
   });
+  it('keeps the largest copy of a Claude reply, as a run\'s count does, also across a start and from an older saved file', async () => {
+    const { claude, project } = homes(); const saved = path.join(path.dirname(claude), 'day-usage.json'); const file = path.join(project, 'conv.jsonl');
+    // Claude Code writes a reply once per part as it streams: the first copy's output is what was there then.
+    fs.writeFileSync(file, reply('a', now, 3, 1, 9000) + reply('a', now, 3, 26, 9000));
+    const make = () => new DayUsage(() => [{ engine: 'claude', root: claude }], () => [], () => now, saved);
+    const usage = make(); await usage.refresh(); expect(usage.totals().claude).toBe(29); await usage.save();
+    // A later copy with more, read after a start, adds only what it has more; a smaller one adds nothing.
+    fs.appendFileSync(file, reply('a', now, 3, 40, 9000) + reply('a', now, 3, 2, 9000));
+    const again = make(); await again.refresh(); expect(again.totals().claude).toBe(43);
+    expect(again.days().days['2026-11-02'].claude).toMatchObject({ input: 3, output: 40, cached: 9000 });
+    // An id saved before the counted tokens were kept stays counted as it was.
+    const old = JSON.parse(fs.readFileSync(saved, 'utf8')); expect(old.seen['2026-11-02'][0]).toEqual(['a', 'claude-opus', 3, 40, 9000, 0]);
+    await again.save(); const written = JSON.parse(fs.readFileSync(saved, 'utf8')); written.seen['2026-11-02'] = ['a']; fs.writeFileSync(saved, JSON.stringify(written));
+    fs.appendFileSync(file, reply('a', now, 3, 90, 9000)); const legacy = make(); await legacy.refresh(); expect(legacy.totals().claude).toBe(43);
+  });
   it('reads rollouts Codex compressed (.jsonl.zst), without counting one again once it is compressed, also after a restart', async () => {
     const { codex, sessions } = homes(); const saved = path.join(path.dirname(codex), 'day-usage.json'); const sources = () => [{ engine: 'codex' as const, root: codex }];
     // As codex-cli 0.174 writes them: a session_meta line first, then turn_context and token_count events.

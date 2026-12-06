@@ -57,8 +57,12 @@ const folderDay = (file: string) => { const match = /(\d{4})[\\/](\d{2})[\\/](\d
  */
 export class DayUsage {
   private files = new Map<string, FileState>();
-  /** Claude message ids counted so far, with their day, so ids older than the window can go. */
-  private seen = new Map<string, string>();
+  /**
+   * Claude message ids counted so far, with their day (ids older than the window go), model and what was counted: a later
+   * copy of a reply with more (Claude Code writes a reply again as it grows) adds what it has more, as a run's count keeps
+   * the largest. `tokens` is null for an id saved before they were kept: its count stays as it was.
+   */
+  private seen = new Map<string, { day: string; model: string; tokens: Tokens | null }>();
   /** Tokens by day, engine and model. */
   private used = new Map<string, Map<string, Tokens>>();
   private complete = false; private reading: Promise<void> | null = null; private readAt = 0; private loaded = false; private dirty = false; private savedAt = 0; private saving: Promise<void> | null = null;
@@ -134,7 +138,7 @@ export class DayUsage {
     // A line not yet complete is read again from its start next time.
     for (const [file, state] of this.files) files[file] = { engine: state.engine, offset: state.offset - state.partial.length, model: state.model, total: list(state.total), ...(state.packed !== undefined ? { packed: state.packed } : {}), ...(state.fork ? { fork: true as const } : {}) };
     const used: Record<string, Record<string, number[]>> = {}; for (const [key, models] of this.used) used[key] = Object.fromEntries([...models].map(([model, value]) => [model, list(value)]));
-    const seen: Record<string, string[]> = {}; for (const [id, day] of this.seen) (seen[day] ??= []).push(id);
+    const seen: Record<string, (string | (string | number)[])[]> = {}; for (const [id, item] of this.seen) (seen[item.day] ??= []).push(item.tokens ? [id, item.model, ...list(item.tokens)] : id);
     // One name (saves run one at a time, and one Trace runs at a time), so a save cut short is overwritten by the next.
     const text = JSON.stringify({ version: SAVED_VERSION, files, used, seen, gemini: Object.fromEntries([...this.gemini].map(([file, state]) => [file, { settled: state.settled, mtime: state.mtime, tail: state.tail ? { day: state.tail.day, model: state.tail.model, tokens: list(state.tail.tokens) } : null }])) }); const target = this.file; const temporary = `${target}.tmp`;
     const extra = this.suggestedDirty ? { file: this.suggestedFile()!, text: JSON.stringify({ version: 1, suggested: Object.fromEntries([...this.suggested].map(([id, item]) => [id, { ...item, tokens: list(item.tokens) }])) }) } : null;
@@ -157,7 +161,7 @@ export class DayUsage {
       const day = state.engine === 'codex' ? folderDay(file) : null;
       if (day ? day < oldest : !cut && !found.has(file)) { this.files.delete(file); this.dirty = true; }
     }
-    for (const [id, day] of this.seen) if (day < oldest) { this.seen.delete(id); this.dirty = true; }
+    for (const [id, item] of this.seen) if (item.day < oldest) { this.seen.delete(id); this.dirty = true; }
     for (const key of this.used.keys()) if (key.split('\n')[0] < oldest) { this.used.delete(key); this.dirty = true; }
     for (const [id, item] of this.suggested) if (item.day < oldest) { this.suggested.delete(id); this.dirty = true; this.suggestedDirty = true; }
     const caughtUp = !this.complete; this.complete = true;
@@ -171,7 +175,7 @@ export class DayUsage {
       if (saved?.version !== SAVED_VERSION) return;
       for (const [file, state] of Object.entries(saved.files as Record<string, Json>)) { if (count(state.offset) !== state.offset || typeof state.model !== 'string' || (state.engine !== 'claude' && state.engine !== 'codex')) throw new Error('Not a log.'); this.files.set(file, { engine: state.engine, offset: state.offset, partial: Buffer.alloc(0), model: state.model, total: tokens(state.total), ...(count(state.packed) === state.packed ? { packed: state.packed } : {}), ...(state.fork === true ? { fork: true as const } : {}) }); }
       for (const [key, models] of Object.entries(saved.used as Record<string, Record<string, unknown>>)) { if (!/^\d{4}-\d{2}-\d{2}\n(claude|codex|gemini)$/.test(key)) throw new Error('Not a day.'); this.used.set(key, new Map(Object.entries(models).map(([model, value]) => [model, tokens(value)]))); }
-      for (const [day, ids] of Object.entries(saved.seen as Record<string, unknown>)) { if (!Array.isArray(ids)) throw new Error('Not ids.'); for (const id of ids) if (typeof id === 'string') this.seen.set(id, day); }
+      for (const [day, ids] of Object.entries(saved.seen as Record<string, unknown>)) { if (!Array.isArray(ids)) throw new Error('Not ids.'); for (const id of ids) { if (typeof id === 'string') this.seen.set(id, { day, model: '', tokens: null }); else if (Array.isArray(id) && typeof id[0] === 'string' && typeof id[1] === 'string') this.seen.set(id[0], { day, model: id[1], tokens: tokens(id.slice(2)) }); } }
       // Absent in a file saved before Gemini CLI's usage was read: its conversations are then read from their start.
       for (const [file, state] of Object.entries((saved.gemini ?? {}) as Record<string, Json>)) { if (count(state.settled) !== state.settled || typeof state.mtime !== 'number') throw new Error('Not a conversation.'); this.gemini.set(file, { settled: state.settled, mtime: state.mtime, tail: state.tail ? { day: String(state.tail.day), model: String(state.tail.model), tokens: tokens(state.tail.tokens) } : null }); }
     } catch { this.files.clear(); this.used.clear(); this.seen.clear(); this.gemini.clear(); }
@@ -273,9 +277,14 @@ export class DayUsage {
     const at = new Date(typeof raw.timestamp === 'string' ? raw.timestamp : NaN); const day = Number.isNaN(at.getTime()) ? null : localDay(at);
     if (engine === 'claude') {
       const usage = raw.message?.usage; const id = raw.message?.id;
-      if (raw.type !== 'assistant' || !usage || typeof id !== 'string' || !day || day < oldest || this.seen.has(id)) return;
-      this.seen.set(id, day);
-      this.add(day, 'claude', String(raw.message.model ?? 'CLI default'), { input: count(usage.input_tokens), output: count(usage.output_tokens), cached: count(usage.cache_read_input_tokens), cacheWrite: count(usage.cache_creation_input_tokens) });
+      if (raw.type !== 'assistant' || !usage || typeof id !== 'string' || !day) return;
+      const next = { input: count(usage.input_tokens), output: count(usage.output_tokens), cached: count(usage.cache_read_input_tokens), cacheWrite: count(usage.cache_creation_input_tokens) };
+      const known = this.seen.get(id);
+      if (!known) { if (day < oldest) return; const model = String(raw.message.model ?? 'CLI default'); this.seen.set(id, { day, model, tokens: next }); this.add(day, 'claude', model, next); return; }
+      // Another copy of a reply counted already (on the day it was first written): only what it has more counts.
+      if (!known.tokens) return; const before = known.tokens; const most = { input: Math.max(before.input, next.input), output: Math.max(before.output, next.output), cached: Math.max(before.cached, next.cached), cacheWrite: Math.max(before.cacheWrite, next.cacheWrite) };
+      if (most.input === before.input && most.output === before.output && most.cached === before.cached && most.cacheWrite === before.cacheWrite) return;
+      this.add(known.day, 'claude', known.model, { input: most.input - before.input, output: most.output - before.output, cached: most.cached - before.cached, cacheWrite: most.cacheWrite - before.cacheWrite }); known.tokens = most;
       return;
     }
     if (raw.type === 'turn_context' && typeof raw.payload?.model === 'string') { state.model = raw.payload.model; return; }
