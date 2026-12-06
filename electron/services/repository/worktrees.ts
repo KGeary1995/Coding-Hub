@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ManagedWorktree, ProjectToolsResponse } from '../../../shared/project-tools';
 import { HubError } from '../cli/engine-adapter';
@@ -28,6 +28,35 @@ export async function pruneBranches(repository: string, keep: string[] = []) {
     if (keep.includes(branch) || used.includes(`branch refs/heads/${branch}`)) continue;
     try { await git(repository, ['branch', '-d', branch], true); } catch { /* Not merged: kept. */ }
   }
+}
+/** The files a project's setup copied into a worktree, kept in the worktree's own Git folder so they go with it. */
+const COPIED = 'trace-setup-copies.json';
+/** A worktree's own Git folder (its `.git` file names it), or null. */
+function worktreeGitFolder(worktree: string) {
+  try { const named = /^gitdir: (.+)$/m.exec(fs.readFileSync(path.join(worktree, '.git'), 'utf8'))?.[1]?.trim(); return named ? path.resolve(worktree, named) : null; } catch { return null; }
+}
+/** Each file under `relative` (itself, or a folder's files; links left out), by its path with forward slashes, with its SHA-256. */
+export function fileHashes(root: string, relative: string, into: Record<string, string> = {}) {
+  const at = path.resolve(root, relative); const stat = fs.lstatSync(at); const key = relative.replace(/\\/g, '/').replace(/\/$/, '');
+  if (stat.isSymbolicLink()) return into;
+  if (stat.isDirectory()) { for (const name of fs.readdirSync(at)) fileHashes(root, `${key}/${name}`, into); return into; }
+  into[key] = createHash('sha256').update(fs.readFileSync(at)).digest('hex'); return into;
+}
+/** Records what the setup copied (WorktreeSetup), so removal can tell those files from the person's or an agent's. */
+export function recordCopied(worktree: string, relatives: string[]) {
+  const folder = worktreeGitFolder(worktree); if (!folder || !relatives.length) return;
+  const hashes: Record<string, string> = {}; for (const relative of relatives) { try { fileHashes(worktree, relative, hashes); } catch { /* Gone already: nothing to forget. */ } }
+  fs.writeFileSync(path.join(folder, COPIED), JSON.stringify(hashes));
+}
+/**
+ * Whether a `git status --porcelain --ignored` line is only files the setup copied and nobody changed since: they are
+ * still in the main folder, so removing them loses nothing. A changed, added or quoted path is not.
+ */
+export function copiedUnchanged(worktree: string, line: string) {
+  const match = /^(?:!!|\?\?) ([^"].*?)\/?$/.exec(line); const folder = worktreeGitFolder(worktree); if (!match || !folder) return false;
+  let copied: Record<string, string>; try { copied = JSON.parse(fs.readFileSync(path.join(folder, COPIED), 'utf8')) as Record<string, string>; } catch { return false; }
+  let now: Record<string, string>; try { now = fileHashes(worktree, match[1]); } catch { return false; }
+  const files = Object.entries(now); return files.length > 0 && files.every(([file, hash]) => copied[file] === hash);
 }
 /**
  * An ignored dependency folder in `git status --porcelain --ignored` output (`!! node_modules/`, also one in a workspace
@@ -133,7 +162,10 @@ export class WorktreeService {
       // Installed dependencies (`node_modules`, which Setup for new worktrees puts there) can always be installed again,
       // so they alone do not keep a worktree; anything else ignored or changed does.
       const status = await git(directory, ['status', '--porcelain', '--ignored', '--untracked-files=normal', '--ignore-submodules=dirty']);
-      const lines = status.split('\n').filter(Boolean); const dependencies = lines.map((line) => dependencyFolder(directory, line));
+      const lines = status.split('\n').filter(Boolean);
+      // Files the project's setup copied in (a .env) are still in the main folder: unchanged, they do not keep it either,
+      // and are deleted with the installed packages (Git refuses a worktree with untracked files).
+      const dependencies = lines.map((line) => dependencyFolder(directory, line) ?? (copiedUnchanged(directory, line) ? path.resolve(directory, line.slice(3).replace(/\/$/, '')) : null));
       if (dependencies.some((folder) => folder === null)) throw new HubError('WORKTREE_DIRTY', 'This worktree has changes or ignored files (for example .env or build output). Review and preserve them before removal.');
       // Commits made on a detached HEAD belong to no branch, and would be lost with the worktree.
       // `symbolic-ref` fails only on a detached HEAD; a branch with no commit yet (`checkout --orphan`) is not one.

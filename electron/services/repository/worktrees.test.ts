@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { dependencyFolder, WorktreeService } from './worktrees';
+import { dependencyFolder, recordCopied, WorktreeService } from './worktrees';
 import type { ManagedWorktree } from '../../../shared/project-tools';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
@@ -179,4 +179,20 @@ it('removes a finished task\'s worktree only when its commits are on GitHub', as
   expect(await service.removeFinished(a.directory, git(a.directory, 'rev-parse', 'HEAD'))).toMatchObject({ id: a.id }); expect(git(repository, 'branch', '--list', a.branch)).toContain(a.branch);
   writeFileSync(path.join(b.directory, 'app.txt'), 'agent B'); git(b.directory, 'commit', '-am', 'B'); git(b.directory, 'push', 'origin', `HEAD:refs/heads/${b.branch}`);
   expect(await service.removeFinished(b.directory, 'f'.repeat(40))).toMatchObject({ id: b.id }); expect(service.list()).toHaveLength(0);
+});
+it('removes a worktree whose only extra files are ones the project setup copied in, unchanged, and keeps one where they changed', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); const repository = path.join(root, 'repo'); mkdirSync(repository);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repository });
+  git('init'); writeFileSync(path.join(repository, '.gitignore'), '.env\nconfig/\n'); git('add', '.'); git('commit', '-m', 'baseline');
+  const service = new WorktreeService(path.join(root, 'storage'), () => false);
+  const copy = (directory: string) => { writeFileSync(path.join(directory, '.env'), 'KEY=1'); mkdirSync(path.join(directory, 'config')); writeFileSync(path.join(directory, 'config', 'local.json'), '{}'); recordCopied(directory, ['.env', 'config']); };
+  const kept = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree; copy(kept.directory);
+  // Changed since the setup copied it: work that would be lost, so the worktree stays.
+  writeFileSync(path.join(kept.directory, 'config', 'local.json'), '{"changed":true}');
+  await expect(service.execute({ action: 'worktree-remove', id: kept.id })).rejects.toMatchObject({ code: 'WORKTREE_DIRTY' }); expect(existsSync(kept.directory)).toBe(true);
+  // A file added beside the copied ones keeps it too.
+  writeFileSync(path.join(kept.directory, 'config', 'local.json'), '{}'); writeFileSync(path.join(kept.directory, 'config', 'mine.json'), '{}');
+  await expect(service.execute({ action: 'worktree-remove', id: kept.id })).rejects.toMatchObject({ code: 'WORKTREE_DIRTY' });
+  const clean = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree; copy(clean.directory);
+  await service.execute({ action: 'worktree-remove', id: clean.id }); expect(existsSync(clean.directory)).toBe(false);
 });

@@ -10,6 +10,7 @@ import type { AgentConfig, ChannelConfig, CLIEngineConfig, CustomChannelConfig, 
 import type { AgentDefinition } from '../../../shared/agent-definition';
 import { CustomStatusReader, type CustomStatusChange } from '../agents/status';
 import { isAgentConfig, isBuiltInAgent, isChatEngineConfig, isChatRun, submitDelay, typedRequest } from '../../../shared/types';
+import { inputPieces } from '../../../shared/input-pieces';
 import type { AgentRunningSession, BuiltInRunningSession, RunningSession, RunReference, SessionEvent, EngineInfo } from '../../../shared/ipc';
 import { isPersonInput } from '../../../shared/terminal-input';
 import { MAX_CHANNELS, ackSessionSchema, levelFor, chatRequestSchema, resizeSessionSchema, runReferenceSchema, startSessionSchema, writeSessionSchema } from '../../../shared/schemas';
@@ -286,20 +287,21 @@ export class PtyManager {
   running(): (RunningSession & { cols: number; rows: number; title?: string })[] { return [...this.runs.values()].filter((run) => !run.finished).map((run) => ({ ...run.session, cols: run.pty.cols, rows: run.pty.rows, ...(run.title ? { title: run.title } : {}) })); }
 
   /**
-   * Input typed on a paired phone. It reaches the run by its reference rather than through the owning window, and tells
-   * that window the person answered, so a waiting prompt clears on the desktop too.
-   */
-  /**
    * Types a request into a terminal run and presses Enter, as the person would: a bracketed paste when the program asked
    * for one (Claude Code and Codex runs keep a screen that knows; for others, `bracketed` is what the window's terminal
-   * saw), else as keys with a pause that grows with its length.
+   * saw), else as keys with a pause that grows with its length. In pieces of 16 KB at most, as the window wrote them
+   * before: one write of a long request into Windows' pseudoconsole was never tried.
    */
   async submitRemote(reference: RunReference, text: string, bracketed = false) {
     const screen = this.runs.get(reference.sessionId)?.screen; if (screen) bracketed = screen.bracketedPaste;
-    this.writeRemote(reference, typedRequest(text, bracketed));
+    for (const piece of inputPieces(typedRequest(text, bracketed), 16 * 1024)) this.writeRemote(reference, piece);
     await new Promise((resolve) => setTimeout(resolve, submitDelay(text, bracketed)));
     this.writeRemote(reference, '\r');
   }
+  /**
+   * Input typed on a paired phone. It reaches the run by its reference rather than through the owning window, and tells
+   * that window the person answered, so a waiting prompt clears on the desktop too.
+   */
   writeRemote(reference: RunReference, data: string) {
     const run = this.runs.get(reference.sessionId);
     if (!run || run.finished || run.session.runId !== reference.runId) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.');

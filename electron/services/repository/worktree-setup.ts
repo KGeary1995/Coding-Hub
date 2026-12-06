@@ -10,6 +10,7 @@ import { load, save } from '../workbench/local-store';
 import { failureText } from '../workbench/auto-checks';
 import { findTool } from '../workbench/verification';
 import { onChildEnd, stopTree } from './process-tree';
+import { recordCopied } from './worktrees';
 
 /** The install a lockfile names, with fixed arguments: never a command from the renderer or the repository's own text. */
 export interface SetupCommand { lockfile: string; tool: 'npm' | 'pnpm' | 'yarn' | 'bun'; args: string[]; label: string }
@@ -140,6 +141,8 @@ export class WorktreeSetup {
         let problem: string | null; try { problem = copyFromMain(own.directory, folder, item, kept); } catch { problem = `${item} could not be copied from ${own.directory}.`; }
         if (problem) return failed(problem);
       }
+      // Remembered with their contents, so automatic clean-up can tell them, unchanged, from work done in the worktree.
+      try { recordCopied(folder, own.copy.filter((item) => !kept.includes(item))); } catch { /* Then they keep the worktree, as before. */ }
     }
     if (own.command) {
       if (job.stopped) return failed('Setup was stopped.');

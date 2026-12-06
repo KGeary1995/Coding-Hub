@@ -8,7 +8,7 @@ import { workbench } from './workbench';
 import { withoutTerminalReplies } from '../../shared/terminal-input';
 import { measureLikeTheCLIs } from '../../shared/terminal-width';
 import { attachCopy } from './terminals';
-import { inputPieces } from './input-pieces';
+import { inputPieces } from '../../shared/input-pieces';
 import { forgetLinkedChatsExcept } from '../state/chat-store';
 
 /**

@@ -161,6 +161,10 @@ describe('PTY lifecycle and IPC ownership', () => {
     // Codex keeps its own screen, which has not seen bracketed paste asked for: it is believed over the window.
     const codex = await manager.start(7, request()); await manager.submitRemote(runReference(codex), 'fix it', true);
     expect(processes[1].write.mock.calls.map(([data]) => data)).toEqual(['fix it', '\r']);
+    // A long request goes in pieces of 16 KB at most, in order, then Enter.
+    processes[1].write.mockClear(); const long = 'y'.repeat(40 * 1024); await manager.submitRemote(runReference(codex), long);
+    const written = processes[1].write.mock.calls.map(([data]) => data as string);
+    expect(written.slice(0, -1).map((piece) => piece.length)).toEqual([16384, 16384, 8192]); expect(written.slice(0, -1).join('')).toBe(long); expect(written.at(-1)).toBe('\r');
   });
   it('routes input/resize and flushes the last output before exit', async () => {
     const { manager, processes, events, spawn } = fixture();

@@ -16,7 +16,7 @@ import { addPastedImage, clearPastedImages, markPastedImagesSent, quotePath } fr
 import { clearTerminalTitle, setTerminalTitle } from '../state/channel-names';
 import { forgetChatsExcept } from '../state/chat-store';
 import { osc52Text, unwrapCopied, type CopiedRow } from './copy-text';
-import { inputPieces } from './input-pieces';
+import { inputPieces } from '../../shared/input-pieces';
 
 const MAC = /Mac/.test(navigator.userAgent);
 const WINDOWS = /Windows/.test(navigator.userAgent);
