@@ -1,11 +1,14 @@
 import { isPersonInput, withoutTerminalReplies } from '../../../shared/terminal-input';
 import { HubError } from './engine-adapter';
+import type { MessageDelivery } from '../../../shared/ipc';
 
 /**
  * Hold while typing (idea from herdr-core, Apache-2.0; no code taken): a message an agent, a plugin or Trace's checks send
  * to a terminal channel is typed in as keys, so if the person has half-written a line there, the message would be mixed
  * into it and their Enter would send both. While the person has a draft, such messages wait here, in order, and go in once
  * the draft is sent or cleared, or 60 s after the person's last key. A channel that stops drops them, and each sender is told.
+ * Trace's own requests from the window (a task, a scheduled job's, the handoff request, review comments) wait here too
+ * (main.ts submitSession); the person's own keys, and so their answers to prompts, never do.
  *
  * A draft is printable text typed (or pasted) since the last Enter, or Ctrl+C where it clears the line (Claude Code and
  * Codex do; Gemini CLI keeps the line and only offers to exit, seen 2026-12-05 with agy 1.5.22, so elsewhere a draft
@@ -15,12 +18,12 @@ import { HubError } from './engine-adapter';
  * another way stays a draft until the 60 s pass.
  */
 export const DRAFT_EXPIRY_MS = 60_000;
-export type MessageDelivery = 'sent' | 'held';
+export type { MessageDelivery };
 export interface Draft { length: number; pasting: boolean }
-interface Held { text: string; dropped?: (reason: string) => void }
+interface Held { text: string; dropped?: (reason: string) => void; bracketed?: boolean }
 export interface DraftsHost {
-  /** Types a message into a running channel (main.ts typeIntoChannel). */
-  deliver(sessionId: string, text: string): Promise<void>;
+  /** Types a message into a running channel (main.ts typeIntoChannel); `bracketed`: the window's terminal says its program asked for bracketed paste. */
+  deliver(sessionId: string, text: string, bracketed?: boolean): Promise<void>;
   /** False while the channel waits for the person to answer an approval: its Enter would answer it, so held messages wait on. */
   ready(sessionId: string): boolean;
   /** Whether Ctrl+C empties the channel's input line (its CLI's own behaviour; false when unknown). */
@@ -74,12 +77,12 @@ export class Drafts {
   }
 
   /** Sends at once, or holds the message while the person has a draft there (or earlier messages still wait). */
-  async send(sessionId: string, text: string, dropped?: (reason: string) => void): Promise<MessageDelivery> {
+  async send(sessionId: string, text: string, dropped?: (reason: string) => void, bracketed?: boolean): Promise<MessageDelivery> {
     if (this.typing(sessionId) || this.queues.has(sessionId) || this.flushing.has(sessionId)) {
-      const queue = this.queues.get(sessionId) ?? []; queue.push({ text, ...(dropped ? { dropped } : {}) }); this.queues.set(sessionId, queue);
+      const queue = this.queues.get(sessionId) ?? []; queue.push({ text, ...(dropped ? { dropped } : {}), ...(bracketed === undefined ? {} : { bracketed }) }); this.queues.set(sessionId, queue);
       return 'held';
     }
-    await this.deliver(sessionId, text); return 'sent';
+    await this.deliver(sessionId, text, bracketed); return 'sent';
   }
 
   /** The channel's approval was answered: messages held behind it can go. */
@@ -98,8 +101,8 @@ export class Drafts {
    * Types a message once the channel's previous one is in: typing waits up to 2 s between a text and its Enter
    * (submitRemote), so two sends at once would otherwise merge into one line.
    */
-  private deliver(sessionId: string, text: string): Promise<void> {
-    const mine = (this.delivering.get(sessionId) ?? Promise.resolve()).then(() => this.host.deliver(sessionId, text));
+  private deliver(sessionId: string, text: string, bracketed?: boolean): Promise<void> {
+    const mine = (this.delivering.get(sessionId) ?? Promise.resolve()).then(() => this.host.deliver(sessionId, text, bracketed));
     const settled = mine.catch(() => {}); this.delivering.set(sessionId, settled);
     void settled.then(() => { if (this.delivering.get(sessionId) === settled) this.delivering.delete(sessionId); });
     return mine;
@@ -113,7 +116,7 @@ export class Drafts {
     try {
       for (let queue = this.queues.get(sessionId); queue?.length && !this.typing(sessionId) && this.host.ready(sessionId); queue = this.queues.get(sessionId)) {
         const next = queue.shift()!; if (!queue.length) this.queues.delete(sessionId);
-        try { await this.deliver(sessionId, next.text); }
+        try { await this.deliver(sessionId, next.text, next.bracketed); }
         catch (error) { next.dropped?.(error instanceof HubError ? error.message : 'It could not be typed in.'); }
       }
     } finally { this.flushing.delete(sessionId); }

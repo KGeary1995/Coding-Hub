@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IPty } from 'node-pty';
 import type { SessionEvent } from '../../../shared/ipc';
 import type { ChatEnvelope } from '../../../shared/chat';
-import type { CLIEngine } from '../../../shared/types';
+import { SUBMIT_DELAY_MS, submitDelay, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, suspendsAgent, type HeldMeta, type HeldTerminals } from './pty-manager';
@@ -146,6 +146,21 @@ describe('PTY lifecycle and IPC ownership', () => {
     const { manager, processes } = fixture(); const run = await manager.start(7, request());
     manager.write(7, { ...runReference(run), data: '' }); manager.writeRemote(runReference(run), ''); manager.write(7, { ...runReference(run), data: 'x' });
     expect(processes[0].write.mock.calls.map(([data]) => data)).toEqual(process.platform === 'win32' ? ['', '', 'x'] : ['x']);
+  });
+  it('types a request from the window as a bracketed paste when its terminal saw one asked for, and only into that window\'s own terminal', async () => {
+    const { manager, processes } = fixture();
+    const shell = await manager.start(7, { sessionId: 'shell-submit', cwd: process.cwd(), config: { engine: 'shell' }, cols: 80, rows: 24 });
+    expect(() => manager.ownTerminal(7, runReference(shell))).not.toThrow();
+    expect(() => manager.ownTerminal(8, runReference(shell))).toThrow(/stale/);
+    // No screen of its own (not Claude Code or Codex): the window's terminal says how to type it.
+    // A paste end inside the text cannot end the paste early and type the rest as keys.
+    await manager.submitRemote(runReference(shell), 'one\ntwo \x1b[201~ echo typed', true);
+    expect(processes[0].write.mock.calls.map(([data]) => data)).toEqual(['\x1b[200~one\ntwo  echo typed\x1b[201~', '\r']);
+    // Typed as keys, a long request waits longer for its Enter (a 4,000-character one stayed in Codex's prompt after 200 ms).
+    expect(submitDelay('x'.repeat(4000), false)).toBeGreaterThanOrEqual(1100); expect(submitDelay('x'.repeat(4000), true)).toBe(SUBMIT_DELAY_MS);
+    // Codex keeps its own screen, which has not seen bracketed paste asked for: it is believed over the window.
+    const codex = await manager.start(7, request()); await manager.submitRemote(runReference(codex), 'fix it', true);
+    expect(processes[1].write.mock.calls.map(([data]) => data)).toEqual(['fix it', '\r']);
   });
   it('routes input/resize and flushes the last output before exit', async () => {
     const { manager, processes, events, spawn } = fixture();
