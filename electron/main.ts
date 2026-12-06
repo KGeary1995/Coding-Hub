@@ -789,7 +789,9 @@ function localStorage() {
 }
 function flushWorkspace(): Promise<void> {
   if (pendingFlush) return pendingFlush.promise;
-  if (!window || window.webContents.isDestroyed() || !workspaceLoaded) return Promise.resolve();
+  // No window (a Mac's closed one, flushed as it closed): nothing unsaved is left in one, so an earlier flush's answer is not kept.
+  if (!window || window.webContents.isDestroyed()) { lastFlushSucceeded = true; return Promise.resolve(); }
+  if (!workspaceLoaded) return Promise.resolve();
   let resolve!: () => void;
   lastFlushSucceeded = false;
   const promise = new Promise<void>((done) => { resolve = done; });
