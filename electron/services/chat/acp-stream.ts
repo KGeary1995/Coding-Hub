@@ -68,6 +68,11 @@ export class AcpStream implements ChatStream {
   private sessionId: string | null = null;
   /** Set once the session confirmed the model and mode; messages written before, or while a new mode is not yet confirmed, wait. */
   private ready = false; private queued: (() => void)[] = [];
+  /**
+   * Messages sent while a turn runs: each goes once the turn before it has ended (after its `done`). ACP agents take one
+   * message at a time; before, a second prompt started beside the first, whose reply and `done` were then lost.
+   */
+  private after: (() => void)[] = [];
   /** Read-only at a Round Table: Ask's mode, whatever the level. The mode last asked for, while its answer is awaited. */
   private readOnly = false; private asked: string | null = null;
   /** A loaded conversation's messages as the agent replays them before it answers `session/load` (their text only), for the thread. */
@@ -193,13 +198,14 @@ export class AcpStream implements ChatStream {
     if (this.failed) return; this.failed = reason; clearTimeout(this.confirmTimer);
     this.emit({ type: 'notice', text: reason });
     // Messages already waiting end at once, with the reason.
-    const waiting = this.queued.splice(0).length;
+    const waiting = this.queued.splice(0).length + this.after.splice(0).length;
     for (let index = 0; index < waiting; index++) this.emit({ type: 'done', isError: true, error: reason });
   }
 
   send(message: string, images: ChatImage[]) {
     if (this.failed) { this.emit({ type: 'done', isError: true, error: this.failed }); return; }
     if (!this.open()) { this.queued.push(() => this.send(message, images)); return; }
+    if (this.turn.busy) { this.after.push(() => this.send(message, images)); return; }
     // An agent that does not take images gets the text, and the thread says so.
     if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return; } }
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
@@ -217,6 +223,8 @@ export class AcpStream implements ChatStream {
       else if (stop === 'cancelled') this.emit({ type: 'done', isError: true, error: 'Stopped.' });
       else if (stop === 'refusal') this.emit({ type: 'done', isError: true, error: `${this.agent.name} refused to answer.` });
       else this.emit({ type: 'done', isError: false, error: null });
+      // The next message sent during the turn goes now (one at a time: the rest wait behind it).
+      this.after.shift()?.();
     });
   }
   /**
@@ -239,8 +247,8 @@ export class AcpStream implements ChatStream {
   /** Stops the turn: ACP's cancel, and any approval still open is answered "cancelled", as the protocol asks. */
   interrupt() {
     // Messages still waiting for the session to be ready are dropped, each ending as stopped, so the table's Stop holds
-    // (they would otherwise go once the session is ready) and Continue becomes available.
-    const waiting = this.queued.splice(0).length;
+    // (they would otherwise go once the session is ready) and Continue becomes available; so are those behind the turn.
+    const waiting = this.queued.splice(0).length + this.after.splice(0).length;
     for (let index = 0; index < waiting; index++) this.emit({ type: 'done', isError: true, error: 'Stopped.' });
     if (!this.sessionId || !this.turn.busy) return;
     this.line({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });

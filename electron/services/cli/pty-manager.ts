@@ -563,6 +563,9 @@ export class PtyManager {
     const request = parsed.data;
     if (request.action === 'send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
+      // Gemini and custom agents answer one message at a time (ChatParts joinsReply): one sent during a reply (from Tasks,
+      // a review comment) is refused, so the run's turn and its reply stay one.
+      if (run.turnOpen && run.session.engine !== 'claude' && run.session.engine !== 'codex') throw new HubError('CHAT_BUSY', `${run.agentName ?? 'Gemini'} answers one message at a time. Send this once its reply has finished.`);
       // Before the send: a stream that fails at once emits `done` during send(), which must leave the run not busy.
       run.turnOpen = true; run.stopped = false; run.chat.send(request.text, request.images);
       try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: request.text, images: request.images.length, ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }

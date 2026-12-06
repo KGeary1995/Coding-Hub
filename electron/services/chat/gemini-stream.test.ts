@@ -26,6 +26,26 @@ function setup(confirmMs?: number) {
   return { stream, written, events, answer, feed, open };
 }
 
+describe('a message sent while a Gemini turn runs', () => {
+  it('waits for that turn to end, then goes as a turn of its own; Stop drops it', () => {
+    const { stream, written, events, feed, open } = setup(); open();
+    const prompts = () => written.filter((item) => item.method === 'session/prompt');
+    stream.send('First', []); stream.send('Second', []);
+    // One prompt at a time: the second is not sent beside the first.
+    expect(prompts()).toHaveLength(1);
+    feed({ jsonrpc: '2.0', id: prompts()[0].id, result: { stopReason: 'end_turn' } });
+    expect(events.filter((event) => event.type === 'done')).toEqual([{ type: 'done', isError: false, error: null }]);
+    expect(prompts()).toHaveLength(2); expect(prompts()[1]).toMatchObject({ params: { prompt: [{ type: 'text', text: 'Second' }] } });
+    feed({ jsonrpc: '2.0', id: prompts()[1].id, result: { stopReason: 'end_turn' } });
+    expect(events.filter((event) => event.type === 'done')).toHaveLength(2);
+    // Stop ends the turn and the message behind it.
+    stream.send('Third', []); stream.send('Fourth', []); stream.interrupt();
+    expect(events.at(-1)).toMatchObject({ type: 'done', isError: true, error: 'Stopped.' });
+    feed({ jsonrpc: '2.0', id: prompts()[2].id, result: { stopReason: 'cancelled' } });
+    expect(prompts()).toHaveLength(3);
+  });
+});
+
 describe('Gemini seat over ACP (agy acp)', () => {
   it('opens a session in the folder, sets the one allowed model and plan mode, and is ready only once agy reports both', () => {
     const { stream, written, events, answer, feed } = setup();
