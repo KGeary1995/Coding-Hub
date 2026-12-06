@@ -151,7 +151,13 @@ export type StreamEvent =
   | { type: 'version'; data: string };
 
 /** Who this phone is to the computer, and whether it may start and stop agents. */
-export const whoAmI = async () => await (await api('/api/me')).json() as RemoteMe;
+export const whoAmI = async (target: Target = active) => await (await api('/api/me', {}, target)).json() as RemoteMe;
+/**
+ * What this phone may do (start, stop, + Channel) and on which computer, asked of `target` each time a stream connects
+ * there: it may have changed while the phone was away, and a computer reached directly answers for itself. null when
+ * the phone has moved on to another computer meanwhile, whose own answer counts instead.
+ */
+export async function meOn(target: Target): Promise<RemoteMe | null> { const found = await whoAmI(target); return active === target ? found : null; }
 /** A chat request (a message, an approval, a stop, a Round Table change) for a chat channel. */
 export const chat = async (request: ChatRequest) => { await api('/api/chat', { method: 'POST', body: JSON.stringify(request) }); };
 /** Start, stop, restart or close a channel on this computer (the phone needs Can start and stop agents). */

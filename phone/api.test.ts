@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { connectionProblem, follow, INPUT_TIMEOUT, revive, send } from './api';
+import { connectionProblem, follow, INPUT_TIMEOUT, meOn, revive, send, type Target } from './api';
 
 describe('why the phone app cannot connect', () => {
   const host = 'macbook.tail0000.ts.net';
@@ -39,6 +39,28 @@ describe('the phone talking to its computer', () => {
     expect(sent).toEqual(['y']);
     // Typed after the failure was shown: sent as usual.
     await send('s', 'r', 'n'); expect(sent).toEqual(['y', 'n']);
+  });
+
+  it('asks what it may do of the computer each connection reaches, and drops an answer from one it has left', async () => {
+    localStorage.setItem('trace-remote-token', 'home-key');
+    localStorage.setItem('trace-remote-computers', JSON.stringify([{ id: 'mac', name: 'MacBook', url: 'https://mac.tail0000.ts.net/', token: 'mac-key' }]));
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      asked.push(`${url} ${new Headers(init.headers).get('Authorization')}`);
+      // This app's own computer is off: the phone connects straight to the Mac.
+      if (url === '/api/stream') return Promise.reject(new TypeError('Failed to fetch'));
+      if (url.endsWith('/api/me')) return Promise.resolve(new Response(JSON.stringify({ id: 'p', name: 'Phone', kind: 'phone', canRun: !url.startsWith('https://mac'), computer: url.startsWith('https://mac') ? 'mac' : 'pc' })));
+      return Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start(controller) { init.signal!.addEventListener('abort', () => controller.error(init.signal!.reason)); } })));
+    });
+    const connected: Target[] = []; const stop = follow(null, () => {}, (value, target) => { if (value) connected.push(target); }, () => {});
+    try {
+      await until(() => connected.length === 1, 'the connection');
+      expect(connected[0].id).toBe('mac');
+      expect(await meOn(connected[0])).toEqual({ id: 'p', name: 'Phone', kind: 'phone', canRun: false, computer: 'mac' });
+      expect(asked).toContain('https://mac.tail0000.ts.net/api/me Bearer mac-key');
+      // An answer from a computer the phone is no longer connected to does not count.
+      expect(await meOn({ id: null, name: null, base: '', key: () => 'home-key' })).toBeNull();
+    } finally { stop(); }
   });
 
   it('skips an event the page cannot handle, and replaces a stream gone quiet while the phone slept at once', async () => {
