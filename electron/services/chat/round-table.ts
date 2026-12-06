@@ -449,9 +449,10 @@ export class RoundTables {
     // The end of a turn from before this table opened, or of one aside: the seat is free, and a message waiting for it goes now.
     if (seat.stale || seat.aside) {
       seat.busy = false; seat.stale = false; seat.aside = false; seat.text = '';
-      if (!this.busy(table) && !table.reviewing && table.queued && !table.kept) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); }
-      // The newcomer's old turn ended after the lead's summary came in: the summary goes to it now.
-      else if (!this.busy(table) && table.phase === 'joining') this.settle(table, table.lead);
+      // The newcomer's old turn ended after the lead's summary came in: the summary goes to it now (with a message
+      // waiting, as the note before it: settle's joining branches).
+      if (!this.busy(table) && table.phase === 'joining') this.settle(table, table.lead);
+      else if (!this.busy(table) && !table.reviewing && table.queued && !table.kept) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); }
       else { if (!this.busy(table) && table.phase !== 'joining') table.phase = 'idle'; this.publish(table); }
       return null;
     }

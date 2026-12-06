@@ -522,6 +522,18 @@ describe('the lead’s joining summary', () => {
     say(CODEX, 'Caught up.'); done(CODEX);
     expect(last().table).toMatchObject({ phase: 'idle', findings: [] });
   });
+  it('reaches a newcomer whose old turn ends after it, with the message that waited', () => {
+    const { tables, sent, say, done, runs } = setup();
+    tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Add a dark mode', images: 0 } }); say(CLAUDE, 'Dark mode added.');
+    (runs[CODEX] as { busy?: boolean }).busy = true;
+    tables.open(1, CLAUDE, CODEX, 'claude', 2);
+    tables.send(CLAUDE, '@Codex does it look right?', []);
+    say(CLAUDE, 'Summary: dark mode is in.'); done(CLAUDE);
+    expect(sent.filter((item) => item.runId === CODEX)).toEqual([]);
+    done(CODEX);
+    const toCodex = sent.filter((item) => item.runId === CODEX).map((item) => item.text);
+    expect(toCodex).toHaveLength(1); expect(toCodex[0]).toContain('Summary: dark mode is in.'); expect(toCodex[0]).toContain('@Codex does it look right?');
+  });
 });
 
 describe('a seat whose chat already failed (its done comes inside send)', () => {
