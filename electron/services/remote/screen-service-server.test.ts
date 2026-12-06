@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ensureLocalScreenToken, LOCAL_FILE, protectLocalToken, ScreenService, SHARE_FILE } from './screen-service-server';
 import { openTraceScreen } from './screen-sharing';
+import { POWERSHELL, windowsPowerShellEnv } from './screen-input';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); });
@@ -38,7 +39,8 @@ describe('the Windows screen service', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-key-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
     const token = ensureLocalScreenToken(root); expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/); expect(ensureLocalScreenToken(root)).toBe(token);
     const sid = /"(S-1-[0-9-]+)"/.exec(execFileSync(path.win32.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))![1];
-    const access = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath '${path.join(root, LOCAL_FILE)}').Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }`], { encoding: 'utf8' }).trim().split(/\r?\n/).sort();
+    // Without a PowerShell 7 module path (GitHub's runners start the tests from one), or Get-Acl cannot be loaded.
+    const access = execFileSync(POWERSHELL,['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath '${path.join(root, LOCAL_FILE)}').Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }`], { encoding: 'utf8', env: windowsPowerShellEnv() }).trim().split(/\r?\n/).sort();
     expect(access).toEqual([sid, 'S-1-5-18'].sort());
   });
 

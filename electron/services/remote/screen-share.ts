@@ -10,7 +10,7 @@ import { HubError } from '../cli/engine-adapter';
 import { save } from '../workbench/local-store';
 import { INPUT_HELPER_FOLDER, inputPipeName, inputPipePath, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type ScreenShareStatus } from '../../../shared/screen';
 import { localScreenToken, SHARE_FILE, shareSetting } from './screen-service-server';
-import { POWERSHELL } from './screen-input';
+import { POWERSHELL, windowsPowerShellEnv } from './screen-input';
 import type { RunTailscale } from './tailscale';
 
 /** The name of the sign-in entry (Settings → Apps → Startup lists it). */
@@ -26,7 +26,7 @@ const GIVE_WAY_MS = 8000;
 export type RunProgram = (file: string, args: string[]) => Promise<{ code: number; output: string; timedOut?: boolean }>;
 /** How long a program may run, a permission prompt included: the person has this long to answer Windows. */
 const RUN_TIMEOUT = 120000;
-const runProgram: RunProgram = (file, args) => new Promise((resolve) => execFile(file, args, { windowsHide: true, timeout: RUN_TIMEOUT }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, output: `${stdout}${stderr}`, ...(error?.killed ? { timedOut: true } : {}) })));
+const runProgram: RunProgram = (file, args) => new Promise((resolve) => execFile(file, args, { windowsHide: true, timeout: RUN_TIMEOUT, ...(file === POWERSHELL ? { env: windowsPowerShellEnv() } : {}) }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, output: `${stdout}${stderr}`, ...(error?.killed ? { timedOut: true } : {}) })));
 /**
  * What PowerShell said, as text. With its output redirected it writes errors and progress as CLIXML (`#< CLIXML`, then
  * `<Objs>`): only the error records are kept, decoded, so a progress record ("Preparing modules for first use") is never

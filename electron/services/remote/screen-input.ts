@@ -61,8 +61,14 @@ export interface InputHelper {
  * permission prompt (screen-share.ts) would run as administrator whatever is found there.
  */
 export const POWERSHELL = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+/**
+ * The environment for Windows PowerShell, without PSModulePath: one inherited from PowerShell 7 (Trace started from its
+ * window, or GitHub's runners) points it at modules it cannot load, so Get-Acl, Get-AuthenticodeSignature and the
+ * like fail as not found. Without one, Windows PowerShell uses its own.
+ */
+export const windowsPowerShellEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'));
 /** The helper as a process of this one: it presses with this process's rights. */
-export const localHelper = (): InputHelper => spawn(POWERSHELL, helperArguments(), { windowsHide: true });
+export const localHelper = (): InputHelper => spawn(POWERSHELL, helperArguments(), { windowsHide: true, env: windowsPowerShellEnv() });
 /**
  * The protected helper's pipe (native/trace-input.c, from 1.46), which the administrator task runs from Program Files,
  * so the input also reaches apps running as administrator: the same lines. When it is not there, `fallback` (this
