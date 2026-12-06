@@ -1534,9 +1534,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.updates, (_owner, payload) => updates!.execute(payload));
   handle(IPC_CHANNELS.hub, async (_owner, payload) => {
     if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Local integrations require a writable storage folder.');
-    const result = await hub.executeAsync(payload);
-    // A saved setting takes effect now: the sign-in entry, and the tray (Keep running when the window is closed).
-    if ((payload as { action?: unknown } | null)?.action === 'save-preferences') { applyLoginItem(true); try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } }
+    const signIn = openAtLogin(); const result = await hub.executeAsync(payload);
+    // A saved setting takes effect now: the sign-in entry, and the tray (Keep running when the window is closed). The
+    // entry only when Open Trace when you sign in changed, so one turned off in Windows' Startup apps stays off.
+    if ((payload as { action?: unknown } | null)?.action === 'save-preferences') { if (openAtLogin() !== signIn) applyLoginItem(true); try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } }
     return result;
   });
   handle(IPC_CHANNELS.openRepository, (owner, payload) => repositoryFiles.open(owner, payload));
