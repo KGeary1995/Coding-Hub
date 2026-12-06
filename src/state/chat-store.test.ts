@@ -177,4 +177,34 @@ describe('chat threads', () => {
     event({ type: 'assistant', messageId: 'a2', blocks: [{ type: 'tool', id: 't3', name: 'Bash', input: {} }] }); chatEnded('s');
     expect(useChatStore.getState().threads.s.results.t3).toMatchObject({ ended: true });
   });
+  describe('subagents', () => {
+    const agents = () => useChatStore.getState().threads.s.agents ?? {};
+    const step = (parentId: string, index: number, text = `step ${index}`) => event({ type: 'subagent', parentId, index, step: { kind: 'text', text } });
+    it('keeps each subagent’s steps apart, under its Agent call, and ends it with its call’s result', () => {
+      step('a', 0); step('b', 0); step('a', 1);
+      expect(agents().a).toEqual({ steps: [{ kind: 'text', text: 'step 0' }, { kind: 'text', text: 'step 1' }], first: 0, ended: false });
+      expect(agents().b.steps).toHaveLength(1);
+      // A subagent's own steps are not the agent's messages.
+      expect(items()).toEqual([]);
+      event({ type: 'tool-result', toolUseId: 'a', text: 'report', isError: false, image: false });
+      expect(agents().a.ended).toBe(true); expect(agents().b.ended).toBe(false);
+      // A background subagent's call returned as it started: a later step shows it at work again.
+      step('a', 2); expect(agents().a.ended).toBe(false);
+    });
+    it('keeps a subagent’s last 200 steps, counting those before, and does not add a step twice', () => {
+      for (let index = 0; index < 250; index++) step('a', index);
+      expect(agents().a.steps).toHaveLength(200); expect(agents().a.first).toBe(50); expect(agents().a.steps[0]).toEqual({ kind: 'text', text: 'step 50' });
+      step('a', 120, 'again'); expect(agents().a.steps.at(-1)).toEqual({ kind: 'text', text: 'step 249' });
+      // A phone that joins late gets the last steps only: the count starts where they do.
+      chatStarted('s', 'r', false); step('c', 180); expect(agents().c).toMatchObject({ first: 180, steps: [{ text: 'step 180' }] });
+      // A kind of step a newer linked computer might send is left out.
+      event({ type: 'subagent', parentId: 'c', index: 181, step: { kind: 'plan' } as never }); expect(agents().c.steps).toHaveLength(1);
+    });
+    it('ends every subagent when the reply or the run ends, keeping the thread object when none runs', () => {
+      step('a', 0); step('b', 0); event({ type: 'done', isError: false, error: null });
+      expect(Object.values(agents()).map((agent) => agent.ended)).toEqual([true, true]);
+      const before = agents(); event({ type: 'settled' }); expect(agents()).toBe(before);
+      step('a', 1); chatEnded('s'); expect(agents().a.ended).toBe(true);
+    });
+  });
 });

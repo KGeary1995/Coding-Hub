@@ -39,7 +39,7 @@ export function SidePanel({ leadId, side, thread, onAdd }: { leadId: string; sid
     </header>
     <div className="side-chat-thread chat-thread" ref={scroller} role="log" aria-label="Side question conversation" aria-live="polite">
       {!thread.items.length && <p className="chat-notice">{side.status === 'starting' ? 'Copying the conversation…' : side.status === 'exited' ? 'This side chat has stopped.' : 'Ask about this conversation. Your question and its answer stay here.'}</p>}
-      {thread.items.map((item) => <Item key={item.id} item={item} results={thread.results} agent={agent} engine={side.engine} answer={answer} view={() => {}} />)}
+      {thread.items.map((item) => <Item key={item.id} item={item} results={thread.results} agents={thread.agents} agent={agent} engine={side.engine} answer={answer} view={() => {}} />)}
       {thread.busy && <p className="chat-working"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{agent} is answering</p>}
       {(error || side.error) && <p className="chat-notice error" role="alert">{error || side.error}</p>}
     </div>

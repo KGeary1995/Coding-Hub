@@ -1,4 +1,4 @@
-import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
+import { SUBAGENT_REPLAY_STEPS, type ChatEnvelope, type ChatEvent } from '../../../shared/chat';
 import type { ChatReplay } from '../../../shared/remote';
 
 /** Per chat channel: its current run's last events, at most this many and this much JSON. */
@@ -6,6 +6,8 @@ export const CHAT_REPLAY_EVENTS = 300; export const CHAT_REPLAY_BYTES = 2 * 1024
 /** A resumed chat's `history` event is trimmed from its oldest messages to this, so it cannot push out the live run. */
 const HISTORY_BYTES = 1024 * 1024;
 const CHANNELS = 32;
+/** The most subagent steps a channel's replay keeps, of all its subagents together. */
+const SUBAGENT_REPLAY_ALL = CHAT_REPLAY_EVENTS / 3;
 interface Kept { event: ChatEvent; size: number }
 
 /**
@@ -32,6 +34,12 @@ export class ChatReplayBuffer {
     if (event.type === 'assistant') this.remove(entry, (kept) => kept.event.type === 'delta' && kept.event.messageId === event.messageId);
     // Only the latest Round Table state matters to a viewer that joins later.
     if (event.type === 'table') this.remove(entry, (kept) => kept.event.type === 'table');
+    // A subagent's last steps only, and a third of the replay for all of them: hundreds would push the conversation itself out.
+    if (event.type === 'subagent') {
+      const steps = entry.events.filter((kept) => kept.event.type === 'subagent'); const own = steps.filter((kept) => kept.event.type === 'subagent' && kept.event.parentId === event.parentId);
+      const oldest = new Set([...own.slice(0, Math.max(0, own.length - SUBAGENT_REPLAY_STEPS + 1)), ...steps.slice(0, Math.max(0, steps.length - SUBAGENT_REPLAY_ALL + 1))]);
+      if (oldest.size) this.remove(entry, (kept) => oldest.has(kept));
+    }
     const kept = event.type === 'history' ? fitHistory(event) : event;
     const size = JSON.stringify(kept).length; entry.events.push({ event: kept, size }); entry.bytes += size; this.trim(entry);
   }

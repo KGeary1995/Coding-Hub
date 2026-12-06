@@ -21,6 +21,12 @@ export type ChatEvent =
   | { type: 'assistant'; messageId: string; blocks: ChatBlock[] }
   /** What a tool returned, shortened for display. */
   | { type: 'tool-result'; toolUseId: string; text: string; isError: boolean; image: boolean }
+  /**
+   * A step of a subagent's work (Claude chats): `parentId` is the id of the Agent call that started it, `index` the step's
+   * place among that subagent's steps (from 0), so a thread that kept only the last ones knows how many came before.
+   * A Trace that does not know it leaves the thread as it is.
+   */
+  | { type: 'subagent'; parentId: string; index: number; step: SubagentStep }
   /** Claude asks to use a tool the permission settings do not already allow. */
   | { type: 'permission'; requestId: string; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean;
     /** The tool's own name when the name shown (Claude's display name) differs: a Round Table declines edits by either. */
@@ -198,6 +204,43 @@ export type ChatRequest =
 
 /** The longest piece of a tool's output shown in the thread; the rest stays in Claude's own transcript. */
 export const TOOL_RESULT_LIMIT = 4000;
+
+/**
+ * What a subagent did, under the Agent call that started it: what it wrote, a tool it called (its name and the one line
+ * its card would show, not its input) or what a tool returned. Its thinking and its streamed text are not sent.
+ */
+export type SubagentStep =
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; id: string; name: string; summary: string }
+  | { kind: 'result'; toolUseId: string; text: string; isError: boolean };
+/**
+ * A subagent's steps are many and only glanced at, so they are kept smaller than the agent's own: each text or result at
+ * most SUBAGENT_TEXT_LIMIT characters, a tool's summary SUBAGENT_SUMMARY_LIMIT, and a thread keeps a subagent's last
+ * SUBAGENT_STEPS steps (a phone opening the chat later gets its last SUBAGENT_REPLAY_STEPS, chat-replay.ts).
+ */
+export const SUBAGENT_TEXT_LIMIT = 1000; export const SUBAGENT_SUMMARY_LIMIT = 300; export const SUBAGENT_STEPS = 200; export const SUBAGENT_REPLAY_STEPS = 20;
+/** A tool's output cut to `limit` characters, saying how much more there was. */
+export const shortenText = (value: string, limit = TOOL_RESULT_LIMIT) => value.length > limit ? value.slice(0, limit) + `\n… ${(value.length - limit).toLocaleString('en-US')} more characters` : value;
+
+/** One line saying what a tool call does: the command, the file, the search, the address. */
+/** `input` may be missing or not an object in an event from a linked computer on another version: read as none. */
+export function toolSummary(name: string, given: unknown) {
+  const input: Record<string, unknown> = given && typeof given === 'object' ? given as Record<string, unknown> : {};
+  const value = (key: string) => typeof input[key] === 'string' ? input[key] as string : '';
+  const short = (path: string) => path.split(/[\\/]/).slice(-3).join('/');
+  // Codex's and Gemini CLI's commands are named Shell: in full too (a command cut at 120 characters is not one to approve).
+  if ((name === 'Bash' || name === 'Shell') && value('command')) return value('command');
+  // Codex's file-change approvals name the files (the description gives only their names, without folders).
+  if (Array.isArray(input.files) && input.files.every((item) => typeof item === 'string')) return input.files.join('\n');
+  if (['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return short(value('file_path') || value('notebook_path'));
+  if (name === 'Grep') return `${value('pattern')}${value('path') ? ` in ${short(value('path'))}` : ''}`;
+  if (name === 'Glob') return value('pattern');
+  if (name === 'WebFetch') return value('url');
+  if (name === 'WebSearch') return value('query');
+  if (name === 'Task' || name === 'Agent') return value('description');
+  if (name === 'TodoWrite') return 'updates the task list';
+  return Object.values(input).find((item): item is string => typeof item === 'string')?.slice(0, 120) ?? '';
+}
 
 /** A question Claude Code's AskUserQuestion asks: its options, and whether several may be chosen. */
 export interface ChatQuestion { question: string; header: string; options: { label: string; description: string }[]; multiSelect: boolean }

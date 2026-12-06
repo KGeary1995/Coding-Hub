@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { TOOL_RESULT_LIMIT, type ChatBlock, type ChatEvent, type ChatImage } from '../../../shared/chat';
+import { shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type SubagentStep } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
@@ -21,7 +21,9 @@ const acceptsEdits = (item: unknown) => (item as { mode?: unknown } | null)?.mod
  * (accept-edits mode covers only the working folders). Rules or folders saved to settings files are not what the person chose.
  */
 const allowsEdits = (item: unknown) => { const entry = item as { type?: unknown; destination?: unknown } | null; return acceptsEdits(item) || (entry?.type === 'addDirectories' && entry.destination === 'session'); };
-const shorten = (value: string) => value.length > TOOL_RESULT_LIMIT ? value.slice(0, TOOL_RESULT_LIMIT) + `\n… ${(value.length - TOOL_RESULT_LIMIT).toLocaleString('en-US')} more characters` : value;
+const shorten = (value: string, limit = TOOL_RESULT_LIMIT) => shortenText(value, limit);
+/** A tool result's text parts, joined (its images are only counted). */
+const resultText = (content: unknown) => (Array.isArray(content) ? content as { type?: string; text?: unknown }[] : [{ type: 'text', text: content }]).filter((part) => part?.type === 'text').map((part) => text(part.text)).join('\n');
 
 /**
  * One chat run's conversation with Claude Code over stdin/stdout, one JSON object per line. Claude's messages become
@@ -162,8 +164,9 @@ export class ClaudeStream implements ChatStream {
 
   private read(message: Record<string, unknown>) {
     const type = message.type;
-    // A subagent's messages carry its Agent call's id (the main agent's carry null): not the agent's own words. The Agent call and its result are the main agent's.
-    if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) return;
+    // A subagent's messages carry its Agent call's id (the main agent's carry null): not the agent's own words, but its
+    // subagent's steps, shown under that call's card. The Agent call and its result are the main agent's.
+    if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) { this.subagent(text(message.parent_tool_use_id), message); return; }
     if (type === 'control_response') {
       const response = message.response as { subtype?: string; request_id?: unknown; error?: unknown } | undefined; const id = text(response?.request_id);
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
@@ -269,6 +272,23 @@ export class ClaudeStream implements ChatStream {
       this.emit({ type: 'done', isError, error: isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null , ...this.stillOpen() });
     }
   }
+  /**
+   * A subagent's message, as steps under its Agent call: its text and tool calls (a summary line, not the input, which
+   * can be a whole file) and its tool results, each cut short. Its thinking, its streamed pieces and the prompt it was
+   * given (a user message's text) are left out: a subagent may take hundreds of steps, and each goes to every phone too.
+   */
+  private subagent(parentId: string, message: Record<string, unknown>) {
+    const steps: SubagentStep[] = [];
+    for (const raw of ((message.message as { content?: unknown[] } | undefined)?.content ?? [])) {
+      const block = raw as { type?: string; text?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
+      if (message.type === 'assistant' && block?.type === 'text' && text(block.text).trim()) steps.push({ kind: 'text', text: shorten(text(block.text), SUBAGENT_TEXT_LIMIT) });
+      else if (message.type === 'assistant' && block?.type === 'tool_use') steps.push({ kind: 'tool', id: text(block.id), name: text(block.name), summary: toolSummary(text(block.name), block.input).slice(0, SUBAGENT_SUMMARY_LIMIT) });
+      else if (message.type === 'user' && block?.type === 'tool_result') steps.push({ kind: 'result', toolUseId: text(block.tool_use_id), text: shorten(resultText(block.content), SUBAGENT_TEXT_LIMIT), isError: block.is_error === true });
+    }
+    for (const step of steps) { const index = this.subagentSteps.get(parentId) ?? 0; this.subagentSteps.set(parentId, index + 1); this.emit({ type: 'subagent', parentId, index, step }); }
+  }
+  /** How many steps each subagent has sent, by its Agent call's id. */
+  private subagentSteps = new Map<string, number>();
   /**
    * (Re)starts the wait for the result a held `done` is for. It ends the turn only after HELD_DONE_MS without a sign of
    * work, and never while an approval waits for the person (that turn is still going).
