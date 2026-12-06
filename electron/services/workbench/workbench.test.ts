@@ -124,6 +124,24 @@ describe('backup and restore integrity', () => {
     const kept = await unconfirmed.execute({ action: 'backup-create', includeLogs: false }) as any;
     await expect(unconfirmed.execute({ action: 'backup-delete', id: kept.record.id })).rejects.toMatchObject({ code: 'BACKUP_DELETE_UNAVAILABLE' }); expect(fs.existsSync(path.join(active, 'backups', kept.record.id + '.hub-backup.gz'))).toBe(true);
   });
+  it('copies memory notes the memory server moves to archive/ or removes while the backup reads them', async () => {
+    const root = fixture(); const active = path.join(root, 'data'); const project = path.join(active, 'memory', 'proj'); fs.mkdirSync(project, { recursive: true });
+    const moved = randomUUID(); const removed = randomUUID(); const kept = randomUUID();
+    for (const id of [moved, removed, kept]) fs.writeFileSync(path.join(project, id + '.json'), JSON.stringify({ id }));
+    // As MemoryService.makeRoom (another process) would, between the backup listing the folder and reading the file.
+    const stat = fs.promises.stat; const raced = new Set<string>();
+    const spy = vi.spyOn(fs.promises, 'stat').mockImplementation(async (file, ...rest) => {
+      const name = path.basename(String(file), '.json');
+      if (path.dirname(String(file)) === project && !raced.has(name)) { raced.add(name); if (name === moved) { fs.mkdirSync(path.join(project, 'archive'), { recursive: true }); fs.renameSync(String(file), path.join(project, 'archive', name + '.json')); } if (name === removed) fs.rmSync(String(file)); }
+      return (stat as (...args: unknown[]) => Promise<fs.Stats>)(file, ...rest);
+    });
+    const service = new Backups(active, active, path.join(root, 'profile'), '1.6.0', { ready: async () => {}, exportFile: async () => null, importFile: async () => null, confirmRestore: async () => true });
+    try {
+      const created = await service.execute({ action: 'backup-create', includeLogs: false }) as any; expect(created.record.files).toBe(2);
+      spy.mockRestore(); const restored = await service.execute({ action: 'backup-restore', id: created.record.id }) as any;
+      expect(fs.existsSync(path.join(restored.restoredPath, 'memory/proj/archive', moved + '.json'))).toBe(true); expect(fs.existsSync(path.join(restored.restoredPath, 'memory/proj', kept + '.json'))).toBe(true);
+    } finally { spy.mockRestore(); }
+  });
 });
 describe('native history and task scope', () => {
   it('discovers profile conversations without loading full prompts and validates resume identity and directories', async () => {
