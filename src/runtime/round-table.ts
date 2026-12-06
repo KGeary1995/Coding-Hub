@@ -33,6 +33,8 @@ export const tableOf = (sessionId: string): RoundTableState | null => useChatSto
 
 /** Leads whose seats are being added and started here, so restoreTables does not seat it a second time meanwhile. */
 const opening = new Set<string>();
+/** Leads whose seats changeSeats is changing: the host's table events do not replace the seats it saves (rememberTable). */
+const changing = new Set<string>();
 const live = (session: Session | null | undefined) => session?.status === 'running' || session?.status === 'starting';
 
 /** What the person set for a seat, as saved with the table: nothing is written for an empty field (the schema refuses an empty string). */
@@ -278,9 +280,13 @@ export function rememberTable(leadId: string, table: RoundTableState) {
   const seats = table.seats?.map(({ sessionId, name, instructions, duties }) => ({ session: sessionId, ...(name ? { name } : {}), ...(instructions ? { instructions } : {}), ...(duties?.length ? { duties } : {}) }));
   const saved = { partner: table.partner.sessionId, driver: table.driver, rounds: table.rounds, ...(seats?.length ? { seats } : {}), ...(table.driverSeat ? { driverSeat: table.driverSeat } : {}), ...(table.kind === 'hierarchy' ? { kind: 'hierarchy' as const, ...(table.planner ? { planner: table.planner.sessionId } : {}), ...(table.chain ? { chain: table.chain } : {}) } : {}), ...(table.findings?.length ? { findings: table.findings } : {}), ...(table.waiting !== undefined ? { waiting: table.waiting } : {}), ...(table.waitingImages?.length ? { waitingImages: table.waitingImages } : {}) };
   useWorkspaceStore.setState((state) => {
-    const lead = state.sessions.find((session) => session.id === leadId);
-    if (!lead || (lead.roundTable && sameRecord(lead.roundTable, saved))) return state;
-    const sessions = state.sessions.map((session) => session.id === leadId ? { ...session, roundTable: saved } : session);
+    const lead = state.sessions.find((session) => session.id === leadId); const was = lead?.roundTable;
+    // While changeSeats is under way the host publishes the new seats before it replies: the seats stay as that change
+    // keeps them until it saves them itself, so a removed seat still running stays hidden and no tile moves meanwhile.
+    const record: TableRecord = was && changing.has(leadId) ? { ...saved, partner: was.partner, seats: was.seats, driverSeat: was.driverSeat, planner: was.planner } : saved;
+    for (const key of ['seats', 'driverSeat', 'planner'] as const) if (record[key] === undefined) delete record[key];
+    if (!lead || (was && sameRecord(was, record))) return state;
+    const sessions = state.sessions.map((session) => session.id === leadId ? { ...session, roundTable: record } : session);
     // A seat added as a channel (a table opened from a phone) is hidden now: its tile goes.
     return { sessions, tiles: fitTiles(sessions, state.tiles, state.layoutMode) };
   });
@@ -421,6 +427,7 @@ export async function changeSeats(leadId: string, plan: SeatPlan): Promise<strin
     useWorkspaceStore.setState((state) => ({ sessions: [...state.sessions, ...added].map((session) => session.id === leadId && session.roundTable ? { ...session, roundTable: { ...session.roundTable, seats: [...savedSeats(session.roundTable, leadId), ...added.map((seat) => ({ session: seat.id }))] } } : session) }));
     opening.add(leadId);
   }
+  changing.add(leadId);
   try {
     if (added.length) {
       await Promise.all(added.map((session) => startSession(session.id)));
@@ -451,7 +458,7 @@ export async function changeSeats(leadId: string, plan: SeatPlan): Promise<strin
     const restart = seats.flatMap((seat) => { const session = seat.session ? known.get(seat.session) : null; return session && isAgentConfig(session.config) && session.config.model !== seat.model ? [{ session, model: seat.model }] : []; });
     if (!problem && restart.length) problem = await restartWithModels(leadId, restart);
     return problem;
-  } finally { if (added.length) { opening.delete(leadId); restoreTables(); } }
+  } finally { changing.delete(leadId); if (added.length) { opening.delete(leadId); restoreTables(); } }
 }
 
 /** Stops each of these seats, sets its model and starts it again (the lead's restart takes every hidden seat with it). The error message, or null. */

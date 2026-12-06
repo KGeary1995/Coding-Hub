@@ -409,6 +409,24 @@ describe('Round Tables of any number of seats', () => {
       expect(seatsRequest(chats).seats.map((seat) => seat.sessionId)).toEqual([lead.id, second.session]); expect(seen).toEqual([0]);
       expect(stops).toEqual([third.session]); expect(find(third.session)).toBeUndefined(); expect(find(lead.id)!.roundTable!.seats).toHaveLength(2);
     });
+    it('keeps a removed seat hidden, and the tiles as they are, while the host publishes the new seats before it replies', async () => {
+      const { codingHub, chats, stops, lead, first, second } = await opened();
+      await changeSeats(lead.id, { seats: [first, second, { engine: 'claude', model: '' }] }); const third = tableSeats(lead.id)[2]; chats.length = 0;
+      const tiles = () => useWorkspaceStore.getState().tiles.map((tile) => tile.sessionId); const before = tiles(); const during: { seats: number; tiles: string[] }[] = [];
+      codingHub.chat.mockImplementation(async (request: { action: string }) => {
+        chats.push(request);
+        if (request.action === 'table-seats') {
+          // As the host does in setSeats: the table, with its new seats, is published before the reply.
+          const seats = (request as unknown as { seats: { sessionId: string; runId: string }[] }).seats.map((seat, index) => ({ ...seat, engine: index ? 'codex' as const : 'claude' as const }));
+          rememberTable(lead.id, { partner: { sessionId: second.session, runId: seats[1].runId, engine: 'codex' }, driver: 'claude', rounds: 1, round: 0, phase: 'idle', agreed: false, seats, driverSeat: lead.id });
+          during.push({ seats: find(lead.id)!.roundTable!.seats!.length, tiles: tiles() });
+        }
+        return { ok: true };
+      });
+      expect(await changeSeats(lead.id, { seats: [first, second] })).toBeNull();
+      expect(during).toEqual([{ seats: 3, tiles: before }]); expect(tiles()).toEqual(before);
+      expect(stops).toEqual([third.session]); expect(find(lead.id)!.roundTable!.seats!.map((seat) => seat.session)).toEqual([lead.id, second.session]);
+    });
     it('puts everything back when the host refuses: the seats just added are stopped and removed', async () => {
       const { codingHub, stops, lead, first, second } = await opened(); const before = find(lead.id)!.roundTable;
       codingHub.chat.mockImplementation(async () => ({ ok: false, error: { message: 'The table is working. Wait for it to finish.' } }));
