@@ -50,7 +50,13 @@ describe('where a zoom key is Trace’s', () => {
     expect(zoomKeyIsTrace(inside('[contenteditable="true"]'))).toBe(false); expect(zoomKeyIsTrace(inside('[contenteditable=""]'))).toBe(false);
     expect(zoomKeyIsTrace(inside('.linked-screen'))).toBe(false); expect(zoomKeyIsTrace(inside('.linked-screen', '.xterm', 'textarea'))).toBe(false);
   });
+  it('is on a checkbox, a radio button, a slider or a button, where nothing is typed; not in a text, number or search field', () => {
+    for (const type of ['checkbox', 'radio', 'range', 'color', 'button', 'submit']) expect(zoomKeyIsTrace(input(type))).toBe(true);
+    for (const type of ['text', 'number', 'search', 'password', 'email', 'url', 'date']) expect(zoomKeyIsTrace(input(type))).toBe(false);
+  });
 });
 
+/** An input of this type (as the DOM gives it, lower case) that has the focus. */
+function input(type: string) { return { closest: (selector: string) => selector.split(', ').includes('input') ? { tagName: 'INPUT', type } : null } as unknown as Element; }
 /** The window itself as an event's target (nothing focused): it has no `closest`. */
 function window_() { return {} as EventTarget; }

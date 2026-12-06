@@ -30,5 +30,9 @@ export function stepScale(scale: number, step: ScaleStep): number {
 export function zoomKeyIsTrace(target: EventTarget | null): boolean {
   const element = target as Element | null; if (typeof element?.closest !== 'function') return true;
   if (element.closest('.linked-screen')) return false;
-  return Boolean(element.closest('.xterm')) || !element.closest('input, textarea, [contenteditable="true"], [contenteditable=""]');
+  if (element.closest('.xterm')) return true;
+  const field = element.closest('input, textarea, [contenteditable="true"], [contenteditable=""]');
+  return !field || (field.tagName === 'INPUT' && UNTYPED.has((field as HTMLInputElement).type));
 }
+/** Input types nobody types in (a checkbox, a slider, a button): a zoom key pressed on one is Trace's. */
+const UNTYPED = new Set(['checkbox', 'radio', 'range', 'color', 'file', 'button', 'submit', 'reset', 'image']);
