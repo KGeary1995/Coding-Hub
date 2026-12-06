@@ -12,7 +12,7 @@ import { useHubStore } from '../../state/hub-store';
 import { IdleCompact } from './IdleCompact';
 import { lookOf, useAgentLook, useAgentStore } from '../../state/agent-store';
 import { channelToday } from '../../state/channel-state';
-import { agentsToSeat, archiveFindings, forgetTable, hierarchyDetached, leadAnswers, reopenTable, seatAgents, TABLE_FULL, tableRequest } from '../../runtime/round-table';
+import { agentsToSeat, archiveFindings, forgetTable, hierarchyDetached, leadAnswers, reopenTable, seatAgents, TABLE_FULL, tableClosedFor, tableRequest } from '../../runtime/round-table';
 import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
@@ -150,6 +150,8 @@ export function ChatView({ session }: { session: Session }) {
     // @Codex, @Gemini or an added agent not at this chat yet (from 1.59.1): seated first, with the conversation so far, it
     // then answers this message alone. Not at a hierarchy table, whose seats keep their steps; and not while an agent
     // here is replying, since seating it would stop that reply.
+    // A saved table that is not open (a seat stopped): an @name for another agent stays in the box until it is reopened.
+    const closedWhy = hierarchy ? null : tableClosedFor(session.id, message); if (closedWhy) { setError(closedWhy); return; }
     const seating = hierarchy ? [] : agentsToSeat(session.id, message);
     if (seating.length && (chat.busy || threads.some((thread) => thread.busy))) { setError(`Send this once the reply under way has finished: Trace then adds ${seating.length === 1 ? 'that agent' : 'those agents'} to this chat.`); return; }
     // This chat shows as working only if the message is for its agent: not one for other seats ("@Codex …"), at a table or one opened for it.

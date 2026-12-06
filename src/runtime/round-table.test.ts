@@ -5,7 +5,7 @@ import { savedWorkspaceSchema } from '../../shared/schemas';
 import { arrangeTiles, channelNumber, channelsFullNote, channelsOf, createSession, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
 import { channelAlerts } from '../state/channel-state';
 import { useChatStore } from '../state/chat-store';
-import { agentsToSeat, changeSeats, forgetTable, hierarchyDetached, leadAnswers, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatRoom, startTable, tableDetached, tableSeats } from './round-table';
+import { agentsToSeat, changeSeats, forgetTable, hierarchyDetached, leadAnswers, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatAgents, seatRoom, startTable, tableClosedFor, tableDetached, tableSeats } from './round-table';
 import { useAgentStore } from '../state/agent-store';
 import type { TablePreset } from '../../shared/table-seats';
 import { closeChannel, remoteControl, startSession, stopSession } from './use-native-host';
@@ -477,6 +477,15 @@ describe('agents an @name calls into a chat (from 1.59.1)', () => {
     const { lead, partner } = seated();
     useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === lead.id ? { ...session, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2, seats: [{ session: lead.id }, { session: partner.id }] } } : session) }));
     expect(agentsToSeat(lead.id, '@Codex check it')).toEqual([]); expect(agentsToSeat(lead.id, '@Gemini check it')).toEqual([{ engine: 'gemini', model: '' }]);
+  });
+  it('refuses an @name for another agent while the saved table is not open, before starting any seat', async () => {
+    const { lead, partner } = seated(); const { codingHub } = host();
+    useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === lead.id ? { ...session, status: 'running' as const, runId: RUN_A, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2, seats: [{ session: lead.id }, { session: partner.id }] } } : session) }));
+    expect(await seatAgents(lead.id, [{ engine: 'gemini', model: '' }])).toMatch(/^Reopen the Round Table first/);
+    expect(codingHub.startSession).not.toHaveBeenCalled(); expect(useWorkspaceStore.getState().sessions).toHaveLength(2);
+    // Codex is a stopped seat: "@Codex" would reach Claude alone; "@Gemini" would start a seat no table takes.
+    expect(tableClosedFor(lead.id, '@Codex check it')).toMatch(/^Reopen/); expect(tableClosedFor(lead.id, '@Gemini check it')).toMatch(/^Reopen/);
+    expect(tableClosedFor(lead.id, 'check it')).toBeNull(); expect(tableClosedFor(lead.id, '@Claude check it')).toBeNull();
   });
   it('leaves the lead idle for a message to other seats only: no reply of its own would end its turn', () => {
     const { lead, partner, table } = seated();

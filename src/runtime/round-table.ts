@@ -127,6 +127,18 @@ export function agentsToSeat(leadId: string, text: string): TablePresetSeat[] {
   }
   return wanted;
 }
+const REOPEN_FIRST = 'Reopen the Round Table first: it is not open while one of its agents is stopped, so a message to another agent cannot reach it. Without an @name, a message goes to this agent alone.';
+/**
+ * Why a message cannot be sent from a chat whose saved discussion table is not open, or null: one whose @names call
+ * another seat, or an agent to seat, would otherwise go to the lead alone, or start a seat no table takes.
+ */
+export function tableClosedFor(leadId: string, text: string): string | null {
+  const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId);
+  const tokens = leadingMentions(text); if (!lead?.roundTable || lead.roundTable.kind === 'hierarchy' || tableOf(leadId) || !tokens.length) return null;
+  const seats = presentSeats(lead); const names = seatNames(seats, 'discussion');
+  const others = tokens.some((token) => { const found = mentionedSeats(`@${token}`, seats, names); return found !== null && 'seats' in found && found.seats.some((index) => index > 0); });
+  return others || agentsToSeat(leadId, text).length ? REOPEN_FIRST : null;
+}
 /** A seat as an @name finds it (shared/table-seats.ts): its agent, a custom agent's name, and its own name. */
 const mentionable = (seat: TablePresetSeat) => ({ engine: seat.engine, ...(seat.engine === 'custom' && seat.agent ? { agentName: lookOf(useAgentStore.getState().agents, seat.agent).name } : {}), ...(seat.name ? { name: seat.name } : {}) });
 /** Who sits at a chat now, the lead first: its table's seats (the open table's, as the host names them, or as saved), or the chat's own agent alone. */
@@ -154,6 +166,8 @@ export function leadAnswers(leadId: string, text: string, seating: readonly Tabl
  */
 export async function seatAgents(leadId: string, seats: TablePresetSeat[]): Promise<string | null> {
   const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId); if (!lead) return 'This chat is gone.';
+  // A saved table that is not open (a seat stopped) has nothing to send the message to: a seat started for it would run unseen.
+  if (lead.roundTable && lead.roundTable.kind !== 'hierarchy' && !tableOf(leadId)) return REOPEN_FIRST;
   if (!lead.roundTable) {
     const own = isAgentConfig(lead.config) ? { engine: engineOf(lead), model: lead.config.model, ...(lead.config.engine === 'custom' ? { agent: lead.config.agentId } : {}) } : { engine: engineOf(lead), model: '' };
     return openTable(leadId, { ...builtIn('discussion'), seats: [own, ...seats], driver: 0 });
