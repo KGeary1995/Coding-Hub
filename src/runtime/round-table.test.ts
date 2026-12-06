@@ -5,7 +5,7 @@ import { savedWorkspaceSchema } from '../../shared/schemas';
 import { arrangeTiles, channelNumber, channelsFullNote, channelsOf, createSession, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
 import { channelAlerts } from '../state/channel-state';
 import { useChatStore } from '../state/chat-store';
-import { agentsToSeat, changeSeats, forgetTable, hierarchyDetached, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatRoom, startTable, tableDetached, tableSeats } from './round-table';
+import { agentsToSeat, changeSeats, forgetTable, hierarchyDetached, leadAnswers, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatAgents, seatRoom, startTable, tableClosedFor, tableDetached, tableSeats } from './round-table';
 import { useAgentStore } from '../state/agent-store';
 import type { TablePreset } from '../../shared/table-seats';
 import { closeChannel, remoteControl, startSession, stopSession } from './use-native-host';
@@ -417,6 +417,24 @@ describe('Round Tables of any number of seats', () => {
       expect(seatsRequest(chats).seats.map((seat) => seat.sessionId)).toEqual([lead.id, second.session]); expect(seen).toEqual([0]);
       expect(stops).toEqual([third.session]); expect(find(third.session)).toBeUndefined(); expect(find(lead.id)!.roundTable!.seats).toHaveLength(2);
     });
+    it('keeps a removed seat hidden, and the tiles as they are, while the host publishes the new seats before it replies', async () => {
+      const { codingHub, chats, stops, lead, first, second } = await opened();
+      await changeSeats(lead.id, { seats: [first, second, { engine: 'claude', model: '' }] }); const third = tableSeats(lead.id)[2]; chats.length = 0;
+      const tiles = () => useWorkspaceStore.getState().tiles.map((tile) => tile.sessionId); const before = tiles(); const during: { seats: number; tiles: string[] }[] = [];
+      codingHub.chat.mockImplementation(async (request: { action: string }) => {
+        chats.push(request);
+        if (request.action === 'table-seats') {
+          // As the host does in setSeats: the table, with its new seats, is published before the reply.
+          const seats = (request as unknown as { seats: { sessionId: string; runId: string }[] }).seats.map((seat, index) => ({ ...seat, engine: index ? 'codex' as const : 'claude' as const }));
+          rememberTable(lead.id, { partner: { sessionId: second.session, runId: seats[1].runId, engine: 'codex' }, driver: 'claude', rounds: 1, round: 0, phase: 'idle', agreed: false, seats, driverSeat: lead.id });
+          during.push({ seats: find(lead.id)!.roundTable!.seats!.length, tiles: tiles() });
+        }
+        return { ok: true };
+      });
+      expect(await changeSeats(lead.id, { seats: [first, second] })).toBeNull();
+      expect(during).toEqual([{ seats: 3, tiles: before }]); expect(tiles()).toEqual(before);
+      expect(stops).toEqual([third.session]); expect(find(lead.id)!.roundTable!.seats!.map((seat) => seat.session)).toEqual([lead.id, second.session]);
+    });
     it('puts everything back when the host refuses: the seats just added are stopped and removed', async () => {
       const { codingHub, stops, lead, first, second } = await opened(); const before = find(lead.id)!.roundTable;
       codingHub.chat.mockImplementation(async () => ({ ok: false, error: { message: 'The table is working. Wait for it to finish.' } }));
@@ -485,5 +503,30 @@ describe('agents an @name calls into a chat (from 1.59.1)', () => {
     const { lead, partner } = seated();
     useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === lead.id ? { ...session, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2, seats: [{ session: lead.id }, { session: partner.id }] } } : session) }));
     expect(agentsToSeat(lead.id, '@Codex check it')).toEqual([]); expect(agentsToSeat(lead.id, '@Gemini check it')).toEqual([{ engine: 'gemini', model: '' }]);
+  });
+  it('refuses an @name for another agent while the saved table is not open, before starting any seat', async () => {
+    const { lead, partner } = seated(); const { codingHub } = host();
+    useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === lead.id ? { ...session, status: 'running' as const, runId: RUN_A, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2, seats: [{ session: lead.id }, { session: partner.id }] } } : session) }));
+    expect(await seatAgents(lead.id, [{ engine: 'gemini', model: '' }])).toMatch(/^Reopen the Round Table first/);
+    expect(codingHub.startSession).not.toHaveBeenCalled(); expect(useWorkspaceStore.getState().sessions).toHaveLength(2);
+    // Codex is a stopped seat: "@Codex" would reach Claude alone; "@Gemini" would start a seat no table takes.
+    expect(tableClosedFor(lead.id, '@Codex check it')).toMatch(/^Reopen/); expect(tableClosedFor(lead.id, '@Gemini check it')).toMatch(/^Reopen/);
+    expect(tableClosedFor(lead.id, 'check it')).toBeNull(); expect(tableClosedFor(lead.id, '@Claude check it')).toBeNull();
+  });
+  it('leaves the lead idle for a message to other seats only: no reply of its own would end its turn', () => {
+    const { lead, partner, table } = seated();
+    const open = (kind?: 'hierarchy') => useChatStore.setState({ threads: { [lead.id]: { runId: RUN_A, items: [], results: {}, busy: false, model: null, table: { ...table, ...(kind ? { kind } : {}), seats: [{ sessionId: lead.id, runId: RUN_A, engine: 'claude' }, { sessionId: partner.id, runId: RUN_B, engine: 'codex' }] } } } });
+    // A plain chat: its own agent answers, an @name for it included.
+    expect(leadAnswers(lead.id, '@Claude go on')).toBe(true); expect(leadAnswers(lead.id, 'hello')).toBe(true);
+    // A brand-new chat's first message calls Codex in: Codex alone answers it (the table opens with no summary to write).
+    expect(leadAnswers(lead.id, '@Codex is this right?', [{ engine: 'codex', model: '' }])).toBe(false);
+    expect(leadAnswers(lead.id, '@Claude @Codex compare', [{ engine: 'codex', model: '' }])).toBe(true);
+    open();
+    expect(leadAnswers(lead.id, '@Codex check it')).toBe(false); expect(leadAnswers(lead.id, 'check it')).toBe(true);
+    expect(leadAnswers(lead.id, '@Claude check it')).toBe(true); expect(leadAnswers(lead.id, '@Codex @Claude check it')).toBe(true);
+    // A name no seat has is refused by the table: it reaches nobody.
+    expect(leadAnswers(lead.id, '@Nobody check it')).toBe(false);
+    // A hierarchy's lead is made busy by its chain.
+    open('hierarchy'); expect(leadAnswers(lead.id, 'build it')).toBe(false);
   });
 });

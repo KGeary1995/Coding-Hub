@@ -144,6 +144,16 @@ export function mentionedSeats(text: string, seats: readonly { engine: SeatEngin
   return { seats: [...picked].sort((a, b) => a - b) };
 }
 
+/**
+ * Whether a discussion table's message goes to its lead (`seats[0]`, as the host orders them): one with no leading @name
+ * goes to every seat, one with @names only to the seats named (the host's RoundTables.to), and one naming a seat the table
+ * does not have to none (the host refuses it). The window marks the lead busy only then: no reply ends a turn it never had.
+ */
+export function leadAddressed(text: string, seats: readonly { engine: SeatEngine; agentName?: string; name?: string }[]): boolean {
+  const found = mentionedSeats(text, seats, seatNames(seats, 'discussion'));
+  return !found || ('seats' in found && found.seats.includes(0));
+}
+
 /** The @names a message starts with, as written ("@Codex, @Gemini: …" → Codex, Gemini); none when it starts otherwise. */
 export function leadingMentions(text: string): string[] {
   const start = /^\s*(?:@[\p{L}\p{N}_.-]+(?:\s+and\s+|[\s,;:&]+|$))+/iu.exec(text); if (!start) return [];

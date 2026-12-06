@@ -5,7 +5,7 @@ import { handoffRequest, type HubPreferences, type MemoryNote, type UsageRecord 
 import { LIMIT_THRESHOLD, usageFor } from '../state/channel-state';
 import { hiddenSeats, leadOf, useWorkspaceStore } from '../state/workspace-store';
 import { hubCall, useHubStore } from '../state/hub-store';
-import { chatFailed, chatSent, useChatStore } from '../state/chat-store';
+import { chatBusy, chatFailed, chatSent, chatWithdrawn, useChatStore } from '../state/chat-store';
 import { submitTerminal } from './terminals';
 import { contextShare, handoffHandled, handoffPhase, setHandoffPhase, tableLeadOf, useHandoffStore } from '../state/handoff-store';
 import { channelDirectory } from '../state/channel-names';
@@ -78,9 +78,12 @@ async function compactAfterHandoff(session: Session, sessions: Session[]): Promi
   // Refused as busy (the terminal could not take it, or a turn started first): tried again when the next turn ends.
   if (!session.config.chat) { const sent = await submitTerminal(session.id, '/compact'); if (sent) setHandoffPhase(session.id, runId, 'compacted'); else waiting.set(runId, { ...pending, saved: true }); return sent; }
   if (!window.codingHub) return false;
-  chatSent(session.id, '/compact', []);
+  const sent = chatSent(session.id, '/compact', []);
   const result = await window.codingHub.chat({ action: 'compact', sessionId: session.id, runId }).catch(() => null);
-  if (!result?.ok) { chatFailed(session.id, result && !result.ok ? result.error.message : 'The conversation could not be compacted.'); if (result && !result.ok && result.error.code === 'CHAT_BUSY') waiting.set(runId, { ...pending, saved: true }); return false; }
+  // A turn started first (the person wrote meanwhile): tried again when it ends. The /compact leaves the thread with no
+  // error line, and that turn still shows as working.
+  if (result && !result.ok && result.error.code === 'CHAT_BUSY') { chatWithdrawn(session.id, sent); waiting.set(runId, { ...pending, saved: true }); return false; }
+  if (!result?.ok) { chatFailed(session.id, result && !result.ok ? result.error.message : 'The conversation could not be compacted.'); return false; }
   setHandoffPhase(session.id, runId, 'compacted'); return true;
 }
 
@@ -96,9 +99,9 @@ export async function askForHandoff(sessionId: string, wait = 1500): Promise<boo
   if (asked.has(runId) || !handoffDue(session, sessions, usage, useHubStore.getState().preferences)) return false;
   asked.add(runId); waiting.set(runId, { at: Date.now(), turns: 0 }); const text = handoffRequest(Math.round(contextShare(usage) * 100));
   if (isChatEngineConfig(session.config) && session.config.chat && window.codingHub) {
-    chatSent(session.id, text, []);
+    const settles = !chatBusy(session.id); chatSent(session.id, text, []);
     const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId, text, images: [] }).catch(() => null);
-    if (!result?.ok) { chatFailed(session.id, result && !result.ok ? result.error.message : 'The handoff request could not be sent.'); asked.delete(runId); return false; }
+    if (!result?.ok) { chatFailed(session.id, result && !result.ok ? result.error.message : 'The handoff request could not be sent.', settles); asked.delete(runId); return false; }
     setHandoffPhase(session.id, runId, 'asked'); return true;
   }
   const sent = await submitTerminal(session.id, text); if (!sent) asked.delete(runId); else setHandoffPhase(session.id, runId, 'asked');
