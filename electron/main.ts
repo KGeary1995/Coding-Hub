@@ -1667,7 +1667,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   if (!window) { dialog.showErrorBox('Trace could not start', 'Something stopped Trace from opening its window. Open Trace again; if this keeps happening, the lifecycle record in ~/.coding-hub/host-health.json can help find out why.'); app.quit(); }
 });
 
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+// While quitting, the window closing must not end Trace before the clean-up below has finished (summaries, storage):
+// that clean-up quits it itself.
+app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !quitting) app.quit(); });
 app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
@@ -1698,7 +1700,8 @@ app.on('before-quit', (event) => {
       if (choice === 'retry') { app.quit(); return false; }
       quitAborted();
       // Kept open after being opened again while this was asking: show a window rather than start another copy later.
-      if (reopenAfterQuit && (!window || window.isDestroyed())) createWindow(); reopenAfterQuit = false;
+      // Its window closed while it was quitting: on Windows and Linux, nothing else would show it.
+      if ((reopenAfterQuit || process.platform !== 'darwin') && (!window || window.isDestroyed())) createWindow(); reopenAfterQuit = false;
       return false;
     })
     .then(async (quit) => {
