@@ -42,7 +42,7 @@ import { macScreenLock } from './services/remote/screen-lock';
 import { POWERSHELL, windowsPowerShellEnv } from './services/remote/screen-input';
 import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSession, type HostResult, type SessionEvent } from '../shared/ipc';
 import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironment, hostEnvironment } from './services/cli/discovery';
-import { geminiConversationSince, geminiHome, geminiSubagents } from './services/cli/gemini-conversations';
+import { geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
@@ -453,8 +453,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // commands and tools itself (geminiAllows, gemini-stream.ts).
     const safe = preference((saved) => saved.safeActions !== false, true);
     if (!config.chat && permissionLevel(config) === 'edits' && info.supportsSettings && (safe || plugin)) {
-      let own: unknown = {}; try { own = (JSON.parse(fs.readFileSync(path.join(geminiHome(), 'settings.json'), 'utf8')) as { permissions?: unknown }).permissions; } catch { /* None saved. */ }
-      launch.args.push('--settings', geminiSafeSettings(own, plugin ? GEMINI_TOOL_RULES : [], safe));
+      launch.args.push('--settings', geminiSafeSettings(geminiPermissions(),plugin ? GEMINI_TOOL_RULES : [], safe));
     }
     return;
   }

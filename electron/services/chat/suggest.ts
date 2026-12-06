@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { cleanSuggestion } from '../../../shared/chat';
+import { geminiLockedSettings } from '../../../shared/safe-actions';
 import type { Executable } from '../cli/discovery';
+import { geminiPermissions } from '../cli/gemini-conversations';
 import { stopProcess } from '../cli/stop-process';
 import { spawnChatProcess, type ChatProcess } from './chat-process';
 
@@ -48,11 +50,20 @@ export function suggestionPrompt(ask: string, reply: string): string {
  * Codex runs with --ignore-user-config (sign-in still comes from CODEX_HOME), so the person's MCP servers in config.toml
  * are not started for every suggestion. `-c mcp_servers={}` does not do it: it merges into config.toml's servers
  * (codex-cli 0.171, checked 2026-12-06 with `codex mcp list` and the run's process tree, without a model request).
+ * agy has no such switch (1.5.25: `--settings` refuses `mcpServers` and `plugins`, and no flag turns them off), so its
+ * run is kept from acting instead: plan mode (a headless run otherwise starts in Auto mode, which edits and runs
+ * commands), the terminal sandbox (agy turns it off and asks instead where Windows or Linux has none), and
+ * geminiLockedSettings (`own`: the person's saved permissions), so every tool but a read asks, which print mode refuses.
  */
-export function suggestArgs(engine: SuggestEngine, prompt: string): { args: string[]; stdin: string | null } {
+export function suggestArgs(engine: SuggestEngine, prompt: string, own?: unknown): { args: string[]; stdin: string | null } {
   if (engine === 'codex') return { args: ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-s', 'read-only', '-m', SUGGEST_MODEL.codex.run, '--json', '-'], stdin: prompt };
-  return { args: ['-p', prompt, '--output-format', 'json', '--model', SUGGEST_MODEL.gemini.run, '--disable-slash-commands'], stdin: null };
+  return { args: ['-p', prompt, '--output-format', 'json', '--model', SUGGEST_MODEL.gemini.run, '--disable-slash-commands', '--mode', 'plan', '--sandbox', '--settings', geminiLockedSettings(own)], stdin: null };
 }
+/**
+ * The chat's environment without Trace's own variables (its memory key, its channel tools' address): Trace's agy plugin,
+ * which agy starts in every session, then offers no tools, so a suggestion run cannot reach the channel or its notes.
+ */
+export function suggestEnvironment(env: Record<string, string>): Record<string, string> { return Object.fromEntries(Object.entries(env).filter(([key]) => !key.toUpperCase().startsWith('CODING_HUB_'))); }
 
 const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -80,7 +91,8 @@ export function readSuggestion(engine: SuggestEngine, output: string): Suggestio
 
 /** The empty folder the runs work in. */
 function folder() { const dir = path.join(os.tmpdir(), 'trace-suggest'); fs.mkdirSync(dir, { recursive: true }); return dir; }
-export interface SuggestDependencies { spawn?: (file: string, args: string[], options: { cwd: string; env: Record<string, string> }) => ChatProcess; stop?: (child: ChatProcess, exit: Promise<void>) => Promise<unknown>; clean?: (executable: Executable, env: Record<string, string>, conversation: string) => void; timeoutMs?: number }
+/** `permissions`: the person's saved agy permissions (geminiPermissions), for a Gemini run's locked settings. */
+export interface SuggestDependencies { spawn?: (file: string, args: string[], options: { cwd: string; env: Record<string, string> }) => ChatProcess; stop?: (child: ChatProcess, exit: Promise<void>) => Promise<unknown>; clean?: (executable: Executable, env: Record<string, string>, conversation: string) => void; timeoutMs?: number; permissions?: () => unknown }
 /** Deletes the conversation agy saved for a suggestion, through agy itself (`conversations clean`). */
 function cleanGemini(executable: Executable, env: Record<string, string>, conversation: string) {
   execFile(executable.file, [...executable.prefixArgs, 'conversations', 'clean', '-y', conversation], { cwd: folder(), env, windowsHide: true, timeout: 20_000 }, () => {});
@@ -95,9 +107,9 @@ function cleanGemini(executable: Executable, env: Record<string, string>, conver
 export function suggest(engine: SuggestEngine, executable: Executable, env: Record<string, string>, prompt: string, done: (result: Suggestion | null) => void, dependencies: SuggestDependencies = {}): { cancel(): void } {
   let finished = false; let dropped = false; let output = ''; let timer: ReturnType<typeof setTimeout> | undefined;
   const finish =(result: Suggestion | null) => { if (finished) return; finished = true; clearTimeout(timer); done(result); };
-  const { args, stdin } = suggestArgs(engine, prompt);
+  const { args, stdin } = suggestArgs(engine, prompt, engine === 'gemini' ? (dependencies.permissions ?? geminiPermissions)() : undefined);
   let child: ChatProcess;
-  try { child = (dependencies.spawn ?? ((file, list, options) => spawnChatProcess(file, list, options)))(executable.file, [...executable.prefixArgs, ...args], { cwd: folder(), env: { ...env, ...executable.extraEnv } }); }
+  try { child = (dependencies.spawn ?? ((file, list, options) => spawnChatProcess(file, list, options)))(executable.file, [...executable.prefixArgs, ...args], { cwd: folder(), env: { ...suggestEnvironment(env), ...executable.extraEnv } }); }
   catch { finish(null); return { cancel() {} }; }
   let exited!: () => void; const exit = new Promise<void>((resolve) => { exited = resolve; });
   const stop = () => { void (dependencies.stop ?? ((process, ended) => stopProcess(process, ended)))(child, exit).catch(() => {}); };

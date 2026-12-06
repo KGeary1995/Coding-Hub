@@ -29,9 +29,19 @@ export const GEMINI_SAFE_COMMANDS: readonly string[] = [
  * agy 1.5.15 used the session's allow list instead of the saved one, so the saved allow, deny and ask lists are repeated.
  */
 export function geminiSafeSettings(own: unknown, allow: readonly string[] = [], safe = true): string {
-  const saved = (name: string) => { const list = own && typeof own === 'object' ? (own as Record<string, unknown>)[name] : undefined; return Array.isArray(list) ? list.filter((rule): rule is string => typeof rule === 'string') : []; };
-  const deny = saved('deny'); const ask = saved('ask');
-  return JSON.stringify({ permissions: { allow: [...new Set([...saved('allow'), ...(safe ? GEMINI_SAFE_COMMANDS.map((command) => `command(${command})`) : []), ...allow])], ...(deny.length ? { deny } : {}), ...(ask.length ? { ask } : {}) } });
+  const deny = savedRules(own, 'deny'); const ask = savedRules(own, 'ask');
+  return JSON.stringify({ permissions: { allow: [...new Set([...savedRules(own, 'allow'), ...(safe ? GEMINI_SAFE_COMMANDS.map((command) => `command(${command})`) : []), ...allow])], ...(deny.length ? { deny } : {}), ...(ask.length ? { ask } : {}) } });
+}
+/** One list (`allow`, `deny`, `ask`) of the `permissions` in agy's settings.json; empty when it has none. */
+function savedRules(own: unknown, name: string): string[] { const list = own && typeof own === 'object' ? (own as Record<string, unknown>)[name] : undefined; return Array.isArray(list) ? list.filter((rule): rule is string => typeof rule === 'string') : []; }
+/**
+ * Gemini's session settings for a run that must not act (a suggested reply, chat/suggest.ts): every tool but a read asks
+ * (`toolPermission: strict`, which agy 1.5.25 puts above Auto mode), and the session's allow list is empty, so none of the
+ * person's saved allow rules runs one either; print mode refuses what asks. Their deny and ask lists are kept, as above.
+ */
+export function geminiLockedSettings(own: unknown): string {
+  const deny = savedRules(own, 'deny'); const ask = savedRules(own, 'ask');
+  return JSON.stringify({ toolPermission: 'strict', permissions: { allow: [], ...(deny.length ? { deny } : {}), ...(ask.length ? { ask } : {}) } });
 }
 /**
  * Trace's channel and task tools that only look (1.33.2 for Codex): every agent runs them without asking, as reading a
