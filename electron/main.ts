@@ -189,6 +189,7 @@ function channelReplies(sessionId: string, count: number) { return (channelTrans
 async function typeIntoChannel(sessionId: string, text: string) {
   const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
   // A Round Table's lead passes it to the table, as a message typed there does (1.33.2; before, the lead alone got it).
+  if (!workspaceChannels().find((session) => session.id === sessionId)?.chat) checkEvent('turn-starting', sessionId);
   if (workspaceChannels().find((session) => session.id === sessionId)?.chat) manager.chatRemote({ action: manager.leadsTable(run.runId) ? 'table-send' : 'send', sessionId, runId: run.runId, text, images: [] }); else await manager.submitRemote({ sessionId, runId: run.runId }, text);
 }
 /**
@@ -255,13 +256,13 @@ const editorBridge = new EditorBridge({
 });
 /** Undo last turn (1.39.0): hidden snapshots of each agent channel's files before its turns, put back from its tile. */
 const turnSnapshots = new TurnSnapshots({ publish: (status) => { sendToRenderer(IPC_CHANNELS.undoEvent, status); } });
-/** Passes an agent channel's start and turn ends to the automatic checks and Undo last turn, by its folder; a seat's turn counts only as its table's. */
-function checkEvent(event: 'started' | 'turn-ended', sessionId: string) {
+/** Passes an agent channel's start, turn starts and turn ends to the automatic checks and Undo last turn, by its folder; a seat's turn counts only as its table's. */
+function checkEvent(event: 'started' | 'turn-starting' | 'turn-ended', sessionId: string) {
   try {
     const channels = workspaceChannels(); const own = channels.find((session) => session.id === sessionId); if (!own || own.seatedAt || own.engine === 'shell') return;
     const folder = manager.running().find((run) => run.sessionId === sessionId)?.cwd; if (!folder) return;
-    void (event === 'started' ? turnSnapshots.started(own, folder) : turnSnapshots.turnEnded(own, folder)).catch(() => hostHealth?.record('turn-snapshot-failed'));
-    if (event === 'started') void autoChecks.started(folder); else autoChecks.turnEnded(sessionId, folder);
+    void (event === 'started' ? turnSnapshots.started(own, folder) : event === 'turn-starting' ? turnSnapshots.turnStarting(own, folder) : turnSnapshots.turnEnded(own, folder)).catch(() => hostHealth?.record('turn-snapshot-failed'));
+    if (event === 'started') void autoChecks.started(folder); else if (event === 'turn-ended') autoChecks.turnEnded(sessionId, folder);
   } catch { hostHealth?.record('auto-checks-failed'); }
 }
 /** Event hooks (1.33.1): built once storage is known, below; until then events run none. */
@@ -380,6 +381,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (envelope.event.type === 'ready') try { hub?.telemetry?.setGeminiConversation(envelope.runId, envelope.event.conversationId); } catch { hostHealth?.record('telemetry-read-failed'); }
   sendToRenderer(IPC_CHANNELS.chatEvent, envelope, owner);
   try { channelTools.onChat(envelope); } catch { hostHealth?.record('channel-tools-event-failed'); }
+  // The person's message starts a turn: the files now are what Undo goes back to. Before chatActivity marks the channel busy.
+  if (envelope.event.type === 'user') checkEvent('turn-starting', envelope.sessionId);
   turnSnapshots.chatActivity(envelope.sessionId, envelope.event.type);
   if (envelope.event.type === 'done' && !envelope.event.isError) checkEvent('turn-ended', envelope.sessionId);
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
@@ -521,7 +524,7 @@ async function undoRequest(payload: unknown) {
   if (request.action === 'undo-preview') {
     const preview = await turnSnapshots.preview(channel, folder, request.redo === true); const inside = (other: string) => { const relative = path.relative(preview.root, other); return !relative.startsWith('..') && !path.isAbsolute(relative); };
     // Other agents in the same project: their changes since the last turn go back too, so the question names them.
-    return { files: preview.files, others: channelList().filter((item) => item.sessionId !== request.sessionId && item.running && item.engine !== 'shell' && item.folder && inside(item.folder)).map((item) => `CH${item.channel}`) };
+    return { files: preview.files, between: preview.between, others: channelList().filter((item) => item.sessionId !== request.sessionId && item.running && item.engine !== 'shell' && item.folder && inside(item.folder)).map((item) => `CH${item.channel}`) };
   }
   if (turnSnapshots.busy(request.sessionId)) throw new HubError('UNDO_BUSY', `${channelLabel(request.sessionId).split(' · ')[0]} is still working. Wait until its turn ends, then try again.`);
   if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
@@ -1195,7 +1198,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Channels still called by their engine's name are named after their folder, as on the desktop.
     sessions: () => workspaceChannels(),
     running: () => manager.running(),
-    write: (reference, data) => { manager.writeRemote(reference, data); drafts.input(reference.sessionId, data); },
+    write: (reference, data) => { if (data.includes('\r')) checkEvent('turn-starting', reference.sessionId); manager.writeRemote(reference, data); drafts.input(reference.sessionId, data); },
     control: (sessionId, control) => controlChannel(sessionId, control),
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
@@ -1613,7 +1616,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   });
   handle(IPC_CHANNELS.writeSession, (owner, payload) => {
     manager.write(owner, payload);
-    const input = payload as { sessionId?: unknown; data?: unknown }; if (typeof input.sessionId === 'string' && typeof input.data === 'string') { remote?.personInput(input.sessionId, input.data); drafts.input(input.sessionId, input.data); }
+    // Enter in a terminal that is not mid-turn starts a turn: Undo last turn keeps the files as they are now (turn-snapshots.ts).
+    const input = payload as { sessionId?: unknown; data?: unknown }; if (typeof input.sessionId === 'string' && typeof input.data === 'string') { if (input.data.includes('\r')) checkEvent('turn-starting', input.sessionId); remote?.personInput(input.sessionId, input.data); drafts.input(input.sessionId, input.data); }
     return null;
   });
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });

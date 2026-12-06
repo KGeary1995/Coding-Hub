@@ -10,6 +10,6 @@ export interface UndoStatus {
   reason?: string;
 }
 /** What Undo or Redo would do, for its confirmation: how many files change, and the other channels in that folder. */
-export interface UndoPreview { files: number; others: string[] }
+export interface UndoPreview { files: number; others: string[]; /** Undo goes back to how the files were when the last turn ended: what changes was changed after it (by the person, another channel or a pull), not by it. */ between?: boolean }
 /** What Undo or Redo did. */
 export interface UndoResult { files: number; status: UndoStatus }

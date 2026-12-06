@@ -27,7 +27,13 @@ const redoRef = (sessionId: string) => `refs/trace/redo/${sessionId}`;
 const redoFromRef = (sessionId: string) => `refs/trace/redo-from/${sessionId}`;
 const unavailable = (sessionId: string, reason = NOT_GIT): UndoStatus => ({ sessionId, available: false, canUndo: false, canRedo: false, reason });
 
-interface Entry { n: number; ref: string; commit: string; tree: string }
+/**
+ * When a snapshot was taken: `before` a turn (or as the channel started), `after` one ended, or `other` (a Redo, or one
+ * kept by an older Trace). Undo back to an `after` one puts back changes made since that turn ended, not a turn.
+ */
+type Kind = 'before' | 'after' | 'other';
+const SUBJECTS: Record<Kind, string> = { before: 'Trace snapshot before a turn', after: 'Trace snapshot after a turn', other: 'Trace snapshot for Undo last turn' };
+interface Entry { n: number; ref: string; commit: string; tree: string; kind: Kind }
 /** One repository: its top folder, the options that keep its own config from running programs, and the empty tree (attributes source). */
 interface Repo { root: string; safe: string[]; attr?: string }
 
@@ -86,14 +92,15 @@ async function currentTree(repo: Repo): Promise<string> {
   try { return await attempt(true); } catch (error) { if (error instanceof HubError && error.code === 'UNDO_GIT_FAILED') return attempt(false); throw error; }
 }
 
-async function commit(repo: Repo, tree: string) {
+async function commit(repo: Repo, tree: string, kind: Kind = 'other') {
   const head = await run(repo, ['rev-parse', '-q', '--verify', 'HEAD^{commit}']).then((out) => out.trim(), () => '');
-  return (await run(repo, ['commit-tree', '--no-gpg-sign', ...(head ? ['-p', head] : []), '-m', 'Trace snapshot for Undo last turn', tree])).trim();
+  return (await run(repo, ['commit-tree', '--no-gpg-sign', ...(head ? ['-p', head] : []), '-m', SUBJECTS[kind], tree])).trim();
 }
 async function entries(repo: Repo, sessionId: string): Promise<Entry[]> {
-  const out = await run(repo, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(tree)', prefix(sessionId)]);
-  return out.split('\n').map((line) => line.replace(/\r$/, '').split('\0')).filter((fields) => fields.length === 3)
-    .map(([ref, sha, tree]) => ({ ref, commit: sha, tree, n: Number(ref.slice(ref.lastIndexOf('/') + 1)) })).filter((entry) => Number.isInteger(entry.n)).sort((a, b) => a.n - b.n);
+  const out = await run(repo, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(tree)%00%(contents:subject)', prefix(sessionId)]);
+  const kindOf = (subject: string) => (Object.keys(SUBJECTS) as Kind[]).find((kind) => SUBJECTS[kind] === subject) ?? 'other';
+  return out.split('\n').map((line) => line.replace(/\r$/, '').split('\0')).filter((fields) => fields.length === 4)
+    .map(([ref, sha, tree, subject]) => ({ ref, commit: sha, tree, kind: kindOf(subject), n: Number(ref.slice(ref.lastIndexOf('/') + 1)) })).filter((entry) => Number.isInteger(entry.n)).sort((a, b) => a.n - b.n);
 }
 const redoCommit = (repo: Repo, sessionId: string) => run(repo, ['rev-parse', '-q', '--verify', `${redoRef(sessionId)}^{commit}`]).then((out) => out.trim() || null, () => null);
 
@@ -159,13 +166,14 @@ interface Deps { publish(status: UndoStatus): void; settleMs?: number }
 /**
  * Undo last turn (1.39.0). Before each agent turn, Trace keeps the project's files as a commit object under
  * refs/trace/snapshots/<channel>/<n>: written through a temporary index, so the person's index, HEAD, branches and
- * stash never change, and ignored files are never copied. A snapshot is taken when the channel starts and after each
- * turn ends (what the files are "before the next turn"), and skipped when nothing changed. Undo puts back the files of
- * the snapshot before the last turn, keeping what they were for one Redo. One Git job at a time per repository.
+ * stash never change, and ignored files are never copied. A snapshot is taken when the channel starts, when a turn
+ * starts (the person's message, or Enter in a terminal that is not mid-turn), and after each turn ends, and skipped
+ * when nothing changed. Undo puts back the files of the snapshot before the last turn, so edits made between turns (by
+ * the person, another channel or a pull) stay; it keeps the current files for one Redo. One Git job at a time per repository.
  */
 export class TurnSnapshots {
-  private queues = new Map<string, Promise<unknown>>(); private timers = new Map<string, ReturnType<typeof setTimeout>>(); private active = 0;
-  private lastOutput = new Map<string, number>(); private working = new Set<string>();
+  private queues = new Map<string, Promise<unknown>>(); private timers = new Map<string, { timer: ReturnType<typeof setTimeout>; done(): void }>(); private active = 0;
+  private lastOutput = new Map<string, number>(); private working = new Set<string>(); private open = new Set<string>();
   constructor(private deps: Deps) {}
   /** A snapshot, undo or redo is under way (updates and backups wait for it). */
   get running() { return this.active > 0; }
@@ -179,22 +187,35 @@ export class TurnSnapshots {
     const root = await snapshotRoot(folder); if (!root) throw new HubError('UNDO_NOT_GIT', NOT_GIT); return root;
   }
 
-  /** An agent channel started, or its turn's files settled: its files now are what the next turn starts from. */
-  async started(channel: SnapshotChannel, folder: string) {
+  /** An agent channel started (or its turn's files settled, `after`): its files now are what the next turn starts from. */
+  async started(channel: SnapshotChannel, folder: string, kind: Kind = 'before') {
     if (!snapshotsFor(channel)) return;
     const root = await snapshotRoot(folder); if (!root) { this.deps.publish(unavailable(channel.id)); return; }
-    await this.serial(root, () => this.record(root, channel.id)).catch((error: unknown) => { if (error instanceof HubError && error.code === 'UNDO_TOO_LARGE') this.deps.publish(unavailable(channel.id, error.message)); else throw error; });
+    await this.serial(root, () => this.record(root, channel.id, kind)).catch((error: unknown) => { if (error instanceof HubError && error.code === 'UNDO_TOO_LARGE') this.deps.publish(unavailable(channel.id, error.message)); else throw error; });
   }
+  /**
+   * The person sent a message (a chat), or pressed Enter in a terminal: when the channel is not mid-turn (nor asking for
+   * an approval), a turn starts now, so the files as they are now are what Undo goes back to. A pending end-of-turn
+   * snapshot is this one: taken later, it could hold the new turn's first writes.
+   */
+  turnStarting(channel: SnapshotChannel, folder: string): Promise<void> {
+    if (!snapshotsFor(channel) || this.open.has(channel.id) || this.working.has(channel.id)) return Promise.resolve();
+    this.open.add(channel.id); this.cancelSettle(channel.id);
+    return this.started(channel, folder, 'before');
+  }
+  private cancelSettle(sessionId: string) { const pending = this.timers.get(sessionId); if (pending) { clearTimeout(pending.timer); this.timers.delete(sessionId); pending.done(); } }
   /** A turn ended: a snapshot once its last writes have landed (a later end in the same channel replaces this one). */
   turnEnded(channel: SnapshotChannel, folder: string): Promise<void> {
     if (!snapshotsFor(channel)) return Promise.resolve();
-    clearTimeout(this.timers.get(channel.id));
-    return new Promise((resolve, reject) => { this.timers.set(channel.id, setTimeout(() => { this.timers.delete(channel.id); this.started(channel, folder).then(resolve, reject); }, this.deps.settleMs ?? SETTLE_MS)); });
+    this.open.delete(channel.id); this.cancelSettle(channel.id);
+    return new Promise((resolve, reject) => { this.timers.set(channel.id, { done: resolve, timer: setTimeout(() => { this.timers.delete(channel.id); this.started(channel, folder, 'after').then(resolve, reject); }, this.deps.settleMs ?? SETTLE_MS) }); });
   }
-  private async record(root: string, sessionId: string) {
+  private async record(root: string, sessionId: string, kind: Kind) {
     const repo = await open(root); const tree = await currentTree(repo); const list = await entries(repo, sessionId); const last = list.at(-1);
+    // Nothing changed between the end of a turn and the start of the next: that snapshot is also the one before this turn.
+    if (last?.tree === tree && kind === 'before' && last.kind === 'after') await run(repo, ['update-ref', last.ref, await commit(repo, tree, 'before'), last.commit]);
     if (last?.tree !== tree) {
-      await run(repo, ['update-ref', `${prefix(sessionId)}/${(last?.n ?? 0) + 1}`, await commit(repo, tree)]);
+      await run(repo, ['update-ref', `${prefix(sessionId)}/${(last?.n ?? 0) + 1}`, await commit(repo, tree, kind)]);
       // Files changed since an undo: taking it back now would lose them.
       await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {}); await run(repo, ['update-ref', '-d', redoFromRef(sessionId)]).catch(() => {});
       for (const old of list.slice(0, Math.max(0, list.length + 1 - SNAPSHOT_KEEP))) await run(repo, ['update-ref', '-d', old.ref]);
@@ -222,18 +243,19 @@ export class TurnSnapshots {
       // that work is kept. Files Redo already holds (an undo stopped halfway) are no change, so Redo can still finish it.
       const edited = (await changes(repo, from, now)).names;
       if ([...(await changes(repo, now, tree)).names].some((name) => edited.has(name))) throw new HubError('REDO_CHANGED', 'Files changed after the undo, so Redo would overwrite them. Trace left every file as it is.');
-      return { now, target: { commit: sha, tree }, drop: null };
+      return { now, target: { commit: sha, tree }, drop: null, between: false };
     }
     const list = await entries(repo, sessionId); const last = list.at(-1);
     // Files changed after the last snapshot (a turn whose end has not settled yet): that snapshot is how they were before it.
-    if (last && last.tree !== now) return { now, target: last, drop: null };
+    // `between`: back to a snapshot from the end of a turn, so what goes back was changed after that turn, not by one.
+    if (last && last.tree !== now) return { now, target: last, drop: null, between: last.kind === 'after' };
     const before = list.at(-2); if (!before) throw new HubError('UNDO_NOTHING', 'There is nothing to undo yet. No turn of this channel has changed files.');
-    return { now, target: before, drop: last! };
+    return { now, target: before, drop: last!, between: before.kind === 'after' };
   }
-  /** How many files Undo (or Redo) would change, and the repository's top folder. */
-  async preview(channel: SnapshotChannel, folder: string, redo = false): Promise<{ root: string; files: number }> {
+  /** How many files Undo (or Redo) would change, whether they changed after the last turn rather than in it, and the repository's top folder. */
+  async preview(channel: SnapshotChannel, folder: string, redo = false): Promise<{ root: string; files: number; between: boolean }> {
     const root = await this.rootOf(channel, folder);
-    return this.serial(root, async () => { const repo = await open(root); const plan = await this.plan(repo, channel.id, redo); const { remove, write, count } = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, remove, write); return { root, files: count }; });
+    return this.serial(root, async () => { const repo = await open(root); const plan = await this.plan(repo, channel.id, redo); const { remove, write, count } = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, remove, write); return { root, files: count, between: plan.between }; });
   }
   /** Undo: the files as they were before the channel's last turn, keeping the current ones for Redo. Redo: those back. */
   async restore(channel: SnapshotChannel, folder: string, redo = false): Promise<UndoResult> {
@@ -256,10 +278,10 @@ export class TurnSnapshots {
   activity(event: { type: string; sessionId: string }) {
     if (event.type === 'data') this.lastOutput.set(event.sessionId, Date.now());
     else if (event.type === 'attention') this.working.add(event.sessionId);
-    else if (event.type === 'answered' || event.type === 'started' || event.type === 'exit') { this.working.delete(event.sessionId); if (event.type === 'exit') this.lastOutput.delete(event.sessionId); }
+    else if (event.type === 'answered' || event.type === 'started' || event.type === 'exit') { this.working.delete(event.sessionId); if (event.type !== 'answered') this.open.delete(event.sessionId); if (event.type === 'exit') this.lastOutput.delete(event.sessionId); }
   }
   /** A chat's messages: busy from the person's message until the reply is done. */
-  chatActivity(sessionId: string, type: string) { if (type === 'user' || type === 'permission') this.working.add(sessionId); else if (type === 'done' || type === 'settled') this.working.delete(sessionId); }
+  chatActivity(sessionId: string, type: string) { if (type === 'user' || type === 'permission') this.working.add(sessionId); else if (type === 'done' || type === 'settled') { this.working.delete(sessionId); this.open.delete(sessionId); } }
   /** Whether the channel's agent is mid-turn: answering, asking for approval, or its terminal printed just now. */
   busy(sessionId: string) { return this.working.has(sessionId) || Date.now() - (this.lastOutput.get(sessionId) ?? 0) < QUIET_MS; }
 }

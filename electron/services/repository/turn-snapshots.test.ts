@@ -119,6 +119,43 @@ describe('Undo last turn', () => {
     expect(read('dist/b.log')).toBe('ignored\n');
   });
 
+  it('goes back to just before the last turn: edits made between turns stay', async () => {
+    const { repo, git, write, read, snapshots } = fixture();
+    await snapshots.started(agent, repo); write('keep.txt', 'turn 1\n'); await snapshots.turnEnded(agent, repo);
+    // The person edits a file, then sends the next message; the turn changes another file.
+    write('src/gone.txt', 'person edit\n'); await snapshots.turnStarting(agent, repo);
+    write('src/edit.txt', 'turn 2\n'); await snapshots.turnEnded(agent, repo);
+    expect(await snapshots.preview(agent, repo)).toEqual(expect.objectContaining({ files: 1, between: false }));
+    await snapshots.restore(agent, repo);
+    expect([read('src/edit.txt'), read('src/gone.txt'), read('keep.txt')]).toEqual(['original\n', 'person edit\n', 'turn 1\n']);
+    // Nothing changed between a turn's end and the next start: no new snapshot, and that one counts as before the turn.
+    const count = refs(git).length; await snapshots.turnStarting(agent, repo); expect(refs(git)).toHaveLength(count);
+    write('keep.txt', 'turn 3\n'); await snapshots.turnEnded(agent, repo);
+    expect(await snapshots.preview(agent, repo)).toEqual(expect.objectContaining({ files: 1, between: false }));
+  });
+
+  it('says when Undo would put back edits made after the last turn rather than the turn', async () => {
+    const { repo, write, read, snapshots } = fixture();
+    await snapshots.started(agent, repo); write('keep.txt', 'turn 1\n'); await snapshots.turnEnded(agent, repo);
+    write('src/gone.txt', 'person edit\n');
+    expect(await snapshots.preview(agent, repo)).toEqual(expect.objectContaining({ files: 1, between: true }));
+    // A turn that changed nothing after the person's edit: Undo would still only put back that edit.
+    await snapshots.turnStarting(agent, repo); await snapshots.turnEnded(agent, repo);
+    expect(await snapshots.preview(agent, repo)).toEqual(expect.objectContaining({ files: 1, between: true }));
+    await snapshots.restore(agent, repo); expect([read('src/gone.txt'), read('keep.txt')]).toEqual(['still here\n', 'turn 1\n']);
+  });
+
+  it('starts a turn only when the channel is not mid-turn or asking for an approval, and replaces a pending end snapshot', async () => {
+    const { repo, git, write, snapshots } = fixture();
+    await snapshots.started(agent, repo); await snapshots.turnStarting(agent, repo);
+    write('keep.txt', 'mid-turn\n'); await snapshots.turnStarting(agent, repo); expect(refs(git)).toHaveLength(1);
+    const ended = snapshots.turnEnded(agent, repo); snapshots.activity({ type: 'attention', sessionId: agent.id });
+    await snapshots.turnStarting(agent, repo); expect(refs(git)).toHaveLength(1);
+    snapshots.activity({ type: 'answered', sessionId: agent.id }); await snapshots.turnStarting(agent, repo); await ended;
+    expect(refs(git)).toEqual(['refs/trace/snapshots/ch-1/1', 'refs/trace/snapshots/ch-1/2']);
+    expect(git('log', '-1', '--format=%s', 'refs/trace/snapshots/ch-1/2').trim()).toBe('Trace snapshot before a turn');
+  });
+
   it('puts back files changed by a turn whose end has not settled yet', async () => {
     const { repo, write, read, snapshots } = fixture();
     await snapshots.started(agent, repo); write('keep.txt', 'mid-turn\n');
