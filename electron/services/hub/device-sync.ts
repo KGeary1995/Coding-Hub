@@ -190,8 +190,10 @@ export class DeviceSync {
   }
   private templates(folder: string, state: State) {
     const local = load(this.root, 'project-templates.json', z.array(templateSchema).max(50), []) as ProjectTemplate[];
-    const directory = path.join(folder, 'templates'); const remote = new Map<string, ProjectTemplate>(); const present = new Set<string>(); let unreadable = 0;
+    const directory = path.join(folder, 'templates'); const remote = new Map<string, ProjectTemplate>(); const present = new Set<string>(); const removed = new Set<string>(); let unreadable = 0;
     for (const name of fs.readdirSync(directory)) {
+      // `<id>.removed`: a template a computer deleted (older versions ignore the name).
+      const marker = /^([0-9a-f-]{36})\.removed$/.exec(name); if (marker) { removed.add(marker[1]); continue; }
       if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue;
       const id = name.slice(0, 36); present.add(id);
       // A shared file that cannot be read (half-synced, damaged) still counts as present: it is never taken as a deletion.
@@ -201,13 +203,15 @@ export class DeviceSync {
     // hand, a restore without it), not deletions: start a new baseline, which takes the shared templates back.
     if (state.folder !== folder || !fs.existsSync(path.join(this.root, 'project-templates.json'))) { state.folder = folder; state.templates = []; }
     const known = new Set(state.templates); const localIds = new Set(local.map((item) => item.id));
-    // Removed here since the last sync: remove it for every computer.
-    for (const id of known) if (!localIds.has(id) && present.has(id)) { fs.unlinkSync(path.join(directory, id + '.json')); present.delete(id); remote.delete(id); }
-    // Removed on another computer, or new there. When every template this computer last synced is missing at once, the
-    // folder itself is the likelier cause (Drive signed in to another account, still downloading after a reinstall, the
-    // folder moved and recreated empty): keep this computer's templates, and write them back, rather than delete them all.
-    const folderLost = known.size > 0 && ![...known].some((id) => present.has(id));
-    let next = folderLost ? local : local.filter((item) => !known.has(item.id) || present.has(item.id));
+    // Removed here since the last sync: remove it for every computer, leaving a marker so the others can tell a deletion
+    // (even of their only template) from a lost folder.
+    for (const id of known) if (!localIds.has(id) && present.has(id)) { writeJson(path.join(directory, id + '.removed'), { version: 1, machine: this.machine, removedAt: new Date().toISOString() }); fs.unlinkSync(path.join(directory, id + '.json')); present.delete(id); remote.delete(id); removed.add(id); }
+    // Removed on another computer, or new there. When every template this computer last synced is missing at once, with no
+    // marker saying it was deleted, the folder itself is the likelier cause (Drive signed in to another account, still
+    // downloading after a reinstall, the folder moved and recreated empty): keep this computer's templates, and write them
+    // back, rather than delete them all.
+    const folderLost = known.size > 0 && ![...known].some((id) => present.has(id) || removed.has(id));
+    let next = folderLost ? local : local.filter((item) => (!known.has(item.id) || present.has(item.id)) && !(removed.has(item.id) && !present.has(item.id)));
     for (const item of remote.values()) if (!next.some((other) => other.id === item.id) && next.length < 50) next = [...next, portable(item)];
     // New here, or a shared copy that could not be read: this computer's copy is written (templates never change once saved).
     for (const item of next) if (!remote.has(item.id)) writeJson(path.join(directory, item.id + '.json'), item);
