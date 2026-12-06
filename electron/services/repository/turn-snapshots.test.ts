@@ -272,6 +272,18 @@ describe('Undo last turn', () => {
     write('keep.txt', 'slow start\n'); await snapshots.turnEnded(agent, repo); expect(await snapshots.turnChanged(agent, repo)).toBeNull();
   });
 
+  it('tells the automatic checks about every turn that ended since their last run, not only the last', async () => {
+    const { repo, write, snapshots } = fixture(); await snapshots.started(agent, repo); const since = Date.now();
+    // A turn that edits, then before the checks run a quick answer that edits nothing: still this channel's change.
+    await snapshots.turnStarting(agent, repo); write('src/edit.txt', 'agent edit\n'); await snapshots.turnEnded(agent, repo);
+    await snapshots.turnStarting(agent, repo); await snapshots.turnEnded(agent, repo);
+    expect(await snapshots.turnChanged(agent, repo)).toBe(false); expect(await snapshots.turnChanged(agent, repo, since)).toBe(true);
+    // Only turns that ended since then count; none did: it cannot be told.
+    const later = Date.now() + 1; expect(await snapshots.turnChanged(agent, repo, later)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 5)); await snapshots.turnStarting(agent, repo); await snapshots.turnEnded(agent, repo);
+    expect(await snapshots.turnChanged(agent, repo, later)).toBe(false);
+  });
+
   it('knows when a channel is mid-turn', () => {
     const { snapshots } = fixture();
     expect(snapshots.busy('t')).toBe(false);

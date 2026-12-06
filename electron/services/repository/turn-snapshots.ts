@@ -208,8 +208,11 @@ const OPEN_CHECK_MS = 5000;
  * A channel's last turn: when it started and the files then (its `before` snapshot), and the files at its end once
  * snapshotted. `ending`: its end's snapshot is still to come (or failed). `unsure`: its start is not known: it ended twice
  * with no start between, or its start's snapshot read the files after TurnGate stopped waiting and let the message go.
+ * `ended`: when its end was reported.
  */
-interface TurnFiles { from: number; start: string; end?: string; ending?: boolean; unsure?: boolean }
+interface TurnFiles { from: number; start: string; end?: string; ending?: boolean; unsure?: boolean; ended?: number }
+/** How many of a channel's earlier turns are kept for turnChanged's `since`. */
+const TURNS_KEPT = 20;
 interface Deps {
   publish(status: UndoStatus): void; settleMs?: number; /** Tests keep fewer (SNAPSHOT_KEEP). */ keep?: number;
   /** The run's own signals say its agent is mid-turn (PtyManager.midTurn), whether or not the turn started through Trace's gate. */
@@ -233,6 +236,8 @@ export class TurnSnapshots {
   private recorded = new Map<string, Map<string, number>>();
   /** Each channel's last turn as its snapshots saw it (turnChanged). */
   private turns = new Map<string, TurnFiles>(); /** When each channel's turn start was asked for (turnStarting). */ private asked = new Map<string, number>();
+  /** Each channel's turns before its last, the latest last (turnChanged's `since`). */
+  private earlier = new Map<string, TurnFiles[]>();
   constructor(private deps: Deps) {}
   /** A snapshot, undo or redo is under way (updates and backups wait for it). */
   get running() { return this.active > 0; }
@@ -287,7 +292,7 @@ export class TurnSnapshots {
   turnEnded(channel: SnapshotChannel, folder: string): Promise<void> {
     if (!snapshotsFor(channel)) return Promise.resolve();
     this.open.delete(channel.id); this.cancelSettle(channel.id);
-    const turn = this.turns.get(channel.id); if (turn) { if (turn.end !== undefined) turn.unsure = true; turn.ending = true; }
+    const turn = this.turns.get(channel.id); if (turn) { if (turn.end !== undefined) turn.unsure = true; turn.ending = true; turn.ended = Date.now(); }
     return new Promise((resolve, reject) => { this.timers.set(channel.id, { done: resolve, timer: setTimeout(() => { this.timers.delete(channel.id); this.started(channel, folder, 'after').then(resolve, reject); }, this.deps.settleMs ?? SETTLE_MS) }); });
   }
   private async record(root: string, sessionId: string, kind: Kind) {
@@ -302,23 +307,31 @@ export class TurnSnapshots {
     }
     let channels = this.recorded.get(root); if (!channels) this.recorded.set(root, channels = new Map()); channels.set(sessionId, at);
     const turn = this.turns.get(sessionId); const asked = this.asked.get(sessionId); this.asked.delete(sessionId);
-    if (kind === 'before') this.turns.set(sessionId, { from: at, start: tree, ...(asked !== undefined && read - asked > TURN_WAIT_MS ? { unsure: true } : {}) });
+    const late = asked !== undefined && read - asked > TURN_WAIT_MS;
+    if (kind === 'before') {
+      // A pending end-of-turn snapshot is this one (turnStarting): the last turn ended with these files, unless this read was late.
+      if (turn) { if (turn.ending) { turn.end = tree; turn.ending = false; if (late) turn.unsure = true; } this.earlier.set(sessionId, [...(this.earlier.get(sessionId) ?? []), turn].slice(-TURNS_KEPT)); }
+      this.turns.set(sessionId, { from: at, start: tree, ...(late ? { unsure: true } : {}) });
+    }
     else if (kind === 'after' && turn) { turn.end = tree; turn.ending = false; }
     this.deps.publish(await this.statusOf(repo, sessionId));
   }
   /**
    * Whether the channel's last turn changed the files, for the automatic checks (a failure goes only to the agent whose
-   * turn did): its snapshots before and after that turn differ. Null when it cannot be told: no Git, its end not
-   * snapshotted (yet), its start not known (`unsure`), or another channel in the repository snapshotted or at work since
-   * it started, since snapshots hold the whole folder and that agent's changes would look like this one's.
+   * turn did): its snapshots before and after that turn differ. With `since`, every turn of the channel whose end was
+   * reported then or later counts, as the checks cover all changes since their last run: an edit in one turn and a
+   * quick answer in the next is still this channel's change. Null when it cannot be told: no Git, no such turn, one's
+   * end not snapshotted (yet), its start not known (`unsure`), or another channel in the repository snapshotted or at
+   * work since the first began, since snapshots hold the whole folder and that agent's changes would look like this one's.
    */
-  async turnChanged(channel: SnapshotChannel, folder: string): Promise<boolean | null> {
-    const turn = this.turns.get(channel.id);
-    if (!snapshotsFor(channel) || !turn || turn.ending || turn.unsure || turn.end === undefined) return null;
+  async turnChanged(channel: SnapshotChannel, folder: string, since?: number): Promise<boolean | null> {
+    const last = this.turns.get(channel.id); if (!snapshotsFor(channel) || !last) return null;
+    const turns = since === undefined ? [last] : [...(this.earlier.get(channel.id) ?? []), last].filter((turn) => turn.ended !== undefined && turn.ended >= since);
+    if (!turns.length || turns.some((turn) => turn.ending || turn.unsure || turn.end === undefined)) return null;
     const root = await snapshotRoot(folder); if (!root) return null;
-    const others = [...(this.recorded.get(root) ?? [])].filter(([id]) => id !== channel.id);
-    if (others.some(([id, at]) => at >= turn.from || this.open.has(id) || this.working.has(id) || this.timers.has(id) || this.turns.get(id)?.ending || this.deps.midTurn?.(id))) return null;
-    return turn.end !== turn.start;
+    const from = turns[0].from; const others = [...(this.recorded.get(root) ?? [])].filter(([id]) => id !== channel.id);
+    if (others.some(([id, at]) => at >= from || this.open.has(id) || this.working.has(id) || this.timers.has(id) || this.turns.get(id)?.ending || this.deps.midTurn?.(id))) return null;
+    return turns.some((turn) => turn.end !== turn.start);
   }
   private async statusOf(repo: Repo, sessionId: string): Promise<UndoStatus> {
     return { sessionId, available: true, canUndo: (await entries(repo, sessionId)).length >= 2, canRedo: Boolean(await redoCommit(repo, sessionId)) };
