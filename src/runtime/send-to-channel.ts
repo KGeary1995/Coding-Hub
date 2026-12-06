@@ -2,7 +2,7 @@ import { isChatRun, type Session } from '../../shared/types';
 import { chatBusy, chatFailed, chatSent, useChatStore } from '../state/chat-store';
 import { undoNoteSent, withUndoNote } from '../state/undo-store';
 import { submitTerminal } from './terminals';
-import { leadAnswers } from './round-table';
+import { leadAnswers } from '../state/table-address';
 
 /**
  * Types a prompt into a running channel as the person would: a chat channel gets it as a message (one leading a Round
