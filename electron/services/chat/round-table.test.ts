@@ -512,6 +512,18 @@ describe('raising Rounds while a turn is under way', () => {
   });
 });
 
+describe('the lead’s joining summary', () => {
+  it('is not read into the review record', () => {
+    const { tables, say, done, last } = setup();
+    tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Review the parser', images: 0 } }); say(CLAUDE, 'Started.');
+    // Codex drives, so the lead is a reviewer whose lines would be read as findings.
+    tables.open(1, CLAUDE, CODEX, 'codex', 1);
+    say(CLAUDE, 'Summary: we found\nFINDING high src/parse.ts:40 — drops the last line'); done(CLAUDE);
+    say(CODEX, 'Caught up.'); done(CODEX);
+    expect(last().table).toMatchObject({ phase: 'idle', findings: [] });
+  });
+});
+
 describe('a seat whose chat already failed (its done comes inside send)', () => {
   it('does not settle the table, or lift the driver’s read-only, while the other seats are still to start', () => {
     const { tables, sent, modes, last, runs } = setup();

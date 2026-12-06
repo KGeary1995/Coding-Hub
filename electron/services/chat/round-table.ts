@@ -481,6 +481,8 @@ export class RoundTables {
       const summary = seat.answer || '(no summary)';
       const recent = table.recent.slice(-RECENT).join('\n\n');
       table.phase = 'answering'; table.round = table.rounds; table.over = true;
+      // The summary is no answer: the review record must not read it (a FINDING line in it would become a finding).
+      table.lead.answer = null;
       // All busy before any is sent to (as in ask).
       const joining = table.seats.filter((each) => each !== table.lead && !each.briefed);
       for (const each of joining) { each.briefed = true; each.newcomer = false; each.busy = true; }
