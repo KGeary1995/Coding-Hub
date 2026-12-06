@@ -113,6 +113,12 @@ export function forgetLinkedChatsExcept(computerIds: Iterable<string>) { const p
 /** `busy`: the message went to this chat's agent, which now answers (a hierarchy table passes it to another seat). */
 /** Whether a chat's agent is replying, as this window knows it. */
 export const chatBusy = (sessionId: string) => thread(sessionId).busy;
+/**
+ * Whether a chat, or the Round Table it leads, is at work (Stop and the working line). A seat's thread turns busy only
+ * with its first streamed text, so a turn for some seats only ("@Codex …") or a newcomer's first reply would show no Stop
+ * through minutes of reasoning and commands: the table's phase says it is at work from the start.
+ */
+export const chatWorking = (lead: ChatThread, seats: readonly ChatThread[]) => lead.busy || (Boolean(lead.table) && (lead.table!.phase !== 'idle' || seats.some((seat) => seat.busy)));
 /** Returns the message's id in the thread (chatWithdrawn). */
 export function chatSent(sessionId: string, text: string, images: ChatImage[], busy = true): string {
   const id = nextId();
