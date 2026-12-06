@@ -12,7 +12,7 @@ export interface MenuItem { label: string; detail?: string; icon?: ReactNode; on
  * A button that opens a keyboard-navigable menu (arrows, Home/End, Escape). Selecting an item closes it. Without a
  * `buttonClassName` the button is a top-bar item, drawn like a tab; with one it is that shared button (`button primary`).
  */
-export function MenuButton({ label, ariaLabel, items, className = '', buttonClassName = '', active = false, disabled = false, title }: { label: ReactNode; ariaLabel: string; items: MenuItem[]; className?: string; buttonClassName?: string; active?: boolean; disabled?: boolean; title?: string }) {
+export function MenuButton({ label, ariaLabel, items, className = '', buttonClassName = '', active = false, disabled = false, title, describedBy }: { label: ReactNode; ariaLabel: string; items: MenuItem[]; className?: string; buttonClassName?: string; active?: boolean; disabled?: boolean; title?: string; /** The id of a line saying why the button is off. */ describedBy?: string }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -36,7 +36,7 @@ export function MenuButton({ label, ariaLabel, items, className = '', buttonClas
     else if (event.key === 'Escape' || event.key === 'Tab') { if (event.key === 'Escape') { event.preventDefault(); button.current?.focus(); } setOpen(false); }
   }
   return <div className={`tr-menu ${className}`} ref={root} onKeyDown={onKeyDown}>
-    <button ref={button} className={`tr-menu-button ${buttonClassName} ${active ? 'active' : ''}`} aria-label={ariaLabel} title={title} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled} onClick={() => setOpen(!open)}>{label}<span aria-hidden="true" className="tr-caret">▾</span></button>
+    <button ref={button} className={`tr-menu-button ${buttonClassName} ${active ? 'active' : ''}`} aria-label={ariaLabel} title={title} aria-describedby={describedBy} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled} onClick={() => setOpen(!open)}>{label}<span aria-hidden="true" className="tr-caret">▾</span></button>
     {open && <div className="tr-menu-list" role="menu" id={id} aria-label={ariaLabel}>
       {items.map((item) => item.choices ? <div key={item.label} className="tr-menu-row" role="group" aria-label={item.label}>
         {item.icon}<span className="tr-menu-row-label">{item.label}</span>
