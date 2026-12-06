@@ -79,6 +79,9 @@
    than a line of reading needs. The list stays in view while a long section scrolls. In a narrow window the list
    lies across the top. The cards' own margins (.storage-card, .engine-health, .hub-form) give way to the gap. */
 .settings-layout { display: grid; grid-template-columns: 208px minmax(0, 800px); gap: 32px; align-items: start; }
+/* The page is as wide as the list and the section beside it, so its heading (and Find a setting) ends where they do, and
+   all of it stands centred on a wide screen (ui.css) rather than a narrow block at the left of a page --tr-page-max wide. */
+.settings-page { max-width: calc(208px + 32px + 800px); }
 .settings-nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .settings-nav [role="tablist"] { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
 .settings-nav [role="tab"] { height: 36px; }

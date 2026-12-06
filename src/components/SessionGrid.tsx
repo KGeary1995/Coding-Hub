@@ -6,6 +6,19 @@ import { mergeTiles, refreshWorktrees, shownChannels, shownTiles, useAllProjects
 import { SessionTile } from './SessionTile';
 import { ErrorBoundary } from './ErrorBoundary';
 
+/**
+ * The height of one of the grid's rows (a tile spans twelve, 8 px apart) so that `bands` rows of tiles fill a canvas
+ * `height` tall. Not rounded down: the grid rounds each tile, and a whole pixel lost on each of 24 rows left up to 23 px
+ * unused. One or two bands (grid, columns) always fit: the 14 px floor made a 2 × 2 grid 520 px tall, taller than the
+ * canvas of a 1280 × 720 screen at 125% (488 px), so its lower tiles were cut and the grid scrolled. More bands (rows)
+ * keep the floor and scroll, so their tiles stay usable. 2 px are left over: the grid rounds each tile's top and height
+ * to whole pixels and the canvas's measured height is rounded too, so an exact fit reached 1.5 px past the canvas at 125%.
+ */
+export function gridRowHeight(height: number, bands: number) {
+  const rows = bands * 12; const fit = (height - 2 - (rows - 1) * 8) / rows;
+  return bands > 2 ? Math.max(14, fit) : Math.max(1, fit);
+}
+
 export function SessionGrid() {
   const { sessions: all, tiles, setTiles, focusedSessionId, layoutMode, rootDirectory } = useWorkspaceStore(useShallow((s) => ({ sessions: s.sessions, tiles: s.tiles, setTiles: s.setTiles, focusedSessionId: s.focusedSessionId, layoutMode: s.layoutMode, rootDirectory: s.rootDirectory })));
   // A Round Table's partner runs in the background: its lead's tile shows the table.
@@ -35,8 +48,7 @@ export function SessionGrid() {
   // A standard tile spans twelve grid rows. Fit the selected arrangement to the
   // canvas; user-resized tiles can extend it and remain reachable by scrolling.
   const bands = layoutMode === 'rows' ? sessions.length : layoutMode === 'grid' ? (sessions.length > 2 ? 2 : 1) : Math.ceil(sessions.length / 4);
-  const gridRows = bands * 12;
-  const rowHeight = Math.max(14, Math.floor((height - (gridRows - 1) * 8) / gridRows));
+  const rowHeight = gridRowHeight(height, bands);
   const focused = sessions.find((session) => session.id === focusedSessionId); const focusedIndex = focused ? channels.indexOf(focused) : -1;
   return (
     <div ref={container} className="session-grid-container">

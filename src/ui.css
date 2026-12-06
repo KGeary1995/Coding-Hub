@@ -179,8 +179,9 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
 /* Needs you: everything waiting for the person, opened from the status bar. */
 /* The list opens above the toasts (z-index 70), which sit over the same corner. The cell stretches to the bar's height. */
 .needs-you { position: relative; flex: 0 0 auto; display: flex; }
-/* A page: 24 px above, 32 px below. Reading and form pages stop at 1200 px, left-aligned; a data page adds .wide. */
-.ui-page, .feature-panel, .history-panel { width: 100%; max-width: 1200px; padding: 24px 0 32px; }
+/* A page: 24 px above, 32 px below. Reading and form pages stop at --tr-page-max and stand in the middle of the room
+   they have, so a wide screen shows them centred, not in its left half; a data page adds .wide and takes the whole width. */
+.ui-page, .feature-panel, .history-panel { width: 100%; max-width: var(--tr-page-max); margin-inline: auto; padding: 24px 0 32px; }
 .ui-page.wide { max-width: none; }
 /* Page heading: an icon tile, the title, one line of description, actions at the right. */
 .ui-page-head { display: flex; align-items: center; gap: 12px; min-width: 0; margin-bottom: 20px; }

@@ -128,6 +128,8 @@
   --tr-tile-detail-h: 30px;
   --tr-tile-foot-h: 28px;
   --tr-tile-inset: 6px;        /* the card's edge around a tile's well: the well's radius is the card's less this */
+  --tr-page-max: 1600px;       /* a reading or form page's width at most, centred in its room (a data page is .wide) */
+  --tr-chat-max: 1000px;       /* a conversation's column at most, centred in its tile: replies stay readable when maximised */
   --tr-focus: 2px solid var(--tr-accent);
 }
 
