@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { ChatProcess } from './chat-process';
 import { readSuggestion, suggest, suggestArgs, suggestionPrompt, SUGGEST_MODEL } from './suggest';
 
@@ -65,6 +67,18 @@ describe('suggested replies Trace asks for (Codex, Gemini)', () => {
     // Its answer came before it was stopped: the tokens it used are reported, the suggestion is not.
     late.print(AGY_OUTPUT); late.exit(); expect(cleanLate).toHaveBeenCalled(); expect(doneLate).toHaveBeenCalledTimes(2);
     expect(doneLate.mock.calls[1][0]).toEqual({ text: null, usage: expect.objectContaining({ input: 16478 }), conversation: '7d32e1f9-5d1f-49ca-93b8-90d9201f695c' });
+  });
+  it('deletes the conversation of a Gemini run stopped before its answer, found by the run\'s own folder, and only that folder\'s', () => {
+    const folders: string[] = []; const spawn = vi.fn((_file: string, _args: string[], options: { cwd: string }) => { folders.push(options.cwd); return runs[folders.length - 1].child; });
+    const runs = [fakeRun(), fakeRun()]; const clean = vi.fn(); const find = vi.fn((folder: string) => folder === folders[0] ? ['0b9f5a52-2c4e-4d7e-9b0a-3f1e2d4c5b6a'] : []);
+    const first = suggest('gemini', executable, {}, 'p', vi.fn(), { spawn, clean, find, stop: vi.fn(async () => {}), permissions: () => undefined });
+    suggest('gemini', executable, {}, 'p', vi.fn(), { spawn, clean, find, stop: vi.fn(async () => {}), permissions: () => undefined });
+    // Each run works in a folder of its own inside Trace's, made for it and removed once it ends.
+    expect(folders[0]).not.toBe(folders[1]); for (const folder of folders) { expect(path.basename(path.dirname(folder))).toBe('trace-suggest'); expect(fs.existsSync(folder)).toBe(true); }
+    first.cancel(); runs[0].exit();
+    expect(find).toHaveBeenCalledWith(folders[0]); expect(clean.mock.calls).toEqual([[executable, {}, '0b9f5a52-2c4e-4d7e-9b0a-3f1e2d4c5b6a']]); expect(fs.existsSync(folders[0])).toBe(false);
+    // One that printed its answer names its conversation: the folder is not searched.
+    runs[1].print(AGY_OUTPUT); runs[1].exit(); expect(find).toHaveBeenCalledTimes(1); expect(clean).toHaveBeenLastCalledWith(executable, {}, '7d32e1f9-5d1f-49ca-93b8-90d9201f695c');
   });
   it('leaves a run stopped before it reported its usage uncounted: its tokens are not known', () => {
     const run = fakeRun(); const done = vi.fn(); const handle = suggest('codex', executable, {}, 'p', done, { spawn: () => run.child, stop: vi.fn(async () => {}) });

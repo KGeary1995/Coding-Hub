@@ -81,6 +81,11 @@ export function geminiConversationSince(cwd: string, since: number, known: Reado
   return found.length === 1 ? found[0].id : null;
 }
 
+/** Every conversation agy names with `cwd` as its folder (none of a subagent's), newest first among its latest 50. */
+export function geminiConversationsIn(cwd: string, home = geminiHome()): string[] {
+  return geminiConversations(home, 50).filter((conversation) => conversation.directory && sameFolder(conversation.directory, cwd)).map((conversation) => conversation.id);
+}
+
 /** A conversation's own file, when agy still has it: what resuming it needs. */
 export function geminiConversationFile(id: string, home = geminiHome()): string | undefined {
   if (!UUID.test(id)) return undefined;
