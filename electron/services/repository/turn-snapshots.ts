@@ -149,9 +149,8 @@ function groups(names: string[], limit = 6000) {
   if (group.length) result.push(group); return result;
 }
 
-/** Makes the working tree match `to` where it differs from `from`: deletes what `to` lacks, writes the rest. Ignored files and .git are never touched. */
-async function restoreFiles(repo: Repo, from: string, to: string) {
-  const { remove, write, count } = await changes(repo, from, to); await guardIgnored(repo, remove, write);
+/** Makes the working tree match `to` where it differs (`changes`, checked by guardIgnored): deletes what `to` lacks, writes the rest. Ignored files and .git are never touched. */
+async function restoreFiles(repo: Repo, to: string, { remove, write, count }: Awaited<ReturnType<typeof changes>>) {
   for (const name of remove) {
     const file = path.resolve(repo.root, name); if (path.relative(repo.root, file).startsWith('..')) continue;
     const stat = await fs.promises.lstat(file).catch(() => null); if (stat && !stat.isDirectory()) await fs.promises.rm(file, { force: true });
@@ -332,9 +331,11 @@ export class TurnSnapshots {
     const root = await this.rootOf(channel, folder);
     return this.serial(root, async () => {
       const repo = await open(root); const plan = await this.plan(repo, channel.id, redo);
+      // Refused (an ignored file in the way) before Redo is kept: a refused Undo leaves no Redo that would do nothing.
+      const diff = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, diff.remove, diff.write);
       // Kept before a single file changes, so a restore stopped halfway can still be taken back.
       if (!redo) { await run(repo, ['update-ref', redoFromRef(channel.id), plan.target.commit]); await run(repo, ['update-ref', redoRef(channel.id), await commit(repo, plan.now)]); }
-      const files = await restoreFiles(repo, plan.now, plan.target.tree);
+      const files = await restoreFiles(repo, plan.target.tree, diff);
       if (plan.drop) await run(repo, ['update-ref', '-d', plan.drop.ref]);
       if (redo) {
         await run(repo, ['update-ref', '-d', redoRef(channel.id)]); await run(repo, ['update-ref', '-d', redoFromRef(channel.id)]).catch(() => {});
