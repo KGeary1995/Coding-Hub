@@ -320,13 +320,14 @@ describe('phone remote', () => {
     const read = () => fetch(base(server) + '/api/settings', { headers }); const change = (body: unknown, as = headers) => fetch(base(server) + '/api/settings', { method: 'POST', headers: as, body: JSON.stringify(body) });
     // No key, no settings.
     expect((await fetch(base(server) + '/api/settings')).status).toBe(401); expect((await change({ alerts: false }, { Authorization: 'Bearer wrong', 'Content-Type': 'application/json' })).status).toBe(401);
-    // Any paired phone reads the eight, and nothing else of the preferences (no folder, no sync).
-    expect(await (await read()).json()).toEqual({ safeActions: true, taskPullRequests: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: 500000, dailyCost: null, limitWarning: null });
+    // Any paired phone reads the ten, and nothing else of the preferences (no folder, no sync).
+    expect(await (await read()).json()).toEqual({ safeActions: true, taskPullRequests: true, watchPullRequests: true, autoCleanup: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: 500000, dailyCost: null, limitWarning: null });
     // Alerts and budgets: any paired phone. What agents may do: only one that may start and stop agents.
     expect((await change({ alerts: false, dailyCost: 12.5, limitWarning: 90 })).status).toBe(200);
-    expect((await change({ safeActions: false })).status).toBe(403); expect((await change({ alerts: true, autoChecks: false })).status).toBe(403); expect(saved.safeActions).toBeUndefined(); expect(saved.alerts).toBe(false);
+    expect((await change({ safeActions: false })).status).toBe(403); expect((await change({ alerts: true, autoChecks: false })).status).toBe(403); expect((await change({ watchPullRequests: false })).status).toBe(403); expect((await change({ autoCleanup: false })).status).toBe(403); expect(saved.safeActions).toBeUndefined(); expect(saved.watchPullRequests).toBeUndefined(); expect(saved.autoCleanup).toBeUndefined(); expect(saved.alerts).toBe(false);
     server.setCanRun(server.status().devices[0].id, true);
     const answer = await change({ safeActions: false, taskPullRequests: false }); expect(answer.status).toBe(200); expect(await answer.json()).toMatchObject({ safeActions: false, taskPullRequests: false, autoChecks: true, alerts: false, dailyCost: 12.5, limitWarning: 90 });
+    expect(await (await change({ watchPullRequests: false, autoCleanup: false })).json()).toMatchObject({ watchPullRequests: false, autoCleanup: false }); expect(saved).toMatchObject({ watchPullRequests: false, autoCleanup: false });
     // null clears a budget and puts the warning share back to its default.
     expect((await change({ dailyTokens: null, limitWarning: null })).status).toBe(200); expect(saved.dailyTokens).toBeNull(); expect('limitWarning' in saved).toBe(false);
     // The computer's other preferences are as they were.
@@ -337,7 +338,7 @@ describe('phone remote', () => {
       { openAtLogin: false }, { closeToTray: false }, { quitWarning: false }, { backgroundRunner: false }, { resumeOnStart: false }, { terminalFontSize: 22 }, { terminalWebGL: true }, { prices: [] }, { recentProjects: ['C:\\x'] }, { tablePresets: [] },
       { canRun: true }, { enabled: true }, { hooks: [{ program: 'C:\\x.exe' }] }, { preferences: { driveDirectory: 'C:\\x' } }, { __proto__: { driveDirectory: 'C:\\x' }, constructor: {} },
       // In range and of its kind, as the computer's own Settings keeps them; and never nothing at all.
-      { dailyTokens: 0 }, { dailyTokens: 1.5 }, { dailyCost: 0 }, { dailyCost: -1 }, { limitWarning: 49 }, { limitWarning: 100 }, { alerts: 'yes' }, { safeActions: 1 }, {}, [], 'alerts', null]) expect((await change(bad)).status, JSON.stringify(bad)).toBe(400);
+      { dailyTokens: 0 }, { dailyTokens: 1.5 }, { dailyCost: 0 }, { dailyCost: -1 }, { limitWarning: 49 }, { limitWarning: 100 }, { alerts: 'yes' }, { safeActions: 1 }, { watchPullRequests: 'no' }, { autoCleanup: 0 }, { worktreeSetup: false }, {}, [], 'alerts', null]) expect((await change(bad)).status, JSON.stringify(bad)).toBe(400);
     expect(JSON.stringify(saved)).toBe(before); expect(changes).toHaveLength(count);
     // A linked computer has its own Settings: it neither reads nor changes this computer's through the phone's route.
     const laptop = await computer(server); const linked = { Authorization: `Bearer ${laptop}`, 'Content-Type': 'application/json' };

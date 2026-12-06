@@ -19,6 +19,9 @@ describe('Find a setting on the phone', () => {
     const markup = found('safe commands');
     expect(markup).toContain('<button type="button" class="setting-result"><strong>Let agents run safe commands without asking</strong><span class="meta">Agents</span></button>');
     expect(markup).toContain('1 setting found');
+    // Watching pull requests and cleaning up are on the phone too, not only on the computer.
+    expect(found('pull request')).toContain('<button type="button" class="setting-result"><strong>Watch each task&#x27;s pull request</strong><span class="meta">Agents</span></button>');
+    expect(found('cleanup')).toContain('<button type="button" class="setting-result"><strong>Clean up finished work by itself</strong><span class="meta">Agents</span></button>');
   });
   it('shows a computer-only setting with where it is changed, never as a button and never hidden', () => {
     for (const [query, name, where] of [['backup', 'Local backup and recovery', 'Settings → Backup and data'], ['pair', 'Phone access', 'Settings → Phone and computers'], ['hooks', 'Event hooks', 'Settings → Agents'], ['drive folder', 'Local Drive folder', 'Settings → Phone and computers'], ['updates', 'Application updates', 'Settings → Updates and support'], ['advanced', 'Show advanced tools', 'Settings']]) {

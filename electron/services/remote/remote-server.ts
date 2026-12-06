@@ -198,11 +198,11 @@ const handoffSchema = z.object({ project: z.string().min(1).max(80), title: z.st
 export const channelChangeSchema = z.object({ sessionId: z.string().min(1).max(100), title: z.string().trim().min(1).max(100).optional(), permissions: z.enum(['ask', 'edits', 'full']).optional(),
   model: z.string().max(160).refine((value) => modelValue(value) !== null).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional() }).strict();
 /**
- * A phone's change to this computer's everyday settings: only the eight fields of shared/phone-settings.ts, in the ranges
+ * A phone's change to this computer's everyday settings: only the ten fields of shared/phone-settings.ts, in the ranges
  * the computer's own Settings keeps, and at least one of them. Strict, so any other preference (a folder, sync, phone
  * access, hooks, an update or screen setting) makes the whole request invalid: nothing of it is saved.
  */
-export const phoneSettingsSchema = z.object({ safeActions: z.boolean().optional(), taskPullRequests: z.boolean().optional(), autoChecks: z.boolean().optional(), taskTools: z.boolean().optional(), alerts: z.boolean().optional(),
+export const phoneSettingsSchema = z.object({ safeActions: z.boolean().optional(), taskPullRequests: z.boolean().optional(), watchPullRequests: z.boolean().optional(), autoCleanup: z.boolean().optional(), autoChecks: z.boolean().optional(), taskTools: z.boolean().optional(), alerts: z.boolean().optional(),
   dailyTokens: z.number().int().min(1).max(1e12).nullable().optional(), dailyCost: z.number().finite().min(0.01).max(1e6).nullable().optional(), limitWarning: z.number().int().min(50).max(99).nullable().optional() }).strict()
   .refine((change) => Object.values(change).some((value) => value !== undefined));
 const PHONE_SETTINGS_REFUSED = 'This phone can’t change what agents may do. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';

@@ -61,7 +61,9 @@ import { hiddenSeatIds } from '../../shared/table-seats';
 import type { UsageRecord, HubPreferences } from '../../shared/hub';
 import { isAgentConfig, isChatRun } from '../../shared/types';
 import { AGENT_NAME } from '../components/chat/seat-view';
-import { autoStartInOrder } from './start-order';
+import { autoStartInOrder, sendWhenReady } from './start-order';
+import { takeCoachingPrompt } from './coaching';
+import { SETUP_NOTE_LABEL } from '../../shared/project-tools';
 import { receiveAutoCheck } from '../state/auto-check-store';
 import { guideTurnEnded } from '../state/guide-store';
 import { receiveUndo } from '../state/undo-store';
@@ -308,6 +310,10 @@ export async function startSession(id: string, options: { firstRequest?: string 
       focusTerminal(id);
     }
   } catch { useWorkspaceStore.getState().setSessionError(id, 'The channel could not be started.', true); }
+  // A worktree setup that failed before this start (task-worktree.ts tellWhenStarted): the agent is told once it is ready
+  // to read, or the note is offered on its tile. Taken off first, so the tile does not offer it while it waits to go.
+  const told = useWorkspaceStore.getState().sessions.find((item) => item.id === id);
+  if (told?.status === 'running' && told.preparedRequest?.label === SETUP_NOTE_LABEL) { const { prompt } = told.preparedRequest; takeCoachingPrompt(id); void sendWhenReady(id, prompt, undefined, undefined, SETUP_NOTE_LABEL); }
   // A Round Table's hidden seats have no tile to start them from: they start with their lead, and restoreTables seats them again.
   const lead = useWorkspaceStore.getState().sessions.find((item) => item.id === id);
   const seats = hiddenSeats(useWorkspaceStore.getState().sessions, id);

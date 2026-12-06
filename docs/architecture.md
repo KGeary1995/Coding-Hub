@@ -236,7 +236,7 @@ Each run's hook URL carries a 32-byte secret, checked with `timingSafeEqual`.
 | `config-backups/<folder>_<file>-<hash>/` | Earlier versions of configuration and instruction files Trace edited (`.mcp.json`, `config.toml`, `CLAUDE.md`, `AGENTS.md`, `.claude.json`, the rules source), the newest 20 each, with `original-path.txt` naming the file. Not in backups |
 | `agents/<id>.json`, `agents-confirmed.json` | Custom agents (1.40.0): definitions, written with `updateConfig`; the hashes confirmed on this computer (`CustomAgents`, `services/agents/agents.ts`) |
 | `scheduled-jobs.json` | Scheduled jobs (1.39.0, `ScheduledJobs` in `services/workbench/scheduled-jobs.ts`): the host's 30-second clock finds due runs, adds each run's task (`Tasks`), and asks the window to open its channel (`scheduled-run`, answered with `finish-remote-control`; `src/runtime/scheduled-run.ts`), which sends the task once the agent is ready (`sendWhenReady`). A run being opened counts in `busyJobs` and `readyForBackup` |
-| `worktrees.json`, `worktrees/`, `coaching/`, `tasks.json`, `verification.json`, `experiments.json`, `backups/`, `restores/`, `crash-dumps/` | Feature data |
+| `worktrees.json`, `worktrees/`, `worktree-setup.json`, `coaching/`, `tasks.json`, `verification.json`, `experiments.json`, `backups/`, `restores/`, `crash-dumps/` | Feature data |
 | `designs/`, `design-annotations.json` | Left by the removed Design workspace: no longer read or written, still backed up, never deleted |
 | `claude-profiles/` | Named Claude profiles (labels; credentials stay with Claude Code) |
 
