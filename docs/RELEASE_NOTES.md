@@ -1,5 +1,9 @@
 ## What's new
 
+1.59.3 tells you when two Claude profiles are signed in to the same account.
+
+- **Profiles on one account are pointed out.** If two of your Claude profiles (say Personal and Work) are signed in to the same Claude account, they share that account's limits, so Usage shows the same percentages for both. This usually happens when the browser was still signed in to your other account while you connected a profile. Accounts & connections now says which profiles share an account, and how to fix it: sign out of claude.ai in your browser, then reconnect the profile and sign in with the right account.
+
 1.59.2 is a bug-fix release from a full review of Trace. The one change you'll notice: linking another computer now always needs a code.
 
 - **Linking another computer needs a code.** Before, two computers signed in to the same Google Drive could link by themselves. Now you always enter the code the other computer shows. Removing a phone also withdraws every key made from it, including on your linked computers, and a computer that's off when you unlink it is told the next time it starts.
