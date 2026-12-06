@@ -35,7 +35,8 @@ export const folderName = (directory: string) => directory.split(/[\\/]/).filter
 export const projectLabel = (rootDirectory: string | null, all: boolean) => !rootDirectory ? null : all ? 'All projects' : folderName(rootDirectory);
 export async function refreshWorktrees() { const result = await window.codingHub?.projectTools({ action: 'worktree-list' }).catch(() => null); useWorktrees.setState({ list: result?.ok ? result.value as ManagedWorktree[] : useWorktrees.getState().list, loaded: true }); }
 
-const clean = (folder: string) => folder.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+/** A folder as one key: forward slashes, no trailing slash, no case (as Windows compares paths). */
+export const clean = (folder: string) => folder.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 /** Whether `folder` is `project` or inside it (paths compared as Windows does, without case). */
 export const within = (folder: string, project: string) => { const a = clean(folder); const b = clean(project); return a === b || a.startsWith(b + '/'); };
 

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import type { GitChange, GitCommit, GitCommitDetail, GitCommitFile, GitFileDiff, GitLog, GitRef, GitStatus } from '../../../shared/types';
 import { gitCommitSchema, gitDiffSchema } from '../../../shared/schemas';
+import type { ProjectGitSummary } from '../../../shared/projects';
 import { HubError } from '../cli/engine-adapter';
 import { hostEnvironment } from '../cli/discovery';
 import { readTextFile, RepositoryFiles, validateRelativePath } from './filesystem';
@@ -100,6 +101,16 @@ export function parseNumstat(output: Buffer): { files: GitCommitFile[]; limited:
   return { files, limited };
 }
 
+const STATUS_ARGS = ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=dirty'];
+/**
+ * A project's branch and how many files differ, as Changes counts them (the Projects page's cards): the same read-only
+ * status, without opening a repository view. Not a Git repository, or unreadable: `git: false`.
+ */
+export async function gitSummary(directory: string): Promise<ProjectGitSummary> {
+  try { const status = parseStatus(await git(directory, STATUS_ARGS), directory); return { directory, git: true, branch: status.branch, changed: status.changes.length, limited: status.limited }; }
+  catch { return { directory, git: false }; }
+}
+
 export class RepositoryGit {
   constructor(private files: RepositoryFiles) {}
 
@@ -117,7 +128,7 @@ export class RepositoryGit {
 
   async status(owner: number, payload: unknown): Promise<GitStatus> {
     const root = await this.root(owner, payload);
-    const output = await git(root, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=dirty']);
+    const output = await git(root, STATUS_ARGS);
     return parseStatus(output, root);
   }
 
