@@ -55,6 +55,8 @@ export class Drafts {
   private drafts = new Map<string, Draft & { timer: ReturnType<typeof setTimeout> | null }>();
   private queues = new Map<string, Held[]>();
   private flushing = new Set<string>();
+  /** Each channel's last delivery, settled: the next waits for it (deliver). */
+  private delivering = new Map<string, Promise<void>>();
   constructor(private host: DraftsHost, private expiryMs = DRAFT_EXPIRY_MS) {}
 
   /** Whether the person has an unsent draft in this channel. */
@@ -77,7 +79,7 @@ export class Drafts {
       const queue = this.queues.get(sessionId) ?? []; queue.push({ text, ...(dropped ? { dropped } : {}) }); this.queues.set(sessionId, queue);
       return 'held';
     }
-    await this.host.deliver(sessionId, text); return 'sent';
+    await this.deliver(sessionId, text); return 'sent';
   }
 
   /** The channel's approval was answered: messages held behind it can go. */
@@ -92,6 +94,17 @@ export class Drafts {
 
   close() { for (const sessionId of [...this.drafts.keys(), ...this.queues.keys()]) this.ended(sessionId); }
 
+  /**
+   * Types a message once the channel's previous one is in: typing waits up to 2 s between a text and its Enter
+   * (submitRemote), so two sends at once would otherwise merge into one line.
+   */
+  private deliver(sessionId: string, text: string): Promise<void> {
+    const mine = (this.delivering.get(sessionId) ?? Promise.resolve()).then(() => this.host.deliver(sessionId, text));
+    const settled = mine.catch(() => {}); this.delivering.set(sessionId, settled);
+    void settled.then(() => { if (this.delivering.get(sessionId) === settled) this.delivering.delete(sessionId); });
+    return mine;
+  }
+
   private expire(sessionId: string) { this.drafts.delete(sessionId); void this.flush(sessionId); }
 
   /** Types the held messages in order while there is no draft; one that cannot be typed in is dropped and its sender told. */
@@ -100,7 +113,7 @@ export class Drafts {
     try {
       for (let queue = this.queues.get(sessionId); queue?.length && !this.typing(sessionId) && this.host.ready(sessionId); queue = this.queues.get(sessionId)) {
         const next = queue.shift()!; if (!queue.length) this.queues.delete(sessionId);
-        try { await this.host.deliver(sessionId, next.text); }
+        try { await this.deliver(sessionId, next.text); }
         catch (error) { next.dropped?.(error instanceof HubError ? error.message : 'It could not be typed in.'); }
       }
     } finally { this.flushing.delete(sessionId); }
