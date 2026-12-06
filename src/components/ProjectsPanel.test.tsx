@@ -38,7 +38,7 @@ describe('the Projects page', () => {
     expect(html).toContain('Clean up finished worktrees (1)'); expect(html).toContain('Reading Git…');
   });
   it('describes Git and usage in plain words', () => {
-    expect(gitText({ directory: 'x', git: false }, false)).toBe('Not a Git repository');
+    expect(gitText({ directory: 'x', git: false }, false)).toBe('Not a Git repository'); expect(gitText({ directory: 'x', git: false, unavailable: true }, false)).toBe('Git status unavailable');
     expect(gitText({ directory: 'x', git: true, branch: null, changed: 0, limited: false }, false)).toBe('Detached HEAD · no changes');
     expect(gitText({ directory: 'x', git: true, branch: 'b', changed: 1000, limited: true }, false)).toBe('b · over 1000 changed files');
     expect(weekText({ tokens: 0, cost: null, unpriced: 0, runs: 0 })).toBe('No runs in 7 days');

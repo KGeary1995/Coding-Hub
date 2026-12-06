@@ -22,7 +22,7 @@ async function call(request: ProjectRequest): Promise<ProjectResponse> {
 }
 const chunks = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, index) => list.slice(index * size, (index + 1) * size));
 
-/** Reads the Git state of these folders, those not read in the last GIT_FRESH_MS (all of them `again`). One that cannot be read shows as no Git. */
+/** Reads the Git state of these folders, those not read in the last GIT_FRESH_MS (all of them `again`). One the host did not answer for is unavailable. */
 export async function loadProjectGit(directories: string[], again = false) {
   if (!window.codingHub) return;
   const { byFolder, readAt } = useProjectGit.getState(); const now = Date.now();
@@ -32,7 +32,7 @@ export async function loadProjectGit(directories: string[], again = false) {
   for (const asked of chunks(wanted, GIT_SUMMARY_LIMIT)) {
     try {
       const found = await call({ action: 'git-summary', directories: asked }).then((value) => (value as { summaries?: ProjectGitSummary[] }).summaries ?? [], () => [] as ProjectGitSummary[]); const at = Date.now();
-      useProjectGit.setState((state) => ({ byFolder: { ...state.byFolder, ...Object.fromEntries(asked.map((item) => [item, found.find((summary) => summary.directory === item) ?? { directory: item, git: false as const }])) }, readAt: { ...state.readAt, ...Object.fromEntries(asked.map((item) => [item, at])) } }));
+      useProjectGit.setState((state) => ({ byFolder: { ...state.byFolder, ...Object.fromEntries(asked.map((item) => [item, found.find((summary) => summary.directory === item) ?? { directory: item, git: false as const, unavailable: true as const }])) }, readAt: { ...state.readAt, ...Object.fromEntries(asked.map((item) => [item, at])) } }));
     } finally { for (const item of asked) reading.delete(item); }
   }
 }

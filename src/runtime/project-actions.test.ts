@@ -21,12 +21,12 @@ describe('Projects page actions', () => {
     await hideProject('/b', '/b');
     expect(saved).toEqual([{ action: 'update-preferences', changes: { hiddenProjects: ['/b', 'github:me/x'], recentProjects: ['/a'] } }]);
   });
-  it('reads Git for folders not read yet, a dozen a request, and marks unanswered ones as no Git', async () => {
+  it('reads Git for folders not read yet, a dozen a request, and marks unanswered ones as unavailable', async () => {
     const asked: string[][] = [];
     vi.stubGlobal('window', { codingHub: { projects: async (request: { directories: string[] }) => { asked.push(request.directories); return { ok: true, value: { summaries: request.directories.filter((item) => item !== '/p3').map((directory) => ({ directory, git: true, branch: 'main', changed: 0, limited: false })) } }; } } });
     const folders = Array.from({ length: 14 }, (_, index) => `/p${index}`);
     await loadProjectGit(folders);
-    expect(asked.map((list) => list.length)).toEqual([12, 2]); expect(useProjectGit.getState().byFolder['/p3']).toEqual({ directory: '/p3', git: false });
+    expect(asked.map((list) => list.length)).toEqual([12, 2]); expect(useProjectGit.getState().byFolder['/p3']).toEqual({ directory: '/p3', git: false, unavailable: true });
     await loadProjectGit(['/p1', '/p20']); expect(asked.at(-1)).toEqual(['/p20']);
     await loadProjectGit(['/p1'], true); expect(asked.at(-1)).toEqual(['/p1']);
   });

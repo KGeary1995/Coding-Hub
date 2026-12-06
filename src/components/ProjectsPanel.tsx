@@ -98,7 +98,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 export function gitText(git: ProjectGitSummary | 'loading' | undefined, missing: boolean) {
   if (missing) return 'Folder not found';
   if (!git || git === 'loading') return 'Reading Git…';
-  if (!git.git) return 'Not a Git repository';
+  if (!git.git) return git.unavailable ? 'Git status unavailable' : 'Not a Git repository';
   return `${git.branch ?? 'Detached HEAD'} · ${git.changed === 0 ? 'no changes' : `${git.limited ? 'over ' : ''}${plural(git.changed, 'changed file')}`}`;
 }
 /** This week's use of a project, as the Usage page counts 7 d: its tokens and their cost. */
