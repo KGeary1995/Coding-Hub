@@ -2,7 +2,7 @@ import { HelpTip } from './HelpTip';
 import { HowThisWorks } from './HowThisWorks';
 import { Templates } from './WorkflowCenter';
 import { ProjectSetup } from './WorktreeControls';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ChartColumn, CircleAlert, Clock, Folder, FolderOpen, FolderPlus, FolderSearch, GitBranch, Github, Info, ListChecks, Plus, RefreshCw, CircleUserRound, Search, SearchX, Settings2, SquareTerminal, X } from 'lucide-react';
 import type { GitHubRepository, ProjectGitSummary, ProjectRequest, ProjectResponse } from '../../shared/projects';
@@ -116,8 +116,10 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
   const directory = card.directory; const usable = Boolean(directory) && !missing; const desktop = Boolean(window.codingHub);
   const open = () => { openProject(directory!); useWorkspaceStore.getState().setView('workspace'); };
   const newChannel = (engine: ChannelEngine) => { openProject(directory!); const state = useWorkspaceStore.getState(); state.addSession(engine); state.setView('workspace'); };
-  const finished = finishedWorktrees(card);
-  const remove = <button className="button secondary small" disabled={busy || card.open} title={card.open ? 'The open project stays in the list.' : undefined} onClick={() => act(() => hideProject(directory ?? card.key, directory))}>Remove from list</button>;
+  const finished = finishedWorktrees(card); const ids = useId();
+  // buildProjects keeps the open project and one with channels, so removing them would do nothing.
+  const kept = card.open ? 'The open project stays in the list.' : card.channels.length ? 'A project with channels stays in the list.' : null;
+  const remove = <button className="button secondary small" disabled={busy || Boolean(kept)} aria-describedby={kept ? `${ids}-kept` : undefined} onClick={() => act(() => hideProject(directory ?? card.key, directory))}>Remove from list</button>;
   return <article className={`ui-card tr-project-card${card.open ? ' open' : ''}${missing ? ' missing' : ''}`} aria-label={`Project ${card.name}`}>
     <div className="ui-card-head"><Folder aria-hidden="true" /><h3 title={directory ?? card.synced?.repository}>{card.name}</h3>
       {card.open && <span className="ui-badge accent dot">Open</span>}{missing && <span className="ui-badge danger">Folder not found</span>}{card.synced && <span className="ui-badge neutral">On {card.synced.machine}</span>}
@@ -150,5 +152,6 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
       {usable && desktop && <button className="button secondary small" disabled={busy} onClick={() => act(() => revealProject(directory!))}><FolderSearch size={16} aria-hidden="true" />Show folder</button>}
       {remove}
     </div>
+    {kept && <p className="ui-hint tr-project-why" id={`${ids}-kept`}>{kept}</p>}
   </article>;
 }

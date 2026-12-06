@@ -20,8 +20,14 @@ describe('the Projects page', () => {
     expect(html).toContain('Open</span>'); expect(html).toContain('Go to channels'); expect(html).toContain('main · 3 changed files');
     expect(html).toContain('1 channel running of 2'); expect(html).toContain('2 open tasks · 1 ready for review'); expect(html).toContain('12.3k tokens · $1.50'); expect(html).toContain('Opened 2 h ago');
     expect(html).toContain('New channel here'); expect(html).toContain('Show folder'); expect(html).toContain('Project settings');
-    // The open project stays in the list.
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Remove from list/);
+    // The open project stays in the list, and the card says so where it is seen and read.
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Remove from list/); expect(html).toMatch(/aria-describedby="([^"]+)"[^>]*>Remove from list[\s\S]*id="\1">The open project stays in the list\./);
+  });
+  it('keeps a project with channels in the list, saying why, as buildProjects does', () => {
+    const html = renderToStaticMarkup(<ProjectCardView card={card({ channels: [{ id: 'a', status: 'exited' }] as never })} git={undefined} missing={false} full={false} now={now} />);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Remove from list/); expect(html).toContain('A project with channels stays in the list.');
+    const free = renderToStaticMarkup(<ProjectCardView card={card()} git={undefined} missing={false} full={false} now={now} />);
+    expect(free).toMatch(/<button class="button secondary small">Remove from list/); expect(free).not.toContain('stays in the list');
   });
   it('marks a folder that is gone, and offers only to remove it', () => {
     const html = renderToStaticMarkup(<ProjectCardView card={card({ lastUsed: '2026-12-04T12:00:00.000Z' })} git={undefined} missing full={false} now={now} />);

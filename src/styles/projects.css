@@ -30,4 +30,6 @@
 .tr-project-confirm, .tr-project-cleanup { display: flex; flex-direction: column; gap: 8px; }
 .tr-project-cleanup ul { margin: 0; padding-left: 16px; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .tr-project-actions { padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+/* Why a button of the card is off, under the buttons (a disabled button takes no focus, so a tooltip alone is not enough). */
+.tr-project-why { margin: -4px 0 0; }
 @container shell (max-width: 760px) { .tr-projects-cards { grid-template-columns: minmax(0, 1fr); } .tr-projects-search { flex-basis: 100%; margin-left: 0; } }
