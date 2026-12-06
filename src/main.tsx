@@ -24,6 +24,7 @@ import './tile.css';
 import './styles/chat.css';
 import './styles/linked.css';
 import './styles/start.css';
+import './styles/projects.css';
 import './styles/changes.css';
 import './styles/usage.css';
 import './styles/tasks.css';

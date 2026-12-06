@@ -1495,7 +1495,26 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action.startsWith('backup-')) return backups!.execute(payload);
     throw new HubError('INVALID_REQUEST', 'Unknown workbench operation.');
   });
-  const projectSetup = new ProjectSetup();
+  /**
+   * A folder is a project Trace knows when it is a recent project, the workspace's folder or a channel's, a managed
+   * worktree or its repository, a task's folder, or one this computer's recorded runs worked in: the Projects page lists
+   * only these, so the window may have Git read or the file manager show no other folder. Run records are read last.
+   */
+  const folderKey = (value: string) => { const resolved = path.resolve(value).replace(/[\\/]+$/, ''); return process.platform === 'win32' ? resolved.toLowerCase() : resolved; };
+  const knownProject = (directory: string) => {
+    const key = folderKey(directory); const saved = storage?.load(); let recent: string[] = []; try { recent = hub?.preferences().recentProjects ?? []; } catch { /* Unreadable preferences: the other places still count. */ }
+    let trees: string[] = []; try { trees = (worktrees?.list() ?? []).flatMap((tree) => [tree.repository, tree.directory]); } catch { /* Unreadable worktree records. */ }
+    const cheap = [...recent, saved?.rootDirectory ?? '', ...(saved?.sessions ?? []).map((session) => session.binding.mode === 'independent' ? session.binding.cwd : ''), ...manager.running().map((run) => run.cwd), ...trees, ...tasks.list().map((task) => task.directory)];
+    return cheap.some((item) => item && folderKey(item) === key) || ranIn(key);
+  };
+  // The run history is a database read of up to 2000 runs: its folders are kept for half a minute (a page asks for a dozen).
+  let runFolders: { at: number; keys: Set<string> } | null = null;
+  const ranIn = (key: string) => {
+    if (!runFolders || Date.now() - runFolders.at > 30_000) runFolders = { at: Date.now(), keys: new Set((hub?.telemetry?.list() ?? []).flatMap((record) => !record.machine && record.cwd ? [folderKey(record.cwd)] : [])) };
+    return runFolders.keys.has(key);
+  };
+  // Shown selected in its parent folder: nothing at the path is opened or run.
+  const projectSetup = new ProjectSetup({ known: knownProject, reveal: (directory) => shell.showItemInFolder(directory) });
   handle(IPC_CHANNELS.projects, (_owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); return projectSetup.execute(payload); });
   handle(IPC_CHANNELS.accounts, (owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is preparing an update.'); refuseDuringScriptUpdate(); return accounts.execute(owner, payload); });
   projectChecks = new ProjectChecks((directory) => { if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.'); hub.rules.verifyLaunch(directory); });

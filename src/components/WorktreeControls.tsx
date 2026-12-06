@@ -22,7 +22,7 @@ export function WorktreeControls({ session }: { session: Session }) {
  * command of the person's, run after the install. What is set stays in view, the command as typed; the computer asks
  * before a new command is saved.
  */
-function ProjectSetup({ directory }: { directory: string }) {
+export function ProjectSetup({ directory }: { directory: string }) {
   const [saved, setSaved] = useState<WorktreeProjectSetup | null>(null); const [copy, setCopy] = useState(''); const [command, setCommand] = useState('');
   const [open, setOpen] = useState(false); const [working, setWorking] = useState(false); const [problem, setProblem] = useState('');
   const show = (value: WorktreeProjectSetup) => { setSaved(value); setCopy(value.copy.join(', ')); setCommand(value.command ?? ''); };
