@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import { Diagnostics } from './services/workbench/diagnostics';
 import { NativeSessions } from './services/workbench/native-sessions';
 import { Backups, resolveStorageRoot } from './services/workbench/backups';
+import { HUB_READS, workbenchWrite } from './services/workbench/backup-gate';
 import { Verification } from './services/workbench/verification';
 import { Tasks } from './services/workbench/tasks';
 import { ScheduledJobs } from './services/workbench/scheduled-jobs';
@@ -135,8 +136,6 @@ function refuseDataWrite() {
   if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before changing settings, memory or tasks.');
   if (updateRestart) throw new HubError('HOST_CLOSING', 'Trace is restarting to install an update. Try again once it has opened.');
 }
-/** The hub's requests that only read: they go on during a backup or an update restart. Every other one changes something. */
-const HUB_READS = ['usage', 'catalog', 'preferences', 'drive-status', 'device-sync-status', 'synced-projects', 'rules-read', 'inventory', 'drive-conflicts', 'memory-list', 'memory-key', 'memory-projects', 'memory-commits', 'memory-entries'];
 let lastFlushSucceeded = false;
 let updates: UpdateService | null = null;
 let projectChecks: ProjectChecks | null = null;
@@ -1465,7 +1464,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     }
     if (action === 'diagnose') return diagnostics.execute(payload);
     if (action.startsWith('native-')) return nativeSessions.execute(payload);
-    if (backups?.busy && ['verification-run', 'verification-save', 'verification-delete', 'hook-save', 'hook-delete', 'task-save', 'experiment-save', 'trial-add', 'experiment-delete', 'trial-delete'].includes(action)) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before changing local workspace data.');
+    if (backups?.busy && workbenchWrite(action)) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before changing local workspace data.');
     // Jobs that run or rewrite local data wait out a Mac script update, as channel starts do (it restarts Trace once it is done).
     if (['verification-run', 'backup-create', 'backup-restore', 'backup-import', 'undo-turn', 'redo-turn'].includes(action)) refuseDuringScriptUpdate();
     if (action.startsWith('verification-')) return verification!.execute(payload);
