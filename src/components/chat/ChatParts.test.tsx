@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatBlock } from '../../../shared/chat';
 import type { ChatItem, ToolResult } from '../../state/chat-store';
-import { Item, type ItemProps, questionAnswer, sameItem, TableBar } from './ChatParts';
+import { Item, type ItemProps, questionAnswer, sameItem, TableBar, useWorkingWord, WORKING_WORDS, workingText } from './ChatParts';
 import { seatViews } from './seat-view';
 
 const said = (id: string, text: string, streaming = ''): ChatItem => ({ kind: 'assistant', id, blocks: [{ type: 'text', text }], streaming });
@@ -181,5 +181,22 @@ describe('Claude’s questions (AskUserQuestion)', () => {
   it('an approval of any other tool stays an approval', () => {
     const html = renderToStaticMarkup(<Item {...props({ kind: 'permission', id: 'b', toolName: 'Bash', description: '', canAllowEdits: false, answer: null, input: { command: 'ls' } })} />);
     expect(html).toContain('>Allow<'); expect(html).not.toContain('Send answer');
+  });
+});
+
+describe('the working line', () => {
+  it('shows a playful word alone in a chat, and who works at a table', () => {
+    expect(workingText(['Claude'], 'Razzle-dazzling', false)).toBe('Razzle-dazzling…');
+    expect(workingText(['Claude', 'Codex'], 'Pondering', true)).toBe('Claude and Codex: Pondering…');
+    expect(WORKING_WORDS).toContain('Razzle-dazzling'); expect(new Set(WORKING_WORDS).size).toBe(WORKING_WORDS.length);
+  });
+  it('keeps one word while the chat works and picks again for the next reply', () => {
+    const random = vi.spyOn(Math, 'random');
+    let seen = ''; const Probe = ({ busy }: { busy: boolean }) => { seen = useWorkingWord(busy); return null; };
+    // One component's hook across renders: a ref held by a function component rendered by hand is not kept, so the
+    // pick is checked through Math.random calls instead.
+    random.mockReturnValue(0); renderToStaticMarkup(<Probe busy />); expect(seen).toBe(WORKING_WORDS[0]);
+    random.mockReturnValue(0.999); renderToStaticMarkup(<Probe busy />); expect(seen).toBe(WORKING_WORDS.at(-1));
+    random.mockRestore();
   });
 });

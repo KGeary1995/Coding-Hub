@@ -30,7 +30,7 @@ describe('chat threads', () => {
     // The lead is not answering, and Codex is reasoning and running commands with no text yet: Stop must still show.
     expect(thread().s.busy).toBe(false); expect(thread().p.busy).toBe(false);
     expect(chatWorking(thread().s, [thread().p])).toBe(true);
-    expect(workingText([])).toBe('The Round Table is working');
+    expect(workingText([], 'Pondering', true)).toBe('The Round Table: Pondering…');
     event({ type: 'table', table: { seats, phase: 'idle' } as never });
     expect(chatWorking(thread().s, [thread().p])).toBe(false);
     // A chat with no table is at work only while it replies.

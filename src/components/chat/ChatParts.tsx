@@ -213,9 +213,19 @@ export function useSeatAnswers(answer: SeatAnswer) {
 export function ThreadItems({ entries, table, answerFor, view }: { entries: ThreadEntry[]; table: boolean; answerFor: (seatId: string) => ItemProps['answer']; view: (url: string) => void }) {
   return <>{entries.map(({ item, seat, thread }) => <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} role={table ? seat.role : undefined} answer={answerFor(seat.id)} view={view} />)}</>;
 }
-/** The "… is working" line: who works now, from the seats that are busy. */
-/** No names: a table at work whose seats have not written yet (chatWorking), so who is working is not known here. */
-export const workingText = (names: readonly string[]) => names.length ? `${joinNames(names)} ${names.length > 1 ? 'are' : 'is'} working` : 'The Round Table is working';
+/** Playful words for the working line, one for each reply, the way Claude Code's own spinner does it (Trace's own list). */
+export const WORKING_WORDS = ['Razzle-dazzling', 'Pondering', 'Noodling', 'Tinkering', 'Mulling', 'Percolating', 'Brewing', 'Conjuring', 'Puzzling', 'Whittling', 'Untangling', 'Simmering', 'Scheming', 'Rummaging', 'Sleuthing', 'Cogitating', 'Finagling', 'Concocting', 'Wrangling', 'Musing', 'Spelunking', 'Hatching', 'Fiddling', 'Juggling', 'Kneading', 'Marinating', 'Ruminating', 'Sculpting', 'Stitching', 'Whisking', 'Wizarding', 'Galumphing', 'Pottering', 'Crunching', 'Calibrating', 'Tumbling', 'Unfurling', 'Jiggering', 'Moseying', 'Hullabalooing'] as const;
+/** A new word each time the chat starts working, kept while it works, so it does not flicker on every render. */
+export function useWorkingWord(busy: boolean) {
+  const word = useRef<string | null>(null);
+  if (!busy) word.current = null; else word.current ??= WORKING_WORDS[Math.floor(Math.random() * WORKING_WORDS.length)];
+  return word.current ?? WORKING_WORDS[0];
+}
+/**
+ * The working line: a chat with one agent shows the word alone ("Razzle-dazzling…"); a table names who works, from the
+ * seats that are busy. No names: a table at work whose seats have not written yet (chatWorking), so who is not known here.
+ */
+export const workingText = (names: readonly string[], word: string, table: boolean) => !table ? `${word}…` : `${names.length ? joinNames(names) : 'The Round Table'}: ${word}…`;
 
 /**
  * The message box's hint, longest first: the first that fits the box's width, else the last. A text area's hint is cut
