@@ -80,15 +80,15 @@ describe('backup and restore integrity', () => {
   }, 60000);
   it('keeps this computer’s identity, phones and linked computers through a restore, and never puts them in a backup', async () => {
     const root = fixture(); const active = path.join(root, 'data'); fs.mkdirSync(active); const machine = JSON.stringify({ id: randomUUID(), name: 'Desk' });
-    fs.writeFileSync(path.join(active, 'machine.json'), machine); fs.writeFileSync(path.join(active, 'remote-devices.json'), '[]'); fs.writeFileSync(path.join(active, 'linked-computers.json'), '[]'); fs.writeFileSync(path.join(active, 'remote-unlinked.json'), '[]'); fs.writeFileSync(path.join(active, 'device-sync.json'), '{}'); fs.writeFileSync(path.join(active, 'preferences.json'), '{}');
+    fs.writeFileSync(path.join(active, 'machine.json'), machine); fs.writeFileSync(path.join(active, 'remote-devices.json'), '[]'); fs.writeFileSync(path.join(active, 'linked-computers.json'), '[]'); fs.writeFileSync(path.join(active, 'remote-unlinked.json'), '[]'); fs.writeFileSync(path.join(active, 'linked-unlinking.json'), '[]'); fs.writeFileSync(path.join(active, 'remote-removed-phones.json'), '[]'); fs.writeFileSync(path.join(active, 'device-sync.json'), '{}'); fs.writeFileSync(path.join(active, 'preferences.json'), '{}');
     const service = new Backups(active, active, path.join(root, 'profile'), '1.6.0', { ready: async () => {}, exportFile: async () => null, importFile: async () => null, confirmRestore: async () => true });
     const created = await service.execute({ action: 'backup-create', includeLogs: false }) as any; expect(created.record.files).toBe(1);
     fs.writeFileSync(path.join(active, 'remote.json'), JSON.stringify({ enabled: true }));
     const restored = await service.execute({ action: 'backup-restore', id: created.record.id }) as any;
     expect(fs.readFileSync(path.join(restored.restoredPath, 'machine.json'), 'utf8')).toBe(machine); expect(JSON.parse(fs.readFileSync(path.join(restored.restoredPath, 'remote.json'), 'utf8'))).toEqual({ enabled: true });
     expect(fs.existsSync(path.join(restored.restoredPath, 'linked-computers.json'))).toBe(true); expect(fs.existsSync(path.join(restored.restoredPath, 'remote-devices.json'))).toBe(true);
-    // Computers removed here still need a code to link again; the sync baseline belongs to the old data, not this computer.
-    expect(fs.existsSync(path.join(restored.restoredPath, 'remote-unlinked.json'))).toBe(true); expect(fs.existsSync(path.join(restored.restoredPath, 'device-sync.json'))).toBe(false);
+    // Keys this computer still owes an unlink, and phones removed here, stay this computer's; the sync baseline belongs to the old data, not this computer.
+    for (const name of ['remote-unlinked.json', 'linked-unlinking.json', 'remote-removed-phones.json']) expect(fs.existsSync(path.join(restored.restoredPath, name)), name).toBe(true); expect(fs.existsSync(path.join(restored.restoredPath, 'device-sync.json'))).toBe(false);
   });
   it('after a restore, sync neither deletes templates made since the backup nor replaces newer shared rules', async () => {
     const root = fixture(); const drive = path.join(root, 'drive'); fs.mkdirSync(drive);
