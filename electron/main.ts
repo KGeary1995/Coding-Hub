@@ -1179,7 +1179,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // "From a list" fetches from local repositories in smoke tests, as plugins do; never set in use.
   }, process.env.CODING_HUB_TEST_PLUGIN_GIT ? { github: { url: (owner, name) => path.join(process.env.CODING_HUB_TEST_PLUGIN_GIT!, owner, name) } } : {});
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
-  const readyForBackup = async () => { if (manager.hasSessions || scheduledJobs.running || accounts.active || projectSetup.active || worktrees?.active || worktreeSetup?.running || projectChecks?.running || verification?.running || delivery?.running || workflows?.running) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
+  /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
+  const longJobs = () => autoChecks.running || turnSnapshots.running || scheduledJobs.running || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);
+  const readyForBackup = async () => { if (manager.hasSessions || longJobs()) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
   backups = new Backups(storageBase, storageRoot, profileRoot, app.getVersion(), { ready: readyForBackup,
     exportFile: async () => (await dialog.showSaveDialog(window!, { title: 'Export local backup', defaultPath: `Trace-${app.getVersion()}.hub-backup.gz`, filters: [{ name: 'Trace backup', extensions: ['gz'] }] })).filePath ?? null,
     importFile: async () => { const selected = await dialog.showOpenDialog(window!, { title: 'Import local backup', properties: ['openFile'], filters: [{ name: 'Trace backup', extensions: ['gz'] }] }); return selected.canceled ? null : selected.filePaths[0] ?? null; },
@@ -1387,8 +1389,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.workbench, async (_owner, payload) => {
     const action = z.object({ action: z.string().max(60) }).passthrough().parse(payload).action;
     if (action === 'runtime') { z.object({ action: z.literal('runtime') }).strict().parse(payload); return { version: app.getVersion(), rendererVersion: app.getVersion(), edition: !app.isPackaged ? 'source' : process.env.PORTABLE_EXECUTABLE_DIR ? 'portable' : 'installed', executable: process.execPath, applicationPath: app.getAppPath(), storagePath: storageRoot, platform: process.platform, restartRequired: backups!.restartRequired }; }
-    if (action === 'restart') { z.object({ action: z.literal('restart') }).strict().parse(payload); await readyForBackup(); relaunching = true; app.relaunch(); app.quit(); return null; }
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The application is restarting.');
+    // Restart waits out every long job, as a backup does (and a backup itself, which readyForBackup runs inside).
+    if (action === 'restart') { z.object({ action: z.literal('restart') }).strict().parse(payload); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.'); if (delivery?.running || workflows?.running) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before restarting.'); await readyForBackup(); relaunching = true; app.relaunch(); app.quit(); return null; }
     if (action === 'codex-models') return modelCatalog.execute(payload);
     if (action === 'gemini-models') { z.object({ action: z.literal('gemini-models') }).strict().parse(payload); return geminiModels(); }
     if (action === 'host-health') { z.object({ action: z.literal('host-health') }).strict().parse(payload); return hostHealth!.report(); }
@@ -1408,7 +1411,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     }
     if (action.startsWith('preview-')) return previewRequest(payload);
     if (action === 'plan-limits') { const request = z.object({ action: z.literal('plan-limits'), force: z.boolean().optional() }).strict().parse(payload); return planLimits.refresh(request.force); }
-    if ((delivery?.running || workflows?.running) && ['verification-run', 'flow-template-apply', 'restart'].includes(action)) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before starting another job.');
+    if ((delivery?.running || workflows?.running) && ['verification-run', 'flow-template-apply'].includes(action)) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before starting another job.');
     if (action.startsWith('flow-')) {
       if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
       if (action.startsWith('flow-git-')) return delivery!.execute(payload);
@@ -1487,7 +1490,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // On Windows an update leaves the background runner's channels running (it runs outside the install folder), so they do
   // not hold an update back. A Mac's runner still runs from the app an update replaces.
   // A chat does not hold an update back while restarting channels is on: the updated Trace starts it again (and asks one cut off mid-reply to go on).
-  busyJobs = () => manager.blocksUpdate(Boolean(background) && process.platform === 'win32', hub?.preferences().resumeOnStart !== false) || autoChecks.running || turnSnapshots.running || scheduledJobs.running || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(backups?.busy) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);
+  busyJobs = () => manager.blocksUpdate(Boolean(background) && process.platform === 'win32', hub?.preferences().resumeOnStart !== false) || longJobs() || Boolean(backups?.busy);
   updates = new UpdateService({
     version: app.getVersion(),
     enabled: updatesEnabled(app.isPackaged, process.platform, process.resourcesPath, Boolean(process.env.PORTABLE_EXECUTABLE_DIR), macUpdates()),
