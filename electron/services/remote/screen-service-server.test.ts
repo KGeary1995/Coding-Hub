@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ScreenService, SHARE_FILE } from './screen-service-server';
+import { execFileSync } from 'node:child_process';
+import { ensureLocalScreenToken, LOCAL_FILE, protectLocalToken, ScreenService, SHARE_FILE } from './screen-service-server';
 import { openTraceScreen } from './screen-sharing';
 
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -26,6 +27,21 @@ async function service(enabled = true, options: { open?: () => Promise<never | {
 }
 
 describe('the Windows screen service', () => {
+  it('limits its own key file to this Windows user and SYSTEM, by full paths, and does nothing elsewhere', () => {
+    const calls: string[][] = []; const run = (file: string, args: string[]) => { calls.push([file, ...args]); return file.endsWith('whoami.exe') ? '"pc\\me","S-1-5-21-1-2-3-1001"\r\n' : ''; };
+    protectLocalToken('/data', run, 'darwin'); expect(calls).toEqual([]);
+    protectLocalToken('/data', run, 'win32');
+    expect(calls[0][0]).toMatch(/^[A-Za-z]:\\.*\\System32\\whoami\.exe$/i); expect(calls[1][0]).toMatch(/^[A-Za-z]:\\.*\\System32\\icacls\.exe$/i);
+    expect(calls[1].slice(1)).toEqual([path.join('/data', LOCAL_FILE), '/inheritance:r', '/grant:r', '*S-1-5-21-1-2-3-1001:F', '*S-1-5-18:F']);
+  });
+  it.skipIf(process.platform !== 'win32')('leaves only this user and SYSTEM able to read the key file it makes', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-key-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const token = ensureLocalScreenToken(root); expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/); expect(ensureLocalScreenToken(root)).toBe(token);
+    const sid = /"(S-1-[0-9-]+)"/.exec(execFileSync(path.win32.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))![1];
+    const access = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath '${path.join(root, LOCAL_FILE)}').Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }`], { encoding: 'utf8' }).trim().split(/\r?\n/).sort();
+    expect(access).toEqual([sid, 'S-1-5-18'].sort());
+  });
+
   it('opens Trace for a linked computer, at most once while it starts, and for nobody else', async () => {
     let started = 0; const sharing = await service(true, { openTrace: () => { started++; } });
     const ask = (url: string, token: string, headers: Record<string, string> = {}) => fetch(url + 'api/screen/open-trace', { method: 'POST', headers: { Authorization: `Bearer ${token}`, ...headers } });

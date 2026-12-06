@@ -8,8 +8,9 @@ import path from 'node:path';
 
 const login: { openAtLogin: boolean; args: string[] }[] = [];
 vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '1.27.0', getAppPath: () => '', setLoginItemSettings: (settings: { openAtLogin: boolean; args: string[] }) => login.push(settings) } }));
-const { ADMIN_ERROR_FILE, commandLine, elevatedScript, notedScript, powershellText, registerTaskScript, removeTaskScript, ScreenShare, TASK_NAME } = await import('./screen-share');
+const { ADMIN_ERROR_FILE, adminPlan, commandLine, elevatedScript, notedScript, powershellText, registerTaskScript, removeTaskScript, ScreenShare, STOP_LEGACY, TASK_NAME } = await import('./screen-share');
 const { SHARE_FILE } = await import('./screen-service-server');
+const { POWERSHELL } = await import('./screen-input');
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); login.length = 0; });
@@ -26,40 +27,40 @@ const health = async (port: number, version: string) => {
  * as the sign-in entry starts it; schtasks /Run starts the administrator side (another health page), and /End ends what
  * the task started.
  * `left`: instead, a whole service the task started as administrator, as up to 1.28.0, answering with that version ("" for
- * one from before it told its version); once it is ended the ordinary one starts. `input`: an administrator side already
- * running, of that version.
+ * one from before it told its version); once it is ended the ordinary one starts. `installed`: the helper in Program
+ * Files (null: none, a setup from before 1.46). `shipped`: false for a Trace built without the helper.
  */
-async function share(options: { refuse?: boolean; left?: string; input?: string; installed?: string | null; fail?: { code: number; output: string; timedOut?: boolean } } = {}) {
+async function share(options: { refuse?: boolean; left?: string; installed?: string | null; shipped?: boolean; fail?: { code: number; output: string; timedOut?: boolean } } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-share-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
-  const port = await freePort(); const inputPort = await freePort(); const calls: { file: string; args: string[] }[] = [];
+  const port = await freePort(); const calls: { file: string; args: string[] }[] = [];
   let whole: http.Server | null = options.left !== undefined ? await health(port, options.left) : null; if (!whole) await health(port, '1.27.0');
-  let side: http.Server | null = options.input !== undefined ? await health(inputPort, options.input) : null; let piped = false;
+  let piped = false;
   const run = async (file: string, args: string[]) => {
     calls.push({ file, args });
-    if (file === 'powershell.exe' && options.fail) return options.fail;
-    if (file === 'powershell.exe' && options.refuse) return { code: 1, output: 'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.' };
-    if (file === 'schtasks.exe' && args[0] === '/End') { piped = false; if (whole) { await stop(whole); whole = null; await health(port, '1.27.0'); } if (side) { await stop(side); side = null; } }
-    // The task runs the protected helper (1.46), which answers on its pipe; a relay on the input port is one set up before it.
-    if (file === 'schtasks.exe' && args[0] === '/Run' && !side && !whole) piped = true;
+    if (file === POWERSHELL && options.fail) return options.fail;
+    if (file === POWERSHELL && options.refuse) return { code: 1, output: 'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.' };
+    if (file === 'schtasks.exe' && args[0] === '/End') { piped = false; if (whole) { await stop(whole); whole = null; await health(port, '1.27.0'); } }
+    // The task runs the protected helper (1.46), which answers on its pipe.
+    if (file === 'schtasks.exe' && args[0] === '/Run' && !whole) piped = true;
     return { code: 0, output: '' };
   };
-  const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, run, undefined, inputPort);
+  const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, run);
   Object.defineProperty(screen, 'supported', { get: () => true });
-  screen.pipeAnswers = async () => piped; screen.helper = () => ({ file: 'C:\\Trace\\resources\\app\\dist-electron\\native\\trace-input.exe', sha256: 'ab12' });
+  screen.pipeAnswers = async () => piped; screen.helper = () => options.shipped === false ? null : ({ file: 'C:\\Trace\\resources\\app\\dist-electron\\native\\trace-input.exe', sha256: 'ab12' });
   // The helper set up in Program Files: by default this Trace's own (never the real one on the computer running the tests).
   screen.installedHelper = () => options.installed === undefined ? 'ab12' : options.installed;
-  return { screen, root, calls, inputPort, setting: () => JSON.parse(fs.readFileSync(path.join(root, SHARE_FILE), 'utf8')) };
+  return { screen, root, calls, setting: () => JSON.parse(fs.readFileSync(path.join(root, SHARE_FILE), 'utf8')) };
 }
 
 describe('sharing the screen as administrator', () => {
   it('asks the service whether it can capture, and says once why it cannot', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-share-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
-    const port = await freePort(); const inputPort = await freePort(); let answer: unknown = { ok: false, error: 'Could not start video source' }; const asked: (string | undefined)[] = [];
+    const port = await freePort(); let answer: unknown = { ok: false, error: 'Could not start video source' }; const asked: (string | undefined)[] = [];
     const server = http.createServer((request, response) => { if (request.url === '/check') asked.push(request.headers.authorization); response.writeHead(200); response.end(JSON.stringify(request.url === '/check' ? answer : { ok: true, version: '1.27.0' })); });
-    await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve)); cleanup.push(() => stop(server)); const side = await health(inputPort, '1.27.0');
+    await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve)); cleanup.push(() => stop(server));
     fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true })); fs.writeFileSync(path.join(root, 'screen-service-local.json'), JSON.stringify({ token: 't'.repeat(43) }));
-    const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, async () => ({ code: 0, output: '' }), undefined, inputPort); Object.defineProperty(screen, 'supported', { get: () => true });
-    let piped = true; screen.pipeAnswers = async () => piped; screen.installedHelper = () => null;
+    const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, async () => ({ code: 0, output: '' })); Object.defineProperty(screen, 'supported', { get: () => true });
+    let piped = true; screen.pipeAnswers = async () => piped; screen.installedHelper = () => 'ab12'; screen.helper = () => ({ file: 'trace-input.exe', sha256: 'ab12' });
     const told: string[] = []; screen.onProblem = (message) => told.push(message);
     await screen.ensure();
     // Trace's own key is what it asks with. The capture is the ordinary service's, so the reason does not send the person to the administrator option.
@@ -70,9 +71,7 @@ describe('sharing the screen as administrator', () => {
     await screen.verify(); expect(told).toHaveLength(1);
     answer = { ok: true }; expect(await screen.verify()).toBeNull(); expect((await screen.status()).problem).toBeNull();
     // Captured, but the administrator side is gone: said too, and it names its option. Without the option it is no problem.
-    // Only a relay from before 1.46 answers: it works, but the person is told to set it up again for the protected helper.
-    piped = false; expect(await screen.verify()).toContain('older part of Trace'); expect(told).toHaveLength(2);
-    await stop(side); expect(await screen.verify()).toContain('apps running as administrator cannot be controlled'); expect(told).toHaveLength(3); expect(told[2]).toContain('Also control apps running as administrator');
+    piped = false; expect(await screen.verify()).toContain('apps running as administrator cannot be controlled'); expect(told).toHaveLength(2); expect(told[1]).toContain('Also control apps running as administrator');
     fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled: true })); expect(await screen.verify()).toBeNull();
   });
 
@@ -82,16 +81,10 @@ describe('sharing the screen as administrator', () => {
       const { screen, root, calls } = await share({ left }); fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
       await screen.ensure();
       // No permission is asked (no PowerShell).
-      expect(calls.filter((call) => call.file === 'schtasks.exe').map((call) => call.args[0])).toEqual(['/End', '/Run']); expect(calls.some((call) => call.file === 'powershell.exe')).toBe(false);
+      expect(calls.filter((call) => call.file === 'schtasks.exe').map((call) => call.args[0])).toEqual(['/End', '/Run']); expect(calls.some((call) => call.file === POWERSHELL)).toBe(false);
       expect((await screen.status()).running).toBe(true); expect((await screen.status()).problem).toBeNull();
       await screen.ensure(); expect(calls.filter((call) => call.file === 'schtasks.exe')).toHaveLength(2);
     }
-    // An administrator side of another version, beside this version's service: ended and run again, once.
-    const side = await share({ input: '1.24.2' }); fs.writeFileSync(path.join(side.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
-    await side.screen.ensure(); expect(side.calls.filter((call) => call.file === 'schtasks.exe').map((call) => call.args[0])).toEqual(['/End', '/Run']);
-    await side.screen.ensure(); expect(side.calls.filter((call) => call.file === 'schtasks.exe')).toHaveLength(2);
-    const current = await share({ input: '1.27.0' }); fs.writeFileSync(path.join(current.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
-    await current.screen.ensure(); expect(current.calls.filter((call) => call.file === 'schtasks.exe')).toEqual([]);
     // Not there at all (it was ended, or has not started since sign-in): the task is run, nothing is ended.
     const absent = await share(); fs.writeFileSync(path.join(absent.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
     await absent.screen.ensure(); expect(absent.calls.filter((call) => call.file === 'schtasks.exe').map((call) => call.args)).toEqual([['/Run', '/TN', TASK_NAME]]);
@@ -101,17 +94,17 @@ describe('sharing the screen as administrator', () => {
   });
 
   it('sets up the helper again, with permission, when an update ships a different one, once, and says so if refused', async () => {
-    const elevations = (calls: { file: string }[]) => calls.filter((call) => call.file === 'powershell.exe').length;
+    const elevations = (calls: { file: string }[]) => calls.filter((call) => call.file === POWERSHELL).length;
     // The helper in Program Files is an older one (before 1.53.2 it opened a console window): replaced before the task runs it.
     const old = await share({ installed: 'cd34' }); fs.writeFileSync(path.join(old.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
     await old.screen.ensure();
-    const registered = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(old.calls.find((call) => call.file === 'powershell.exe')!.args))![1], 'base64').toString('utf16le');
+    const registered = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(old.calls.find((call) => call.file === POWERSHELL)!.args))![1], 'base64').toString('utf16le');
     expect(registered).toContain('Copy-Item'); expect(registered).toContain("Hash -ne 'AB12'");
-    expect(old.calls.map((call) => call.file === 'schtasks.exe' ? call.args[0] : call.file)).toEqual(['powershell.exe', '/Run']);
+    expect(old.calls.map((call) => call.file === 'schtasks.exe' ? call.args[0] : call.file)).toEqual([POWERSHELL, '/Run']);
     // Asked once while Trace runs: started again (Tailscale came back), it is not asked again.
     await old.screen.ensure(); expect(elevations(old.calls)).toBe(1);
-    // The same helper, none set up (a task from before 1.46), or the option off: nothing is asked.
-    for (const [installed, elevated] of [['ab12', true], [null, true], ['cd34', false]] as const) {
+    // The same helper, or the option off: nothing is asked.
+    for (const [installed, elevated] of [['ab12', true], ['cd34', false], [null, false]] as const) {
       const other = await share({ installed }); fs.writeFileSync(path.join(other.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated }));
       await other.screen.ensure(); expect(elevations(other.calls)).toBe(0);
     }
@@ -122,6 +115,45 @@ describe('sharing the screen as administrator', () => {
     expect(refused.calls.some((call) => call.file === 'schtasks.exe' && call.args[0] === '/Run')).toBe(true); expect(refused.setting()).toEqual({ enabled: true, elevated: true });
   });
 
+  it('decides what to do about the administrator side: replace the old relay, turn it off, update the helper, or nothing', () => {
+    // A setup from before 1.46 (no helper in Program Files) is replaced when this Trace has a helper, else turned off; source runs too.
+    expect(adminPlan(true, 'ab12', null, true)).toBe('replace'); expect(adminPlan(true, 'ab12', null, false)).toBe('replace');
+    expect(adminPlan(true, null, null, true)).toBe('off');
+    // A different helper is updated only by an installed Trace; the same one, or the option off, needs nothing.
+    expect(adminPlan(true, 'ab12', 'cd34', true)).toBe('update'); expect(adminPlan(true, 'ab12', 'cd34', false)).toBe('none');
+    expect(adminPlan(true, null, 'cd34', true)).toBe('none'); expect(adminPlan(true, 'ab12', 'ab12', true)).toBe('none');
+    for (const installed of [null, 'cd34']) expect(adminPlan(false, 'ab12', installed, true)).toBe('none');
+  });
+
+  it('replaces the old relay (a setup from before 1.46) with the protected helper at start, asking Windows once', async () => {
+    const legacy = await share({ installed: null }); fs.writeFileSync(path.join(legacy.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    const told: string[] = []; legacy.screen.onProblem = (message) => told.push(message);
+    await legacy.screen.ensure();
+    const registered = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(legacy.calls.find((call) => call.file === POWERSHELL)!.args))![1], 'base64').toString('utf16le');
+    // The old relay's Trace, running as administrator, is ended; the task now runs the helper copied into Program Files.
+    expect(registered).toContain(STOP_LEGACY); expect(registered).toContain('Copy-Item'); expect(registered).toContain("Hash -ne 'AB12'");
+    expect(legacy.calls.map((call) => call.file === 'schtasks.exe' ? call.args[0] : call.file)).toEqual([POWERSHELL, '/Run']);
+    expect(legacy.setting()).toEqual({ enabled: true, elevated: true }); expect(told).toEqual([]);
+    // Turning sharing on with the option kept from such a setup replaces it the same way.
+    const kept = await share({ installed: null }); fs.writeFileSync(path.join(kept.root, SHARE_FILE), JSON.stringify({ enabled: false, elevated: true }));
+    await kept.screen.set(true); expect(kept.calls.filter((call) => call.file === POWERSHELL)).toHaveLength(1); expect(kept.calls.at(-1)!.args[0]).toBe('/Run');
+  });
+
+  it('turns administrator control off, and says once how to turn it on, when the old relay cannot be replaced', async () => {
+    for (const options of [{ refuse: true }, { shipped: false }]) {
+      const legacy = await share({ installed: null, ...options }); fs.writeFileSync(path.join(legacy.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+      const told: string[] = []; legacy.screen.onProblem = (message) => told.push(message);
+      await legacy.screen.ensure();
+      // Never run again: the option is off, so its task's Trace quits at once, and the task is not run.
+      expect(legacy.setting()).toEqual({ enabled: true }); expect(legacy.calls.some((call) => call.file === 'schtasks.exe')).toBe(false);
+      expect(told).toHaveLength(1); expect(told[0]).toContain('no longer uses the older part'); expect(told[0]).toContain('turn “Also control apps running as administrator” on under Settings → Other computers');
+      expect(told[0]).toContain(options.refuse ? 'did not give permission' : 'no administrator helper');
+      expect((await legacy.screen.status()).elevated).toBe(false);
+      // Started again: nothing more is asked or said.
+      const asked = legacy.calls.length; await legacy.screen.ensure(); expect(legacy.calls.slice(asked).some((call) => call.file === POWERSHELL)).toBe(false); expect(told).toHaveLength(1);
+    }
+  });
+
   it('registers a task for this user, with their highest rights, never stopped for running long, that runs the protected helper', () => {
     const script = registerTaskScript('C:\\Users\\o\'neil\\AppData\\Local\\Programs\\Trace\\resources\\app\\dist-electron\\native\\trace-input.exe', 'ab12', 'PC\\o\'neil');
     // Copied into Program Files\Trace Input (administrators only), checked against the hash measured before Windows asked, and run from there.
@@ -130,6 +162,8 @@ describe('sharing the screen as administrator', () => {
     expect(script).toContain("-Algorithm SHA256).Hash -ne 'AB12'"); expect(script.indexOf('Get-FileHash')).toBeLessThan(script.indexOf('Register-ScheduledTask'));
     expect(script).toContain("New-ScheduledTaskAction -Execute $target -Argument 'o_neil'"); expect(script).not.toContain('Trace.exe');
     expect(removeTaskScript()).toContain('Remove-Item -LiteralPath $folder -Recurse -Force');
+    // Both end a Trace that a task from before 1.46 runs as administrator (the old relay), whatever its program's name.
+    expect(script).toContain(STOP_LEGACY); expect(removeTaskScript()).toContain(STOP_LEGACY); expect(STOP_LEGACY).toContain("-like '*--elevated*'");
     expect(script).toContain("-AtLogOn -User 'PC\\o''neil'"); expect(script).toContain('-LogonType Interactive -RunLevel Highest');
     expect(script).toContain('-ExecutionTimeLimit ([TimeSpan]::Zero)'); expect(script).toContain('-RestartCount 3');
     expect(script).toContain(`-TaskName '${TASK_NAME}'`); expect(removeTaskScript()).toContain(`Unregister-ScheduledTask -TaskName '${TASK_NAME}'`);
@@ -137,7 +171,9 @@ describe('sharing the screen as administrator', () => {
     // A data folder at a drive root: its backslash is doubled so it does not escape the closing quote.
     expect(commandLine(['--storage=D:\\', '--elevated'])).toBe('"--storage=D:\\\\" "--elevated"'); expect(commandLine(['C:\\x\\y'])).toBe('"C:\\x\\y"');
     // Run as administrator: Windows asks; the inner script goes encoded, so nothing in it needs quoting again.
-    const outer = elevatedScript('Write-Output 1'); expect(outer).toContain('-Verb RunAs'); expect(outer).toContain('exit $process.ExitCode');
+    const outer = elevatedScript('Write-Output 1'); expect(outer).toContain('-Verb RunAs');
+    // Windows PowerShell by its full path, never a bare name found in the current folder or on PATH.
+    expect(POWERSHELL).toMatch(/^[A-Za-z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i); expect(outer).toContain(`Start-Process -FilePath '${POWERSHELL}'`); expect(outer).toContain('exit $process.ExitCode');
     expect(Buffer.from(/'-EncodedCommand','([^']+)'/.exec(outer)![1], 'base64').toString('utf16le')).toBe('Write-Output 1');
   });
 
@@ -169,14 +205,14 @@ describe('sharing the screen as administrator', () => {
     const { screen, calls, setting } = await share();
     const status = await screen.set(true, true);
     expect(status).toMatchObject({ enabled: true, elevated: true, running: true }); expect(setting()).toEqual({ enabled: true, elevated: true });
-    const elevate = calls.find((call) => call.file === 'powershell.exe')!; expect(decode(elevate.args)).toContain('-Verb RunAs');
+    const elevate = calls.find((call) => call.file === POWERSHELL)!; expect(decode(elevate.args)).toContain('-Verb RunAs');
     // The task is set up to run the protected helper, copied from this Trace (1.46), not Trace itself.
     const registered = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(elevate.args))![1], 'base64').toString('utf16le'); expect(registered).toContain('trace-input.exe'); expect(registered).toContain("-Hash -ne 'AB12'".replace('-Hash', 'Hash'));
     // The service itself captures, so it still starts at sign-in; the task starts only the side that presses the keys.
     expect(calls.at(-1)).toEqual({ file: 'schtasks.exe', args: ['/Run', '/TN', TASK_NAME] }); expect(login.at(-1)!.openAtLogin).toBe(true); expect(login.at(-1)!.args).not.toContain('--elevated'); expect(status.problem).toBeNull();
     // Already as administrator: turning sharing off and on again asks nothing more.
     const asked = calls.length; await screen.set(false); await screen.set(true);
-    expect(calls.slice(asked).some((call) => call.file === 'powershell.exe')).toBe(false); expect(setting()).toEqual({ enabled: true, elevated: true });
+    expect(calls.slice(asked).some((call) => call.file === POWERSHELL)).toBe(false); expect(setting()).toEqual({ enabled: true, elevated: true });
   });
 
   it('changes nothing when Windows is refused permission, and says so', async () => {
@@ -204,7 +240,7 @@ describe('sharing the screen as administrator', () => {
     const failed = await share({ fail: { code: 1, output: '' } }); fs.writeFileSync(path.join(failed.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
     let asked = ''; failed.screen.adminError = (run: string) => { asked = run; return 'Cannot remove item C:\\Program Files\\Trace Input: Access is denied.'; };
     await expect(failed.screen.set(true, false)).rejects.toThrow('Windows could not remove the administrator screen service (Cannot remove item C:\\Program Files\\Trace Input: Access is denied.).');
-    const encoded = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(failed.calls.find((call) => call.file === 'powershell.exe')!.args))![1], 'base64').toString('utf16le');
+    const encoded = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(failed.calls.find((call) => call.file === POWERSHELL)!.args))![1], 'base64').toString('utf16le');
     expect(asked).toMatch(/^[0-9a-f-]{36}$/); expect(encoded).toContain(`'${asked}'`);
   });
 
@@ -239,7 +275,7 @@ describe('sharing the screen as administrator', () => {
     let running: http.Server | null = health(); cleanup.push(() => { running?.close(); });
     const run = async (file: string, args: string[]) => {
       calls.push({ file, args });
-      if (file === 'powershell.exe') { running?.close(); running = null; setTimeout(() => { running = health(); }, 300); }
+      if (file === POWERSHELL) { running?.close(); running = null; setTimeout(() => { running = health(); }, 300); }
       return { code: 0, output: '' };
     };
     const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, run); Object.defineProperty(screen, 'supported', { get: () => true }); screen.installedHelper = () => null;

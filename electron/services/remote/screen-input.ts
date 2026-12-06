@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
-import http from 'node:http';
+import path from 'node:path';
 import { keyAction } from './keysyms';
 import type { ScreenInput } from './rfb-server';
 import { WHOLE_DESKTOP, type PictureRegion } from './screen-layout';
@@ -45,35 +45,29 @@ public static class TraceInput {
 const SCRIPT = `$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition @'\n${HELPER}\n'@; [TraceInput]::Run()`;
 /** How the helper is started (exported so a Windows test can check that it compiles). */
 export const helperArguments = () => ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(SCRIPT, 'utf16le').toString('base64')];
-/** What WindowsInput needs of its helper: the PowerShell process, or a stand-in for it (relayHelper, tests). */
+/**
+ * The helper's commands as WindowsInput writes them, and nothing else: the protected helper (native/trace-input.c), which
+ * runs as administrator, takes exactly these (its --check, tested in trace-input.test.ts).
+ */
+export const COMMAND = /^(?:m -?\d{1,6} -?\d{1,6} \d{1,5} -?\d{1,6}|k \d{1,3} [01] [01]|c \d{1,7} [01])$/;
+/** What WindowsInput needs of its helper: the PowerShell process, or a stand-in for it (pipeHelper, tests). */
 export interface InputHelper {
   stdin: { write(line: string): unknown; end(): unknown; on(event: 'error', listener: () => void): unknown };
   stdout: { resume(): unknown }; stderr: { resume(): unknown };
   on(event: 'error' | 'exit', listener: () => void): unknown;
 }
-/** The helper as a process of this one: it presses with this process's rights. */
-export const localHelper = (): InputHelper => spawn('powershell.exe', helperArguments(), { windowsHide: true });
 /**
- * The helper on the administrator side (input-relay.ts), so the input also reaches apps running as administrator: the
- * same lines, sent to it on this computer with Trace's own key. Lines written while it connects wait, in order. When
- * it is not there (its task has not started yet, or was ended) or refuses, `local` presses instead, so everything but
- * those apps is still controlled. When the connection ends it reports an exit, and the next input connects again.
+ * Windows PowerShell by its full path. A bare name is looked up in the current folder and on PATH first, and Windows'
+ * permission prompt (screen-share.ts) would run as administrator whatever is found there.
  */
-export function relayHelper(port: number, token: string, local: () => InputHelper = localHelper): InputHelper {
-  return connectedHelper((use, fail, closed) => {
-    const request = http.request({ host: '127.0.0.1', port, path: '/input', timeout: 3000, headers: { Connection: 'Upgrade', Upgrade: 'trace-input', Authorization: `Bearer ${token}` } });
-    request.on('upgrade', (_response, socket) => {
-      // The connect timeout must not end a quiet session.
-      socket.setTimeout(0); socket.on('error', () => {}); socket.on('close', closed); socket.resume();
-      if (!use({ write: (line) => socket.write(line), end: () => socket.end() })) socket.destroy();
-    });
-    request.on('response', (response) => { response.resume(); fail(); }); request.on('error', fail); request.on('timeout', () => request.destroy(new Error('timeout')));
-    request.end();
-  }, local);
-}
+export const POWERSHELL = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+/** The helper as a process of this one: it presses with this process's rights. */
+export const localHelper = (): InputHelper => spawn(POWERSHELL, helperArguments(), { windowsHide: true });
 /**
- * The protected helper's pipe (native/trace-input.c, from 1.46), which the administrator task runs from Program Files:
- * the same lines. When it is not there, `fallback` (the older relay, then this process's own rights) presses instead.
+ * The protected helper's pipe (native/trace-input.c, from 1.46), which the administrator task runs from Program Files,
+ * so the input also reaches apps running as administrator: the same lines. When it is not there, `fallback` (this
+ * process's own rights) presses instead, so everything but those apps is still controlled. The relay Trace ran as
+ * administrator before 1.46 is never used (retired 2026-12-06; see ScreenShare.settleHelper).
  */
 export function pipeHelper(pipe: string, fallback: () => InputHelper = localHelper): InputHelper {
   return connectedHelper((use, fail, closed) => {
@@ -126,8 +120,8 @@ export function keyCommand(keysym: number, down: boolean): string | null {
 
 /**
  * Input for one viewer. Keys still held when the viewer leaves are released, so nothing stays pressed here.
- * Windows refuses input to windows running as administrator (and the sign-in screen) from a normal app; relayHelper
- * sends it through the administrator side instead.
+ * Windows refuses input to windows running as administrator (and the sign-in screen) from a normal app; pipeHelper
+ * sends it through the protected helper instead.
  */
 export class WindowsInput implements ScreenInput {
   private helper: InputHelper | null = null; private buttons = 0; private held = new Set<number>();
