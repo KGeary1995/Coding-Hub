@@ -61,6 +61,8 @@ export class UpdateService {
     updater.allowPrerelease = false;
     updater.allowDowngrade = false;
     updater.on('update-available', (info: { version: string }) => {
+      // Checked again with one downloaded (recheck): the same version stays ready to install; a newer one replaces it.
+      if (this.recoveryPhase === 'ready' && info.version === this.state.availableVersion) return;
       this.recoveryPhase = 'available';
       this.set({ phase: 'available', availableVersion: info.version, progress: null, message: `Version ${info.version} is available to download.` });
     });
@@ -107,12 +109,23 @@ export class UpdateService {
   private fail() { const giveUp = this.giveUp; this.giveUp = undefined; giveUp?.(); if (this.state.phase === 'installing') this.dependencies.installationFailed?.(); this.set({ phase: 'error', message: 'Update failed. Check your connection and that a stable GitHub release includes its installer and update feed (latest.yml, or latest-mac.yml on a Mac), then retry.' }); }
   start() {
     if (!this.dependencies.enabled || !this.state.automaticChecks || this.timer || this.interval) return;
-    // 'available' too: a release found but not downloaded yet may have been replaced by a newer one since.
+    // 'available' too: a release found but not downloaded yet may have been replaced by a newer one since. And 'ready':
+    // a Trace left open for days installed the first update it downloaded, though newer ones had come out since.
     // What a check finds is downloaded at once, so it is ready to install when Trace quits or restarts (1.51.0).
-    const check = () => { if (!this.busy && ['idle', 'current', 'available', 'error'].includes(this.state.phase)) void this.execute({ action: 'check' }).then(() => this.state.automaticChecks && this.state.phase === 'available' ? this.execute({ action: 'download' }) : undefined).catch(() => {}); };
+    const check = () => { if (!this.busy && ['idle', 'current', 'available', 'ready', 'error'].includes(this.state.phase)) void this.execute({ action: 'check' }).then(() => this.state.automaticChecks && this.state.phase === 'available' ? this.execute({ action: 'download' }) : undefined).catch(() => {}); };
     this.timer = setTimeout(() => { this.timer = undefined; check(); }, 30_000);
     this.interval = setInterval(check, 4 * 60 * 60 * 1000);
     this.timer.unref?.(); this.interval.unref?.();
+  }
+  /**
+   * Asks again while an update is downloaded: the same version stays ready (update-available ignores it); a newer one
+   * becomes available, to download in its place. A check that fails leaves the downloaded one ready to install.
+   */
+  private async recheck() {
+    const version = this.state.availableVersion;
+    this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for a newer release…' });
+    try { await this.dependencies.updater.checkForUpdates(); } catch { /* Below: the downloaded one stays. */ }
+    if (this.state.phase === 'checking' || (this.state.phase === 'error' && this.recoveryPhase === 'ready')) this.set({ phase: 'ready', availableVersion: version, progress: 100, message: this.readyMessage() });
   }
   close() { if (this.timer) clearTimeout(this.timer); if (this.interval) clearInterval(this.interval); this.timer = undefined; this.interval = undefined; }
   /**
@@ -125,6 +138,8 @@ export class UpdateService {
     if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop the channels running there first, then try again.');
     this.busy = true;
     try {
+      // One downloaded earlier may no longer be the newest: asked again first, so the newest one is installed.
+      if ((this.state.phase === 'error' ? this.recoveryPhase : this.state.phase) === 'ready') await this.recheck();
       const phase = this.state.phase === 'error' ? this.recoveryPhase : this.state.phase;
       if (phase === 'idle' || phase === 'current' || phase === 'available') {
         if (phase !== 'available') { this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates(); }
@@ -164,19 +179,23 @@ export class UpdateService {
     if (!this.dependencies.enabled) throw new HubError('UPDATES_DISABLED', this.state.message);
     if (this.busy) throw new HubError('UPDATE_BUSY', 'An update operation is already in progress.');
     const phase = this.state.phase === 'error' ? this.recoveryPhase : this.state.phase;
-    if (request.action === 'check' && !['idle', 'current', 'available'].includes(phase)) throw new HubError('UPDATE_STATE', 'Finish the downloaded update before checking again.');
+    if (request.action === 'check' && !['idle', 'current', 'available', 'ready'].includes(phase)) throw new HubError('UPDATE_STATE', 'Finish the update in progress before checking again.');
     if (request.action === 'download' && phase !== 'available') throw new HubError('UPDATE_STATE', 'Check for an available update before downloading.');
     if (request.action === 'install' && phase !== 'ready') throw new HubError('UPDATE_STATE', 'Download the update before installing.');
     this.busy = true;
     try {
       if (request.action === 'check') {
-        this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' });
-        await this.dependencies.updater.checkForUpdates();
+        if (phase === 'ready') await this.recheck();
+        else { this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates(); }
       } else if (request.action === 'download') {
         this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the update…' });
         await this.download();
       } else {
         if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop all running or starting channels before installing an update.');
+        // Restart to install: a newer release than the one downloaded is downloaded first, so the newest is installed.
+        await this.recheck();
+        if (this.state.phase === 'available') { this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the newest update…' }); await this.download(); }
+        if (this.state.phase !== 'ready') return this.status();
         if (!await this.dependencies.prepareRestart()) return this.status();
         this.set({ phase: 'installing', message: 'Restarting to install the update…' });
         this.dependencies.updater.quitAndInstall(false, true);
