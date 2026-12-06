@@ -23,6 +23,12 @@ interface FileState { engine: Engine; offset: number; partial: Buffer; model: st
   /** A forked thread (session_meta `forked_from_id`) whose first token report has not been read: it starts from the thread's total (forkStart). */
   fork?: true }
 export interface UsageSource { engine: Engine; root: string }
+/**
+ * A suggested reply Trace asked a small model for (chat/suggest.ts), counted by its own id: no log Trace reads holds it
+ * (Codex runs it --ephemeral; agy's conversation is deleted once read). `conversation`: agy's, whose file is then not
+ * counted as well; `inLogs`: it was counted from that file before this came, so this is not counted.
+ */
+interface Suggested { day: string; engine: 'codex' | 'gemini'; model: string; tokens: Tokens; conversation?: string; inLogs?: true }
 const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const zero = (): Tokens => ({ input: 0, output: 0, cached: 0, cacheWrite: 0 });
 /** Each read takes at most this much of a log, so parsing it never holds the main process for long; the next piece follows after the I/O. */
@@ -57,6 +63,8 @@ export class DayUsage {
   private used = new Map<string, Map<string, Tokens>>();
   private complete = false; private reading: Promise<void> | null = null; private readAt = 0; private loaded = false; private dirty = false; private savedAt = 0; private saving: Promise<void> | null = null;
   private gemini = new Map<string, GeminiFile>(); private geminiReadAt = 0;
+  /** Suggested replies' tokens by id, kept in a file of their own (`suggestion-usage.json` beside `file`): the logs never hold them, so reading those again must not lose them. */
+  private suggested = new Map<string, Suggested>(); private suggestedLoaded = false;
   /** `geminiHome`: Gemini CLI's data folder (null: none, as in most tests). */
   constructor(private sources: () => UsageSource[], private rates: () => PriceRate[], private now = () => new Date(), private file: string | null = null, private geminiHome: () => string | null = () => null) {}
   /** Every day's totals from what has been read; `complete` is false while a read is still going (see `settled`). */
@@ -65,14 +73,15 @@ export class DayUsage {
     const oldest = localDay(this.first(this.now()));
     let rates: PriceRate[] = []; try { rates = this.rates(); } catch { /* Unpriced. */ }
     const days: LogUsage['days'] = {};
-    for (const [key, models] of this.used) {
-      const [day, engine] = key.split('\n') as [string, AnyEngine]; if (day < oldest) continue;
+    const rows: [string, AnyEngine, string, Tokens][] = [];
+    for (const [key, models] of this.used) { const [day, engine] = key.split('\n') as [string, AnyEngine]; for (const [model, used] of models) rows.push([day, engine, model, used]); }
+    for (const item of this.suggested.values()) if (!item.inLogs) rows.push([item.day, item.engine, item.model, item.tokens]);
+    for (const [day, engine, model, used] of rows) {
+      if (day < oldest) continue;
       const entry = (days[day] ??= {}); const total: LogDay = entry[engine] ??= { input: 0, output: 0, cached: 0, cacheWrite: 0, cost: null };
-      for (const [model, used] of models) {
-        // `input` is input outside the cache: Codex counts cached input inside its input, Claude reports it separately.
-        total.input += engine === 'codex' ? Math.max(0, used.input - used.cached) : used.input; total.output += used.output; total.cached += used.cached; total.cacheWrite += used.cacheWrite;
-        const cost = usageCost({ engine, model, ...used } as UsageRecord, rates); if (cost !== null) total.cost = (total.cost ?? 0) + cost;
-      }
+      // `input` is input outside the cache: Codex counts cached input inside its input, Claude reports it separately.
+      total.input += engine === 'codex' ? Math.max(0, used.input - used.cached) : used.input; total.output += used.output; total.cached += used.cached; total.cacheWrite += used.cacheWrite;
+      const cost = usageCost({ engine, model, ...used } as UsageRecord, rates); if (cost !== null) total.cost = (total.cost ?? 0) + cost;
     }
     return { days, complete: this.complete && !this.reading };
   }
@@ -81,6 +90,29 @@ export class DayUsage {
     const { days, complete } = this.days(); const day = localDay(this.now()); const today = days[day] ?? {};
     const cost = [today.claude?.cost, today.codex?.cost, today.gemini?.cost].reduce<number | null>((sum, value) => value === null || value === undefined ? sum : (sum ?? 0) + value, null);
     return { day, claude: today.claude ? today.claude.input + today.claude.cacheWrite + today.claude.output : 0, codex: today.codex ? today.codex.input + today.codex.output : 0, ...(today.gemini ? { gemini: today.gemini.input + today.gemini.output } : {}), cost, complete };
+  }
+  /**
+   * A suggested reply's tokens (input as its CLI reports it: Codex's with cached input inside, agy's outside), on today,
+   * once by `id`. A Gemini one whose conversation the totals already read from agy's file is left to that file.
+   */
+  addSuggestion(id: string, engine: 'codex' | 'gemini', usage: { model: string; input: number; output: number; cached: number }, conversation: string | null = null) {
+    this.loadSuggested(); if (this.suggested.has(id)) return;
+    const name = conversation?.toLowerCase(); const read = Boolean(name && [...this.gemini.keys()].some((file) => path.basename(file).toLowerCase() === `${name}.db`));
+    this.suggested.set(id.slice(0, 100), { day: localDay(this.now()), engine, model: usage.model, tokens: { input: count(usage.input), output: count(usage.output), cached: count(usage.cached), cacheWrite: 0 }, ...(name ? { conversation: name } : {}), ...(read ? { inLogs: true as const } : {}) });
+    this.dirty = true; this.suggestedDirty = true;
+  }
+  private suggestedDirty = false;
+  private suggestedFile() { return this.file ? path.join(path.dirname(this.file), 'suggestion-usage.json') : null; }
+  /** The suggested replies an earlier start kept; an unreadable file loses only them, never the logs' totals. */
+  private loadSuggested() {
+    if (this.suggestedLoaded) return; this.suggestedLoaded = true; const file = this.suggestedFile(); if (!file) return;
+    let saved: Json; try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return; }
+    try {
+      for (const [id, item] of Object.entries((saved?.suggested ?? {}) as Record<string, Json>)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(item.day) || (item.engine !== 'codex' && item.engine !== 'gemini') || typeof item.model !== 'string') continue;
+        this.suggested.set(id, { day: item.day, engine: item.engine, model: item.model, tokens: tokens(item.tokens), ...(typeof item.conversation === 'string' ? { conversation: item.conversation } : {}), ...(item.inLogs === true ? { inLogs: true as const } : {}) });
+      }
+    } catch { /* Kept as far as it was read. */ }
   }
   /** Reads what the logs gained since the last read; calls while one runs share it. Never rejects. */
   refresh(): Promise<void> {
@@ -105,14 +137,16 @@ export class DayUsage {
     const seen: Record<string, string[]> = {}; for (const [id, day] of this.seen) (seen[day] ??= []).push(id);
     // One name (saves run one at a time, and one Trace runs at a time), so a save cut short is overwritten by the next.
     const text = JSON.stringify({ version: SAVED_VERSION, files, used, seen, gemini: Object.fromEntries([...this.gemini].map(([file, state]) => [file, { settled: state.settled, mtime: state.mtime, tail: state.tail ? { day: state.tail.day, model: state.tail.model, tokens: list(state.tail.tokens) } : null }])) }); const target = this.file; const temporary = `${target}.tmp`;
-    this.dirty = false; this.savedAt = Date.now();
-    const write = async () => { await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 }); await fs.promises.writeFile(temporary, text, { mode: 0o600 }); await fs.promises.rename(temporary, target); };
-    const next: Promise<void> = (this.saving ?? Promise.resolve()).then(write).catch(async () => { this.dirty = true; /* Saved again after the next read. */ await fs.promises.unlink(temporary).catch(() => {}); }).finally(() => { if (this.saving === next) this.saving = null; });
+    const extra = this.suggestedDirty ? { file: this.suggestedFile()!, text: JSON.stringify({ version: 1, suggested: Object.fromEntries([...this.suggested].map(([id, item]) => [id, { ...item, tokens: list(item.tokens) }])) }) } : null;
+    this.dirty = false; this.suggestedDirty = false; this.savedAt = Date.now();
+    const replace = async (file: string, content: string) => { await fs.promises.writeFile(`${file}.tmp`, content, { mode: 0o600 }); await fs.promises.rename(`${file}.tmp`, file); };
+    const write = async () => { await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 }); if (extra) await replace(extra.file, extra.text); await replace(target, text); };
+    const next: Promise<void> = (this.saving ?? Promise.resolve()).then(write).catch(async () => { this.dirty = true; if (extra) this.suggestedDirty = true; /* Saved again after the next read. */ await fs.promises.unlink(temporary).catch(() => {}); if (extra) await fs.promises.unlink(`${extra.file}.tmp`).catch(() => {}); }).finally(() => { if (this.saving === next) this.saving = null; });
     this.saving = next; return next;
   }
   private first(now: Date) { return new Date(now.getFullYear(), now.getMonth(), now.getDate() - (LOG_DAYS - 1)); }
   private async scan() {
-    if (!this.loaded) { this.loaded = true; await this.load(); }
+    if (!this.loaded) { this.loaded = true; await this.load(); this.loadSuggested(); }
     const now = this.now(); const first = this.first(now); const oldest = localDay(first); const found = new Set<string>(); let cut = false;
     for (const source of this.sources()) { const candidates = await this.candidates(source, first.getTime(), now); cut ||= candidates.cut; for (const { file, size } of candidates.files) { found.add(plainName(file)); await this.read(source.engine, file, size, oldest); } }
     await this.readGemini(first.getTime(), oldest);
@@ -125,6 +159,7 @@ export class DayUsage {
     }
     for (const [id, day] of this.seen) if (day < oldest) { this.seen.delete(id); this.dirty = true; }
     for (const key of this.used.keys()) if (key.split('\n')[0] < oldest) { this.used.delete(key); this.dirty = true; }
+    for (const [id, item] of this.suggested) if (item.day < oldest) { this.suggested.delete(id); this.dirty = true; this.suggestedDirty = true; }
     const caughtUp = !this.complete; this.complete = true;
     if (this.dirty && (caughtUp || Date.now() - this.savedAt >= SAVE_EVERY)) await this.save();
   }
@@ -149,7 +184,10 @@ export class DayUsage {
   private async readGemini(since: number, oldest: string) {
     const home = this.geminiHome(); if (!home || Date.now() - this.geminiReadAt < GEMINI_EVERY) return; this.geminiReadAt = Date.now();
     const present = new Set<string>();
+    // A suggested reply's conversation is counted from Trace's own record of it (addSuggestion), unless read here first.
+    const suggestions = new Set([...this.suggested.values()].flatMap((item) => item.conversation && !item.inLogs ? [`${item.conversation}.db`] : []));
     for (const { file, mtime } of geminiUsageFiles(home, since)) {
+      if (suggestions.has(path.basename(file).toLowerCase()) && !this.gemini.has(file)) continue;
       present.add(file); const state = this.gemini.get(file) ?? { settled: 0, mtime: 0, tail: null }; if (state.mtime === mtime) continue;
       await new Promise((resolve) => setImmediate(resolve));
       const read = readGeminiRequests(file, state.settled); if (!read) continue;

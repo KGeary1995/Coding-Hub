@@ -1109,7 +1109,7 @@ describe('suggested replies (1.60)', () => {
     expect(chat.asked[0].prompt).toContain('Add a --verbose flag'); expect(chat.asked[0].prompt).toContain('I added --verbose');
     chat.asked[0].done({ text: 'Now add a test for it.', usage: used });
     expect(chat.suggestions()).toEqual([{ type: 'suggestion', text: 'Now add a test for it.', by: { model: 'gpt-6-luna', tokens: 24119 } }]);
-    expect(chat.usage).toEqual([[chat.run.runId, expect.any(String), used]]);
+    expect(chat.usage).toEqual([[chat.run.runId, expect.any(String), used, 'codex', null]]);
   });
   it('drops one that comes after the next message was sent (its run is stopped), and still counts the tokens it used', async () => {
     const chat = await codexChat({ claude: true, others: true });

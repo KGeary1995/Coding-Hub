@@ -71,6 +71,30 @@ describe('Gemini CLI usage from its conversation files', () => {
   });
 });
 
+describe('suggested replies in the day’s totals (chat/suggest.ts)', () => {
+  const now = new Date(2026, 10, 22, 15); const at = Math.floor(new Date(2026, 10, 22, 14).getTime() / 1000);
+  // What each run reported (agy 1.5.25 `-p --output-format json`, codex-cli 0.171 `exec --json`), as readSuggestion gives it.
+  const agy = { model: 'gemini-4-hydrogen', input: 16478, output: 194, cached: 0, reasoning: 186 }; const codex = { model: 'gpt-6-luna', input: 24107, output: 12, cached: 11776, reasoning: 0 };
+  it('counts each once, kept across a start, and a Gemini one not again from agy’s file', async () => {
+    const root = home(); const saved = path.join(root, 'storage', 'day-usage.json'); const make = () => new DayUsage(() => [], () => [], () => now, saved, () => root);
+    const usage = make(); await usage.refresh();
+    // agy's conversation for the suggestion is still there when the totals look (it is deleted just after).
+    conversation(root, ID, [{ data: request({ input: 16478, output: 194, thinking: 186 }, 'gemini-4-hydrogen', 0), step: 0, at }]);
+    usage.addSuggestion('s1', 'gemini', agy, ID); usage.addSuggestion('s1', 'gemini', agy, ID); usage.addSuggestion('s2', 'codex', codex);
+    (usage as unknown as { geminiReadAt: number }).geminiReadAt = 0; await usage.refresh();
+    // Codex's input holds its cached input: 24,107 - 11,776 new.
+    expect(usage.totals()).toMatchObject({ gemini: 16478 + 194, codex: 12331 + 12 });
+    expect(usage.days().days[localDay(now)].codex).toMatchObject({ input: 12331, cached: 11776, output: 12 });
+    await usage.save(); fs.rmSync(path.join(root, 'conversations'), { recursive: true });
+    const again = make(); await again.refresh(); expect(again.totals()).toMatchObject({ gemini: 16672, codex: 12343 });
+  });
+  it('leaves a Gemini one to agy’s file when the totals read that first', async () => {
+    const root = home(); const usage = new DayUsage(() => [], () => [], () => now, null, () => root);
+    conversation(root, ID, [{ data: request({ input: 16478, output: 194 }, 'gemini-4-hydrogen', 0), step: 0, at }]); await usage.refresh();
+    usage.addSuggestion('s1', 'gemini', agy, ID); expect(usage.totals().gemini).toBe(16672);
+  });
+});
+
 describe('a Gemini CLI run’s own usage', () => {
   const NEON = 'gemini-4-neon'; const OTHER = '99999999-2222-4333-8444-555555555555'; const THIRD = '77777777-2222-4333-8444-555555555555';
   const day = (date: number, hours: number) => Math.floor(new Date(2026, 10, date, hours).getTime() / 1000);

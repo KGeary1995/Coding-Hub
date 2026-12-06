@@ -15,7 +15,8 @@ import { spawnChatProcess, type ChatProcess } from './chat-process';
  * last message and the reply (shortened), never the conversation, so the chat's history and context are untouched. The
  * run is in an empty folder (no project instructions to read, nothing to change, and Trace never takes it for a Gemini
  * terminal's conversation), and leaves nothing saved: Codex runs it --ephemeral, and Gemini's conversation is deleted
- * through agy once read. Its tokens are counted in the chat's usage (telemetry addSuggestion).
+ * through agy once read. Its tokens are counted in the chat's usage (telemetry addSuggestion) and in the day's totals
+ * (DayUsage.addSuggestion): Codex's run leaves no rollout, and agy's conversation is gone before the totals read it.
  *
  * Measured 2026-12-06: Codex with gpt-6-luna took 24,107 input tokens (about half cached; Codex's own instructions and
  * tools) and 12 output, about $0.0014 at API prices; Gemini with Gemini 4 Hydrogen (low) 16,478 input and 194 output
@@ -29,7 +30,8 @@ const ASK_PART = 2000; const REPLY_PART = 4000;
 /** A suggestion that takes longer is not waited for. */
 export const SUGGEST_TIMEOUT_MS = 60_000;
 export interface SuggestionUsage { model: string; input: number; output: number; cached: number; reasoning: number | null }
-export interface Suggestion { text: string | null; usage: SuggestionUsage | null }
+/** `conversation`: the conversation agy saved for it (Gemini), so the day's totals do not count it from agy's file too. */
+export interface Suggestion { text: string | null; usage: SuggestionUsage | null; conversation?: string | null }
 
 /** What the model is asked: one short next message in the person's own words, from the last exchange alone. */
 export function suggestionPrompt(ask: string, reply: string): string {
@@ -86,10 +88,12 @@ function cleanGemini(executable: Executable, env: Record<string, string>, conver
 
 /**
  * Starts a suggestion run. `done` gets its result (null when it failed or was cancelled; usage is reported even when no
- * text came, as the tokens were used). `cancel` stops it, with its process tree (stopProcess).
+ * text came, as the tokens were used). `cancel` stops it, with its process tree (stopProcess). A run cancelled or timed
+ * out has unknown tokens: only when what it printed before it ended holds its usage (Codex's `turn.completed`, agy's
+ * answer) is `done` called once more, with that usage and no text.
  */
 export function suggest(engine: SuggestEngine, executable: Executable, env: Record<string, string>, prompt: string, done: (result: Suggestion | null) => void, dependencies: SuggestDependencies = {}): { cancel(): void } {
-  let finished = false; let output = ''; let timer: ReturnType<typeof setTimeout> | undefined;
+  let finished = false; let dropped = false; let output = ''; let timer: ReturnType<typeof setTimeout> | undefined;
   const finish =(result: Suggestion | null) => { if (finished) return; finished = true; clearTimeout(timer); done(result); };
   const { args, stdin } = suggestArgs(engine, prompt);
   let child: ChatProcess;
@@ -97,14 +101,16 @@ export function suggest(engine: SuggestEngine, executable: Executable, env: Reco
   catch { finish(null); return { cancel() {} }; }
   let exited!: () => void; const exit = new Promise<void>((resolve) => { exited = resolve; });
   const stop = () => { void (dependencies.stop ?? ((process, ended) => stopProcess(process, ended)))(child, exit).catch(() => {}); };
-  timer = setTimeout(() => { finish(null); stop(); }, dependencies.timeoutMs ?? SUGGEST_TIMEOUT_MS); timer.unref?.();
+  timer = setTimeout(() => { dropped = true; finish(null); stop(); }, dependencies.timeoutMs ?? SUGGEST_TIMEOUT_MS); timer.unref?.();
   child.onData((data) => { output = (output + data).slice(-200_000); });
   // A conversation agy reports is deleted even when the suggestion was no longer wanted.
   child.onExit(() => {
     exited(); const read = readSuggestion(engine, output);
     if (read.conversation) (dependencies.clean ?? cleanGemini)(executable, env, read.conversation);
-    finish({ text: read.text, usage: read.usage });
+    // Stopped before it answered: its tokens count when its output already says them.
+    if (dropped) { if (read.usage) done({ text: null, usage: read.usage, conversation: read.conversation }); return; }
+    finish({ text: read.text, usage: read.usage, conversation: read.conversation });
   });
   if (stdin !== null) { child.write(stdin); child.end?.(); }
-  return { cancel() { if (finished) return; finish(null); stop(); } };
+  return { cancel() { if (finished) return; dropped = true; finish(null); stop(); } };
 }
