@@ -133,7 +133,8 @@ export function ChatView({ session }: { session: Session }) {
     const btw = asideable && !attached.length ? sideQuestion(message) : null;
     if (btw !== null) {
       if (!replied) { setError('Ask a side question once Claude has replied: it starts from the conversation so far.'); return; }
-      setText(''); const why = await aside(btw); if (why) setText((current) => current || message); return;
+      // Not asked (the side chat closed meanwhile, say): the question goes back in the box, kept by channel as the view may have closed.
+      setText(''); const why = await aside(btw); if (why) { setText((current) => current || message); const kept = chatDrafts.get(session.id); if (!kept?.text) chatDrafts.set(session.id, { text: message, images: kept?.images ?? [] }); } return;
     }
     // Claude waiting on an approval or a question: what is written declines it, and Claude is told it (T3 Code does so).
     // A message with images still goes as a message: it joins the reply once the request is answered.

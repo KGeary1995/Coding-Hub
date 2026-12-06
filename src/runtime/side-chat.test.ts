@@ -5,7 +5,7 @@ import { applyChatEvent, chatSent, forgetChatsExcept, useChatStore } from '../st
 import { latestAnswer, sideOf, useSideChats } from '../state/side-chats';
 import { useHubStore } from '../state/hub-store';
 import { createSession, useWorkspaceStore } from '../state/workspace-store';
-import { askAside, canAskAside, closeAside, sideEvent, watchSideChats } from './side-chat';
+import { askAside, canAskAside, closeAside, sendAside, sideEvent, watchSideChats } from './side-chat';
 
 const RUN = '11111111-1111-4111-8111-111111111111'; const CONVERSATION = '22222222-2222-4222-8222-222222222222';
 afterEach(() => { vi.unstubAllGlobals(); useChatStore.setState({ threads: {} }); useSideChats.setState({ sides: {} }); useHubStore.setState({ usage: [] }); });
@@ -59,6 +59,17 @@ describe('a side question', () => {
     forgetChatsExcept([lead.id]); expect(useChatStore.getState().threads[side.id]?.items).toHaveLength(1);
     await closeAside(lead.id);
     expect(stops).toEqual([side.id]); expect(sideOf(lead.id)).toBeNull(); expect(useChatStore.getState().threads[side.id]).toBeUndefined();
+  });
+  it('says a question was not asked when its side chat closes while it starts, or before it is sent, so the box keeps it', async () => {
+    const lead = chat(); const { chats } = host();
+    const { codingHub } = window as unknown as { codingHub: { startSession: ReturnType<typeof vi.fn> } };
+    codingHub.startSession.mockImplementationOnce(async (request: { sessionId: string; cwd: string }) => { void closeAside(lead.id); return { ok: true, value: { sessionId: request.sessionId, runId: '55555555-5555-4555-8555-555555555555', pid: 8, cwd: request.cwd, engine: 'claude' } }; });
+    expect(await askAside(lead.id, 'why?')).toMatch(/not asked|before the question/);
+    expect(chats).toEqual([]);
+    // Opening the panel alone, closed meanwhile, has nothing to report.
+    codingHub.startSession.mockImplementationOnce(async (request: { sessionId: string; cwd: string }) => { void closeAside(lead.id); return { ok: true, value: { sessionId: request.sessionId, runId: '66666666-6666-4666-8666-666666666666', pid: 9, cwd: request.cwd, engine: 'claude' } }; });
+    expect(await askAside(lead.id)).toBeNull();
+    expect(await sendAside(lead.id, 'and this?')).toMatch(/before the question/); expect(await sendAside(lead.id, '  ')).toBeNull();
   });
   it('closes when the chat\'s run stops or the channel goes', async () => {
     const lead = chat(); const { stops } = host(); const unsubscribe = watchSideChats();
