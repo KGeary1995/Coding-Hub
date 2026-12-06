@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { dependencyFolder, recordCopied, WorktreeService } from './worktrees';
+import { dependencyFolder, fileHashes, HASH_LIMIT, recordCopied, WorktreeService } from './worktrees';
 import type { ManagedWorktree } from '../../../shared/project-tools';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
@@ -185,14 +185,25 @@ it('removes a worktree whose only extra files are ones the project setup copied 
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repository });
   git('init'); writeFileSync(path.join(repository, '.gitignore'), '.env\nconfig/\n'); git('add', '.'); git('commit', '-m', 'baseline');
   const service = new WorktreeService(path.join(root, 'storage'), () => false);
-  const copy = (directory: string) => { writeFileSync(path.join(directory, '.env'), 'KEY=1'); mkdirSync(path.join(directory, 'config')); writeFileSync(path.join(directory, 'config', 'local.json'), '{}'); recordCopied(directory, ['.env', 'config']); };
-  const kept = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree; copy(kept.directory);
+  const copy = async (directory: string) => { writeFileSync(path.join(directory, '.env'), 'KEY=1'); mkdirSync(path.join(directory, 'config')); writeFileSync(path.join(directory, 'config', 'local.json'), '{}'); await recordCopied(directory, ['.env', 'config']); };
+  const kept = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree; await copy(kept.directory);
   // Changed since the setup copied it: work that would be lost, so the worktree stays.
   writeFileSync(path.join(kept.directory, 'config', 'local.json'), '{"changed":true}');
   await expect(service.execute({ action: 'worktree-remove', id: kept.id })).rejects.toMatchObject({ code: 'WORKTREE_DIRTY' }); expect(existsSync(kept.directory)).toBe(true);
   // A file added beside the copied ones keeps it too.
   writeFileSync(path.join(kept.directory, 'config', 'local.json'), '{}'); writeFileSync(path.join(kept.directory, 'config', 'mine.json'), '{}');
   await expect(service.execute({ action: 'worktree-remove', id: kept.id })).rejects.toMatchObject({ code: 'WORKTREE_DIRTY' });
-  const clean = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree; copy(clean.directory);
+  const clean = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree; await copy(clean.directory);
   await service.execute({ action: 'worktree-remove', id: clean.id }); expect(existsSync(clean.directory)).toBe(false);
+});
+it('hashes copied files a file at a time within a limit, and leaves out an item too large to hash, so it keeps the worktree', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); mkdirSync(path.join(root, 'data'));
+  writeFileSync(path.join(root, 'data', 'a.bin'), 'a'.repeat(40)); writeFileSync(path.join(root, 'data', 'b.bin'), 'b'.repeat(40)); writeFileSync(path.join(root, '.env'), 'KEY=1');
+  const hashing = fileHashes(root, 'data'); expect(hashing).toBeInstanceOf(Promise); expect(Object.keys(await hashing).sort()).toEqual(['data/a.bin', 'data/b.bin']);
+  await expect(fileHashes(root, 'data', {}, { bytes: 60, files: 10 })).rejects.toThrow(); await expect(fileHashes(root, 'data', {}, { bytes: 1000, files: 1 })).rejects.toThrow();
+  await expect(fileHashes(root, 'data', {}, { bytes: 1000, files: 10, halted: () => true })).rejects.toThrow();
+  // Recorded: the .env, not the folder over the limit.
+  mkdirSync(path.join(root, 'gitdir')); writeFileSync(path.join(root, '.git'), `gitdir: ${path.join(root, 'gitdir')}\n`); const bytes = HASH_LIMIT.bytes; HASH_LIMIT.bytes = 60;
+  try { await recordCopied(root, ['.env', 'data']); } finally { HASH_LIMIT.bytes = bytes; }
+  expect(Object.keys(JSON.parse(readFileSync(path.join(root, 'gitdir', 'trace-setup-copies.json'), 'utf8')))).toEqual(['.env']);
 });

@@ -52,20 +52,26 @@ function nearestReal(target: string): string { for (let at = target; ; at = path
 /**
  * Copies one file or folder from the main folder into the worktree, at the same place; what went wrong, or null. Never
  * from outside the main folder or into somewhere outside the worktree (links on either side are followed and checked),
- * never a link itself, and never over something the worktree already has (named in `kept`).
+ * never a link itself, and never over something the worktree already has (named in `kept`). Asynchronous, a file at a
+ * time, so a large folder (node_modules, a dataset) does not hold up the window; `halt` (Stop, the time limit) is asked
+ * before each file, and says why it stopped. What a stopped or failed copy wrote is taken away: it was not there before.
  */
-export function copyFromMain(main: string, worktree: string, relative: string, kept: string[] = []): string | null {
+export async function copyFromMain(main: string, worktree: string, relative: string, kept: string[] = [], halt: () => string | null = () => null): Promise<string | null> {
   const from = path.resolve(main, relative); const to = path.resolve(worktree, relative);
   let real: string; try { real = fs.realpathSync(from); } catch { return `${relative} is not in the main folder (${main}).`; }
   const mainReal = fs.realpathSync(main); const treeReal = fs.realpathSync(worktree);
   if (fs.lstatSync(from).isSymbolicLink() || pathKey(real) === pathKey(mainReal) || !within(mainReal, real)) return `${relative} is a link or leads outside the main folder, so it was not copied.`;
   try { fs.lstatSync(to); kept.push(relative); return null; } catch { /* Not there yet: copied below. */ }
   if (!within(treeReal, nearestReal(path.dirname(to)))) return `${relative} would land outside the worktree, so it was not copied.`;
+  let halted: string | null = null;
   try {
-    fs.mkdirSync(path.dirname(to), { recursive: true });
+    await fs.promises.mkdir(path.dirname(to), { recursive: true });
     // Links inside a copied folder are left out, so nothing in the worktree points elsewhere.
-    fs.cpSync(from, to, { recursive: true, errorOnExist: true, force: false, filter: (source) => !fs.lstatSync(source).isSymbolicLink() });
-  } catch { return `${relative} could not be copied.`; }
+    await fs.promises.cp(from, to, { recursive: true, errorOnExist: true, force: false, filter: async (source) => { halted = halt(); if (halted) throw new Error(halted); return !(await fs.promises.lstat(source)).isSymbolicLink(); } });
+  } catch {
+    await fs.promises.rm(to, { recursive: true, force: true }).catch(() => {});
+    return halted ?? `${relative} could not be copied.`;
+  }
   return null;
 }
 /** The person's command through the system's shell, as if typed in a terminal there: cmd on Windows, sh elsewhere. */
@@ -136,13 +142,16 @@ export class WorktreeSetup {
     const kept: string[] = [];
     if (own.copy.length) {
       ran.push(`copy ${own.copy.join(', ')}`);
+      // Copying has the same time limit as each command, and Stop ends it between files.
+      const timeout = this.deps.timeoutMs ?? SETUP_TIMEOUT_MS; const deadline = Date.now() + timeout;
+      const halt = () => job.stopped ? 'Setup was stopped.' : Date.now() >= deadline ? `Copying took longer than ${timeout / 60_000} minutes and was stopped.` : null;
       for (const item of own.copy) {
         // The main folder gone or unreadable since the setup was saved: said like any other copy that failed.
-        let problem: string | null; try { problem = copyFromMain(own.directory, folder, item, kept); } catch { problem = `${item} could not be copied from ${own.directory}.`; }
+        let problem: string | null; try { problem = await copyFromMain(own.directory, folder, item, kept, halt); } catch { problem = `${item} could not be copied from ${own.directory}.`; }
         if (problem) return failed(problem);
       }
       // Remembered with their contents, so automatic clean-up can tell them, unchanged, from work done in the worktree.
-      try { recordCopied(folder, own.copy.filter((item) => !kept.includes(item))); } catch { /* Then they keep the worktree, as before. */ }
+      try { await recordCopied(folder, own.copy.filter((item) => !kept.includes(item)), () => halt() !== null); } catch { /* Then they keep the worktree, as before. */ }
     }
     if (own.command) {
       if (job.stopped) return failed('Setup was stopped.');

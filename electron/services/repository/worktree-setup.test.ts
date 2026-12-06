@@ -80,7 +80,7 @@ describe('setting up a new worktree', () => {
  * Trace to find the top folder), Trace's storage, and stand-ins for the install and the person's command: Node scripts
  * that write down, in the worktree, what ran and in what order.
  */
-function project(options: { lockfile?: boolean; install?: string; confirm?: boolean; enabled?: boolean } = {}) {
+function project(options: { lockfile?: boolean; install?: string; confirm?: boolean; enabled?: boolean; timeoutMs?: number } = {}) {
   const base = mkdtempSync(path.join(tmpdir(), 'hub-project-setup-')); roots.push(base);
   const [main, tree, storage] = ['main', 'tree', 'storage'].map((name) => path.join(base, name));
   for (const folder of [main, tree]) mkdirSync(path.join(folder, '.git'), { recursive: true });
@@ -90,7 +90,7 @@ function project(options: { lockfile?: boolean; install?: string; confirm?: bool
   const command = (argument = '') => `"${process.execPath}" "${step}"${argument ? ` ${argument}` : ''}`;
   const record: ManagedWorktree = { id: randomUUID(), repository: main, directory: tree, branch: 'coding-hub/x', createdAt: new Date().toISOString() };
   const asked: WorktreeProjectSetup[] = [];
-  const service = new WorktreeSetup({ enabled: () => options.enabled !== false, worktrees: () => [record], root: storage, confirm: async (setup) => { asked.push(setup); return options.confirm !== false; },
+  const service = new WorktreeSetup({ enabled: () => options.enabled !== false, worktrees: () => [record], root: storage, timeoutMs: options.timeoutMs, confirm: async (setup) => { asked.push(setup); return options.confirm !== false; },
     findTool: () => ({ file: process.execPath, args: [tool], env: { ...process.env as Record<string, string>, ELECTRON_RUN_AS_NODE: '1' } }) });
   const save = (copy: string[], line: string | null, directory = main) => service.execute({ action: 'worktree-project-setup-save', directory, copy, command: line });
   const run = () => service.execute({ action: 'worktree-setup', id: record.id }) as Promise<WorktreeSetupResult>;
@@ -163,22 +163,32 @@ describe('a project\'s own setup for its new worktrees', () => {
     await new Promise((resolve) => setTimeout(resolve, 1000)); await service.execute({ action: 'worktree-setup-stop', id: record.id });
     await expect(running).resolves.toMatchObject({ state: 'failed', project: true, summary: `${command('wait')} was stopped.` }); expect(service.running).toBe(false);
   });
-  it('never copies through a linked folder out of the main folder or the worktree', () => {
+  it('never copies through a linked folder out of the main folder or the worktree', async () => {
     // Junctions on Windows need no Developer Mode; elsewhere this is an ordinary folder link.
     const { base, main, tree } = project(); const outside = path.join(base, 'outside'); mkdirSync(outside); writeFileSync(path.join(outside, 'secret.txt'), 'no');
     symlinkSync(outside, path.join(main, 'away'), 'junction');
-    expect(copyFromMain(main, tree, 'away')).toContain('is a link or leads outside'); expect(copyFromMain(main, tree, 'away/secret.txt')).toContain('leads outside'); expect(existsSync(path.join(tree, 'away'))).toBe(false);
+    expect(await copyFromMain(main, tree, 'away')).toContain('is a link or leads outside'); expect(await copyFromMain(main, tree, 'away/secret.txt')).toContain('leads outside'); expect(existsSync(path.join(tree, 'away'))).toBe(false);
     // A folder in the worktree that is a link elsewhere: nothing is written through it.
     mkdirSync(path.join(main, 'cfg')); writeFileSync(path.join(main, 'cfg', 'a.txt'), 'a'); symlinkSync(outside, path.join(tree, 'cfg'), 'junction');
-    expect(copyFromMain(main, tree, 'cfg/a.txt')).toContain('would land outside the worktree'); expect(existsSync(path.join(outside, 'a.txt'))).toBe(false);
+    expect(await copyFromMain(main, tree, 'cfg/a.txt')).toContain('would land outside the worktree'); expect(existsSync(path.join(outside, 'a.txt'))).toBe(false);
   });
-  it.skipIf(!canSymlink)('never copies a linked file, nor the links inside a copied folder', () => {
+  it.skipIf(!canSymlink)('never copies a linked file, nor the links inside a copied folder', async () => {
     const { base, main, tree } = project(); const outside = path.join(base, 'outside'); mkdirSync(outside); writeFileSync(path.join(outside, 'secret.txt'), 'no');
     symlinkSync(path.join(outside, 'secret.txt'), path.join(main, 'linked.txt'));
-    expect(copyFromMain(main, tree, 'linked.txt')).toContain('is a link or leads outside'); expect(existsSync(path.join(tree, 'linked.txt'))).toBe(false);
+    expect(await copyFromMain(main, tree, 'linked.txt')).toContain('is a link or leads outside'); expect(existsSync(path.join(tree, 'linked.txt'))).toBe(false);
     // Links inside a copied folder are left out.
     mkdirSync(path.join(main, 'kit')); writeFileSync(path.join(main, 'kit', 'real.txt'), 'r'); symlinkSync(path.join(outside, 'secret.txt'), path.join(main, 'kit', 'link.txt'));
-    expect(copyFromMain(main, tree, 'kit')).toBeNull(); expect(existsSync(path.join(tree, 'kit', 'real.txt'))).toBe(true); expect(existsSync(path.join(tree, 'kit', 'link.txt'))).toBe(false);
+    expect(await copyFromMain(main, tree, 'kit')).toBeNull(); expect(existsSync(path.join(tree, 'kit', 'real.txt'))).toBe(true); expect(existsSync(path.join(tree, 'kit', 'link.txt'))).toBe(false);
+  });
+  it('copies a file at a time without holding up the window, stops between files when asked, and takes away what it copied', async () => {
+    const { main, tree } = project(); mkdirSync(path.join(main, 'data')); for (let at = 0; at < 10; at++) writeFileSync(path.join(main, 'data', `${at}.bin`), 'x');
+    let asked = 0; const copying = copyFromMain(main, tree, 'data', [], () => ++asked > 4 ? 'Setup was stopped.' : null);
+    expect(copying).toBeInstanceOf(Promise); expect(await copying).toBe('Setup was stopped.'); expect(existsSync(path.join(tree, 'data'))).toBe(false);
+  });
+  it('stops copying at the setup\'s time limit', async () => {
+    const { main, tree, save, run } = project({ lockfile: false, timeoutMs: 0 }); mkdirSync(path.join(main, 'data')); writeFileSync(path.join(main, 'data', 'a.bin'), 'x');
+    await save(['data'], null);
+    await expect(run()).resolves.toMatchObject({ state: 'failed', summary: expect.stringContaining('Copying took longer than') }); expect(existsSync(path.join(tree, 'data'))).toBe(false);
   });
   it('runs the command through the system\'s shell, as typed, and names the steps as the person set them', () => {
     expect(shellCommand('npm run build && echo ok', 'linux')).toEqual({ file: '/bin/sh', args: ['-c', 'npm run build && echo ok'], verbatim: false });
