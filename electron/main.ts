@@ -1010,6 +1010,15 @@ if (process.platform === 'darwin' && app.isPackaged) adoptLoginShellPath();
 let reopenAfterQuit = false;
 /** The quit under way, across its Try stopping again retries; cleared when the person keeps Trace open. */
 let quitAttempt: { kept: boolean } | null = null;
+/**
+ * Trace stays open after all: what quitting stopped comes back. The resume list goes (this Trace's first load already
+ * read the last one), so a crash later does not start the channels of a quit that never happened.
+ */
+function quitAborted() {
+  if (!quitAttempt) return; quitAttempt = null;
+  try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
+  void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
+}
 /** app.relaunch() was already called (Restart); a second call would start two copies. */
 let relaunching = false;
 // Opening Trace again (Start menu, shortcut, Dock) while it runs shows the window it already has, instead of nothing.
@@ -1662,7 +1671,7 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
-  if (delivery?.running || workflows?.running || worktrees?.active) { if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }
+  if (delivery?.running || workflows?.running || worktrees?.active) { quitAborted(); if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }
   quitting = true; editorBridge.stop();
   // Try stopping again runs this again with only the stuck runs left: the list, and whether channels were kept, are the first try's.
   const first = !quitAttempt; const attempt = quitAttempt ??= { kept: false };
@@ -1687,7 +1696,7 @@ app.on('before-quit', (event) => {
       quitting = false; manager.reopen(); accounts.reopen();
       // Trying again keeps a request to reopen, so the relaunch after that quit still happens.
       if (choice === 'retry') { app.quit(); return false; }
-      quitAttempt = null;
+      quitAborted();
       // Kept open after being opened again while this was asking: show a window rather than start another copy later.
       if (reopenAfterQuit && (!window || window.isDestroyed())) createWindow(); reopenAfterQuit = false;
       return false;
