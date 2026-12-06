@@ -56,10 +56,11 @@ export class ChatReplayBuffer {
  * A chat event as phones and linked computers get it: a Round Table's images (the task's, up to 6 MB of base64, and a
  * waiting message's) go as a count only. No follower shows them, and every table state would carry them: stringified for
  * each follower on the main process, and enough to push the rest of the thread out of the replay (CHAT_REPLAY_BYTES).
+ * The seats' catch-up notes (up to 160 KB a seat) are left out for the same reason: only the owning window saves them.
  */
 export function forFollowers(envelope: ChatEnvelope): ChatEnvelope {
   const { event } = envelope; if (event.type !== 'table' || !event.table) return envelope;
-  const { waitingImages, chain, ...table } = event.table; if (!waitingImages?.length && !chain?.images?.length) return envelope;
+  const { waitingImages, chain, missed, ...table } = event.table; if (!waitingImages?.length && !chain?.images?.length && !missed) return envelope;
   const kept = chain ? (({ images: _images, ...rest }) => rest)(chain) : undefined;
   return { ...envelope, event: { ...event, table: { ...table, ...(kept ? { chain: kept } : {}), ...(waitingImages?.length ? { waitingImageCount: waitingImages.length } : {}) } } };
 }

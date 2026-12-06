@@ -81,6 +81,14 @@ describe('Round Tables across restarts', () => {
     // Seated again: both conversations resumed, so the host skips the joining summary.
     expect(chat).toHaveBeenCalledWith({ action: 'table-open', rejoin: true, sessionId: lead.id, runId: RUN_A, partner: { sessionId: partner.id, runId: RUN_B }, driver: 'codex', rounds: 3 });
   });
+  it('saves a seat’s catch-up notes with the table and hands them back when it opens again', () => {
+    const { lead, partner, table } = seated(); const missed = [{ session: lead.id, notes: ['[Trace Round Table · while you waited] The person wrote to Codex only'] }];
+    rememberTable(lead.id, { ...table, missed });
+    expect(savedWorkspace().sessions[0].roundTable).toMatchObject({ missed }); expect(savedWorkspaceSchema.safeParse(savedWorkspace()).success).toBe(true);
+    const chat = vi.fn(async () => ({ ok: true })); vi.stubGlobal('window', { codingHub: { chat } });
+    run(lead.id, '33333333-3333-4333-8333-333333333333'); run(partner.id, '44444444-4444-4444-8444-444444444444'); restoreTables();
+    expect(chat).toHaveBeenCalledWith(expect.objectContaining({ action: 'table-open', rejoin: true, missed }));
+  });
   it('does not serialize a hierarchy task\'s images to tell whether the saved table changed', () => {
     const { lead, table } = seated(); const image = { mediaType: 'image/png', data: 'A'.repeat(4096) };
     const chain = (images: unknown[]) => ({ step: 'planning' as const, task: 'T', plan: '', report: '', reviewRound: 0, finalRound: 0, verdict: null, note: '', images });

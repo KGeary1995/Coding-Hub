@@ -563,6 +563,9 @@ export class PtyManager {
     const request = parsed.data;
     if (request.action === 'send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
+      // Gemini and custom agents answer one message at a time (ChatParts joinsReply): one sent during a reply (from Tasks,
+      // a review comment) is refused, so the run's turn and its reply stay one.
+      if (run.turnOpen && run.session.engine !== 'claude' && run.session.engine !== 'codex') throw new HubError('CHAT_BUSY', `${run.agentName ?? 'Gemini'} answers one message at a time. Send this once its reply has finished.`);
       // Before the send: a stream that fails at once emits `done` during send(), which must leave the run not busy.
       run.turnOpen = true; run.stopped = false; run.chat.send(request.text, request.images);
       try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: request.text, images: request.images.length, ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
@@ -589,7 +592,7 @@ export class PtyManager {
     else if (request.action === 'table-open') {
       // Every seat's run belongs to the window that shows the table; the lead's own entry (if listed) is this chat.
       for (const seat of request.seats ?? [request.partner, ...(request.planner ? [request.planner] : [])]) if (find(seat).owner !== owner) throw new HubError('STALE_SESSION', 'Those chats are not in the same window.');
-      const saved = { ...(request.findings ? { findings: request.findings } : {}), ...(request.waiting !== undefined ? { waiting: request.waiting } : {}), ...(request.waitingImages?.length ? { waitingImages: request.waitingImages } : {}) };
+      const saved = { ...(request.findings ? { findings: request.findings } : {}), ...(request.waiting !== undefined ? { waiting: request.waiting } : {}), ...(request.waitingImages?.length ? { waitingImages: request.waitingImages } : {}), ...(request.missed?.length ? { missed: request.missed } : {}) };
       let table: RoundTableState;
       if (request.kind === 'hierarchy') {
         // Without `seats` (before 1.26): the builder (this chat), the reviewer (partner) and the planner.

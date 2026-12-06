@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
+import { chatRequestSchema } from '../../../shared/schemas';
 import { allowAtFull, KEEP_IMAGES, RoundTables, type TableHost } from './round-table';
 
 const CLAUDE = '11111111-1111-4111-8111-111111111111'; const CODEX = '22222222-2222-4222-8222-222222222222';
@@ -362,6 +363,29 @@ describe('Round Table after a restart', () => {
     expect(after.sent.map((item) => item.runId)).toEqual([CLAUDE, CODEX]); expect(after.sent[0].text).toContain('Then check the docs.');
     expect(after.last().table!.waiting).toBeUndefined();
   });
+  it('keeps a seat’s @name catch-up note through a restart, and gives it with the seat’s next message', () => {
+    const before = setup(); before.tables.open(1, CLAUDE, CODEX, 'claude', 0);
+    before.tables.send(CLAUDE, '@Codex is the cache safe?', []); before.say(CODEX, 'Yes, keyed per user.'); before.done(CODEX);
+    const saved = before.last().table!;
+    expect(saved.missed).toEqual([{ session: 'lead', notes: [expect.stringContaining('Yes, keyed per user.')] }]);
+    // The window saves it, and the host takes it back when the table opens again.
+    expect(chatRequestSchema.safeParse({ action: 'table-open', sessionId: 'lead', runId: CLAUDE, partner: { sessionId: 'partner', runId: CODEX }, driver: 'claude', rounds: 0, rejoin: true, missed: saved.missed }).success).toBe(true);
+    const after = setup(); after.tables.open(1, CLAUDE, CODEX, 'claude', 0, { rejoin: true, missed: saved.missed });
+    after.tables.send(CLAUDE, 'Then ship it.', []);
+    const toClaude = after.sent.find((item) => item.runId === CLAUDE)!.text;
+    expect(toClaude).toContain('The person wrote to Codex only'); expect(toClaude).toContain('Yes, keyed per user.');
+    expect(after.sent.find((item) => item.runId === CODEX)!.text).not.toContain('while you waited');
+    // Given once: the state no longer carries it.
+    expect(after.last().table!.missed).toBeUndefined();
+  });
+  it('refuses to send a kept @name message whose seat is gone, and keeps it to drop', () => {
+    const { tables, sent, last } = setup();
+    // Saved as "@Gemini …" at a table that had a Gemini seat; it opens again with Claude Code and Codex.
+    tables.open(1, CLAUDE, CODEX, 'claude', 2, { waiting: '@Gemini check the docs' });
+    expect(() => tables.waiting(CLAUDE, true)).toThrow(expect.objectContaining({ code: 'TABLE_NAME', message: expect.stringContaining('for @Gemini') }));
+    expect(sent).toEqual([]); expect(last().table).toMatchObject({ waiting: '@Gemini check the docs', waitingKept: true });
+    tables.waiting(CLAUDE, false); expect(last().table!.waiting).toBeUndefined();
+  });
   it('keeps findings, and an image-only message, and says when images are too large to keep', () => {
     const { tables, sent, last } = setup();
     const finding = { id: 'F1', severity: 'high' as const, evidence: 'a.ts:1', text: 'bug', status: 'fixed' as const, response: 'done', check: '', reviewedAt: 'aaaaaaaaaaaa', changedAt: null, round: 1, at: '2026-11-10T00:00:00.000Z' };
@@ -489,5 +513,77 @@ describe('an agent seated by an @name in a chat under way (from 1.59.1)', () => 
     expect(toCodex[0].indexOf('Summary: dark mode')).toBeLessThan(toCodex[0].indexOf('@Codex does the dark mode look right?'));
     // Only Codex was asked.
     expect(sent.filter((item) => item.runId === CLAUDE)).toHaveLength(1);
+  });
+});
+
+describe('raising Rounds while a turn is under way', () => {
+  it('does not start a discussion after an @name turn, Stop, a failed turn or a joining summary', () => {
+    for (const how of ['direct', 'stop', 'error', 'joining'] as const) {
+      const { tables, sent, say, done, observe, last } = setup();
+      if (how === 'joining') { tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Build it', images: 0 } }); say(CLAUDE, 'Started.'); }
+      tables.open(1, CLAUDE, CODEX, 'claude', 0);
+      if (how === 'direct') tables.send(CLAUDE, '@Codex is it safe?', []);
+      if (how === 'stop' || how === 'error') tables.send(CLAUDE, 'Plan?', []);
+      if (how === 'stop') tables.stop(CLAUDE);
+      if (how === 'joining') { say(CLAUDE, 'Summary.'); done(CLAUDE); }
+      const before = sent.length;
+      tables.setRounds(CLAUDE, 3);
+      if (how === 'error') { say(CLAUDE, 'A.'); done(CLAUDE); say(CODEX, 'B.'); observe(CODEX, 'Usage limit reached.'); }
+      else { if (how === 'stop') { say(CLAUDE, 'A.'); done(CLAUDE); } say(CODEX, 'B.'); done(CODEX); }
+      expect(sent.slice(before).filter((item) => item.text.includes('round 1 of 3'))).toEqual([]);
+      expect(last().table).toMatchObject({ phase: 'idle', rounds: 3 });
+    }
+  });
+});
+
+describe('the lead’s joining summary', () => {
+  it('is not read into the review record', () => {
+    const { tables, say, done, last } = setup();
+    tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Review the parser', images: 0 } }); say(CLAUDE, 'Started.');
+    // Codex drives, so the lead is a reviewer whose lines would be read as findings.
+    tables.open(1, CLAUDE, CODEX, 'codex', 1);
+    say(CLAUDE, 'Summary: we found\nFINDING high src/parse.ts:40 — drops the last line'); done(CLAUDE);
+    say(CODEX, 'Caught up.'); done(CODEX);
+    expect(last().table).toMatchObject({ phase: 'idle', findings: [] });
+  });
+  it('is not passed on when it failed, even if the newcomer’s old turn ends after it: the latest messages go instead, with why', () => {
+    for (const waiting of [false, true]) {
+      const { tables, sent, say, observe, done, last, runs } = setup();
+      tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Build the phone chat view', images: 0 } }); say(CLAUDE, 'Started on ChatView.');
+      (runs[CODEX] as { busy?: boolean }).busy = true;
+      tables.open(1, CLAUDE, CODEX, 'claude', 2);
+      if (waiting) tables.send(CLAUDE, '@Codex what is left?', []);
+      say(CLAUDE, 'Half a summ'); observe(CLAUDE, 'Usage limit reached.');
+      done(CODEX);
+      if (!waiting) { expect(sent).toHaveLength(1); expect(last().table).toMatchObject({ phase: 'idle' }); tables.send(CLAUDE, 'What is left?', []); }
+      const toCodex = sent.filter((item) => item.runId === CODEX).map((item) => item.text);
+      expect(toCodex).toHaveLength(1); expect(toCodex[0]).not.toContain('Half a summ');
+      expect(toCodex[0]).toContain('Claude Code could not write a summary of it for you'); expect(toCodex[0]).toContain('The person: Build the phone chat view');
+    }
+  });
+  it('reaches a newcomer whose old turn ends after it, with the message that waited', () => {
+    const { tables, sent, say, done, runs } = setup();
+    tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Add a dark mode', images: 0 } }); say(CLAUDE, 'Dark mode added.');
+    (runs[CODEX] as { busy?: boolean }).busy = true;
+    tables.open(1, CLAUDE, CODEX, 'claude', 2);
+    tables.send(CLAUDE, '@Codex does it look right?', []);
+    say(CLAUDE, 'Summary: dark mode is in.'); done(CLAUDE);
+    expect(sent.filter((item) => item.runId === CODEX)).toEqual([]);
+    done(CODEX);
+    const toCodex = sent.filter((item) => item.runId === CODEX).map((item) => item.text);
+    expect(toCodex).toHaveLength(1); expect(toCodex[0]).toContain('Summary: dark mode is in.'); expect(toCodex[0]).toContain('@Codex does it look right?');
+  });
+});
+
+describe('a seat whose chat already failed (its done comes inside send)', () => {
+  it('does not settle the table, or lift the driver’s read-only, while the other seats are still to start', () => {
+    const { tables, sent, modes, last, runs } = setup();
+    const host = (tables as unknown as { host: TableHost }).host; const send = host.send;
+    host.send = (runId, text, images) => { send(runId, text, images); if (runId === CLAUDE) tables.observe({ sessionId: runs[CLAUDE].sessionId, runId: CLAUDE, event: { type: 'done', isError: true, error: 'Restart the channel to try again.' } }); };
+    tables.open(1, CLAUDE, CODEX, 'claude', 2);
+    tables.send(CLAUDE, 'Plan?', []);
+    expect(sent.map((item) => item.runId)).toEqual([CLAUDE, CODEX]);
+    // Codex is still at work: the table waits for it, and the driver stays read-only.
+    expect(last().table).toMatchObject({ phase: 'answering' }); expect(modes[CLAUDE]).toBe(true);
   });
 });

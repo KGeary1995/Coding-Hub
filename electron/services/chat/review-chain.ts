@@ -382,9 +382,12 @@ export class ReviewChains {
   send(leadRunId: string, text: string, images: ChatImage[]) {
     const chain = this.leading(leadRunId);
     if (chain.kept) throw new HubError('TABLE_KEPT', 'A message from before Trace restarted is waiting. Send it or drop it first (on the Round Table bar).');
+    const blocked = chain.step === 'stopped' && chain.blocked && chain.stoppedAt && !this.busy(chain);
+    // A task from Tasks is not the person's note on the plan, nor their answer to a seat that asked: it waits its turn.
+    if ((chain.step === 'plan-review' || blocked) && fromTasks(text, images)) { this.waitTask(chain, text); return; }
     if (chain.step === 'plan-review') { this.plan(leadRunId, false, text, images); return; }
     // A seat that asked the person (TASK BLOCKED) gets the answer and goes on with its step.
-    if (chain.step === 'stopped' && chain.blocked && chain.stoppedAt && !this.busy(chain)) {
+    if (blocked && chain.blocked && chain.stoppedAt) {
       const seat = chain.blocked; chain.blocked = null; chain.note = ''; const answer = `[The person answers] ${text}\n\nGo on with your step.`;
       // At or after the final review, a message still waiting is not this answer: it is planned again once the step ends.
       this.turn(chain, seat, chain.stoppedAt, answer, images, late(chain, chain.stoppedAt));
@@ -395,10 +398,7 @@ export class ReviewChains {
     if (this.busy(chain) || !RESTING.includes(chain.step)) {
       // A task from Tasks waits on its own, never merged with what the person types (that goes to the next step, or to
       // the planner after the final review): it starts once the current task is approved.
-      if (fromTasks(text, images)) {
-        if (chain.nextTasks.length >= MAX_NEXT_TASKS) throw new HubError('TABLE_TASKS_FULL', `${MAX_NEXT_TASKS} tasks from Tasks already wait for this Round Table. Send this one once it is done.`);
-        chain.nextTasks.push(text); this.publish(chain); return;
-      }
+      if (fromTasks(text, images)) { this.waitTask(chain, text); return; }
       if (chain.queued && chain.queued.images.length + images.length > MAX_IMAGES) throw new HubError('TABLE_IMAGES', `The waiting messages already have ${chain.queued.images.length} images and a message carries at most ${MAX_IMAGES}.`);
       checkWaiting(chain.queued, text);
       chain.queued = chain.queued ? { text: [chain.queued.text, text].filter(Boolean).join('\n\n'), images: [...chain.queued.images, ...images] } : { text, images };
@@ -413,6 +413,11 @@ export class ReviewChains {
     chain.task = text.replace(SIGNAL_INSTRUCTION, '').trim(); chain.images = images; chain.plan = ''; chain.report = ''; chain.reviewRound = 0; chain.finalRound = 0; chain.verdict = null; chain.note = '';
     chain.challenges = []; chain.challenged = false; chain.replan = null; chain.revision = null;
     this.turn(chain, this.planner(chain), 'planning', this.planPrompt(chain), images);
+  }
+  /** A task from Tasks that arrived while the table works on another: it starts once that one is approved. */
+  private waitTask(chain: Chain, text: string) {
+    if (chain.nextTasks.length >= MAX_NEXT_TASKS) throw new HubError('TABLE_TASKS_FULL', `${MAX_NEXT_TASKS} tasks from Tasks already wait for this Round Table. Send this one once it is done.`);
+    chain.nextTasks.push(text); this.publish(chain);
   }
   /**
    * The person's reply while the table waits for them: with no plan yet, to the planner with the task; a step stopped
