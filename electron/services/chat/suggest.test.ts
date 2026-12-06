@@ -17,8 +17,8 @@ describe('suggested replies Trace asks for (Codex, Gemini)', () => {
     expect(prompt).toContain('The person wrote:\nAdd a --verbose flag.'); expect(prompt).toContain('THE END');
     expect(prompt.length).toBeLessThan(5000); expect(suggestionPrompt('', 'Done.')).toContain('(an image)');
   });
-  it('runs Codex ephemeral and read-only on the small model, with the prompt on stdin; agy with slash commands off', () => {
-    expect(suggestArgs('codex', 'P')).toEqual({ args: ['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '-m', 'gpt-6-luna', '--json', '-'], stdin: 'P' });
+  it('runs Codex ephemeral, read-only and without the person\'s config (so none of their MCP servers start) on the small model, with the prompt on stdin; agy with slash commands off', () => {
+    expect(suggestArgs('codex', 'P')).toEqual({ args: ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-s', 'read-only', '-m', 'gpt-6-luna', '--json', '-'], stdin: 'P' });
     expect(suggestArgs('gemini', 'P')).toEqual({ args: ['-p', 'P', '--output-format', 'json', '--model', 'gemini-4-hydrogen-low', '--disable-slash-commands'], stdin: null });
   });
   it('reads the suggestion and its tokens from what each CLI printed', () => {

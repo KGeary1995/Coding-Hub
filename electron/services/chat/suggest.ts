@@ -43,9 +43,12 @@ export function suggestionPrompt(ask: string, reply: string): string {
  * The one-shot run's arguments, and what goes to its stdin. Codex reads the prompt from stdin (`-`). agy takes it as an
  * argument: it is started without a shell (Executable is a program or node and its script), so the text is not parsed
  * as a command; slash commands and skills are turned off so it is read as a message.
+ * Codex runs with --ignore-user-config (sign-in still comes from CODEX_HOME), so the person's MCP servers in config.toml
+ * are not started for every suggestion. `-c mcp_servers={}` does not do it: it merges into config.toml's servers
+ * (codex-cli 0.171, checked 2026-12-06 with `codex mcp list` and the run's process tree, without a model request).
  */
 export function suggestArgs(engine: SuggestEngine, prompt: string): { args: string[]; stdin: string | null } {
-  if (engine === 'codex') return { args: ['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '-m', SUGGEST_MODEL.codex.run, '--json', '-'], stdin: prompt };
+  if (engine === 'codex') return { args: ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-s', 'read-only', '-m', SUGGEST_MODEL.codex.run, '--json', '-'], stdin: prompt };
   return { args: ['-p', prompt, '--output-format', 'json', '--model', SUGGEST_MODEL.gemini.run, '--disable-slash-commands'], stdin: null };
 }
 
