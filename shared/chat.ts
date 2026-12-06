@@ -228,6 +228,8 @@ export function isTracePrompt(text: string): boolean { return TRACE_PROMPT.test(
  */
 export const SIDE_CHAT_PREFIX = 'side-';
 export const isSideChat = (sessionId: string) => sessionId.startsWith(SIDE_CHAT_PREFIX);
+/** Whether a run's settings are a side chat's: a copy of a Claude conversation or of a Codex thread (`forkOf`). */
+export const isSideConfig = (config: object): boolean => 'forkOf' in config && Boolean(config.forkOf);
 /** The question of a message typed as `/btw <question>` ('' for `/btw` alone, which opens an empty side chat), or null for any other message. */
 export function sideQuestion(text: string): string | null { const match = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim()); return match ? (match[1] ?? '').trim() : null; }
 /** What Add to chat sends the conversation: the side question and its answer, as the person's own message. */

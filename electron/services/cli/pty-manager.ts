@@ -29,7 +29,7 @@ import { AcpStream, type AcpAgent } from '../chat/acp-stream';
 import { isEdit, RoundTables, type TableHost } from '../chat/round-table';
 import { legacySeats, ReviewChains } from '../chat/review-chain';
 import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
-import { askedQuestions, type ChatEnvelope, type ChatEvent, type RoundTableState } from '../../../shared/chat';
+import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type RoundTableState } from '../../../shared/chat';
 import { repositoryState } from '../workbench/repository-state';
 
 /** The runs of a table's seats other than its lead, which have no tile of their own. */
@@ -178,7 +178,7 @@ interface ManagedRun {
   released?: boolean;
   /** Started here and put in a Windows job (`jobs`): Stop ends the job too, and its end lets go of it. */
   job?: boolean;
-  /** A side chat (a copy of a Claude conversation, `forkOf`): it reads but does not edit, and has no channel of its own. */
+  /** A side chat (a copy of a Claude conversation or a Codex thread, `forkOf`): it reads but does not edit, and has no channel of its own. */
   side?: boolean;
 }
 
@@ -461,10 +461,10 @@ export class PtyManager {
       // The first request went in as arguments: the agent's first turn is under way without an Enter, and is not typed again.
       if (prompted) { run.custom?.begin(); session.prompted = true; }
       this.runs.set(request.sessionId, run); prepared = null;
-      if (request.config.engine === 'claude' && request.config.forkOf) run.side = true;
-      if (chat) this.attachChat(run, pty as ChatProcess, request.config.engine === 'codex' ? { codex: { cwd, model: request.config.model, reasoningEffort: request.config.reasoningEffort, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), permissions: level } } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), agent: acp } } : {}, level);
+      if (isSideConfig(request.config)) run.side = true;
+      if (chat) this.attachChat(run, pty as ChatProcess, request.config.engine === 'codex' ? { codex: { cwd, model: request.config.model, reasoningEffort: request.config.reasoningEffort, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), permissions: level } } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), agent: acp } } : {}, level);
       else this.watchTerminal(run);
-      // A side question is asked in Claude's plan mode, whatever the channel's permissions: it must not change the files the conversation it came from is working on.
+      // A side question is asked in Claude's plan mode (Codex's read-only sandbox), whatever the channel's permissions: it must not change the files the conversation it came from is working on.
       if (run.side) run.chat?.setReadOnly(true);
       pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));
       if (isAgentConfig(request.config)) this.dependencies.onStarted?.(session as AgentRunningSession, request.config, owner);
@@ -552,8 +552,10 @@ export class PtyManager {
       if (event.type === 'context-window') { try { this.dependencies.onContextWindow?.(runId, event.size, event.used); } catch { this.dependencies.onEventError?.(); } return; }
       // A Round Table's reviewer asking to edit is declined at once: a line in the thread instead of an approval card.
       // At Full access its commands are allowed at once ('' : nothing to show), with no card or alert either.
-      // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread.
-      if (event.type === 'permission' && run.side && isEdit(event)) { run.chat?.answer(event.requestId, false); emit({ type: 'notice', text: `Trace declined ${event.toolName}: a side question reads the project but does not change it.` }); return; }
+      // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread. A Codex side chat's every
+      // request is: its read-only sandbox runs what Codex counts as safe without asking, and asks about the rest (a command
+      // it does not know, file changes, an MCP tool), which, allowed, might run outside that sandbox.
+      if (event.type === 'permission' && run.side && (isEdit(event) || run.session.engine === 'codex')) { run.chat?.answer(event.requestId, false); emit({ type: 'notice', text: `Trace declined ${event.toolName}: a side question reads the project but does not change it${isEdit(event) ? '' : ', so it runs only what Codex counts as safe'}.` }); return; }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.

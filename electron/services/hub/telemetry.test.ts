@@ -270,6 +270,38 @@ describe('Codex runs', () => {
       expect(telemetry.runUsage(run.runId)).toMatchObject({ input: 500, output: 50 });
     } finally { telemetry.close(); }
   });
+  it('count only what a side chat\'s copy (thread/fork) adds, beside the chat in the same folder, each found by the thread it names', async () => {
+    // As codex-cli 0.171 wrote them (2026-12-06): the copy's rollout holds none of the thread's lines, but its running total
+    // goes on from the thread's; each report's `last` is that request's own.
+    const usage = (input: number, cached: number, output: number) => ({ input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: 0, output_tokens: output, reasoning_output_tokens: 0, total_tokens: input + output });
+    const count = (total: object, last: object) => JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: total, last_token_usage: last, model_context_window: 258400 } } }) + '\n';
+    const meta = (id: string) => JSON.stringify({ timestamp: new Date().toISOString(), type: 'session_meta', payload: { id, timestamp: new Date().toISOString(), cwd: '/project' } }) + '\n';
+    vi.useFakeTimers(); const { root, home } = setup(); const main = { ...codexRun(), sessionId: 'main' }; const side = { ...codexRun(), sessionId: 'side-1' };
+    const thread = randomUUID(); const copy = randomUUID(); const now = new Date();
+    const folder = path.join(root, 'codex', 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')); fs.mkdirSync(folder, { recursive: true });
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      telemetry.start(main, { ...codex, chat: true } as never); telemetry.setCodexThread(main.runId, thread);
+      fs.writeFileSync(path.join(folder, `rollout-a-${thread}.jsonl`), meta(thread) + count(usage(29935, 13952, 5), usage(29935, 13952, 5)));
+      vi.advanceTimersByTime(750);
+      telemetry.start(side, { ...codex, chat: true, forkOf: thread } as never); telemetry.setCodexThread(side.runId, copy);
+      fs.writeFileSync(path.join(folder, `rollout-b-${copy}.jsonl`), meta(copy) + count(usage(59902, 27904, 46), usage(29967, 13952, 41)) + count(usage(89955, 57728, 51), usage(30053, 29824, 5)));
+      vi.advanceTimersByTime(750); await telemetry.end(side.runId); await telemetry.end(main.runId);
+      expect(telemetry.runUsage(side.runId)).toMatchObject({ input: 60020, cached: 43776, output: 46, conversationId: copy, context: { used: 30058, limit: 258400 } });
+      expect(telemetry.runUsage(main.runId)).toMatchObject({ input: 29935, cached: 13952, output: 5, conversationId: thread });
+    } finally { telemetry.close(); }
+  });
+  it('take a copy\'s whole first total as the thread\'s when its first report does not say what the request used, never counting the thread twice', async () => {
+    vi.useFakeTimers(); const { root, home } = setup(); const side = codexRun(); const copy = randomUUID(); const now = new Date();
+    const folder = path.join(root, 'codex', 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')); fs.mkdirSync(folder, { recursive: true });
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      telemetry.start(side, { ...codex, chat: true, forkOf: randomUUID() } as never); telemetry.setCodexThread(side.runId, copy);
+      fs.writeFileSync(path.join(folder, `rollout-${copy}.jsonl`), codexTotal(1000, 100) + codexTotal(1300, 120));
+      vi.advanceTimersByTime(750); await telemetry.end(side.runId);
+      expect(telemetry.runUsage(side.runId)).toMatchObject({ input: 300, output: 20 });
+    } finally { telemetry.close(); }
+  });
   it('look for a rollout they cannot tell apart less often after the first minute', () => {
     vi.useFakeTimers(); const { root, home } = setup(); const a = codexRun(); const b = { ...codexRun(), cwd: a.cwd };
     const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));

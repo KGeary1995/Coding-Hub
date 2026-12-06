@@ -1,36 +1,44 @@
 import { SIDE_CHAT_PREFIX, isSideChat } from '../../shared/chat';
 import type { SessionEvent } from '../../shared/ipc';
-import type { ClaudeCLIEngineConfig, Session } from '../../shared/types';
+import type { ChatEngineConfig, Session } from '../../shared/types';
 import { chatEnded, chatFailed, chatSent, chatStarted, forgetChat } from '../state/chat-store';
 import { useHubStore } from '../state/hub-store';
 import { leadOfSide, setSide, sideOf, updateSide, useSideChats } from '../state/side-chats';
 import { useWorkspaceStore } from '../state/workspace-store';
 
 /**
- * Side chats (T3 Code's `/btw`, docs/reference.md "Side questions"): a quick question about a Claude chat, asked on a copy
- * of its conversation (Claude Code's --fork-session), so the chat's own conversation never sees it. The copy runs as a
- * chat of its own, in plan mode, and stops when its panel closes; Add to chat sends an answer to the chat as the person's message.
+ * Side chats (T3 Code's `/btw`, docs/reference.md "Side questions"): a quick question about a Claude or Codex chat, asked
+ * on a copy of its conversation (Claude Code's --fork-session, Codex's thread/fork), so the chat's own conversation never
+ * sees it. The copy runs as a chat of its own, read-only (Claude's plan mode, Codex's read-only sandbox), and stops when
+ * its panel closes; Add to chat sends an answer to the chat as the person's message.
  */
 
 /**
- * Whether a channel can ask a side question: a running Claude chat (Codex's app server can fork a thread too, but how its
- * usage would be counted is unchecked), not at a Round Table, on a Claude Code that can copy a conversation (or one not
- * checked yet: the host refuses a version that cannot).
+ * Whether a channel can ask a side question: a running Claude or Codex chat, not at a Round Table; for Claude, on a Claude
+ * Code that can copy a conversation (or one not checked yet: the host refuses a version that cannot). Codex's copy is its
+ * app server's thread/fork, whose usage goes on from the thread's (telemetry counts only what the copy adds).
  */
 export function canAskAside(session: Session, seated: boolean): boolean {
-  if (session.config.engine !== 'claude' || session.config.chat !== true || session.config.forkOf || session.roundTable || seated) return false;
-  return useWorkspaceStore.getState().engines.find((engine) => engine.engine === 'claude')?.supportsFork !== false;
+  const config = session.config; if ((config.engine !== 'claude' && config.engine !== 'codex') || config.chat !== true || config.forkOf || session.roundTable || seated) return false;
+  return config.engine === 'codex' || useWorkspaceStore.getState().engines.find((engine) => engine.engine === 'claude')?.supportsFork !== false;
 }
-/** The conversation a Claude chat is in: as its usage last named it, else the one it resumed, else its run (Trace's --session-id). */
+/**
+ * The conversation a chat is in: as its usage last named it, else the one it resumed; a Claude chat's is else its run
+ * (Trace's --session-id). A Codex chat's thread is named only once its usage is read (after its first reply).
+ */
 export function conversationOf(session: Session): string | null {
-  if (!session.runId) return null;
+  if (!session.runId || (session.config.engine !== 'claude' && session.config.engine !== 'codex')) return null;
   const usage = useHubStore.getState().usage.find((record) => record.runId === session.runId)?.conversationId;
-  return usage ?? (session.config.engine === 'claude' ? session.config.resumeId : undefined) ?? session.runId;
+  return usage ?? session.config.resumeId ?? (session.config.engine === 'claude' ? session.runId : null);
 }
 /** The side chat's settings: the channel's account, model and memory, on a copy of its conversation, asking about anything it would do. */
-function sideConfig(config: ClaudeCLIEngineConfig, conversation: string): ClaudeCLIEngineConfig {
-  return { engine: 'claude', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, thinking: config.thinking, tokenLimits: config.tokenLimits, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...(config.memoryKey ? { memoryKey: config.memoryKey } : {}) };
+function sideConfig(config: ChatEngineConfig, conversation: string): ChatEngineConfig {
+  const memory = config.memoryKey ? { memoryKey: config.memoryKey } : {};
+  if (config.engine === 'codex') return { engine: 'codex', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, reasoningEffort: config.reasoningEffort, ...memory };
+  return { engine: 'claude', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, thinking: config.thinking, tokenLimits: config.tokenLimits, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...memory };
 }
+/** The agent's name, as the panel and its thread say it. */
+export const sideAgent = (side: { engine: 'claude' | 'codex' }) => side.engine === 'codex' ? 'Codex' : 'Claude';
 
 /**
  * Opens a channel's side chat, or uses the one open, and asks `question` there when one is given. Returns why it could
@@ -40,12 +48,12 @@ export async function askAside(leadId: string, question = ''): Promise<string | 
   const open = sideOf(leadId);
   if (open && open.status !== 'exited') return question ? sendAside(leadId, question) : null;
   const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId);
-  if (!lead || lead.config.engine !== 'claude' || lead.status !== 'running' || !lead.runId || !lead.runningCwd) return 'Start this chat first.';
+  if (!lead || (lead.config.engine !== 'claude' && lead.config.engine !== 'codex') || lead.status !== 'running' || !lead.runId || !lead.runningCwd) return 'Start this chat first.';
   if (!window.codingHub) return 'Side questions need the Trace desktop app.';
-  const conversation = conversationOf(lead); if (!conversation) return 'Start this chat first.';
+  const conversation = conversationOf(lead); if (!conversation) return `Ask a side question once ${sideAgent(lead.config)} has replied: it starts from the conversation so far.`;
   if (open) await closeAside(leadId);
   const id = `${SIDE_CHAT_PREFIX}${crypto.randomUUID()}`;
-  setSide(leadId, { id, runId: null, status: 'starting', leadRunId: lead.runId, error: null });
+  setSide(leadId, { id, engine: lead.config.engine, runId: null, status: 'starting', leadRunId: lead.runId, error: null });
   const result = await window.codingHub.startSession({ sessionId: id, cwd: lead.runningCwd, config: sideConfig(lead.config, conversation), cols: 80, rows: 24 }).catch(() => null);
   // Closed while it started: a question for it was not asked, and saying so lets the box keep it (it was cleared as sent).
   if (sideOf(leadId)?.id !== id) { if (result?.ok) void window.codingHub.stopSession({ sessionId: id, runId: result.value.runId }).catch(() => {}); return question.trim() ? NOT_ASKED : null; }
@@ -56,7 +64,7 @@ export async function askAside(leadId: string, question = ''): Promise<string | 
 }
 /** Why a question was not asked: its side chat closed (or stopped) first. */
 const NOT_ASKED = 'The side chat closed before the question was asked. Ask it again.';
-/** Asks the open side chat a question; shown at once, and as failed if Claude did not take it. */
+/** Asks the open side chat a question; shown at once, and as failed if the agent did not take it. */
 export async function sendAside(leadId: string, text: string): Promise<string | null> {
   const side = sideOf(leadId); const message = text.trim();
   if (!message) return null;
@@ -79,7 +87,7 @@ export function sideEvent(event: SessionEvent): boolean {
   if (!isSideChat(event.sessionId)) return false;
   const leadId = leadOfSide(event.sessionId); const side = leadId ? sideOf(leadId) : null;
   if (!leadId || !side) return true;
-  if (event.type === 'started' && side.status === 'starting') { updateSide(leadId, { runId: event.runId, status: 'running' }); chatStarted(side.id, event.runId, false, 'Claude'); }
+  if (event.type === 'started' && side.status === 'starting') { updateSide(leadId, { runId: event.runId, status: 'running' }); chatStarted(side.id, event.runId, false, sideAgent(side)); }
   else if (event.type === 'exit' && event.runId === side.runId) { updateSide(leadId, { status: 'exited', ...(event.diagnostic ? { error: event.diagnostic.split('\n')[0] } : {}) }); chatEnded(side.id); }
   return true;
 }

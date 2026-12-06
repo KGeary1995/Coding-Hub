@@ -40,6 +40,11 @@ export interface CodexCLIEngineConfig {
   resumeId?: string;
   /** A chat channel: Codex's app server, drawn by Trace as a conversation (with images) instead of a terminal. */
   chat?: boolean;
+  /**
+   * A side chat: a copy of this Codex thread (the app server's `thread/fork`), read-only, so a side question starts from
+   * it and the thread itself is left as it was. Never a channel of its own, and never saved with the workspace.
+   */
+  forkOf?: string;
   permissions?: PermissionLevel;
   /** The shared memory project this channel reads and writes, chosen by the person; absent uses the folder's automatic key. */
   memoryKey?: string;
