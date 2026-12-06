@@ -223,6 +223,29 @@ export class TelemetryService {
     this.poll(w);
   }
   private assigned = new Set<string>(); private closed = false; private closing = false;
+  /** Custom agents' runs going on, with how many turns' tokens each has recorded. */
+  private customs = new Map<string, number>();
+  /**
+   * A custom agent's run started (docs/custom-agents.md). Trace reads no files of its: the run is recorded (start, end,
+   * agent) so Sessions lists it, and an ACP chat's own reports count (addAgentUsage); with none, it says tokens were not reported.
+   */
+  startCustom(run: { runId: string; sessionId: string; cwd: string }, model: string, agent: string) {
+    if (this.closed) return;
+    this.database.prepare('INSERT OR REPLACE INTO metadata(run,value) VALUES(?,?)').run(run.runId, JSON.stringify({ runId: run.runId, sessionId: run.sessionId, engine: 'custom', model: model.slice(0, 200), agent: agent.slice(0, 200), cwd: run.cwd, timestamp: new Date().toISOString() }));
+    this.customs.set(run.runId, 0); this.totals.delete(run.runId); const usage = this.runUsage(run.runId); if (usage) this.publish(usage);
+  }
+  /**
+   * What a custom agent's ACP chat reported: a turn's tokens (counted as it says them, input outside the cache as the
+   * spec's `totalTokens` sums them), or the session's cost so far (kept, not added: the agent says the whole). Nothing is
+   * priced from Trace's rates: the agent's model may be anything.
+   */
+  addAgentUsage(runId: string, usage: { tokens?: { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null }; cost?: number }) {
+    const turns = this.customs.get(runId); if (turns === undefined || this.closed) return;
+    const record = this.database.prepare('SELECT value FROM metadata WHERE run=?').get(runId); if (!record) return; const meta = JSON.parse(String(record.value)) as Json;
+    if (usage.tokens) { this.customs.set(runId, turns + 1); const snapshot: Snapshot = { key: `acp:${turns + 1}`, model: String(meta.model), ...usage.tokens, context: null, day: localDay(new Date()), at: new Date().toISOString() }; this.upsert.run(runId, snapshot.key, JSON.stringify(snapshot)); }
+    if (usage.cost !== undefined) this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...meta, reportedCost: usage.cost }), runId);
+    this.totals.delete(runId); const updated = this.runUsage(runId); if (updated) this.publish(updated);
+  }
   private geminiWatches = new Map<string, GeminiWatch>();
   /** Where Gemini CLI keeps its data (null: nowhere, as in most tests), and how a terminal's new conversation is found; main sets both. */
   geminiHome: () => string | null = () => null;
@@ -550,7 +573,9 @@ export class TelemetryService {
     // A Claude reply (by message id) counts once, for the run that recorded it first: before 1.15, a resumed run read its
     // conversation's old subagent transcripts again. Codex keeps one running total per run, so it is never shared.
     const rows = this.database.prepare("SELECT snapshot FROM usage u WHERE run=? AND (event='cumulative' OR NOT EXISTS (SELECT 1 FROM usage o WHERE o.event=u.event AND o.run<>u.run AND o.rowid<u.rowid)) ORDER BY rowid").all(runId);
-    const totals: RunTotals | null = rows.length ? { meta: JSON.parse(String(meta.value)), groups: new Map(), model: null, reasoning: null, context: null, events: rows.length } : null;
+    const value = JSON.parse(String(meta.value)) as Json;
+    // A custom agent's run is listed with no usage rows too: it may report none.
+    const totals: RunTotals | null = rows.length || value.engine === 'custom' ? { meta: value, groups: new Map(), model: null, reasoning: null, context: null, events: rows.length } : null;
     if (totals) { const started = localDay(new Date(totals.meta.timestamp));
       for (const row of rows) { const snapshot = JSON.parse(String(row.snapshot)) as Snapshot;
         // A compaction: the context is what it kept (unknown when it did not say), until the next reply reports its own.
@@ -585,6 +610,13 @@ export class TelemetryService {
     const window = this.windows.get(runId); const used = this.inUse.get(runId);
     if (used !== undefined && window) usage.context = { used, limit: window };
     else if (usage.context && usage.context.limit === 0 && window) usage.context = { ...usage.context, limit: window };
+    if (usage.engine === 'custom') {
+      // Only what the agent itself said: its cost, and tokens when it gave any. A day's tokens carry no cost then.
+      const reported = typeof totals.meta.reportedCost === 'number' ? totals.meta.reportedCost as number : null; delete (usage as Json).reportedCost;
+      usage.cost = reported; usage.costBasis = reported === null ? 'unpriced' : 'agent-reported'; usage.source = 'acp'; usage.eventCount = totals.events;
+      if (totals.events) { usage.confidence = 'reported'; usage.days = Object.fromEntries(Object.entries(days).map(([day, used]) => [day, { tokens: used.tokens, cost: null }])); } else usage.unreported = true;
+      return usage;
+    }
     usage.cost = priced ? cost : null; usage.source = usage.engine === 'claude' ? 'claude-session-jsonl' : usage.engine === 'gemini' ? 'cli-logs' : 'codex-rollout-jsonl'; usage.confidence = 'reported'; usage.costBasis = priced ? 'configured-model-rates' : 'unpriced'; usage.eventCount = totals.events; usage.days = days; return usage;
   }
   list(): UsageRecord[] { const rates = this.safeRates(); return this.database.prepare('SELECT run FROM metadata ORDER BY rowid DESC LIMIT 2000').all().map((r) => this.runUsage(String(r.run), rates)).filter((r): r is UsageRecord => r !== null); }
@@ -627,6 +659,8 @@ export class TelemetryService {
    * A log that cannot be read to that point marks the run incomplete, so Usage does not present partial totals as final.
    */
   end(runId: string): Promise<string | null> {
+    // A custom agent's run: when it ended. It has no transcript Trace reads.
+    if (this.customs.delete(runId)) { try { const record = this.database.prepare('SELECT value FROM metadata WHERE run=?').get(runId); if (record) { this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...JSON.parse(String(record.value)), endedAt: new Date().toISOString() }), runId); this.totals.delete(runId); const usage = this.runUsage(runId); if (usage) this.publish(usage); } } catch { /* Its start stays recorded. */ } return Promise.resolve(null); }
     // A Gemini CLI run: its conversation's last rows, and it has no transcript to hand on.
     const gemini = this.geminiWatches.get(runId); if (gemini) { clearInterval(gemini.timer); gemini.stopped = true; this.pollGemini(gemini, true); this.geminiWatches.delete(runId); return Promise.resolve(null); }
     const w = this.watches.get(runId); if (!w) return Promise.resolve(null);

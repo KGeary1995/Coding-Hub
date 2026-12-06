@@ -244,6 +244,8 @@ export class PtyManager {
       suggestions?: () => { claude: boolean; others: boolean };
       /** The tokens a suggestion Trace asked for used, by an id of its own: counted with the chat's run and in the day's totals (`conversation`: agy's, for Gemini). */
       onSuggestionUsage?: (runId: string, id: string, usage: SuggestionUsage, engine: SuggestEngine, conversation: string | null) => void;
+      /** What a custom agent reported over ACP: its turn's tokens, or its session's cost so far. */
+      onAgentUsage?: (runId: string, usage: Extract<ChatEvent, { type: 'agent-usage' }>) => void;
       /** Starts a suggestion run (tests replace it). */
       suggest?: typeof suggest;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
@@ -630,6 +632,7 @@ export class PtyManager {
       if (event.type === 'assistant' && run.oneShot) { const said = event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n'); if (said.trim()) run.lastReply = said; }
       // The window size goes with the run's usage (and from there to every view), not into the conversation.
       if (event.type === 'context-window') { try { this.dependencies.onContextWindow?.(runId, event.size, event.used); } catch { this.dependencies.onEventError?.(); } return; }
+      if (event.type === 'agent-usage') { try { this.dependencies.onAgentUsage?.(runId, event); } catch { this.dependencies.onEventError?.(); } return; }
       // A Round Table's reviewer asking to edit is declined at once: a line in the thread instead of an approval card.
       // At Full access its commands are allowed at once ('' : nothing to show), with no card or alert either.
       // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread. A Codex side chat's every

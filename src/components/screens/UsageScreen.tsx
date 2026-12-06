@@ -12,7 +12,7 @@ import { compact } from '../shell/StatusBar';
 import { useAgentStore } from '../../state/agent-store';
 
 type EngineFilter = 'all' | 'claude' | 'codex' | 'gemini';
-const ENGINE_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const;
+const ENGINE_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', custom: 'Agent' } as const;
 /** A channel's state as the tile's badge shows it; working takes the engine's colour (docs/design/midnight, section 5). */
 const STATE_TONE: Record<ChannelState, string> = { idle: 'neutral', starting: 'neutral', working: '', waiting: 'waiting', done: 'accent', finished: 'success', failed: 'danger', limit: 'limit' };
 const time = (date: Date) => date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -23,7 +23,7 @@ const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolea
 export function UsageScreen() {
   const usage = useHubStore((state) => state.usage); const setUsage = useHubStore((state) => state.setUsage);
   const sessions = useWorkspaceStore((state) => state.sessions);
-  // Agents added under Agent setup → Agents report usage in no common format, so none is read: said, not shown as zeros.
+  // Agents added under Agent setup → Agents: their runs are in Sessions, with tokens and cost only when the agent reports them over ACP; said, not shown as zeros.
   const customAgents = useAgentStore((state) => state.agents.length > 0) || sessions.some((session) => session.config.engine === 'custom');
   const [days, setDays] = useState<UsageWindow>(14);
   const [engine, setEngine] = useState<EngineFilter>('all');
@@ -37,7 +37,8 @@ export function UsageScreen() {
   const filtered = useMemo(() => engine === 'all' ? usage : usage.filter((record) => record.engine === engine), [usage, engine]);
   // Tokens and cost: this computer's from the CLIs' logs, by the day they were used (in Trace or not), and other
   // computers' synced runs. The session rows, counts and context stay Trace's own runs.
-  const measured = useMemo(() => logs ? [...logRecords(logs).filter((record) => engine === 'all' || record.engine === engine), ...filtered.filter((record) => record.machine)] : filtered, [logs, filtered, engine]);
+  // Custom agents' runs are left out of the totals and chart (no CLI log holds them, and most report nothing).
+  const measured = useMemo(() => logs ? [...logRecords(logs).filter((record) => engine === 'all' || record.engine === engine), ...filtered.filter((record) => record.machine)] : filtered.filter((record) => record.engine !== 'custom'), [logs, filtered, engine]);
   const current = useMemo(() => inWindow(filtered, days, now), [filtered, days, now]);
   const counted = useMemo(() => inWindow(measured, days, now), [measured, days, now]);
   const sessionTotals = usageTotals(current);
@@ -102,7 +103,7 @@ export function UsageScreen() {
         {byEngine.some((item) => item.tokens > 0) ? <><div className="tr-split" aria-hidden="true">{byEngine.map((item) => <i key={item.name} className={item.name} style={{ flexGrow: item.tokens }} />)}</div>
         <div className="ui-list">{byEngine.map((item) => <div key={item.name} className="ui-row tr-side-row"><span><i className={`tr-engine-square ${item.name}`} aria-hidden="true" />{ENGINE_LABEL[item.name]}</span><span className="tnum">{compact(item.tokens)} · {Math.round(item.tokens / engineTotal * 100)}%</span><span className="tnum">{dollars(item.cost)}</span></div>)}</div></>
           : <div className="ui-empty"><ChartPie aria-hidden="true" /><h3>No tokens in this window</h3><p>Each engine’s share shows once one reports its use.</p></div>}
-        {customAgents && <p className="ui-hint">Usage isn’t tracked for agents you added under Agent setup → Agents: their programs don’t report it in a form Trace can read.</p>}
+        {customAgents && <p className="ui-hint">Agents you added under Agent setup → Agents are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them over ACP (a chat); the others say “not reported”.</p>}
         <h3>Context at last report</h3>
         <div className="ui-list"><div className="ui-row tr-side-row"><span>Sessions at 80% or more</span><span className={`ui-count ${totals.overContext ? 'limit' : 'neutral'}`}>{totals.overContext}</span></div>
           <div className="ui-row tr-side-row"><span>Median</span><span className="tnum">{percent(median(contexts))}</span></div></div>
@@ -119,9 +120,10 @@ export function UsageScreen() {
               return <tr key={record.runId}>
                 <td><span className="tr-cell-channel"><span className={`ui-badge ${record.engine}`}>{number ? `CH${number}` : ENGINE_LABEL[record.engine]}</span>{state && <span className={`ui-badge dot ${STATE_TONE[state] || record.engine}`}>{CHANNEL_STATES[state].word}</span>}</span></td>
                 <td className="tr-cell-session" title={record.cwd}>{session?.title ?? folderName(record.cwd)}{record.machine && <span className="tr-cell-machine"> · {record.machine}</span>}</td>
-                <td className="tr-cell-mono">{record.model}{record.incomplete && <span className="dim" title="Trace could not read all of this run's usage log, so its totals may be low."> · incomplete</span>}</td>
+                <td className="tr-cell-mono">{record.agent ? `${record.agent} · ${record.model}` : record.model}{record.incomplete && <span className="dim" title="Trace could not read all of this run's usage log, so its totals may be low."> · incomplete</span>}</td>
                 <td className="tr-cell-date">{new Date(record.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
-                <td className="num">{compact(record.input)}</td><td className="num">{compact(record.output)}</td><td className="num">{compact(record.cached)}</td>
+                {record.unreported ? <td className="num tr-cell-date" colSpan={3} title="This agent does not report its tokens, so none are counted.">not reported</td>
+                  : <><td className="num">{compact(record.input)}</td><td className="num">{compact(record.output)}</td><td className="num">{compact(record.cached)}</td></>}
                 <td>{context === null ? <span className="tr-cell-date">—</span> : <span className="tr-peak"><span className={`ui-meter ${context >= LIMIT_THRESHOLD ? 'limit' : 'accent'}`}><i style={{ width: `${Math.min(100, context * 100)}%` }} /></span><span className="tnum">{percent(context)}</span></span>}</td>
                 <td className="num">{dollars(record.cost)}</td>
               </tr>;

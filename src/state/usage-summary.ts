@@ -54,6 +54,8 @@ export function dailySeries(records: UsageRecord[], days: number, now = new Date
   for (let offset = 0; offset < days; offset++) { const date = new Date(start); date.setDate(start.getDate() + offset); series.push({ key: dayKey(date), date, claude: 0, codex: 0, gemini: 0, cost: null }); }
   const byKey = new Map(series.map((day) => [day.key, day]));
   for (const record of records) {
+    // A custom agent's run is no engine of the chart: its tokens, when it reports any, are in Sessions only.
+    if (record.engine === 'custom') continue;
     // A run that reports usage by day adds to each day it was used on (as the status bar's Today total does); older
     // records, and other computers' runs, count on the day they started.
     if (record.days) {

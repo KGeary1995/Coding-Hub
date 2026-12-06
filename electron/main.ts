@@ -431,6 +431,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
   suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true }), { claude: true, others: false }),
+  onAgentUsage: (runId, usage) => { try { hub?.telemetry?.addAgentUsage(runId, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
@@ -509,7 +510,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   catch { reportStorageError('This run could not be recorded in local history. The CLI session is still available.'); }
   // A side chat writes no session summary: the conversation it was copied from has its own.
   if (isSideConfig(config)) autoMemory?.seated([run.runId]);
-  // A custom agent has no usage files Trace reads (docs/custom-agents.md).
+  // A custom agent has no usage files Trace reads (docs/custom-agents.md): its run is recorded, with the tokens and cost
+  // an ACP chat reports (onAgentUsage), so Sessions lists it, saying when it reported none.
+  if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   if (!isBuiltInRun(run) || !isBuiltInAgent(config)) return;
   if (config.engine === 'gemini') { try { hub?.telemetry?.startGemini(run, config); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   try { hub?.telemetry?.start(run, config, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); }

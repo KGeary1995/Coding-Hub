@@ -252,6 +252,28 @@ describe('suggested replies Trace asked for (1.60)', () => {
   });
 });
 
+describe('custom agents’ runs', () => {
+  it('are recorded with their agent, start and end, saying when no tokens were reported, and count only what the agent reports', async () => {
+    const { root, home } = setup(); const published: UsageRecord[] = [];
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [{ model: 'claude-opus-5-5', input: 100, output: 100, cacheRead: 100, cacheWrite: 100 }], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    try {
+      const quiet = { runId: randomUUID(), sessionId: 'a', cwd: '/project' }; telemetry.startCustom(quiet, 'Agent default', 'Aider');
+      await telemetry.end(quiet.runId);
+      expect(telemetry.runUsage(quiet.runId)).toMatchObject({ engine: 'custom', agent: 'Aider', model: 'Agent default', unreported: true, input: 0, output: 0, cost: null, costBasis: 'unpriced', endedAt: expect.any(String) });
+      // An ACP chat that reports its turns' tokens and its cost: counted as said, never priced from Trace's rates.
+      const chat = { runId: randomUUID(), sessionId: 'b', cwd: '/project' }; telemetry.startCustom(chat, 'claude-opus-5-5', 'My ACP agent');
+      const turn = { input: 14212, output: 1396, cached: 15149, cacheWrite: 0, reasoning: 871 };
+      telemetry.addAgentUsage(chat.runId, { tokens: turn }); telemetry.addAgentUsage(chat.runId, { tokens: turn }); telemetry.addAgentUsage(chat.runId, { cost: 0.01 }); telemetry.addAgentUsage(chat.runId, { cost: 0.042 });
+      const usage = telemetry.runUsage(chat.runId)!;
+      expect(usage).toMatchObject({ engine: 'custom', input: 28424, output: 2792, cached: 30298, reasoning: 1742, cost: 0.042, costBasis: 'agent-reported', source: 'acp' });
+      expect(usage.unreported).toBeUndefined(); expect(Object.values(usage.days!)).toEqual([{ tokens: 28424 + 2792, cost: null }]);
+      expect(published.at(-1)).toMatchObject({ runId: chat.runId, cost: 0.042 });
+      // Not a run of a custom agent (or one that ended): nothing is added.
+      await telemetry.end(chat.runId); telemetry.addAgentUsage(chat.runId, { tokens: turn }); expect(telemetry.runUsage(chat.runId)!.input).toBe(28424);
+    } finally { telemetry.close(); }
+  });
+});
+
 describe('run totals', () => {
   it('follow new usage and changed rates without reading every row again', () => {
     vi.useFakeTimers(); const { root, home, dir } = setup(); const run = { runId: randomUUID(), sessionId: 's', engine: 'claude' as const, cwd: '/project', pid: 1 };
