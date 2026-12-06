@@ -17,6 +17,8 @@ const WINDOW = 1024 * 1024;
 const CLOSE_GRACE_MS = 1500;
 /** hc's protocol generation this speaks (hello). */
 const GENERATION = 1;
+/** How long a request to hc waits for its answer (machine.exec itself may take 10 s): a hung hc must not hold a start or Stop forever. */
+const CALL_TIMEOUT_MS = 30_000;
 type Listener<T> = (value: T) => void;
 interface Facts { address: string; pid: number | null; state: string; exit_code: number | null; signal: number | null; cols?: number; rows?: number; labels?: Record<string, string> }
 
@@ -26,7 +28,7 @@ class HcConnection {
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   private streams = new Map<number, { data: (bytes: Buffer) => void; closed: (reason: string) => void }>();
   ready: Promise<void>; lost = false; onLost?: () => void;
-  constructor(hc: string) {
+  constructor(hc: string, private callMs = CALL_TIMEOUT_MS) {
     // A core this starts starts with Trace's own environment, without an agent session's variables (withoutAgentSession).
     this.child = spawn(hc, ['connect'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: withoutAgentSession(process.env as Record<string, string>) });
     this.child.stdout.on('data', (chunk: Buffer) => this.received(chunk));
@@ -39,7 +41,10 @@ class HcConnection {
   call<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> {
     if (this.lost) return Promise.reject(new Error('hc connect ended.'));
     const id = this.next++; const message = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
-    const answer = new Promise<T>((resolve, reject) => this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject }));
+    const answer = new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => { if (this.pending.delete(id)) reject(new Error(`hc did not answer ${method} in time.`)); }, this.callMs); timer.unref?.();
+      this.pending.set(id, { resolve: (value) => { clearTimeout(timer); (resolve as (value: unknown) => void)(value); }, reject: (error) => { clearTimeout(timer); reject(error); } });
+    });
     // Plain mode until hello's answer: one message a line; framed after.
     if (method === 'hello' || !this.framed) this.write(Buffer.concat([message, Buffer.from('\n')])); else this.frame(0, FRAME.data, message);
     return answer;
@@ -117,6 +122,8 @@ export class HerdrPty {
   }
   /** The first paint is over: what comes now is the program's output. */
   painted() { this.first = undefined; }
+  /** Given back unused (HerdrTerminals.giveBack): what the stream brings is read (credited) and dropped, and kept for nobody. */
+  ignore() { this.first = () => {}; this.early = ''; }
   onData(listener: Listener<string>) {
     this.data.push(listener);
     if (this.early) { const early = this.early; this.early = ''; queueMicrotask(() => listener(early)); }
@@ -240,9 +247,12 @@ export class HerdrTerminals implements HeldTerminals, PtyOwner {
     const cols = Number(facts.labels?.cols) || 80; const rows = Number(facts.labels?.rows) || 24;
     const pty = await this.attach(facts.address, cols, rows, (text) => { tail += text; last = Date.now(); }, KEPT_HISTORY);
     for (const end = Date.now() + 2000; Date.now() < end && Date.now() - last < 250 || !tail && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 50));
-    pty.painted();
+    pty.painted(); this.taken.set(sessionId, { facts, pty });
     return { pty: pty as unknown as IPty, meta: document.value, tail };
   }
+  /** A start cancelled after take: the terminal keeps running in hc, its stream is ignored, and a later take attaches it again. */
+  giveBack(sessionId: string) { const taken = this.taken.get(sessionId); if (!taken) return; this.taken.delete(sessionId); taken.pty.ignore(); this.left.set(sessionId, taken.facts); }
+  private taken = new Map<string, { facts: Facts; pty: HerdrPty }>();
 
   /** The channels whose terminals kept running while Trace was closed. */
   async kept(): Promise<string[]> { await this.leftOver(); return [...this.left.keys()]; }
@@ -275,13 +285,16 @@ export class HerdrTerminals implements HeldTerminals, PtyOwner {
       .then((result) => result.code === 0 ? Buffer.from(result.stdout, 'base64').toString('utf8').split(windows ? /\r?\n/ : '\0').map((entry) => entry.split('=')[0]).filter((variable) => VARIABLE.test(variable)) : [], () => []);
     return this.coreNames;
   }
+  /** Fails when hc cannot be reached or listed (what it keeps is then unknown, and keptRuns rejects); a failure is not kept. */
   private leftOver(): Promise<void> {
-    this.listed ??= (async () => {
-      let connection: HcConnection; try { connection = await this.connect(); } catch { return; }
-      const listed = await connection.call<{ terminals: Facts[] }>('terminal.list', { labels: { trace: '1' } }).catch(() => ({ terminals: [] }));
+    if (this.listed) return this.listed;
+    const listing = this.listed = (async () => {
+      const connection = await this.connect();
+      const listed = await connection.call<{ terminals: Facts[] }>('terminal.list', { labels: { trace: '1' } });
       for (const terminal of listed.terminals) { const sessionId = terminal.labels?.session; if (terminal.state === 'live' && sessionId) this.left.set(sessionId, terminal); }
     })();
-    return this.listed;
+    listing.catch(() => { if (this.listed === listing) this.listed = null; });
+    return listing;
   }
   /** The connection to hc: one at a time, made once however many ask together, made again after a lost line; none once closed. */
   connect(): Promise<HcConnection> {

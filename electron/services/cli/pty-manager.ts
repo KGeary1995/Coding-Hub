@@ -108,11 +108,15 @@ type Spawn = (file: string, args: string[], options: IPtyForkOptions) => IPty;
 
 /** What the background runner keeps with a terminal so a Trace that opens again knows its channel (docs/background-runner.md). */
 export interface HeldMeta { session: RunningSession; nativeKey?: string; config: ChannelConfig; [extra: string]: unknown }
+/** A held terminal that can say its output was skipped (runner/client.ts's RunnerPty): `kept` is all it kept, to draw again. */
+export interface Redrawable { onRedraw(listener: (kept: string) => void): unknown }
 /** The background runner, for terminal runs: they start there and outlive Trace. */
 export interface HeldTerminals {
   spawn(file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta): Promise<IPty>;
   /** The terminal this channel ran before Trace closed, still running there, with its kept output; null when none. */
   take(sessionId: string): Promise<{ pty: IPty; meta: HeldMeta; tail: string } | null>;
+  /** A terminal take() handed over that the start then did not use (it was cancelled): kept running, to be taken again. */
+  giveBack?(sessionId: string): void;
   /** The runs whose terminals kept running while Trace was closed (taken up or not yet): their files must stay. */
   keptRuns?(): Promise<string[]>;
 }
@@ -170,6 +174,8 @@ interface ManagedRun {
   stopped?: boolean;
   /** Its terminal is in the background runner: quitting Trace leaves it running (docs/background-runner.md). */
   held?: boolean;
+  /** A held run left running by a quit (dispose(false)): watched still, never stopped or counted, until reopen() takes it back. */
+  released?: boolean;
   /** Started here and put in a Windows job (`jobs`): Stop ends the job too, and its end lets go of it. */
   job?: boolean;
   /** A side chat (a copy of a Claude conversation, `forkOf`): it reads but does not edit, and has no channel of its own. */
@@ -317,7 +323,7 @@ export class PtyManager {
 
   usesProfile(id: string): boolean { return [...this.runs.values()].some((run) => run.session.accountProfileId === id) || [...this.pending.values()].some((run) => run.profileId === id); }
 
-  get hasSessions(): boolean { return this.runs.size > 0 || this.pending.size > 0; }
+  get hasSessions(): boolean { return this.active().length > 0 || this.pending.size > 0; }
   /** Runs an update would stop: all but those in the background runner, which an update leaves running. */
   get hasLocalSessions(): boolean { return [...this.runs.values()].some((run) => !run.held) || this.pending.size > 0; }
   /** Channels in the background runner, which keep running when Trace quits (unless stopped); a start still on its way may become one. */
@@ -341,10 +347,15 @@ export class PtyManager {
   private leadsTableOrSeat(runId: string) { return this.tables.isSeated(runId) || this.tables.leads(runId) || this.chains.isSeated(runId) || this.chains.has(runId); }
   get hasHeldSessions(): boolean { return [...this.runs.values()].some((run) => run.held && !run.finished) || this.pending.size > 0; }
   /** Every process still running, whichever window owns it: what quitting would leave behind. */
-  processIds(): number[] { return [...this.runs.values()].map((run) => run.session.pid); }
-  /** Undoes dispose() when the person cancels quitting, so channels can start again. */
-  reopen() { this.closing = false; }
-  ownedProcessIds(owner: number): number[] { return [...this.runs.values()].filter((run) => run.owner === owner).map((run) => run.session.pid); }
+  processIds(): number[] { return this.active().map((run) => run.session.pid); }
+  /**
+   * Undoes dispose() when the person cancels quitting (Keep Trace open), so channels can start again, and the held runs
+   * it left running are the channels' again: they were never let go of (the runner connection closes only once the quit is final).
+   */
+  reopen() { this.closing = false; for (const run of this.runs.values()) run.released = false; }
+  ownedProcessIds(owner: number): number[] { return this.active().filter((run) => run.owner === owner).map((run) => run.session.pid); }
+  /** Runs Trace still answers for: all but held runs a quit left running (released). */
+  private active() { return [...this.runs.values()].filter((run) => !run.released); }
 
   async start(owner: number, payload: unknown): Promise<RunningSession> {
     const parsed = startSessionSchema.safeParse(payload);
@@ -363,7 +374,9 @@ export class PtyManager {
     try {
       // The channel's terminal kept running in the background runner while Trace was closed: it is taken up, not started.
       const kept = !isChatRun(request.config) ? await this.dependencies.held?.take(request.sessionId).catch(() => null) : null;
-      if (kept) { if (reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); return this.adopt(owner, kept); }
+      // Cancelled meanwhile (the window closed, Trace quitting): the terminal goes back to the runner, still running, so
+      // the next start (or the next Trace) takes it up rather than run unseen beside a second copy.
+      if (kept) { if (reservation.cancelled || this.closing) { this.dependencies.held?.giveBack?.(request.sessionId); throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); } return this.adopt(owner, kept); }
       if (!path.isAbsolute(request.cwd)) throw new HubError('INVALID_DIRECTORY', 'Choose an absolute local working folder.');
       let cwd: string;
       try {
@@ -419,7 +432,9 @@ export class PtyManager {
       }
       let pty: IPty; const options: IPtyForkOptions = { name: 'xterm-256color', cwd, cols: request.cols, rows: request.rows, env };
       // A terminal run starts in the background runner when there is one; without it (it failed to start), here.
-      const held = !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { session: { ...session }, ...(nativeKey ? { nativeKey } : {}), config: request.config }).catch(() => null) : null;
+      // A Gemini terminal's start is kept with it, so a Trace that takes it up again still finds the conversation it wrote (adopt).
+      const since = Date.now(); const geminiTerminal = session.engine === 'gemini' && !chat;
+      const held = !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { session: { ...session }, ...(nativeKey ? { nativeKey } : {}), config: request.config, ...(geminiTerminal ? { geminiSince: since } : {}) }).catch(() => null) : null;
       if (reservation.cancelled || this.closing) { if (held) try { held.kill(); } catch { /* Gone. */ } throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); }
       try {
         pty = held ?? (chat ? this.dependencies.spawnChat ?? spawnChatProcess : this.spawn)(file, args, options);
@@ -427,7 +442,7 @@ export class PtyManager {
       session.pid = pty.pid;
       let resolveExit!: () => void;
       const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' && !chat ? { gemini: { reader: new GeminiStatusReader(), last: null, since: Date.now(), known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
       if (held) run.held = true; else if (this.dependencies.jobs) { run.job = true; void this.dependencies.jobs.add(pty.pid); }
       if (request.config.engine === 'custom') { run.agentName = agentName; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
       // The first request went in as arguments: the agent's first turn is under way without an Enter, and is not typed again.
@@ -460,8 +475,11 @@ export class PtyManager {
    */
   private adopt(owner: number, held: { pty: IPty; meta: HeldMeta; tail: string }): RunningSession {
     const session: RunningSession = { ...held.meta.session, pid: held.pty.pid };
+    // Gemini: the conversations agy has now include the one this run wrote, so they are not taken as others'. It is looked
+    // for among those changed since the run's own start (kept with it); one kept by an older Trace has none, as before.
+    const geminiSince = typeof held.meta.geminiSince === 'number' ? held.meta.geminiSince : null;
     let resolveExit!: () => void; const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-    const run: ManagedRun = { owner, session, pty: held.pty, ...(held.meta.nativeKey ? { nativeKey: held.meta.nativeKey } : {}), outputTail: held.tail.slice(-OUTPUT_TAIL), pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' ? { gemini: { reader: new GeminiStatusReader(), last: null, since: Date.now(), known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+    const run: ManagedRun = { owner, session, pty: held.pty, ...(held.meta.nativeKey ? { nativeKey: held.meta.nativeKey } : {}), outputTail: held.tail.slice(-OUTPUT_TAIL), pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' ? { gemini: { reader: new GeminiStatusReader(), last: null, since: geminiSince ?? Date.now(), known: geminiSince === null ? this.geminiKnown() : new Set<string>() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
     run.held = true; this.runs.set(session.sessionId, run);
     if (held.meta.config.engine === 'custom') { let status: AgentDefinition['status'] | null = null; try { status = this.dependencies.customStatus?.(held.meta.config.agentId) ?? null; } catch { /* Read without signals. */ } run.custom = this.customReader(run, status, held.pty.cols, held.pty.rows); }
     this.watchTerminal(run); held.pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));
@@ -488,6 +506,13 @@ export class PtyManager {
       if (run.gemini) for (const status of run.gemini.reader.push(data)) this.geminiStatus(run, status);
       if (run.status7501) for (const status of run.status7501.reader.push(data)) this.agentStatus(run, run.status7501, status);
       run.custom?.push(data);
+    });
+    // The background runner skipped output Trace fell behind on (RunnerPty.onRedraw, with the whole kept output): the
+    // tile is reset and drawn again from it, as a replay (the skipped part is not saved: it never reached Trace).
+    (pty as Partial<Redrawable>).onRedraw?.((kept) => {
+      if (run.finished) return;
+      this.flush(run); const data = '\x1bc' + kept; run.outputTail = kept.slice(-OUTPUT_TAIL); run.screen?.write(data);
+      for (let offset = 0; offset < data.length; offset += 16 * 1024) this.send(run.owner, { type: 'data', sessionId: session.sessionId, runId: session.runId, data: data.slice(offset, offset + 16 * 1024), replay: true });
     });
     // Claude Code and Codex terminals: their screen is read too, to catch an approval their own signal missed and to
     // clear a "needs you" once they work again (rules after herdr's).
@@ -798,6 +823,15 @@ export class PtyManager {
 
   private async terminate(run: ManagedRun): Promise<void> {
     const jobs = run.job ? this.dependencies.jobs : undefined;
+    // A held terminal whose process id its holder could not say (herdr-core reports none for some): no id is signalled
+    // (never 0); its holder ends it (HerdrPty.kill: hangup, terminate, kill).
+    if (run.held && (!Number.isSafeInteger(run.pty.pid) || run.pty.pid <= 1)) {
+      try { run.pty.kill(); } catch { /* Ended. */ }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const ended = await Promise.race([run.exit.then(() => true), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), this.dependencies.stopDependencies?.waitMilliseconds ?? 5000); })]); clearTimeout(timer);
+      if (!ended) { run.stopping = null; throw new HubError('STOP_FAILED', 'The channel did not stop. Its program may still be running in the background runner.'); }
+      return;
+    }
     try { if (await stopProcess(run.pty, run.exit, jobs ? { ...this.dependencies.stopDependencies, endJob: (pid) => jobs.kill(pid) } : this.dependencies.stopDependencies)) this.finish(run, 130); }
     catch (error) { run.stopping = null; throw error; }
     finally { if (jobs && run.finished) void jobs.drop(run.pty.pid); }
@@ -805,7 +839,7 @@ export class PtyManager {
 
   async stopOwner(owner: number) {
     for (const reservation of this.pending.values()) if (reservation.owner === owner) reservation.cancelled = true;
-    const runs = [...this.runs.values()].filter((run) => run.owner === owner);
+    const runs = this.active().filter((run) => run.owner === owner);
     const results = await Promise.allSettled(runs.map((run) => this.stop(owner, { sessionId: run.session.sessionId, runId: run.session.runId })));
     for (let index = 0; index < results.length; index++) {
       if (results[index].status === 'rejected') this.send(owner, { type: 'error', sessionId: runs[index].session.sessionId, runId: runs[index].session.runId, message: 'A CLI process could not be stopped. Check your system process manager.' });
@@ -813,16 +847,14 @@ export class PtyManager {
   }
 
   /**
-   * Trace is quitting. Runs in the background runner are let go of, still running, unless `stopHeld` (the tray's Stop
-   * all channels and quit); the next Trace takes them up again. Every other run is stopped.
+   * Trace is quitting. Runs in the background runner are left running (released), unless `stopHeld` (the tray's Stop
+   * all channels and quit); the next Trace takes them up again. Every other run is stopped. A released run stays here,
+   * watched, so a quit the person then cancels (reopen) gives every channel back as it was.
    */
   async dispose(stopHeld = true) {
     this.closing = true;
     for (const reservation of this.pending.values()) reservation.cancelled = true;
-    if (!stopHeld) for (const run of [...this.runs.values()]) if (run.held && !run.finished) {
-      run.finished = true; if (run.stall) clearTimeout(run.stall); if (run.flushTimer) clearTimeout(run.flushTimer); run.screen?.dispose(); run.custom?.dispose(); if (run.settle) clearTimeout(run.settle);
-      this.runs.delete(run.session.sessionId); run.resolveExit();
-    }
-    await Promise.all([...new Set([...this.runs.values()].map((run) => run.owner))].map((owner) => this.stopOwner(owner)));
+    if (!stopHeld) for (const run of this.runs.values()) if (run.held && !run.finished) run.released = true;
+    await Promise.all([...new Set(this.active().map((run) => run.owner))].map((owner) => this.stopOwner(owner)));
   }
 }

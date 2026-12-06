@@ -3,16 +3,24 @@ import { encode, FrameReader, json, Kind, RUNNER_PROTOCOL, type Frame, type Runn
 import { decodeJournal, type JournalEntry } from './journal';
 
 type Listener<T> = (value: T) => void;
+/** How long a request waits for the runner's answer: a runner that hangs must not hold a start, Stop or quit forever. */
+export const REQUEST_TIMEOUT_MS = 10_000;
 
 /**
  * A terminal the background runner holds, with the part of node-pty's IPty that Trace uses (pty-manager.ts,
  * stop-process.ts), so PtyManager treats it as any terminal.
  */
 export class RunnerPty {
-  cols: number; rows: number; private data: Listener<string>[] = []; private errors: Listener<string>[] = []; private exits: Listener<{ exitCode: number; signal?: number }>[] = []; private ended = false;
+  cols: number; rows: number; private data: Listener<string>[] = []; private errors: Listener<string>[] = []; private redraws: Listener<string>[] = []; private exits: Listener<{ exitCode: number; signal?: number }>[] = []; ended = false;
+  /** How it ended, told to a listener that comes later (PtyManager listens only once take has returned), as HerdrPty does. */
+  private exit: { exitCode: number; signal?: number } | null = null;
   constructor(private client: RunnerClient, readonly term: number, readonly pid: number, cols: number, rows: number) { this.cols = cols; this.rows = rows; }
   onData(listener: Listener<string>) { this.data.push(listener); return { dispose: () => { this.data = this.data.filter((item) => item !== listener); } }; }
-  onExit(listener: Listener<{ exitCode: number; signal?: number }>) { this.exits.push(listener); return { dispose: () => { this.exits = this.exits.filter((item) => item !== listener); } }; }
+  onExit(listener: Listener<{ exitCode: number; signal?: number }>) {
+    this.exits.push(listener); const exit = this.exit; if (exit) queueMicrotask(() => listener(exit));
+    return { dispose: () => { this.exits = this.exits.filter((item) => item !== listener); } }; }
+  /** The runner skipped output Trace fell behind on: `kept` is the terminal's whole kept output, to draw the screen again from. */
+  onRedraw(listener: Listener<string>) { this.redraws.push(listener); }
   /** A pipe run's stderr (chat-process.ts's ChatProcess has the same). */
   onStderr(listener: Listener<string>) { this.errors.push(listener); }
   write(data: string) { this.client.send(Kind.input, this.term, Buffer.from(data, 'utf8')); }
@@ -22,8 +30,9 @@ export class RunnerPty {
   /** Closes the terminal. Trace's stopProcess ends the process tree by its id first, as for a terminal of its own. */
   kill() { if (!this.ended) this.client.send(Kind.signal, this.term, { signal: 'stop' }); }
   /** @internal */ emitData(text: string) { if (!this.ended) for (const listener of this.data) listener(text); }
+  /** @internal */ emitRedraw(kept: string) { if (!this.ended) for (const listener of this.redraws) listener(kept); }
   /** @internal */ emitStderr(text: string) { if (!this.ended) for (const listener of this.errors) listener(text); }
-  /** @internal */ emitExit(exitCode: number, signal?: number) { if (this.ended) return; this.ended = true; for (const listener of this.exits) listener({ exitCode, ...(signal ? { signal } : {}) }); }
+  /** @internal */ emitExit(exitCode: number, signal?: number) { if (this.ended) return; this.ended = true; const exit = this.exit = { exitCode, ...(signal ? { signal } : {}) }; for (const listener of this.exits) listener(exit); }
 }
 
 /**
@@ -33,16 +42,19 @@ export class RunnerPty {
 export class RunnerClient {
   private socket: net.Socket | null = null; private ptys = new Map<number, RunnerPty>();
   private spawns = new Map<string, { resolve: (pty: RunnerPty) => void; reject: (error: Error) => void; request: SpawnRequest }>();
-  private lists: ((terminals: RunnerTerminal[]) => void)[] = []; private tails = new Map<number, ((bytes: Buffer) => void)[]>();
+  private lists: { resolve: (terminals: RunnerTerminal[]) => void; reject: (error: Error) => void }[] = []; private tails = new Map<number, ((bytes: Buffer) => void)[]>();
   private journals = new Map<number, ((journal: { overflowed: boolean; entries: JournalEntry[] } | null) => void)[]>();
   private decoders = new Map<number, TextDecoder>();
+  /** Terminals not (yet) this connection's that ended: one kept from before that ends before it is taken up gets its exit at adopt. */
+  private endedEarly = new Map<number, { exitCode: number; signal?: number }>();
   /** The runner went away (it was stopped, or it failed): its terminals are reported ended. */
   onLost?: () => void;
-  /** The runner held output back because Trace fell behind; `redraw` gets the terminal's whole kept output. */
-  onSkipped?: (pty: RunnerPty, redraw: Buffer) => void;
   /** Whether the runner answering takes chats too (pipe runs, 1.47.0); an older one only takes terminals. */
   pipes = false;
-  constructor(private address: string, private secret: string) {}
+  /** Spawns given up on (not answered in time): the terminal is stopped if the runner starts it after all, and forgotten once it ends. */
+  private abandoned = new Set<string>(); private abandonedTerms = new Set<number>();
+  /** `requestMs`: how long a request waits for its answer (REQUEST_TIMEOUT_MS). */
+  constructor(private address: string, private secret: string, private requestMs = REQUEST_TIMEOUT_MS) {}
 
   get connected() { return Boolean(this.socket && !this.socket.destroyed); }
 
@@ -80,49 +92,78 @@ export class RunnerClient {
 
   spawn(request: SpawnRequest): Promise<RunnerPty> {
     if (!this.connected) return Promise.reject(new Error('The background runner is not connected.'));
-    return new Promise((resolve, reject) => { this.spawns.set(request.id, { resolve, reject, request }); this.send(Kind.spawn, 0, request); });
+    return new Promise((resolve, reject) => {
+      // Not answered in time: PtyManager starts the channel itself, so one the runner starts later is stopped (receive).
+      const timer = this.late(() => { if (this.spawns.get(request.id)?.request !== request) return; this.spawns.delete(request.id); this.abandoned.add(request.id); reject(new Error('The background runner did not start the channel in time.')); });
+      this.spawns.set(request.id, { resolve: (pty) => { clearTimeout(timer); resolve(pty); }, reject: (error) => { clearTimeout(timer); reject(error); }, request }); this.send(Kind.spawn, 0, request);
+    });
   }
+  /**
+   * Rejects when the runner is not connected, does not answer in time, or goes away before answering: what it holds is
+   * then unknown, not none. A request given up on keeps its place (answers come in order); its late answer is ignored.
+   */
   list(): Promise<RunnerTerminal[]> {
-    if (!this.connected) return Promise.resolve([]);
-    return new Promise((resolve) => { this.lists.push(resolve); this.send(Kind.list, 0); });
+    if (!this.connected) return Promise.reject(new Error('The background runner is not connected.'));
+    return new Promise((resolve, reject) => { this.lists.push({ resolve, reject }); this.late(() => reject(new Error('The background runner did not answer.'))); this.send(Kind.list, 0); });
   }
+  /** Empty when the runner has none, went away, or does not answer in time. */
   tail(term: number): Promise<Buffer> {
     if (!this.connected) return Promise.resolve(Buffer.alloc(0));
-    return new Promise((resolve) => { const waiting = this.tails.get(term) ?? []; waiting.push(resolve); this.tails.set(term, waiting); this.send(Kind.tail, term); });
+    return new Promise((resolve) => { const waiting = this.tails.get(term) ?? []; waiting.push(resolve); this.tails.set(term, waiting); this.late(() => resolve(Buffer.alloc(0))); this.send(Kind.tail, term); });
   }
-  /** A chat run's journal (every chunk both ways, in order); null when the runner has none for it or went away. */
+  /** A chat run's journal (every chunk both ways, in order); null when the runner has none for it, went away, or does not answer in time. */
   journal(term: number): Promise<{ overflowed: boolean; entries: JournalEntry[] } | null> {
     if (!this.connected || !this.pipes) return Promise.resolve(null);
-    return new Promise((resolve) => { const waiting = this.journals.get(term) ?? []; waiting.push(resolve); this.journals.set(term, waiting); this.send(Kind.journal, term); });
+    return new Promise((resolve) => { const waiting = this.journals.get(term) ?? []; waiting.push(resolve); this.journals.set(term, waiting); this.late(() => resolve(null)); this.send(Kind.journal, term); });
   }
   /** A terminal the runner kept while Trace was closed, taken up again. */
-  adopt(terminal: RunnerTerminal): RunnerPty { const pty = new RunnerPty(this, terminal.term, terminal.pid, terminal.cols, terminal.rows); this.ptys.set(terminal.term, pty); return pty; }
+  adopt(terminal: RunnerTerminal): RunnerPty {
+    const pty = new RunnerPty(this, terminal.term, terminal.pid, terminal.cols, terminal.rows); const ended = this.endedEarly.get(terminal.term);
+    if (ended) { this.endedEarly.delete(terminal.term); pty.emitExit(ended.exitCode, ended.signal); this.forget(terminal.term); } else this.ptys.set(terminal.term, pty);
+    return pty;
+  }
+  /** Lets go of a terminal taken up, still running: adopt can take it again. False when it already ended (or is not ours). */
+  release(term: number) { const pty = this.ptys.get(term); if (!pty || pty.ended) return false; this.ptys.delete(term); this.decoders.delete(term); return true; }
+  /** Whether this connection already has the terminal (one it started, or took up). */
+  has(term: number) { return this.ptys.has(term); }
   forget(term: number) { this.send(Kind.forget, term); }
   /** Lets go without stopping anything: the runner keeps every terminal running. */
   close() { const socket = this.socket; this.socket = null; socket?.end(); }
+
+  /** Runs `giveUp` once a request has waited requestMs; it never keeps Trace from quitting. */
+  private late(giveUp: () => void) { const timer = setTimeout(giveUp, this.requestMs); timer.unref?.(); return timer; }
 
   /** @internal */ send(kind: number, term: number, payload?: Buffer | string | object) { if (this.connected) this.socket!.write(encode(kind as never, term, payload)); }
 
   private receive(frame: Frame) {
     if (frame.kind === Kind.output) { const pty = this.ptys.get(frame.term); if (pty) pty.emitData(this.decode(frame.term, frame.payload)); return; }
     if (frame.kind === Kind.spawned) {
-      const { id, term, pid } = json<{ id: string; term: number; pid: number }>(frame); const waiting = this.spawns.get(id); if (!waiting) return;
+      const { id, term, pid } = json<{ id: string; term: number; pid: number }>(frame); const waiting = this.spawns.get(id);
+      if (!waiting) { if (this.abandoned.delete(id)) { this.abandonedTerms.add(term); this.send(Kind.signal, term, { signal: 'stop' }); } return; }
       this.spawns.delete(id); const pty = new RunnerPty(this, term, pid, waiting.request.cols, waiting.request.rows); this.ptys.set(term, pty); waiting.resolve(pty); return;
     }
     if (frame.kind === Kind.exited) {
-      const pty = this.ptys.get(frame.term); if (!pty) return; const { exitCode, signal } = json<{ exitCode: number; signal?: number }>(frame);
+      const { exitCode, signal } = json<{ exitCode: number; signal?: number }>(frame); const pty = this.ptys.get(frame.term);
+      if (!pty) { if (this.abandonedTerms.delete(frame.term)) this.forget(frame.term); else this.endedEarly.set(frame.term, { exitCode, ...(signal ? { signal } : {}) }); return; }
       this.ptys.delete(frame.term); this.decoders.delete(frame.term); pty.emitExit(exitCode, signal); this.forget(frame.term); return;
     }
-    if (frame.kind === Kind.list) { this.lists.shift()?.(json<RunnerTerminal[]>(frame)); return; }
+    if (frame.kind === Kind.list) { this.lists.shift()?.resolve(json<RunnerTerminal[]>(frame)); return; }
     if (frame.kind === Kind.tail) { const waiting = this.tails.get(frame.term); waiting?.shift()?.(frame.payload); if (waiting && !waiting.length) this.tails.delete(frame.term); return; }
     if (frame.kind === Kind.stderr) { const pty = this.ptys.get(frame.term); if (pty) pty.emitStderr(frame.payload.toString('utf8')); return; }
     if (frame.kind === Kind.journal) { const waiting = this.journals.get(frame.term); let journal: { overflowed: boolean; entries: JournalEntry[] } | null = null; try { journal = decodeJournal(frame.payload); } catch { /* Not one: none. */ } waiting?.shift()?.(journal); if (waiting && !waiting.length) this.journals.delete(frame.term); return; }
-    if (frame.kind === Kind.skipped) { const pty = this.ptys.get(frame.term); if (pty) void this.tail(frame.term).then((bytes) => this.onSkipped?.(pty, bytes)); return; }
+    // Output was dropped from here on: what is pending in the decoder belongs to the gap. The screen is drawn again from the tail.
+    if (frame.kind === Kind.skipped) { const pty = this.ptys.get(frame.term); if (pty) { this.decoders.delete(frame.term); void this.tail(frame.term).then((bytes) => { if (bytes.length) pty.emitRedraw(bytes.toString('utf8')); }); } return; }
     if (frame.kind === Kind.error) {
       const { id, message } = json<{ id?: string; message: string }>(frame); const waiting = id ? this.spawns.get(id) : undefined;
       if (waiting && id) { this.spawns.delete(id); waiting.reject(new Error(message)); }
-      // A journal asked of a terminal that is not a chat.
-      else if (frame.term) { const journals = this.journals.get(frame.term); journals?.shift()?.(null); if (journals && !journals.length) this.journals.delete(frame.term); }
+      else if (id) this.abandoned.delete(id);
+      // A journal asked of a terminal that is not a chat, or a request for one the runner no longer has (each request
+      // for it then fails, in order): its journal waiter first, as only a journal fails on a terminal that is there.
+      else if (frame.term) {
+        const journals = this.journals.get(frame.term); const tails = this.tails.get(frame.term);
+        if (journals?.length) { journals.shift()!(null); if (!journals.length) this.journals.delete(frame.term); }
+        else if (tails?.length) { tails.shift()!(Buffer.alloc(0)); if (!tails.length) this.tails.delete(frame.term); }
+      }
     }
   }
 
@@ -132,9 +173,9 @@ export class RunnerClient {
   private lost() {
     this.socket = null;
     for (const waiting of this.spawns.values()) waiting.reject(new Error('The background runner went away.')); this.spawns.clear();
-    for (const resolve of this.lists.splice(0)) resolve([]); for (const waiting of this.tails.values()) for (const resolve of waiting) resolve(Buffer.alloc(0)); this.tails.clear();
+    for (const waiting of this.lists.splice(0)) waiting.reject(new Error('The background runner went away.')); for (const waiting of this.tails.values()) for (const resolve of waiting) resolve(Buffer.alloc(0)); this.tails.clear();
     for (const waiting of this.journals.values()) for (const resolve of waiting) resolve(null); this.journals.clear();
-    const ptys = [...this.ptys.values()]; this.ptys.clear(); this.decoders.clear();
+    const ptys = [...this.ptys.values()]; this.ptys.clear(); this.decoders.clear(); this.endedEarly.clear(); this.abandoned.clear(); this.abandonedTerms.clear();
     for (const pty of ptys) pty.emitExit(1);
     this.onLost?.();
   }

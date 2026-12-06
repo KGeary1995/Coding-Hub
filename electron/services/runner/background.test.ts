@@ -2,11 +2,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 import { BackgroundRunner } from './background';
-import { RUNNER_EXECUTABLE } from './kit';
+import { RunnerClient } from './client';
+import { RUNNER_EXECUTABLE, runnerPlace, runnerSecret } from './kit';
+import { encode, FrameReader, Kind, RUNNER_PROTOCOL } from './protocol';
+import { Runner, type RunnerPty } from './runner';
 
-const cleanup: string[] = [];
-afterEach(() => { for (const dir of cleanup.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+const cleanup: string[] = []; const servers: net.Server[] = [];
+afterEach(async () => { for (const server of servers.splice(0)) await new Promise((resolve) => server.close(resolve)); for (const dir of cleanup.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+const listen = (server: net.Server, address: string) => { servers.push(server); return new Promise<void>((resolve) => server.listen(address, resolve)); };
+const stillPty = (): RunnerPty => ({ pid: 4321, onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => {} });
 
 describe('the program Trace\'s MCP servers run with', () => {
   it('is the answering runner\'s kit on Windows, never the install folder an update stops; nothing elsewhere or without a kit', () => {
@@ -18,5 +24,31 @@ describe('the program Trace\'s MCP servers run with', () => {
     const home = path.join(root, 'runner', 'kits', 'kit-1'); fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(path.join(home, RUNNER_EXECUTABLE), '');
     (runner as unknown as { home: string }).home = home;
     expect(runner.serverProgram('win32')).toBe(path.join(home, RUNNER_EXECUTABLE)); expect(runner.serverProgram('linux')).toBeNull();
+  });
+});
+
+describe('the runs the runner kept', () => {
+  it('are none with no runner, unknown (a rejection, not cached) when one is there but does not answer, and listed once it does', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kept-runs-')); cleanup.push(root);
+    const place = runnerPlace(root); const secret = runnerSecret(place);
+    // Nothing listens: no runner, so it kept nothing (auto-memory may then remove every run's file).
+    await expect(new BackgroundRunner(root, root, root).keptRuns()).resolves.toEqual([]);
+    // Something is there but turns Trace away (a runner closing after an update): what it holds is unknown.
+    const runner = new BackgroundRunner(root, root, root);
+    const draining = net.createServer((socket) => { const reader = new FrameReader(); socket.on('error', () => {}); socket.on('data', (chunk) => { if (reader.push(chunk).length) socket.write(encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: 1, draining: true })); }); });
+    await listen(draining, place.address);
+    await expect(runner.keptRuns()).rejects.toThrow(); await expect(runner.keptRuns()).rejects.toThrow();
+    await new Promise((resolve) => draining.close(resolve)); servers.length = 0;
+    // A runner that answers, holding a channel's terminal from before: its run is kept, asked again by the same Trace.
+    const sockets: net.Socket[] = [];
+    const real = new Runner(secret, { spawn: stillPty, exit: () => {} }); const server = net.createServer((socket) => { sockets.push(socket); real.connect(socket); }); await listen(server, place.address);
+    const before = new RunnerClient(place.address, secret); await before.connect();
+    await before.spawn({ id: 'run-1', file: 'claude', args: [], cwd: root, env: {}, cols: 80, rows: 24, meta: { session: { sessionId: 'tile-1', runId: 'run-1' } } }); before.close();
+    await expect(runner.keptRuns()).resolves.toEqual(['run-1']); expect(await runner.kept()).toEqual(['tile-1']);
+    // The runner goes away: its terminals went with it, so none is left to take up.
+    let lost = false; runner.onProblem = () => { lost = true; }; for (const socket of sockets) socket.destroy();
+    for (const end = Date.now() + 3000; !lost && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await runner.kept()).toEqual([]); expect(await runner.take('tile-1')).toBeNull();
+    runner.close();
   });
 });

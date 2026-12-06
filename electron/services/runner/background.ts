@@ -15,6 +15,8 @@ export class BackgroundRunner implements HeldTerminals {
   private place: RunnerPlace; private client: RunnerClient | null = null; private connecting: Promise<RunnerClient> | null = null;
   /** Terminals still running from before this Trace opened, by channel, until each channel takes its own. */
   private left = new Map<string, RunnerTerminal>(); private listed: Promise<void> | null = null;
+  /** Those taken up, until given back (a start cancelled after take: giveBack). */
+  private taken = new Map<string, RunnerTerminal>();
   /** Extra details kept with each terminal (hook tokens), and given back when it is taken up. */
   meta?: (meta: HeldMeta) => Record<string, unknown>;
   onProblem?: (message: string) => void;
@@ -32,14 +34,22 @@ export class BackgroundRunner implements HeldTerminals {
   async take(sessionId: string): Promise<{ pty: IPty; meta: HeldMeta; tail: string } | null> {
     await this.leftOver();
     const terminal = this.left.get(sessionId); if (!terminal || !this.client) return null;
-    this.left.delete(sessionId);
+    this.left.delete(sessionId); this.taken.set(sessionId, terminal);
     const pty = this.client.adopt(terminal); const tail = (await this.client.tail(terminal.term)).toString('utf8');
     return { pty: pty as unknown as IPty, meta: terminal.meta as HeldMeta, tail };
   }
 
+  giveBack(sessionId: string) {
+    const terminal = this.taken.get(sessionId); if (!terminal) return; this.taken.delete(sessionId);
+    if (this.client?.release(terminal.term)) this.left.set(sessionId, terminal);
+  }
+
   /** The channels whose terminals kept running while Trace was closed. Only asks a runner that is already running. */
   async kept(): Promise<string[]> { await this.leftOver(); return [...this.left.keys()]; }
-  /** Their runs. Called before any is taken up (auto-memory's start), so none has left `left` yet. */
+  /**
+   * Their runs. Called before any is taken up (auto-memory's start), so none has left `left` yet. Rejects when a runner
+   * may be there but could not be listed (auto-memory then removes none of the runs' files); none running kept none.
+   */
   async keptRuns(): Promise<string[]> { await this.leftOver(); return [...this.left.values()].flatMap((terminal) => { const runId = (terminal.meta as HeldMeta | undefined)?.session?.runId; return typeof runId === 'string' ? [runId] : []; }); }
 
   /**
@@ -59,16 +69,23 @@ export class BackgroundRunner implements HeldTerminals {
   close() { this.client?.close(); this.client = null; }
 
   private leftOver(): Promise<void> {
-    this.listed ??= (async () => {
-      let client: RunnerClient; try { client = await this.connect(false); } catch { return; }
+    if (this.listed) return this.listed;
+    const listing = this.listed = (async () => {
+      // Nothing listening at the runner's address: no runner, so it kept nothing. One that is there but did not answer
+      // (or answered draining) may hold terminals: that is unknown, and fails.
+      let client: RunnerClient; try { client = await this.connect(false); } catch (error) { if (noRunner(error)) return; throw error; }
       for (const terminal of await client.list()) {
         const sessionId = (terminal.meta as HeldMeta | undefined)?.session?.sessionId;
+        // Listed again after a failure, the runner also has the terminals this Trace started since: those are not kept ones.
+        if (client.has(terminal.term)) continue;
         // One that ended while Trace was closed is forgotten: its channel shows stopped, as after any quit.
         if (terminal.exitCode !== undefined || !sessionId) { client.forget(terminal.term); continue; }
         this.left.set(sessionId, terminal);
       }
     })();
-    return this.listed;
+    // A failure is not kept: the next ask lists again.
+    listing.catch(() => { if (this.listed === listing) this.listed = null; });
+    return listing;
   }
 
   /** Connects to the runner, starting it from its kit when none answers (unless `start` is false). */
@@ -82,17 +99,22 @@ export class BackgroundRunner implements HeldTerminals {
     const secret = runnerSecret(this.place);
     const attempt = async () => { const client = new RunnerClient(this.place.address, secret); const welcome = await client.connect(); return { client, welcome }; };
     // Each protocol has its own address (kit.ts), so what answers here speaks this one.
-    let found = await attempt().catch(() => null);
+    let failure: unknown; let found = await attempt().catch((error: unknown) => { failure = error; return null; });
     if (!found) {
-      if (!start) throw new Error('No background runner is running.');
+      // Why none answered: leftOver tells no runner from one that did not answer.
+      if (!start) throw failure ?? new Error('No background runner is running.');
       const kit = ensureKit(this.place, this.appPath, this.execPath); this.made.add(kit.folder); startRunner(kit, this.place);
       const until = Date.now() + 15000;
       while (!found) { await new Promise((resolve) => setTimeout(resolve, 200)); found = await attempt().catch(() => null); if (!found && Date.now() > until) throw new Error('The background runner did not start.'); }
     }
     const { client, welcome } = found;
-    client.onLost = () => { if (this.client === client) { this.client = null; this.onProblem?.('The background runner stopped, and the channels it held ended with it.'); } };
+    // Its terminals ended with it: none is left to take up (a runner started later numbers its own from 1 again).
+    client.onLost = () => { if (this.client === client) { this.client = null; this.left.clear(); this.taken.clear(); this.onProblem?.('The background runner stopped, and the channels it held ended with it.'); } };
     this.client = client; if (welcome.home) this.home = welcome.home;
     try { removeOldKits(this.place, [...this.made, ...(welcome.home ? [welcome.home] : [])]); } catch { /* Tried again next time. */ }
     return client;
   }
 }
+
+/** A connection refused because nothing listens at the runner's address (no pipe, or a socket file left by none). */
+export function noRunner(error: unknown) { const code = (error as NodeJS.ErrnoException | null)?.code; return code === 'ENOENT' || code === 'ECONNREFUSED'; }
