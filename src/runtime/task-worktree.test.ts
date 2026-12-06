@@ -8,7 +8,8 @@ let rules = { content: '', revision: 'r1', directories: [], targets: [{ director
 vi.mock('../state/hub-store', () => ({ hubCall: vi.fn(async (request: Record<string, unknown>) => { if (request.action === 'rules-save') rulesSaved.push(request); return rules; }) }));
 vi.mock('../state/task-store', async () => { const { create } = await import('zustand'); return { useTaskStore: create(() => ({ tasks: [] as Task[] })), saveTask: vi.fn(async (task: Record<string, unknown>) => { saved.push(task); return task; }), sendTask: vi.fn(async (id: string, note = '') => { sent.push(id); notes.push(note); }) }; });
 
-const { startTaskInWorktree } = await import('./task-worktree');
+const { startTaskInWorktree, tellWhenStarted, setupText } = await import('./task-worktree');
+const { SETUP_NOTE_LABEL } = await import('../../shared/project-tools');
 const { useTaskStore } = await import('../state/task-store');
 const { useWorkspaceStore, createSession } = await import('../state/workspace-store');
 const task: Task = { id: crypto.randomUUID(), title: 'Fix it', directory: '/project', sessionId: null, scope: ['**'], status: 'queued', notes: '', verificationId: null, createdAt: new Date().toISOString() };
@@ -57,5 +58,28 @@ describe('starting a task in its own worktree', () => {
   it('says where it stopped when the channel does not start, and does not send', async () => {
     startOk = false;
     await expect(startTaskInWorktree(task.id, 'claude')).rejects.toThrow(/coding-hub\/abc and its channel are ready, but the channel did not start: Apply shared rules first/); expect(sent).toEqual([]);
+  });
+});
+
+describe('a worktree made for a stopped channel (Create isolated worktree)', () => {
+  const failed = { state: 'failed' as const, command: 'npm ci, then npm run build', summary: 'npm ci finished. npm run build failed (exit code 1).', project: true as const };
+  const session = (id: string) => useWorkspaceStore.getState().sessions.find((item) => item.id === id)!;
+  it('keeps a failed setup\'s note on the channel for its agent, and takes it away when a later setup finishes', () => {
+    const agent = createSession('codex'); useWorkspaceStore.setState({ sessions: [agent] } as never);
+    tellWhenStarted(agent.id, failed);
+    expect(session(agent.id).preparedRequest).toEqual({ label: SETUP_NOTE_LABEL, prompt: '[Trace setup] This worktree\'s own setup did not finish: npm ci finished. npm run build failed (exit code 1). Finish it before building or testing.' });
+    tellWhenStarted(agent.id, { state: 'done', command: 'npm ci', summary: 'npm ci finished.' }); expect(session(agent.id).preparedRequest).toBeUndefined();
+    tellWhenStarted(agent.id, failed); tellWhenStarted(agent.id, null); expect(session(agent.id).preparedRequest).toBeUndefined();
+  });
+  it('leaves another prepared request alone, and tells nothing to a shell', () => {
+    const agent = createSession('claude'); agent.preparedRequest = { prompt: 'Read the report.', label: 'Send coaching request' }; const shell = createSession('shell');
+    useWorkspaceStore.setState({ sessions: [agent, shell] } as never);
+    tellWhenStarted(agent.id, { state: 'skipped', command: null, summary: 'Nothing to do.' }); tellWhenStarted(shell.id, failed);
+    expect(session(agent.id).preparedRequest).toEqual({ prompt: 'Read the report.', label: 'Send coaching request' }); expect(session(shell.id).preparedRequest).toBeUndefined();
+  });
+  it('tells the person what the project\'s own setup did, or that dependencies were installed', () => {
+    expect(setupText({ state: 'done', command: 'npm ci', summary: 'npm ci finished.' })).toBe('Dependencies were installed (npm ci).');
+    expect(setupText({ state: 'done', command: 'copy .env', summary: 'copy .env finished.', project: true })).toBe('copy .env finished.');
+    expect(setupText(failed)).toBe('Setup failed: npm ci finished. npm run build failed (exit code 1).');
   });
 });
