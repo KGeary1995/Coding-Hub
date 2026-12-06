@@ -4,7 +4,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { workbench } from './workbench';
 import type { Session } from '../../shared/types';
-import { isAgentConfig, isChatEngineConfig, isChatRun, submitDelay, typedRequest } from '../../shared/types';
+import { isAgentConfig, isChatEngineConfig, isChatRun } from '../../shared/types';
 import type { RunReference, SessionEvent } from '../../shared/ipc';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { useHubStore } from '../state/hub-store';
@@ -222,12 +222,19 @@ function sendSize(id: string, entry: TerminalEntry, cols: number, rows: number) 
   }).catch(() => reportInputError(id, 'The native terminal connection was lost.'));
 }
 
-/** Types a request into an agent's terminal and sends it: the text (typedRequest), then its Enter on its own (submitDelay). */
+/**
+ * Trace's own request (a task, a scheduled job's, the handoff request, review comments) typed into an agent's terminal
+ * and sent. The host types it (the text, then its Enter: PtyManager.submitRemote) and holds it while the person has a
+ * half-typed line there (electron/services/cli/drafts.ts), so it is not mixed into their line. True once sent or held.
+ */
 export async function submitTerminal(id: string, text: string): Promise<boolean> {
-  const bracketed = Boolean(terminals.get(id)?.terminal.modes.bracketedPasteMode);
-  if (!await writeTerminal(id, typedRequest(text, bracketed))) return false;
-  await new Promise((resolve) => setTimeout(resolve, submitDelay(text, bracketed)));
-  return writeTerminal(id, '\r');
+  const entry = terminals.get(id); const run = entry?.run;
+  if (!entry || !run || !window.codingHub) return false;
+  try {
+    const result = await window.codingHub.submitSession({ ...run, text, bracketed: Boolean(entry.terminal.modes.bracketedPasteMode) });
+    if (!result.ok && entry.run?.runId === run.runId) reportInputError(id, result.error.message);
+    return result.ok;
+  } catch { reportInputError(id, 'The native terminal connection was lost.'); return false; }
 }
 export function writeTerminal(id: string, data: string): Promise<boolean> {
   const entry = terminals.get(id);

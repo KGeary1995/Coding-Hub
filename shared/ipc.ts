@@ -58,6 +58,8 @@ export type AgentRunningSession = RunningSession & { engine: CLIEngine | 'custom
 /** A run of a built-in CLI, whose usage and memory files Trace reads. */
 export type BuiltInRunningSession = RunningSession & { engine: CLIEngine };
 export const isBuiltInRun = (run: AgentRunningSession): run is BuiltInRunningSession => run.engine !== 'custom';
+/** A message for a terminal channel: typed in now, or held while the person has a half-typed line there (drafts.ts). */
+export type MessageDelivery = 'sent' | 'held';
 export type SessionEvent =
   | ({ type: 'started' } & RunningSession)
   /** `replay`: output a terminal wrote before Trace opened again, kept by the background runner; it is drawn, not saved again. */
@@ -119,6 +121,12 @@ export interface CodingHubHost {
   discoverEngines(): Promise<HostResult<EngineInfo[]>>;
   startSession(request: StartSessionRequest): Promise<HostResult<RunningSession>>;
   writeSession(request: RunReference & { data: string }): Promise<HostResult<null>>;
+  /**
+   * Trace's own request typed into a terminal and sent (a task, a scheduled job's, the handoff request): 'held' while the
+   * person has a half-typed line there, typed once they send or clear it (electron/services/cli/drafts.ts). `bracketed`:
+   * the window's terminal says its program asked for bracketed paste.
+   */
+  submitSession(request: RunReference & { text: string; bracketed: boolean }): Promise<HostResult<MessageDelivery>>;
   resizeSession(request: RunReference & { cols: number; rows: number }): Promise<HostResult<null>>;
   /** The window drew this much of a run's output (flow control). */
   ackSession(request: RunReference & { bytes: number }): Promise<HostResult<null>>;
@@ -215,6 +223,7 @@ export const IPC_CHANNELS = {
   discoverEngines: 'coding-hub:discover-engines',
   startSession: 'coding-hub:start-session',
   writeSession: 'coding-hub:write-session',
+  submitSession: 'coding-hub:submit-session',
   resizeSession: 'coding-hub:resize-session',
   ackSession: 'coding-hub:ack-session',
   focusChannel: 'coding-hub:focus-channel',

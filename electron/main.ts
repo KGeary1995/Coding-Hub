@@ -68,7 +68,7 @@ import { Plugins, type PluginContext } from './services/plugins/plugins';
 import { PluginApi } from './services/plugins/plugin-api';
 import type { PluginEventName } from '../shared/plugins';
 import { gpuCrashWindows, HostHealth, mainStalls, pruneCrashDumps, timed } from './services/storage/host-health';
-import { chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
+import { chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, submitSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
 import { DOWNLOADS_URL } from '../shared/updates';
 import { RepositoryFiles } from './services/repository/filesystem';
 import { RepositoryGit } from './services/repository/git';
@@ -193,18 +193,18 @@ function agentName(sessionId: string, engine: ChannelEngine): string { return (e
 /** A channel's last `count` replies, from its CLI's own conversation, as text. */
 function channelReplies(sessionId: string, count: number) { return (channelTranscript(sessionId)?.messages ?? []).flatMap((message) => message.role === 'assistant' ? [message.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n').trim()] : []).filter(Boolean).slice(-count).map((text) => text.slice(-8000)); }
 /** Types a message into a running channel: a chat gets it as a message (a Round Table's lead passes it to the table), a terminal as a line. */
-async function typeIntoChannel(sessionId: string, text: string) {
+async function typeIntoChannel(sessionId: string, text: string, bracketed?: boolean) {
   const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
   // A Round Table's lead passes it to the table, as a message typed there does (1.33.2; before, the lead alone got it).
   // A turn starts: its snapshot first (turnGate), then the message.
-  if (workspaceChannels().find((session) => session.id === sessionId)?.chat) await turnGate.deliver(sessionId, true, () => manager.chatRemote({ action: manager.leadsTable(run.runId) ? 'table-send' : 'send', sessionId, runId: run.runId, text, images: [] })); else await turnGate.deliver(sessionId, true, () => manager.submitRemote({ sessionId, runId: run.runId }, text));
+  if (workspaceChannels().find((session) => session.id === sessionId)?.chat) await turnGate.deliver(sessionId, true, () => manager.chatRemote({ action: manager.leadsTable(run.runId) ? 'table-send' : 'send', sessionId, runId: run.runId, text, images: [] })); else await turnGate.deliver(sessionId, true, () => manager.submitRemote({ sessionId, runId: run.runId }, text, bracketed));
 }
 /**
  * Hold while typing: what the person types in a terminal channel (the window or a phone) is followed here, and a message
  * for a channel where they have an unsent draft waits until it is sent or cleared, or 60 s after their last key
  * (services/cli/drafts.ts). A chat channel has its own message box, so nothing typed there is mixed and it gets no draft.
  */
-const drafts: Drafts = new Drafts({ deliver: (sessionId, text) => typeIntoChannel(sessionId, text), ready: (sessionId): boolean => !channelTools.waitingOf(sessionId),
+const drafts: Drafts = new Drafts({ deliver: (sessionId, text, bracketed) => typeIntoChannel(sessionId, text, bracketed), ready: (sessionId): boolean => !channelTools.waitingOf(sessionId),
   // Checked live 2026-12-05: Ctrl+C empties Claude Code's and Codex's input line; Gemini CLI keeps it (drafts.ts).
   interruptClears: (sessionId) => { const engine = manager.running().find((run) => run.sessionId === sessionId)?.engine; return engine === 'claude' || engine === 'codex'; } });
 /** A message from an agent, a plugin or Trace's checks: typed in now, or 'held' while the person is typing there. */
@@ -240,6 +240,8 @@ const autoChecks = new AutoChecks({
   canMessage: (sessionId) => { const channel = channelList().find((item) => item.sessionId === sessionId); return Boolean(channel?.running && !channelTools.waitingOf(sessionId)); },
   send: async (sessionId, text) => { await sendToChannel(sessionId, text); },
   publish: (status) => { sendToRenderer(IPC_CHANNELS.autoCheckEvent, status); },
+  // Where channels share a folder, which one's turn changed the files: told by Undo's snapshots before and after it.
+  turnChanged: async (sessionId, folder) => { const own = workspaceChannels().find((session) => session.id === sessionId); return own ? turnSnapshots.turnChanged(own, folder) : null; },
 });
 /**
  * App preview (1.39.0): dev-server addresses any channel prints (Claude Code, Codex, Gemini or a terminal), and the page
@@ -1665,6 +1667,15 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     else { const held = turnGate.deliver(typed.sessionId, typeof typed.data === 'string' && typed.data.includes('\r'), () => manager.write(owner, payload)); if (held instanceof Promise) void held.catch(() => hostHealth?.record('held-input-failed')); }
     const input = payload as { sessionId?: unknown; data?: unknown }; if (typeof input.sessionId === 'string' && typeof input.data === 'string') { remote?.personInput(input.sessionId, input.data); drafts.input(input.sessionId, input.data); }
     return null;
+  });
+  /**
+   * Trace's own request from the window (a task, a scheduled job's, the handoff request, review comments): held while the
+   * person has a half-typed line there, as an agent's message is (drafts.ts). Already counted as sent there, so if the
+   * channel stops first the person is told.
+   */
+  handle(IPC_CHANNELS.submitSession, (owner, payload) => {
+    const request = submitSessionSchema.parse(payload); manager.ownTerminal(owner, request);
+    return drafts.send(request.sessionId, request.text, (reason) => desktopAlert({ title: 'A request from Trace was not delivered', body: `${reason} ${channelLabel(request.sessionId)} did not get: “${request.text.slice(0, 80)}”`, target: { sessionId: request.sessionId } }, true), request.bracketed);
   });
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });
   handle(IPC_CHANNELS.focusChannel, (_owner, payload) => { remote?.desktopFocus(z.object({ sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId); return null; });

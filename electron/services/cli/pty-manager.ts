@@ -291,10 +291,11 @@ export class PtyManager {
    */
   /**
    * Types a request into a terminal run and presses Enter, as the person would: a bracketed paste when the program asked
-   * for one (Claude Code and Codex runs keep a screen that knows), else as keys with a pause that grows with its length.
+   * for one (Claude Code and Codex runs keep a screen that knows; for others, `bracketed` is what the window's terminal
+   * saw), else as keys with a pause that grows with its length.
    */
-  async submitRemote(reference: RunReference, text: string) {
-    const bracketed = Boolean(this.runs.get(reference.sessionId)?.screen?.bracketedPaste);
+  async submitRemote(reference: RunReference, text: string, bracketed = false) {
+    const screen = this.runs.get(reference.sessionId)?.screen; if (screen) bracketed = screen.bracketedPaste;
     this.writeRemote(reference, typedRequest(text, bracketed));
     await new Promise((resolve) => setTimeout(resolve, submitDelay(text, bracketed)));
     this.writeRemote(reference, '\r');
@@ -733,6 +734,13 @@ export class PtyManager {
     const run = this.runs.get(reference.sessionId);
     if (!run || run.owner !== owner || run.session.runId !== reference.runId) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.');
     return run;
+  }
+
+  /** The window's own running terminal (not a chat), before Trace types a request into it for the window (main.ts submitSession). */
+  ownTerminal(owner: number, reference: RunReference) {
+    const run = this.ownedRun(owner, reference);
+    if (run.stopping) throw new HubError('SESSION_STOPPING', 'This channel is stopping.');
+    if (run.chat) throw new HubError('CHAT_INPUT', 'This is a chat channel: send messages and interruptions through the chat.');
   }
 
   write(owner: number, payload: unknown) {

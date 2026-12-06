@@ -75,6 +75,19 @@ describe('hold while typing', () => {
   });
 });
 
+describe('Trace\'s own requests from the window', () => {
+  it('wait behind the person\'s draft like an agent\'s message, and keep how the window\'s terminal said to type them', async () => {
+    const typed: [string, string, boolean | undefined][] = [];
+    const drafts = new Drafts({ deliver: async (sessionId, text, bracketed) => { typed.push([sessionId, text, bracketed]); }, ready: () => true });
+    expect(await drafts.send('s1', 'a task', undefined, true)).toBe('sent');
+    drafts.input('s1', 'half a line'); expect(await drafts.send('s1', 'the handoff request', undefined, false)).toBe('held');
+    expect(await drafts.send('s1', 'an agent\'s message')).toBe('held'); await settle();
+    expect(typed).toEqual([['s1', 'a task', true]]);
+    drafts.input('s1', '\r'); await settle();
+    expect(typed).toEqual([['s1', 'a task', true], ['s1', 'the handoff request', false], ['s1', 'an agent\'s message', undefined]]);
+  });
+});
+
 describe('messages sent together', () => {
   it('are typed one after another, never into the same line, and a failed one does not hold the next', async () => {
     const steps: string[] = []; let failFirst = true;

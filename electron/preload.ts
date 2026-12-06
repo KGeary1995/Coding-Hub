@@ -74,6 +74,7 @@ const host: CodingHubHost = {
   discoverEngines: () => ipcRenderer.invoke('coding-hub:discover-engines'),
   startSession: (request) => ipcRenderer.invoke('coding-hub:start-session', request),
   writeSession: (request) => ipcRenderer.invoke('coding-hub:write-session', request),
+  submitSession: (request) => ipcRenderer.invoke('coding-hub:submit-session', request),
   resizeSession: (request) => ipcRenderer.invoke('coding-hub:resize-session', request),
   ackSession: (request) => ipcRenderer.invoke('coding-hub:ack-session', request),
   focusChannel: (request) => ipcRenderer.invoke('coding-hub:focus-channel', request),
