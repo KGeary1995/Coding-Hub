@@ -183,9 +183,12 @@ export class ClaudeStream implements ChatStream {
       this.agents = (Array.isArray(message.tasks) ? message.tasks as { task_type?: unknown }[] : []).filter((task) => task?.task_type === 'local_agent').length;
       if (this.agents > 0) { clearTimeout(this.timer ?? undefined); this.timer = null; }
       // The result that ended the turn may never be followed by another: emit the held done after a grace period.
-      else if (this.held && !this.timer) { this.timer = setTimeout(() => this.release(true), HELD_DONE_MS); this.timer.unref?.(); }
+      else if (this.held && !this.timer) this.hold();
       return;
     }
+    // Claude at work on the turn that brings that result (writing, a tool, an approval asked): the grace period starts
+    // again, so a follow-up longer than it is not ended in the middle (and a hierarchy step not cut off).
+    if (this.timer && (type === 'assistant' || type === 'stream_event' || type === 'user' || type === 'control_request')) this.hold();
     if (type === 'rate_limit_event') { const said = limitNotice(message.rate_limit_info); if (said && !this.limitsSaid.has(said.key)) { this.limitsSaid.add(said.key); this.emit({ type: 'notice', text: said.text }); } return; }
     if (type === 'system' && message.subtype === 'permission_denied') { this.emit({ type: 'notice', text: text(message.message) || `${text(message.tool_name)} was not allowed.` }); return; }
     // Said once a reply: Claude Code sends one for every retry (2.1.337: attempt, max_retries, retry_delay_ms, error_status), which filled the chat in an outage.
@@ -265,6 +268,14 @@ export class ClaudeStream implements ChatStream {
       this.stopped = false; this.stopNotice = false; this.release(false); this.owed = 0; this.waiting.clear();
       this.emit({ type: 'done', isError, error: isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null , ...this.stillOpen() });
     }
+  }
+  /**
+   * (Re)starts the wait for the result a held `done` is for. It ends the turn only after HELD_DONE_MS without a sign of
+   * work, and never while an approval waits for the person (that turn is still going).
+   */
+  private hold() {
+    clearTimeout(this.timer ?? undefined);
+    this.timer = setTimeout(() => { this.timer = null; if (this.pending.size) this.hold(); else this.release(true); }, HELD_DONE_MS); this.timer.unref?.();
   }
   /** Drops the held `done` and its timer; with `emit`, sends it first. */
   private release(emit: boolean) {

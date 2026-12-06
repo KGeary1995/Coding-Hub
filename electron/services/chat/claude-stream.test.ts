@@ -254,6 +254,24 @@ describe('Claude chat protocol', () => {
       expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'It failed.' });
       stream.interrupt(); push(result(notification)); expect(dones()).toBe(2);
     });
+    it('waits while Claude still works on the result after its subagents end, and only then gives the done', () => {
+      vi.useFakeTimers();
+      try {
+        const { events, stream, push, dones } = setup();
+        stream.send('use an agent', []); push(tasks('local_agent')); push(say('STARTED')); push(result()); push(tasks());
+        // Claude's follow-up takes longer than the grace period, writing and using tools as it goes.
+        for (let step = 0; step < 4; step++) { vi.advanceTimersByTime(10_000); push(say(`step ${step}`)); }
+        vi.advanceTimersByTime(10_000); push({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: 'ok' }] } });
+        // An approval waiting for the person keeps the turn open past the grace period too.
+        push({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } });
+        vi.advanceTimersByTime(60_000); expect(dones()).toBe(0);
+        stream.answer('r1', true); push(say('All done.')); push(result({ result: 'All done.', ...notification }));
+        expect(dones()).toBe(1); expect(events.at(-1)).toMatchObject({ type: 'done', isError: false });
+        // A result that never comes still ends the turn, once nothing more happens.
+        const quiet = setup(); quiet.stream.send('go', []); quiet.push(tasks('local_agent')); quiet.push(result()); quiet.push(tasks());
+        quiet.push(say('Checking.')); vi.advanceTimersByTime(15_000); expect(quiet.dones()).toBe(1);
+      } finally { vi.useRealTimers(); }
+    });
     it('ends a plain turn at its result, and ignores a background shell command', () => {
       const { push, dones } = setup(); push(result()); expect(dones()).toBe(1);
       push(tasks('local_bash')); push(result()); expect(dones()).toBe(2);
