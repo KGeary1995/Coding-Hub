@@ -22,7 +22,7 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user
 const PR = 'https://github.com/owner/repo/pull/12';
 
 /** A project on "GitHub" (a bare repository standing in for it) with one commit on main, and a Tasks board with one task in review. */
-async function setup(options: { remote?: boolean; knownHead?: boolean; signIn?: GitHubSignIn; checks?: { passed: boolean; summary: string } | null; agent?: { name: string | null; reply: string | null }; task?: Partial<Task>; scope?: string[] } = {}) {
+async function setup(options: { remote?: boolean; knownHead?: boolean; signIn?: GitHubSignIn; checks?: { passed: boolean; summary: string } | null; agent?: { name: string | null; reply: string | null }; task?: Partial<Task>; scope?: string[]; prHead?: { branch: string; fork: boolean } | null } = {}) {
   const work = folder(); const remote = folder();
   git(remote, 'init', '--bare', '-b', 'main');
   git(work, 'init', '-b', 'main'); git(work, 'config', 'commit.gpgsign', 'false'); fs.writeFileSync(path.join(work, 'README.md'), 'hello\n'); git(work, 'add', '.'); git(work, 'commit', '-m', 'Start');
@@ -35,7 +35,8 @@ async function setup(options: { remote?: boolean; knownHead?: boolean; signIn?: 
     checks: async () => options.checks === undefined ? { passed: true, summary: 'Checks passed: npm test' } : options.checks,
     agent: () => options.agent ?? { name: 'Claude Code', reply: 'I added the switch and its test.' },
     github: async () => options.signIn ?? 'signed-in', isGitHub: () => true,
-    openPullRequest: async (cwd, request) => { opened.push({ folder: cwd, ...request }); return `Creating pull request\n${PR}\n`; } };
+    openPullRequest: async (cwd, request) => { opened.push({ folder: cwd, ...request }); return `Creating pull request\n${PR}\n`; },
+    pullRequestHead: async () => options.prHead === undefined ? { branch: 'trace/add-a-dark-mode-switch', fork: false } : options.prHead };
   const service = new TaskPullRequests(deps);
   const task = () => tasks.list().find((item) => item.id === created.id)!;
   return { work, remote, tasks, service, opened, task, id: created.id, changes: () => changed };
@@ -102,12 +103,30 @@ describe('a pull request for a task ready for review', () => {
     expect(task().notes).toContain('Left out of the commit: new files that may hold secrets (.env, id_rsa).');
     expect([looksSecret('a/.env.local'), looksSecret('cert.key'), looksSecret('.env.sample'), looksSecret('keys.ts'), looksSecret('credentials.json')]).toEqual([true, true, false, false, true]);
   });
+  it('leaves out new secret-looking files an agent already staged, and unstages them', async () => {
+    const { work, service, task, id } = await setup();
+    fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n'); fs.writeFileSync(path.join(work, '.env'), 'TOKEN=x\n'); fs.writeFileSync(path.join(work, 'id_rsa'), 'key\n'); git(work, 'add', '.env', 'id_rsa', 'switch.ts');
+    await service.ready(id);
+    expect(git(work, 'show', '--name-only', '--format=', 'HEAD')).toBe('switch.ts'); expect(git(work, 'status', '--porcelain')).toBe('?? .env\n?? id_rsa');
+    expect(fs.readFileSync(path.join(work, '.env'), 'utf8')).toBe('TOKEN=x\n');
+    expect(task().notes).toContain('Left out of the commit: new files that may hold secrets (.env, id_rsa).');
+  });
   it('only pushes when the task already has its pull request', async () => {
     const { work, remote, service, opened, task, id } = await setup({ task: { pullRequest: 'https://github.com/owner/repo/pull/3' } });
     git(work, 'switch', '-c', 'trace/add-a-dark-mode-switch'); fs.writeFileSync(path.join(work, 'c.ts'), 'c\n');
     await service.ready(id);
     expect(opened).toEqual([]); expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBe(git(work, 'rev-parse', 'HEAD'));
     expect(task().pullRequest).toBe('https://github.com/owner/repo/pull/3'); expect(task().notes).toContain('Trace: Sent the new changes to its pull request');
+  });
+  it("pushes to its pull request's own branch: a managed worktree's coding-hub/<uuid>, or a name from an earlier title", async () => {
+    for (const branch of ['coding-hub/0b6f9a2e-1111-4222-8333-444455556666', 'trace/add-a-switch']) {
+      const { work, remote, service, opened, task, id } = await setup({ task: { pullRequest: 'https://github.com/owner/repo/pull/3' }, prHead: { branch, fork: false } });
+      git(work, 'switch', '-c', branch); git(work, 'push', 'origin', branch); fs.writeFileSync(path.join(work, 'c.ts'), 'c\n');
+      await service.ready(id);
+      expect(git(work, 'branch', '--show-current')).toBe(branch); expect(remoteBranch(remote, branch)).toBe(git(work, 'rev-parse', 'HEAD'));
+      expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBeNull(); expect(opened).toEqual([]);
+      expect(task().notes).toContain(`Trace: Sent the new changes to its pull request on branch ${branch}.`);
+    }
   });
 });
 
@@ -144,6 +163,20 @@ describe('when something is missing, nothing changes and the task says why', () 
     await service.ready(id);
     expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBe(theirs); expect(opened).toEqual([]);
     expect(task().notes).toContain('Trace: No pull request: GitHub did not accept the push of branch trace/add-a-dark-mode-switch. Your changes are committed on it here.');
+  });
+  it("its pull request's branch cannot be read, is a fork's, is not the one checked out, or is main", async () => {
+    const pr = { pullRequest: 'https://github.com/owner/repo/pull/3' };
+    const unread = await setup({ task: pr, prHead: null }); fs.writeFileSync(path.join(unread.work, 'x.ts'), 'x\n');
+    await unread.service.ready(unread.id); untouched(unread.work, unread.opened);
+    expect(unread.task().notes).toContain('Trace: No changes sent: Trace could not read which branch its pull request (https://github.com/owner/repo/pull/3) is on.');
+    const fork = await setup({ task: pr, prHead: { branch: 'main', fork: true } }); fs.writeFileSync(path.join(fork.work, 'x.ts'), 'x\n');
+    await fork.service.ready(fork.id); untouched(fork.work, fork.opened); expect(fork.task().notes).toContain('(a fork), which Trace does not push to.');
+    const elsewhere = await setup({ task: pr, prHead: { branch: 'coding-hub/abc', fork: false } }); fs.writeFileSync(path.join(elsewhere.work, 'x.ts'), 'x\n');
+    await elsewhere.service.ready(elsewhere.id); untouched(elsewhere.work, elsewhere.opened);
+    expect(elsewhere.task().notes).toContain('Trace: No changes sent: its pull request is on branch coding-hub/abc, but this folder is on branch main. Switch to coding-hub/abc.');
+    const main = await setup({ task: pr, prHead: { branch: 'main', fork: false } }); const mainBefore = git(main.remote, 'rev-parse', 'refs/heads/main'); fs.writeFileSync(path.join(main.work, 'x.ts'), 'x\n');
+    await main.service.ready(main.id); untouched(main.work, main.opened);
+    expect(git(main.remote, 'rev-parse', 'refs/heads/main')).toBe(mainBefore); expect(main.task().notes).toContain('Trace: No pull request: Trace never pushes to the main branch.');
   });
   it('does nothing when turned off, or for a task not in review', async () => {
     const { work, tasks, service, opened, task, id } = await setup(); fs.writeFileSync(path.join(work, 'x.ts'), 'x\n');

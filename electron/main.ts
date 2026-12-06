@@ -261,7 +261,7 @@ const editorBridge = new EditorBridge({
   send: (sessionId, text) => typeIntoChannel(sessionId, text),
 });
 /** Undo last turn (1.39.0): hidden snapshots of each agent channel's files before its turns, put back from its tile. */
-const turnSnapshots = new TurnSnapshots({ publish: (status) => { sendToRenderer(IPC_CHANNELS.undoEvent, status); } });
+const turnSnapshots = new TurnSnapshots({ publish: (status) => { sendToRenderer(IPC_CHANNELS.undoEvent, status); }, midTurn: (sessionId) => manager.midTurn(sessionId) });
 /**
  * A turn's start (the person's chat message, Enter in a terminal, an agent's typed message) waits for Undo's snapshot
  * of the files, at most 3 s, so the snapshot is taken before the agent gets it. A seat's turn counts only as its table's.

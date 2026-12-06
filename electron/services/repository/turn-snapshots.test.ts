@@ -100,7 +100,7 @@ describe('Undo last turn', () => {
   });
 
   it('never deletes ignored files where a file and a folder swap places', async () => {
-    const { repo, write, read, snapshots } = fixture();
+    const { repo, git, write, read, snapshots } = fixture();
     write('out', 'a file\n'); write('dist/a.txt', 'a\n');
     await snapshots.started(agent, repo);
     // The turn makes the file `out` a folder (ignored files land in it) and the folder `dist` a file with an ignored file beside it.
@@ -110,6 +110,8 @@ describe('Undo last turn', () => {
     await expect(snapshots.preview(agent, repo)).rejects.toMatchObject({ code: 'UNDO_IGNORED_IN_WAY', message: expect.stringContaining('out') });
     await expect(snapshots.restore(agent, repo)).rejects.toMatchObject({ code: 'UNDO_IGNORED_IN_WAY' });
     expect([read('out/run.log'), read('out/kept.txt'), read('dist')]).toEqual(['ignored\n', 'tracked\n', 'now a file\n']);
+    // The refused Undo leaves no Redo, which would have nothing to take back.
+    expect(refs(git).filter((ref) => ref.includes('redo'))).toEqual([]); expect(await snapshots.status(agent, repo)).toMatchObject({ canRedo: false });
     // With the ignored file moved away, Undo puts both back.
     fs.rmSync(path.join(repo, 'out', 'run.log'));
     await snapshots.restore(agent, repo); expect([read('out'), read('dist/a.txt')]).toEqual(['a file\n', 'a\n']);
@@ -156,6 +158,23 @@ describe('Undo last turn', () => {
     expect(git('log', '-1', '--format=%s', 'refs/trace/snapshots/ch-1/2').trim()).toBe('Trace snapshot before a turn');
   });
 
+  it('takes no turn-start snapshot while the run says it is mid-turn, though no Enter through Trace started that turn', async () => {
+    const { repo, git, write } = fixture(); let mid = true;
+    const snapshots = new TurnSnapshots({ publish: () => {}, settleMs: 10, midTurn: () => mid });
+    // A first request given as launch arguments: the turn is under way, and the person presses Enter in it.
+    await snapshots.started(agent, repo); write('keep.txt', 'first half of the turn\n');
+    expect(snapshots.turnStarting(agent, repo)).toBeNull(); expect(refs(git)).toHaveLength(1);
+    mid = false; await snapshots.turnStarting(agent, repo); expect(refs(git)).toHaveLength(2);
+  });
+  it('an Enter that starts no turn (an empty line, /clear) does not hold back the next turn\'s snapshot', async () => {
+    const { repo, git, write } = fixture(); let mid = false; const wait = () => new Promise((resolve) => setTimeout(resolve, 80));
+    const snapshots = new TurnSnapshots({ publish: () => {}, settleMs: 10, openCheckMs: 20, midTurn: () => mid });
+    await snapshots.started(agent, repo);
+    // While the CLI says a turn is under way, the channel stays open.
+    const first = snapshots.turnStarting(agent, repo); mid = true; await first; await wait(); mid = false; expect(snapshots.turnStarting(agent, repo)).toBeNull();
+    // Quiet, and no turn under way: the next Enter takes its snapshot.
+    await wait(); write('keep.txt', 'person edit\n'); await snapshots.turnStarting(agent, repo); expect(refs(git)).toHaveLength(2);
+  });
   it('puts back files changed by a turn whose end has not settled yet', async () => {
     const { repo, write, read, snapshots } = fixture();
     await snapshots.started(agent, repo); write('keep.txt', 'mid-turn\n');

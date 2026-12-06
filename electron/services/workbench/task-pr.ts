@@ -24,6 +24,8 @@ export interface TaskPullRequestDeps {
   openPullRequest?(folder: string, request: { head: string; base: string; title: string; body: string; draft: boolean }): Promise<string>;
   /** Whether a remote's URL is on GitHub; tests count a local bare repository as one. */
   isGitHub?(url: string): boolean;
+  /** The branch a task's pull request is opened from, and whether it is in another repository (a fork), or null when it cannot be read (pullRequestHead); tests pass a fake. */
+  pullRequestHead?(folder: string, url: string): Promise<{ branch: string; fork: boolean } | null>;
 }
 
 /** A note Trace adds says why there is no pull request; the reason starts every one, so move the task back to try again. */
@@ -46,6 +48,12 @@ export function withNote(notes: string, note: string) {
 }
 /** Why nothing was opened, as the task shows it: what happened and what to do. */
 class Refusal extends Error {}
+/** A pull request's head branch, read with gh (`gh pr view`); null when gh cannot read it or says something else. */
+export async function pullRequestHead(folder: string, url: string) {
+  if (pullRequestUrl(url) !== url) return null;
+  try { const read = JSON.parse((await deliveryCommand(folder, 'gh', ['pr', 'view', url, '--json', 'headRefName,isCrossRepository'], 30000)).toString()) as { headRefName?: unknown; isCrossRepository?: unknown }; return typeof read.headRefName === 'string' && read.headRefName ? { branch: read.headRefName, fork: read.isCrossRepository === true } : null; }
+  catch { return null; }
+}
 
 /**
  * Pull requests for finished tasks (1.39.0): when a task moves to Ready for review in a GitHub project, and its checks
@@ -89,27 +97,39 @@ export class TaskPullRequests {
     if (checks && !checks.passed) throw new Refusal(`No pull request: the project's checks did not pass (${checks.summary.replace(/\.$/, '')}). Fix them, or ask the agent to. ${AGAIN}`);
     // The checks can take minutes: the person may have moved the task on, or the files changed, meanwhile.
     if (this.deps.tasks.list().find((item) => item.id === task.id)?.status !== 'review') return null;
+    // A task with a pull request sends its changes to that pull request's branch, whatever its name: one opened before 1.59.2
+    // from a managed worktree is on coding-hub/<uuid>, and the title may have changed since (not the trace/<title> made now).
+    const head = task.pullRequest ? await (this.deps.pullRequestHead ?? pullRequestHead)(root, task.pullRequest) : null;
+    if (task.pullRequest && !head) throw new Refusal(`No changes sent: Trace could not read which branch its pull request (${task.pullRequest}) is on. Check that GitHub can be reached and the pull request still exists. ${AGAIN}`);
+    if (head?.fork) throw new Refusal(`No changes sent: its pull request is opened from another repository (a fork), which Trace does not push to. Push branch ${head.branch} there yourself.`);
     return this.deps.delivery.hold(root, async () => {
       const status = await this.deps.delivery.inspect(root); const all = [...new Set([...status.staged, ...status.unstaged])];
       // Only the task's files when it has some (paths from the repository's top, scopes from the task's folder); other
       // channels' work stays as it is, uncommitted. New files that look like secrets are never added.
       const within = path.relative(root, task.directory).replace(/\\/g, '/'); const inScope = (file: string) => !limited(task) || (!within ? matchesScope(file, task.scope) : file.startsWith(`${within}/`) && matchesScope(file.slice(within.length + 1), task.scope));
+      // New is untracked, or added to the index since the last commit (an agent may have run git add on its .env).
       const untracked = new Set((await this.git(root, ['ls-files', '-z', '--others', '--exclude-standard'])).split('\0').filter(Boolean));
-      const outside = all.filter((file) => !inScope(file)); const secrets = all.filter((file) => inScope(file) && untracked.has(file) && looksSecret(file));
+      const added = new Set((await this.git(root, ['diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=A'])).split('\0').filter(Boolean));
+      const outside = all.filter((file) => !inScope(file)); const secrets = all.filter((file) => inScope(file) && (untracked.has(file) || added.has(file)) && looksSecret(file));
       const changes = all.filter((file) => inScope(file) && !secrets.includes(file));
       const left = [...(outside.length ? [`${outside.length === 1 ? '1 file' : `${outside.length} files`} outside the task's files (${some(outside)})`] : []), ...(secrets.length ? [`new files that may hold secrets (${some(secrets)})`] : [])];
       const leftOut = left.length ? ` Left out of the commit: ${left.join('; ')}.` : '';
       const base = await this.defaultBranch(root, remote!);
       const ahead = await this.git(root, ['rev-list', '--count', `refs/remotes/${remote}/${base}..HEAD`]).then(Number, () => status.head ? 1 : 0);
       if (!changes.length && !ahead) throw new Refusal(`No pull request: there are no changes ${all.length ? 'in this task\'s files' : 'in this project'} to send.${leftOut} ${AGAIN.replace('Then m', 'M')} once there are.`);
-      let branch = status.branch;
+      let branch = status.branch ?? '';
+      // Its pull request's branch only when that is the one checked out here: committing elsewhere and pushing there could send other work.
+      if (head) { if (branch !== head.branch) throw new Refusal(`No changes sent: its pull request is on branch ${head.branch}, but this folder is on ${branch ? `branch ${branch}` : 'no branch'}. Switch to ${head.branch}. ${AGAIN}`); }
       // A branch Trace made for this task is used again; any other (main, develop, release/…, someone's feature) is never pushed to.
-      if (!branch || !ownBranch(task.title, branch)) {
+      else if (!branch || !ownBranch(task.title, branch)) {
         branch = branchName(task.title); for (let n = 2; await this.exists(root, remote!, branch); n++) branch = `${branchName(task.title)}-${n}`;
         // Only HEAD moves to the new branch (the same commit); the repository's checkout hooks are not run for it.
         await this.git(root, [...noHookGitOptions(), 'switch', '-c', branch]);
       }
       if (branch === base) throw new Refusal('No pull request: Trace never pushes to the main branch.');
+      // The commit leaves them out (--only); out of the index too, so a later commit does not take them. Only the index: the files stay.
+      const stagedSecrets = secrets.filter((file) => added.has(file));
+      if (stagedSecrets.length) await this.git(root, ['rm', '--cached', '-f', '-q', '--', ...stagedSecrets]);
       if (changes.length) {
         // As Ship commits: the repository's own hooks run.
         // Exactly these paths (literal, GIT_LITERAL_PATHSPECS), from a file: no command-line limit. A renamed file's old path goes too.

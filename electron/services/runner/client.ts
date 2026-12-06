@@ -45,6 +45,11 @@ export class RunnerClient {
   private lists: { resolve: (terminals: RunnerTerminal[]) => void; reject: (error: Error) => void }[] = []; private tails = new Map<number, ((bytes: Buffer) => void)[]>();
   private journals = new Map<number, ((journal: { overflowed: boolean; entries: JournalEntry[] } | null) => void)[]>();
   private decoders = new Map<number, TextDecoder>();
+  /**
+   * Terminals being drawn again after skipped output: their output is held from the skip until the tail comes. What came
+   * before the tail frame is in it (the runner sends in order); what came after is newer and is drawn after it.
+   */
+  private redrawing = new Map<number, { waiting: number; kept: string | null; held: string[] }>();
   /** Terminals not (yet) this connection's that ended: one kept from before that ends before it is taken up gets its exit at adopt. */
   private endedEarly = new Map<number, { exitCode: number; signal?: number }>();
   /** The runner went away (it was stopped, or it failed): its terminals are reported ended. */
@@ -109,7 +114,12 @@ export class RunnerClient {
   /** Empty when the runner has none, went away, or does not answer in time. */
   tail(term: number): Promise<Buffer> {
     if (!this.connected) return Promise.resolve(Buffer.alloc(0));
-    return new Promise((resolve) => { const waiting = this.tails.get(term) ?? []; waiting.push(resolve); this.tails.set(term, waiting); this.late(() => resolve(Buffer.alloc(0))); this.send(Kind.tail, term); });
+    return new Promise((resolve) => this.askTail(term, resolve));
+  }
+  /** `answer` is called once, as the tail frame is read (before the frames after it in the same chunk), or empty when it does not come. */
+  private askTail(term: number, answer: (bytes: Buffer) => void) {
+    let done = false; const once = (bytes: Buffer) => { if (!done) { done = true; answer(bytes); } };
+    const waiting = this.tails.get(term) ?? []; waiting.push(once); this.tails.set(term, waiting); this.late(() => once(Buffer.alloc(0))); this.send(Kind.tail, term);
   }
   /** A chat run's journal (every chunk both ways, in order); null when the runner has none for it, went away, or does not answer in time. */
   journal(term: number): Promise<{ overflowed: boolean; entries: JournalEntry[] } | null> {
@@ -123,7 +133,7 @@ export class RunnerClient {
     return pty;
   }
   /** Lets go of a terminal taken up, still running: adopt can take it again. False when it already ended (or is not ours). */
-  release(term: number) { const pty = this.ptys.get(term); if (!pty || pty.ended) return false; this.ptys.delete(term); this.decoders.delete(term); return true; }
+  release(term: number) { const pty = this.ptys.get(term); if (!pty || pty.ended) return false; this.ptys.delete(term); this.decoders.delete(term); this.redrawing.delete(term); return true; }
   /** Whether this connection already has the terminal (one it started, or took up). */
   has(term: number) { return this.ptys.has(term); }
   forget(term: number) { this.send(Kind.forget, term); }
@@ -136,7 +146,7 @@ export class RunnerClient {
   /** @internal */ send(kind: number, term: number, payload?: Buffer | string | object) { if (this.connected) this.socket!.write(encode(kind as never, term, payload)); }
 
   private receive(frame: Frame) {
-    if (frame.kind === Kind.output) { const pty = this.ptys.get(frame.term); if (pty) pty.emitData(this.decode(frame.term, frame.payload)); return; }
+    if (frame.kind === Kind.output) { const pty = this.ptys.get(frame.term); if (pty) { const text = this.decode(frame.term, frame.payload); const redraw = this.redrawing.get(frame.term); if (redraw) redraw.held.push(text); else pty.emitData(text); } return; }
     if (frame.kind === Kind.spawned) {
       const { id, term, pid } = json<{ id: string; term: number; pid: number }>(frame); const waiting = this.spawns.get(id);
       if (!waiting) { if (this.abandoned.delete(id)) { this.abandonedTerms.add(term); this.send(Kind.signal, term, { signal: 'stop' }); } return; }
@@ -145,6 +155,8 @@ export class RunnerClient {
     if (frame.kind === Kind.exited) {
       const { exitCode, signal } = json<{ exitCode: number; signal?: number }>(frame); const pty = this.ptys.get(frame.term);
       if (!pty) { if (this.abandonedTerms.delete(frame.term)) this.forget(frame.term); else this.endedEarly.set(frame.term, { exitCode, ...(signal ? { signal } : {}) }); return; }
+      // Output held for a redraw that cannot come now (the tail is of an ended terminal) is drawn before the exit.
+      const redraw = this.redrawing.get(frame.term); if (redraw) { this.redrawing.delete(frame.term); for (const text of redraw.held.splice(0)) pty.emitData(text); }
       this.ptys.delete(frame.term); this.decoders.delete(frame.term); pty.emitExit(exitCode, signal); this.forget(frame.term); return;
     }
     if (frame.kind === Kind.list) { this.lists.shift()?.resolve(json<RunnerTerminal[]>(frame)); return; }
@@ -152,7 +164,18 @@ export class RunnerClient {
     if (frame.kind === Kind.stderr) { const pty = this.ptys.get(frame.term); if (pty) pty.emitStderr(frame.payload.toString('utf8')); return; }
     if (frame.kind === Kind.journal) { const waiting = this.journals.get(frame.term); let journal: { overflowed: boolean; entries: JournalEntry[] } | null = null; try { journal = decodeJournal(frame.payload); } catch { /* Not one: none. */ } waiting?.shift()?.(journal); if (waiting && !waiting.length) this.journals.delete(frame.term); return; }
     // Output was dropped from here on: what is pending in the decoder belongs to the gap. The screen is drawn again from the tail.
-    if (frame.kind === Kind.skipped) { const pty = this.ptys.get(frame.term); if (pty) { this.decoders.delete(frame.term); void this.tail(frame.term).then((bytes) => { if (bytes.length) pty.emitRedraw(bytes.toString('utf8')); }); } return; }
+    // The redraw happens as the tail frame is read, not a step later, so frames after it in the same chunk come after it.
+    if (frame.kind === Kind.skipped) {
+      const pty = this.ptys.get(frame.term); if (!pty || !this.connected) return; this.decoders.delete(frame.term);
+      const term = frame.term; const redraw = this.redrawing.get(term) ?? { waiting: 0, kept: null, held: [] }; redraw.waiting++; this.redrawing.set(term, redraw);
+      this.askTail(term, (bytes) => {
+        // A tail holds everything sent before it; with none (not answered, or gone), what was held is all there is.
+        if (bytes.length) { redraw.kept = bytes.toString('utf8'); redraw.held = []; }
+        if (--redraw.waiting > 0) return; if (this.redrawing.get(term) === redraw) this.redrawing.delete(term); if (this.ptys.get(term) !== pty) return;
+        if (redraw.kept !== null) pty.emitRedraw(redraw.kept); for (const text of redraw.held.splice(0)) pty.emitData(text);
+      });
+      return;
+    }
     if (frame.kind === Kind.error) {
       const { id, message } = json<{ id?: string; message: string }>(frame); const waiting = id ? this.spawns.get(id) : undefined;
       if (waiting && id) { this.spawns.delete(id); waiting.reject(new Error(message)); }
@@ -175,7 +198,7 @@ export class RunnerClient {
     for (const waiting of this.spawns.values()) waiting.reject(new Error('The background runner went away.')); this.spawns.clear();
     for (const waiting of this.lists.splice(0)) waiting.reject(new Error('The background runner went away.')); for (const waiting of this.tails.values()) for (const resolve of waiting) resolve(Buffer.alloc(0)); this.tails.clear();
     for (const waiting of this.journals.values()) for (const resolve of waiting) resolve(null); this.journals.clear();
-    const ptys = [...this.ptys.values()]; this.ptys.clear(); this.decoders.clear(); this.endedEarly.clear(); this.abandoned.clear(); this.abandonedTerms.clear();
+    const ptys = [...this.ptys.values()]; this.ptys.clear(); this.decoders.clear(); this.redrawing.clear(); this.endedEarly.clear(); this.abandoned.clear(); this.abandonedTerms.clear();
     for (const pty of ptys) pty.emitExit(1);
     this.onLost?.();
   }

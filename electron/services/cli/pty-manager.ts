@@ -269,6 +269,19 @@ export class PtyManager {
     this.send(run.owner, { type: 'conversation', sessionId: run.session.sessionId, runId, conversationId });
   }
 
+  /**
+   * Whether the run's own signals say its agent is mid-turn, so an Enter now starts no turn (Undo's turn-start snapshot,
+   * TurnSnapshots.turnStarting): a chat's message not answered yet; a custom agent's turn not ended (one started with its
+   * first request as arguments too); OSC 7501 working or asking; a Claude Code or Codex screen that showed it working
+   * after the last turn's end (a terminal taken up from the runner mid-turn too).
+   */
+  midTurn(sessionId: string) {
+    const run = this.runs.get(sessionId); if (!run || run.finished) return false;
+    if (run.chat) return run.turnOpen === true;
+    const said = run.gemini ?? run.status7501;
+    return run.custom?.turnOpen === true || said?.last === 'working' || said?.last === 'blocked' || (run.workingAt ?? 0) > (run.turnEndAt ?? 0);
+  }
+
   /** Runs still going, for the phone remote. */
   running(): (RunningSession & { cols: number; rows: number; title?: string })[] { return [...this.runs.values()].filter((run) => !run.finished).map((run) => ({ ...run.session, cols: run.pty.cols, rows: run.pty.rows, ...(run.title ? { title: run.title } : {}) })); }
 
