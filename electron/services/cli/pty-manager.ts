@@ -1049,7 +1049,8 @@ export class PtyManager {
   async dispose(stopHeld = true) {
     this.closing = true;
     for (const reservation of this.pending.values()) reservation.cancelled = true;
-    if (!stopHeld) for (const run of this.runs.values()) if (this.keeps(run) && !run.finished) run.released = true;
+    // A kept chat's suggestion run is Trace's own child, not the runner's: it stops with Trace.
+    if (!stopHeld) for (const run of this.runs.values()) if (this.keeps(run) && !run.finished) { run.released = true; run.suggesting?.cancel(); run.suggesting = undefined; }
     await Promise.all([...new Set(this.active().map((run) => run.owner))].map((owner) => this.stopOwner(owner)));
   }
 }

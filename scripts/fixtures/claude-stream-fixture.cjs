@@ -2,7 +2,8 @@
 // the real CLI sends: an init message, streamed text, one assistant message per content block, an approval request
 // (control_request/can_use_tool) once the host has said initialize, the tool's result, and a result with usage.
 // A message containing "write" asks to write a file; one with an image says so; "fail" ends in an error result;
-// "slow-fixture-reply" is answered after 4 s, so a test can stop the turn while it works (an interrupt cancels the answer).
+// "slow-fixture-reply" is answered after 4 s, so a test can stop the turn while it works (an interrupt cancels the answer);
+// "suggest-fixture" is followed, after its result, by a predicted next message (prompt_suggestion, --prompt-suggestions).
 const readline = require('node:readline');
 const session = process.env.FIXTURE_SESSION ?? '11111111-2222-4333-8444-555555555555';
 const out = (message) => process.stdout.write(JSON.stringify(message) + '\n');
@@ -45,4 +46,5 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     slow = setTimeout(() => { slow = null; answer(id); }, 4000); return;
   }
   answer('msg-' + count);
+  if (/suggest-fixture/.test(text)) out({ type: 'prompt_suggestion', suggestion: 'Now add a test for it.', uuid: 'suggestion-' + count, session_id: session });
 });

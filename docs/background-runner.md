@@ -202,7 +202,7 @@ When Trace opens again and the window starts the channel, `take()` finds the pip
 
    The last context window goes to telemetry (`onContextWindow`). Claude reported that value; Trace does not guess it.
 
-The replay's own events reach nothing else: no window, Round Table, alert, hook, saved log or usage.
+The replay's own events reach nothing else: no window, Round Table, alert, hook, saved log or usage. A suggested reply in the journal (Claude's `prompt_suggestion`) is not shown again, and a replayed reply's end starts no Codex suggestion run. A taken-up Codex chat asks for no suggestions (Trace does not keep the CLI and environment they are asked through); a taken-up Claude chat shows Claude Code's live ones again.
 
 ### A turn in progress
 

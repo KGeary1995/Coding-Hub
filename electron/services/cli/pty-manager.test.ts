@@ -1054,6 +1054,19 @@ describe('chats kept in the background runner', () => {
     } finally { holder.child?.kill(); }
   });
 
+  it('shows a suggested reply live, but not one in the journal it replays when it takes the chat up', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('suggested'));
+      first.manager.chat(1, { action: 'send', sessionId: 'suggested', runId: session.runId, text: 'suggest-fixture', images: [] });
+      await until(() => first.said('suggestion').length === 1); expect(first.said('suggestion')).toEqual([{ type: 'suggestion', text: 'Now add a test for it.' }]);
+      await first.manager.dispose(false); holder.quit();
+      // The replay goes through the same result and prompt_suggestion: muted, so the window gets the conversation only.
+      const second = trace(holder, { kept: () => holder.take() }); await second.manager.start(1, chatRequest('suggested'));
+      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready']);
+    } finally { holder.child?.kill(); }
+  });
+
   it('stops a kept chat it cannot take up, starts its conversation again, and says why in the thread', async () => {
     const holder = new Holder();
     try {
