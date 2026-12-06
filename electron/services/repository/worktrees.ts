@@ -56,22 +56,28 @@ export async function fileHashes(root: string, relative: string, into: Record<st
   const hash = createHash('sha256'); for await (const chunk of fs.createReadStream(at)) hash.update(chunk as Buffer);
   into[key] = hash.digest('hex'); return into;
 }
-/** Records what the setup copied (WorktreeSetup), so removal can tell those files from the person's or an agent's. An item too large to hash (HASH_LIMIT) is left out. */
-export async function recordCopied(worktree: string, relatives: string[], halted?: () => boolean) {
+/** trace-setup-copies.json: the main folder they were copied from, and each copied file's hash. Anything else keeps the worktree. */
+const copiedSchema = z.object({ main: z.string().min(1), files: z.record(z.string(), z.string()) }).strict();
+/** Records what the setup copied from `main` (WorktreeSetup), so removal can tell those files from the person's or an agent's. An item too large to hash (HASH_LIMIT) is left out. */
+export async function recordCopied(worktree: string, main: string, relatives: string[], halted?: () => boolean) {
   const folder = worktreeGitFolder(worktree); if (!folder || !relatives.length) return;
   const hashes: Record<string, string> = {}; const budget: HashBudget = { ...HASH_LIMIT, halted };
   for (const relative of relatives) { const one: Record<string, string> = {}; try { await fileHashes(worktree, relative, one, budget); Object.assign(hashes, one); } catch { /* Gone already, or too large: not recorded, so it keeps the worktree. */ } }
-  await fs.promises.writeFile(path.join(folder, COPIED), JSON.stringify(hashes));
+  await fs.promises.writeFile(path.join(folder, COPIED), JSON.stringify({ main, files: hashes } satisfies z.infer<typeof copiedSchema>));
 }
 /**
- * Whether a `git status --porcelain --ignored` line is only files the setup copied and nobody changed since: they are
- * still in the main folder, so removing them loses nothing. A changed, added or quoted path is not.
+ * Whether a `git status --porcelain --ignored` line is only files the setup copied and nobody changed since, and the
+ * main folder still has each of them as it was copied: removing them loses nothing. A changed, added or quoted path is
+ * not, nor one the main folder no longer has or has changed since (the worktree's copy may be the only one left).
  */
 export async function copiedUnchanged(worktree: string, line: string) {
   const match = /^(?:!!|\?\?) ([^"].*?)\/?$/.exec(line); const folder = worktreeGitFolder(worktree); if (!match || !folder) return false;
-  let copied: Record<string, string>; try { copied = JSON.parse(fs.readFileSync(path.join(folder, COPIED), 'utf8')) as Record<string, string>; } catch { return false; }
+  let copied: z.infer<typeof copiedSchema>; try { copied = copiedSchema.parse(JSON.parse(fs.readFileSync(path.join(folder, COPIED), 'utf8'))); } catch { return false; }
   let now: Record<string, string>; try { now = await fileHashes(worktree, match[1]); } catch { return false; }
-  const files = Object.entries(now); return files.length > 0 && files.every(([file, hash]) => copied[file] === hash);
+  const files = Object.entries(now); if (!files.length || !files.every(([file, hash]) => copied.files[file] === hash)) return false;
+  const budget: HashBudget = { ...HASH_LIMIT };
+  for (const [file, hash] of files) { try { if ((await fileHashes(copied.main, file, {}, budget))[file] !== hash) return false; } catch { return false; } }
+  return true;
 }
 /**
  * An ignored dependency folder in `git status --porcelain --ignored` output (`!! node_modules/`, also one in a workspace

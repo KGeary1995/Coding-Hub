@@ -151,7 +151,7 @@ export class WorktreeSetup {
         if (problem) return failed(problem);
       }
       // Remembered with their contents, so automatic clean-up can tell them, unchanged, from work done in the worktree.
-      try { await recordCopied(folder, own.copy.filter((item) => !kept.includes(item)), () => halt() !== null); } catch { /* Then they keep the worktree, as before. */ }
+      try { await recordCopied(folder, own.directory, own.copy.filter((item) => !kept.includes(item)), () => halt() !== null); } catch { /* Then they keep the worktree, as before. */ }
     }
     if (own.command) {
       if (job.stopped) return failed('Setup was stopped.');
