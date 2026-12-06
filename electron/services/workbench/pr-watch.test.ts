@@ -49,6 +49,28 @@ describe('watching a task\'s pull request', () => {
     set(open({ checks: matrix })); await make().look(); expect(sent).toHaveLength(1);
     await make().look(); await make().look(); expect(sent).toHaveLength(1);
   });
+  it('tells failed checks once per commit, when the others on it have finished (a matrix fails job by job)', async () => {
+    const { make, set, sent, alerts } = await setup();
+    const check = (name: string, bucket: string) => ({ name, bucket, link: '', workflow: 'CI' });
+    set(open({ checks: [check('test (linux)', 'fail'), check('test (windows)', 'pending'), check('test (mac)', 'pending')] })); await make().look();
+    set(open({ checks: [check('test (linux)', 'fail'), check('test (windows)', 'fail'), check('test (mac)', 'pending')] })); await make().look();
+    expect(sent).toHaveLength(0); expect(alerts).toHaveLength(0);
+    set(open({ checks: [check('test (linux)', 'fail'), check('test (windows)', 'fail'), check('test (mac)', 'pass')] })); await make().look(); await make().look();
+    expect(sent).toHaveLength(1); expect(sent[0]).toContain(': test (linux), test (windows).'); expect(sent[0]).not.toContain('still running');
+    // A later failure on the same commit is not told again; a new commit is.
+    set(open({ checks: [check('test (linux)', 'fail'), check('test (windows)', 'fail'), check('test (mac)', 'fail')] })); await make().look(); expect(sent).toHaveLength(1);
+    set(open({ head: 'b'.repeat(40), checks: [check('test (mac)', 'fail')] })); await make().look(); expect(sent).toHaveLength(2);
+  });
+  it('does not let a check that stays pending hold back a failure for long', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { make, set, sent } = await setup();
+      set(open({ checks: [{ name: 'test', bucket: 'fail', link: '', workflow: 'CI' }, { name: 'deploy', bucket: 'pending', link: '', workflow: 'CD' }] }));
+      await make().look(); vi.setSystemTime(Date.now() + 10 * 60_000); await make().look(); expect(sent).toHaveLength(0);
+      vi.setSystemTime(Date.now() + 11 * 60_000); await make().look(); await make().look();
+      expect(sent).toHaveLength(1); expect(sent[0]).toContain(': test. Other checks are still running.');
+    } finally { vi.useRealTimers(); }
+  });
   it('waits while the channel waits on an approval, and tells the person when it is not running', async () => {
     const waiting = await setup({ channel: 'waiting' }); waiting.set(open({ checks: [{ name: 'test', bucket: 'fail', link: '', workflow: 'CI' }] }));
     await waiting.make().look(); expect(waiting.sent).toHaveLength(0); expect(waiting.alerts).toHaveLength(0);
