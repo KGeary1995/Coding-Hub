@@ -3,7 +3,7 @@ import { CircleAlert, MonitorSmartphone, RefreshCw } from 'lucide-react';
 import type { DeviceSyncStatus, SyncedComputer, SyncedDocument } from '../../shared/hub';
 import type { LinkedComputer } from '../../shared/remote';
 import { useLinkedStore } from '../state/linked-store';
-import { hubCall, useHubStore } from '../state/hub-store';
+import { hubCall, updatePreferences } from '../state/hub-store';
 import { refreshSynced } from '../runtime/use-native-host';
 
 const DOCUMENT_LABEL: Record<SyncedDocument, string> = { settings: 'Settings', rules: 'Shared rules' };
@@ -31,8 +31,7 @@ export function DeviceSyncCard() {
   const useFolder = async (directory: string) => {
     setBusy(true); setError('');
     try {
-      const preferences = { ...useHubStore.getState().preferences, driveDirectory: directory };
-      await hubCall({ action: 'save-preferences', preferences }); useHubStore.getState().setPreferences(preferences);
+      await updatePreferences({ driveDirectory: directory });
       setStatus(await hubCall<DeviceSyncStatus>({ action: 'device-sync-now' })); await refreshSynced();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };

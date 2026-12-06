@@ -66,4 +66,10 @@ describe('setting up a new worktree', () => {
     await expect(service.execute({ action: 'worktree-setup', id: randomUUID() })).rejects.toMatchObject({ code: 'UNKNOWN_WORKTREE' });
     await expect(service.execute({ action: 'worktree-setup', directory: 'C:\\anything' })).rejects.toMatchObject({ code: 'INVALID_WORKTREE_REQUEST' });
   });
+  it('installs nothing into a worktree that is being removed', async () => {
+    const { root, record, found } = fixture(['package-lock.json']);
+    const service = new WorktreeSetup({ enabled: () => true, worktrees: () => [record], removing: (id) => id === record.id, findTool: (name) => { found.push(name); return null; } });
+    await expect(service.execute({ action: 'worktree-setup', id: record.id })).rejects.toMatchObject({ code: 'WORKTREE_BUSY' });
+    expect(found).toEqual([]); expect(service.running).toBe(false); expect(existsSync(path.join(root, 'installed.json'))).toBe(false);
+  });
 });

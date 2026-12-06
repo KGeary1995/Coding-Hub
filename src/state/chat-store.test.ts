@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyChatEvent, chatAnswered, chatEnded, chatNotice, chatSent, chatStarted, chatDrafts, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { applyChatEvent, chatAnswered, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { workingText } from '../components/chat/ChatParts';
 
 const items = () => useChatStore.getState().threads.s.items;
 const event = (value: Parameters<typeof applyChatEvent>[0]['event']) => applyChatEvent({ sessionId: 's', runId: 'r', event: value });
@@ -19,6 +20,37 @@ describe('chat threads', () => {
     event({ type: 'user', text: 'build the thing', images: 0, remote: true });
     expect(useChatStore.getState().threads.s.busy).toBe(false);
     expect(items().at(-1)).toMatchObject({ kind: 'user', text: 'build the thing' });
+  });
+  it('shows a table at work from an @name turn for another seat, before that seat has written anything', () => {
+    const seats = [{ sessionId: 's', runId: 'r', engine: 'claude' }, { sessionId: 'p', runId: 'r2', engine: 'codex' }];
+    chatStarted('p', 'r2', false);
+    chatSent('s', '@Codex run the tests', [], false);
+    event({ type: 'table', table: { seats, phase: 'answering' } as never });
+    const thread = () => useChatStore.getState().threads;
+    // The lead is not answering, and Codex is reasoning and running commands with no text yet: Stop must still show.
+    expect(thread().s.busy).toBe(false); expect(thread().p.busy).toBe(false);
+    expect(chatWorking(thread().s, [thread().p])).toBe(true);
+    expect(workingText([])).toBe('The Round Table is working');
+    event({ type: 'table', table: { seats, phase: 'idle' } as never });
+    expect(chatWorking(thread().s, [thread().p])).toBe(false);
+    // A chat with no table is at work only while it replies.
+    expect(chatWorking({ ...thread().s, table: null }, [])).toBe(false);
+  });
+  it('leaves a discussion table’s lead at rest when a phone writes to another seat only, and busy when it writes to it', () => {
+    event({ type: 'table', table: { seats: [{ sessionId: 's', runId: 'r', engine: 'claude' }, { sessionId: 'p', runId: 'r2', engine: 'codex' }] } as never });
+    event({ type: 'user', text: '@Codex is this safe?', images: 0, remote: true });
+    expect(useChatStore.getState().threads.s.busy).toBe(false);
+    event({ type: 'user', text: '@Claude and you?', images: 0, remote: true });
+    expect(useChatStore.getState().threads.s.busy).toBe(true);
+  });
+  it('keeps a reply under way working when a message sent during it is refused, and ends a message’s own working state', () => {
+    chatSent('s', 'go', []); event({ type: 'delta', messageId: 'm', text: 'Working' }); flushChatDeltas();
+    chatSent('s', '@Nobody hi', [], false); chatFailed('s', 'No seat is called @Nobody.', false);
+    expect(useChatStore.getState().threads.s.busy).toBe(true); expect(items().at(-1)).toMatchObject({ kind: 'notice', error: true });
+    event({ type: 'done', isError: false, error: null }); chatSent('s', 'again', []); chatFailed('s', 'Not delivered.');
+    expect(useChatStore.getState().threads.s.busy).toBe(false);
+    // A message Trace tries again later leaves the thread.
+    const id = chatSent('s', '/compact', []); chatWithdrawn('s', id); expect(items().some((item) => item.kind === 'user' && item.text === '/compact')).toBe(false);
   });
   it('streams a reply, then merges the per-block messages Claude sends under one id', () => {
     chatSent('s', 'hello', [{ mediaType: 'image/png', data: 'AAAA' }]);

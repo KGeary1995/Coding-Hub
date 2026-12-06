@@ -17,7 +17,7 @@ const FILE_MAX = 16 * 1024 * 1024;
  * templates it would make every difference look like a change made here (deleting templates made since, replacing
  * newer rules). Without it the next sync starts a new baseline: shared templates come back and rule differences wait.
  */
-const MACHINE_FILES = ['machine.json', 'remote.json', 'remote-devices.json', 'remote-push.json', 'remote-unlinked.json', 'linked-computers.json', 'linked-computers-declined.json', 'screen-sharing.json', 'screen-share.json', 'screen-service-local.json'];
+const MACHINE_FILES = ['machine.json', 'remote.json', 'remote-devices.json', 'remote-push.json', 'remote-unlinked.json', 'linked-computers.json', 'linked-unlinking.json', 'linked-computers-declined.json', 'remote-removed-phones.json', 'screen-sharing.json', 'screen-share.json', 'screen-service-local.json'];
 const zipped = (data: Buffer) => new Promise<Buffer>((resolve, reject) => gzip(data, (error, result) => error ? reject(error) : resolve(result)));
 const unzipped = (data: Buffer) => new Promise<Buffer>((resolve, reject) => gunzip(data, { maxOutputLength: 96 * 1024 * 1024 }, (error, result) => error ? reject(error) : resolve(result)));
 const recordSchema = z.object({ id: z.uuid(), createdAt: z.iso.datetime(), appVersion: z.string().max(60), files: z.number().int().min(0).max(10000), bytes: z.number().int().min(0).max(MAX), includesLogs: z.boolean() }).strict();
@@ -94,12 +94,26 @@ export class Backups {
       const entries: z.infer<typeof entrySchema>[] = []; let total = 0;
       const tooLarge = (relative: string) => new HubError('BACKUP_SIZE', `${relative} is too large to back up (over ${relative.endsWith('.db') ? 64 : 16} MiB). Back it up by copying the file yourself.`);
       // A database is copied with VACUUM INTO, so the copy holds its WAL contents and no half-written page.
+      const added = new Set<string>();
       const add = async (relative: string, file: string) => {
         let source = file; if (relative.endsWith('.db')) { source = path.join(temporary, randomUUID() + '.db'); const db = new DatabaseSync(file, { readOnly: true }); try { db.prepare('VACUUM INTO ?').run(source); } finally { db.close(); } }
         if ((await fs.promises.stat(source)).size > (relative.endsWith('.db') ? MAX : FILE_MAX)) throw tooLarge(relative);
         const bytes = await fs.promises.readFile(source); if (bytes.length > (relative.endsWith('.db') ? MAX : FILE_MAX)) throw tooLarge(relative);
         total += bytes.length; if (total > MAX || entries.length >= 10000) throw new HubError('BACKUP_SIZE', `The backup would exceed 64 MiB or 10,000 files at ${relative}.${request.includeLogs ? ' Try again without session output logs.' : ''}`);
-        entries.push({ path: relative, hash: createHash('sha256').update(bytes).digest('hex'), content: bytes.toString('base64') });
+        added.add(relative); entries.push({ path: relative, hash: createHash('sha256').update(bytes).digest('hex'), content: bytes.toString('base64') });
+      };
+      /**
+       * Memory notes are written whole (a temp file, then renamed) and never changed, even by the memory server, which a
+       * backup cannot hold back. A full project moves its oldest to archive/ (MemoryService.makeRoom), maybe while this
+       * reads it: that note is taken from there, once, and one gone altogether is left out instead of failing the backup.
+       */
+      const addLive = async (relative: string, file: string) => {
+        const gone = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT';
+        try { await add(relative, file); } catch (error) {
+          const parts = relative.split('/'); if (!gone(error) || parts[0] !== 'memory' || parts.length !== 3) throw error;
+          const moved = [parts[0], parts[1], 'archive', parts[2]]; if (added.has(moved.join('/'))) return;
+          try { await add(moved.join('/'), path.join(this.active, ...moved)); } catch (again) { if (!gone(again)) throw again; }
+        }
       };
       const scan = async (folder: string, prefix: string, depth: number) => {
         if (depth > 12) throw new HubError('BACKUP_LIMIT', 'Backup folder nesting exceeds the supported limit.');
@@ -107,7 +121,7 @@ export class Backups {
           if (entry.isSymbolicLink()) continue; const relative = prefix ? prefix + '/' + entry.name : entry.name; const file = path.join(folder, entry.name);
           if (entry.isDirectory()) { if (['memory', 'designs', 'coaching', ...(request.includeLogs ? ['logs'] : [])].includes(relative) || ['memory/', 'designs/', 'coaching/', ...(request.includeLogs ? ['logs/'] : [])].some((p) => relative.startsWith(p))) await scan(file, relative, depth + 1); continue; }
           if (!entry.isFile() || !allowed(relative, request.includeLogs)) continue;
-          await add(relative, file);
+          if (!added.has(relative)) await addLive(relative, file);
         }
       };
       try {

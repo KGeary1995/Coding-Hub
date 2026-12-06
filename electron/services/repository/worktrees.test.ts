@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
+import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -83,6 +83,46 @@ it('does not remove a worktree while its dependencies are being installed', asyn
   const tree = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree;
   await expect(service.execute({ action: 'worktree-remove', id: tree.id })).rejects.toMatchObject({ code: 'WORKTREE_SETTING_UP' }); expect(existsSync(tree.directory)).toBe(true);
   installing = false; await service.execute({ action: 'worktree-remove', id: tree.id }); expect(existsSync(tree.directory)).toBe(false);
+});
+it('checks Git will remove a worktree before deleting anything in it, and says plainly when a file is held open', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); const repository = path.join(root, 'repo'); const library = path.join(root, 'library'); mkdirSync(repository); mkdirSync(library);
+  const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=always', ...args], { cwd }).toString();
+  run(library, 'init'); writeFileSync(path.join(library, 'lib.txt'), 'lib'); run(library, 'add', '.'); run(library, 'commit', '-m', 'lib');
+  run(repository, 'init'); writeFileSync(path.join(repository, '.gitignore'), 'node_modules/\n'); run(repository, 'add', '.'); run(repository, 'commit', '-m', 'baseline');
+  const service = new WorktreeService(path.join(root, 'storage'), () => false);
+  const withPackages = async () => { const tree = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree; mkdirSync(path.join(tree.directory, 'node_modules', 'left-pad'), { recursive: true }); writeFileSync(path.join(tree.directory, 'node_modules', 'left-pad', 'index.js'), ''); return tree; };
+  // Locked: refused, and its installed packages are still there.
+  const locked = await withPackages(); run(repository, 'worktree', 'lock', locked.directory);
+  await expect(service.execute({ action: 'worktree-remove', id: locked.id })).rejects.toMatchObject({ code: 'WORKTREE_LOCKED' });
+  expect(existsSync(path.join(locked.directory, 'node_modules', 'left-pad', 'index.js'))).toBe(true);
+  run(repository, 'worktree', 'unlock', locked.directory);
+  // A file held open (EBUSY on Windows): a HubError that says what to do, and the worktree stays listed.
+  const spy = vi.spyOn(fs, 'rmSync').mockImplementationOnce(() => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
+  try { await expect(service.execute({ action: 'worktree-remove', id: locked.id })).rejects.toMatchObject({ code: 'WORKTREE_FILES_BUSY', message: expect.stringContaining('node_modules in this worktree (EBUSY)') }); } finally { spy.mockRestore(); }
+  expect(service.list().map((item) => item.id)).toContain(locked.id);
+  await service.execute({ action: 'worktree-remove', id: locked.id }); expect(existsSync(locked.directory)).toBe(false);
+  // Submodules checked out: Git would refuse, so nothing is deleted.
+  run(repository, 'submodule', 'add', library, 'library'); run(repository, 'commit', '-m', 'submodule');
+  const modules = await withPackages(); run(modules.directory, 'submodule', 'update', '--init');
+  await expect(service.execute({ action: 'worktree-remove', id: modules.id })).rejects.toMatchObject({ code: 'WORKTREE_SUBMODULES' });
+  expect(existsSync(path.join(modules.directory, 'node_modules', 'left-pad', 'index.js'))).toBe(true);
+});
+it('asks again whether a channel or Setup uses the worktree just before deleting, and says it is being removed meanwhile', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); const repository = path.join(root, 'repo'); mkdirSync(repository);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repository });
+  git('init'); writeFileSync(path.join(repository, '.gitignore'), 'node_modules/\n'); git('add', '.'); git('commit', '-m', 'baseline');
+  let calls = 0; let seen: boolean[] = []; let setupCalls = 0;
+  // A channel starts in it while Git is asked about it: the first look finds none, the second one.
+  const service: WorktreeService = new WorktreeService(path.join(root, 'storage'), (directory) => { seen.push(service.removing(tree.id), service.removingFolder(path.join(directory, 'src')), service.removingFolder(repository)); return calls++ > 0; }, () => setupCalls++ > 0);
+  const tree = await service.execute({ action: 'worktree-create', directory: repository }) as ManagedWorktree;
+  mkdirSync(path.join(tree.directory, 'node_modules', 'left-pad'), { recursive: true }); writeFileSync(path.join(tree.directory, 'node_modules', 'left-pad', 'index.js'), '');
+  await expect(service.execute({ action: 'worktree-remove', id: tree.id })).rejects.toMatchObject({ code: 'WORKTREE_IN_USE' });
+  expect(existsSync(path.join(tree.directory, 'node_modules', 'left-pad', 'index.js'))).toBe(true);
+  expect(seen.slice(0, 3)).toEqual([true, true, false]); expect([service.removing(tree.id), service.removingFolder(tree.directory)]).toEqual([false, false]);
+  // Setup starting there meanwhile: the same.
+  calls = -100; setupCalls = 0; seen = [];
+  await expect(service.execute({ action: 'worktree-remove', id: tree.id })).rejects.toMatchObject({ code: 'WORKTREE_SETTING_UP' });
+  expect(existsSync(path.join(tree.directory, 'node_modules', 'left-pad', 'index.js'))).toBe(true);
 });
 it('reads only node_modules folders inside the worktree as installed dependencies', () => {
   const tree = path.resolve('/w');

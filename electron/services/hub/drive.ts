@@ -53,24 +53,29 @@ export class DriveMirror {
     const local = new Map(mine.map((note) => [note.id, note]));
     return theirs.filter((note) => local.has(note.id) && hash(local.get(note.id)!) !== hash(note)).map((remote) => ({ id: remote.id, local: local.get(remote.id)!, remote, localHash: hash(local.get(remote.id)!), remoteHash: hash(remote) }));
   }
-  /** Keeps both versions of a conflicting note. Waits for a sync of the project that is running. */
+  /**
+   * Keeps both versions of a conflicting note. Drive's keeps the note's ID and this computer's copy is replaced by it; this
+   * computer's version is saved as a new note (here and on Drive). Every computer compares its copy with Drive's, so the
+   * Drive version is the one they can all agree on: replacing Drive's instead moved the conflict to the computer that
+   * wrote it, whose own resolution moved it back. Waits for a sync of the project that is running.
+   */
   resolve(project: string, id: string, localHash: string, remoteHash: string): Promise<void> {
     return this.exclusive(project, async () => {
       const conflict = (await this.conflicts(project)).find((item) => item.id === id);
       if (!conflict || conflict.localHash !== localHash || conflict.remoteHash !== remoteHash) throw new HubError('MEMORY_CHANGED', 'Conflict changed. Refresh before resolving.');
-      const mirror = await this.mirror(); const file = path.join(mirror.directory(project), id + '.json');
+      const mirror = await this.mirror(); const file = path.join(this.local.directory(project), id + '.json');
       if (fs.lstatSync(file).isSymbolicLink()) throw new HubError('MEMORY_PATH', 'Conflict file cannot be a link.');
       const before = fs.readFileSync(file, 'utf8');
-      if (hash(noteSchema.parse(JSON.parse(before)) as MemoryNote) !== remoteHash) throw new HubError('MEMORY_CHANGED', 'Drive conflict changed. Refresh before resolving.');
-      // Both content versions remain: the original local ID plus a new remote-version ID.
-      const preserved: MemoryNote = { ...conflict.remote, id: randomUUID(), title: ('Drive conflict: ' + conflict.remote.title).slice(0, 200), supersedes: id };
+      if (hash(noteSchema.parse(JSON.parse(before)) as MemoryNote) !== localHash) throw new HubError('MEMORY_CHANGED', 'Conflict changed. Refresh before resolving.');
+      // Both content versions remain: the original ID with Drive's version, and a new ID with this computer's.
+      const preserved: MemoryNote = { ...conflict.local, id: randomUUID(), title: ('Drive conflict: ' + conflict.local.title).slice(0, 200), supersedes: id };
       this.local.import(preserved); const { failure } = await mirror.importLater(project, [preserved]); if (failure) throw failure;
       fs.writeFileSync(file + '.conflict-backup-' + randomUUID(), before, { flag: 'wx', mode: 0o600 });
       const temporary = file + '.tmp-' + randomUUID();
       try {
-        fs.writeFileSync(temporary, JSON.stringify(conflict.local, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-        const currentLocal = this.local.note(project, id);
-        if (!currentLocal || hash(currentLocal) !== localHash || fs.readFileSync(file, 'utf8') !== before) throw new HubError('MEMORY_CHANGED', 'Drive file changed during resolution. Both versions remain preserved; refresh.');
+        fs.writeFileSync(temporary, JSON.stringify(conflict.remote, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+        const currentRemote = mirror.note(project, id);
+        if (!currentRemote || hash(currentRemote) !== remoteHash || fs.readFileSync(file, 'utf8') !== before) throw new HubError('MEMORY_CHANGED', 'A note changed during resolution. Both versions remain preserved; refresh.');
         fs.renameSync(temporary, file);
       } finally { try { fs.unlinkSync(temporary); } catch { /* Already renamed. */ } }
     });

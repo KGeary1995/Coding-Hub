@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { hiddenSeatIds } from './table-seats';
 import { MAX_COMMAND, MAX_STEP, MAX_WAIT_SECONDS, MAX_WAIT_TEXT } from './start-order';
 import { AGENT_ID, AGENT_MODEL, AGENT_RESUME_ID, MAX_AGENT_PROMPT } from './agent-definition';
-import { MAX_ANSWER_TEXT, MAX_QUESTION_TEXT, MAX_QUESTIONS } from './chat';
+import { MAX_ANSWER_TEXT, MAX_QUESTION_TEXT, MAX_QUESTIONS, MISSED_NOTE_LENGTH, MISSED_NOTES } from './chat';
 
 const identifier = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
 // Brackets allow Claude Code context suffixes such as `sonnet[1m]`; the leading character still prevents flags.
@@ -48,7 +48,9 @@ const chainFields = { blockedSeat: identifier.optional(), turnSeat: identifier.o
 export const savedChainSchema = z.object({ step: chainStep, stoppedAt: chainStep.optional(), blocked: z.enum(['planner', 'builder', 'reviewer']).optional(), ...chainFields }).strict();
 /** A chain as Trace 1.20 saved it, with its Gemini seat's steps and flags (loading only; migrateWorkspace drops them). */
 const legacyChainSchema = z.object({ step: legacyChainStep, stoppedAt: legacyChainStep.optional(), blocked: z.enum(['planner', 'builder', 'reviewer', 'challenger']).optional(), ...chainFields, geminiReviewed: z.literal(true).optional(), compared: z.literal(true).optional(), firstFinding: z.number().int().min(0).max(50).optional() }).strict();
-const tableRecord = { findings: z.array(findingSchema).max(50).optional(), waiting: z.string().max(200_000).optional(), waitingImages: z.array(chatImage).max(10).refine((images) => images.reduce((sum, image) => sum + image.data.length, 0) <= 6_000_000, 'Too much image data to keep.').optional() };
+const tableRecord = { findings: z.array(findingSchema).max(50).optional(), waiting: z.string().max(200_000).optional(), waitingImages: z.array(chatImage).max(10).refine((images) => images.reduce((sum, image) => sum + image.data.length, 0) <= 6_000_000, 'Too much image data to keep.').optional(),
+  /** A discussion seat's catch-up notes (shared/chat.ts MissedNotes). */
+  missed: z.array(z.object({ session: identifier, notes: z.array(z.string().max(MISSED_NOTE_LENGTH)).min(1).max(MISSED_NOTES) }).strict()).max(MAX_CHANNELS).optional() };
 /** A shared memory project key, as memory folders are named (memory.ts projectSchema). */
 export const memoryKeySchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 const memoryKey = memoryKeySchema.optional();

@@ -51,9 +51,9 @@ A project that says it exceeds its note limit (another computer's notes arrived 
 
 Trace reads Claude Code's and Codex's own logs for the last 60 days and keeps how far it read each one in `~/.coding-hub/day-usage.json` (`DayUsage`, `electron/services/hub/day-usage.ts`). If a CLI rewrote or removed its logs, the saved positions can be off. Quit Trace, delete `day-usage.json`, and start it again: the next start reads the 60 days again, in the background, so the total fills in over the first minute or so. Agents that a Claude Code workflow starts are counted too, and can appear up to 5 seconds after they start.
 
-### A computer linked itself, or a removed one keeps coming back
+### A computer is listed but not linked
 
-With **Link my computers automatically** on, another computer signed in to your Tailscale account links without a code, and each time Trace says so in its window ("A computer linked to Trace here: …"), shows a desktop notification unless notifications are off, and records `computer-auto-linked` in host health. If it isn't yours, remove it under **Settings → Other computers**, and turn the switch off if you want every link to need a code. Trace on a removed computer is kept out by `remote-unlinked.json` (in Trace's data folder) until it is linked with a code; delete that file to forget the list. The list matches the id Trace on that computer sends, so a program that sends a new id is not stopped by it; the notification is what shows that.
+Every link needs a code (from 2026-12-06). Make one in **Settings → Phone and computers** (**Show link code**) on the computer to be reached, and enter it next to that computer's name on the other within five minutes. A computer you remove stays out until it is linked with a new code. An older Trace that tried to link itself without a code is refused and told the same.
 
 ### A channel's memory tools fail with "coding-hub-memory: Connection closed"
 

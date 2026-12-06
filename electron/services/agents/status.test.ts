@@ -45,6 +45,13 @@ describe('custom agent status', () => {
     made.begin(); await sleep(300); made.push('Working on it…\r\nDone.\r\n> '); await sleep(120);
     expect(changes).toEqual([{ kind: 'turn-ended' }]);
   });
+  it('an Enter counts as an open turn only once the agent printed after it, so an empty Enter leaves none open', async () => {
+    const { made } = reader({ turnEnd: ['^> $'] });
+    made.input('\r'); made.push('\r\n> '); await sleep(300); expect(made.turnOpen).toBe(false);
+    made.input('do it\r'); made.push('do it\r\n'); expect(made.turnOpen).toBe(false);
+    await sleep(300); made.push('Working on it…'); expect(made.turnOpen).toBe(true);
+    made.begin(); expect(made.turnOpen).toBe(true);
+  });
   it('without any signal named it reports nothing', async () => {
     const { changes, made } = reader(undefined);
     await turn(made, 'answer\r\n> '); await sleep(100); expect(changes).toEqual([]);

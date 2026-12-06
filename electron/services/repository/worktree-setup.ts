@@ -29,6 +29,8 @@ interface Deps {
   enabled(): boolean;
   /** The managed worktrees (WorktreeService.list): only their folders are set up. */
   worktrees(): ManagedWorktree[];
+  /** This worktree is being removed (WorktreeService.removing): nothing is installed into a folder about to go. */
+  removing?(id: string): boolean;
   /** Overridable for tests. */
   findTool?: typeof findTool;
   timeoutMs?: number;
@@ -53,6 +55,7 @@ export class WorktreeSetup {
     const record = this.deps.worktrees().find((item) => item.id === id);
     if (!record || !fs.existsSync(record.directory)) throw new HubError('UNKNOWN_WORKTREE', 'This worktree is not managed by Trace, or its folder is gone.');
     if (this.jobs.has(id)) throw new HubError('WORKTREE_SETUP_BUSY', 'This worktree is already being set up.');
+    if (this.deps.removing?.(id)) throw new HubError('WORKTREE_BUSY', 'This worktree is being removed, so its dependencies were not installed.');
     if (!this.deps.enabled()) return { state: 'skipped', command: null, summary: 'Setup for new worktrees is off in Settings, so dependencies were not installed.' };
     const command = detectSetup(record.directory);
     if (!command) return { state: 'skipped', command: null, summary: 'No package-lock.json, pnpm-lock.yaml, yarn.lock or bun lockfile here, so nothing was installed.' };

@@ -38,9 +38,26 @@ export function dependencyFolder(worktree: string, line: string): string | null 
   const folder = path.resolve(worktree, match[1]); const inside = path.relative(worktree, folder);
   return inside && !inside.startsWith('..') && !path.isAbsolute(inside) ? folder : null;
 }
+/** A folder as one key: Windows paths are compared without case, as Windows does. */
+const pathKey = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+/**
+ * Whether `git worktree remove` will take this worktree: it refuses a locked one and one with submodules checked out.
+ * Asked before Trace deletes anything in it, so a refusal leaves the worktree whole.
+ */
+async function removable(repository: string, directory: string) {
+  const block = (await git(repository, ['worktree', 'list', '--porcelain'])).split(/\r?\n\r?\n/).find((part) => { const line = part.split(/\r?\n/).find((item) => item.startsWith('worktree ')); return line !== undefined && pathKey(line.slice(9)) === pathKey(directory); });
+  if (block && /^locked\b/m.test(block)) throw new HubError('WORKTREE_LOCKED', 'This worktree is locked (git worktree lock), so Git will not remove it. Unlock it with git worktree unlock, then try again.');
+  const gitDirectory = path.resolve(directory, await git(directory, ['rev-parse', '--git-dir']));
+  const paths = !fs.existsSync(path.join(directory, '.gitmodules')) ? [] : (await git(directory, ['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$']).catch(() => '')).split(/\r?\n/).flatMap((line) => line.includes(' ') ? [line.slice(line.indexOf(' ') + 1)] : []);
+  if (fs.existsSync(path.join(gitDirectory, 'modules')) || paths.some((item) => fs.existsSync(path.join(directory, item, '.git')))) throw new HubError('WORKTREE_SUBMODULES', 'This worktree has submodules checked out, so Git will not remove it by itself. Check that nothing in it is needed, then remove it with git worktree remove --force.');
+}
 export class WorktreeService {
-  private busy = false;
+  private busy = false; private removal: ManagedWorktree | null = null;
   get active() { return this.busy; }
+  /** This worktree is being removed: Setup must not install into it (worktree-setup.ts). */
+  removing(id: string) { return this.removal?.id === id; }
+  /** A folder in the worktree being removed: no channel may start there (main.ts). */
+  removingFolder(folder: string) { if (!this.removal) return false; const inside = path.relative(pathKey(this.removal.directory), pathKey(folder)); return !inside.startsWith('..') && !path.isAbsolute(inside); }
   private file: string;
   private root: string;
   /** `settingUp`: a worktree whose dependencies are being installed (worktree-setup.ts) is not removed under the install. */
@@ -59,8 +76,7 @@ export class WorktreeService {
    * branches), as well as removal's own checks below. null: the folder is not a worktree Trace manages.
    */
   async removeFinished(directory: string, pushed: string): Promise<ManagedWorktree | null> {
-    const key = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
-    const record = this.list().find((item) => key(item.directory) === key(directory)); if (!record) return null;
+    const record = this.list().find((item) => pathKey(item.directory) === pathKey(directory)); if (!record) return null;
     await this.execute({ action: 'worktree-remove', id: record.id }, pushed); return record;
   }
   /** `pushed` (removeFinished only, never from the window): the commit GitHub holds; a worktree with other commits is kept. */
@@ -98,6 +114,7 @@ export class WorktreeService {
       let root = this.root; try { root = fs.realpathSync(root); } catch { /* No worktrees created in this storage yet. */ }
       const managedLocation = record && (path.dirname(record.directory) === root || (path.basename(record.directory) === record.id && path.basename(path.dirname(record.directory)) === 'worktrees'));
       if (!record || !managedLocation) throw new HubError('UNKNOWN_WORKTREE', 'This worktree is not managed by Trace.');
+      this.removal = record;
       if (this.inUse(record.directory)) throw new HubError('WORKTREE_IN_USE', 'Unbind all channels from this worktree before removing it.');
       if (this.settingUp(record.id)) throw new HubError('WORKTREE_SETTING_UP', 'Its dependencies are being installed. Wait for that to finish, or stop it, before removing the worktree.');
       // Removed outside the app (terminal, agent, restore elsewhere): let Git forget it and drop the record.
@@ -125,13 +142,21 @@ export class WorktreeService {
         if (!await git(record.repository, ['for-each-ref', '--count=1', '--format=%(refname)', `--contains=${head}`, 'refs/heads', 'refs/remotes', 'refs/tags'])) throw new HubError('WORKTREE_DIRTY', 'This worktree has commits on a detached HEAD that no branch holds. Create a branch for them before removal.');
       }
       if (pushed !== undefined && await git(directory, ['rev-parse', 'HEAD']).catch(() => '') !== pushed && await git(directory, ['rev-list', '--count', 'HEAD', '--not', '--remotes']).then(Number, () => 1) !== 0) throw new HubError('WORKTREE_UNPUSHED', 'This worktree has commits that are not on GitHub yet.');
+      await removable(record.repository, directory);
+      // Asked again just before anything is deleted: a channel or Setup may have started there during the Git calls above.
+      if (this.inUse(record.directory)) throw new HubError('WORKTREE_IN_USE', 'Unbind all channels from this worktree before removing it.');
+      if (this.settingUp(record.id)) throw new HubError('WORKTREE_SETTING_UP', 'Its dependencies are being installed. Wait for that to finish, or stop it, before removing the worktree.');
       // Removed by Trace first: `rm` takes a link inside them (a workspace package, `npm link`) away without following it,
-      // so nothing outside the worktree is touched.
-      for (const folder of dependencies) fs.rmSync(folder!, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-      await git(record.repository, ['worktree', 'remove', record.directory]);
+      // so nothing outside the worktree is touched. A file held open (Windows: an editor, a dev server) stops it, said plainly.
+      for (const folder of dependencies) {
+        try { fs.rmSync(folder!, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+        catch (error) { throw new HubError('WORKTREE_FILES_BUSY', `Trace could not delete ${path.relative(directory, folder!).replace(/\\/g, '/')} in this worktree${(error as NodeJS.ErrnoException).code ? ` (${(error as NodeJS.ErrnoException).code})` : ''}: a program may be using files there, such as an editor, a dev server or a test run. Close it, then try again. Part of that folder may be gone already; install again if you keep working there.`); }
+      }
+      try { await git(record.repository, ['worktree', 'remove', record.directory]); }
+      catch { throw new HubError('WORKTREE_GIT_FAILED', 'Git could not remove the worktree. Close programs that use files in it, then try again. Its installed packages (node_modules) were removed first; install again if you keep working there.'); }
       this.save(records.filter((item) => item.id !== record.id));
       await pruneBranches(record.repository, this.branches(records, record));
       return null;
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.removal = null; }
   }
 }

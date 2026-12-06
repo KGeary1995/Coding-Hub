@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RunnerClient } from './client';
 import { Runner, type RunnerPty as HeldPty } from './runner';
+import { encode, FrameReader, Kind, RUNNER_PROTOCOL, type Frame } from './protocol';
 
 class FakePty implements HeldPty {
   pid = 777; written: string[] = []; size: [number, number] | null = null; calls: string[] = [];
@@ -74,6 +75,27 @@ describe('RunnerClient', () => {
     pty.kill(); await until(() => ptys[0].calls.includes('kill'));
   });
 
+  it('gives a kept terminal that ended after it was listed, before it was taken up, its exit', async () => {
+    const { ptys, client } = await start(); const first = await client();
+    await first.spawn(request('run-1')); first.close(); await new Promise((resolve) => setTimeout(resolve, 50));
+    const second = await client(); const [terminal] = await second.list();
+    ptys[0].end(3); await new Promise((resolve) => setTimeout(resolve, 50));
+    const pty = second.adopt(terminal); const exit = await new Promise((resolve) => pty.onExit(resolve));
+    expect(exit).toEqual({ exitCode: 3 });
+    // Dealt with: the runner forgets it.
+    expect(await second.list()).toEqual([]);
+  });
+
+  it('lets go of a terminal taken up and not used, still running, to be taken up again', async () => {
+    const { ptys, client } = await start(); const first = await client();
+    await first.spawn(request('run-1')); first.close(); await new Promise((resolve) => setTimeout(resolve, 50));
+    const second = await client(); const [terminal] = await second.list();
+    const unused = second.adopt(terminal); const seenUnused: string[] = []; unused.onData((text) => seenUnused.push(text));
+    expect(second.release(terminal.term)).toBe(true); expect(second.has(terminal.term)).toBe(false);
+    const pty = second.adopt(terminal); const seen: string[] = []; pty.onData((text) => seen.push(text));
+    ptys[0].emit('later'); await until(() => seen.join('') === 'later'); expect(seenUnused).toEqual([]); expect(ptys[0].calls).toEqual([]);
+  });
+
   it('joins a character split between two pieces of output', async () => {
     const { ptys, client } = await start(); const trace = await client(); const pty = await trace.spawn(request('run-1'));
     const seen: string[] = []; pty.onData((text) => seen.push(text));
@@ -83,6 +105,34 @@ describe('RunnerClient', () => {
     expect(seen.join('')).toBe('✓!'); expect(ptys).toHaveLength(1);
   });
 
+  it('draws the screen again from the kept output when the runner skipped output Trace fell behind on', async () => {
+    const { ptys, client } = await start(); const trace = await client(); const pty = await trace.spawn(request('run-1'));
+    const seen: string[] = []; pty.onData((text) => seen.push(text)); const redrawn: string[] = []; pty.onRedraw((kept) => redrawn.push(kept));
+    ptys[0].emit('one '); ptys[0].emit('two'); await until(() => seen.join('') === 'one two');
+    (trace as unknown as { receive(frame: { kind: number; term: number; payload: Buffer }): void }).receive({ kind: 14, term: pty.term, payload: Buffer.alloc(0) });
+    await until(() => redrawn.length === 1); expect(redrawn).toEqual(['one two']);
+  });
+  it('draws output that comes after the kept output, in the same chunk too, after the redraw and not wiped by it', async () => {
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-runner-client-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-runner-client-${randomBytes(6).toString('hex')}.sock`);
+    let socket!: net.Socket;
+    // A runner that answers the tail request with output sent before it, the tail, and newer output, in one chunk.
+    const server = net.createServer((connection) => { socket = connection; const reader = new FrameReader(); connection.on('error', () => {}); connection.on('data', (chunk) => { for (const frame of reader.push(chunk)) {
+      if (frame.kind === Kind.hello) connection.write(encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: 1, draining: false, pipes: true }));
+      else if (frame.kind === Kind.spawn) connection.write(encode(Kind.spawned, 0, { id: 'run-1', term: 5, pid: 4321 }));
+      else if (frame.kind === Kind.tail) connection.write(Buffer.concat([encode(Kind.output, 5, 'more '), encode(Kind.tail, 5, 'kept more '), encode(Kind.output, 5, 'newest')]));
+    } }); });
+    servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    const trace = new RunnerClient(address, 's'); clients.push(trace); await trace.connect(); const pty = await trace.spawn(request('run-1'));
+    const drawn: string[] = []; pty.onData((text) => drawn.push(`data ${text}`)); pty.onRedraw((kept) => drawn.push(`redraw ${kept}`));
+    socket.write(encode(Kind.skipped, 5));
+    await until(() => drawn.length >= 2); await new Promise((resolve) => setTimeout(resolve, 30));
+    // "more " is in the kept output already; "newest" came after it.
+    expect(drawn).toEqual(['redraw kept more ', 'data newest']);
+  });
+  it('answers a tail asked of a terminal the runner no longer has at once, empty', async () => {
+    const { client } = await start(); const trace = await client();
+    const started = Date.now(); expect((await trace.tail(42)).length).toBe(0); expect(Date.now() - started).toBeLessThan(2000);
+  });
   it('reports its terminals ended when the runner goes away', async () => {
     const { client, dropAll } = await start(); const trace = await client(); const pty = await trace.spawn(request('run-1'));
     let exit: number | null = null; pty.onExit(({ exitCode }) => { exit = exitCode; }); let lost = false; trace.onLost = () => { lost = true; };
@@ -104,5 +154,17 @@ describe('RunnerClient', () => {
     // A terminal has no journal.
     await back.spawn(request('term-1')); const terminals = await back.list(); expect(await back.journal(terminals[1].term)).toBeNull();
   });
-});
 
+  it('gives up on requests a runner that hangs does not answer, and stops a channel it starts too late', async () => {
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-runner-client-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-runner-client-${randomBytes(6).toString('hex')}.sock`);
+    const seen: Frame[] = []; let socket!: net.Socket;
+    const server = net.createServer((connection) => { socket = connection; const reader = new FrameReader(); connection.on('error', () => {}); connection.on('data', (chunk) => { for (const frame of reader.push(chunk)) { seen.push(frame); if (frame.kind === Kind.hello) connection.write(encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: 1, draining: false, pipes: true })); } }); });
+    servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    const trace = new RunnerClient(address, 's', 50); clients.push(trace); await trace.connect();
+    await expect(trace.list()).rejects.toThrow('did not answer'); expect((await trace.tail(1)).length).toBe(0); expect(await trace.journal(1)).toBeNull();
+    await expect(trace.spawn(request('run-late'))).rejects.toThrow('in time');
+    // The runner starts it after all: it is stopped, not left running unseen beside the copy Trace started itself.
+    socket.write(encode(Kind.spawned, 0, { id: 'run-late', term: 9, pid: 4321 }));
+    await until(() => seen.some((frame) => frame.kind === Kind.signal && frame.term === 9));
+  });
+});

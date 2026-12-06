@@ -8,6 +8,7 @@ import { Markdown } from './Markdown';
 import type { SeatDuty } from '../../../shared/table-seats';
 import { joinNames, seatViews, type SeatColour, type SeatView } from './seat-view';
 import { SIGNAL_INSTRUCTION } from '../../../shared/task-signal';
+import { useDraft } from '../../state/drafts';
 
 /**
  * The parts of a chat thread shared by the desktop's chat channels and the phone: messages, tool cards, approvals and
@@ -97,7 +98,9 @@ const OTHER = '\u0000other';
  * gives Claude the answers; Skip declines, so Claude knows they were not answered.
  */
 export function Questions({ item, questions, agent, answer }: { item: Extract<ChatItem, { kind: 'permission' }>; questions: ChatQuestion[]; agent: string; answer: Answer }) {
-  const [chosen, setChosen] = useState<string[][]>(() => questions.map(() => [])); const [other, setOther] = useState<string[]>(() => questions.map(() => ''));
+  // Kept by request (useDraft): the thread is drawn anew when its tile is maximised or another page opens, and the picks outlive it.
+  const [draft, setDraft] = useDraft(`question:${item.id}`, { chosen: questions.map((): string[] => []), other: questions.map(() => '') }); const { chosen, other } = draft;
+  const setChosen = (change: (current: string[][]) => string[][]) => setDraft((current) => ({ ...current, chosen: change(current.chosen) })); const setOther = (change: (current: string[]) => string[]) => setDraft((current) => ({ ...current, other: change(current.other) }));
   const pick = (index: number, label: string, many: boolean) => setChosen((current) => current.map((list, at) => at !== index ? list : many ? (list.includes(label) ? list.filter((item) => item !== label) : [...list, label]) : [label]));
   const answers = questions.map((_question, index) => questionAnswer(chosen[index], other[index]));
   const ready = answers.every(Boolean);
@@ -211,7 +214,8 @@ export function ThreadItems({ entries, table, answerFor, view }: { entries: Thre
   return <>{entries.map(({ item, seat, thread }) => <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} role={table ? seat.role : undefined} answer={answerFor(seat.id)} view={view} />)}</>;
 }
 /** The "… is working" line: who works now, from the seats that are busy. */
-export const workingText = (names: readonly string[]) => `${joinNames(names)} ${names.length > 1 ? 'are' : 'is'} working`;
+/** No names: a table at work whose seats have not written yet (chatWorking), so who is working is not known here. */
+export const workingText = (names: readonly string[]) => names.length ? `${joinNames(names)} ${names.length > 1 ? 'are' : 'is'} working` : 'The Round Table is working';
 
 /**
  * The message box's hint, longest first: the first that fits the box's width, else the last. A text area's hint is cut

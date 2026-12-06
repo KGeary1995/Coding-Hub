@@ -18,8 +18,8 @@ export class CustomStatusReader {
   private terminal: Terminal;
   private osc: { code: '9' | '777' | '99'; sequences: OscSequences }[];
   private waiting: RegExp[]; private turnEnd: RegExp[]; private quietMs: number;
-  /** Enter was pressed and that turn has not ended yet; `answered` is when, and `output` says the agent printed since. */
-  private armed = false; private answered = 0; private output = false;
+  /** Enter was pressed and that turn has not ended yet; `answered` is when, `output` says the agent printed since, and `typed` that an Enter started it. */
+  private armed = false; private answered = 0; private output = false; private typed = false;
   private asking: string | null = null;
   private quiet?: ReturnType<typeof setTimeout>; private reading?: ReturnType<typeof setTimeout>; private disposed = false;
   constructor(status: AgentDefinition['status'], cols: number, rows: number, private report: (change: CustomStatusChange) => void, private options: { checkMs?: number; quietMs?: number } = {}) {
@@ -32,9 +32,15 @@ export class CustomStatusReader {
   }
 
   /** What the person typed in the channel: Enter starts a turn (and answers a question the agent asked). */
-  input(data: string) { if (/[\r\n]/.test(data)) this.begin(); }
+  input(data: string) { if (/[\r\n]/.test(data)) { this.begin(); this.typed = true; } }
   /** A turn starts: Enter in the channel, or a run started with its first request as arguments (`firstRequest`). */
-  begin() { this.armed = true; this.answered = Date.now(); this.output = false; this.wait(); }
+  begin() { this.armed = true; this.answered = Date.now(); this.output = false; this.typed = false; this.wait(); }
+  /**
+   * A turn started and has not ended, as far as the definition's signals tell: never when it names none that end one. A turn
+   * an Enter started counts once the agent printed after it, so an Enter on an empty line (the prompt drawn again at once)
+   * does not leave open a turn that no signal will end (Undo's turn-start snapshot would then be skipped for good).
+   */
+  get turnOpen() { return this.armed && (this.output || !this.typed) && (this.osc.length > 0 || this.turnEnd.length > 0 || this.quietMs > 0); }
 
   push(data: string) {
     if (this.disposed) return;

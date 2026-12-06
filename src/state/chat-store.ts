@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { isSideChat, type ChatBlock, type ChatEnvelope, type ChatImage, type RoundTableState } from '../../shared/chat';
+import { leadAddressed } from '../../shared/table-seats';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
  * Round Table can merge two agents' threads in time. Tool results are kept by tool call and shown on its card. */
@@ -110,15 +111,32 @@ export function forgetLinkedChatsExcept(computerIds: Iterable<string>) { const p
 
 /** The person's message, shown at once; images as data URLs for the thread. */
 /** `busy`: the message went to this chat's agent, which now answers (a hierarchy table passes it to another seat). */
-export function chatSent(sessionId: string, text: string, images: ChatImage[], busy = true) {
-  update(sessionId, (current) => ({ ...current, busy: busy || current.busy, items: [...current.items, { kind: 'user', order: ++counter, id: nextId(), text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString() }] }));
+/** Whether a chat's agent is replying, as this window knows it. */
+export const chatBusy = (sessionId: string) => thread(sessionId).busy;
+/**
+ * Whether a chat, or the Round Table it leads, is at work (Stop and the working line). A seat's thread turns busy only
+ * with its first streamed text, so a turn for some seats only ("@Codex …") or a newcomer's first reply would show no Stop
+ * through minutes of reasoning and commands: the table's phase says it is at work from the start.
+ */
+export const chatWorking = (lead: ChatThread, seats: readonly ChatThread[]) => lead.busy || (Boolean(lead.table) && (lead.table!.phase !== 'idle' || seats.some((seat) => seat.busy)));
+/** Returns the message's id in the thread (chatWithdrawn). */
+export function chatSent(sessionId: string, text: string, images: ChatImage[], busy = true): string {
+  const id = nextId();
+  update(sessionId, (current) => ({ ...current, busy: busy || current.busy, items: [...current.items, { kind: 'user', order: ++counter, id, text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString() }] }));
+  return id;
 }
+/** A message Trace sent for the person that the agent did not take and that is tried again later (a /compact refused as busy): it leaves the thread. */
+export function chatWithdrawn(sessionId: string, id: string) { update(sessionId, (current) => ({ ...current, items: current.items.filter((item) => item.id !== id) })); }
 export function chatAnswered(sessionId: string, requestId: string, allow: boolean) {
   update(sessionId, (current) => ({ ...current, items: current.items.map((item) => item.kind === 'permission' && item.id === requestId ? { ...item, answer: allow ? 'allowed' : 'denied' } : item) }));
 }
 /** A line from Trace in a chat's thread that is not an error (a Round Table that could not open again, say). */
 export function chatNotice(sessionId: string, text: string) { update(sessionId, (current) => ({ ...current, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text, error: false }] })); }
-export function chatFailed(sessionId: string, text: string) { update(sessionId, (current) => ({ ...current, busy: false, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text, error: true }] })); }
+/**
+ * A message that could not be delivered, as an error line. `settle`: whether that ends the working state, which only the
+ * message itself began: a refusal while a reply is under way (a busy agent, a wrong @name) leaves that reply working.
+ */
+export function chatFailed(sessionId: string, text: string, settle = true) { update(sessionId, (current) => ({ ...current, busy: settle ? false : current.busy, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text, error: true }] })); }
 
 /** Claude's side of the conversation, from the host. */
 export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
@@ -156,7 +174,8 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
       // The window adds the person's message itself when it is sent; one sent from a phone or another computer is added here.
       // At a hierarchy table it goes to the planner first, so this chat (the builder) is not busy yet, as when sent here (ChatView).
-      case 'user': return event.remote ? { ...current, busy: current.busy || current.table?.kind !== 'hierarchy', items: [...items, { kind: 'user', order: ++counter, id: nextId(), text: event.text, images: [], at: new Date().toISOString() }] } : current;
+      // At a discussion table one for other seats only ("@Codex …") leaves this chat idle: no reply of its own would end it.
+      case 'user': return event.remote ? { ...current, busy: current.busy || (current.table?.kind !== 'hierarchy' && (!current.table?.seats?.length || leadAddressed(event.text, current.table.seats))), items: [...items, { kind: 'user', order: ++counter, id: nextId(), text: event.text, images: [], at: new Date().toISOString() }] } : current;
       case 'history': {
         // A resumed conversation's earlier messages, unless this window still shows the conversation itself.
         if (items.some((item) => item.kind === 'user' || item.kind === 'assistant') || !event.messages.length) return current;

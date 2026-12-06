@@ -8,8 +8,6 @@ export const SCREEN_PORT = 5900;
 /** Where the Windows screen service listens, on this computer only. */
 export const SCREEN_SERVICE_PORT = 47822;
 export const SCREEN_SERVICE_PATH = '/api/screen';
-/** Where the administrator input helper listens, on this computer only (electron/services/remote/input-relay.ts). */
-export const SCREEN_INPUT_PORT = 47823;
 /**
  * The protected administrator helper (native/trace-input.c, from 1.46): the pipe it listens on for this Windows user, and
  * where Settings copies it (a folder only administrators can change). The user's name keeps two accounts' pipes apart.

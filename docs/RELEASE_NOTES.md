@@ -1,5 +1,26 @@
 ## What's new
 
+1.59.2 is a bug-fix release from a full review of Trace. The one change you'll notice: linking another computer now always needs a code.
+
+- **Linking another computer needs a code.** Before, two computers signed in to the same Google Drive could link by themselves. Now you always enter the code the other computer shows. Removing a phone also withdraws every key made from it, including on your linked computers, and a computer that's off when you unlink it is told the next time it starts.
+- **Undo and Redo are safer.** **Undo last turn** goes back to just before the turn, not to the end of the turn before it, so changes you made yourself in between stay. Redo won't overwrite a file you changed after the undo. Undo and Redo never delete ignored files, such as `.env` or installed packages, when a file and a folder swap places. An Undo that's refused leaves nothing behind for Redo.
+- **Task pull requests send only the task's work.** A task's commit holds only that task's files, and new files that look like secrets (`.env`, keys) are left out even when an agent had already staged them. Later changes go to the pull request's own branch, never a new one. The pull request watch tells a channel about failed checks once per commit, after all the checks have finished.
+- **Quitting behaves.** **Try stopping again**, **Keep Trace open** and closing the window during the clean-up no longer lose channels or end Trace early. If you choose Keep Trace open, the channels kept running in the background come back to their tiles.
+- **Backups and updates wait for work in progress.** A backup or an update restart now waits until settings, memory, tasks, agents' task tools, plugins and scheduled jobs have finished writing, so nothing is half-saved.
+- **Round Table.** Stop and the working line show as soon as an `@name` turn starts. An agent called in with `@` gets the lead's summary even when you press Stop right after it, and a failed summary is never passed on as one. The other seats' catch-up notes survive a restart. Changing Rounds or seats mid-turn no longer revives a finished turn or loses a seat.
+- **Chats.** A refused message no longer ends the reply under way. Gemini and custom agent chats take one message at a time and say so. Drafts of a new task, a handoff and your answers to questions stay when you switch pages.
+- **Phone and linked computers.** Stop, answers and approvals always get through, even while messages are still being sent. What a phone may do is checked again at every connection.
+- **Background channels.** Channels kept running through a restart redraw correctly, report it when they ended while Trace was closed, and no longer hang Trace if the background helper stops answering.
+- **Screen sharing as administrator.** The older administrator part from before 1.46 is removed, because it ran from files your account can change. If you used **Also control apps running as administrator**, turn it on again and choose Yes when Windows asks.
+- **Smaller fixes.**
+  - Plan-limit warnings come once per account, not once per sign-in.
+  - Gemini CLI usage syncs to your other computers.
+  - Settings saved in one window no longer undo a change made in another.
+  - Deleting your only template, or all of them, now sticks on your other computers.
+  - Resolving a conflict in a shared memory note settles it on every computer.
+  - Scheduled jobs that couldn't start are recorded instead of disappearing.
+  - A worktree is never removed while a channel or its setup is starting in it.
+
 1.59.1 lets you talk to one agent at a Round Table, and call another agent into a chat with @.
 
 - **@name a seat.** Start a Round Table message with an agent's name, like `@Codex is this safe?`, and only that agent gets it and answers. The others aren't asked and there's no discussion round. You can name more than one (`@Claude @Gemini compare these`). `@Claude` reaches every Claude seat; a seat you've named, like `@Reviewer`, is reached by its own name. The other agents still see what you asked and what was answered, at the start of their next message, so they don't lose track. A name no seat has is refused, with the seats' names, instead of going to everyone. Without an `@` at the start, a message goes to everyone as before. This works on the phone too.

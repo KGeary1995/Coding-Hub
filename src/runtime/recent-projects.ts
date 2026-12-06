@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { SyncedProject } from '../../shared/hub';
-import { hubCall, useHubStore } from '../state/hub-store';
+import { hubCall, updatePreferences, useHubStore } from '../state/hub-store';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { openProject } from '../state/projects';
 
@@ -16,8 +16,7 @@ export function rememberProjects(): () => void {
   const remember = () => {
     const directory = useWorkspaceStore.getState().rootDirectory; const hub = useHubStore.getState(); if (!directory || !hub.preferencesLoaded) return;
     const list = hub.preferences.recentProjects ?? []; if (list[0] === directory) return;
-    const preferences = { ...hub.preferences, recentProjects: withRecent(list, directory) };
-    void hubCall({ action: 'save-preferences', preferences }).then(() => useHubStore.getState().setPreferences(preferences), () => {});
+    void updatePreferences({ recentProjects: withRecent(list, directory) }).catch(() => {});
   };
   const stopWorkspace = useWorkspaceStore.subscribe((state, previous) => { if (state.rootDirectory !== previous.rootDirectory) remember(); });
   const stopHub = useHubStore.subscribe((state, previous) => { if (state.preferencesLoaded && !previous.preferencesLoaded) { remember(); void forgetMissing(); } });
@@ -40,8 +39,7 @@ export async function forgetMissing(): Promise<void> {
   // Read again: the list may have changed while the host looked.
   const hub = useHubStore.getState(); const kept = (hub.preferences.recentProjects ?? []).filter((item) => !missing.includes(item));
   if (kept.length === (hub.preferences.recentProjects ?? []).length) return;
-  const preferences = { ...hub.preferences, recentProjects: kept };
-  await hubCall({ action: 'save-preferences', preferences }).then(() => useHubStore.getState().setPreferences(preferences), () => {});
+  await updatePreferences({ recentProjects: kept }).catch(() => {});
 }
 
 /** Projects opened on the person's other computers and not on this one (device sync): offered to clone here. */

@@ -5,14 +5,14 @@ import { sideQuestion, type ChatImage } from '../../../shared/chat';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
-import { chatAnswered, chatDrafts, chatFailed, chatSent, useChatStore } from '../../state/chat-store';
+import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatWorking, useChatStore } from '../../state/chat-store';
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
 import { useHubStore } from '../../state/hub-store';
 import { IdleCompact } from './IdleCompact';
 import { lookOf, useAgentLook, useAgentStore } from '../../state/agent-store';
 import { channelToday } from '../../state/channel-state';
-import { agentsToSeat, archiveFindings, forgetTable, hierarchyDetached, reopenTable, seatAgents, TABLE_FULL, tableRequest } from '../../runtime/round-table';
+import { agentsToSeat, archiveFindings, forgetTable, hierarchyDetached, leadAnswers, reopenTable, seatAgents, TABLE_FULL, tableClosedFor, tableRequest } from '../../runtime/round-table';
 import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
@@ -70,7 +70,7 @@ export function ChatView({ session }: { session: Session }) {
   const look = useAgentLook(session.config.engine === 'custom' ? session.config.agentId : ''); const agents = useAgentStore((state) => state.agents);
   const agent = engine === 'custom' ? look.name : AGENT[engine];
   const running = session.status === 'running' && session.runId !== null && chat.runId === session.runId;
-  const busy = chat.busy || (table !== null && threads.some((thread) => thread.busy));
+  const busy = chatWorking(chat, threads);
   // The message being written is kept by channel (chatDrafts), so maximising the tile or opening another page loses none of it.
   const [text, setText] = useState(() => chatDrafts.get(session.id)?.text ?? ''); const [images, setImages] = useState<ChatImage[]>(() => chatDrafts.get(session.id)?.images ?? []); const [error, setError] = useState('');
   useEffect(() => { if (text || images.length) chatDrafts.set(session.id, { text, images }); else chatDrafts.delete(session.id); }, [session.id, text, images]);
@@ -116,9 +116,9 @@ export function ChatView({ session }: { session: Session }) {
   /** Add to chat: a side answer, sent to this chat as the person's message (only when they press it). */
   const addToChat = async (message: string) => {
     if (!running || !window.codingHub) return;
-    chatSent(session.id, message, []); pinned.current = true;
+    const settles = !chatBusy(session.id); chatSent(session.id, message, []); pinned.current = true;
     const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId: session.runId!, text: withUndoNote(session.id, message), images: [] }).catch(() => null);
-    if (!result?.ok) chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.'); else undoNoteSent(session.id);
+    if (!result?.ok) chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.', settles); else undoNoteSent(session.id);
   };
   /** Requests Claude is waiting on in this chat (not at a table): a message written now declines them, saying why. */
   const declining = !table && declinesWithMessage(engine) && running ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
@@ -133,7 +133,8 @@ export function ChatView({ session }: { session: Session }) {
     const btw = asideable && !attached.length ? sideQuestion(message) : null;
     if (btw !== null) {
       if (!replied) { setError('Ask a side question once Claude has replied: it starts from the conversation so far.'); return; }
-      setText(''); const why = await aside(btw); if (why) setText((current) => current || message); return;
+      // Not asked (the side chat closed meanwhile, say): the question goes back in the box, kept by channel as the view may have closed.
+      setText(''); const why = await aside(btw); if (why) { setText((current) => current || message); const kept = chatDrafts.get(session.id); if (!kept?.text) chatDrafts.set(session.id, { text: message, images: kept?.images ?? [] }); } return;
     }
     // Claude waiting on an approval or a question: what is written declines it, and Claude is told it (T3 Code does so).
     // A message with images still goes as a message: it joins the reply once the request is answered.
@@ -150,17 +151,22 @@ export function ChatView({ session }: { session: Session }) {
     // @Codex, @Gemini or an added agent not at this chat yet (from 1.59.1): seated first, with the conversation so far, it
     // then answers this message alone. Not at a hierarchy table, whose seats keep their steps; and not while an agent
     // here is replying, since seating it would stop that reply.
+    // A saved table that is not open (a seat stopped): an @name for another agent stays in the box until it is reopened.
+    const closedWhy = hierarchy ? null : tableClosedFor(session.id, message); if (closedWhy) { setError(closedWhy); return; }
     const seating = hierarchy ? [] : agentsToSeat(session.id, message);
-    if (seating.length && (chat.busy || threads.some((thread) => thread.busy))) { setError(`Send this once the reply under way has finished: Trace then adds ${seating.length === 1 ? 'that agent' : 'those agents'} to this chat.`); return; }
-    chatSent(session.id, message, attached, !hierarchy); setText(''); setImages([]); pinned.current = true;
+    if (seating.length && busy) { setError(`Send this once the reply under way has finished: Trace then adds ${seating.length === 1 ? 'that agent' : 'those agents'} to this chat.`); return; }
+    // This chat shows as working only if the message is for its agent: not one for other seats ("@Codex …"), at a table or one opened for it.
+    // A refusal ends only the working state this message began, not a reply already under way (chatFailed).
+    const answering = !hierarchy && leadAnswers(session.id, message, seating); const settles = answering && !chatBusy(session.id);
+    chatSent(session.id, message, attached, answering); setText(''); setImages([]); pinned.current = true;
     // A message that was not taken goes back in the box (unless something new was written meanwhile), so nothing is lost.
     // Kept by channel too, as the view may have closed meanwhile.
     const restore = () => { const kept = chatDrafts.get(session.id); chatDrafts.set(session.id, { text: kept?.text || message, images: kept?.images.length ? kept.images : attached }); setText((current) => current || message); setImages((current) => current.length ? current : attached); };
-    if (seating.length) { const why = await seatAgents(session.id, seating); if (why) { chatFailed(session.id, why); restore(); return; } }
-    if (table || seating.length) { const failure = await tableRequest(session.id, { action: 'table-send', text: message, images: attached }); if (failure) { chatFailed(session.id, failure); restore(); } return; }
+    if (seating.length) { const why = await seatAgents(session.id, seating); if (why) { chatFailed(session.id, why, settles); restore(); return; } }
+    if (table || seating.length) { const failure = await tableRequest(session.id, { action: 'table-send', text: message, images: attached }); if (failure) { chatFailed(session.id, failure, settles); restore(); } return; }
     // After Undo or Redo the agent is told first, with this message (withUndoNote); the thread shows what was written.
     const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId: session.runId!, text: withUndoNote(session.id, message), images: attached }).catch(() => null);
-    if (!result?.ok) { chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.'); restore(); } else undoNoteSent(session.id);
+    if (!result?.ok) { chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.', settles); restore(); } else undoNoteSent(session.id);
   };
   /** Sets the table's level; Full access only once confirmed (the select shows the level in effect until then). */
   const choose = (level: PermissionLevel, confirmed = false) => {

@@ -29,10 +29,10 @@ const schema = z.discriminatedUnion('action', [
 ]);
 /**
  * A template keeps a Round Table's seats and settings, not its work: the task, plan, review record and waiting message
- * belong to the project it was saved from.
+ * belong to the project it was saved from, and so do the seats' catch-up notes.
  */
 function tableShape(workspace: SavedWorkspace) {
- for (const session of workspace.sessions) if (session.roundTable) { const { chain: _chain, findings: _findings, waiting: _waiting, waitingImages: _images, ...table } = session.roundTable; session.roundTable = table; }
+ for (const session of workspace.sessions) if (session.roundTable) { const { chain: _chain, findings: _findings, waiting: _waiting, waitingImages: _images, missed: _missed, ...table } = session.roundTable; session.roundTable = table; }
 }
 export class Workflows {
  private busy = false;

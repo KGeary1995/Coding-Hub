@@ -1,4 +1,4 @@
-import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState } from '../../../shared/chat';
+import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, MISSED_NOTE_LENGTH, MISSED_NOTES, type MissedNotes, type RoundTableState } from '../../../shared/chat';
 import { HubError } from '../cli/engine-adapter';
 import type { PermissionLevel, SeatEngine } from '../../../shared/types';
 import { apply, type Finding, findingsFor, makeRoomForFinding, MAX_FINDINGS, parseAnswers, parseFindings, unreadLines, unreadNotice } from '../../../shared/findings';
@@ -54,7 +54,9 @@ export const cut = (text: string) => text.length > RELAY_LIMIT ? `[… earlier p
 /** Messages kept per chat run, so a newcomer gets the recent ones word for word. */
 const RECENT = 8;
 /** The messages to other seats a seat keeps to catch up on (the newest; each is cut like a relayed answer). */
-const MISSED = 4;
+const MISSED = MISSED_NOTES;
+/** A catch-up note as kept, short enough to save with the table (MISSED_NOTE_LENGTH): its start, the person's message, stays. */
+const keepNote = (note: string) => note.length > MISSED_NOTE_LENGTH ? `${note.slice(0, MISSED_NOTE_LENGTH - 40)}\n[… the rest shortened by Trace]` : note;
 /** Whether two messages are for the same seats (null: every seat). */
 const sameSeats = (a: readonly object[] | null, b: readonly object[] | null) => a === b || (a !== null && b !== null && a.length === b.length && a.every((seat) => b.includes(seat)));
 /** Images in one message (chatRequestSchema). */
@@ -115,6 +117,15 @@ interface Table {
   act: boolean;
   /** The person's message went to these seats only (it began with their @names): they answer, with no discussion. */
   direct?: { seats: Seat[]; text: string } | null;
+  /**
+   * The current message's discussion ended before its rounds ran out (an @name turn, Stop, a failed turn, a joining
+   * summary): raising Rounds meanwhile does not start it again. Cleared by the person's next message.
+   */
+  over?: boolean;
+  /** The lead's joining summary ended in an error: it is not passed on as a summary (noSummary). */
+  summaryFailed?: boolean;
+  /** The lead's joining summary ended complete before any Stop: a Stop after it (a newcomer's old turn still ending) does not lose it. */
+  summarized?: boolean;
 }
 
 /**
@@ -168,7 +179,12 @@ export class RoundTables {
   private state(table: Table): RoundTableState {
     const partner = table.seats[1];
     return { seats: table.seats.map((seat) => ({ sessionId: seat.sessionId, runId: seat.runId, engine: seat.engine, ...(seat.agentName ? { agentName: seat.agentName } : {}), ...settings(seat) })), driverSeat: table.driver.sessionId,
-      partner: { sessionId: partner.sessionId, runId: partner.runId, engine: partner.engine }, driver: table.driver.engine, rounds: table.rounds, round: table.round, phase: table.phase, agreed: table.agreed, findings: table.findings.map((finding) => ({ ...finding })), ...(table.queued ? { waiting: table.queued.text, ...this.keptImages(table.queued.images), ...(table.kept ? { waitingKept: true } : {}) } : {}) };
+      partner: { sessionId: partner.sessionId, runId: partner.runId, engine: partner.engine }, driver: table.driver.engine, rounds: table.rounds, round: table.round, phase: table.phase, agreed: table.agreed, findings: table.findings.map((finding) => ({ ...finding })), ...(table.queued ? { waiting: table.queued.text, ...this.keptImages(table.queued.images), ...(table.kept ? { waitingKept: true } : {}) } : {}), ...this.missedState(table) };
+  }
+  /** The seats' catch-up notes not yet given, so the window saves them with the table and a restart keeps them. */
+  private missedState(table: Table): { missed?: MissedNotes[] } {
+    const missed = table.seats.flatMap((seat) => seat.missed?.length ? [{ session: seat.sessionId, notes: [...seat.missed] }] : []);
+    return missed.length ? { missed } : {};
   }
   /** A waiting message's images go with the saved table up to KEEP_IMAGES of base64; beyond that they are counted as dropped. */
   private keptImages(images: ChatImage[]) {
@@ -212,7 +228,7 @@ export class RoundTables {
    * the person set for each (the lead's own entry may be among them). `driver`: the seat that edits, by session id, or
    * an engine for the first seat of that agent.
    */
-  open(owner: number, leadRunId: string, seats: string | readonly SeatInput[], driver: string, rounds: number, saved: { findings?: Finding[]; waiting?: string; waitingImages?: ChatImage[]; rejoin?: boolean } = {}): RoundTableState {
+  open(owner: number, leadRunId: string, seats: string | readonly SeatInput[], driver: string, rounds: number, saved: { findings?: Finding[]; waiting?: string; waitingImages?: ChatImage[]; missed?: MissedNotes[]; rejoin?: boolean } = {}): RoundTableState {
     const inputs = leadFirst(leadRunId, typeof seats === 'string' ? [{ runId: seats }] : seats);
     if (inputs.some((input) => this.tableOf(input.runId))) throw new HubError('TABLE_TAKEN', 'One of these chats is already at a Round Table.');
     const runs = checkTable(this.host, owner, 'discussion', inputs);
@@ -220,6 +236,8 @@ export class RoundTables {
     const table: Table = { owner, lead, seats: made, driver: this.driverOf(made, driver), rounds: Math.max(0, Math.min(5, rounds)), round: 0, phase: 'idle', agreed: false, act: false, queued: null, recent: [...(this.recent.get(leadRunId) ?? [])], cwd: runs[0].cwd, findings: (saved.findings ?? []).slice(0, MAX_FINDINGS).map((finding) => ({ ...finding })), turnStart: null, reviewing: false, kept: false, halted: false };
     if (saved.waiting !== undefined || saved.waitingImages?.length) table.queued = { text: saved.waiting ?? '', images: (saved.waitingImages ?? []).slice(0, MAX_IMAGES) };
     table.kept = Boolean(table.queued);
+    // Catch-up notes kept through a restart go to their seats again, for their next message.
+    for (const { session, notes } of saved.missed ?? []) { const seat = made.find((each) => each.sessionId === session); if (seat && notes.length) seat.missed = notes.slice(-MISSED).map(keepNote); }
     this.tables.set(leadRunId, table); this.roles(table);
     // A seat still at work from before (a table closed while it worked) is stopped; nothing is sent to it until that
     // turn has ended.
@@ -262,7 +280,7 @@ export class RoundTables {
   }
   private ask(table: Table, text: string, images: ChatImage[]) {
     const to = this.to(table, text, false); if (to) { this.askDirect(table, to, text, images); return; }
-    table.round = 0; table.agreed = false; table.halted = false; table.phase = 'answering'; this.snapshot(table);
+    table.round = 0; table.over = false; table.agreed = false; table.halted = false; table.phase = 'answering'; this.snapshot(table);
     // With rounds to discuss in, nobody changes files yet: the driver does once the discussion is over.
     table.act = table.rounds > 0; this.roles(table);
     const first = table.act ? `\n\n[Trace Round Table] Discuss this first: say how you would handle it and what to watch for, and change no files yet. You will see what the ${table.seats.length === 2 ? 'other says' : 'others say'}; once the discussion is over, ${this.nameOf(table, table.driver)} carries it out.` : '';
@@ -270,10 +288,10 @@ export class RoundTables {
     const intros = new Map(table.seats.map((seat) => [seat, this.intro(table, seat)]));
     // The person's messages reach the agents from here, not from the window, so they are remembered here.
     for (const seat of table.seats) this.remember(seat.runId, { type: 'user', text, images: images.length });
-    for (const seat of table.seats) {
-      seat.busy = true; seat.text = ''; seat.answer = null;
-      this.host.send(seat.runId, `${intros.get(seat)}${this.catchUp(seat)}${text}${first}`, images);
-    }
+    // Every seat is busy before any is sent to: a seat whose chat already failed ends its turn inside send(), and the
+    // table must not settle (and lift the driver's read-only) while the seats after it are still to start.
+    for (const seat of table.seats) { seat.busy = true; seat.text = ''; seat.answer = null; }
+    for (const seat of table.seats) this.host.send(seat.runId, `${intros.get(seat)}${this.catchUp(seat)}${text}${first}`, images);
     this.publish(table);
   }
 
@@ -294,14 +312,15 @@ export class RoundTables {
    * with their next message (endDirect), so they are not left without what was said.
    */
   private askDirect(table: Table, to: Seat[], text: string, images: ChatImage[]) {
-    table.round = table.rounds; table.agreed = false; table.halted = false; table.phase = 'answering'; table.act = false; this.snapshot(table);
+    table.round = table.rounds; table.over = true; table.agreed = false; table.halted = false; table.phase = 'answering'; table.act = false; this.snapshot(table);
     table.direct = { seats: to, text }; this.roles(table);
     for (const seat of table.seats) { seat.answer = null; seat.text = ''; this.remember(seat.runId, { type: 'user', text, images: images.length }); }
     const others = table.seats.filter((seat) => !to.includes(seat));
+    // All busy before any is sent to (as in ask).
+    for (const seat of to) seat.busy = true;
     for (const seat of to) {
       const also = to.filter((other) => other !== seat);
       const intro = this.intro(table, seat);
-      seat.busy = true;
       this.host.send(seat.runId, `${intro}${this.catchUp(seat)}${text}\n\n[Trace Round Table] The person wrote this to you${also.length ? ` and ${this.whom(table, also)}` : ''} only: answer it. ${this.whom(table, others)} ${others.length === 1 ? 'does' : 'do'} not answer this one, and there is no discussion round after it.`, images);
     }
     this.notice(table, `Sent to ${this.whom(table, to)} only. ${others.length === 1 ? 'The other seat sees' : 'The others see'} it, and the answer, with ${others.length === 1 ? 'its' : 'their'} next message.`);
@@ -312,12 +331,20 @@ export class RoundTables {
     const direct = table.direct; if (!direct) return; table.direct = null;
     const answers = direct.seats.map((seat) => `${this.nameOf(table, seat)} answered:\n\n${cut(seat.answer || '(no answer)')}`).join('\n\n');
     const note = `[Trace Round Table · while you waited] The person wrote to ${this.whom(table, direct.seats)} only:\n\n${cut(direct.text)}\n\n${answers}`;
-    for (const seat of table.seats) if (!direct.seats.includes(seat)) seat.missed = [...(seat.missed ?? []), note].slice(-MISSED);
+    for (const seat of table.seats) if (!direct.seats.includes(seat)) seat.missed = [...(seat.missed ?? []), keepNote(note)].slice(-MISSED);
   }
   /** The newcomers' summary of a conversation under way, given with their first message (catchUp). */
   private joinNote(table: Table, summary: string) {
     const recent = table.recent.slice(-RECENT).join('\n\n');
-    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [`You are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}${recent ? `\n\nThe latest messages:\n\n${recent}` : ''}`];
+    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [keepNote(`You are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}${recent ? `\n\nThe latest messages:\n\n${recent}` : ''}`)];
+  }
+  /**
+   * The lead's summary failed or was stopped: what it wrote is no summary and is not passed on. The newcomers get the
+   * latest messages from before it with their next message, and are told the summary could not be written.
+   */
+  private noSummary(table: Table) {
+    table.summaryFailed = false; const recent = table.recent.slice(-RECENT).join('\n\n');
+    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [keepNote(`You are joining a conversation already under way. ${this.nameOf(table, table.lead)} could not write a summary of it for you${table.halted ? ' (it was stopped)' : ''}.${recent ? ` The latest messages:\n\n${recent}` : ''}`)];
   }
   /** What a seat missed (endDirect), given once, before its next message. */
   private catchUp(seat: Seat) {
@@ -348,6 +375,9 @@ export class RoundTables {
   /** A message kept from before a restart: sent now (to every seat, once they are free), or dropped. */
   waiting(leadRunId: string, send: boolean) {
     const table = this.leading(leadRunId); if (!table.queued) return this.state(table);
+    // Its @names were checked against the seats before the restart: a seat since removed or renamed refuses it (it stays
+    // kept, to drop), rather than it going to everyone.
+    if (send) { const found = mentionedSeats(table.queued.text, table.seats, seatNames(table.seats, 'discussion')); if (found && 'unknown' in found) throw new HubError('TABLE_NAME', `The waiting message is for @${found.unknown}, and no seat at this Round Table is called that now. Drop it, and write it again to the seats there are.`); }
     table.kept = false;
     if (!send) { table.queued = null; this.publish(table); return this.state(table); }
     if (!this.busy(table) && !table.reviewing) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); }
@@ -395,7 +425,7 @@ export class RoundTables {
    * all as soon as they have stopped (it was shown as sent, so it is not dropped).
    */
   stop(leadRunId: string) {
-    const table = this.leading(leadRunId); table.round = table.rounds; table.halted = true; table.act = false;
+    const table = this.leading(leadRunId); table.round = table.rounds; table.over = true; table.halted = true; table.act = false;
     for (const seat of table.seats) if (seat.busy) this.host.interrupt(seat.runId);
     table.phase = this.busy(table) ? table.phase : 'idle'; this.publish(table);
   }
@@ -443,17 +473,21 @@ export class RoundTables {
     // The end of a turn from before this table opened, or of one aside: the seat is free, and a message waiting for it goes now.
     if (seat.stale || seat.aside) {
       seat.busy = false; seat.stale = false; seat.aside = false; seat.text = '';
-      if (!this.busy(table) && !table.reviewing && table.queued && !table.kept) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); }
-      // The newcomer's old turn ended after the lead's summary came in: the summary goes to it now.
-      else if (!this.busy(table) && table.phase === 'joining') this.settle(table, table.lead);
+      // The newcomer's old turn ended after the lead's summary came in: the summary goes to it now (with a message
+      // waiting, as the note before it: settle's joining branches).
+      if (!this.busy(table) && table.phase === 'joining') this.settle(table, table.lead);
+      else if (!this.busy(table) && !table.reviewing && table.queued && !table.kept) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); }
       else { if (!this.busy(table) && table.phase !== 'joining') table.phase = 'idle'; this.publish(table); }
       return null;
     }
     seat.busy = false; seat.answer = seat.text.trim(); seat.text = '';
     // A turn that failed (a usage limit, an API error) or was interrupted from the tile, not one the table's Stop ended,
     // ends the discussion: the others are not sent "(no answer)" for every round left. Worded to fit either cause.
+    // The lead's joining summary failed: remembered, since a newcomer's old turn may settle the table later (stale branch).
+    if (event.isError && table.phase === 'joining' && seat === table.lead) table.summaryFailed = true;
+    else if (table.phase === 'joining' && seat === table.lead && !table.halted) table.summarized = true;
     if (event.isError && !table.halted) {
-      table.round = table.rounds; table.act = false;
+      table.round = table.rounds; table.over = true; table.act = false;
       this.notice(table, `${this.nameOf(table, seat)} ended its turn early, so the Round Table discussion ends here${event.error ? `: ${event.error}` : '.'}`);
     }
     this.settle(table, seat, event.isError);
@@ -465,19 +499,26 @@ export class RoundTables {
     if (this.busy(table)) { this.publish(table); return; }
     // A message waited while the lead summed up (an @name that seated an agent, from 1.59.1): the newcomers get the
     // summary and the latest messages with it, as they would have before their first message.
+    // A Stop pressed after the summary was complete stops no summary: only one it cut short is not passed on.
+    const unsummed = table.phase === 'joining' && ((table.halted && !table.summarized) || failed || table.summaryFailed === true);
     if (table.phase === 'joining' && table.queued && !table.kept) {
-      if (!table.halted && !failed) this.joinNote(table, seat.answer || '(no summary)');
+      if (unsummed) this.noSummary(table); else this.joinNote(table, seat.answer || '(no summary)');
       const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return;
     }
     if (table.phase === 'joining') {
-      // Stop, or a failed summary, leaves the newcomers unbriefed (a later message briefs them) instead of starting them anyway.
-      if (table.halted || failed) { table.phase = 'idle'; this.publish(table); return; }
+      // Stop, or a failed summary, does not start the newcomers: their next message brings the latest messages instead.
+      if (unsummed) { this.noSummary(table); table.phase = 'idle'; this.publish(table); return; }
       const summary = seat.answer || '(no summary)';
+      // Stopped after the summary was complete: it goes with their next message, and nobody is started.
+      if (table.halted) { this.joinNote(table, summary); table.lead.answer = null; table.phase = 'idle'; this.publish(table); return; }
       const recent = table.recent.slice(-RECENT).join('\n\n');
-      table.phase = 'answering'; table.round = table.rounds;
-      for (const each of table.seats) {
-        if (each === table.lead || each.briefed) continue;
-        each.briefed = true; each.newcomer = false; each.busy = true;
+      table.phase = 'answering'; table.round = table.rounds; table.over = true;
+      // The summary is no answer: the review record must not read it (a FINDING line in it would become a finding).
+      table.lead.answer = null;
+      // All busy before any is sent to (as in ask).
+      const joining = table.seats.filter((each) => each !== table.lead && !each.briefed);
+      for (const each of joining) { each.briefed = true; each.newcomer = false; each.busy = true; }
+      for (const each of joining) {
         this.host.send(each.runId, `${this.brief(table, each)}\n\nYou are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}\n\nThe latest messages:\n\n${recent}\n\nSay briefly that you are caught up and anything you would add. Wait for the person's next message before changing anything.`, []);
       }
       this.publish(table); return;
@@ -510,7 +551,7 @@ export class RoundTables {
     const answers = table.seats.map((seat) => seat.answer ?? '');
     // The driver's own last turn is not part of the discussion: whether they agreed stays as the discussion left it.
     if (table.phase !== 'acting') table.agreed = table.round > 0 && answers.every((answer) => AGREES.test(answer));
-    if (table.phase === 'acting' || table.agreed || table.round >= table.rounds || answers.every((answer) => !answer)) {
+    if (table.phase === 'acting' || table.agreed || table.over || table.round >= table.rounds || answers.every((answer) => !answer)) {
       // Stop, a failed turn or no answer at all ends it without the work; so does a table that lost its rounds meanwhile.
       if (table.act && !table.halted && answers.some(Boolean)) { this.carryOut(table); return; }
       table.act = false; this.roles(table); table.phase = 'idle'; this.publish(table); return;
@@ -518,10 +559,11 @@ export class RoundTables {
     table.round++; table.phase = 'discussing'; this.snapshot(table);
     // Every answer is read before any seat starts its next turn (which clears its answer).
     const given = new Map(table.seats.map((seat) => [seat, seat.answer]));
+    // All busy before any is sent to (as in ask).
+    for (const each of table.seats) { each.busy = true; each.answer = null; each.text = ''; }
     for (const each of table.seats) {
       const relayed = this.relayed(table, each, given);
       const intro = this.intro(table, each);
-      each.busy = true; each.answer = null; each.text = '';
       const waiting = findingsFor(table.findings, each === table.driver ? 'driver' : 'reviewer');
       this.host.send(each.runId, `${intro}${this.catchUp(each)}[Trace Round Table · round ${table.round} of ${table.rounds}] ${relayed}\n\n${waiting ? `${waiting}\n\n` : ''}Reply briefly: agree, disagree or add what is missing. If you fully agree and have nothing to add, reply with exactly AGREE.`, []);
     }

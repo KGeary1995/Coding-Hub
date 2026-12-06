@@ -20,7 +20,7 @@ import type { ChannelEngine } from '../shared/types';
 import { PAIRING_PREFIX, type ChannelControl, type ChannelTranscript, type RemoteChannel, type RemoteChannelChange, type RemoteMe, type RemoteTask } from '../shared/remote';
 import { modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, chat, control, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { dictationSupported, startDictation, withSpoken } from '../src/runtime/dictation';
@@ -207,9 +207,9 @@ function listen(sessionId: string | null) {
     showEmpty();
     // On its own computer, the phone picks up keys to the others, so it can still reach them when this one is off.
     if (value && !target.id) void collectKeys().catch(() => {});
-    // Opened while the computer could not be reached, the phone did not know what it may do (start, stop, + Channel)
-    // until the list was opened again: it asks once a connection is made (1.31.4).
-    if (value && !me) void whoAmI().then((found) => { me = found; if (!current) renderList(); else renderChannel(); }).catch(() => {});
+    // What the phone may do (start, stop, + Channel) is asked at every connection: before 2026-12-06 only while unknown
+    // (1.31.4), so it stayed the first computer's after a failover, or as it was before a setting changed while away.
+    if (value) void meOn(target).then((found) => { if (!found || JSON.stringify(found) === JSON.stringify(me)) return; me = found; if (!current) renderList(); else renderChannel(); }).catch(() => {});
   }, () => showPair('This phone was removed on the computer. Pair it again to continue.'));
 }
 

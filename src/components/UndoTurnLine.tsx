@@ -10,7 +10,8 @@ import { ConfirmStep } from './ConfirmStep';
 /** The question before Undo or Redo: what happens, how many files change, and who else works in that folder. */
 export function undoQuestion(channel: number, redo: boolean, preview: UndoPreview) {
   const others = preview.others.length ? ` ${preview.others.join(' and ')} also ${preview.others.length === 1 ? 'works' : 'work'} in this folder; ${preview.others.length === 1 ? 'its' : 'their'} changes go back too.` : '';
-  return `${redo ? 'Put the files back as they were before the undo?' : `Put the files back as they were before CH${channel}'s last turn?`} ${preview.files} ${preview.files === 1 ? 'file changes' : 'files change'}.${others}`;
+  const question = redo ? 'Put the files back as they were before the undo?' : preview.between ? `Put the files back as they were when CH${channel}'s last turn ended? They were changed since, by you, another channel or a pull, not by that turn.` : `Put the files back as they were before CH${channel}'s last turn?`;
+  return `${question} ${preview.files} ${preview.files === 1 ? 'file changes' : 'files change'}.${others}`;
 }
 
 /** Undo last turn (1.39.0) on an agent's tile: Undo, or Redo after an undo, each asking first with what it changes. */

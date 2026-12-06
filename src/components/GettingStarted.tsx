@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CircleCheck, Circle, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { hubCall, useHubStore } from '../state/hub-store';
+import { updatePreferences, useHubStore } from '../state/hub-store';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { useAutoCheckStore } from '../state/auto-check-store';
 import { openProjectFolder } from './shell/Topbar';
@@ -31,7 +31,7 @@ export function GettingStarted() {
   const checked = useAutoCheckStore((state) => state.ran);
   const { turned, phoneSeen, open } = useGuideStore(); const [error, setError] = useState('');
   if (!loaded || seen || view !== 'workspace') return null;
-  const hide = () => { const preferences = { ...useHubStore.getState().preferences, guideSeen: true }; void hubCall({ action: 'save-preferences', preferences }).then(() => useHubStore.getState().setPreferences(preferences), (e: Error) => setError(e.message)); };
+  const hide = () => { void updatePreferences({ guideSeen: true }).catch((e: Error) => setError(e.message)); };
   const steps = guideSteps({ root, running, turned, checked, phoneSeen });
   const left = steps.filter((step) => !step.done).length;
   return <aside className="getting-started" aria-label="Getting started">
@@ -51,6 +51,5 @@ export function GettingStarted() {
 
 /** Shows the guide again (the command menu's entry). */
 export function showGettingStarted() {
-  const preferences = { ...useHubStore.getState().preferences, guideSeen: false };
-  void hubCall({ action: 'save-preferences', preferences }).then(() => { useHubStore.getState().setPreferences(preferences); useGuideStore.setState({ open: true }); useWorkspaceStore.getState().setView('workspace'); }).catch(() => {});
+  void updatePreferences({ guideSeen: false }).then(() => { useGuideStore.setState({ open: true }); useWorkspaceStore.getState().setView('workspace'); }).catch(() => {});
 }

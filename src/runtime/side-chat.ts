@@ -47,16 +47,20 @@ export async function askAside(leadId: string, question = ''): Promise<string | 
   const id = `${SIDE_CHAT_PREFIX}${crypto.randomUUID()}`;
   setSide(leadId, { id, runId: null, status: 'starting', leadRunId: lead.runId, error: null });
   const result = await window.codingHub.startSession({ sessionId: id, cwd: lead.runningCwd, config: sideConfig(lead.config, conversation), cols: 80, rows: 24 }).catch(() => null);
-  if (sideOf(leadId)?.id !== id) { if (result?.ok) void window.codingHub.stopSession({ sessionId: id, runId: result.value.runId }).catch(() => {}); return null; }
+  // Closed while it started: a question for it was not asked, and saying so lets the box keep it (it was cleared as sent).
+  if (sideOf(leadId)?.id !== id) { if (result?.ok) void window.codingHub.stopSession({ sessionId: id, runId: result.value.runId }).catch(() => {}); return question.trim() ? NOT_ASKED : null; }
   if (!result?.ok) { updateSide(leadId, { status: 'exited', error: result?.error.message ?? 'The side chat could not start.' }); return result?.error.message ?? 'The side chat could not start.'; }
   // The started event usually comes first; if not, the run is taken up here.
   if (sideOf(leadId)?.status === 'starting') sideEvent({ type: 'started', ...result.value });
   return question ? sendAside(leadId, question) : null;
 }
+/** Why a question was not asked: its side chat closed (or stopped) first. */
+const NOT_ASKED = 'The side chat closed before the question was asked. Ask it again.';
 /** Asks the open side chat a question; shown at once, and as failed if Claude did not take it. */
 export async function sendAside(leadId: string, text: string): Promise<string | null> {
   const side = sideOf(leadId); const message = text.trim();
-  if (!side?.runId || side.status !== 'running' || !message || !window.codingHub) return side?.status === 'starting' ? 'The side chat is still starting.' : null;
+  if (!message) return null;
+  if (!side?.runId || side.status !== 'running' || !window.codingHub) return side?.status === 'starting' ? 'The side chat is still starting.' : NOT_ASKED;
   chatSent(side.id, message, []);
   const result = await window.codingHub.chat({ action: 'send', sessionId: side.id, runId: side.runId, text: message, images: [] }).catch(() => null);
   if (result?.ok) return null;

@@ -15,6 +15,7 @@ import { loadTasks, OUTCOME_TEXT, refreshTaskWatch, removeTask, saveTask, sendTa
 import { isAgentConfig } from '../../shared/types';
 import { ConfirmStep } from './ConfirmStep';
 import { ScheduledJobsCard } from './ScheduledJobsCard';
+import { useDraft } from '../state/drafts';
 import { channelDirectory } from '../state/channel-names';
 
 const EMPTY_FORM = { id: '', title: '', details: '', sessionId: '', directory: '', files: '', notes: '', verificationId: '' };
@@ -58,7 +59,8 @@ function TaskEverything({ task, channel, changed, check }: { task: Task; channel
 export function TasksPanel() {
   const { sessions, rootDirectory } = useWorkspaceStore();
   const { tasks, watch, draftFor, error } = useTaskStore();
-  const [form, setForm] = useState(EMPTY_FORM); const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false); const [note, setNote] = useState('');
+  // The form outlives the page (useDraft): opening another page or view and coming back keeps what was written.
+  const [form, setForm] = useDraft('tasks:form', EMPTY_FORM); const [open, setOpen] = useDraft('tasks:open', false); const [busy, setBusy] = useState(false); const [note, setNote] = useState('');
   /** A new worktree whose dependencies are installing (Start in worktree), and a setup that failed: its channel started anyway. */
   const [settingUp, setSettingUp] = useState<ManagedWorktree | null>(null); const [setupFailed, setSetupFailed] = useState<{ text: string; output?: string } | null>(null);
   /** The task whose Remove was pressed: removing has no undo, so it asks first. */

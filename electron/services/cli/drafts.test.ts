@@ -74,3 +74,13 @@ describe('hold while typing', () => {
     expect(told).toEqual(['That channel is not running.']);
   });
 });
+
+describe('messages sent together', () => {
+  it('are typed one after another, never into the same line, and a failed one does not hold the next', async () => {
+    const steps: string[] = []; let failFirst = true;
+    const drafts = new Drafts({ deliver: async (_sessionId, text) => { steps.push(`start ${text}`); await new Promise((resolve) => setTimeout(resolve, 20)); steps.push(`end ${text}`); if (failFirst) { failFirst = false; throw new Error('gone'); } }, ready: () => true });
+    const first = drafts.send('s1', 'one'); const second = drafts.send('s1', 'two');
+    await expect(first).rejects.toThrow('gone'); await expect(second).resolves.toBe('sent');
+    expect(steps).toEqual(['start one', 'end one', 'start two', 'end two']);
+  });
+});

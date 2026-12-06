@@ -56,6 +56,11 @@ describe('a herdr-core terminal (no hc needed)', () => {
     let seen = ''; pty.onData((text) => { seen += text; }); const exit = await new Promise((resolve) => pty.onExit(resolve));
     expect(exit).toEqual({ exitCode: 4 }); expect(seen).toBe('last screen');
   });
+  it('says the runs it kept are unknown, not none, when hc cannot be reached (auto-memory then removes no file)', async () => {
+    const terminals = new HerdrTerminals(path.join(os.tmpdir(), `no-hc-${randomUUID()}`, 'hc'));
+    await expect(terminals.keptRuns()).rejects.toThrow(); await expect(terminals.keptRuns()).rejects.toThrow();
+    terminals.close();
+  });
 });
 
 // Codex's audit of the trial (2026-11-27), each against a real hc.

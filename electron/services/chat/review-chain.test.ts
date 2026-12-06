@@ -122,6 +122,17 @@ describe('hierarchy Round Table', () => {
     expect(sent.at(-1)).toMatchObject({ runId: BUILDER }); expect(sent.at(-1)!.text).toContain('[The person answers] Use SQLite.'); expect(last().chain!.step).toBe('implementing');
     await reply(BUILDER, 'Done with SQLite.'); expect(last().chain!.step).toBe('reviewing');
   });
+  it('keeps a task from Tasks waiting, not taken as the answer to a blocked seat or as a note on the plan', async () => {
+    const task = `Task t-0123abcd: Add a header. ${SIGNAL_INSTRUCTION}`;
+    const { chains, sent, reply, last } = setup(); chains.open(1, BUILDER, legacySeats(REVIEWER, PLANNER)); chains.send(BUILDER, 'Task', []); await reply(PLANNER, 'Plan\nPLAN READY');
+    const before = sent.length; chains.send(BUILDER, task, []);
+    expect(sent).toHaveLength(before); expect(last().chain).toMatchObject({ step: 'plan-review', nextTasks: [task] });
+    chains.plan(BUILDER, true); await reply(BUILDER, 'TASK BLOCKED: Which database?'); const blocked = sent.length;
+    chains.send(BUILDER, task, []);
+    expect(sent).toHaveLength(blocked); expect(last().chain).toMatchObject({ step: 'stopped', blocked: 'builder', nextTasks: [task, task] });
+    // The person's own answer still goes to the builder.
+    chains.send(BUILDER, 'Use SQLite.', []); expect(sent.at(-1)!.text).toContain('[The person answers] Use SQLite.');
+  });
   it('saves a waiting message\u2019s images with the table, as a discussion table does', () => {
     const { chains, last } = setup(); chains.open(1, BUILDER, legacySeats(REVIEWER, PLANNER)); chains.send(BUILDER, 'Task', []);
     const image = { mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' }; chains.send(BUILDER, 'See this.', [image]);

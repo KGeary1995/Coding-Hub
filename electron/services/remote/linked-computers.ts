@@ -19,11 +19,15 @@ export interface AdvertisedComputer { id: string; name: string; url: string | nu
 export interface RelaySink { output(sessionId: string, runId: string, data: string): void; resize(sessionId: string, runId: string, cols: number, rows: number): void; changed(): void; chat?(envelope: ChatEnvelope): void }
 
 const FILE = 'linked-computers.json';
-/** Computers the person unlinked: never linked again without a code. */
-const DECLINED = 'linked-computers-declined.json';
 /** Phones removed here whose key a linked computer has not yet been told to forget (it was off): per link id, the phones' ids (relayKey), never a token. */
 const REVOKED = 'linked-revocations.json';
 const revokedSchema = z.record(z.uuid(), z.array(z.string().max(100)).max(100));
+/**
+ * Computers unlinked here while they could not be told (off, asleep): the key, kept only to tell them with api/unpair
+ * once they answer, which also withdraws every phone key they gave through this one. Until then their owed revocations
+ * (REVOKED) are kept too.
+ */
+const UNLINKING = 'linked-unlinking.json';
 const linkSchema = z.object({ id: z.uuid(), name: z.string().min(1).max(100), url: z.string().max(500), token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), linkedAt: z.iso.datetime() }).strict();
 type Link = z.infer<typeof linkSchema>;
 /** The most computers one Trace links. */
@@ -66,6 +70,14 @@ export function linkableAddress(value: string | null): string | null {
   const ok = url.protocol === 'https:' && host.endsWith('.ts.net') || url.protocol === 'http:' && (host === '127.0.0.1' || host === 'localhost');
   return ok && !url.username && !url.password ? `${url.protocol}//${url.host}/` : null;
 }
+/**
+ * An origin the phone app served by another of the person's computers may call this one from: that computer's tailnet
+ * HTTPS name only. Never loopback, which linkableAddress takes for tests: a record in the Drive folder naming
+ * `http://localhost:<port>` would otherwise let a web page on that local port read this computer's answers.
+ */
+export function siblingOrigin(value: string | null): string | null {
+  const url = linkableAddress(value); return url?.startsWith('https://') ? url.replace(/\/$/, '').toLowerCase() : null;
+}
 /** The tailnet a Tailscale HTTPS name belongs to (`tail1234.ts.net` for `desk.tail1234.ts.net`); null for any other address. */
 export function tailnetOf(url: string): string | null {
   const host = new URL(url).hostname.toLowerCase(); return host.endsWith('.ts.net') ? host.slice(host.indexOf('.') + 1) : null;
@@ -96,11 +108,13 @@ export class LinkedComputers implements RemoteRelay {
   /** Computers that removed this computer's key, kept listed (with a code box) until linked again. */
   private removed = new Map<string, { name: string; url: string }>();
   private discovering: Promise<void> | null = null;
+  /** Tests only (two Traces on one computer): an address from Drive may be this computer's loopback. */
+  static loopback = false;
   /** This computer's tailnet, as its peers' names give it (`tail1234.ts.net`); empty until they have been read. */
   private tailnets = new Set<string>();
   /** The HTTPS addresses of the person's online computers on the tailnet (`tailscalePeers`); none until set. */
   peers: () => Promise<string[]> = async () => [];
-  /** This computer's own tailnet, from its Tailscale name: known with no other computer online and with auto-link off. */
+  /** This computer's own tailnet, from its Tailscale name: known with no other computer online. */
   tailnet: () => string | null = () => null;
   /** Linked computers' chat events, for their tabs in the desktop window (only while a tab is open). */
   chatEvents: (event: LinkedChatEvent) => void = () => {};
@@ -137,7 +151,7 @@ export class LinkedComputers implements RemoteRelay {
   }
   /** No room for `id` (a computer linked already is only updated, so it always has room). */
   private full(id: string, links = this.links()) { return links.filter((item) => item.id !== id).length >= LINK_LIMIT; }
-  start() { for (const link of this.links()) this.connect(link); }
+  start() { for (const link of this.links()) this.connect(link); void this.farewells(); }
   stop() { this.stopActive(); for (const connection of this.connections.values()) this.disconnect(connection); this.connections.clear(); }
 
   status(): LinkedComputer[] {
@@ -152,10 +166,12 @@ export class LinkedComputers implements RemoteRelay {
   }
   /**
    * An address from Drive or the tailnet, used only on this computer's own tailnet once that is known: anyone who can
-   * write the Drive folder could otherwise name another tailnet's public Funnel address to receive a code.
+   * write the Drive folder could otherwise name another tailnet's public Funnel address to receive a code. Never
+   * loopback (as siblingOrigin): a record naming `http://localhost:<port>` was asked who it is, and sent a typed link code,
+   * so whatever listens on that local port received it.
    */
   private trusted(value: string | null) {
-    const url = linkableAddress(value); if (!url) return null;
+    const url = linkableAddress(value); if (!url || !LinkedComputers.loopback && !url.startsWith('https://')) return null;
     const own = this.tailnet(); const tailnets = own ? new Set([own]) : this.tailnets;
     const tailnet = tailnetOf(url); return !tailnet || !tailnets.size || tailnets.has(tailnet) ? url : null;
   }
@@ -183,7 +199,7 @@ export class LinkedComputers implements RemoteRelay {
     }
     if (body.computer?.id && body.computer.id !== id) { await this.handBack(url, body.token); throw new HubError('LINK_MISMATCH', 'That address answered as a different computer. Sync now on both computers and try again.'); }
     await this.keepNew({ id, name: computer.name, url, token: body.token, linkedAt: new Date().toISOString() });
-    this.declined(id, false); this.removed.delete(id);
+    this.removed.delete(id); this.unlinking({ done: id });
     return this.status();
   }
   /** Gives a key back to the computer that made it, which then forgets this one (best effort: it can be removed there). */
@@ -215,23 +231,19 @@ export class LinkedComputers implements RemoteRelay {
   private sendRevocations(link: Link) {
     return Promise.allSettled(this.owed(link.id).map(async (relayKey) => { await this.request(link, 'api/phone-key/revoke', { method: 'POST', body: JSON.stringify({ relayKey }), signal: AbortSignal.timeout(5000) }); this.owed(link.id, { done: relayKey }); }));
   }
-  private declined(id?: string, add?: boolean): Set<string> {
-    const ids = new Set(load(this.root, DECLINED, z.array(z.uuid()).max(100), []));
-    if (id && add !== undefined && ids.has(id) !== add) { if (add) ids.add(id); else ids.delete(id); save(this.root, DECLINED, [...ids].slice(-100)); }
-    return ids;
-  }
-
   /**
-   * Finds the person's other computers on the tailnet and in Drive, and links each one that agrees without a code: the
-   * same Tailscale login on both, auto-link on there, and a Trace new enough to answer. Others stay listed, to link with
-   * a code. Each address is asked who it is first, so a computer is never keyed under another one's identity.
+   * Finds the person's other computers on the tailnet and in Drive, to list them for linking with a code: none is ever
+   * linked without one (owner's decision, 2026-12-06). Each address is asked who it is first, so a computer is never
+   * listed, or its key moved, under another one's identity.
    */
-  autoLink(): Promise<void> {
-    this.discovering ??= this.discover().finally(() => { this.discovering = null; });
+  discover(): Promise<void> {
+    // Also a moment to tell computers unlinked while they were off.
+    void this.farewells();
+    this.discovering ??= this.find().finally(() => { this.discovering = null; });
     return this.discovering;
   }
-  private async discover() {
-    const self = this.self(); const links = this.links(); const declined = this.declined();
+  private async find() {
+    const self = this.self(); const links = this.links();
     const peers = new Set((await this.peers().catch(() => [] as string[])).map(linkableAddress).filter((url): url is string => Boolean(url)));
     const tailnets = new Set([...peers].map(tailnetOf).filter((tailnet): tailnet is string => Boolean(tailnet))); if (tailnets.size) this.tailnets = tailnets;
     const addresses = new Set([...peers, ...this.advertised().map((item) => this.trusted(item.url)).filter((url): url is string => Boolean(url))]);
@@ -245,15 +257,8 @@ export class LinkedComputers implements RemoteRelay {
         const known = this.found.get(id.data); if (known?.url !== url || known.name !== name.data) { this.found.set(id.data, { id: id.data, name: name.data, url }); changed = true; }
         // A linked computer whose tailnet name changed keeps its key, moved to the new name only as Tailscale lists it.
         const link = links.find((item) => item.id === id.data);
-        if (link && link.url !== url && peers.has(url)) { this.keep({ ...link, url }); return; }
-        if (declined.has(id.data) || links.some((item) => item.id === id.data && item.url === url)) return;
-        // With no room, it is not asked: each ask makes a key there and tells the person a computer linked to it.
-        if (this.full(id.data, links)) return;
-        const response = await this.fetcher(new URL('api/auto-link', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: self.name.slice(0, 60), machineId: self.id }), signal: AbortSignal.timeout(15000) });
-        const body = await response.json().catch(() => ({})) as { token?: string; device?: { kind?: string }; computer?: { id?: string } };
-        if (!response.ok || !body.token || body.device?.kind !== 'computer' || body.computer?.id !== id.data) return;
-        await this.keepNew({ id: id.data, name: name.data, url, token: body.token, linkedAt: new Date().toISOString() });
-      } catch { /* Off, asleep, or a Trace without auto-link: it can still be linked with a code. */ }
+        if (link && link.url !== url && peers.has(url)) this.keep({ ...link, url });
+      } catch { /* Off, asleep, or an older Trace: it can still be linked with a code at the address Drive gives. */ }
     }));
     if (changed) this.notify();
   }
@@ -268,12 +273,33 @@ export class LinkedComputers implements RemoteRelay {
   async unlink(id: string): Promise<LinkedComputer[]> {
     const links = this.current(); const link = links.find((item) => item.id === id); if (!link) return this.status();
     const connection = this.connections.get(id); if (connection) { this.disconnect(connection); this.connections.delete(id); }
-    save(this.root, FILE, links.filter((item) => item.id !== id)); this.declined(id, true); this.owed(id, { all: true });
-    // Best effort: the other computer forgets this one's key too. If it is off, remove it there later.
-    try { await this.request(link, 'api/unpair', { method: 'POST', body: '{}', signal: AbortSignal.timeout(5000) }); } catch { /* Unreachable. */ }
+    save(this.root, FILE, links.filter((item) => item.id !== id));
+    // The other computer forgets this one's key too; one that is off is told when it next answers (`farewells`).
+    if (!await this.farewell(link)) this.unlinking({ add: link });
     this.notify(); this.sink.changed();
     return this.status();
   }
+  private unlinking(change?: { add?: Link; done?: string }): Link[] {
+    let list: Link[] = []; try { list = load(this.root, UNLINKING, z.array(linkSchema).max(LINK_LIMIT * 2), []); } catch { /* Unreadable: none to tell. */ }
+    if (change && (change.add || list.some((item) => item.id === change.done))) {
+      list = [...list.filter((item) => item.id !== (change.add?.id ?? change.done)), ...(change.add ? [change.add] : [])].slice(-LINK_LIMIT * 2);
+      try { save(this.root, UNLINKING, list); } catch { /* Told again, or kept, next time. */ }
+    }
+    return list;
+  }
+  /**
+   * Tells a computer unlinked here to forget this one's key (api/unpair), which takes every phone key it gave through
+   * this one with it: then nothing is owed to it any more. True once it has answered, or no longer knows the key.
+   */
+  private async farewell(link: Link) {
+    try { await this.request(link, 'api/unpair', { method: 'POST', body: '{}', signal: AbortSignal.timeout(5000) }); }
+    catch (error) { if (!(error instanceof HubError && error.code === 'LINK_REVOKED')) return false; }
+    // Linked again meanwhile, it moved those phones to the new key: what is owed is then sent over the new link.
+    if (!this.links().some((item) => item.id === link.id)) this.owed(link.id, { all: true });
+    this.unlinking({ done: link.id }); return true;
+  }
+  /** Tells each computer unlinked while it was off, once it answers. */
+  private farewells() { return Promise.allSettled(this.unlinking().map((link) => this.farewell(link))); }
 
   /**
    * Both callers, the window's 'linked-input' and a phone's keys (write), pass INPUT_TIMEOUT: each drops what is queued
@@ -570,7 +596,7 @@ export class LinkedComputers implements RemoteRelay {
     const { link } = connection; this.disconnect(connection); this.connections.delete(link.id);
     // A list that cannot be saved now keeps the dead key: the next start finds it removed again.
     try { save(this.root, FILE, this.current().filter((item) => item.id !== link.id)); } catch { /* Kept for now. */ }
-    this.declined(link.id, true); this.owed(link.id, { all: true });
+    this.owed(link.id, { all: true });
     this.removed.set(link.id, { name: link.name, url: link.url });
     this.notify(); this.sink.changed();
   }

@@ -50,7 +50,9 @@ and input carry raw bytes.
 | DRAIN | Trace | take no new terminals; exit once the last one ends (used when updating) |
 
 **Back-pressure:** the runner queues at most 8 MB per terminal for Trace (herdr's figure). Beyond that it keeps reading
-the program, into the tail only, and tells Trace it skipped output, so Trace rebuilds that screen from the tail. Phones and
+the program, into the tail only, and tells Trace it skipped output, so Trace rebuilds that screen from the tail. From
+1.59.2 Trace holds that terminal's output from the skip until the tail comes: what arrived before the tail is in it and
+is dropped, and what arrived after it (in the same chunk too) is drawn after the redraw, not wiped by it. Phones and
 linked tiles keep getting the latest screen from Trace's mirrors, as now.
 
 ## 3. Lifecycle

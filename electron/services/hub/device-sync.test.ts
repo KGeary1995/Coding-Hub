@@ -191,6 +191,18 @@ describe('device sync', () => {
     expect(fs.existsSync(path.join(drive, SYNC_FOLDER, 'templates', first.id + '.json'))).toBe(false);
   });
 
+  // Before, the other computer took every known template missing at once for a lost folder and wrote its copies back.
+  it('passes on the deletion of the only template, or of every one, instead of taking it for a lost folder', () => {
+    const drive = temporary(); const a = computer(drive, 'desk'); const b = computer(drive, 'laptop'); const only = template('Web app');
+    const files = () => fs.readdirSync(path.join(drive, SYNC_FOLDER, 'templates')).filter((name) => name.endsWith('.json'));
+    save(a.root, 'project-templates.json', [only]); a.sync.sync(); b.sync.sync(); expect(templates(b.root).map((item) => item.id)).toEqual([only.id]);
+    save(a.root, 'project-templates.json', []); a.sync.sync(); b.sync.sync(); a.sync.sync();
+    expect(templates(b.root)).toEqual([]); expect(templates(a.root)).toEqual([]); expect(files()).toEqual([]);
+    const one = template('API'); const two = template('CLI');
+    save(b.root, 'project-templates.json', [one, two]); b.sync.sync(); a.sync.sync(); expect(templates(a.root)).toHaveLength(2);
+    save(b.root, 'project-templates.json', []); b.sync.sync(); a.sync.sync(); b.sync.sync();
+    expect(templates(a.root)).toEqual([]); expect(templates(b.root)).toEqual([]); expect(files()).toEqual([]);
+  });
   it('shares usage labelled with the computer it came from, and never rewrites another computer’s file', () => {
     const drive = temporary(); const a = computer(drive, 'desk', [record('run-a')]); const b = computer(drive, 'laptop', [record('run-b'), { ...record('run-c'), incomplete: true }]);
     a.sync.sync(); b.sync.sync(); a.sync.sync();
