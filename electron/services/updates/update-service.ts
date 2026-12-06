@@ -37,6 +37,8 @@ const requestSchema = z.discriminatedUnion('action', [
 ]);
 
 /** Only the native host selects the release provider. Renderer requests contain no URLs. */
+/** How long Restart to install waits for GitHub before installing the update it has: offline, the check's own time limit is far longer. */
+const RECHECK_LIMIT_MS = 10_000;
 export class UpdateService {
   private state: UpdateStatus;
   private settingsPath: string;
@@ -61,12 +63,14 @@ export class UpdateService {
     updater.allowPrerelease = false;
     updater.allowDowngrade = false;
     updater.on('update-available', (info: { version: string }) => {
+      if (this.late) return;
       // Checked again with one downloaded (recheck): the same version stays ready to install; a newer one replaces it.
       if (this.recoveryPhase === 'ready' && info.version === this.state.availableVersion) return;
       this.recoveryPhase = 'available';
       this.set({ phase: 'available', availableVersion: info.version, progress: null, message: `Version ${info.version} is available to download.` });
     });
     updater.on('update-not-available', () => {
+      if (this.late) return;
       this.recoveryPhase = 'idle';
       this.set({ phase: 'current', availableVersion: null, progress: null, message: 'You have the latest stable release.' });
     });
@@ -77,7 +81,8 @@ export class UpdateService {
       this.recoveryPhase = 'ready';
       this.set({ phase: 'ready', availableVersion: info.version, progress: 100, message: this.readyMessage() });
     });
-    updater.on('error', () => this.fail());
+    // While a check that was given up on is out, an error is held until it ends: its own is not heard, any other is.
+    updater.on('error', (error: unknown) => { if (this.late) this.unheard.push(error); else this.fail(); });
   }
   private get windows() { return (this.dependencies.platform ?? process.platform) === 'win32'; }
   private readyMessage() { return this.state.installOnQuit ? `Update downloaded. It installs when you quit Trace${this.windows ? '' : ' with no channels left running'}, or restart now to install it.` : 'Update downloaded. Stop all channels, then restart to install.'; }
@@ -117,14 +122,24 @@ export class UpdateService {
     this.interval = setInterval(check, 4 * 60 * 60 * 1000);
     this.timer.unref?.(); this.interval.unref?.();
   }
+  /** A recheck that stopped waiting (`limited`) and is still out: what it says late is not heard, as the update went on installing. */
+  private late: Promise<unknown> | null = null; private unheard: unknown[] = [];
   /**
    * Asks again while an update is downloaded: the same version stays ready (update-available ignores it); a newer one
-   * becomes available, to download in its place. A check that fails leaves the downloaded one ready to install.
+   * becomes available, to download in its place. A check that fails leaves the downloaded one ready to install, as does
+   * one that has not answered in RECHECK_LIMIT_MS when `limited` (Restart to install, offline).
    */
-  private async recheck() {
+  private async recheck(limited = false) {
     const version = this.state.availableVersion;
     this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for a newer release…' });
-    try { await this.dependencies.updater.checkForUpdates(); } catch { /* Below: the downloaded one stays. */ }
+    // A check given up on earlier and still out is waited on again (the updater runs one at a time), and heard now.
+    const check = this.late ?? this.dependencies.updater.checkForUpdates(); this.late = null; let timer: ReturnType<typeof setTimeout> | undefined;
+    const answered = await Promise.race([check.then(() => true, () => true), ...(limited ? [new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), RECHECK_LIMIT_MS); })] : [])]);
+    clearTimeout(timer);
+    if (!answered) {
+      this.late = check;
+      void check.then(() => undefined, (error: unknown) => error).then((own) => { if (this.late === check) this.late = null; const others = this.unheard.filter((error) => error !== own); this.unheard = []; if (others.length) this.fail(); });
+    }
     if (this.state.phase === 'checking' || (this.state.phase === 'error' && this.recoveryPhase === 'ready')) this.set({ phase: 'ready', availableVersion: version, progress: 100, message: this.readyMessage() });
   }
   close() { if (this.timer) clearTimeout(this.timer); if (this.interval) clearInterval(this.interval); this.timer = undefined; this.interval = undefined; }
@@ -139,7 +154,7 @@ export class UpdateService {
     this.busy = true;
     try {
       // One downloaded earlier may no longer be the newest: asked again first, so the newest one is installed.
-      if ((this.state.phase === 'error' ? this.recoveryPhase : this.state.phase) === 'ready') await this.recheck();
+      if ((this.state.phase === 'error' ? this.recoveryPhase : this.state.phase) === 'ready') await this.recheck(true);
       const phase = this.state.phase === 'error' ? this.recoveryPhase : this.state.phase;
       if (phase === 'idle' || phase === 'current' || phase === 'available') {
         if (phase !== 'available') { this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates(); }
@@ -193,7 +208,7 @@ export class UpdateService {
       } else {
         if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop all running or starting channels before installing an update.');
         // Restart to install: a newer release than the one downloaded is downloaded first, so the newest is installed.
-        await this.recheck();
+        await this.recheck(true);
         if (this.state.phase === 'available') { this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the newest update…' }); await this.download(); }
         if (this.state.phase !== 'ready') return this.status();
         if (!await this.dependencies.prepareRestart()) return this.status();
