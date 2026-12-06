@@ -35,7 +35,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       return !button.contains(hit);
     }).length);
     assert.equal(covered, 0, 'The Start button in the middle of an idle channel stays on top of the terminal\'s own layers');
-    for (const [width, height, scale] of [[1440, 960, 100], [1100, 800, 100], [900, 700, 100], [1100, 800, 125]]) {
+    // 1280 × 720 at 125% is the page of a 1280 × 720 screen at Windows' 125% (1024 × 576): a 2 × 2 grid's rows once had a
+    // 14 px floor, which made it 520 px tall in a 488 px canvas, so its lower tiles were cut and the grid scrolled.
+    for (const [width, height, scale] of [[1440, 960, 100], [1100, 800, 100], [900, 700, 100], [1100, 800, 125], [1280, 720, 125]]) {
       await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
       await page.evaluate((value) => {
         document.documentElement.style.zoom = String(value / 100);
@@ -54,7 +56,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       assert.equal(bounds.tiles.length, 4);
       // The 2 × 2 grid fills the canvas without scrolling: each row takes about half of it. At 1100 × 800 / 125% a
       // tile is about 266 px under xvfb and 254 px on Windows, whose window frame takes part of the 800 px.
-      assert.ok(bounds.gridBottom <= bounds.canvasBottom + 1, `grid overflows the canvas at ${width}px / ${scale}%`);
+      assert.ok(bounds.gridBottom <= bounds.canvasBottom + 1, `grid overflows the canvas at ${width}px / ${scale}%: ${JSON.stringify(bounds)}`);
       // All three engines' plan limits in the bar, as StatusBar draws them (no CLI answers here, so they are put in, and
       // any real ones set aside meanwhile): each chip is drawn and none reaches past the bar's end, at every size.
       const plans = await page.evaluate(() => {
@@ -95,6 +97,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history', 'Files', 'Search', 'AI coaching', 'Verification profiles']);
     await page.getByRole('menuitem', { name: 'Verification profiles', exact: true }).click();
     await page.getByRole('heading', { name: 'Verification profiles', exact: true }).waitFor();
+    // A reading or form page stops at --tr-page-max and stands in the middle of its room, so a wide screen does not show
+    // it in its left half (it was 1200 px, left-aligned: a third of a 4K window).
+    const pageBox = await page.locator('.verification-panel').evaluate((panel) => { const style = getComputedStyle(panel); return { max: style.maxWidth, left: style.marginLeft, right: style.marginRight }; });
+    assert.ok(pageBox.max === '1600px' && pageBox.left === pageBox.right, `a form page's width and centring: ${JSON.stringify(pageBox)}`);
     assert.equal(await page.getByRole('button', { name: 'Insight views', exact: true }).textContent(), 'Verification profiles▾');
     // A "?" opens its words as a note, from the keyboard too, and Escape closes it (1.31.5; it was a tooltip only).
     const help = page.getByRole('button', { name: 'Help: verification profiles', exact: true }); await help.focus(); await page.keyboard.press('Enter');

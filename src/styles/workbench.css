@@ -117,6 +117,8 @@
 /* The pressed chip takes the accent itself, as a chosen tab does (ui.css): the tint's own line is dimmer than its neighbours' border. */
 .help-categories > button[aria-pressed="true"] { border-color: var(--tr-accent); background: var(--tr-accent-soft); color: var(--tr-accent); font-weight: 600; }
 .help-workbench { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+/* Help is read: its lines stop at 72ch, so a page wider than 1200 px only widened the empty side of the article's card. */
+.help-panel { max-width: 1200px; }
 .help-topics { position: sticky; top: 16px; max-height: calc(100vh - 140px); overflow-y: auto; }
 .help-topics .ui-row-main { gap: 0; }
 /* The list scrolls; its rows keep their height rather than shrink to fit it. */

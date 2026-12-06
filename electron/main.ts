@@ -969,6 +969,10 @@ function createWindow(hidden = false) {
   if (production) void window.loadFile(path.join(__dirname, '../../dist/index.html'));
   else void window.loadURL('http://127.0.0.1:5173');
   const current = window;
+  // View → Zoom in or out (Ctrl+= or Ctrl+-, the menu hidden) was kept by Chromium for the page and came back at every
+  // start, on top of Windows' scaling and Settings → Interface scale, which still read 100%: Trace opened larger or
+  // smaller with nothing saying why. It now lasts until Trace closes; Interface scale is the size that is kept.
+  current.webContents.once('did-finish-load', () => current.webContents.setZoomLevel(0));
   const owner = current.webContents.id;
   current.webContents.on('render-process-gone', (_event, details) => {
     if (details.reason === 'clean-exit') return;
