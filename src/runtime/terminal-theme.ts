@@ -9,13 +9,18 @@ export const TERMINAL_FONT = '"IBM Plex Mono", ui-monospace, Consolas, monospace
 /** Narrower than this (points), a screen is a laptop's: a 13 or 14 inch MacBook is 1470-1512 wide at its default scale. */
 export const SMALL_SCREEN_WIDTH = 1600;
 /**
+ * Whether a screen is a laptop's: the computer's own panel, where Electron can tell. Only where it cannot, narrower than
+ * SMALL_SCREEN_WIDTH, as before 1.60.0, which also took a 1920 × 1080 monitor at Windows' 125% (1536 points) for one.
+ */
+export function laptopScreen(internal: boolean | null | undefined, width: number) { return typeof internal === 'boolean' ? internal : width < SMALL_SCREEN_WIDTH; }
+/**
  * The font size terminals use: the one in Settings, except that a size left at the default shows one smaller on a
  * laptop's screen, for more lines in each channel (the owner's choice of 2026-11-25). A size the person set is kept as
  * set, and the setting itself, which syncs between computers, is not changed. `fit` false (Settings, this computer only)
  * keeps the default as set too, for a person who wants 13 on a laptop.
  */
-export function terminalFontSize(size: number, fit = true, screenWidth = typeof window === 'undefined' ? Infinity : window.screen?.width ?? Infinity) {
-  return fit && size === DEFAULT_PREFERENCES.terminalFontSize && screenWidth < SMALL_SCREEN_WIDTH ? size - 1 : size;
+export function terminalFontSize(size: number, fit: boolean, laptop: boolean) {
+  return fit && size === DEFAULT_PREFERENCES.terminalFontSize && laptop ? size - 1 : size;
 }
 /** The cursor is the engine's colour: --tr-ch-claude, --tr-ch-codex, --tr-ch-gemini, --tr-ch-shell. */
 export const ENGINE_CURSOR = { claude: '#ffb547', codex: '#5fe1ff', gemini: '#8c9cff', custom: '#c4b5fd', shell: '#9fc3b8' } as const;

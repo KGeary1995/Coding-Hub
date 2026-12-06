@@ -182,6 +182,9 @@ export function useNativeHost() {
     const unsubscribeChecks = host.onAutoCheckEvent(receiveAutoCheck); const unsubscribeUndo = host.onUndoEvent(receiveUndo);
     // App preview (1.39.0): addresses channels printed, and the open preview's state; read once for a reloaded window.
     const unsubscribePreview = host.onPreviewEvent(receivePreview); void loadPreviews();
+    // Smaller on a laptop's screen goes by the display the window is on: asked once, then told when it moves to another.
+    const screenSaid = (builtInScreen: boolean | null) => useHubStore.setState({ builtInScreen });
+    const unsubscribeScreen = host.onBuiltInScreen(screenSaid); void host.builtInScreen().then((result) => { if (!cancelled && result.ok) screenSaid(result.value); }).catch(() => {});
     // An agent (task tools) or a plugin changed the Tasks board: shown at once.
     const unsubscribeTasks = host.onTasksChanged(() => { void loadTasks().then(() => refreshTaskWatch()); });
     // A clicked desktop notification opens what it is about.
@@ -235,7 +238,7 @@ export function useNativeHost() {
     });
     void load(); reloadWorkspace = () => { void load(); };
     void refreshEngines();
-    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribePreview(); };
+    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribePreview(); unsubscribeScreen(); };
   }, []);
   useEffect(() => { releaseRemovedTerminals(sessions.map((session) => session.id)); }, [sessions]);
 }

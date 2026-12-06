@@ -8,7 +8,7 @@ import { isAgentConfig, isChatEngineConfig, isChatRun } from '../../shared/types
 import type { RunReference, SessionEvent } from '../../shared/ipc';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { useHubStore } from '../state/hub-store';
-import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME, terminalFontSize, windowsPty } from './terminal-theme';
+import { ENGINE_CURSOR, laptopScreen, TERMINAL_FONT, TERMINAL_THEME, terminalFontSize, windowsPty } from './terminal-theme';
 import { forgetActivity, isPersonInput, recordActivity } from '../state/activity-store';
 import { exitNotice } from '../../shared/terminal-input';
 import { measureLikeTheCLIs } from '../../shared/terminal-width';
@@ -100,9 +100,15 @@ const terminals = new Map<string, TerminalEntry>();
 useHubStore.subscribe((state, previous) => {
   // Terminals made before the preferences loaded, or before the setting changed, follow it now.
   if (state.preferences.terminalWebGL !== previous.preferences.terminalWebGL) for (const entry of terminals.values()) setWebGL(entry, webglWanted());
-  if (state.preferences.terminalFontSize === previous.preferences.terminalFontSize && state.preferences.terminalFontFit === previous.preferences.terminalFontFit) return;
-  for (const entry of terminals.values()) { entry.terminal.options.fontSize = terminalFontSize(state.preferences.terminalFontSize, state.preferences.terminalFontFit !== false); try { entry.fit.fit(); } catch { /* Hidden terminal fits on remount. */ } }
+  // So do they when the window moves between the computer's own screen and a monitor (Smaller on a laptop's screen).
+  if (state.preferences.terminalFontSize === previous.preferences.terminalFontSize && state.preferences.terminalFontFit === previous.preferences.terminalFontFit && state.builtInScreen === previous.builtInScreen) return;
+  for (const entry of terminals.values()) { entry.terminal.options.fontSize = terminalFont(); try { entry.fit.fit(); } catch { /* Hidden terminal fits on remount. */ } }
 });
+/** The terminals' font size now: Settings' size, and whether the window is on a laptop's screen (the host says; else its width). */
+export function terminalFont() {
+  const { preferences, builtInScreen } = useHubStore.getState();
+  return terminalFontSize(preferences.terminalFontSize, preferences.terminalFontFit !== false, laptopScreen(builtInScreen, typeof window === 'undefined' ? Infinity : window.screen?.width ?? Infinity));
+}
 
 /**
  * WebGL drawing (Settings). When the graphics context is lost (a driver reset, the GPU process restarting), the addon
@@ -159,7 +165,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
     disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
     windowsPty: windowsPty(WINDOWS, window.codingHub?.windowsBuild),
     fontFamily: TERMINAL_FONT,
-    fontSize: terminalFontSize(useHubStore.getState().preferences.terminalFontSize, useHubStore.getState().preferences.terminalFontFit !== false), lineHeight: 1.45,
+    fontSize: terminalFont(), lineHeight: 1.45,
     theme: { ...TERMINAL_THEME, cursor: ENGINE_CURSOR[session.config.engine] },
     // Links a CLI marks itself (OSC 8), such as a file name that points at a pull request.
     linkHandler: { activate: openTerminalLink, ...linkHover(element) },
