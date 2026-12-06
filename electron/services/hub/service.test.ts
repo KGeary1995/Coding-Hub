@@ -6,7 +6,9 @@ import { execFileSync } from 'node:child_process';
 import { HubService } from './service';
 import { defaultDriveDirectory } from './preferences';
 import { mainStalls } from '../storage/host-health';
-import { DEFAULT_PREFERENCES, type MemoryNote } from '../../../shared/hub';
+import { DEFAULT_PREFERENCES, type MemoryNote, type UsageRecord } from '../../../shared/hub';
+import { SYNC_FOLDER } from './device-sync';
+import type { TelemetryService } from './telemetry';
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const step of cleanup.splice(0)) await step(); });
@@ -100,6 +102,22 @@ describe('device sync from the hub', () => {
     sync.mockClear(); service.close(); expect(sync).toHaveBeenCalledWith(true);
     // A failure at quit does not stop the rest of closing.
     sync.mockImplementation(() => { throw new Error('Drive gone'); }); expect(() => service.close()).not.toThrow();
+  });
+  /** A hub syncing between computers through a temporary Drive folder, with `list` standing in for its usage store. */
+  function syncing(list: () => UsageRecord[]) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const drive = path.join(root, 'drive'); fs.mkdirSync(drive);
+    const service = new HubService(path.join(root, 'hub')); cleanup.push(() => { service.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    service.execute({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, prices: [], driveDirectory: drive, syncDevices: true } });
+    service.telemetry = { list, close: () => {} } as unknown as TelemetryService;
+    return { service, usage: (suffix: string) => path.join(drive, SYNC_FOLDER, 'usage', service.devices.machine.id + suffix) };
+  }
+  const run = (runId: string, engine: UsageRecord['engine']): UsageRecord => ({ runId, sessionId: 's', engine, model: 'm', cwd: '/p', timestamp: new Date().toISOString(), input: 10, output: 5, cached: 0, cacheWrite: 0, reasoning: null, context: null, cost: null });
+  // 1.58.1 gave Gemini runs their own file, but the hub filtered them out before device sync saw them.
+  it('shares Gemini CLI runs with the other computers, in their own file', () => {
+    const { service, usage } = syncing(() => [run('run-c', 'claude'), run('run-g', 'gemini')]);
+    service.execute({ action: 'device-sync-now' });
+    const read = (suffix: string) => (JSON.parse(fs.readFileSync(usage(suffix), 'utf8')) as { value: UsageRecord[] }).value.map((record) => record.runId);
+    expect(read('.json')).toEqual(['run-c']); expect(read('.gemini.json')).toEqual(['run-g']);
   });
   it('labels the device sync in the 30-second tick for the stall record', async () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const service = new HubService(path.join(root, 'hub'));
