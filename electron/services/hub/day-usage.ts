@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { localDay, LOG_DAYS, type DayUsage as DayUsageTotals, type LogDay, type LogUsage, type PriceRate, type UsageRecord } from '../../../shared/hub';
-import { subagentLogsAsync, usageCost } from './telemetry';
+import { forkStart, subagentLogsAsync, usageCost } from './telemetry';
 import { geminiUsageFiles, readGeminiRequests } from './gemini-usage';
 import { isCompressed, plainName, readRollout } from './rollouts';
 
@@ -19,7 +19,9 @@ interface Tokens { input: number; output: number; cached: number; cacheWrite: nu
  * (`offset` is then in its decompressed lines, as for the `.jsonl` it was), and `packed` is its size when read: it is
  * read again only when that changes.
  */
-interface FileState { engine: Engine; offset: number; partial: Buffer; model: string; total: Tokens; packed?: number }
+interface FileState { engine: Engine; offset: number; partial: Buffer; model: string; total: Tokens; packed?: number;
+  /** A forked thread (session_meta `forked_from_id`) whose first token report has not been read: it starts from the thread's total (forkStart). */
+  fork?: true }
 export interface UsageSource { engine: Engine; root: string }
 const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const zero = (): Tokens => ({ input: 0, output: 0, cached: 0, cacheWrite: 0 });
@@ -32,7 +34,7 @@ const FRESH = 2000;
 const SAVE_EVERY = 60000;
 const SAVED_VERSION = 1;
 /** Only lines holding one of these are parsed: most of a transcript is prompts and tool output. */
-const WANTED: Record<Engine, Buffer[]> = { claude: [Buffer.from('"usage"')], codex: [Buffer.from('"turn_context"'), Buffer.from('"token_count"')] };
+const WANTED: Record<Engine, Buffer[]> = { claude: [Buffer.from('"usage"')], codex: [Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('"token_count"')] };
 const tokens = (value: unknown): Tokens => { if (!Array.isArray(value) || value.length !== 4 || !value.every((n) => count(n) === n)) throw new Error('Not tokens.'); return { input: value[0], output: value[1], cached: value[2], cacheWrite: value[3] }; };
 const list = (used: Tokens) => [used.input, used.output, used.cached, used.cacheWrite];
 /** The day of a Codex rollout's date folder (`sessions/YYYY/MM/DD/`), the only folder it is listed from. */
@@ -96,9 +98,9 @@ export class DayUsage {
   /** Saves where each log was read to and the totals (written to a temporary file, then renamed), if anything changed. */
   save(): Promise<void> {
     if (!this.file || !this.dirty) return this.saving ?? Promise.resolve();
-    const files: Record<string, { engine: Engine; offset: number; model: string; total: number[]; packed?: number }> = {};
+    const files: Record<string, { engine: Engine; offset: number; model: string; total: number[]; packed?: number; fork?: true }> = {};
     // A line not yet complete is read again from its start next time.
-    for (const [file, state] of this.files) files[file] = { engine: state.engine, offset: state.offset - state.partial.length, model: state.model, total: list(state.total), ...(state.packed !== undefined ? { packed: state.packed } : {}) };
+    for (const [file, state] of this.files) files[file] = { engine: state.engine, offset: state.offset - state.partial.length, model: state.model, total: list(state.total), ...(state.packed !== undefined ? { packed: state.packed } : {}), ...(state.fork ? { fork: true as const } : {}) };
     const used: Record<string, Record<string, number[]>> = {}; for (const [key, models] of this.used) used[key] = Object.fromEntries([...models].map(([model, value]) => [model, list(value)]));
     const seen: Record<string, string[]> = {}; for (const [id, day] of this.seen) (seen[day] ??= []).push(id);
     // One name (saves run one at a time, and one Trace runs at a time), so a save cut short is overwritten by the next.
@@ -132,7 +134,7 @@ export class DayUsage {
     let saved: Json; try { saved = JSON.parse(await fs.promises.readFile(this.file, 'utf8')); } catch { return; }
     try {
       if (saved?.version !== SAVED_VERSION) return;
-      for (const [file, state] of Object.entries(saved.files as Record<string, Json>)) { if (count(state.offset) !== state.offset || typeof state.model !== 'string' || (state.engine !== 'claude' && state.engine !== 'codex')) throw new Error('Not a log.'); this.files.set(file, { engine: state.engine, offset: state.offset, partial: Buffer.alloc(0), model: state.model, total: tokens(state.total), ...(count(state.packed) === state.packed ? { packed: state.packed } : {}) }); }
+      for (const [file, state] of Object.entries(saved.files as Record<string, Json>)) { if (count(state.offset) !== state.offset || typeof state.model !== 'string' || (state.engine !== 'claude' && state.engine !== 'codex')) throw new Error('Not a log.'); this.files.set(file, { engine: state.engine, offset: state.offset, partial: Buffer.alloc(0), model: state.model, total: tokens(state.total), ...(count(state.packed) === state.packed ? { packed: state.packed } : {}), ...(state.fork === true ? { fork: true as const } : {}) }); }
       for (const [key, models] of Object.entries(saved.used as Record<string, Record<string, unknown>>)) { if (!/^\d{4}-\d{2}-\d{2}\n(claude|codex|gemini)$/.test(key)) throw new Error('Not a day.'); this.used.set(key, new Map(Object.entries(models).map(([model, value]) => [model, tokens(value)]))); }
       for (const [day, ids] of Object.entries(saved.seen as Record<string, unknown>)) { if (!Array.isArray(ids)) throw new Error('Not ids.'); for (const id of ids) if (typeof id === 'string') this.seen.set(id, day); }
       // Absent in a file saved before Gemini CLI's usage was read: its conversations are then read from their start.
@@ -239,7 +241,11 @@ export class DayUsage {
       return;
     }
     if (raw.type === 'turn_context' && typeof raw.payload?.model === 'string') { state.model = raw.payload.model; return; }
+    // A side chat's copy (thread/fork) holds none of the thread's lines, but its running total goes on from the thread's
+    // (codex-cli 0.171): its first report is where it starts, less that request's own, as for the run (forkStart).
+    if (raw.type === 'session_meta') { if (typeof raw.payload?.forked_from_id === 'string' && raw.payload.forked_from_id && !state.total.input && !state.total.output) state.fork = true; return; }
     const total = raw.type === 'event_msg' && raw.payload?.type === 'token_count' ? raw.payload.info?.total_token_usage : null; if (!total) return;
+    if (state.fork) { const start = forkStart(raw.payload.info); state.total = { input: start.input, output: start.output, cached: start.cached, cacheWrite: start.cacheWrite }; state.fork = undefined; }
     // What the session's running total gained since its last report counts on the day of this report.
     const next = { input: count(total.input_tokens), output: count(total.output_tokens), cached: count(total.cached_input_tokens), cacheWrite: count(total.cache_write_input_tokens) };
     const gained = { input: Math.max(0, next.input - state.total.input), output: Math.max(0, next.output - state.total.output), cached: Math.max(0, next.cached - state.total.cached), cacheWrite: Math.max(0, next.cacheWrite - state.total.cacheWrite) };

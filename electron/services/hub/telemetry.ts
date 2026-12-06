@@ -53,13 +53,18 @@ function parseSnapshot(engine: 'claude' | 'codex', raw: Json, fallbackModel: str
   return { key: 'cumulative', model: fallbackModel, input: number(u.input_tokens), output: number(u.output_tokens), cached: number(u.cached_input_tokens), cacheWrite: number(u.cache_write_input_tokens), reasoning: typeof u.reasoning_output_tokens === 'number' ? number(u.reasoning_output_tokens) : null, context: limit > 0 && last ? { used: number(last.input_tokens) + number(last.output_tokens), limit } : null };
 }
 /**
- * The running total a forked Codex thread's first token report started from: its total less that request's own
+ * The running total a forked Codex thread's first token report (`info`) started from: its total less that request's own
  * (`last_token_usage`). Without that, the whole total is taken as inherited, so the request goes uncounted rather than
- * the thread's tokens counted twice.
+ * the thread's tokens counted twice. A run's usage (a side chat's) and the daily totals (any rollout whose session_meta
+ * has `forked_from_id`) both start from it.
  */
+export function forkStart(info: Json | undefined): { input: number; output: number; cached: number; cacheWrite: number; reasoning: number } {
+  const total = info?.total_token_usage ?? {}; const last = info?.last_token_usage ?? {}; const less = (name: string) => Math.max(0, number(total[name]) - number(last[name]));
+  return { input: less('input_tokens'), output: less('output_tokens'), cached: less('cached_input_tokens'), cacheWrite: less('cache_write_input_tokens'), reasoning: less('reasoning_output_tokens') };
+}
 function inherited(raw: Json, snapshot: Snapshot): Snapshot {
-  const last = (raw.type === 'event_msg' ? raw.payload : raw)?.info?.last_token_usage ?? {}; const less = (total: number, own: unknown) => Math.max(0, total - number(own));
-  return { ...snapshot, input: less(snapshot.input, last.input_tokens), output: less(snapshot.output, last.output_tokens), cached: less(snapshot.cached, last.cached_input_tokens), cacheWrite: less(snapshot.cacheWrite, last.cache_write_input_tokens), reasoning: snapshot.reasoning === null ? null : less(snapshot.reasoning, last.reasoning_output_tokens) };
+  const start = forkStart((raw.type === 'event_msg' ? raw.payload : raw)?.info);
+  return { ...snapshot, input: start.input, output: start.output, cached: start.cached, cacheWrite: start.cacheWrite, reasoning: snapshot.reasoning === null ? null : start.reasoning };
 }
 /**
  * Subagent transcripts are looked for this many folders deep under `subagents/` (a workflow's agents are two down), among

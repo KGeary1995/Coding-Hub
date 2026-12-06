@@ -107,6 +107,20 @@ describe("today's usage from the CLIs' own logs", () => {
     const read = vi.spyOn(fs.promises, 'readFile'); const again = new DayUsage(sources, () => [], () => now, saved); await again.refresh();
     expect(read.mock.calls.filter(([file]) => String(file).endsWith('.zst'))).toEqual([]); expect(again.totals().codex).toBe(1950);
   });
+  it('counts a side chat\'s copy of a Codex thread (forked_from_id) from the thread\'s total, not from zero', async () => {
+    const { codex, sessions } = homes();
+    // As codex-cli 0.171 wrote a thread/fork (2026-12-06): the copy's running total goes on from the thread's, and each report's `last` is that request's own.
+    const usage = (input: number, cached: number, output: number) => ({ input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: 0, output_tokens: output, reasoning_output_tokens: 0, total_tokens: input + output });
+    const report = (total: object, last?: object) => JSON.stringify({ timestamp: now.toISOString(), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: total, ...(last ? { last_token_usage: last } : {}), model_context_window: 258400 } } }) + '\n';
+    const meta = (id: string, forked?: string) => JSON.stringify({ timestamp: now.toISOString(), type: 'session_meta', payload: { id, timestamp: now.toISOString(), cwd: '/work', ...(forked ? { forked_from_id: forked } : {}) } }) + '\n';
+    fs.writeFileSync(path.join(sessions, 'rollout-thread.jsonl'), meta('t') + report(usage(29935, 13952, 5), usage(29935, 13952, 5)));
+    fs.writeFileSync(path.join(sessions, 'rollout-copy.jsonl'), meta('c', 't') + report(usage(59902, 27904, 46), usage(29967, 13952, 41)) + report(usage(89955, 57728, 51), usage(30053, 29824, 5)));
+    // A copy whose first report says nothing of its own request: its whole first total is the thread's.
+    fs.writeFileSync(path.join(sessions, 'rollout-copy-2.jsonl'), meta('d', 't') + report(usage(29935, 13952, 5)) + report(usage(30935, 13952, 15)));
+    const usageNow = new DayUsage(() => [{ engine: 'codex', root: codex }], () => [], () => now); await usageNow.refresh();
+    // Thread 15,983 + 5; copy (60,020 - 43,776) + 46; second copy 1,000 + 10.
+    expect(usageNow.totals().codex).toBe(15983 + 5 + 16244 + 46 + 1010);
+  });
   it('gives a caller that asks once current numbers, but does not wait for a long read', async () => {
     const { claude, project } = homes(); fs.writeFileSync(path.join(project, 'conv.jsonl'), reply('a', now, 10, 10));
     const usage = new DayUsage(() => [{ engine: 'claude', root: claude }], () => [], () => now); await usage.refresh();
