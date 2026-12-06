@@ -8,6 +8,7 @@ import type { BuiltInRunningSession, EngineInfo } from '../../../shared/ipc';
 import { localDay, newTokens, type UsageRecord, type PriceRate } from '../../../shared/hub';
 import { baseModel, builtInRate } from '../../../shared/model-prices';
 import { readGeminiRequests } from './gemini-usage';
+import { isCompressed, plainName, readRolloutSync } from './rollouts';
 
 type Json = Record<string, any>;
 interface Snapshot { key: string; model: string; input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null; context: UsageRecord['context'];
@@ -143,7 +144,9 @@ interface Watcher { requiresThread: boolean; baseline: Snapshot | null; claudeHo
   /** The thread a Codex chat said it is in (setCodexThread): its rollout is found by it, not by the folder or the CLI's log. */
   named?: string;
   /** While the CLI's log is not found: since when it has been looked for, and when to look next. */
-  searching?: number; nextFind?: number }
+  searching?: number; nextFind?: number;
+  /** A resumed Codex rollout that was compressed: the `.jsonl` it would be written back to, looked for first. */
+  resumed?: string }
 /** Totals of a run's recorded usage, kept between reads: `list()` runs every 30 s and grows with a year of history. */
 interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; lastReply?: string; events: number }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -167,7 +170,7 @@ const GEMINI_EVERY = 2000; const GEMINI_FIND_EVERY = 6000;
 export class TelemetryService {
   private database: DatabaseSync;
   private watches = new Map<string, Watcher>();
-  private baselines = new Map<string, { file: string; offset: number; usage: Snapshot | null; subagents?: Map<string, number>; carried?: Snapshot }>();
+  private baselines = new Map<string, { file?: string; offset: number; usage: Snapshot | null; subagents?: Map<string, number>; carried?: Snapshot; resumed?: string }>();
   isConversationActive(engine: 'claude' | 'codex', id: string) { return [...this.watches.values()].some((watch) => !watch.stopped && watch.run.engine === engine && (watch.config.resumeId === id || Boolean(watch.file && path.basename(watch.file).includes(id)) || (engine === 'claude' ? !watch.config.resumeId && watch.run.runId === id : watch.thread === id))); }
   setResumeSource(runId: string, file: string, engine: 'claude' | 'codex', model: string) {
     const size = fs.statSync(file).size; let usage: Snapshot | null = null; let actualModel = model || 'CLI default';
@@ -176,12 +179,15 @@ export class TelemetryService {
     // A resumed Claude conversation counts only its new replies, but starts with its context and last reply (its last reply
     // or compaction before now), so the idle compact, near-limit and handoff offers see it before Claude answers again.
     let carried: Snapshot | null = null;
-    const fd = fs.openSync(file, 'r'); try { for (const tail of [262144, 2097152, 8388608]) { const bytes = Buffer.alloc(Math.min(size, tail)); fs.readSync(fd, bytes, 0, bytes.length, size - bytes.length); for (const line of bytes.toString().split('\n')) {
+    // A rollout Codex compressed (`.jsonl.zst`) is read decompressed. Codex then writes the resumed thread to a `.jsonl`
+    // (where was not seen: its own name without `.zst` is looked at first, see find), read from its start.
+    const packed = engine === 'codex' && isCompressed(file); const whole = packed ? readRolloutSync(file) : null; const length = whole ? whole.length : size;
+    const fd = whole ? -1 : fs.openSync(file, 'r'); try { for (const tail of [262144, 2097152, 8388608]) { let bytes: Buffer = Buffer.alloc(Math.min(length, tail)); if (whole) bytes = whole.subarray(length - bytes.length); else fs.readSync(fd, bytes, 0, bytes.length, length - bytes.length); for (const line of bytes.toString().split('\n')) {
       if (engine === 'codex' && (line.includes('token_count') || line.includes('turn_context'))) try { const event = JSON.parse(line); if (event.type === 'turn_context' && typeof event.payload?.model === 'string') actualModel = event.payload.model; usage = parseUsage(engine, event, actualModel) ?? usage; } catch {}
       if (engine === 'claude' && (line.includes('"usage"') || line.includes('compact_boundary'))) try { const event = parseUsage(engine, JSON.parse(line), actualModel); if (event && (event.context || event.compacted)) carried = event; } catch {}
-    } if (usage || carried || bytes.length === size) break; } } finally { fs.closeSync(fd); }
+    } if (usage || carried || bytes.length === length) break; } } finally { if (fd >= 0) fs.closeSync(fd); }
     // A resumed Claude conversation's subagent transcripts were counted by the runs that wrote them; only what they gain now is this run's.
-    this.baselines.set(runId, { file, offset: size, usage, subagents: engine === 'claude' ? subagentSizes(file) : new Map(), ...(carried ? { carried: { key: `carried:${runId}`, model: carried.model, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: null, context: carried.context, ...(carried.at ? { at: carried.at } : {}), carried: true } } : {}) });
+    this.baselines.set(runId, { ...(packed ? { resumed: plainName(file) } : { file }), offset: packed ? 0 : size, usage, subagents: engine === 'claude' ? subagentSizes(file) : new Map(), ...(carried ? { carried: { key: `carried:${runId}`, model: carried.model, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: null, context: carried.context, ...(carried.at ? { at: carried.at } : {}), carried: true } } : {}) });
   }
   /**
    * A Claude run moved to another conversation inside its terminal (`/clear`, `/resume`), so Claude Code writes there
@@ -366,7 +372,7 @@ export class TelemetryService {
   start(run: BuiltInRunningSession, config: CLIEngineConfig, claudeHome = this.claudeHome, adopted: { meta: Record<string, unknown> | null; quietUntil: number } | null = null) {
     const kept = adopted?.meta ?? null;
     const baseline = this.baselines.get(run.runId); this.baselines.delete(run.runId);
-    const watch: Watcher = { requiresThread: false, baseline: baseline?.usage ?? null, claudeHome, run, config, start: Date.now(), file: baseline?.file ?? null, offset: baseline?.offset ?? 0, partial: Buffer.alloc(0), model: config.model || baseline?.usage?.model || (typeof kept?.model === 'string' ? kept.model : '') || 'CLI default', polling: false, stopped: false, thread: null, logDir: path.join(this.root, run.runId), ...(baseline?.subagents?.size ? { subagents: new Map([...baseline.subagents].map(([name, offset]) => [name, { offset, partial: Buffer.alloc(0) }])) } : {}), ...(adopted?.quietUntil ? { quietUntil: adopted.quietUntil } : {}) };
+    const watch: Watcher = { requiresThread: false, baseline: baseline?.usage ?? null, claudeHome, run, config, start: Date.now(), file: baseline?.file ?? null, offset: baseline?.offset ?? 0, partial: Buffer.alloc(0), model: config.model || baseline?.usage?.model || (typeof kept?.model === 'string' ? kept.model : '') || 'CLI default', polling: false, stopped: false, thread: null, logDir: path.join(this.root, run.runId), ...(baseline?.subagents?.size ? { subagents: new Map([...baseline.subagents].map(([name, offset]) => [name, { offset, partial: Buffer.alloc(0) }])) } : {}), ...(adopted?.quietUntil ? { quietUntil: adopted.quietUntil } : {}), ...(baseline?.resumed ? { resumed: baseline.resumed } : {}) };
     // `progress`: its read positions are kept (a transcript with none was not read yet), unlike a run recorded before they were.
     if (!kept) this.database.prepare('INSERT OR REPLACE INTO metadata(run,value) VALUES(?,?)').run(run.runId, JSON.stringify({ runId: run.runId, sessionId: run.sessionId, engine: run.engine, model: watch.model, cwd: run.cwd, timestamp: new Date(watch.start).toISOString(), ...(run.engine === 'claude' ? { progress: true } : {}) }));
     else if (!kept.progress) this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...kept, progress: true }), run.runId);
@@ -388,6 +394,7 @@ export class TelemetryService {
       try { for (const d of fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).slice(0, 5000)) { const file = path.join(root, d.name, (w.config.resumeId ?? w.run.runId) + '.jsonl'); if (fs.existsSync(file) && fs.lstatSync(file).isFile()) return file; } } catch { /* CLI has not written structured output yet. */ }
       return null;
     }
+    if (w.resumed && !this.assigned.has(w.resumed)) try { if (fs.lstatSync(w.resumed).isFile()) return w.resumed; } catch { /* Not written back there (yet): looked for as a new rollout. */ }
     if (w.named) w.thread = w.named;
     else try {
       for (const entry of fs.readdirSync(w.logDir).slice(0, 10)) { const log = path.join(w.logDir, entry); if (!fs.lstatSync(log).isFile()) continue; const size = fs.statSync(log).size; const fd = fs.openSync(log, 'r'); const data = Buffer.alloc(Math.min(size, 128000)); try { fs.readSync(fd, data, 0, data.length, Math.max(0, size - data.length)); } finally { fs.closeSync(fd); } const match = data.toString().match(/(?:thread_id|session_id)[=:]?\s*["']?([0-9a-f]{8}-[0-9a-f-]{27})/i); if (match) w.thread = match[1]; }
@@ -401,6 +408,7 @@ export class TelemetryService {
       folders.add(path.join(this.codexHome, 'sessions', String(date.getUTCFullYear()), String(date.getUTCMonth() + 1).padStart(2, '0'), String(date.getUTCDate()).padStart(2, '0')));
     }
     for (const dir of folders) {
+      // A running thread's rollout is a `.jsonl`: Codex compresses only older ones.
       try { for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')).slice(-500)) {
         const file = path.join(dir, name); if (this.assigned.has(file) || !fs.lstatSync(file).isFile() || fs.statSync(file).mtimeMs < w.start - 2000) continue;
         if (w.thread) { if (name.includes(w.thread)) return file; continue; }

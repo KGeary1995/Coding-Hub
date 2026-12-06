@@ -4,6 +4,7 @@ import { TOOL_RESULT_LIMIT, type ChatBlock, type ChatEvent, type ChatHistoryMess
 import { nextTaskPrompt, SIGNAL_INSTRUCTION } from '../../../shared/task-signal';
 import { openGeminiDatabase } from '../cli/gemini-conversations';
 import { fields, text as protobufText } from '../hub/gemini-usage';
+import { isCompressed, readRolloutSync } from '../hub/rollouts';
 
 /** The end of a transcript that is read for a resumed conversation's earlier messages. */
 const READ_LIMIT = 8 * 1024 * 1024;
@@ -17,6 +18,8 @@ const list = (value: unknown): Json[] => Array.isArray(value) ? value.map(record
 
 /** The last part of a file, from the start of a whole line. */
 function tail(file: string): string[] {
+  // A Codex rollout it compressed (rollouts.ts) is decompressed whole, and its end taken.
+  if (isCompressed(file)) { const bytes = readRolloutSync(file); const lines = bytes.subarray(Math.max(0, bytes.length - READ_LIMIT)).toString('utf8').split('\n'); return bytes.length > READ_LIMIT ? lines.slice(1) : lines; }
   const fd = fs.openSync(file, 'r');
   try {
     const size = fs.fstatSync(fd).size; const start = Math.max(0, size - READ_LIMIT); const buffer = Buffer.alloc(size - start);

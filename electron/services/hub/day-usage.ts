@@ -3,6 +3,7 @@ import path from 'node:path';
 import { localDay, LOG_DAYS, type DayUsage as DayUsageTotals, type LogDay, type LogUsage, type PriceRate, type UsageRecord } from '../../../shared/hub';
 import { subagentLogsAsync, usageCost } from './telemetry';
 import { geminiUsageFiles, readGeminiRequests } from './gemini-usage';
+import { isCompressed, plainName, readRollout } from './rollouts';
 
 type Json = Record<string, any>;
 type Engine = 'claude' | 'codex';
@@ -13,8 +14,12 @@ interface GeminiFile { settled: number; mtime: number; tail: { day: string; mode
 /** Gemini CLI's files are looked at this often at most: each look opens the changed ones. */
 const GEMINI_EVERY = 15000;
 interface Tokens { input: number; output: number; cached: number; cacheWrite: number }
-/** Where a log was read to; for Codex, the session's running total so far and its model. */
-interface FileState { engine: Engine; offset: number; partial: Buffer; model: string; total: Tokens }
+/**
+ * Where a log was read to; for Codex, the session's running total so far and its model. A compressed rollout is read whole
+ * (`offset` is then in its decompressed lines, as for the `.jsonl` it was), and `packed` is its size when read: it is
+ * read again only when that changes.
+ */
+interface FileState { engine: Engine; offset: number; partial: Buffer; model: string; total: Tokens; packed?: number }
 export interface UsageSource { engine: Engine; root: string }
 const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const zero = (): Tokens => ({ input: 0, output: 0, cached: 0, cacheWrite: 0 });
@@ -91,9 +96,9 @@ export class DayUsage {
   /** Saves where each log was read to and the totals (written to a temporary file, then renamed), if anything changed. */
   save(): Promise<void> {
     if (!this.file || !this.dirty) return this.saving ?? Promise.resolve();
-    const files: Record<string, { engine: Engine; offset: number; model: string; total: number[] }> = {};
+    const files: Record<string, { engine: Engine; offset: number; model: string; total: number[]; packed?: number }> = {};
     // A line not yet complete is read again from its start next time.
-    for (const [file, state] of this.files) files[file] = { engine: state.engine, offset: state.offset - state.partial.length, model: state.model, total: list(state.total) };
+    for (const [file, state] of this.files) files[file] = { engine: state.engine, offset: state.offset - state.partial.length, model: state.model, total: list(state.total), ...(state.packed !== undefined ? { packed: state.packed } : {}) };
     const used: Record<string, Record<string, number[]>> = {}; for (const [key, models] of this.used) used[key] = Object.fromEntries([...models].map(([model, value]) => [model, list(value)]));
     const seen: Record<string, string[]> = {}; for (const [id, day] of this.seen) (seen[day] ??= []).push(id);
     // One name (saves run one at a time, and one Trace runs at a time), so a save cut short is overwritten by the next.
@@ -107,7 +112,7 @@ export class DayUsage {
   private async scan() {
     if (!this.loaded) { this.loaded = true; await this.load(); }
     const now = this.now(); const first = this.first(now); const oldest = localDay(first); const found = new Set<string>(); let cut = false;
-    for (const source of this.sources()) { const candidates = await this.candidates(source, first.getTime(), now); cut ||= candidates.cut; for (const { file, size } of candidates.files) { found.add(file); await this.read(source.engine, file, size, oldest); } }
+    for (const source of this.sources()) { const candidates = await this.candidates(source, first.getTime(), now); cut ||= candidates.cut; for (const { file, size } of candidates.files) { found.add(plainName(file)); await this.read(source.engine, file, size, oldest); } }
     await this.readGemini(first.getTime(), oldest);
     // Logs that left the window, and replies and days older than it, are not needed again. A Codex rollout keeps its
     // running total until its date folder leaves the window: one listing without it (moved away and back, a failed stat)
@@ -127,7 +132,7 @@ export class DayUsage {
     let saved: Json; try { saved = JSON.parse(await fs.promises.readFile(this.file, 'utf8')); } catch { return; }
     try {
       if (saved?.version !== SAVED_VERSION) return;
-      for (const [file, state] of Object.entries(saved.files as Record<string, Json>)) { if (count(state.offset) !== state.offset || typeof state.model !== 'string' || (state.engine !== 'claude' && state.engine !== 'codex')) throw new Error('Not a log.'); this.files.set(file, { engine: state.engine, offset: state.offset, partial: Buffer.alloc(0), model: state.model, total: tokens(state.total) }); }
+      for (const [file, state] of Object.entries(saved.files as Record<string, Json>)) { if (count(state.offset) !== state.offset || typeof state.model !== 'string' || (state.engine !== 'claude' && state.engine !== 'codex')) throw new Error('Not a log.'); this.files.set(file, { engine: state.engine, offset: state.offset, partial: Buffer.alloc(0), model: state.model, total: tokens(state.total), ...(count(state.packed) === state.packed ? { packed: state.packed } : {}) }); }
       for (const [key, models] of Object.entries(saved.used as Record<string, Record<string, unknown>>)) { if (!/^\d{4}-\d{2}-\d{2}\n(claude|codex|gemini)$/.test(key)) throw new Error('Not a day.'); this.used.set(key, new Map(Object.entries(models).map(([model, value]) => [model, tokens(value)]))); }
       for (const [day, ids] of Object.entries(saved.seen as Record<string, unknown>)) { if (!Array.isArray(ids)) throw new Error('Not ids.'); for (const id of ids) if (typeof id === 'string') this.seen.set(id, day); }
       // Absent in a file saved before Gemini CLI's usage was read: its conversations are then read from their start.
@@ -166,7 +171,8 @@ export class DayUsage {
   }
   /**
    * Logs changed since `since`: Claude's conversations (`projects/<project>/<id>.jsonl`) and, for those, their
-   * subagents' (see subagentLogs); Codex's rollouts in the date folders of the same days. `cut`: the listing was cut short.
+   * subagents' (see subagentLogs); Codex's rollouts in the date folders of the same days, compressed (`.jsonl.zst`) or
+   * not. `cut`: the listing was cut short.
    */
   private async candidates(source: UsageSource, since: number, now: Date): Promise<{ files: { file: string; size: number }[]; cut: boolean }> {
     const found: { file: string; size: number }[] = []; let visited = 0; let cut = false;
@@ -174,7 +180,7 @@ export class DayUsage {
     const logs = async (folder: string) => {
       let names: string[]; try { names = await fs.promises.readdir(folder); } catch { return []; }
       const files: { file: string; size: number }[] = [];
-      for (const name of names) { if (++visited > VISITED) { cut = true; break; } const log = name.endsWith('.jsonl') ? await changed(path.join(folder, name)) : null; if (log) files.push(log); }
+      for (const name of names) { if (++visited > VISITED) { cut = true; break; } const log = name.endsWith('.jsonl') || (source.engine === 'codex' && name.endsWith('.jsonl.zst')) ? await changed(path.join(folder, name)) : null; if (log) files.push(log); }
       return files;
     };
     if (source.engine === 'claude') {
@@ -185,7 +191,9 @@ export class DayUsage {
   }
   /** Reads what a log gained up to `size` (its size when listed), a piece at a time; a log that did not grow is not opened. */
   private async read(engine: Engine, file: string, size: number, oldest: string) {
-    let state = this.files.get(file); if (!state) { state = { engine, offset: 0, partial: Buffer.alloc(0), model: 'CLI default', total: zero() }; this.files.set(file, state); }
+    // A rollout keeps its place under its `.jsonl` name once Codex compresses it, so what was counted is not counted again.
+    const key = plainName(file); let state = this.files.get(key); if (!state) { state = { engine, offset: 0, partial: Buffer.alloc(0), model: 'CLI default', total: zero() }; this.files.set(key, state); }
+    if (isCompressed(file)) return this.readCompressed(engine, file, size, state, oldest);
     // A log that got shorter was rewritten: read it again from its start. Claude's replies count once by id, and a Codex
     // session keeps its running total, so what was counted before is not counted twice.
     if (size < state.offset) { state.offset = 0; state.partial = Buffer.alloc(0); this.dirty = true; }
@@ -198,6 +206,18 @@ export class DayUsage {
       }
     } catch { /* Locked or removed meanwhile: the next read goes on from here. */ }
     finally { await handle.close().catch(() => {}); }
+  }
+  /**
+   * A compressed rollout, decompressed in memory and read from where its `.jsonl` was read to (from its start when it
+   * holds less), a piece between two turns of the event loop. One larger than ROLLOUT_LIMIT, or not zstd, is not read
+   * until its size changes; one that could not be opened is tried again at the next read.
+   */
+  private async readCompressed(engine: Engine, file: string, size: number, state: FileState, oldest: string) {
+    if (state.packed === size) return;
+    let data: Buffer; try { data = await readRollout(file); } catch (error) { const code = String((error as NodeJS.ErrnoException).code ?? ''); if (error instanceof RangeError || code.startsWith('ERR_') || code.startsWith('ZSTD_')) { state.packed = size; this.dirty = true; } return; }
+    if (data.length < state.offset) { state.offset = 0; state.partial = Buffer.alloc(0); }
+    for (let at = state.offset; at < data.length; at += READ_CHUNK) { this.parse(engine, state, data.subarray(at, Math.min(data.length, at + READ_CHUNK)), oldest); await new Promise((resolve) => setImmediate(resolve)); }
+    state.packed = size; this.dirty = true;
   }
   private parse(engine: Engine, state: FileState, piece: Buffer, oldest: string) {
     const data = state.partial.length ? Buffer.concat([state.partial, piece]) : piece; let start = 0;

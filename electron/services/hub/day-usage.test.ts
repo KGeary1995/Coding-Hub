@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { DayUsage } from './day-usage';
 
 const roots: string[] = [];
@@ -89,6 +90,22 @@ describe("today's usage from the CLIs' own logs", () => {
     // Saved while it was missing, and read again after a restart.
     fs.renameSync(file, away); const restarted = new DayUsage(sources, () => [], () => now, saved); await restarted.refresh(); await restarted.save();
     fs.renameSync(away, file); const again = new DayUsage(sources, () => [], () => now, saved); await again.refresh(); expect(again.totals().codex).toBe(2200);
+  });
+  it('reads rollouts Codex compressed (.jsonl.zst), without counting one again once it is compressed, also after a restart', async () => {
+    const { codex, sessions } = homes(); const saved = path.join(path.dirname(codex), 'day-usage.json'); const sources = () => [{ engine: 'codex' as const, root: codex }];
+    // As codex-cli 0.174 writes them: a session_meta line first, then turn_context and token_count events.
+    const meta = JSON.stringify({ timestamp: earlier.toISOString(), type: 'session_meta', payload: { id: '01a20440-4ea4-7d00-b793-aeb07a845d01', timestamp: earlier.toISOString(), cwd: '/work', originator: 'codex_cli_rs', cli_version: '0.174.0', source: 'cli', base_instructions: { text: 'synthetic' } } }) + '\n';
+    const lines = meta + JSON.stringify({ type: 'turn_context', payload: { model: 'a-model-with-no-price' } }) + '\n' + total(now, 1000, 400, 100);
+    // An older rollout, already compressed: 600 new input and 100 output today.
+    fs.writeFileSync(path.join(sessions, 'rollout-old.jsonl.zst'), zlib.zstdCompressSync(Buffer.from(lines)));
+    // A rollout read as .jsonl, then compressed by Codex with what it gained since: only that gain counts.
+    const plain = path.join(sessions, 'rollout-new.jsonl'); fs.writeFileSync(plain, lines);
+    const usage = new DayUsage(sources, () => [], () => now, saved); await usage.refresh(); expect(usage.totals().codex).toBe(1400);
+    fs.writeFileSync(`${plain}.zst`, zlib.zstdCompressSync(Buffer.from(lines + total(now, 1500, 400, 150)))); fs.rmSync(plain);
+    await usage.refresh(); expect(usage.totals().codex).toBe(1950); await usage.save();
+    // A start does not decompress them again, and still counts them once.
+    const read = vi.spyOn(fs.promises, 'readFile'); const again = new DayUsage(sources, () => [], () => now, saved); await again.refresh();
+    expect(read.mock.calls.filter(([file]) => String(file).endsWith('.zst'))).toEqual([]); expect(again.totals().codex).toBe(1950);
   });
   it('gives a caller that asks once current numbers, but does not wait for a long read', async () => {
     const { claude, project } = homes(); fs.writeFileSync(path.join(project, 'conv.jsonl'), reply('a', now, 10, 10));

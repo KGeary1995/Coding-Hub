@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { randomUUID } from 'node:crypto';
 import type { UsageRecord } from '../../../shared/hub';
 import { rateFor, TelemetryService, usageCost } from './telemetry';
@@ -285,6 +286,18 @@ describe('Codex runs', () => {
       telemetry.setResumeSource(run.runId, file, 'codex', ''); telemetry.start(run, codex as never);
       fs.appendFileSync(file, codexTotal(1500, 150)); vi.advanceTimersByTime(750); await telemetry.end(run.runId);
       expect(telemetry.runUsage(run.runId)).toMatchObject({ input: 500, output: 50 });
+    } finally { telemetry.close(); }
+  });
+  it('count only what a resumed conversation gains when Codex had compressed its rollout (.jsonl.zst)', async () => {
+    vi.useFakeTimers(); const { root, home } = setup(); const run = codexRun();
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const plain = path.join(root, 'rollout.jsonl'); const lines = JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6.2-sol' } }) + '\n' + codexTotal(1000, 100);
+      fs.writeFileSync(`${plain}.zst`, zlib.zstdCompressSync(Buffer.from(lines)));
+      telemetry.setResumeSource(run.runId, `${plain}.zst`, 'codex', ''); telemetry.start(run, codex as never);
+      // The thread written to again as a .jsonl under the rollout's own name, its earlier lines included.
+      fs.writeFileSync(plain, lines + codexTotal(1500, 150)); vi.advanceTimersByTime(750); await telemetry.end(run.runId);
+      expect(telemetry.runUsage(run.runId)).toMatchObject({ input: 500, output: 50, model: 'gpt-6.2-sol' });
     } finally { telemetry.close(); }
   });
   it('count only what a side chat\'s copy (thread/fork) adds, beside the chat in the same folder, each found by the thread it names', async () => {
