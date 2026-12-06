@@ -394,7 +394,21 @@ describe('memory revisions and Drive conflict review', () => {
     await mirror.resolve('shared', original.id, conflict.localHash, conflict.remoteHash);
     expect(await mirror.conflicts('shared')).toHaveLength(0); await mirror.syncLater('shared');
     expect(memory.list('shared').map((note) => note.content).sort()).toEqual(['Drive content, edited', 'Local content', 'Revised content']);
-    expect(remote.list('shared')).toHaveLength(3); expect(fs.readdirSync(remote.directory('shared')).some((name) => name.includes('conflict-backup'))).toBe(true);
+    expect(remote.list('shared')).toHaveLength(3); expect(fs.readdirSync(memory.directory('shared')).some((name) => name.includes('conflict-backup'))).toBe(true);
+    // Drive's version keeps the ID; this computer's is the new note.
+    expect(memory.note('shared', original.id)?.content).toBe('Drive content, edited'); expect(remote.note('shared', original.id)?.content).toBe('Drive content, edited');
+  });
+  // Before, resolving replaced Drive's copy, so the computer that wrote it found a conflict, and resolving it there moved it back.
+  it('settles a conflict for every computer: the one that wrote Drive’s version syncs without a conflict afterwards', async () => {
+    const { root } = setup(); const folder = path.join(root, 'drive'); fs.mkdirSync(folder);
+    const desk = new MemoryService(path.join(root, 'desk')); const laptop = new MemoryService(path.join(root, 'laptop'));
+    const mirror = (memory: MemoryService) => new DriveMirror(memory, () => ({ ...DEFAULT_PREFERENCES, driveDirectory: folder }));
+    const note = laptop.write('shared', 'Decision', 'Laptop content', 'claude'); await mirror(laptop).syncLater('shared');
+    desk.import({ ...note, content: 'Desk content, longer' }); await expect(mirror(desk).syncLater('shared')).rejects.toThrow('conflicting');
+    const conflict = (await mirror(desk).conflicts('shared'))[0]; await mirror(desk).resolve('shared', note.id, conflict.localHash, conflict.remoteHash);
+    await mirror(desk).syncLater('shared'); await expect(mirror(laptop).syncLater('shared')).resolves.toBeDefined();
+    expect(await mirror(laptop).conflicts('shared')).toEqual([]); expect(await mirror(desk).conflicts('shared')).toEqual([]);
+    for (const memory of [desk, laptop]) expect(memory.list('shared').map((item) => item.content).sort()).toEqual(['Desk content, longer', 'Laptop content']);
   });
   it('leaves missing or invalid primary token counts unknown rather than displaying zero', () => {
     expect(parseUsage('claude', { type: 'assistant', message: { id: 'a', usage: { output_tokens: 20 } } }, 'm')).toBeNull();
