@@ -6,7 +6,7 @@ import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat'
 import type { ChatReplay } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, chatWorking, useChatStore } from '../../state/chat-store';
-import { AGENT, ChainBar, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
+import { AGENT, ChainBar, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, useWorkingWord, workingText } from './ChatParts';
 import { followSeats, joinNames, seatRun, seatViews, tableSeatIds } from './seat-view';
 import { QuoteButton, useQuoteInto } from './Quote';
 
@@ -58,7 +58,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
   const hierarchy = table?.kind === 'hierarchy'; const hiddenKey = table ? tableSeatIds(table, sessionId).join('|') : '';
   const hiddenIds = useMemo(() => hiddenKey ? hiddenKey.split('|') : [], [hiddenKey]);
   const threads = useChatStore(useShallow((state) => hiddenIds.map((id) => state.threads[keyOf(id)] ?? EMPTY)));
-  const busy = chatWorking(chat, threads);
+  const busy = chatWorking(chat, threads); const workingWord = useWorkingWord(busy);
   const [text, setText] = useState(''); const [images, setImages] = useState<ChatImage[]>([]); const [error, setError] = useState(''); const [sending, setSending] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const [away, setAway] = useState(false); const file = useRef<HTMLInputElement>(null); const input = useRef<HTMLTextAreaElement>(null);
@@ -117,7 +117,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
     <div className="chat-thread" ref={scroller} role="log" aria-label="Conversation" aria-live="polite" onScroll={(event) => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; setAway(!pinned.current); }}>
       {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{live ? <><strong>No messages yet</strong><p>Ask {agent} anything. The conversation is the same one as on the computer.</p></> : <><strong>This chat is not running</strong><p>Start it to write to it.</p></>}</div>}
       <ThreadItems entries={entries} table={table !== null} answerFor={answerSeat} view={setViewing} />
-      {busy && <p className="chat-working" aria-live="polite"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{workingText(workers)}</p>}
+      {busy && <p className="chat-working" aria-live="polite"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{workingText(workers, workingWord, Boolean(table))}</p>}
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
       {away && <button type="button" className="chat-latest quiet-button small" onClick={() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; pinned.current = true; setAway(false); }}><ArrowDown size={13} aria-hidden="true" />Latest</button>}
     </div>

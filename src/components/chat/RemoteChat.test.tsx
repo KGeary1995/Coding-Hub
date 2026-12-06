@@ -36,7 +36,7 @@ describe('a hierarchy Round Table on the phone and other computers', () => {
     const follow = vi.fn(() => () => {});
     const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} follow={follow} />);
     expect(html).toContain('Codex challenging the plan…'); expect(html).toContain('Codex · Reviewer'); expect(html).toContain('CHALLENGE high — misses mobile');
-    expect(html).not.toContain('[Step: challenge the plan]'); expect(html).toContain('Codex is working'); expect(html).not.toMatch(/gemini/i);
+    expect(html).not.toContain('[Step: challenge the plan]'); expect(html).toMatch(/Codex: [A-Z][a-z-]+…/); expect(html).not.toMatch(/gemini/i);
   });
 });
 
@@ -54,7 +54,7 @@ describe('a Round Table with several seats on the phone and other computers', ()
     const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} follow={() => () => {}} />);
     expect(html.indexOf('I will edit.')).toBeLessThan(html.indexOf('Looks fine.')); expect(html.indexOf('Looks fine.')).toBeLessThan(html.indexOf('Missing a test.'));
     expect(html).toContain('Claude Code · Driver'); expect(html).toContain('Codex · Review'); expect(html).toContain('Tester · Review'); expect(html).toContain('Codex 2 wants to use Bash'); expect(html).not.toContain('Trace prompt');
-    expect(html).toContain('Codex and Tester are working'); expect(html).toContain('Stop all agents'); expect(html).toContain('Stop all'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('>Seats<');
+    expect(html).toMatch(/Codex and Tester: [A-Z][a-z-]+…/); expect(html).toContain('Stop all agents'); expect(html).toContain('Stop all'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('>Seats<');
     expect(html).toContain('placeholder="Message all 4 agents, or start with @name for one"');
   });
   it('lists every other seat to follow, and none for a chat that leads no table', () => {
