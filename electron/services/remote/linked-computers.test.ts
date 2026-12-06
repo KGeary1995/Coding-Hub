@@ -297,6 +297,25 @@ describe('linked computers', () => {
     await until(() => !owed().includes(phoneId), 'the revocation to be sent'); expect(await works()).toBe(false);
   });
 
+  it('gives a phone removed here no new key through its own computer, until it is paired again there', async () => {
+    const HOME = '55555555-5555-4555-8555-555555555555';
+    const home = await computer(HOME, 'Home', 'home-1'); const mac = await computer(MAC, 'MacBook', 'mac-1');
+    const fromHome = new LinkedComputers(temporary(), () => ({ id: HOME, name: 'Home' }), () => [{ id: MAC, name: 'MacBook', url: mac.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }); cleanup.push(() => fromHome.stop()); home.server.setRelay(fromHome);
+    await fromHome.link(MAC, mac.server.pair('computer').pairing!.code);
+    const ask = (token: string) => fetch(`${home.url}api/computer-key`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: MAC }) });
+    const phone = await phoneToken(home.server); expect((await ask(phone)).status).toBe(200);
+    const passedOn = () => mac.server.status().devices.filter((device) => device.kind === 'phone');
+    mac.server.revoke(passedOn()[0].id); expect(passedOn()).toEqual([]);
+    // The phone app asks its own computer again by itself: refused there, and said why.
+    const refused = await ask(phone); expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: 'This phone was removed on MacBook. To reach MacBook from it again, pair it again on its own computer.' });
+    expect(passedOn()).toEqual([]);
+    // Home linked again with a code (a new key, the same computer): still refused.
+    await fromHome.link(MAC, mac.server.pair('computer').pairing!.code); expect((await ask(phone)).status).toBe(409);
+    // Paired again on its own computer, it is a new phone there, and is passed on.
+    const again = await phoneToken(home.server); expect((await ask(again)).status).toBe(200); expect(passedOn()).toHaveLength(1);
+  });
+
   it('removing a phone, or replacing its key, reaches every key derived from it, however many computers it passed through', async () => {
     const HOME = '55555555-5555-4555-8555-555555555555'; const sink = { output: () => {}, resize: () => {}, changed: () => {} };
     const home = await computer(HOME, 'Home', 'home-1'); const mac = await computer(MAC, 'MacBook', 'mac-1'); const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');

@@ -17,7 +17,7 @@ const FILE_MAX = 16 * 1024 * 1024;
  * templates it would make every difference look like a change made here (deleting templates made since, replacing
  * newer rules). Without it the next sync starts a new baseline: shared templates come back and rule differences wait.
  */
-const MACHINE_FILES = ['machine.json', 'remote.json', 'remote-devices.json', 'remote-push.json', 'remote-unlinked.json', 'linked-computers.json', 'linked-computers-declined.json', 'screen-sharing.json', 'screen-share.json', 'screen-service-local.json'];
+const MACHINE_FILES = ['machine.json', 'remote.json', 'remote-devices.json', 'remote-push.json', 'remote-unlinked.json', 'linked-computers.json', 'linked-computers-declined.json', 'remote-removed-phones.json', 'screen-sharing.json', 'screen-share.json', 'screen-service-local.json'];
 const zipped = (data: Buffer) => new Promise<Buffer>((resolve, reject) => gzip(data, (error, result) => error ? reject(error) : resolve(result)));
 const unzipped = (data: Buffer) => new Promise<Buffer>((resolve, reject) => gunzip(data, { maxOutputLength: 96 * 1024 * 1024 }, (error, result) => error ? reject(error) : resolve(result)));
 const recordSchema = z.object({ id: z.uuid(), createdAt: z.iso.datetime(), appVersion: z.string().max(60), files: z.number().int().min(0).max(10000), bytes: z.number().int().min(0).max(MAX), includesLogs: z.boolean() }).strict();

@@ -157,6 +157,13 @@ const ORPHAN_MS = 10000;
 const HANDOFF_INTERVAL = 5000;
 const phoneKeySchema = z.object({ name: z.string().max(200), relayKey: z.string().min(1).max(100) }).strict();
 const phoneKeyRevokeSchema = z.object({ relayKey: z.string().min(1).max(100) }).strict();
+/**
+ * Phones a linked computer passed on that were removed here (`<its machine id>:<the phone's id there>`): that computer
+ * is given no new key for them, or the phone would get one back by itself. Paired again on its own computer, a phone
+ * has a new id there, so it can be passed on again. The newest REMOVED_MAX are kept.
+ */
+const REMOVED_FILE = 'remote-removed-phones.json'; const REMOVED_MAX = 200;
+const removedSchema = z.array(z.string().max(36 + 1 + 100)).max(REMOVED_MAX);
 const computerKeySchema = z.object({ id: z.uuid() }).strict();
 const seenSchema = z.object({ sessionId: z.string().min(1).max(100) }).strict();
 /** JSON for one server-sent event line. U+2028/U+2029 are escaped: JSON allows them raw, but phone and computer apps
@@ -457,8 +464,13 @@ export class RemoteServer {
    * one, and do the same for keys they in turn gave through themselves, so a removal reaches every key derived from it.
    */
   private cascade(devices: Device[]) { for (const device of devices) if ((device.kind ?? 'phone') === 'phone') void this.relay?.revokePhone?.(device.id).catch(() => {}); }
+  /** A passed-on phone as REMOVED_FILE keeps it: by its computer's machine id (the same when it links again) and its id there. */
+  private removedKey(devices: Device[], relayKey: string) { const owner = relayKey.split(':')[0]; return `${devices.find((item) => item.id === owner)?.machineId ?? owner}:${relayKey.slice(owner.length + 1)}`; }
+  private removedPhones(): string[] { return load(this.root, REMOVED_FILE, removedSchema, []); }
   revoke(id: string) {
     const devices = this.devices(); const device = devices.find((item) => item.id === id); if (!device) throw new HubError('REMOTE_DEVICE', 'That phone is no longer paired.');
+    // A phone a linked computer passed on, removed here: that computer may not get it a new key (see REMOVED_FILE).
+    if (device.relayKey) { const key = this.removedKey(devices, device.relayKey); const list = this.removedPhones(); if (!list.includes(key)) save(this.root, REMOVED_FILE, [...list, key].slice(-REMOVED_MAX)); }
     // A linked computer's phones were given keys here through it (relayKey `<its id>:<phone>`): they go with it.
     const removed = new Set([id, ...devices.filter((item) => item.relayKey?.startsWith(id + ':')).map((item) => item.id)]);
     this.saveDevices(devices.filter((item) => !removed.has(item.id)));
@@ -927,6 +939,7 @@ export class RemoteServer {
       // The computer may have been removed while its request body was arriving: it is given nothing.
       if (!this.devices().some((item) => item.id === device.id)) return this.send(response, 401, { error: 'This computer is no longer linked.' });
       const relayKey = `${device.id}:${parsed.data.relayKey}`; const kept = this.devices().filter((item) => item.relayKey !== relayKey);
+      if (this.removedPhones().includes(this.removedKey(this.devices(), relayKey))) { const here = this.identity?.name ?? 'this computer'; return this.send(response, 403, { error: `This phone was removed on ${here}. To reach ${here} from it again, pair it again on its own computer.` }); }
       if (kept.length >= 20) return this.send(response, 409, { error: 'Up to 20 phones and computers can be paired. Remove one first.' });
       const token = randomBytes(32).toString('base64url'); const name = parsed.data.name.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 60) || 'Phone';
       // The phone's earlier key here stops working, and whatever it had open closes.
