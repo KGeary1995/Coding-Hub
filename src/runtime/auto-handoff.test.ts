@@ -84,6 +84,9 @@ describe('a chat channel’s automatic handoff', () => {
     const at = (used: number) => useHubStore.setState({ usage: [{ ...usage(used, 1_000_000), sessionId: 'c3', runId: 'rc3' }], preferences: {} } as never);
     useWorkspaceStore.setState({ sessions: [one], rootDirectory: '/p' } as never); at(850_000);
     await askForHandoff('c3', 0); await askForHandoff('c3', 0); expect(chats.filter((request) => request.action === 'compact')).toHaveLength(1);
+    // Refused as busy: no "/compact" and no error line in the thread, and the turn under way still shows as working.
+    const thread = useChatStore.getState().threads.c3;
+    expect(thread.items.map((item) => item.kind === 'user' ? item.text : item.kind)).toEqual([handoffRequest(85)]); expect(thread.busy).toBe(true);
     // The person compacted it: the next turn's end sends nothing more.
     at(40_000); await askForHandoff('c3', 0); expect(chats.filter((request) => request.action === 'compact')).toHaveLength(1);
   });

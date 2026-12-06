@@ -111,15 +111,26 @@ export function forgetLinkedChatsExcept(computerIds: Iterable<string>) { const p
 
 /** The person's message, shown at once; images as data URLs for the thread. */
 /** `busy`: the message went to this chat's agent, which now answers (a hierarchy table passes it to another seat). */
-export function chatSent(sessionId: string, text: string, images: ChatImage[], busy = true) {
-  update(sessionId, (current) => ({ ...current, busy: busy || current.busy, items: [...current.items, { kind: 'user', order: ++counter, id: nextId(), text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString() }] }));
+/** Whether a chat's agent is replying, as this window knows it. */
+export const chatBusy = (sessionId: string) => thread(sessionId).busy;
+/** Returns the message's id in the thread (chatWithdrawn). */
+export function chatSent(sessionId: string, text: string, images: ChatImage[], busy = true): string {
+  const id = nextId();
+  update(sessionId, (current) => ({ ...current, busy: busy || current.busy, items: [...current.items, { kind: 'user', order: ++counter, id, text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString() }] }));
+  return id;
 }
+/** A message Trace sent for the person that the agent did not take and that is tried again later (a /compact refused as busy): it leaves the thread. */
+export function chatWithdrawn(sessionId: string, id: string) { update(sessionId, (current) => ({ ...current, items: current.items.filter((item) => item.id !== id) })); }
 export function chatAnswered(sessionId: string, requestId: string, allow: boolean) {
   update(sessionId, (current) => ({ ...current, items: current.items.map((item) => item.kind === 'permission' && item.id === requestId ? { ...item, answer: allow ? 'allowed' : 'denied' } : item) }));
 }
 /** A line from Trace in a chat's thread that is not an error (a Round Table that could not open again, say). */
 export function chatNotice(sessionId: string, text: string) { update(sessionId, (current) => ({ ...current, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text, error: false }] })); }
-export function chatFailed(sessionId: string, text: string) { update(sessionId, (current) => ({ ...current, busy: false, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text, error: true }] })); }
+/**
+ * A message that could not be delivered, as an error line. `settle`: whether that ends the working state, which only the
+ * message itself began: a refusal while a reply is under way (a busy agent, a wrong @name) leaves that reply working.
+ */
+export function chatFailed(sessionId: string, text: string, settle = true) { update(sessionId, (current) => ({ ...current, busy: settle ? false : current.busy, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text, error: true }] })); }
 
 /** Claude's side of the conversation, from the host. */
 export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
