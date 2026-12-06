@@ -9,7 +9,7 @@ type Listener<T> = (value: T) => void;
  * stop-process.ts), so PtyManager treats it as any terminal.
  */
 export class RunnerPty {
-  cols: number; rows: number; private data: Listener<string>[] = []; private errors: Listener<string>[] = []; private exits: Listener<{ exitCode: number; signal?: number }>[] = []; private ended = false;
+  cols: number; rows: number; private data: Listener<string>[] = []; private errors: Listener<string>[] = []; private exits: Listener<{ exitCode: number; signal?: number }>[] = []; ended = false;
   /** How it ended, told to a listener that comes later (PtyManager listens only once take has returned), as HerdrPty does. */
   private exit: { exitCode: number; signal?: number } | null = null;
   constructor(private client: RunnerClient, readonly term: number, readonly pid: number, cols: number, rows: number) { this.cols = cols; this.rows = rows; }
@@ -108,6 +108,8 @@ export class RunnerClient {
     if (ended) { this.endedEarly.delete(terminal.term); pty.emitExit(ended.exitCode, ended.signal); this.forget(terminal.term); } else this.ptys.set(terminal.term, pty);
     return pty;
   }
+  /** Lets go of a terminal taken up, still running: adopt can take it again. False when it already ended (or is not ours). */
+  release(term: number) { const pty = this.ptys.get(term); if (!pty || pty.ended) return false; this.ptys.delete(term); this.decoders.delete(term); return true; }
   /** Whether this connection already has the terminal (one it started, or took up). */
   has(term: number) { return this.ptys.has(term); }
   forget(term: number) { this.send(Kind.forget, term); }

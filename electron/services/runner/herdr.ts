@@ -117,6 +117,8 @@ export class HerdrPty {
   }
   /** The first paint is over: what comes now is the program's output. */
   painted() { this.first = undefined; }
+  /** Given back unused (HerdrTerminals.giveBack): what the stream brings is read (credited) and dropped, and kept for nobody. */
+  ignore() { this.first = () => {}; this.early = ''; }
   onData(listener: Listener<string>) {
     this.data.push(listener);
     if (this.early) { const early = this.early; this.early = ''; queueMicrotask(() => listener(early)); }
@@ -240,9 +242,12 @@ export class HerdrTerminals implements HeldTerminals, PtyOwner {
     const cols = Number(facts.labels?.cols) || 80; const rows = Number(facts.labels?.rows) || 24;
     const pty = await this.attach(facts.address, cols, rows, (text) => { tail += text; last = Date.now(); }, KEPT_HISTORY);
     for (const end = Date.now() + 2000; Date.now() < end && Date.now() - last < 250 || !tail && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 50));
-    pty.painted();
+    pty.painted(); this.taken.set(sessionId, { facts, pty });
     return { pty: pty as unknown as IPty, meta: document.value, tail };
   }
+  /** A start cancelled after take: the terminal keeps running in hc, its stream is ignored, and a later take attaches it again. */
+  giveBack(sessionId: string) { const taken = this.taken.get(sessionId); if (!taken) return; this.taken.delete(sessionId); taken.pty.ignore(); this.left.set(sessionId, taken.facts); }
+  private taken = new Map<string, { facts: Facts; pty: HerdrPty }>();
 
   /** The channels whose terminals kept running while Trace was closed. */
   async kept(): Promise<string[]> { await this.leftOver(); return [...this.left.keys()]; }

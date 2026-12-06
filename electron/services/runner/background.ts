@@ -15,6 +15,8 @@ export class BackgroundRunner implements HeldTerminals {
   private place: RunnerPlace; private client: RunnerClient | null = null; private connecting: Promise<RunnerClient> | null = null;
   /** Terminals still running from before this Trace opened, by channel, until each channel takes its own. */
   private left = new Map<string, RunnerTerminal>(); private listed: Promise<void> | null = null;
+  /** Those taken up, until given back (a start cancelled after take: giveBack). */
+  private taken = new Map<string, RunnerTerminal>();
   /** Extra details kept with each terminal (hook tokens), and given back when it is taken up. */
   meta?: (meta: HeldMeta) => Record<string, unknown>;
   onProblem?: (message: string) => void;
@@ -32,9 +34,14 @@ export class BackgroundRunner implements HeldTerminals {
   async take(sessionId: string): Promise<{ pty: IPty; meta: HeldMeta; tail: string } | null> {
     await this.leftOver();
     const terminal = this.left.get(sessionId); if (!terminal || !this.client) return null;
-    this.left.delete(sessionId);
+    this.left.delete(sessionId); this.taken.set(sessionId, terminal);
     const pty = this.client.adopt(terminal); const tail = (await this.client.tail(terminal.term)).toString('utf8');
     return { pty: pty as unknown as IPty, meta: terminal.meta as HeldMeta, tail };
+  }
+
+  giveBack(sessionId: string) {
+    const terminal = this.taken.get(sessionId); if (!terminal) return; this.taken.delete(sessionId);
+    if (this.client?.release(terminal.term)) this.left.set(sessionId, terminal);
   }
 
   /** The channels whose terminals kept running while Trace was closed. Only asks a runner that is already running. */

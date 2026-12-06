@@ -728,6 +728,17 @@ describe('the background runner', () => {
     processes[0].exit({ exitCode: 0 }); expect(events.at(-1)).toMatchObject({ type: 'exit', runId: '55555555-5555-4555-8555-555555555555', exitCode: 0 });
   });
 
+  it('gives a kept terminal back, still running, when its start is cancelled after it was taken', async () => {
+    const { manager, held, processes, events } = heldFixture({ sessionId: 'tile-a', tail: 'kept' });
+    const giveBack = vi.fn(); Object.assign(held, { giveBack });
+    let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; });
+    const take = held.take.getMockImplementation()!; held.take.mockImplementation(async (sessionId: string) => { await gate; return take(sessionId); });
+    const starting = manager.start(1, { ...request('tile-a'), config: { engine: 'shell' as const } });
+    await new Promise((resolve) => setTimeout(resolve, 10)); const stopping = manager.stopOwner(1); release();
+    await expect(starting).rejects.toMatchObject({ code: 'START_CANCELLED' }); await stopping;
+    expect(giveBack).toHaveBeenCalledWith('tile-a'); expect(processes[0].kill).not.toHaveBeenCalled(); expect(events.some((event) => event.type === 'started')).toBe(false);
+  });
+
   it('starts a terminal here when the runner cannot', async () => {
     const { manager, local, held } = heldFixture(); held.spawn.mockRejectedValueOnce(new Error('The background runner is not connected.'));
     await manager.start(1, request('tile-a')); expect(local).toHaveBeenCalledTimes(1);

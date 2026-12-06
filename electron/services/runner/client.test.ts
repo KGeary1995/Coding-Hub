@@ -85,6 +85,16 @@ describe('RunnerClient', () => {
     expect(await second.list()).toEqual([]);
   });
 
+  it('lets go of a terminal taken up and not used, still running, to be taken up again', async () => {
+    const { ptys, client } = await start(); const first = await client();
+    await first.spawn(request('run-1')); first.close(); await new Promise((resolve) => setTimeout(resolve, 50));
+    const second = await client(); const [terminal] = await second.list();
+    const unused = second.adopt(terminal); const seenUnused: string[] = []; unused.onData((text) => seenUnused.push(text));
+    expect(second.release(terminal.term)).toBe(true); expect(second.has(terminal.term)).toBe(false);
+    const pty = second.adopt(terminal); const seen: string[] = []; pty.onData((text) => seen.push(text));
+    ptys[0].emit('later'); await until(() => seen.join('') === 'later'); expect(seenUnused).toEqual([]); expect(ptys[0].calls).toEqual([]);
+  });
+
   it('joins a character split between two pieces of output', async () => {
     const { ptys, client } = await start(); const trace = await client(); const pty = await trace.spawn(request('run-1'));
     const seen: string[] = []; pty.onData((text) => seen.push(text));

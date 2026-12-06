@@ -113,6 +113,8 @@ export interface HeldTerminals {
   spawn(file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta): Promise<IPty>;
   /** The terminal this channel ran before Trace closed, still running there, with its kept output; null when none. */
   take(sessionId: string): Promise<{ pty: IPty; meta: HeldMeta; tail: string } | null>;
+  /** A terminal take() handed over that the start then did not use (it was cancelled): kept running, to be taken again. */
+  giveBack?(sessionId: string): void;
   /** The runs whose terminals kept running while Trace was closed (taken up or not yet): their files must stay. */
   keptRuns?(): Promise<string[]>;
 }
@@ -363,7 +365,9 @@ export class PtyManager {
     try {
       // The channel's terminal kept running in the background runner while Trace was closed: it is taken up, not started.
       const kept = !isChatRun(request.config) ? await this.dependencies.held?.take(request.sessionId).catch(() => null) : null;
-      if (kept) { if (reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); return this.adopt(owner, kept); }
+      // Cancelled meanwhile (the window closed, Trace quitting): the terminal goes back to the runner, still running, so
+      // the next start (or the next Trace) takes it up rather than run unseen beside a second copy.
+      if (kept) { if (reservation.cancelled || this.closing) { this.dependencies.held?.giveBack?.(request.sessionId); throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); } return this.adopt(owner, kept); }
       if (!path.isAbsolute(request.cwd)) throw new HubError('INVALID_DIRECTORY', 'Choose an absolute local working folder.');
       let cwd: string;
       try {
