@@ -10,6 +10,7 @@ import { HubError } from '../cli/engine-adapter';
 import { save } from '../workbench/local-store';
 import { INPUT_HELPER_FOLDER, inputPipeName, inputPipePath, SCREEN_INPUT_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type ScreenShareStatus } from '../../../shared/screen';
 import { localScreenToken, SHARE_FILE, shareSetting } from './screen-service-server';
+import { POWERSHELL } from './screen-input';
 import type { RunTailscale } from './tailscale';
 
 /** The name of the sign-in entry (Settings → Apps → Startup lists it). */
@@ -117,7 +118,7 @@ export function elevatedScript(script: string) {
     "$ErrorActionPreference = 'Stop'",
     // No progress records: redirected, PowerShell writes them as CLIXML, which read as the error when something failed.
     "$ProgressPreference = 'SilentlyContinue'",
-    `$process = Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',${quote(encode(script))}`,
+    `$process = Start-Process -FilePath ${quote(POWERSHELL)} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',${quote(encode(script))}`,
     'exit $process.ExitCode',
   ].join('\n');
 }
@@ -287,7 +288,7 @@ export class ScreenShare {
   };
   private async elevate(script: string, adding: boolean) {
     const run = randomUUID();
-    const result = await this.run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encode(elevatedScript(notedScript(script, run)))]);
+    const result = await this.run(POWERSHELL, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encode(elevatedScript(notedScript(script, run)))]);
     if (result.code === 0) return;
     // Trace stopped waiting; a prompt still open may yet be answered, so whether it changed is checked again by turning the option on or off.
     if (result.timedOut) throw new HubError('SCREEN_ELEVATE', `Windows’ permission prompt was not answered within ${RUN_TIMEOUT / 60000} minutes, so Trace stopped waiting. It may be behind other windows or flashing on the taskbar: close it, then try again and choose Yes.`);

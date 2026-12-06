@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -22,8 +24,28 @@ const devicesSchema = z.array(z.object({ name: z.string(), tokenHash: z.string()
 export const LOCAL_FILE = 'screen-service-local.json';
 const localSchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
 export function localScreenToken(root: string): string | null { try { return load(root, LOCAL_FILE, localSchema.nullable(), null)?.token ?? null; } catch { return null; } }
-/** Made by the service when it starts, if there is none yet. */
-export function ensureLocalScreenToken(root: string) { const token = localScreenToken(root); if (token) return token; const made = randomBytes(32).toString('base64url'); save(root, LOCAL_FILE, { token: made }); return made; }
+/** Made by the service when it starts, if there is none yet; on Windows it is then (again) limited to this user (protectLocalToken). */
+export function ensureLocalScreenToken(root: string) {
+  let token = localScreenToken(root); if (!token) { token = randomBytes(32).toString('base64url'); save(root, LOCAL_FILE, { token }); }
+  try { protectLocalToken(root); } catch { /* Left as the data folder has it; tried again at the next start. */ }
+  return token;
+}
+type RunSync = (file: string, args: string[]) => string;
+const runSync: RunSync = (file, args) => execFileSync(file, args, { windowsHide: true, encoding: 'utf8', timeout: 15000 });
+/**
+ * Windows: the key file (which also lets a program into the administrator input relay, input-relay.ts) readable only by
+ * this user and SYSTEM, its inherited access removed, so another account, an administrator's other programs or an app
+ * container that can read Trace's data folder cannot take it. A program running as this user still can: nothing on
+ * this computer tells it apart from Trace, as with the protected helper's pipe (native/trace-input.c).
+ * By full paths, as the administrator side reads this file too.
+ */
+export function protectLocalToken(root: string, run: RunSync = runSync, platform = process.platform) {
+  if (platform !== 'win32') return;
+  const system = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+  const sid = /"(S-1-[0-9-]+)"\s*$/.exec(run(path.win32.join(system, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh']).trim())?.[1];
+  if (!sid) throw new Error('This Windows user could not be named.');
+  run(path.win32.join(system, 'icacls.exe'), [path.join(root, LOCAL_FILE), '/inheritance:r', '/grant:r', `*${sid}:F`, '*S-1-5-18:F']);
+}
 /** The name a phone is shown by, at the clock: printable, short. */
 const viewerName = (value: string | string[] | undefined) => (typeof value === 'string' ? value.replace(/[^\p{L}\p{N} .'()_-]/gu, '').trim().slice(0, 80) : '') || 'A phone';
 export function shareEnabled(root: string) { return shareSetting(root).enabled; }

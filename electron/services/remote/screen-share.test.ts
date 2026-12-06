@@ -10,6 +10,7 @@ const login: { openAtLogin: boolean; args: string[] }[] = [];
 vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '1.27.0', getAppPath: () => '', setLoginItemSettings: (settings: { openAtLogin: boolean; args: string[] }) => login.push(settings) } }));
 const { ADMIN_ERROR_FILE, commandLine, elevatedScript, notedScript, powershellText, registerTaskScript, removeTaskScript, ScreenShare, TASK_NAME } = await import('./screen-share');
 const { SHARE_FILE } = await import('./screen-service-server');
+const { POWERSHELL } = await import('./screen-input');
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); login.length = 0; });
@@ -36,8 +37,8 @@ async function share(options: { refuse?: boolean; left?: string; input?: string;
   let side: http.Server | null = options.input !== undefined ? await health(inputPort, options.input) : null; let piped = false;
   const run = async (file: string, args: string[]) => {
     calls.push({ file, args });
-    if (file === 'powershell.exe' && options.fail) return options.fail;
-    if (file === 'powershell.exe' && options.refuse) return { code: 1, output: 'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.' };
+    if (file === POWERSHELL && options.fail) return options.fail;
+    if (file === POWERSHELL && options.refuse) return { code: 1, output: 'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.' };
     if (file === 'schtasks.exe' && args[0] === '/End') { piped = false; if (whole) { await stop(whole); whole = null; await health(port, '1.27.0'); } if (side) { await stop(side); side = null; } }
     // The task runs the protected helper (1.46), which answers on its pipe; a relay on the input port is one set up before it.
     if (file === 'schtasks.exe' && args[0] === '/Run' && !side && !whole) piped = true;
@@ -82,7 +83,7 @@ describe('sharing the screen as administrator', () => {
       const { screen, root, calls } = await share({ left }); fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
       await screen.ensure();
       // No permission is asked (no PowerShell).
-      expect(calls.filter((call) => call.file === 'schtasks.exe').map((call) => call.args[0])).toEqual(['/End', '/Run']); expect(calls.some((call) => call.file === 'powershell.exe')).toBe(false);
+      expect(calls.filter((call) => call.file === 'schtasks.exe').map((call) => call.args[0])).toEqual(['/End', '/Run']); expect(calls.some((call) => call.file === POWERSHELL)).toBe(false);
       expect((await screen.status()).running).toBe(true); expect((await screen.status()).problem).toBeNull();
       await screen.ensure(); expect(calls.filter((call) => call.file === 'schtasks.exe')).toHaveLength(2);
     }
@@ -101,13 +102,13 @@ describe('sharing the screen as administrator', () => {
   });
 
   it('sets up the helper again, with permission, when an update ships a different one, once, and says so if refused', async () => {
-    const elevations = (calls: { file: string }[]) => calls.filter((call) => call.file === 'powershell.exe').length;
+    const elevations = (calls: { file: string }[]) => calls.filter((call) => call.file === POWERSHELL).length;
     // The helper in Program Files is an older one (before 1.53.2 it opened a console window): replaced before the task runs it.
     const old = await share({ installed: 'cd34' }); fs.writeFileSync(path.join(old.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
     await old.screen.ensure();
-    const registered = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(old.calls.find((call) => call.file === 'powershell.exe')!.args))![1], 'base64').toString('utf16le');
+    const registered = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(old.calls.find((call) => call.file === POWERSHELL)!.args))![1], 'base64').toString('utf16le');
     expect(registered).toContain('Copy-Item'); expect(registered).toContain("Hash -ne 'AB12'");
-    expect(old.calls.map((call) => call.file === 'schtasks.exe' ? call.args[0] : call.file)).toEqual(['powershell.exe', '/Run']);
+    expect(old.calls.map((call) => call.file === 'schtasks.exe' ? call.args[0] : call.file)).toEqual([POWERSHELL, '/Run']);
     // Asked once while Trace runs: started again (Tailscale came back), it is not asked again.
     await old.screen.ensure(); expect(elevations(old.calls)).toBe(1);
     // The same helper, none set up (a task from before 1.46), or the option off: nothing is asked.
@@ -137,7 +138,9 @@ describe('sharing the screen as administrator', () => {
     // A data folder at a drive root: its backslash is doubled so it does not escape the closing quote.
     expect(commandLine(['--storage=D:\\', '--elevated'])).toBe('"--storage=D:\\\\" "--elevated"'); expect(commandLine(['C:\\x\\y'])).toBe('"C:\\x\\y"');
     // Run as administrator: Windows asks; the inner script goes encoded, so nothing in it needs quoting again.
-    const outer = elevatedScript('Write-Output 1'); expect(outer).toContain('-Verb RunAs'); expect(outer).toContain('exit $process.ExitCode');
+    const outer = elevatedScript('Write-Output 1'); expect(outer).toContain('-Verb RunAs');
+    // Windows PowerShell by its full path, never a bare name found in the current folder or on PATH.
+    expect(POWERSHELL).toMatch(/^[A-Za-z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i); expect(outer).toContain(`Start-Process -FilePath '${POWERSHELL}'`); expect(outer).toContain('exit $process.ExitCode');
     expect(Buffer.from(/'-EncodedCommand','([^']+)'/.exec(outer)![1], 'base64').toString('utf16le')).toBe('Write-Output 1');
   });
 
@@ -169,14 +172,14 @@ describe('sharing the screen as administrator', () => {
     const { screen, calls, setting } = await share();
     const status = await screen.set(true, true);
     expect(status).toMatchObject({ enabled: true, elevated: true, running: true }); expect(setting()).toEqual({ enabled: true, elevated: true });
-    const elevate = calls.find((call) => call.file === 'powershell.exe')!; expect(decode(elevate.args)).toContain('-Verb RunAs');
+    const elevate = calls.find((call) => call.file === POWERSHELL)!; expect(decode(elevate.args)).toContain('-Verb RunAs');
     // The task is set up to run the protected helper, copied from this Trace (1.46), not Trace itself.
     const registered = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(elevate.args))![1], 'base64').toString('utf16le'); expect(registered).toContain('trace-input.exe'); expect(registered).toContain("-Hash -ne 'AB12'".replace('-Hash', 'Hash'));
     // The service itself captures, so it still starts at sign-in; the task starts only the side that presses the keys.
     expect(calls.at(-1)).toEqual({ file: 'schtasks.exe', args: ['/Run', '/TN', TASK_NAME] }); expect(login.at(-1)!.openAtLogin).toBe(true); expect(login.at(-1)!.args).not.toContain('--elevated'); expect(status.problem).toBeNull();
     // Already as administrator: turning sharing off and on again asks nothing more.
     const asked = calls.length; await screen.set(false); await screen.set(true);
-    expect(calls.slice(asked).some((call) => call.file === 'powershell.exe')).toBe(false); expect(setting()).toEqual({ enabled: true, elevated: true });
+    expect(calls.slice(asked).some((call) => call.file === POWERSHELL)).toBe(false); expect(setting()).toEqual({ enabled: true, elevated: true });
   });
 
   it('changes nothing when Windows is refused permission, and says so', async () => {
@@ -204,7 +207,7 @@ describe('sharing the screen as administrator', () => {
     const failed = await share({ fail: { code: 1, output: '' } }); fs.writeFileSync(path.join(failed.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
     let asked = ''; failed.screen.adminError = (run: string) => { asked = run; return 'Cannot remove item C:\\Program Files\\Trace Input: Access is denied.'; };
     await expect(failed.screen.set(true, false)).rejects.toThrow('Windows could not remove the administrator screen service (Cannot remove item C:\\Program Files\\Trace Input: Access is denied.).');
-    const encoded = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(failed.calls.find((call) => call.file === 'powershell.exe')!.args))![1], 'base64').toString('utf16le');
+    const encoded = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(decode(failed.calls.find((call) => call.file === POWERSHELL)!.args))![1], 'base64').toString('utf16le');
     expect(asked).toMatch(/^[0-9a-f-]{36}$/); expect(encoded).toContain(`'${asked}'`);
   });
 
@@ -239,7 +242,7 @@ describe('sharing the screen as administrator', () => {
     let running: http.Server | null = health(); cleanup.push(() => { running?.close(); });
     const run = async (file: string, args: string[]) => {
       calls.push({ file, args });
-      if (file === 'powershell.exe') { running?.close(); running = null; setTimeout(() => { running = health(); }, 300); }
+      if (file === POWERSHELL) { running?.close(); running = null; setTimeout(() => { running = health(); }, 300); }
       return { code: 0, output: '' };
     };
     const screen = new ScreenShare(root, () => 'Obsidian-Halo', async () => '', port, run); Object.defineProperty(screen, 'supported', { get: () => true }); screen.installedHelper = () => null;

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
+import path from 'node:path';
 import { keyAction } from './keysyms';
 import type { ScreenInput } from './rfb-server';
 import { WHOLE_DESKTOP, type PictureRegion } from './screen-layout';
@@ -52,7 +53,12 @@ export interface InputHelper {
   on(event: 'error' | 'exit', listener: () => void): unknown;
 }
 /** The helper as a process of this one: it presses with this process's rights. */
-export const localHelper = (): InputHelper => spawn('powershell.exe', helperArguments(), { windowsHide: true });
+/**
+ * Windows PowerShell by its full path. A bare name is looked up in the current folder and on PATH first, and the
+ * administrator side (input-relay.ts) and Windows' permission prompt (screen-share.ts) would run whatever is found there.
+ */
+export const POWERSHELL = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+export const localHelper = (): InputHelper => spawn(POWERSHELL, helperArguments(), { windowsHide: true });
 /**
  * The helper on the administrator side (input-relay.ts), so the input also reaches apps running as administrator: the
  * same lines, sent to it on this computer with Trace's own key. Lines written while it connects wait, in order. When
