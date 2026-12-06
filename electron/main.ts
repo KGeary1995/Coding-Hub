@@ -32,7 +32,7 @@ import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
 import { WorktreeSetup } from './services/repository/worktree-setup';
 import { autoUpdater } from 'electron-updater';
-import { UpdateService, updatesEnabled } from './services/updates/update-service';
+import { startsHiddenAfterUpdate, UpdateService, updatesEnabled } from './services/updates/update-service';
 import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -1009,10 +1009,15 @@ if (TEST_HIDDEN) {
   dialog.showOpenDialog = (async () => ({ canceled: true, filePaths: [] })) as typeof dialog.showOpenDialog;
   dialog.showSaveDialog = (async () => ({ canceled: true, filePath: '' })) as typeof dialog.showSaveDialog;
 }
-/** Opened at sign-in: the window waits hidden, with the tray icon, until the person opens it (only while closing the window keeps Trace running). */
+/**
+ * Opened at sign-in, or by Windows' installer after an update installed on quit (UpdateService.quitting): the window
+ * waits hidden, with the tray icon, until the person opens it (only while closing the window keeps Trace running).
+ */
 function startedHidden() {
+  // Read first, so the installer's note is used up whatever the preference.
+  const updated = startsHiddenAfterUpdate(storageRoot, app.getVersion());
   if (!closeToTray()) return false;
-  if (process.argv.includes('--hidden')) return true;
+  if (updated || process.argv.includes('--hidden')) return true;
   try { return process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin; } catch { return false; }
 }
 function showWindow() { if (quitting || TEST_HIDDEN) return; if (!window || window.isDestroyed()) { createWindow(); return; } if (window.isMinimized()) window.restore(); window.show(); window.focus(); }
@@ -1900,11 +1905,12 @@ app.on('before-quit', (event) => {
       const reopening = (reopenAfterQuit || restartAfterQuit !== null) && !relaunching && !updateRestart && !scriptUpdate;
       const hidden = restartAfterQuit?.hidden === true && !reopenAfterQuit;
       // A downloaded update installs now (Install when Trace quits), unless something was left running, Trace opens
-      // again at once, this quit is itself a restart, or Share this screen is on (the installer would stop its service,
-      // and only Trace starts it again). On a Mac the updater quits once Squirrel has it; if it fails, or has not within
-      // a minute, Trace quits anyway, opening again if asked to meanwhile.
+      // again at once, or this quit is itself a restart. On Windows with the screen service wanted (Share this screen,
+      // or Let my other computers start Trace here with a computer linked), the installer stops that service and only
+      // Trace starts it again, so Trace starts after the install, hidden in the tray. On a Mac the updater quits once
+      // Squirrel has it; if it fails, or has not within a minute, Trace quits anyway, opening again if asked to meanwhile.
       const giveUp = () => { if (reopenAfterQuit && !relaunching) app.relaunch(); app.quit(); };
-      let installing = false; try { installing = Boolean(updates?.quitting({ safe: !leftBehind && !reopening && !relaunching && !updateRestart && !scriptUpdate && !screenShare?.shared, kept: attempt.kept, giveUp })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
+      let installing = false; try { installing = Boolean(updates?.quitting({ safe: !leftBehind && !reopening && !relaunching && !updateRestart && !scriptUpdate, kept: attempt.kept, giveUp, relaunch: Boolean(screenShare?.shared) })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
       if (reopening) app.relaunch(hidden ? { args: [...process.argv.slice(1).filter((arg) => arg !== '--hidden'), '--hidden'] } : undefined);
       // Its windows go while Squirrel fetches the update: storage is closed, so nothing done in them would be kept.
       if (installing) { for (const open of BrowserWindow.getAllWindows()) if (!open.isDestroyed()) open.destroy(); setTimeout(giveUp, 60_000); } else app.quit();

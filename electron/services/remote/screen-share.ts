@@ -171,7 +171,7 @@ export class ScreenShare {
   get supported() { return process.platform === 'win32'; }
   /**
    * The service runs (Share this screen, or Let my other computers start Trace here with a computer linked): from the
-   * install folder, which an installer stops, and only Trace starts it again (main.ts, no install on quit).
+   * install folder, which an installer stops, and only Trace starts it again (main.ts: an install on quit starts Trace after it).
    */
   get shared() { return this.supported && (shareSetting(this.root).enabled || this.starts); }
   /**

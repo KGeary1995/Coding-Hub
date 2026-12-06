@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { UpdateRequest, UpdateStatus } from '../../../shared/updates';
@@ -141,11 +141,20 @@ export class UpdateService {
    * whether a downloaded update installs now. `safe`: nothing was left running that the installer would meet; `kept`:
    * channels keep running in the background runner, which on a Mac runs from the app an update replaces. On Windows
    * the updater installs on its own quit handler (false returned: quit as usual); on a Mac true means quitAndInstall
-   * was called and quits Trace itself once Squirrel has the update.
+   * was called and quits Trace itself once Squirrel has the update. `relaunch` (Windows): the screen service is wanted
+   * (ScreenShare.shared), which the installer stops and only Trace starts again, so the installer starts Trace after
+   * it, hidden in the tray (startsHiddenAfterUpdate): the updater's quit handler would install with no relaunch.
    */
-  quitting({ safe, kept, giveUp }: { safe: boolean; kept: boolean; giveUp?: () => void }): boolean {
+  quitting({ safe, kept, giveUp, relaunch = false }: { safe: boolean; kept: boolean; giveUp?: () => void; relaunch?: boolean }): boolean {
     const install = this.dependencies.enabled && this.state.installOnQuit && this.recoveryPhase === 'ready' && this.state.phase !== 'installing' && safe;
-    if (this.windows) { this.dependencies.updater.autoInstallOnAppQuit = install; return false; }
+    if (this.windows) {
+      const updater = this.dependencies.updater; updater.autoInstallOnAppQuit = install && !relaunch; if (!install || !relaunch) return false;
+      // Silent with --force-run: the installer starts Trace once done. It passes only --updated, so a note says to start hidden.
+      const note = path.join(this.dependencies.storageDirectory, HIDDEN_START_FILE);
+      try { writeFileSync(note, JSON.stringify({ version: this.state.availableVersion, at: Date.now() }), { mode: 0o600 }); updater.quitAndInstall(true, true); }
+      catch { rmSync(note, { force: true }); /* Quits as usual; the update stays for the next quit or Restart and install. */ }
+      return false;
+    }
     if (!install || kept) return false;
     this.giveUp = giveUp;
     try { this.dependencies.updater.autoRunAppAfterInstall = false; this.dependencies.updater.quitAndInstall(); return true; } catch { this.giveUp = undefined; return false; }
@@ -238,6 +247,19 @@ export class UpdateService {
     } finally { this.busy = false; }
     return this.status();
   }
+}
+
+/** Written as Windows installs an update on quit and starts Trace again (UpdateService.quitting); read once at the next start. */
+const HIDDEN_START_FILE = 'update-start-hidden.json';
+/**
+ * Started by the installer after an update installed on quit (UpdateService.quitting): start hidden in the tray. Only on
+ * the version that was being installed, within ten minutes, so a failed install does not hide the window of the Trace
+ * the person opens next. The note is removed either way.
+ */
+export function startsHiddenAfterUpdate(storageDirectory: string, version: string, now = Date.now()): boolean {
+  const file = path.join(storageDirectory, HIDDEN_START_FILE);
+  try { const note = z.object({ version: z.string().nullable(), at: z.number() }).parse(JSON.parse(readFileSync(file, 'utf8'))); return note.version === version && now >= note.at && now - note.at < 10 * 60 * 1000; }
+  catch { return false; } finally { try { rmSync(file, { force: true }); } catch { /* Read again next start; the version check still holds. */ } }
 }
 
 /**

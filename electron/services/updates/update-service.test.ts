@@ -1,9 +1,9 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UpdateService, updatesEnabled } from './update-service';
+import { startsHiddenAfterUpdate, UpdateService, updatesEnabled } from './update-service';
 
 const directories: string[] = [];
 class FakeUpdater extends EventEmitter {
@@ -132,6 +132,31 @@ describe('Windows update lifecycle', () => {
     const off = new UpdateService(dependencies);
     await off.execute({ action: 'check' }); await off.execute({ action: 'download' }); expect(updater.quitHandler).toBe(true); expect(updater.autoInstallOnAppQuit).toBe(false);
     await off.execute({ action: 'install-on-quit', enabled: true }); off.quitting({ safe: true, kept: false }); expect(updater.autoInstallOnAppQuit).toBe(true);
+  });
+  it('on Windows with the screen service wanted, installs on quit silently and starts Trace again, hidden in the tray', async () => {
+    const { service, updater, directory } = fixture(); const note = path.join(directory, 'update-start-hidden.json');
+    // Nothing downloaded, or a quit that is not safe (left running, reopening, a restart): nothing installs, nothing noted.
+    expect(service.quitting({ safe: true, kept: false, relaunch: true })).toBe(false); expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    expect(service.quitting({ safe: false, kept: false, relaunch: true })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(false); expect(updater.quitAndInstall).not.toHaveBeenCalled(); expect(existsSync(note)).toBe(false);
+    // Install on quit turned off: still nothing.
+    await service.execute({ action: 'install-on-quit', enabled: false }); service.quitting({ safe: true, kept: true, relaunch: true }); expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await service.execute({ action: 'install-on-quit', enabled: true });
+    // Kept channels do not hold it back on Windows. Not the quit handler (no relaunch): silent, run after, with the note.
+    expect(service.quitting({ safe: true, kept: true, relaunch: true })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(false);
+    expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, true); expect(JSON.parse(readFileSync(note, 'utf8'))).toMatchObject({ version: '1.3.0' });
+    // The Trace the installer starts reads it once.
+    expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(true); expect(existsSync(note)).toBe(false); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
+  });
+  it('starts hidden after an update only on the version installed, soon after, and only once', () => {
+    const { directory } = fixture(); const note = path.join(directory, 'update-start-hidden.json'); const at = 1_000_000;
+    const write = () => writeFileSync(note, JSON.stringify({ version: '1.3.0', at }));
+    // The install failed: the old Trace the person opens shows its window, and the note is gone.
+    write(); expect(startsHiddenAfterUpdate(directory, '1.2.0', at + 1000)).toBe(false); expect(existsSync(note)).toBe(false);
+    write(); expect(startsHiddenAfterUpdate(directory, '1.3.0', at + 10 * 60 * 1000)).toBe(false);
+    write(); expect(startsHiddenAfterUpdate(directory, '1.3.0', at + 60 * 1000)).toBe(true);
+    writeFileSync(note, 'not json'); expect(startsHiddenAfterUpdate(directory, '1.3.0', at)).toBe(false); expect(existsSync(note)).toBe(false);
+    expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
   });
   it('on a Mac, installs on quit only with no channels kept running, and never through Squirrel on any quit', async () => {
     const { service, updater } = fixture(true, 'darwin');
