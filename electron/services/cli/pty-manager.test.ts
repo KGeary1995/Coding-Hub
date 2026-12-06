@@ -5,7 +5,11 @@ import type { ChatEnvelope } from '../../../shared/chat';
 import type { CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
-import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, suspendsAgent, type HeldMeta, type HeldTerminals } from './pty-manager';
+import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
+import type { IPtyForkOptions } from 'node-pty';
+import type { ChatProcess } from '../chat/chat-process';
+import { decodeJournal, Journal } from '../runner/journal';
+import { SEED } from '../chat/chat-tape';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -925,5 +929,99 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     // A terminal-only definition can't be a chat.
     const plain = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch: async () => ({ file: '/bin/agent', args: [], env: {}, status: undefined, name: 'Aider' }), environment: () => ({ PATH: '/bin' }) }); managers.push(plain);
     await expect(plain.start(1, { sessionId: 'acp2', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'aider', model: '', chat: true }, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'AGENT_NO_CHAT' });
+  });
+});
+
+describe('chats kept in the background runner', () => {
+  const fixtureScript = path.join(__dirname, '../../../scripts/fixtures/claude-stream-fixture.cjs');
+  const chatEngine = (): DiscoveredEngine => { const engine = engines('claude'); engine.executable = { file: process.execPath, prefixArgs: [fixtureScript], extraEnv: {}, displayPath: 'claude' }; return engine; };
+  const chatRequest = (sessionId: string) => ({ sessionId, cwd: process.cwd(), config: { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 });
+  const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+
+  /**
+   * A stand-in for the runner holding one chat: the fixture CLI with real pipes, its journal kept as the runner keeps it
+   * (journal.ts), and a connection that a quitting Trace lets go of, while the CLI goes on. take() is what a Trace that
+   * opens again gets: the journal, and output after it held for the replayed chat (RunnerPty.held).
+   */
+  class Holder {
+    journal = new Journal(); child!: ChatProcess; meta!: HeldMeta; exited = false; private connection = 0; private held: string[] | null = null;
+    private listeners: { connection: number; data: (data: string) => void }[] = [];
+    spawn = async (file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta) => {
+      this.meta = meta; this.child = spawnChatProcess(file, args, options); this.child.onExit(() => { this.exited = true; });
+      this.child.onData((data) => { this.journal.add('out', Buffer.from(data)); if (this.held) this.held.push(data); else for (const listener of this.listeners) if (listener.connection === this.connection) listener.data(data); });
+      return this.facade();
+    };
+    private facade(): NotedChat {
+      const connection = this.connection; const child = this.child;
+      return { pid: child.pid, cols: 80, rows: 24, process: 'claude', handleFlowControl: false,
+        onData: (data: (text: string) => void) => { this.listeners.push({ connection, data }); const held = this.held; if (held) { this.held = null; for (const text of held) data(text); } return { dispose() {} }; },
+        onExit: (listener: (event: { exitCode: number; signal?: number }) => void) => child.onExit((event) => { if (connection === this.connection) listener(event); }),
+        onStderr: () => {}, write: (data: string) => { this.journal.add('in', Buffer.from(data)); child.write(data); }, note: (bytes: Buffer) => { this.journal.add('note', bytes); },
+        kill: (signal?: string) => child.kill(signal), resize: () => {}, pause: () => {}, resume: () => {}, clear: () => {} } as unknown as NotedChat;
+    }
+    /** Trace quit: it hears nothing more of the chat, which goes on. */
+    quit() { this.connection++; }
+    take(overflowed = false): HeldRun { const journal = decodeJournal(this.journal.encode()); this.held = []; return { pty: this.facade() as unknown as IPty, meta: this.meta, tail: '', journal: overflowed ? { overflowed: true, entries: [] } : journal }; }
+  }
+  function trace(holder: Holder, options: { kept?: () => HeldRun | null; chatsHeld?: boolean } = {}) {
+    const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; const adopted: string[] = []; const windows: [string, number][] = [];
+    const history = { type: 'history' as const, messages: [{ role: 'user' as const, text: 'from the transcript', images: 0 }], results: {} };
+    const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+      onChat: (_owner, envelope) => chats.push(envelope), chatHistory: (config) => config.resumeId === '11111111-2222-4333-8444-555555555555' ? history : null, onAdopted: (session) => adopted.push(session.runId), onContextWindow: (runId, size) => windows.push([runId, size]),
+      held: { spawn: async () => { throw new Error('Terminals are not held here.'); }, spawnChat: holder.spawn, take: async () => options.kept?.() ?? null }, chatsHeld: () => options.chatsHeld ?? true });
+    managers.push(manager);
+    return { manager, chats, events, adopted, windows, said: (type: string) => chats.filter((chat) => chat.event.type === type).map((chat) => chat.event) };
+  }
+
+  it('starts a chat there only when the person turned that on', async () => {
+    const holder = new Holder(); const off = trace(holder, { chatsHeld: false });
+    await off.manager.start(1, chatRequest('not-kept')); expect(holder.meta).toBeUndefined();
+  });
+
+  it('keeps a chat running through a restart, and takes it up with its approval still open and its reply still going', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('kept'));
+      expect(holder.meta).toMatchObject({ session: { sessionId: 'kept', runId: session.runId }, chat: { level: 'ask' } }); expect(holder.meta.chat!.seed).toMatch(SEED);
+      first.manager.chat(1, { action: 'send', sessionId: 'kept', runId: session.runId, text: 'please write a file', images: [] });
+      await until(() => first.said('permission').length === 1);
+      // Trace quits, leaving the chat running (its approval waits for the person), and opens again.
+      await first.manager.dispose(false); holder.quit(); expect(holder.exited).toBe(false);
+      const second = trace(holder, { kept: () => holder.take() });
+      const taken = await second.manager.start(1, chatRequest('kept'));
+      expect(taken).toMatchObject({ sessionId: 'kept', runId: session.runId, pid: holder.child.pid }); expect(second.adopted).toEqual([session.runId]);
+      expect(second.events.map((event) => event.type)).toEqual(['started', 'attention']);
+      // The conversation from the CLI's transcript, still working; its model; and the approval, answerable.
+      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'permission']);
+      expect(second.said('history')[0]).toMatchObject({ messages: [{ text: 'from the transcript' }], working: true });
+      const permission = second.said('permission')[0] as { requestId: string }; expect(permission.requestId).toBe((first.said('permission')[0] as { requestId: string }).requestId);
+      expect(second.manager.midTurn('kept')).toBe(true);
+      second.manager.chat(1, { action: 'answer', sessionId: 'kept', runId: session.runId, requestId: permission.requestId, allow: true });
+      await until(() => second.said('done').length === 1);
+      expect(second.said('tool-result')[0]).toMatchObject({ text: 'File written.' }); expect(second.manager.midTurn('kept')).toBe(false);
+      // It goes on as any chat, its actions noted for the next restart.
+      second.manager.chat(1, { action: 'send', sessionId: 'kept', runId: session.runId, text: 'hello', images: [] });
+      await until(() => second.said('done').length === 2);
+      expect(JSON.stringify(second.said('assistant'))).toContain('You said: hello');
+      const notes = decodeJournal(holder.journal.encode()).entries.filter((entry) => entry.dir === 'note').map((entry) => (JSON.parse(entry.data.subarray(6).toString()) as { do: string }).do);
+      expect(notes).toEqual(['start', 'send', 'answer', 'send']);
+      // And a second restart takes it up again, the whole journal replayed.
+      await second.manager.dispose(false); holder.quit();
+      const third = trace(holder, { kept: () => holder.take() }); await third.manager.start(1, chatRequest('kept'));
+      expect(third.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready']); expect(third.said('history')[0]).not.toHaveProperty('working');
+    } finally { holder.child?.kill(); }
+  });
+
+  it('stops a kept chat it cannot take up, starts its conversation again, and says why in the thread', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('lost'));
+      first.manager.chat(1, { action: 'send', sessionId: 'lost', runId: session.runId, text: 'hi', images: [] }); await until(() => first.said('done').length === 1);
+      await first.manager.dispose(false); holder.quit();
+      const second = trace(holder, { kept: () => holder.take(true), chatsHeld: false });
+      const started = await second.manager.start(1, chatRequest('lost'));
+      await until(() => holder.exited); expect(started.runId).not.toBe(session.runId);
+      expect(second.said('notice')).toEqual([{ type: 'notice', text: expect.stringContaining('passed the 8 MB') }]);
+    } finally { holder.child?.kill(); }
   });
 });

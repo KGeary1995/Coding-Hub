@@ -48,8 +48,11 @@ export type ChatEvent =
   | { type: 'context-window'; size: number; used?: number }
   /** The person's message as the agent received it (the window shows it already; it is kept in the run's history). */
   | { type: 'user'; text: string; images: number; remote?: true }
-  /** A resumed conversation's earlier messages and tool results, sent once as it starts. */
-  | { type: 'history'; messages: ChatHistoryMessage[]; results: Record<string, { text: string; isError: boolean; image: boolean }> }
+  /**
+   * A resumed conversation's earlier messages and tool results, sent once as it starts. `working`: a chat the background
+   * runner kept while Trace was closed, taken up in the middle of a reply that goes on (docs/background-runner.md, section 10).
+   */
+  | { type: 'history'; messages: ChatHistoryMessage[]; results: Record<string, { text: string; isError: boolean; image: boolean }>; working?: true }
   /**
    * The Round Table this chat leads changed (sent on the leading channel); null when it ended. `closed`: the person
    * closed it (from any window, phone or computer), so the lead forgets it and its partner is stopped; without it, one

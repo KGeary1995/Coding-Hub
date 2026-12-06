@@ -154,6 +154,14 @@ describe('chat threads', () => {
     event({ type: 'history', messages: [{ role: 'user', text: 'again', images: 0 }], results: {} }); expect(items()).toHaveLength(3);
     event({ type: 'user', text: 'new', images: 0 }); expect(items()).toHaveLength(3);
   });
+  it('shows a chat taken up in the middle of a reply as working, with or without earlier messages, until that reply ends', () => {
+    const busy = () => useChatStore.getState().threads.s.busy;
+    useChatStore.setState({ threads: {} }); chatStarted('s', 'r', true);
+    event({ type: 'history', messages: [{ role: 'user', text: 'hi', images: 0 }], results: {}, working: true }); expect(busy()).toBe(true);
+    event({ type: 'done', isError: false, error: null }); expect(busy()).toBe(false);
+    useChatStore.setState({ threads: {} }); chatStarted('s', 'r', true);
+    event({ type: 'history', messages: [], results: {}, working: true }); expect(busy()).toBe(true); expect(items().map((item) => item.kind)).toEqual(['notice']);
+  });
   it('keeps the thread when a linked computer\'s newer Trace sends an event type this version does not know', () => {
     event({ type: 'assistant', messageId: 'm', blocks: [{ type: 'text', text: 'Hello' }] });
     const before = useChatStore.getState().threads.s;

@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IPty, IPtyForkOptions } from 'node-pty';
-import type { HeldMeta, HeldTerminals } from '../cli/pty-manager';
+import type { HeldMeta, HeldRun, HeldTerminals, NotedChat } from '../cli/pty-manager';
 import { RunnerClient } from './client';
 import { ensureKit, removeOldKits, RUNNER_EXECUTABLE, runnerPlace, runnerSecret, startRunner, type RunnerPlace } from './kit';
-import type { RunnerTerminal } from './protocol';
+import type { RunnerTerminal, SpawnRequest } from './protocol';
 
 /**
  * Trace's side of the background runner (docs/background-runner.md): PtyManager's terminal runs start in it, and the
@@ -27,14 +27,26 @@ export class BackgroundRunner implements HeldTerminals {
 
   async spawn(file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta): Promise<IPty> {
     const client = await this.connect();
-    const pty = await client.spawn({ id: meta.session.runId, file, args, cwd: options.cwd ?? process.cwd(), env: (options.env ?? {}) as Record<string, string>, cols: options.cols ?? 80, rows: options.rows ?? 24, meta: { ...meta, ...this.meta?.(meta) } });
-    return pty as unknown as IPty;
+    return await client.spawn(this.request(file, args, options, meta)) as unknown as IPty;
   }
 
-  async take(sessionId: string): Promise<{ pty: IPty; meta: HeldMeta; tail: string } | null> {
+  /** A chat run (pipes, its journal and Trace's notes kept with it): only on a runner that keeps notes. */
+  async spawnChat(file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta): Promise<NotedChat> {
+    const client = await this.connect();
+    if (!client.pipes || !client.notes) throw new Error('The background runner running now does not keep chats (it is from an earlier Trace).');
+    return await client.spawn({ ...this.request(file, args, options, meta), pipe: true }) as unknown as NotedChat;
+  }
+
+  private request(file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta): SpawnRequest {
+    return { id: meta.session.runId, file, args, cwd: options.cwd ?? process.cwd(), env: (options.env ?? {}) as Record<string, string>, cols: options.cols ?? 80, rows: options.rows ?? 24, meta: { ...meta, ...this.meta?.(meta) } };
+  }
+
+  async take(sessionId: string): Promise<HeldRun | null> {
     await this.leftOver();
     const terminal = this.left.get(sessionId); if (!terminal || !this.client) return null;
     this.left.delete(sessionId); this.taken.set(sessionId, terminal);
+    // A chat comes with its journal, replayed by PtyManager, instead of a tail to draw.
+    if (terminal.pipe) { const { pty, journal } = await this.client.adoptChat(terminal); return { pty: pty as unknown as IPty, meta: terminal.meta as HeldMeta, tail: '', journal }; }
     const pty = this.client.adopt(terminal); const tail = (await this.client.tail(terminal.term)).toString('utf8');
     return { pty: pty as unknown as IPty, meta: terminal.meta as HeldMeta, tail };
   }

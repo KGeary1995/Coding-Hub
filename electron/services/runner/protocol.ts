@@ -11,7 +11,8 @@ export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 export const Kind = {
   /** Trace → runner: `{ version, secret }`. The newest connection that says hello takes over; the older is closed. */
   hello: 1,
-  /** Runner → Trace: `{ version, pid, draining, home?, pipes? }`, the answer to hello. `pipes`: it runs chats too (pipe runs, 1.47.0). */
+  /** Runner → Trace: `{ version, pid, draining, home?, pipes?, notes? }`, the answer to hello. `pipes`: it runs chats too (pipe runs,
+   * 1.47.0). `notes`: it keeps Trace's notes in a chat's journal (Kind.note), so a chat can be taken up again (docs/background-runner.md, section 10). */
   welcome: 2,
   /** Trace → runner: `{ id, file, args, cwd, env, cols, rows }`. The runner answers spawned or failed. */
   spawn: 3,
@@ -46,6 +47,10 @@ export const Kind = {
   journal: 18,
   /** Runner → Trace: what a pipe run wrote to stderr (raw bytes), kept apart from its stdout. */
   stderr: 19,
+  /** Trace → runner: a note for a chat's journal, kept in order with what Trace writes to the program and never written
+   * to it (Trace's own record of what its chat did, chat-tape.ts; the runner does not read it). Added without a new
+   * protocol: a runner that has it says `notes` in its welcome. */
+  note: 20,
 } as const;
 export type FrameKind = typeof Kind[keyof typeof Kind];
 
