@@ -1,6 +1,9 @@
 # Runner step 4: chat channels in the background runner
 
-Status: **steps 1 to 4 built** (1.46.0 and 1.47.0). Steps 5 and later are not: chats still start in Trace's main process. The owner chose to go ahead (2026-11-25). Follows [background-runner.md](../background-runner.md), whose step 4 says it needs its own design.
+Status: **steps 1 to 4 built** (1.46.0 and 1.47.0). **Steps 5 to 8 built for Claude Code and Codex**, behind a preference that is off; step 9 is not done yet. [background-runner.md section 10](../background-runner.md) describes the result. It differs from the plan below in three ways:
+- Instead of step 2's clock option, Trace notes each timer and action.
+- Step 7's history comes from the CLI's transcript.
+- Gemini and custom ACP chats are left out, for the reasons given there. The owner chose to go ahead (2026-11-25). Follows [background-runner.md](../background-runner.md), whose step 4 says it needs its own design.
 
 ## Problem
 
