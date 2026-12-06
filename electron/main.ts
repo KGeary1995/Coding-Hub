@@ -336,7 +336,7 @@ let ownJobs: Jobs | null = null;
 const jobs = () => ownJobs ??= new Jobs(path.join(app.getAppPath(), 'dist-electron', 'native', 'trace-jobs.exe'), (message) => hostHealth?.record('job-helper', message.slice(0, 200)));
 const savedPorts = () => readPorts(runnerPlace(storageRoot));
 function savePorts() { try { writePorts(runnerPlace(storageRoot), { attention: attention.listening, tools: channelTools.listening }); } catch { hostHealth?.record('runner-ports-unsaved'); } }
-/** The tray's Stop all channels and quit: the runner's channels stop too, instead of running on. */
+/** The tray's Stop all channels and quit: the runner's channels stop too, instead of running on. Cleared when that quit is called off (quitAborted), so a later ordinary quit keeps them. */
 let stopChannelsOnQuit = false;
 /** The channel-tools MCP server's settings file for each Claude run, removed when the run ends. */
 const channelToolFiles = new Map<string, string>();
@@ -1049,7 +1049,7 @@ let quitAttempt: { kept: boolean } | null = null;
  * read the last one), so a crash later does not start the channels of a quit that never happened.
  */
 function quitAborted() {
-  if (!quitAttempt) return; quitAttempt = null;
+  stopChannelsOnQuit = false; if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
 }
