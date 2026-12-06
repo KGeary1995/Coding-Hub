@@ -6,8 +6,8 @@ import type { HubPreferences } from './hub';
  * unsaved changes are.
  */
 export const SETTINGS_SECTIONS = [
-  { id: 'general', title: 'General', about: 'How Trace looks, and what it does when it opens and closes.', fields: ['terminalFontSize', 'terminalFontFit', 'terminalWebGL', 'closeToTray', 'openAtLogin', 'quitWarning', 'backgroundRunner', 'resumeOnStart'] },
-  { id: 'agents', title: 'Agents', about: 'What agents may do by themselves, and the tools Trace gives them.', fields: ['safeActions', 'autoChecks', 'worktreeSetup', 'taskPullRequests', 'watchPullRequests', 'autoCleanup', 'taskTools', 'channelTools', 'automaticMemory'] },
+  { id: 'general', title: 'General', about: 'How Trace looks, and what it does when it opens and closes.', fields: ['terminalFontSize', 'terminalFontFit', 'terminalWebGL', 'closeToTray', 'openAtLogin', 'quitWarning', 'backgroundRunner', 'chatsInRunner', 'resumeOnStart'] },
+  { id: 'agents', title: 'Agents', about: 'What agents may do by themselves, and the tools Trace gives them.', fields: ['safeActions', 'suggestReplies', 'suggestRepliesOthers', 'autoChecks', 'worktreeSetup', 'taskPullRequests', 'watchPullRequests', 'autoCleanup', 'taskTools', 'channelTools', 'automaticMemory'] },
   { id: 'alerts', title: 'Alerts and budget', about: 'When Trace tells you something, and how much you want to spend in a day.', fields: ['alerts', 'dailyTokens', 'dailyCost', 'limitWarning', 'prices'] },
   { id: 'devices', title: 'Phone and computers', about: 'Use Trace from your phone, and share settings and channels between your computers.', fields: ['driveDirectory', 'folderId', 'syncDevices'] },
   { id: 'data', title: 'Backup and data', about: 'Copies of what Trace keeps on this computer, and where it keeps it.', fields: [] },
@@ -33,8 +33,11 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { section: 'general', name: 'Open Trace when you sign in', words: 'startup start login boot autostart' },
   { section: 'general', name: 'Ask before quitting while other devices use this computer', words: 'quit exit warning confirm' },
   { section: 'general', name: 'Keep channels running after Trace quits', words: 'background quit exit crash' },
+  { section: 'general', name: 'Keep chats running after Trace quits too', words: 'background quit exit crash chat' },
   { section: 'general', name: 'Start channels again when Trace opens', words: 'resume restore restart conversations' },
   { section: 'agents', name: 'Let agents run safe commands without asking', words: 'permissions approvals prompts allow' },
+  { section: 'agents', name: 'Suggest your next message after each reply', words: 'suggestions predicted prompt reply chat tab autocomplete' },
+  { section: 'agents', name: 'Also in Codex and Gemini chats', words: 'suggestions predicted prompt reply small model cost' },
   { section: 'agents', name: 'Check the project after each agent turn', words: 'tests typecheck automatic checks build' },
   { section: 'agents', name: 'Set up new worktrees before their agent starts', words: 'install dependencies npm ci pnpm yarn bun node_modules lockfile' },
   { section: 'agents', name: 'Open a pull request when a task is ready for review', words: 'github pr push commit branch' },

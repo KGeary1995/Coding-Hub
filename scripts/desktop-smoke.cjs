@@ -608,12 +608,16 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await restored.waitForFunction(() => document.querySelector('.memory-history .hub-preview pre')?.textContent === 'Revised handoff from desktop smoke.');
     assert.ok(restoredUsage.value.every((usage) => usage.source && usage.confidence === 'reported'));
     await restored.getByRole('button', { name: 'Projects', exact: true }).click();
+    // The page lists the projects first (here, from the channels' folders); the forms are behind Add project.
+    await restored.getByRole('article', { name: `Project ${path.basename(projects[0])}`, exact: true }).waitFor();
+    await restored.getByRole('button', { name: 'Add project', exact: true }).click();
     await restored.getByLabel('Existing folder path', { exact: true }).fill(projects[0]);
     await restored.getByRole('button', { name: 'Open this path', exact: true }).click();
     // Opening a project, the open one too, ends All projects: the channel in the second repository is hidden again.
     await restored.waitForFunction(() => document.querySelectorAll('.session-tile').length === 2);
     assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
     await restored.getByRole('button', { name: 'Projects', exact: true }).click();
+    await restored.getByRole('button', { name: 'Add project', exact: true }).click();
     await restored.getByLabel('Project parent folder', { exact: true }).fill(root);
     await restored.getByLabel('New project name', { exact: true }).fill('new-desktop-project');
     await restored.getByLabel('Initialize a Git repository (requires Git)', { exact: true }).uncheck();

@@ -5,7 +5,7 @@ import { sideQuestion, type ChatImage } from '../../../shared/chat';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
-import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatWorking, useChatStore } from '../../state/chat-store';
+import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatSuggestionUsed, chatWorking, useChatStore } from '../../state/chat-store';
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
 import { useHubStore } from '../../state/hub-store';
@@ -17,7 +17,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, type BarSeat, ChainBar, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, seatState, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
+import { AGENT, type BarSeat, ChainBar, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, seatState, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, useWorkingWord, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -70,7 +70,7 @@ export function ChatView({ session }: { session: Session }) {
   const look = useAgentLook(session.config.engine === 'custom' ? session.config.agentId : ''); const agents = useAgentStore((state) => state.agents);
   const agent = engine === 'custom' ? look.name : AGENT[engine];
   const running = session.status === 'running' && session.runId !== null && chat.runId === session.runId;
-  const busy = chatWorking(chat, threads);
+  const busy = chatWorking(chat, threads); const workingWord = useWorkingWord(busy);
   // The message being written is kept by channel (chatDrafts), so maximising the tile or opening another page loses none of it.
   const [text, setText] = useState(() => chatDrafts.get(session.id)?.text ?? ''); const [images, setImages] = useState<ChatImage[]>(() => chatDrafts.get(session.id)?.images ?? []); const [error, setError] = useState('');
   useEffect(() => { if (text || images.length) chatDrafts.set(session.id, { text, images }); else chatDrafts.delete(session.id); }, [session.id, text, images]);
@@ -108,10 +108,10 @@ export function ChatView({ session }: { session: Session }) {
     try { const read = await Promise.all(files.filter((item) => item.type.startsWith('image/')).map(readImage)); setImages((current) => [...current, ...read].slice(0, 10)); }
     catch (e) { setError((e as Error).message); }
   };
-  /** A side question (T3 Code's side chats): a Claude chat, not at a Round Table, once Claude has saved a reply to copy. */
+  /** A side question (T3 Code's side chats): a Claude or Codex chat, not at a Round Table, once it has saved a reply to copy. */
   const side = useSideChats((state) => state.sides[session.id] ?? null);
   const asideable = running && !table && canAskAside(session, Boolean(seatedAt));
-  const replied = chat.items.some((item) => item.kind === 'assistant') || (session.config.engine === 'claude' && Boolean(session.config.resumeId));
+  const replied = chat.items.some((item) => item.kind === 'assistant') || ((session.config.engine === 'claude' || session.config.engine === 'codex') && Boolean(session.config.resumeId));
   const aside = (question = '') => { setError(''); return askAside(session.id, question).then((why) => { if (why) setError(why); return why; }); };
   /** Add to chat: a side answer, sent to this chat as the person's message (only when they press it). */
   const addToChat = async (message: string) => {
@@ -132,7 +132,7 @@ export function ChatView({ session }: { session: Session }) {
     // `/btw <question>` asks it on the side (T3 Code's command), not in this conversation.
     const btw = asideable && !attached.length ? sideQuestion(message) : null;
     if (btw !== null) {
-      if (!replied) { setError('Ask a side question once Claude has replied: it starts from the conversation so far.'); return; }
+      if (!replied) { setError(`Ask a side question once ${agent} has replied: it starts from the conversation so far.`); return; }
       // Not asked (the side chat closed meanwhile, say): the question goes back in the box, kept by channel as the view may have closed.
       setText(''); const why = await aside(btw); if (why) { setText((current) => current || message); const kept = chatDrafts.get(session.id); if (!kept?.text) chatDrafts.set(session.id, { text: message, images: kept?.images ?? [] }); } return;
     }
@@ -181,7 +181,11 @@ export function ChatView({ session }: { session: Session }) {
   // Steady across renders, so a message that did not change is not drawn again (sameItem); an approval from any seat goes to that seat's run.
   const answerSeat = useSeatAnswers((seatId, requestId, allow, allowEdits, answers) => answerFor(seatId === session.id ? session : hidden.find((item) => item?.id === seatId) ?? null)(requestId)(allow, allowEdits, answers));
   const interrupt = () => { if (table) void tableRequest(session.id, { action: 'table-stop' }); else if (session.runId) void window.codingHub?.chat({ action: 'interrupt', sessionId: session.id, runId: session.runId }); };
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
+  /** The suggested next message, shown while this chat rests on its own (not at a Round Table) and the box is empty. */
+  const suggestion = running && !chat.busy && !table && !record && !seatedAt && !text && !images.length ? chat.suggestion ?? null : null;
+  /** Puts the suggestion in the box, the cursor at its end, to edit or send. */
+  const takeSuggestion = () => { if (!suggestion) return; setText(suggestion.text); chatSuggestionUsed(session.id); requestAnimationFrame(() => { const area = input.current; if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); } }); };
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (takesSuggestion(event, !text, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
   const onPaste = (event: ClipboardEvent) => { const files = [...event.clipboardData.files].filter((item) => item.type.startsWith('image/')); if (files.length) { event.preventDefault(); void attach(files); } };
   const onDrop = (event: DragEvent) => { const files = [...event.dataTransfer.files]; if (files.some((item) => item.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } };
   const others = views.filter((view) => !view.lead);
@@ -247,7 +251,7 @@ export function ChatView({ session }: { session: Session }) {
     <div className="chat-thread" ref={scroller} onScroll={(event) => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
       {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{running ? <><strong>No messages yet</strong><p>Ask {agent} about this project. Paste or drop screenshots to include them.</p></> : <><strong>{agent} is not running</strong><p>Start the channel to chat with {agent} in this folder.</p></>}</div>}
       <ThreadItems entries={entries} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} />
-      {busy && <p className="chat-working" aria-live="polite"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{workingText(workers)}</p>}
+      {busy && <p className="chat-working" aria-live="polite"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{workingText(workers, workingWord, Boolean(table))}</p>}
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
       {away && <button type="button" className="chat-latest quiet-button small" onClick={() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; pinned.current = true; setAway(false); }}><ArrowDown size={13} aria-hidden="true" />Latest</button>}
     </div>
@@ -260,15 +264,16 @@ export function ChatView({ session }: { session: Session }) {
       {engine === 'claude' && running && session.runId && !chat.busy && !table && !seatedAt && <IdleCompact sessionId={session.id} runId={session.runId} usage={idleUsage} />}
       {confirmFull && <div className="ui-banner warning chat-confirm" role="alertdialog" aria-label="Turn on Full access?"><TriangleAlert aria-hidden="true" /><div><p><strong>Turn on Full access?</strong> {permissionHelp(engine, 'full', true, agent)}{tableNote}</p>
         <div className="ui-actions"><button className="button danger solid small" onClick={() => choose('full', true)}>Turn on Full access</button><button className="button secondary small" onClick={() => setConfirmFull(false)}>Cancel</button></div></div></div>}
+      {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
       <div className="chat-input-row">
         <button className="chat-icon" aria-label="Attach images" title="Attach images (or paste or drop them)" disabled={!running || Boolean(seatedAt)} onClick={() => file.current?.click()}><ImagePlus size={16} /></button>
         {!table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={channels >= MAX_CHANNELS ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || channels >= MAX_CHANNELS} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /></button>}
-        {asideable && !side && <button className="chat-icon" aria-label="Side question" title={replied ? 'Side question: ask Claude something about this conversation without adding it (or type /btw and the question)' : 'Side questions start from the conversation so far: ask once Claude has replied'} disabled={!replied} onClick={() => void aside()}><MessageCircleQuestion size={16} /></button>}
+        {asideable && !side && <button className="chat-icon" aria-label="Side question" title={replied ? `Side question: ask ${agent} something about this conversation without adding it (or type /btw and the question)` : `Side questions start from the conversation so far: ask once ${agent} has replied`} disabled={!replied} onClick={() => void aside()}><MessageCircleQuestion size={16} /></button>}
         {!seatedAt && isAgentConfig(session.config) && <select className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>
           {levelsFor(engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
-        <textarea ref={input} rows={1} value={text} disabled={!running || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => setText(event.target.value)} onKeyDown={onKey} onPaste={onPaste} />
+        <textarea ref={input} rows={1} value={text} disabled={!running || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(session.id); }} onKeyDown={onKey} onPaste={onPaste} />
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {busy && <button className="chat-icon stop" aria-label={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents` : `Stop ${agent}'s reply`} title={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents and the discussion` : `Stop the reply (${agent} keeps what it has done)`} onClick={interrupt}><Square size={14} /></button>}

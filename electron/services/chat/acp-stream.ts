@@ -219,6 +219,9 @@ export class AcpStream implements ChatStream {
       // A mode asked for during the turn (a table's roles, the person's level) is set before the next one.
       this.applyMode();
       const result = record(response.result); const stop = text(result.stopReason);
+      // The turn's tokens, when the agent reports them (the prompt response's `usage`; agy's are read from its files).
+      const used = record(result.usage); const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+      if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) this.emit({ type: 'agent-usage', tokens: { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) } });
       if (response.error) this.emit({ type: 'done', isError: true, error: `${this.agent.name}: ${this.errorText(response)}` });
       else if (stop === 'cancelled') this.emit({ type: 'done', isError: true, error: 'Stopped.' });
       else if (stop === 'refusal') this.emit({ type: 'done', isError: true, error: `${this.agent.name} refused to answer.` });
@@ -299,7 +302,12 @@ export class AcpStream implements ChatStream {
     // The context in use and its window (agy 1.5.16 sends `{ used, size }` with each turn, seen 2026-11-25): the run's
     // context meter and automatic handoff. Only with a window: no share is made up without one.
     if (kind === 'available_commands_update') { this.commands = new Set((Array.isArray(update.availableCommands) ? update.availableCommands : []).map((command) => text(record(command).name)).filter(Boolean)); return; }
-    if (kind === 'usage_update') { const { used, size } = update; if (typeof used === 'number' && typeof size === 'number' && Number.isInteger(used) && Number.isInteger(size) && size > 0 && used >= 0) this.emit({ type: 'context-window', size, used }); return; }
+    if (kind === 'usage_update') {
+      const { used, size } = update; if (typeof used === 'number' && typeof size === 'number' && Number.isInteger(used) && Number.isInteger(size) && size > 0 && used >= 0) this.emit({ type: 'context-window', size, used });
+      // The session's cost so far, when the agent says it in US dollars (ACP's `cost`: amount and ISO 4217 currency). agy's is read from its files.
+      const cost = record(update.cost); if (!this.agent.agy && typeof cost.amount === 'number' && Number.isFinite(cost.amount) && cost.amount >= 0 && text(cost.currency).toUpperCase() === 'USD') this.emit({ type: 'agent-usage', cost: cost.amount });
+      return;
+    }
     if (this.replay && (kind === 'user_message_chunk' || kind === 'agent_message_chunk')) { this.replayed(kind === 'user_message_chunk' ? 'user' : 'assistant', text(record(update.content).text)); return; }
     if (!this.turn.busy) return;
     if (kind === 'agent_message_chunk') { const piece = text(record(update.content).text); if (piece) { this.turn.text += piece; this.emit({ type: 'delta', messageId: this.messageId(), text: piece }); } return; }

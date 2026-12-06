@@ -239,9 +239,11 @@ export class WorkspaceStorage {
     this.prune();
   }
 
-  /** The runs of side chats (a Claude conversation's copy, `forkOf`): each run's id is its copy's conversation id. */
+  /** The runs of side chats (a Claude conversation's copy, `forkOf`): each run's id is its copy's conversation id. A Codex copy's is added as it is named (sideConversation). */
   /** Side chats' runs (their copies' conversation ids), newest first; kept after their runs are pruned. */
   sideRuns(): string[] { return this.database.prepare('SELECT runId FROM side_chats ORDER BY startedAt DESC LIMIT 5000').all().map((row) => String(row.runId)); }
+  /** A side chat's copy named once it is made: a Codex thread's copy (thread/fork) has an id of its own, not its run's. */
+  sideConversation(id: string) { this.database.prepare('INSERT OR IGNORE INTO side_chats(runId,startedAt) VALUES(?,?)').run(id, new Date().toISOString()); }
 
   history(): SessionHistoryRun[] {
     for (const runId of this.active.keys()) this.flush(runId, false, true);

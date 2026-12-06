@@ -26,7 +26,7 @@ import { CLAUDE_MODELS, modelLabel } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
 import { AccountLoginManager } from './services/cli/account-login-manager';
-import { app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
@@ -37,12 +37,12 @@ import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { chatHistory, chatText, taskHistory } from './services/chat/transcript';
-import { isSideChat } from '../shared/chat';
+import { isSideChat, isSideConfig } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
 import { POWERSHELL, windowsPowerShellEnv } from './services/remote/screen-input';
 import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSession, type HostResult, type SessionEvent } from '../shared/ipc';
 import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironment, hostEnvironment } from './services/cli/discovery';
-import { geminiConversationSince, geminiHome } from './services/cli/gemini-conversations';
+import { geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
@@ -68,7 +68,7 @@ import { Plugins, type PluginContext } from './services/plugins/plugins';
 import { PluginApi } from './services/plugins/plugin-api';
 import type { PluginEventName } from '../shared/plugins';
 import { gpuCrashWindows, HostHealth, mainStalls, pruneCrashDumps, timed } from './services/storage/host-health';
-import { chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
+import { chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, submitSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
 import { DOWNLOADS_URL } from '../shared/updates';
 import { RepositoryFiles } from './services/repository/filesystem';
 import { RepositoryGit } from './services/repository/git';
@@ -193,18 +193,18 @@ function agentName(sessionId: string, engine: ChannelEngine): string { return (e
 /** A channel's last `count` replies, from its CLI's own conversation, as text. */
 function channelReplies(sessionId: string, count: number) { return (channelTranscript(sessionId)?.messages ?? []).flatMap((message) => message.role === 'assistant' ? [message.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n').trim()] : []).filter(Boolean).slice(-count).map((text) => text.slice(-8000)); }
 /** Types a message into a running channel: a chat gets it as a message (a Round Table's lead passes it to the table), a terminal as a line. */
-async function typeIntoChannel(sessionId: string, text: string) {
+async function typeIntoChannel(sessionId: string, text: string, bracketed?: boolean) {
   const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
   // A Round Table's lead passes it to the table, as a message typed there does (1.33.2; before, the lead alone got it).
   // A turn starts: its snapshot first (turnGate), then the message.
-  if (workspaceChannels().find((session) => session.id === sessionId)?.chat) await turnGate.deliver(sessionId, true, () => manager.chatRemote({ action: manager.leadsTable(run.runId) ? 'table-send' : 'send', sessionId, runId: run.runId, text, images: [] })); else await turnGate.deliver(sessionId, true, () => manager.submitRemote({ sessionId, runId: run.runId }, text));
+  if (workspaceChannels().find((session) => session.id === sessionId)?.chat) await turnGate.deliver(sessionId, true, () => manager.chatRemote({ action: manager.leadsTable(run.runId) ? 'table-send' : 'send', sessionId, runId: run.runId, text, images: [] })); else await turnGate.deliver(sessionId, true, () => manager.submitRemote({ sessionId, runId: run.runId }, text, bracketed));
 }
 /**
  * Hold while typing: what the person types in a terminal channel (the window or a phone) is followed here, and a message
  * for a channel where they have an unsent draft waits until it is sent or cleared, or 60 s after their last key
  * (services/cli/drafts.ts). A chat channel has its own message box, so nothing typed there is mixed and it gets no draft.
  */
-const drafts: Drafts = new Drafts({ deliver: (sessionId, text) => typeIntoChannel(sessionId, text), ready: (sessionId): boolean => !channelTools.waitingOf(sessionId),
+const drafts: Drafts = new Drafts({ deliver: (sessionId, text, bracketed) => typeIntoChannel(sessionId, text, bracketed), ready: (sessionId): boolean => !channelTools.waitingOf(sessionId),
   // Checked live 2026-12-05: Ctrl+C empties Claude Code's and Codex's input line; Gemini CLI keeps it (drafts.ts).
   interruptClears: (sessionId) => { const engine = manager.running().find((run) => run.sessionId === sessionId)?.engine; return engine === 'claude' || engine === 'codex'; } });
 /** A message from an agent, a plugin or Trace's checks: typed in now, or 'held' while the person is typing there. */
@@ -240,6 +240,8 @@ const autoChecks = new AutoChecks({
   canMessage: (sessionId) => { const channel = channelList().find((item) => item.sessionId === sessionId); return Boolean(channel?.running && !channelTools.waitingOf(sessionId)); },
   send: async (sessionId, text) => { await sendToChannel(sessionId, text); },
   publish: (status) => { sendToRenderer(IPC_CHANNELS.autoCheckEvent, status); },
+  // Where channels share a folder, which one's turn changed the files: told by Undo's snapshots before and after it.
+  turnChanged: async (sessionId, folder, since) => { const own = workspaceChannels().find((session) => session.id === sessionId); return own ? turnSnapshots.turnChanged(own, folder, since) : null; },
 });
 /**
  * App preview (1.39.0): dev-server addresses any channel prints (Claude Code, Codex, Gemini or a terminal), and the page
@@ -397,7 +399,11 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   } catch { hostHealth?.record('desktop-alert-failed'); }
 }), {
   ...(process.platform === 'win32' ? { jobs: { add: (pid: number) => jobs().add(pid), kill: (pid: number) => jobs().kill(pid), drop: (pid: number) => jobs().drop(pid) } } : {}),
-  held: { spawn: (file, args, options, meta) => runner()?.spawn(file, args, options, meta) ?? Promise.reject(new Error('The background runner is off.')), take: (sessionId) => runner()?.take(sessionId) ?? Promise.resolve(null) },
+  held: { spawn: (file, args, options, meta) => runner()?.spawn(file, args, options, meta) ?? Promise.reject(new Error('The background runner is off.')), take: (sessionId) => runner()?.take(sessionId) ?? Promise.resolve(null),
+    // Chats only in Trace's own runner (herdr-core holds terminals alone), and only one that keeps notes (background.ts).
+    spawnChat: (file, args, options, meta) => { const held = runner(); return held instanceof BackgroundRunner ? held.spawnChat(file, args, options, meta) : Promise.reject(new Error('The background runner does not keep chats.')); } },
+  // Preferences → Keep chats running after Trace quits (off unless turned on): with the runner on, new Claude Code and Codex chats start in it.
+  chatsHeld: () => preference((saved) => saved.chatsInRunner === true, false),
   // A channel taken up after a restart: its agent's hooks and channel tools call with the tokens it was started with.
   // Claude's usage is followed again (telemetry.adopt), so its context, tokens and limits do not stop where Trace closed.
   onAdopted: (session, meta, owner) => {
@@ -410,6 +416,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   const text = chatText(envelope.event); if (text) try { storage?.append(envelope.runId, text); } catch { reportStorageError('Session output could not be saved. Live terminal output remains available.'); }
   // A Gemini CLI seat says which conversation it writes to as soon as it is ready: its tokens are counted from that file.
   if (envelope.event.type === 'ready') try { hub?.telemetry?.setGeminiConversation(envelope.runId, envelope.event.conversationId); } catch { hostHealth?.record('telemetry-read-failed'); }
+  // A Codex chat names its thread too: its usage is read from that thread's rollout (another Codex run in the folder, its
+  // side chat say, would otherwise leave it unknown). A side chat's copy (a new thread) stays out of the conversations to resume.
+  if (envelope.event.type === 'ready') try { hub?.telemetry?.setCodexThread(envelope.runId, envelope.event.conversationId); } catch { hostHealth?.record('telemetry-read-failed'); }
+  if (envelope.event.type === 'ready' && isSideChat(envelope.sessionId)) try { storage?.sideConversation(envelope.event.conversationId); } catch { reportStorageError('A side chat could not be recorded, so its copy may be listed among the conversations to resume.'); }
   sendToRenderer(IPC_CHANNELS.chatEvent, envelope, owner);
   try { channelTools.onChat(envelope); } catch { hostHealth?.record('channel-tools-event-failed'); }
   turnSnapshots.chatActivity(envelope.sessionId, envelope.event.type);
@@ -420,6 +430,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
 }, geminiConversation: (cwd, since, known) => geminiConversationSince(cwd, since, known), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); return file ? chatHistory(config.engine, file) : null; }, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id) => claudeProfiles.environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
+  suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true }), { claude: true, others: false }),
+  onAgentUsage: (runId, usage) => { try { hub?.telemetry?.addAgentUsage(runId, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
+  onSuggestionUsage: (runId, id, usage, engine, conversation) => { dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
   hub?.rules.verifyLaunch(run.cwd);
@@ -440,21 +453,22 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // commands and tools itself (geminiAllows, gemini-stream.ts).
     const safe = preference((saved) => saved.safeActions !== false, true);
     if (!config.chat && permissionLevel(config) === 'edits' && info.supportsSettings && (safe || plugin)) {
-      let own: unknown = {}; try { own = (JSON.parse(fs.readFileSync(path.join(geminiHome(), 'settings.json'), 'utf8')) as { permissions?: unknown }).permissions; } catch { /* None saved. */ }
-      launch.args.push('--settings', geminiSafeSettings(own, plugin ? GEMINI_TOOL_RULES : [], safe));
+      launch.args.push('--settings', geminiSafeSettings(geminiPermissions(),plugin ? GEMINI_TOOL_RULES : [], safe));
     }
     return;
   }
-  // A side chat copies the conversation as Claude saved it: one Claude has not replied in yet has nothing to copy.
-  if (config.engine === 'claude' && config.forkOf && !nativeSessions.source('claude', config.forkOf, config.accountProfileId)) throw new HubError('NATIVE_SESSION', 'Claude has not saved this conversation yet. Ask a side question once Claude has replied.');
+  // A side chat copies the conversation as Claude or Codex saved it: one not replied in yet has nothing to copy. A Codex
+  // copy is its app server's thread/fork, in a chat (pty-manager), never a terminal or a resumed thread.
+  if (config.engine === 'codex' && config.forkOf && (!config.chat || config.resumeId)) throw new HubError('INVALID_FORK', 'A side chat is a chat of its own that starts from a copy of the conversation.');
+  if ((config.engine === 'claude' || config.engine === 'codex') && config.forkOf && !nativeSessions.source(config.engine, config.forkOf, config.engine === 'claude' ? config.accountProfileId : undefined)) { const agent = config.engine === 'claude' ? 'Claude' : 'Codex'; throw new HubError('NATIVE_SESSION', `${agent} has not saved this conversation yet. Ask a side question once ${agent} has replied.`); }
   if (config.resumeId) { if (hub?.telemetry?.isConversationActive(config.engine, config.resumeId)) throw new HubError('RESUME_BUSY', 'This conversation is still active in another tile. Stop it before resuming.'); const source = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); if (!source) throw new HubError('NATIVE_SESSION', 'This native conversation is unavailable. Refresh CLI history before resuming.'); hub?.telemetry?.setResumeSource(run.runId, source, config.engine, config.model); }
   if (config.engine === 'claude' && config.tokenLimits.maxSessionTokens !== null && !hub?.telemetry) throw new HubError('TELEMETRY_UNAVAILABLE', 'Token limits require writable local telemetry storage.');
   hub?.telemetry?.prepare(run, config, info, launch);
   // The channel tools' address for this run (null when both settings are off), added to the CLI below. Registered once:
   // each registration makes a new secret.
-  // A side chat (a read-only copy of a Claude conversation) gets neither the channel tools nor shared memory: it would
-  // otherwise write handoffs and message channels from a question the main chat never sees.
-  const side = config.engine === 'claude' && Boolean(config.forkOf);
+  // A side chat (a read-only copy of a Claude conversation or a Codex thread) gets neither the channel tools nor shared
+  // memory: it would otherwise write handoffs and message channels from a question the main chat never sees.
+  const side = isSideConfig(config);
   const toolsUrl = side ? null : channelTools.register(run.runId);
   // Let the agent say when it is waiting for the person. Older CLIs run without it.
   if (config.engine === 'claude' && info.supportsSettings && supportsHttpHooks(info.version)) {
@@ -469,6 +483,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     if (url) { launch.args.push('--settings', claudeAttentionSettings(url, supportsSessionHook(info.version) ? systemCurl() : null, statusLine, allow)); Object.assign(launch.env, withLoopbackNoProxy({ ...process.env, ...launch.env })); }
   }
   if (config.engine === 'codex' && info.supportsConfig) for (const value of CODEX_ATTENTION_CONFIG) launch.args.push('--config', value);
+  // A Claude chat suggests the person's next message after each reply (a prompt_suggestion, claude-stream.ts), unless
+  // turned off; not a side chat. The value is given, as the flag's is optional. Before --mcp-config, which takes a list.
+  if (config.engine === 'claude' && config.chat && !side && info.supportsPromptSuggestions && preference((saved) => saved.suggestReplies !== false, true)) launch.args.push('--prompt-suggestions', 'true');
   // Last: Claude's --mcp-config takes a list of values.
   if (!side) autoMemory?.prepare(run, config.model, info, launch, config.memoryKey);
   // Then the channel tools, when turned on, join that list (or start it). Codex takes the three that only look (list,
@@ -491,8 +508,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   try { storage?.beginRun(run, config); }
   catch { reportStorageError('This run could not be recorded in local history. The CLI session is still available.'); }
   // A side chat writes no session summary: the conversation it was copied from has its own.
-  if (config.engine === 'claude' && config.forkOf) autoMemory?.seated([run.runId]);
-  // A custom agent has no usage files Trace reads (docs/custom-agents.md).
+  if (isSideConfig(config)) autoMemory?.seated([run.runId]);
+  // A custom agent has no usage files Trace reads (docs/custom-agents.md): its run is recorded, with the tokens and cost
+  // an ACP chat reports (onAgentUsage), so Sessions lists it, saying when it reported none.
+  if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   if (!isBuiltInRun(run) || !isBuiltInAgent(config)) return;
   if (config.engine === 'gemini') { try { hub?.telemetry?.startGemini(run, config); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   try { hub?.telemetry?.start(run, config, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); }
@@ -969,7 +988,18 @@ function createWindow(hidden = false) {
   if (production) void window.loadFile(path.join(__dirname, '../../dist/index.html'));
   else void window.loadURL('http://127.0.0.1:5173');
   const current = window;
+  // View → Zoom in or out (Ctrl+= or Ctrl+-, the menu hidden) was kept by Chromium for the page and came back at every
+  // start, on top of Windows' scaling and Settings → Interface scale, which still read 100%: Trace opened larger or
+  // smaller with nothing saying why. Those keys now step Interface scale (the menu has no zoom; AccessibilityControls),
+  // and a zoom saved by an older Trace is still undone here.
+  current.webContents.once('did-finish-load', () => current.webContents.setZoomLevel(0));
   const owner = current.webContents.id;
+  // Smaller on a laptop's screen follows the display the window is on: told again when it moves to another one, or when
+  // the displays change (a monitor plugged in or out, a lid closed).
+  let builtIn = builtInScreen(current);
+  const recheckScreen = () => { const next = builtInScreen(current); if (next === builtIn) return; builtIn = next; sendToRenderer(IPC_CHANNELS.builtInScreenEvent, next, owner); };
+  current.on('moved', recheckScreen); screen.on('display-metrics-changed', recheckScreen); screen.on('display-added', recheckScreen); screen.on('display-removed', recheckScreen);
+  current.on('closed', () => { screen.removeListener('display-metrics-changed', recheckScreen); screen.removeListener('display-added', recheckScreen); screen.removeListener('display-removed', recheckScreen); });
   current.webContents.on('render-process-gone', (_event, details) => {
     if (details.reason === 'clean-exit') return;
     hostHealth?.record('renderer-process-gone', details.reason, details.exitCode);
@@ -1024,13 +1054,20 @@ function createWindow(hidden = false) {
   current.on('unresponsive', () => hostHealth?.stall('window', 'unresponsive'));
   current.on('responsive', () => hostHealth?.stall('window', 'responsive'));
 }
+/** Whether a window is on the computer's own screen (Electron's Display.internal); null without one, or where Electron does not say. */
+function builtInScreen(target: BrowserWindow | null): boolean | null {
+  if (!target || target.isDestroyed()) return null;
+  const internal: unknown = screen.getDisplayMatching(target.getBounds()).internal; return typeof internal === 'boolean' ? internal : null;
+}
 /**
  * Electron's default menu reloads (Ctrl+R, Ctrl+Shift+R) and closes (Ctrl+W) the window, which stops every channel
- * without asking, and opens DevTools in the installed app. Trace's menu keeps only editing, zoom, full screen and
- * quitting (DevTools in source runs); it stays hidden on Windows and Linux, as before, until Alt is pressed.
+ * without asking, and opens DevTools in the installed app. Trace's menu keeps only editing, full screen and quitting
+ * (DevTools in source runs); it stays hidden on Windows and Linux, as before, until Alt is pressed. It has no zoom: a
+ * menu's keys are taken before the page sees them, even in a field, and Chromium's zoom is not Interface scale. Ctrl+=,
+ * Ctrl+- and Ctrl+0 (Cmd on a Mac) reach the window, which steps Interface scale (AccessibilityControls).
  */
 function applicationMenu(): MenuItemConstructorOptions[] {
-  const view: MenuItemConstructorOptions = { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' } as const])] };
+  const view: MenuItemConstructorOptions = { label: 'View', submenu: [{ role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' } as const])] };
   if (process.platform !== 'darwin') return [{ role: 'editMenu' }, view];
   // No Close Window (Cmd+W); the window's own close button and Quit (Cmd+Q) stay. Quit is Trace's own, so it can ask
   // before cutting off other computers and phones; the system's shutdown and sign-out still quit without asking.
@@ -1082,7 +1119,7 @@ else app.whenReady().then(() => {
   catch { hostHealth.record('crash-dump-setup-unavailable'); }
   try { storage = new WorkspaceStorage(storageRoot, reportStorageError); }
   catch (error) { if (error instanceof HubError) storageFailure = error.message; }
-  // Side chats' copies of Claude conversations are left out of the conversations to resume.
+  // Side chats' copies of Claude conversations and Codex threads are left out of the conversations to resume.
   nativeSessions.hiddenIds = () => new Set(storage?.sideRuns() ?? []);
   try {
     hub = new HubService(storageRoot);
@@ -1100,7 +1137,7 @@ else app.whenReady().then(() => {
     });
     hub.telemetry.onError = (_run, message) => { hostHealth?.record('telemetry-read-failed'); reportStorageError(message); };
     hub.telemetry.onConversation = (run, conversationId) => manager.notifyConversation(run.runId, conversationId);
-    hub.telemetry.geminiHome = () => geminiHome(); hub.telemetry.findGeminiConversation = (cwd, since, known) => geminiConversationSince(cwd, since, known);
+    hub.telemetry.geminiHome = () => geminiHome(); hub.telemetry.findGeminiConversation = (cwd, since, known) => geminiConversationSince(cwd, since, known); hub.telemetry.findGeminiSubagents = (conversation) => geminiSubagents(conversation);
     // Once, two minutes after starting (it reads Claude Code's older transcripts): each older reply's day.
     const telemetry = hub.telemetry; setTimeout(() => { try { telemetry.backfillDays([process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), ...claudeProfiles.list().map((profile) => claudeProfiles.directory(profile.id))]); } catch { hostHealth?.record('usage-days-backfill-failed'); } }, 120000).unref();
   } catch { /* Live sessions remain available without optional storage integrations. */ }
@@ -1483,13 +1520,34 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action.startsWith('backup-')) return backups!.execute(payload);
     throw new HubError('INVALID_REQUEST', 'Unknown workbench operation.');
   });
-  const projectSetup = new ProjectSetup();
+  /**
+   * A folder is a project Trace knows when it is a recent project, the workspace's folder or a channel's, a managed
+   * worktree or its repository, a task's folder, or one this computer's recorded runs worked in: the Projects page lists
+   * only these, so the window may have Git read or the file manager show no other folder. Run records are read last.
+   */
+  const folderKey = (value: string) => { const resolved = path.resolve(value).replace(/[\\/]+$/, ''); return process.platform === 'win32' ? resolved.toLowerCase() : resolved; };
+  const knownProject = (directory: string) => {
+    const key = folderKey(directory); const saved = storage?.load(); let recent: string[] = []; try { recent = hub?.preferences().recentProjects ?? []; } catch { /* Unreadable preferences: the other places still count. */ }
+    let trees: string[] = []; try { trees = (worktrees?.list() ?? []).flatMap((tree) => [tree.repository, tree.directory]); } catch { /* Unreadable worktree records. */ }
+    const cheap = [...recent, saved?.rootDirectory ?? '', ...(saved?.sessions ?? []).map((session) => session.binding.mode === 'independent' ? session.binding.cwd : ''), ...manager.running().map((run) => run.cwd), ...trees, ...tasks.list().map((task) => task.directory)];
+    return cheap.some((item) => item && folderKey(item) === key) || ranIn(key);
+  };
+  // The run history is a database read of up to 2000 runs: its folders are kept for half a minute (a page asks for a dozen).
+  let runFolders: { at: number; keys: Set<string> } | null = null;
+  const ranIn = (key: string) => {
+    if (!runFolders || Date.now() - runFolders.at > 30_000) runFolders = { at: Date.now(), keys: new Set((hub?.telemetry?.list() ?? []).flatMap((record) => !record.machine && record.cwd ? [folderKey(record.cwd)] : [])) };
+    return runFolders.keys.has(key);
+  };
+  // Shown selected in its parent folder: nothing at the path is opened or run.
+  const projectSetup = new ProjectSetup({ known: knownProject, reveal: (directory) => shell.showItemInFolder(directory) });
   handle(IPC_CHANNELS.projects, (_owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); return projectSetup.execute(payload); });
   handle(IPC_CHANNELS.accounts, (owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is preparing an update.'); refuseDuringScriptUpdate(); return accounts.execute(owner, payload); });
   projectChecks = new ProjectChecks((directory) => { if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.'); hub.rules.verifyLaunch(directory); });
   handle(IPC_CHANNELS.projectChecks, (_owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); return projectChecks!.execute(payload, async () => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run project code', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run project check', message: 'Run this project’s npm script?', detail: 'Tests, typecheck, or lint scripts and their npm pre/post hooks execute project code with your local permissions. Only run checks in projects you trust. Output is capped and the check stops after 60 seconds.' })).response === 0 && !updateRestart); });
   worktrees = new WorktreeService(storageRoot, directoryInUse, (id) => worktreeSetup?.settingUp(id) ?? false);
-  worktreeSetup = new WorktreeSetup({ enabled: () => { try { return hub?.preferences().worktreeSetup !== false; } catch { return false; } }, worktrees: () => worktrees!.list(), removing: (id) => worktrees?.removing(id) ?? false });
+  worktreeSetup = new WorktreeSetup({ enabled: () => { try { return hub?.preferences().worktreeSetup !== false; } catch { return false; } }, worktrees: () => worktrees!.list(), removing: (id) => worktrees?.removing(id) ?? false, root: storageRoot, known: knownProject,
+    // A project's own setup command runs in each new worktree without asking again, so saving one asks here, with the exact command.
+    confirm: async (setup) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Save setup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run a command in new worktrees', message: `In each new worktree of ${setup.directory}, after its dependencies are installed, Trace will run:`, detail: `${setup.command}\n\nIt runs as you, through ${process.platform === 'win32' ? 'cmd' : 'sh'}, in the new worktree, without asking again, before its agent starts. Save it only if you trust this command.` })).response === 0 });
   /**
    * Watching task pull requests (pr-watch.ts): a short read-only look every 2 minutes, so it does not hold updates or
    * backups back (AGENTS.md rule 9); it waits for them instead (held). Its worktree removal goes through worktrees, whose
@@ -1510,7 +1568,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Stop is always allowed: it only ends a setup that is running.
     if ((payload as { action?: string })?.action === 'worktree-setup-stop') return worktreeSetup!.execute(payload);
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate();
-    if ((payload as { action?: string })?.action === 'worktree-setup') return worktreeSetup!.execute(payload);
+    if (['worktree-setup', 'worktree-project-setup', 'worktree-project-setup-save'].includes((payload as { action?: string })?.action ?? '')) return worktreeSetup!.execute(payload);
     const result = await worktrees!.execute(payload);
     // A new worktree: plugins hear it (worktree.created), with its folder and branch.
     const made = result as { directory?: string; branch?: string } | null; if ((payload as { action?: string })?.action === 'worktree-create' && made?.directory) plugins?.fire('worktree.created', made.directory, { project: storage?.load()?.rootDirectory ?? null, folder: made.directory, branch: made.branch ?? null });
@@ -1597,7 +1655,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     database.restoreBackup(backup.file); hostHealth?.record('layout-backup-restored'); return true;
   });
   // Side chats are asked from a chat channel and are not conversations of their own (their usage still counts).
-  handle(IPC_CHANNELS.listHistory, () => localStorage().history().filter((run) => !(run.config.engine === 'claude' && run.config.forkOf)));
+  handle(IPC_CHANNELS.listHistory, () => localStorage().history().filter((run) => !isSideConfig(run.config)));
   handle(IPC_CHANNELS.readRunLog, (_owner, payload) => localStorage().readLog(payload));
   handle(IPC_CHANNELS.finishWorkspaceFlush, (owner, payload) => {
     const request = z.object({ requestId: z.string().uuid() }).passthrough().safeParse(payload);
@@ -1645,6 +1703,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const report = windowHealthSchema.parse(payload);
     hostHealth?.recordFromWindow(report.kind, report.ms ?? null, report.detail ?? null); return null;
   });
+  handle(IPC_CHANNELS.builtInScreen, (_owner, payload) => { z.undefined().parse(payload); return builtInScreen(window); });
   handle(IPC_CHANNELS.discoverEngines, async () => (await Promise.all([discoverEngine('claude'), discoverEngine('codex'), discoverEngine('gemini')])).map((engine) => engine.info));
   handle(IPC_CHANNELS.startSession, (owner, payload) => {
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is preparing to install an update.'); refuseDuringScriptUpdate();
@@ -1665,6 +1724,15 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     else { const held = turnGate.deliver(typed.sessionId, typeof typed.data === 'string' && typed.data.includes('\r'), () => manager.write(owner, payload)); if (held instanceof Promise) void held.catch(() => hostHealth?.record('held-input-failed')); }
     const input = payload as { sessionId?: unknown; data?: unknown }; if (typeof input.sessionId === 'string' && typeof input.data === 'string') { remote?.personInput(input.sessionId, input.data); drafts.input(input.sessionId, input.data); }
     return null;
+  });
+  /**
+   * Trace's own request from the window (a task, a scheduled job's, the handoff request, review comments): held while the
+   * person has a half-typed line there, as an agent's message is (drafts.ts). Already counted as sent there, so if the
+   * channel stops first the person is told.
+   */
+  handle(IPC_CHANNELS.submitSession, (owner, payload) => {
+    const request = submitSessionSchema.parse(payload); manager.ownTerminal(owner, request);
+    return drafts.send(request.sessionId, request.text, (reason) => desktopAlert({ title: 'A request from Trace was not delivered', body: `${reason} ${channelLabel(request.sessionId)} did not get: “${request.text.slice(0, 80)}”`, target: { sessionId: request.sessionId } }, true), request.bracketed);
   });
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });
   handle(IPC_CHANNELS.focusChannel, (_owner, payload) => { remote?.desktopFocus(z.object({ sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId); return null; });

@@ -1,7 +1,7 @@
 /** An automatic check's state in a project folder (electron/services/workbench/auto-checks.ts), shown on its channels. */
 export interface AutoCheckStatus {
   folder: string;
-  /** The channel whose turn started it: a failure is sent back to it. */
+  /** The channel it shows on: the one a failure is sent to (where channels share a folder, the one whose turn changed the files), else the one whose turn ended last. */
   sessionId: string;
   state: 'running' | 'passed' | 'failed';
   /** The command running or failed; none once all passed. */

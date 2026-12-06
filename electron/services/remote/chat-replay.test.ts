@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SUBAGENT_REPLAY_STEPS } from '../../../shared/chat';
 import { CHAT_REPLAY_BYTES, CHAT_REPLAY_EVENTS, ChatReplayBuffer, forFollowers } from './chat-replay';
 
 describe('chat replay', () => {
@@ -47,5 +48,16 @@ describe('chat replay', () => {
     const table = { partner: { sessionId: 'p', runId: 'r', engine: 'codex' as const }, driver: 'claude' as const, rounds: 2, round: 0, phase: 'idle' as const, agreed: false, missed: [{ session: 'p', notes: ['x'.repeat(40_000)] }] };
     const sent = forFollowers({ sessionId: 's', runId: 'r', event: { type: 'table', table } });
     expect(sent.event).toMatchObject({ table: { phase: 'idle' } }); expect((sent.event as { table: object }).table).not.toHaveProperty('missed');
+  });
+  it('keeps each subagent’s last steps, and no more than a third of the replay for them all, so the conversation stays', () => {
+    const buffer = new ChatReplayBuffer(); const record = (event: Parameters<ChatReplayBuffer['record']>[0]['event']) => buffer.record({ sessionId: 's', runId: 'r', event });
+    record({ type: 'notice', text: 'the conversation' });
+    for (let index = 0; index < 50; index++) record({ type: 'subagent', parentId: 'a', index, step: { kind: 'text', text: `a${index}` } });
+    record({ type: 'subagent', parentId: 'b', index: 0, step: { kind: 'text', text: 'b0' } });
+    const steps = (parentId: string) => buffer.take('s').events.flatMap((event) => event.type === 'subagent' && event.parentId === parentId ? [event.index] : []);
+    expect(steps('a')).toEqual(Array.from({ length: SUBAGENT_REPLAY_STEPS }, (_, index) => 30 + index)); expect(steps('b')).toEqual([0]);
+    for (let parent = 0; parent < 20; parent++) for (let index = 0; index < SUBAGENT_REPLAY_STEPS; index++) record({ type: 'subagent', parentId: `p${parent}`, index, step: { kind: 'text', text: 'x' } });
+    const kept = buffer.take('s').events; expect(kept.filter((event) => event.type === 'subagent')).toHaveLength(CHAT_REPLAY_EVENTS / 3);
+    expect(kept[0]).toEqual({ type: 'notice', text: 'the conversation' }); expect(kept.at(-1)).toMatchObject({ parentId: 'p19', index: SUBAGENT_REPLAY_STEPS - 1 });
   });
 });

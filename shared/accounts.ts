@@ -3,7 +3,11 @@ export type AccountProvider = 'claude' | 'codex' | 'gemini' | 'github';
 export interface ClaudeAccountProfile { id: string; name: string; createdAt: string }
 /** What a Claude sign-in is called on its channels, and which of the account colours it gets. */
 export interface AccountLabel { name: string; tone: number }
-export interface AccountLabels { default: AccountLabel | null; profiles: Record<string, AccountLabel> }
+/**
+ * `sameAccount`: named profiles signed in to one Claude account (its email and organization, and the profiles' names), so they share its
+ * limits; usually a profile meant for another account that the browser signed in to the one it already had.
+ */
+export interface AccountLabels { default: AccountLabel | null; profiles: Record<string, AccountLabel>; sameAccount?: { email: string; organization: string | null; names: string[] }[] }
 export interface AccountConnection {
   profileId?: string;
   provider: AccountProvider;

@@ -16,7 +16,7 @@
 .chat-view .chat-quote { position: absolute; z-index: 2; top: var(--quote-top); left: var(--quote-left); gap: 4px; border: 1px solid var(--tr-line-control); background: var(--tr-surface); box-shadow: var(--tr-shadow-card); }
 /* Back to the newest message: held at the foot of the thread while scrolled up. */
 .chat-latest { position: sticky; bottom: 0; align-self: center; flex: none; margin-top: -8px; gap: 4px; border: 1px solid var(--tr-line-control); background: var(--tr-surface); box-shadow: var(--tr-shadow-card); }
-.chat-thread { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 16px 8px; display: flex; flex-direction: column; gap: 16px; color: var(--tr-fg); font: 400 14px/22px var(--tr-font-ui); }
+.chat-thread { flex: 1; min-height: 0; overflow-y: auto; padding: 16px max(16px, (100% - var(--tr-chat-max)) / 2) 8px; display: flex; flex-direction: column; gap: 16px; color: var(--tr-fg); font: 400 14px/22px var(--tr-font-ui); }
 /* Before the first message: an empty state in the middle of the thread. */
 .chat-empty { margin: auto; max-width: 360px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); }
 .chat-empty > svg { flex: none; width: 44px; height: 44px; padding: 12px; border-radius: 50%; background: var(--tr-accent-soft); color: var(--tr-accent); }
@@ -84,6 +84,15 @@
 .chat-tool pre { margin: 0; padding: 8px 12px; max-height: 280px; overflow: auto; border-top: 1px solid var(--tr-line-faint); font: 400 12px/18px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-diff .removed { background: var(--tr-del-bg); }
 .chat-diff .added { background: var(--tr-add-bg); }
+/* A subagent's steps: a tool card set in under its Agent call's card, its latest action on the folded line. */
+.chat-subagent { margin: 4px 0 0 16px; border-left: 2px solid var(--tr-line); }
+.chat-subagent-steps { margin: 0; padding: 4px 12px 8px 28px; border-top: 1px solid var(--tr-line-faint); font: 400 12px/18px var(--tr-font-ui); }
+.chat-subagent-steps li { margin: 4px 0; overflow-wrap: anywhere; }
+.chat-subagent-steps li.error strong { color: var(--tr-danger); }
+.chat-subagent-summary { color: var(--tr-fg-muted); font-family: var(--tr-font-mono); }
+.chat-subagent-text { white-space: pre-wrap; }
+.chat-subagent-earlier { list-style: none; color: var(--tr-fg-dim); }
+.chat-subagent-steps pre { margin: 4px 0 0; padding: 4px 8px; max-height: 160px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); }
 /* An approval: a card that needs the person, framed and glowing in the waiting colour as a tile is. */
 .chat-permission { position: relative; padding: 12px 16px; border: 1px solid var(--tr-st-waiting); border-radius: var(--tr-r-panel); background: linear-gradient(180deg, var(--tr-surface), var(--tr-surface-2)); box-shadow: var(--tr-shadow-card), var(--tr-glow-waiting); }
 .chat-permission p { margin: 0 0 8px; }
@@ -117,12 +126,20 @@
 .chat-dots i:nth-child(3) { animation-delay: .4s; }
 
 /* ---------- The composer: the shared field and buttons, 40 px tall ---------- */
-.chat-composer { flex-shrink: 0; padding: 12px; border-top: 1px solid var(--tr-line); background: var(--tr-surface); display: flex; flex-direction: column; gap: 8px; }
+.chat-composer { flex-shrink: 0; padding: 12px max(12px, (100% - var(--tr-chat-max)) / 2); border-top: 1px solid var(--tr-line); background: var(--tr-surface); display: flex; flex-direction: column; gap: 8px; }
 /* In a short tile (four in a grid on a 900 x 700 window) its padding closes to 4 px above and below, so the conversation
    over it keeps half the tile under a folded hierarchy bar. */
 @container (max-height: 240px) { .chat-composer { padding-top: 4px; padding-bottom: 4px; } }
 /* A message or answer that did not go through: a danger banner above the box, not a faint centred line. */
 .chat-composer > .chat-notice.error { padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--tr-danger) 40%, transparent); border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); text-align: left; }
+/* A suggested next message (1.60): one quiet line above the box, the text greyed as the box's own hint is. */
+.chat-suggestion { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; border: 1px dashed var(--tr-line); border-radius: var(--tr-r-control); background: transparent; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); text-align: left; cursor: pointer; }
+.chat-suggestion:hover, .chat-suggestion:focus-visible { border-color: var(--tr-accent); color: var(--tr-fg); }
+.chat-suggestion-label { flex-shrink: 0; font: 500 11px/18px var(--tr-font-ui); text-transform: uppercase; letter-spacing: .04em; }
+.chat-suggestion-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
+.chat-suggestion kbd { flex-shrink: 0; padding: 0 4px; border: 1px solid var(--tr-line); border-radius: 4px; font: 400 11px/16px var(--tr-font-ui); }
+/* No Tab key on a touch screen: tapping it is the way. */
+@media (pointer: coarse) { .chat-suggestion kbd { display: none; } }
 .chat-attachments { display: flex; gap: 8px; margin: 0; padding: 8px 0 0; list-style: none; overflow-x: auto; }
 .chat-attachments li { position: relative; flex-shrink: 0; }
 .chat-attachments img { display: block; height: 56px; max-width: 110px; object-fit: cover; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); }

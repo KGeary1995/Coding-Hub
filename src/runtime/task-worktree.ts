@@ -1,5 +1,6 @@
 import { MAX_CHANNELS } from '../../shared/schemas';
-import { setupNote, type ManagedWorktree, type WorktreeSetupResult } from '../../shared/project-tools';
+import { SETUP_NOTE_LABEL, setupNote, type ManagedWorktree, type WorktreeProjectSetup, type WorktreeSetupResult } from '../../shared/project-tools';
+import { isAgentConfig } from '../../shared/types';
 import { movedTask } from '../state/task-move';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { refreshWorktrees } from '../state/projects';
@@ -34,7 +35,39 @@ export async function installWorktree(id: string): Promise<WorktreeSetupResult> 
 /** Stops a worktree's setup; its channel then starts without the dependencies. */
 export function stopWorktreeSetup(id: string) { void window.codingHub?.projectTools({ action: 'worktree-setup-stop', id }); }
 /** What the person is told about a worktree's setup, after it. */
-export function setupText(result: WorktreeSetupResult) { return result.state === 'done' ? `Dependencies were installed (${result.command}).` : result.state === 'failed' ? `Setup failed: ${result.summary}` : result.summary; }
+export function setupText(result: WorktreeSetupResult) { return result.state === 'done' ? result.project ? result.summary : `Dependencies were installed (${result.command}).` : result.state === 'failed' ? `Setup failed: ${result.summary}` : result.summary; }
+/** The setup of the project `directory` is in, for its new worktrees (worktree-setup.ts): none yet is an empty one. */
+export async function readProjectSetup(directory: string): Promise<WorktreeProjectSetup> {
+  const result = await window.codingHub!.projectTools({ action: 'worktree-project-setup', directory }); if (!result.ok) throw new Error(result.error.message); return result.value as WorktreeProjectSetup;
+}
+/** Saves it; a new or changed command is asked about on the computer first. Nothing to copy and no command clears it. */
+export async function saveProjectSetup(directory: string, copy: string[], command: string | null): Promise<WorktreeProjectSetup> {
+  const result = await window.codingHub!.projectTools({ action: 'worktree-project-setup-save', directory, copy, command }); if (!result.ok) throw new Error(result.error.message); return result.value as WorktreeProjectSetup;
+}
+/** A setup note (setupNote: one line) added after another prepared request, found again to replace or take it away. */
+const NOTE_AFTER = /\n\n\[Trace setup\] [^\n]*$/;
+/**
+ * A worktree made for a stopped channel (Create isolated worktree): a failed setup is kept on the channel as its
+ * prepared request, which startSession sends to the agent once it is ready, as the task flow adds it to the task. A
+ * setup that finished takes an earlier note away. Only for an agent's channel: a shell has no one to tell. A channel
+ * that already has another prepared request (a coaching request, an unsent first request) keeps it, with the note
+ * after it (as much as fits), so both go when it is sent.
+ */
+export function tellWhenStarted(sessionId: string, result: WorktreeSetupResult | null) {
+  const note = result ? setupNote(result).slice(0, 4000) : '';
+  useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => {
+    if (session.id !== sessionId) return session;
+    const other = session.preparedRequest?.label !== SETUP_NOTE_LABEL ? session.preparedRequest : undefined;
+    if (other) {
+      const base = other.prompt.replace(NOTE_AFTER, ''); const room = 4000 - base.length - 2;
+      const prompt = note && isAgentConfig(session.config) && room > 0 ? `${base}\n\n${note.slice(0, room)}` : base;
+      return prompt === other.prompt ? session : { ...session, preparedRequest: { ...other, prompt } };
+    }
+    if (note && isAgentConfig(session.config)) return { ...session, preparedRequest: { prompt: note, label: SETUP_NOTE_LABEL } };
+    if (session.preparedRequest?.label !== SETUP_NOTE_LABEL) return session;
+    const { preparedRequest: _note, ...rest } = session; return rest;
+  }) }));
+}
 
 /**
  * Starts a task in a worktree of its own, in one step: a new `coding-hub/<id>` branch from the folder's committed HEAD

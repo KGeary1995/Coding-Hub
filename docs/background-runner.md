@@ -1,6 +1,6 @@
 # Background runner: plan for review
 
-Status: **reviewed by the owner** (2026-11-24); both questions answered (section 8). Steps 1 to 3 are built (1.36.0): terminal channels run in the runner and are taken up again when Trace opens. Steps 4 to 6 are still to do.
+Status: **reviewed by the owner** (2026-11-24); both questions answered (section 8). Steps 1 to 3 are built (1.36.0): terminal channels run in the runner and are taken up again when Trace opens. Step 4, chat channels, is built for Claude Code and Codex behind a preference (section 10). Step 6 is partly built.
 
 **Goal:** channels keep running when Trace quits, crashes or updates, and Trace finds them again when it opens. 1.34.0
 covers closing the window (Trace stays in the tray); this covers the rest.
@@ -108,7 +108,7 @@ Status (1.47.0): the first two are done; the third is a switch, off by default a
    - **Pause and resume.** Its flow control pauses a CLI the window cannot keep up with (`pty.pause()`), so the protocol gains `pause` and `resume`. The runner resumes every terminal when Trace disconnects, so it never leaves a program paused with nobody to resume it.
    - **The channel's identity.** A spawn carries the channel's details (`meta`: its session, configuration and hook token), which the runner keeps without reading and gives back in `list`. Trace adopts a terminal when the reopened tile starts: the surviving terminals join 1.32.0's resume list, and `start` finds the one with that channel's id instead of launching.
    - **Hooks after a restart.** An adopted agent's hooks still post to the attention server address it was started with, but that server listens on a random port with tokens kept in memory (`attention.ts`). So it listens on the port it had last time when that port is free, and adopted runs get their tokens back from `meta`. The same goes for the channel tools server. If the port was taken, the screen check (1.35.3) still catches approvals, and the notice says hooks are off for those channels.
-4. Chat channels on the runner (pipe runs). **Not built; needs its own design (2026-11-24).** A chat channel is more than its process: Trace holds its live protocol state in the main process (Claude's message stream, a Codex chat's app-server thread and handshake, Gemini seats' session, pending approvals, and a Round Table's orchestration). A Trace that opens again cannot rebuild that state from 1 MB of output. What a chat loses on quit today is only a turn in progress: 1.32.0 already starts chats again on their conversations. The options are to move each chat protocol's state into the runner, or to make the protocols resumable mid-turn. Either is much larger than steps 1 to 3.
+4. Chat channels on the runner (pipe runs). **Built for Claude Code and Codex chats, behind a preference: section 10.** The note of 2026-11-24 below still says why it is hard. A chat channel is more than its process: Trace holds its live protocol state in the main process (Claude's message stream, a Codex chat's app-server thread and handshake, Gemini seats' session, pending approvals, and a Round Table's orchestration). A Trace that opens again cannot rebuild that state from 1 MB of output. What a chat loses on quit today is only a turn in progress: 1.32.0 already starts chats again on their conversations. The options are to move each chat protocol's state into the runner, or to make the protocols resumable mid-turn. Either is much larger than steps 1 to 3.
 5. Windows job objects and Ctrl+C (the native helper). **Built (1.36.0):**
    - `native/trace-jobs.c` is built by `scripts/build-jobs-helper.cjs` (part of `build:host` on Windows, with Visual Studio's C++ build tools) into `dist-electron/native/trace-jobs.exe`, which the kit copies.
    - The runner puts each program in a job when it starts. Stopping the channel ends the job after Trace's own process-tree stop, so a child that left the tree ends too.
@@ -145,3 +145,134 @@ At the owner's request, Trace can hold its terminal channels in herdr-core (`hc`
   - `scripts/runner-desktop-smoke.cjs` (after `npm run build:host`) passes with `CODING_HUB_HERDR` set: a crash, then reopening, takes the channel up.
   - Codex reviewed it twice. Every finding was fixed, and the last pass found nothing.
 - **Not tried:** herdr's phone app (it needs Remote Login, SSH, on the Mac), a reboot, daily use, and which app macOS names for an agent's file access.
+
+## 10. Chat channels in the runner (steps 5 and 6 of [plans/runner-chat-channels.md](plans/runner-chat-channels.md))
+
+Status: **built for Claude Code and Codex chats, behind a preference that is off by default** (branch `feat-chat-runner`, not yet released). Gemini chats, custom agents' ACP chats, side chats and Round Tables are left out (below). This is option B of the plan: the runner stays byte-only, and Trace rebuilds the chat's protocol state by replaying the chat's journal into a new stream.
+
+### Turning it on
+
+**Settings → Preferences → Keep chats running after Trace quits too** (`chatsInRunner` in `preferences.json`, off unless `true`). The setting:
+- is shown only while **Keep channels running after Trace quits** is on, and needs that runner. With the runner off, or held in herdr-core (section 9), chats run in Trace as before.
+- applies to chats started after saving.
+
+`PtyManager` reads it through `chatsHeld` (`main.ts`).
+
+### Starting a chat in the runner
+
+`PtyManager.start` sends a new Claude Code or Codex chat (not a side chat) to `HeldTerminals.spawnChat` (`BackgroundRunner.spawnChat`). It is a pipe run (1.47.0) with the same program, arguments and environment as a chat Trace starts itself.
+- Only a runner whose welcome says `notes: true` takes one. Any other answer, or a failure, starts the chat in Trace as before.
+- The run's `meta` gains `chat` (`HeldChat`): a random `seed`, and what the stream is built with (its permission level; for Codex, its thread options).
+- The stream's ids come from the seed (`seededIds`, `chat/chat-tape.ts`): the seed's first 74 random bits and a count, still a UUID. A replay therefore makes the same request ids, message uuids and Codex steer ids, in the same order.
+
+**No new protocol** (the owner's decision: protocol 1 stays). One frame kind is added, `note` (20, Trace → runner):
+- The runner adds a note's bytes to the chat's journal, in order with what Trace writes, and never writes them to the program.
+- Notes are opaque to the runner. The journal has a third direction for them (`'note'`, code 2), and each note is its own entry.
+- A runner that has this says `notes: true` in its welcome (`RunnerClient.notes`).
+- An older runner (one still running from an earlier Trace) never gets a chat. The next runner, started from the new kit once the old one has left, does.
+
+### What Trace notes, and why
+
+The runner's journal keeps what went in and out in the order the runner saw it, which is not always the order Trace saw it in. For example, a person sends a message just as a reply ends:
+- Trace sent the message first, so for Trace the message joined the next reply.
+- The runner read the reply's end from the program before the message reached it.
+
+A stream's state depends on that order (Claude's `owed`/`waiting`, Codex's `turning`/`steered`), so a replay in the runner's order would build a different state. So Trace notes what it does:
+- Everything Trace does to the stream goes through `ChatTape.wrap`, which notes it first: `start`, `send` (text and images), `answer`, `interrupt`, `compact`, `permissions`, `read-only`. Each note starts with `at` (6 bytes): how many bytes of the program's output the stream had been given then. The action follows as JSON.
+- Output is given to the stream a line at a time (`ChatTape.push`). A note made while the stream read a line (a table answering an approval, say) therefore falls right after that line.
+- **Timers:** Claude's wait for a held reply's end (`HELD_DONE_MS`) is set through the tape's timers (a new `timers` argument of `ClaudeStream`). When one goes off, a `timer` note (its number) is written first. Codex has no timers.
+- **`table`:** a chat that sits at a Round Table (`table-open`, `table-seats`) is noted so.
+
+### Taking it up again
+
+When Trace opens again and the window starts the channel, `take()` finds the pipe run and asks for its journal (`RunnerClient.adoptChat`). From then on, the program's output is held (`RunnerPty.held`):
+- What arrives before the journal is already in it, and is dropped.
+- What arrives after waits for the replayed stream.
+
+`PtyManager.adoptChat` then:
+1. **Builds the stream** as it first was (the seed, level and options from `meta.chat`). Its writes are kept instead of sent, and only the run itself hears its events.
+2. **Replays** (`ChatTape.replay`). For each note in order, it gives the stream the program's output up to that note's `at`, then does what the note says, as `chatRequest` did it (`PtyManager.redo`, with the run's `turnOpen` and Stop). A `timer` note fires that timer. Then it gives the stream the rest of the output.
+3. **Checks** that what the stream wrote is exactly what the journal says Trace wrote. If not (a stream changed in a way a replay cannot follow, or a note was lost in a crash), the chat is not taken up.
+4. **Timers** still waiting are set for real.
+5. **Tells the window,** which has nothing of this conversation after a restart:
+   - `started`
+   - `history`, from the CLI's own transcript of the conversation the replay's `ready` named (`chatHistory`). It carries `working: true` when a reply is under way, and `chat-store.ts` keeps the chat working until that reply's `done`.
+   - `ready` (the model), and a refused change of permissions
+   - each approval or question still open, with its Needs you
+
+   The last context window goes to telemetry (`onContextWindow`). Claude reported that value; Trace does not guess it.
+6. **Goes live:** only now is the held output given to the stream (`Replayed.live`). `RunnerPty.onData` hands it over at once, so it comes after the run is registered and the window has `started`: an approval or a `done` in the same chunk as the journal is shown, not dropped as another run's.
+
+The replay's own events reach nothing else: no window, Round Table, alert, hook, saved log or usage. A suggested reply in the journal (Claude's `prompt_suggestion`) is not shown again, and a replayed reply's end starts no Codex suggestion run. A taken-up Codex chat asks for them again once Trace has found its CLI and environment as a start finds them (`PtyManager.codexShot`, not waited for: the runner keeps neither, and a Codex chat's launch adds no variables of its own); a taken-up Claude chat shows Claude Code's live ones again.
+
+### A turn in progress
+
+The turn goes on in the program while Trace is closed, and the journal keeps what it writes. When Trace takes the chat up, the stream is where the program is, and the reply ends with its `done` when that comes, live.
+- What the reply wrote while Trace was closed is in the transcript history; it is not streamed again. Text streamed into a message not yet finished shows only once that message is finished.
+- An approval asked while Trace was closed is in the journal and comes back open. Nobody can answer it while Trace is closed (the phone server is Trace's), so the agent waits, as it would for a person.
+- A kept chat is not sent the restart's "go on" message. `interrupted` chats are only those started again, not those kept.
+
+### The journal's cap
+
+The cap is 8 MB a chat (`JOURNAL_BYTES`; 64 MB for eight), the owner's figure. Notes count too, and a message's images are in both its note and what Trace wrote, so images reach the cap sooner.
+
+A journal that passes the cap is dropped and marked overflowed, because a replay needs it from the start. Such a chat goes on running, but when Trace opens again it is not taken up. Instead Trace:
+1. stops it (its process tree, as Stop does);
+2. starts the channel again as after a quit, on its saved conversation;
+3. says so in its thread.
+
+A reply under way at that point is cut off, as it is today without the runner.
+
+### Per engine
+
+- **Claude Code: built.** Its request ids, message uuids and the ids it gives messages Claude sent none for come from the seed, and its one timer is noted. Checked:
+  - by replaying in both orders (`chat-tape.test.ts`);
+  - the real recorded fixtures still replay (`claude-replay.test.ts`);
+  - with the fixture CLI and a stand-in runner (`pty-manager.test.ts`), and with the real runner (`npm run test:runner`).
+- **Codex: built.** Its JSON-RPC ids count from 1, its thread and turn come back from its own answers, and a steered message's id comes from the seed. Its rebuilt `calls` callbacks are those of the replayed requests.
+- **Gemini (agy) chats: left out.** Their state replays the same way in principle, but:
+  1. Trace has no transcript to show their conversation from (`chatHistory` returns none for Gemini), so a taken-up chat would show an empty thread.
+  2. At Allow edits, `GeminiStream` answers some requests itself, by the person's current safe-commands setting. That setting can change between the first run and the replay, and the writes would then differ.
+  3. Its 20-second confirm timer would need the tape's timers too.
+  4. Gemini chats are mostly Round Table seats, which are left out anyway.
+
+  They start in Trace as before.
+- **Custom agents' ACP chats: left out.** Their `AcpAgent`, built by `customLaunch` from the definition, puts per-launch MCP servers with per-run secrets in `session/new`, so a stream built again writes different bytes. Keeping the agent in `meta` would keep those secrets in the runner, and its `allows` function cannot be kept at all. They start in Trace as before.
+
+### Round Tables and side chats
+
+- **Side chats** (`forkOf`) never start in the runner: they have no channel of their own.
+- **Round Tables:** a table's orchestration (`RoundTables`, `ReviewChains`) lives in Trace and is not kept. A kept chat that sits at a table is noted (`table`).
+  - **At a plain quit** it is stopped, not left running, so its table opens again from its saved table as before. `PtyManager.keeps` decides this, and `dispose`, `blocksUpdate`, `hasLocalSessions` and `hasHeldSessions` use it.
+  - **After a crash** it is still running. When Trace opens again, the `table` note means it is not taken up: it is stopped and started again, with a line in its thread.
+
+### Usage, counted once
+
+- The replay sends nothing to telemetry or the saved log.
+- **Claude:** `telemetry.adopt` follows a taken-up chat again (`onAdopted`, as for a kept Claude terminal), from where each transcript was read to (`progress` in `usage.db`). What it did while Trace was closed counts once.
+- **Codex:** as for a kept Codex terminal, a taken-up Codex chat is not followed again: Codex keeps one running total that Trace has no baseline for. Its per-run usage stops where Trace closed. The day's total (`DayUsage`) reads the CLI's own logs and still counts it once.
+
+### Checks
+
+- **`electron/services/chat/chat-tape.test.ts`:**
+  - ids;
+  - a Claude chat taken up with its approval open;
+  - the runner's order against Trace's (a message sent as a reply ended);
+  - a timer that went off before the quit fires once, and one still waiting is set for real;
+  - a replay that writes something else, and a `table` note, are refused;
+  - a Codex chat with a steered message and an approval.
+- **`electron/services/runner/journal.test.ts`, `client.test.ts`:** notes in the journal; output held from the journal until the replayed chat listens, none given twice.
+- **`electron/services/cli/pty-manager.test.ts`** (`chats kept in the background runner`), with the fixture CLI behind a stand-in runner, through two restarts:
+  - the approval comes back with Needs you, and its answer reaches the same program;
+  - an approval and a `done` held after the journal reach the window after `started`, with Needs you;
+  - a taken-up Codex chat (a stand-in app server) asks for suggested replies again;
+  - later actions are noted for the next restart;
+  - an overflowed journal stops the chat, starts it again, and says why;
+  - with the preference off, nothing starts there.
+- **`npm run test:runner`:** the real runner from its kit, Trace's own `PtyManager` and `BackgroundRunner`, and the fixture CLI. A chat with an approval open is kept through a quit, a new Trace takes it up, and the answer reaches the same program.
+
+### Not tried yet
+
+- A real Claude Code or Codex chat kept through a real quit, crash or update of the installed app, on Windows and on a Mac.
+- A Mac update: a Mac's runner runs from the app bundle (section 7, step 6), so an update there still stops kept chats.
+- A long chat near the 8 MB cap, and how long the replay of a large journal takes. It runs on the main process once, when the channel is taken up.

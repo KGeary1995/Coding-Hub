@@ -61,7 +61,7 @@ const geminiConfigSchema = z.object({ ...geminiFields, chat: z.boolean().optiona
 /** Claude Code and Codex, the engines with chats, memory and Round Table seats. */
 const chatEngineOptions = [
   z.object({ engine: z.literal('claude'), chat: z.boolean().optional(), resumeId: z.uuid().optional(), forkOf: z.uuid().optional(), accountProfileId: z.uuid().optional(), permissions, chrome: z.boolean().optional(), memoryKey, model, thinking: z.object({ budget_tokens: tokens }).strict(), tokenLimits: z.object({ maxOutputTokens: tokens, maxSessionTokens: tokens }).strict() }).strict(),
-  z.object({ engine: z.literal('codex'), chat: z.boolean().optional(), resumeId: z.uuid().optional(), permissions, memoryKey, model, reasoningEffort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable() }).strict(),
+  z.object({ engine: z.literal('codex'), chat: z.boolean().optional(), resumeId: z.uuid().optional(), forkOf: z.uuid().optional(), permissions, memoryKey, model, reasoningEffort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable() }).strict(),
 ] as const;
 export const engineConfigSchema = z.discriminatedUnion('engine', [...chatEngineOptions, geminiConfigSchema]);
 /** A custom agent's channel (docs/custom-agents.md): it names its definition, never a program. */
@@ -80,6 +80,7 @@ export const dimensions = { cols: z.number().int().min(2).max(500), rows: z.numb
 export const runReferenceSchema = z.object({ sessionId: identifier, runId: z.string().uuid() }).strict();
 export const startSessionSchema = z.object({ sessionId: identifier, cwd: z.string().min(1).max(4096).refine((value) => !value.includes('\0'), 'Invalid folder path.'), config: channelConfigSchema, ...dimensions, firstRequest: z.string().min(1).max(MAX_AGENT_PROMPT).refine((value) => !value.includes('\0')).optional() }).strict();
 export const writeSessionSchema = runReferenceSchema.extend({ data: z.string().max(64 * 1024) }).strict();
+export const submitSessionSchema = runReferenceSchema.extend({ text: z.string().min(1).max(64 * 1024), bracketed: z.boolean() }).strict();
 export const resizeSessionSchema = runReferenceSchema.extend(dimensions).strict();
 export const ackSessionSchema = runReferenceSchema.extend({ bytes: z.number().int().min(0).max(64 * 1024 * 1024) }).strict();
 

@@ -11,6 +11,11 @@ import { DatabaseSync } from 'node:sqlite';
  *   field 1 (the request's record) → field 4 (usage) → 2 input tokens outside the cache, 3 output tokens (thinking
  *   included), 5 input tokens read from the cache, 9 thinking tokens; field 1 → field 19 the model's name; field 1 →
  *   field 20, repeated key/value pairs, among them `last_step_index`: the step the request followed.
+ * The usage message is agy's `exa.codeium_common_pb.ModelUsageStats` (its descriptor is in agy.exe 1.5, read 2026-12-06):
+ * 1 `model` (an enum, not tokens: the constant ~1,535 in every request), 2 `input_tokens`, 3 `output_tokens`,
+ * 4 `cache_write_tokens` (absent in every conversation seen), 5 `cache_read_tokens`, 6 `api_provider`, 9
+ * `thinking_output_tokens`, 10 `response_output_tokens`. Each request's cache read is the last one's plus that request's
+ * input (+1), so field 1 is not cached input either.
  * A step's time is `steps.metadata` field 1 → field 1 (seconds). A row that does not look like that is skipped, never
  * guessed at: usage then reads low, not wrong. Terminal channels and Round Table seats both write these files.
  */

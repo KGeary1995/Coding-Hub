@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { TOOL_RESULT_LIMIT, type ChatBlock, type ChatEvent, type ChatImage } from '../../../shared/chat';
+import { cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type SubagentStep } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
+import { realTimers, type ChatTimers } from './chat-tape';
 
 /**
  * The flags that run Claude Code in structured mode, answering its permission prompts here (see ClaudeStream).
@@ -21,7 +22,9 @@ const acceptsEdits = (item: unknown) => (item as { mode?: unknown } | null)?.mod
  * (accept-edits mode covers only the working folders). Rules or folders saved to settings files are not what the person chose.
  */
 const allowsEdits = (item: unknown) => { const entry = item as { type?: unknown; destination?: unknown } | null; return acceptsEdits(item) || (entry?.type === 'addDirectories' && entry.destination === 'session'); };
-const shorten = (value: string) => value.length > TOOL_RESULT_LIMIT ? value.slice(0, TOOL_RESULT_LIMIT) + `\n… ${(value.length - TOOL_RESULT_LIMIT).toLocaleString('en-US')} more characters` : value;
+const shorten = (value: string, limit = TOOL_RESULT_LIMIT) => shortenText(value, limit);
+/** A tool result's text parts, joined (its images are only counted). */
+const resultText = (content: unknown) => (Array.isArray(content) ? content as { type?: string; text?: unknown }[] : [{ type: 'text', text: content }]).filter((part) => part?.type === 'text').map((part) => text(part.text)).join('\n');
 
 /**
  * One chat run's conversation with Claude Code over stdin/stdout, one JSON object per line. Claude's messages become
@@ -91,8 +94,8 @@ export class ClaudeStream implements ChatStream {
   private modeChanged = false;
   /** Whether a start at Auto has been checked against the mode Claude names in its first init. */
   private autoSaid = false;
-  /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). */
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID) {}
+  /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). `timers`: its timer for a held reply's end, which a replay fires where the first run did (chat-tape.ts). */
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID, private readonly timers: ChatTimers = realTimers) {}
   private mode() { return this.level === 'ask' ? this.ownMode : CLAUDE_MODE[this.level]; }
   private setMode(mode: string, previous: PermissionLevel = this.level) { this.modeChanged = true; const id = this.ids(); this.modeRequests.set(id, { previous, seq: ++this.modeSeq }); this.line({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }); }
 
@@ -162,8 +165,9 @@ export class ClaudeStream implements ChatStream {
 
   private read(message: Record<string, unknown>) {
     const type = message.type;
-    // A subagent's messages carry its Agent call's id (the main agent's carry null): not the agent's own words. The Agent call and its result are the main agent's.
-    if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) return;
+    // A subagent's messages carry its Agent call's id (the main agent's carry null): not the agent's own words, but its
+    // subagent's steps, shown under that call's card. The Agent call and its result are the main agent's.
+    if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) { this.subagent(text(message.parent_tool_use_id), message); return; }
     if (type === 'control_response') {
       const response = message.response as { subtype?: string; request_id?: unknown; error?: unknown } | undefined; const id = text(response?.request_id);
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
@@ -181,7 +185,7 @@ export class ClaudeStream implements ChatStream {
     if (type === 'system' && message.subtype === 'background_tasks_changed') {
       // Only subagents hold a turn open: a background shell command may run for ever.
       this.agents = (Array.isArray(message.tasks) ? message.tasks as { task_type?: unknown }[] : []).filter((task) => task?.task_type === 'local_agent').length;
-      if (this.agents > 0) { clearTimeout(this.timer ?? undefined); this.timer = null; }
+      if (this.agents > 0) { this.timers.clear(this.timer); this.timer = null; }
       // The result that ended the turn may never be followed by another: emit the held done after a grace period.
       else if (this.held && !this.timer) this.hold();
       return;
@@ -189,6 +193,9 @@ export class ClaudeStream implements ChatStream {
     // Claude at work on the turn that brings that result (writing, a tool, an approval asked): the grace period starts
     // again, so a follow-up longer than it is not ended in the middle (and a hierarchy step not cut off).
     if (this.timer && (type === 'assistant' || type === 'stream_event' || type === 'user' || type === 'control_request')) this.hold();
+    // Claude Code's predicted next message (--prompt-suggestions; 2.1.337 sends `{ type, suggestion, uuid, session_id,
+    // written_at }` about a second after the result, from the second reply on). One that comes after a message was sent is stale.
+    if (type === 'prompt_suggestion') { const suggestion = cleanSuggestion(message.suggestion); if (suggestion && this.owed === 0) this.emit({ type: 'suggestion', text: suggestion }); return; }
     if (type === 'rate_limit_event') { const said = limitNotice(message.rate_limit_info); if (said && !this.limitsSaid.has(said.key)) { this.limitsSaid.add(said.key); this.emit({ type: 'notice', text: said.text }); } return; }
     if (type === 'system' && message.subtype === 'permission_denied') { this.emit({ type: 'notice', text: text(message.message) || `${text(message.tool_name)} was not allowed.` }); return; }
     // Said once a reply: Claude Code sends one for every retry (2.1.337: attempt, max_retries, retry_delay_ms, error_status), which filled the chat in an outage.
@@ -270,20 +277,37 @@ export class ClaudeStream implements ChatStream {
     }
   }
   /**
+   * A subagent's message, as steps under its Agent call: its text and tool calls (a summary line, not the input, which
+   * can be a whole file) and its tool results, each cut short. Its thinking, its streamed pieces and the prompt it was
+   * given (a user message's text) are left out: a subagent may take hundreds of steps, and each goes to every phone too.
+   */
+  private subagent(parentId: string, message: Record<string, unknown>) {
+    const steps: SubagentStep[] = [];
+    for (const raw of ((message.message as { content?: unknown[] } | undefined)?.content ?? [])) {
+      const block = raw as { type?: string; text?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
+      if (message.type === 'assistant' && block?.type === 'text' && text(block.text).trim()) steps.push({ kind: 'text', text: shorten(text(block.text), SUBAGENT_TEXT_LIMIT) });
+      else if (message.type === 'assistant' && block?.type === 'tool_use') steps.push({ kind: 'tool', id: text(block.id), name: text(block.name), summary: toolSummary(text(block.name), block.input).slice(0, SUBAGENT_SUMMARY_LIMIT) });
+      else if (message.type === 'user' && block?.type === 'tool_result') steps.push({ kind: 'result', toolUseId: text(block.tool_use_id), text: shorten(resultText(block.content), SUBAGENT_TEXT_LIMIT), isError: block.is_error === true });
+    }
+    for (const step of steps) { const index = this.subagentSteps.get(parentId) ?? 0; this.subagentSteps.set(parentId, index + 1); this.emit({ type: 'subagent', parentId, index, step }); }
+  }
+  /** How many steps each subagent has sent, by its Agent call's id. */
+  private subagentSteps = new Map<string, number>();
+  /**
    * (Re)starts the wait for the result a held `done` is for. It ends the turn only after HELD_DONE_MS without a sign of
    * work, and never while an approval waits for the person (that turn is still going).
    */
   private hold() {
-    clearTimeout(this.timer ?? undefined);
-    this.timer = setTimeout(() => { this.timer = null; if (this.pending.size) this.hold(); else this.release(true); }, HELD_DONE_MS); this.timer.unref?.();
+    this.timers.clear(this.timer);
+    this.timer = this.timers.set(() => { this.timer = null; if (this.pending.size) this.hold(); else this.release(true); }, HELD_DONE_MS);
   }
   /** Drops the held `done` and its timer; with `emit`, sends it first. */
   private release(emit: boolean) {
-    clearTimeout(this.timer ?? undefined); this.timer = null;
+    this.timers.clear(this.timer); this.timer = null;
     const held = this.held; this.held = false; if (emit && held && !this.queued()) { this.owed = 0; this.emit({ type: 'done', isError: false, error: null, ...this.stillOpen() }); }
   }
   /** Background subagents running now, whether a `done` is held for them, the wait for a result after they end, and whether Stop was pressed since the last send. */
-  private agents = 0; private held = false; private timer: ReturnType<typeof setTimeout> | null = null; private stopped = false;
+  private agents = 0; private held = false; private timer: unknown = null; private stopped = false;
   /** Stop was pressed before a message sent since (which clears `stopped`, as that turn is the next one): the interrupted turn's end still says Stopped. */
   private stopNotice = false;
   private streaming: string | null = null;

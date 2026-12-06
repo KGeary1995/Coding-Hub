@@ -266,4 +266,12 @@ describe('side chats', () => {
     storage.close(); databases.splice(databases.indexOf(storage), 1); const reopened = new WorkspaceStorage(root, undefined, { maxCompletedRuns: 1 }); databases.push(reopened);
     expect(reopened.history().map((item) => item.runId)).toEqual([done]); expect(reopened.sideRuns()).toEqual([side.runId]);
   });
+  it('know a Codex copy by the thread it names (thread/fork gives it an id of its own), and take no history slot', () => {
+    const { root, storage } = open({ maxCompletedRuns: 1 }); const done = run(storage); storage.endRun(done, 0);
+    const side = { sessionId: 'side-2', runId: randomUUID(), pid: 1, engine: 'codex' as const, cwd: '/projects/root' }; const copy = randomUUID();
+    storage.beginRun(side, { engine: 'codex', chat: true, forkOf: randomUUID(), model: '', reasoningEffort: null }); storage.sideConversation(copy); storage.sideConversation(copy); storage.endRun(side.runId, 0);
+    expect(storage.sideRuns()).toEqual([copy]);
+    storage.close(); databases.splice(databases.indexOf(storage), 1); const reopened = new WorkspaceStorage(root, undefined, { maxCompletedRuns: 1 }); databases.push(reopened);
+    expect(reopened.history().map((item) => item.runId)).toEqual([done]); expect(reopened.sideRuns()).toContain(copy);
+  });
 });

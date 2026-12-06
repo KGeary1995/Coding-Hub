@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { inputPieces } from './input-pieces';
+import { inputPieces } from '../../shared/input-pieces';
 
 const sent: string[] = []; let refuse: ((data: string) => string | null) = () => null;
 vi.mock('@xterm/xterm', () => ({ Terminal: class {} }));

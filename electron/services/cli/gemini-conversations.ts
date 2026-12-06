@@ -6,6 +6,11 @@ import { DatabaseSync } from 'node:sqlite';
 
 /** Where Gemini CLI (agy) keeps its conversations; CODING_HUB_GEMINI_HOME points tests and smoke runs elsewhere. */
 export const geminiHome = () => process.env.CODING_HUB_GEMINI_HOME || path.join(homedir(), '.gemini', 'antigravity-cli');
+/** The `permissions` of the person's agy settings.json (allow, deny and ask lists); undefined when none are saved or it cannot be read. */
+export function geminiPermissions(home = geminiHome()): unknown {
+  // agy reads a file saved with a byte order mark too (1.5.x), as Windows PowerShell writes it.
+  try { return (JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8').replace(/^﻿/, '')) as { permissions?: unknown }).permissions; } catch { return undefined; }
+}
 export interface GeminiConversation { id: string; directory: string | null; modified: number; file: string }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -44,6 +49,26 @@ export function geminiConversations(home = geminiHome(), limit = 500): GeminiCon
   } catch { return []; } finally { try { database?.close(); } catch { /* Already closed. */ } }
 }
 
+/**
+ * The conversations of a conversation's subagents, and of theirs: agy writes each subagent's turns to a conversation of
+ * its own (`conversations/<id>.db`), named in its summary list with the conversation that started it
+ * (`parent_conversation_id`, `nesting_depth` 1 and down; seen with agy 1.5, 2026-12-06: eight `research` agents under one
+ * conversation). Empty when there are none or the list cannot be read.
+ */
+export function geminiSubagents(parent: string, home = geminiHome()): string[] {
+  const list = path.join(home, 'conversation_summaries.db'); if (!UUID.test(parent) || !fs.existsSync(list)) return [];
+  let database: DatabaseSync | null = null;
+  try {
+    database = openGeminiDatabase(list);
+    const rows = database.prepare("SELECT conversation_id id, parent_conversation_id parent FROM conversation_summaries WHERE parent_conversation_id <> '' LIMIT 20000").all() as { id: unknown; parent: unknown }[];
+    const children = new Map<string, string[]>();
+    for (const row of rows) if (typeof row.id === 'string' && typeof row.parent === 'string' && UUID.test(row.id)) { const key = row.parent.toLowerCase(); children.set(key, [...(children.get(key) ?? []), row.id.toLowerCase()]); }
+    const found: string[] = []; const queue = [parent.toLowerCase()];
+    for (let next = queue.shift(); next !== undefined && found.length < 2000; next = queue.shift()) for (const child of children.get(next) ?? []) if (!found.includes(child)) { found.push(child); queue.push(child); }
+    return found;
+  } catch { return []; } finally { try { database?.close(); } catch { /* Already closed. */ } }
+}
+
 const sameFolder = (a: string, b: string) => process.platform === 'win32' || process.platform === 'darwin' ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
 
 /**
@@ -54,6 +79,11 @@ const sameFolder = (a: string, b: string) => process.platform === 'win32' || pro
 export function geminiConversationSince(cwd: string, since: number, known: ReadonlySet<string> = new Set(), home = geminiHome()): string | null {
   const found = geminiConversations(home, 50).filter((conversation) => !known.has(conversation.id) && conversation.directory && sameFolder(conversation.directory, cwd) && conversation.modified >= since - 1000);
   return found.length === 1 ? found[0].id : null;
+}
+
+/** Every conversation agy names with `cwd` as its folder (none of a subagent's), newest first among its latest 50. */
+export function geminiConversationsIn(cwd: string, home = geminiHome()): string[] {
+  return geminiConversations(home, 50).filter((conversation) => conversation.directory && sameFolder(conversation.directory, cwd)).map((conversation) => conversation.id);
 }
 
 /** A conversation's own file, when agy still has it: what resuming it needs. */

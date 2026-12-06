@@ -35,12 +35,15 @@ describe('the checks a project defines', () => {
 });
 
 describe('automatic checks after a turn', () => {
-  function setup(results: boolean[], options: { canMessage?: boolean; enabled?: boolean } = {}) {
+  /** `changed`: what each channel's snapshots say its last turn did to the files (TurnSnapshots.turnChanged). */
+  function setup(results: boolean[], options: { canMessage?: boolean; enabled?: boolean; changed?: Record<string, boolean | null> } = {}) {
     const folder = project({ 'package.json': pkg({ typecheck: 'tsc', test: 'vitest' }) });
-    const statuses: AutoCheckStatus[] = []; const sent: string[] = []; const ran: string[] = [];
-    const checks = new AutoChecks({ enabled: () => options.enabled !== false, canMessage: () => options.canMessage !== false, send: async (_id, text) => { sent.push(text); }, publish: (status) => statuses.push(status),
+    const statuses: AutoCheckStatus[] = []; const sent: string[] = []; const ran: string[] = []; const to: string[] = [];
+    const changed = options.changed;
+    const checks = new AutoChecks({ enabled: () => options.enabled !== false, canMessage: () => options.canMessage !== false, send: async (id, text) => { to.push(id); sent.push(text); }, publish: (status) => statuses.push(status),
+      ...(changed ? { turnChanged: async (id: string) => changed[id] ?? null } : {}),
       run: async (check: AutoCheck) => { ran.push(check.label); return { passed: results.shift() ?? true, output: `${check.label} output` }; } });
-    return { folder, checks, statuses, sent, ran };
+    return { folder, checks, statuses, sent, ran, to };
   }
   const settle = () => vi.advanceTimersByTimeAsync(6000);
 
@@ -75,6 +78,46 @@ describe('automatic checks after a turn', () => {
     files.state = 'a'; await checks.started(folder); checks.turnEnded('s1', folder); await settle(); expect(ran).toEqual([]);
     files.state = 'b'; checks.turnEnded('s1', folder); await settle(); expect(ran).toHaveLength(2);
     checks.turnEnded('s1', folder); await settle(); expect(ran).toHaveLength(2);
+  });
+  it('sends a failure only to the channel whose turn changed the files, where channels share the folder', async () => {
+    vi.useFakeTimers();
+    // s1 changed the files; s2 only answered, and its turn ended last.
+    const one = setup([false], { changed: { s1: true, s2: false } });
+    one.checks.turnEnded('s1', one.folder); await vi.advanceTimersByTimeAsync(2000); one.checks.turnEnded('s2', one.folder); await settle();
+    expect(one.to).toEqual(['s1']); expect(one.statuses.at(-1)).toMatchObject({ sessionId: 's1', state: 'failed', summary: 'npm run typecheck failed: sent to the agent to fix.' });
+    expect(one.statuses.every((status) => status.sessionId === 's1')).toBe(true);
+    // No agent's turn here changed them (the person did, or another program): shown, sent to none.
+    const none = setup([false], { changed: { s1: false } }); none.checks.turnEnded('s1', none.folder); await settle();
+    expect(none.to).toEqual([]); expect(none.statuses.at(-1)).toMatchObject({ sessionId: 's1', state: 'failed', summary: 'npm run typecheck failed, and no agent\'s turn here changed the files: over to you.' });
+  });
+  it('sends it as before, to the channel whose turn ended last, when it cannot be told which one changed the files', async () => {
+    vi.useFakeTimers();
+    for (const changed of [{ s1: true, s2: true }, { s1: true, s2: null }, { s1: false, s2: null }]) {
+      const both = setup([false], { changed }); both.checks.turnEnded('s1', both.folder); await vi.advanceTimersByTimeAsync(2000); both.checks.turnEnded('s2', both.folder); await settle();
+      expect(both.to).toEqual(['s2']);
+    }
+    // Snapshots that cannot say (no Git, Undo off): as before.
+    const plain = setup([false]); plain.checks.turnEnded('s1', plain.folder); await vi.advanceTimersByTimeAsync(2000); plain.checks.turnEnded('s2', plain.folder); await settle();
+    expect(plain.to).toEqual(['s2']);
+  });
+  it('asks about the turns that ended since the last run only, those during a run counted for the next', async () => {
+    vi.useFakeTimers(); let release = () => {}; const asked: string[] = [];
+    const folder = project({ 'package.json': pkg({ test: 'vitest' }) }); const to: string[] = []; let runs = 0;
+    const checks = new AutoChecks({ enabled: () => true, canMessage: () => true, send: async (id) => { to.push(id); }, publish: () => {},
+      turnChanged: async (id) => { asked.push(id); return id === 's2'; },
+      run: async () => { runs++; if (runs === 1) await new Promise<void>((resolve) => { release = resolve; }); return { passed: false, output: '' }; } });
+    files.state = 'a'; checks.turnEnded('s1', folder); await settle();
+    // s2's turn ends while s1's run is going: it is the next run's.
+    checks.turnEnded('s2', folder); await settle(); expect(asked).toEqual(['s1']);
+    release(); await vi.advanceTimersByTimeAsync(0); files.state = 'b'; await settle();
+    expect(asked).toEqual(['s1', 's2']); expect(to).toEqual(['s2']);
+  });
+  it('asks about every turn since the last run began, not only each channel’s last', async () => {
+    vi.useFakeTimers(); const since: number[] = []; const folder = project({ 'package.json': pkg({ test: 'vitest' }) });
+    const checks = new AutoChecks({ enabled: () => true, canMessage: () => true, send: async () => {}, publish: () => {}, turnChanged: async (_id, _folder, from) => { since.push(from); return true; }, run: async () => ({ passed: false, output: '' }) });
+    files.state = 'a'; checks.turnEnded('s1', folder); await settle(); const began = Date.now() - 1000;
+    files.state = 'b'; checks.turnEnded('s1', folder); await settle();
+    expect(since).toEqual([0, began]);
   });
   // What a task's pull request waits for (settled, 1.39.0).
   it('waits for a due run and reuses its result while the files are as it checked them', async () => {

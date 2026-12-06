@@ -1,8 +1,8 @@
 import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, MessagesSquare, Settings2, Sparkle, Square, TerminalSquare, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
-import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState } from '../../../shared/chat';
-import type { ChatItem, ChatThread, ToolResult } from '../../state/chat-store';
+import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, toolSummary, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState, type SubagentStep } from '../../../shared/chat';
+import type { ChatItem, ChatSuggestion, ChatThread, SubagentActivity, ToolResult } from '../../state/chat-store';
 import type { SeatEngine, Session } from '../../../shared/types';
 import { Markdown } from './Markdown';
 import type { SeatDuty } from '../../../shared/table-seats';
@@ -40,26 +40,6 @@ export function readImage(file: Blob): Promise<ChatImage> {
   });
 }
 
-/** One line saying what a tool call does: the command, the file, the search, the address. */
-/** `input` may be missing or not an object in an event from a linked computer on another version: read as none. */
-function toolSummary(name: string, given: unknown) {
-  const input: Record<string, unknown> = given && typeof given === 'object' ? given as Record<string, unknown> : {};
-  const value = (key: string) => typeof input[key] === 'string' ? input[key] as string : '';
-  const short = (path: string) => path.split(/[\\/]/).slice(-3).join('/');
-  // Codex's and Gemini CLI's commands are named Shell: in full too (a command cut at 120 characters is not one to approve).
-  if ((name === 'Bash' || name === 'Shell') && value('command')) return value('command');
-  // Codex's file-change approvals name the files (the description gives only their names, without folders).
-  if (Array.isArray(input.files) && input.files.every((item) => typeof item === 'string')) return input.files.join('\n');
-  if (['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return short(value('file_path') || value('notebook_path'));
-  if (name === 'Grep') return `${value('pattern')}${value('path') ? ` in ${short(value('path'))}` : ''}`;
-  if (name === 'Glob') return value('pattern');
-  if (name === 'WebFetch') return value('url');
-  if (name === 'WebSearch') return value('query');
-  if (name === 'Task' || name === 'Agent') return value('description');
-  if (name === 'TodoWrite') return 'updates the task list';
-  return Object.values(input).find((item): item is string => typeof item === 'string')?.slice(0, 120) ?? '';
-}
-
 /**
  * What a file tool will change, in full: an edit as the text removed and the text added (each edit of a MultiEdit), a
  * new file as its content. Read from the input's shape, as a tool may be shown under another name (Claude's display
@@ -84,6 +64,37 @@ export function ToolCard({ block, result }: { block: Extract<ChatBlock, { type: 
     {/* A command in full, as the summary line cuts it short; a file change as removed and added text; else the input. */}
     {changes ?? (block.name === 'Bash' ? summary && <pre className="chat-tool-input">{summary}</pre> : <pre className="chat-tool-input">{JSON.stringify(input, null, 2).slice(0, 4000)}</pre>)}
     {result && (result.text || result.image) && <pre className="chat-tool-output">{result.text || '(an image)'}</pre>}
+  </details>;
+}
+
+/** What a subagent's tool call is doing, as a person says it: "Reading src/app.ts". */
+const DOING: Record<string, string> = { Read: 'Reading', Edit: 'Editing', MultiEdit: 'Editing', NotebookEdit: 'Editing', Write: 'Writing', Bash: 'Running', Grep: 'Searching for', Glob: 'Looking for', WebFetch: 'Fetching', WebSearch: 'Searching the web for', Task: 'Starting a subagent:', Agent: 'Starting a subagent:', TodoWrite: 'Updating its task list' };
+/** A subagent's step in one line: a tool call as what it is doing, its words as their first line. */
+export function stepLine(step: Extract<SubagentStep, { kind: 'text' | 'tool' }>) {
+  if (step.kind === 'text') { const line = step.text.trim().split('\n')[0]; return line.length > 120 ? `${line.slice(0, 120)}…` : line; }
+  const summary = step.summary.split('\n')[0]; if (step.name === 'TodoWrite') return DOING.TodoWrite;
+  return DOING[step.name] ? `${DOING[step.name]} ${summary}`.trim() : `${step.name} ${summary}`.trim();
+}
+/**
+ * What a subagent is doing, under the Agent call that started it: folded, its latest action while it works or that it
+ * finished; open, its steps, each tool call with what it returned.
+ */
+export function SubagentSteps({ activity }: { activity: SubagentActivity }) {
+  const results = new Map(activity.steps.flatMap((step) => step.kind === 'result' ? [[step.toolUseId, step] as const] : []));
+  const called = new Set(activity.steps.flatMap((step) => step.kind === 'tool' ? [step.id] : []));
+  const latest = [...activity.steps].reverse().find((step): step is Extract<SubagentStep, { kind: 'text' | 'tool' }> => step.kind !== 'result');
+  const count = activity.first + activity.steps.length; const line = activity.ended ? `Finished · ${count} ${count === 1 ? 'step' : 'steps'}` : latest ? stepLine(latest) : 'Starting…';
+  return <details className={`chat-tool chat-subagent ${activity.ended ? 'done' : 'running'}`}>
+    <summary><ChevronRight size={13} className="chat-chevron" aria-hidden="true" /><strong>Subagent</strong><span className="chat-tool-summary" title={line}>{line}</span><span className="chat-tool-state">{activity.ended ? 'finished' : 'working…'}</span></summary>
+    <ol className="chat-subagent-steps">
+      {activity.first > 0 && <li className="chat-subagent-earlier">{activity.first} earlier {activity.first === 1 ? 'step' : 'steps'} not shown</li>}
+      {activity.steps.map((step, index) => { const key = activity.first + index;
+        if (step.kind === 'text') return <li key={key} className="chat-subagent-text">{step.text}</li>;
+        // A result goes under its tool call; one whose call was dropped (the oldest steps go first) stands alone.
+        if (step.kind === 'result') return called.has(step.toolUseId) ? null : <li key={key} className={step.isError ? 'error' : ''}>{step.text && <pre>{step.text}</pre>}</li>;
+        const result = results.get(step.id);
+        return <li key={key} className={result?.isError ? 'error' : ''}><strong>{step.name}</strong> <span className="chat-subagent-summary">{step.summary}</span>{result?.text && <pre>{result.text}</pre>}</li>; })}
+    </ol>
   </details>;
 }
 
@@ -155,7 +166,8 @@ export const declinesWithMessage = (engine: SeatEngine) => engine === 'claude';
 export const AGENT = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', custom: 'Agent' } as const;
 const PHASE = (many: boolean): Record<RoundTableState['phase'], string> => ({ joining: many ? 'Catching the others up' : 'Catching the other agent up', answering: many ? 'All answering' : 'Both answering', discussing: 'Discussing', acting: 'Making the changes', idle: 'Your turn' });
 
-export interface ItemProps { item: ChatItem; results: Record<string, ToolResult>; agent: string; engine?: SeatEngine; author?: SeatEngine | 'planner'; answer: (requestId: string) => Answer; view: (url: string) => void; role?: string }
+/** `agents`: the thread's subagents (ChatThread.agents), drawn under their Agent calls. */
+export interface ItemProps { item: ChatItem; results: Record<string, ToolResult>; agents?: ChatThread['agents']; agent: string; engine?: SeatEngine; author?: SeatEngine | 'planner'; answer: (requestId: string) => Answer; view: (url: string) => void; role?: string }
 /**
  * Whether a message would draw the same: the store keeps a settled item's object while another streams, and the tool
  * results that matter are its own tool calls'. So a streamed piece, a keystroke in the message box or another channel's
@@ -164,7 +176,7 @@ export interface ItemProps { item: ChatItem; results: Record<string, ToolResult>
 export function sameItem(before: ItemProps, after: ItemProps) {
   if (before.item !== after.item || before.agent !== after.agent || before.engine !== after.engine || before.author !== after.author || before.role !== after.role || before.answer !== after.answer || before.view !== after.view) return false;
   const item = after.item;
-  return before.results === after.results || item.kind !== 'assistant' || item.blocks.every((block) => block.type !== 'tool' || before.results[block.id] === after.results[block.id]);
+  return (before.results === after.results && before.agents === after.agents) || item.kind !== 'assistant' || item.blocks.every((block) => block.type !== 'tool' || (before.results[block.id] === after.results[block.id] && before.agents?.[block.id] === after.agents?.[block.id]));
 }
 /**
  * A function whose identity never changes and which calls the latest `fn`: answer handlers built in render stay the
@@ -211,17 +223,40 @@ export function useSeatAnswers(answer: SeatAnswer) {
 }
 /** A table's messages, each labelled with its seat's name and what it does there; the person's own say You. */
 export function ThreadItems({ entries, table, answerFor, view }: { entries: ThreadEntry[]; table: boolean; answerFor: (seatId: string) => ItemProps['answer']; view: (url: string) => void }) {
-  return <>{entries.map(({ item, seat, thread }) => <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} role={table ? seat.role : undefined} answer={answerFor(seat.id)} view={view} />)}</>;
+  return <>{entries.map(({ item, seat, thread }) => <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agents={thread.agents} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} role={table ? seat.role : undefined} answer={answerFor(seat.id)} view={view} />)}</>;
 }
-/** The "… is working" line: who works now, from the seats that are busy. */
-/** No names: a table at work whose seats have not written yet (chatWorking), so who is working is not known here. */
-export const workingText = (names: readonly string[]) => names.length ? `${joinNames(names)} ${names.length > 1 ? 'are' : 'is'} working` : 'The Round Table is working';
+/** Playful words for the working line, one for each reply, the way Claude Code's own spinner does it (Trace's own list). */
+export const WORKING_WORDS = ['Razzle-dazzling', 'Pondering', 'Noodling', 'Tinkering', 'Mulling', 'Percolating', 'Brewing', 'Conjuring', 'Puzzling', 'Whittling', 'Untangling', 'Simmering', 'Scheming', 'Rummaging', 'Sleuthing', 'Cogitating', 'Finagling', 'Concocting', 'Wrangling', 'Musing', 'Spelunking', 'Hatching', 'Fiddling', 'Juggling', 'Kneading', 'Marinating', 'Ruminating', 'Sculpting', 'Stitching', 'Whisking', 'Wizarding', 'Galumphing', 'Pottering', 'Crunching', 'Calibrating', 'Tumbling', 'Unfurling', 'Jiggering', 'Moseying', 'Hullabalooing'] as const;
+/** A new word each time the chat starts working, kept while it works, so it does not flicker on every render. */
+export function useWorkingWord(busy: boolean) {
+  const word = useRef<string | null>(null);
+  if (!busy) word.current = null; else word.current ??= WORKING_WORDS[Math.floor(Math.random() * WORKING_WORDS.length)];
+  return word.current ?? WORKING_WORDS[0];
+}
+/**
+ * The working line: a chat with one agent shows the word alone ("Razzle-dazzling…"); a table names who works, from the
+ * seats that are busy. No names: a table at work whose seats have not written yet (chatWorking), so who is not known here.
+ */
+export const workingText = (names: readonly string[], word: string, table: boolean) => !table ? `${word}…` : `${names.length ? joinNames(names) : 'The Round Table'}: ${word}…`;
 
 /**
  * The message box's hint, longest first: the first that fits the box's width, else the last. A text area's hint is cut
  * mid-letter with no ellipsis, so a narrow tile or the phone gets a shorter wording instead. Without ResizeObserver
  * (tests) the first stays.
  */
+/**
+ * A suggested next message (from 1.60), above the empty message box once a reply has ended. A click, or Tab in the empty
+ * box, puts it in the box to edit or send: it is never sent by itself. It goes once the person writes or a turn starts.
+ */
+export function SuggestedReply({ suggestion, onUse }: { suggestion: ChatSuggestion; onUse: () => void }) {
+  const source = suggestion.by ? `Suggested by ${suggestion.by.model} (${suggestion.by.tokens.toLocaleString('en-US')} tokens, counted in this chat's usage).` : 'Suggested by the agent.';
+  return <button type="button" className="chat-suggestion" title={`${source} Press Tab or click to put it in the message box.`} aria-label={`Suggested message: ${suggestion.text}. Put it in the message box.`} onClick={onUse}>
+    <span className="chat-suggestion-label">Suggested</span><span className="chat-suggestion-text">{suggestion.text}</span><kbd aria-hidden="true">Tab</kbd>
+  </button>;
+}
+/** Whether Tab in the message box should take the suggestion: the box is empty and one is shown. */
+export const takesSuggestion = (event: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }, empty: boolean, shown: boolean) => shown && empty && event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+
 export function useHint(field: RefObject<HTMLTextAreaElement>, hints: string[]) {
   const key = hints.join('\n'); const [shown, setShown] = useState(0);
   useLayoutEffect(() => {
@@ -248,7 +283,7 @@ function SeatAvatar({ seat }: { seat: keyof typeof SEAT_ICON }) { const Icon = S
 
 /** One message, approval or notice in a thread; `author` labels it in a Round Table. */
 /** At a Round Table: `role` labels an agent's messages (driver or reviewer), and the person's messages say You. */
-export const Item = memo(function Item({ item, results, agent, engine, author, answer, view, role }: ItemProps) {
+export const Item = memo(function Item({ item, results, agents, agent, engine, author, answer, view, role }: ItemProps) {
   if (item.kind === 'user') return <div className={`chat-message user ${author ? 'table-you' : ''}`}>
     {author && <p className="chat-author"><SeatAvatar seat="you" />You</p>}
     {item.images.length > 0 && <div className="chat-images">{item.images.map((url, index) => <button key={index} className="chat-image" aria-label={`Enlarge image ${index + 1}`} onClick={() => view(url)}><img src={url} alt="" /></button>)}</div>}
@@ -259,7 +294,8 @@ export const Item = memo(function Item({ item, results, agent, engine, author, a
     {item.blocks.map((block, index) => block.type === 'text' ? <Markdown key={index} text={block.text} />
       : block.type === 'thinking' ? <details key={index} className="chat-thinking"><summary>Thinking</summary><p>{block.text}</p></details>
         // Only tool calls are drawn as cards: a kind of block this version does not know (a newer linked computer's) is left out.
-        : block.type === 'tool' ? <ToolCard key={block.id ?? index} block={block} result={results[block.id]} /> : null)}
+        // An Agent call's subagent, when its steps came, under its card.
+        : block.type === 'tool' ? <Fragment key={block.id ?? index}><ToolCard block={block} result={results[block.id]} />{agents?.[block.id] && <SubagentSteps activity={agents[block.id]} />}</Fragment> : null)}
     {item.streaming && <div className="chat-streaming"><Markdown text={item.streaming} /></div>}
   </div>;
   // Resolved at the click, so the handler (steady, see useSteady) uses the run current then, not at this draw.

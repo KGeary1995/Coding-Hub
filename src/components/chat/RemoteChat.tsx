@@ -5,8 +5,8 @@ import { startDictation, withSpoken } from '../../runtime/dictation';
 import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat';
 import type { ChatReplay } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
-import { applyChatEvent, chatAnswered, chatStarted, chatWorking, useChatStore } from '../../state/chat-store';
-import { AGENT, ChainBar, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
+import { applyChatEvent, chatAnswered, chatStarted, chatSuggestionUsed, chatWorking, useChatStore } from '../../state/chat-store';
+import { AGENT, ChainBar, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, useWorkingWord, workingText } from './ChatParts';
 import { followSeats, joinNames, seatRun, seatViews, tableSeatIds } from './seat-view';
 import { QuoteButton, useQuoteInto } from './Quote';
 
@@ -58,7 +58,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
   const hierarchy = table?.kind === 'hierarchy'; const hiddenKey = table ? tableSeatIds(table, sessionId).join('|') : '';
   const hiddenIds = useMemo(() => hiddenKey ? hiddenKey.split('|') : [], [hiddenKey]);
   const threads = useChatStore(useShallow((state) => hiddenIds.map((id) => state.threads[keyOf(id)] ?? EMPTY)));
-  const busy = chatWorking(chat, threads);
+  const busy = chatWorking(chat, threads); const workingWord = useWorkingWord(busy);
   const [text, setText] = useState(''); const [images, setImages] = useState<ChatImage[]>([]); const [error, setError] = useState(''); const [sending, setSending] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const [away, setAway] = useState(false); const file = useRef<HTMLInputElement>(null); const input = useRef<HTMLTextAreaElement>(null);
@@ -101,7 +101,10 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
    * Enter sends, Shift+Enter is a new line, as in a chat on the computer; with a mouse only (another computer's tab):
    * on a phone's keyboard Enter stays a new line, as the Send button is beside it.
    */
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && window.matchMedia?.('(pointer: fine)').matches) { event.preventDefault(); void submit(); } };
+  /** The suggested next message, as on the computer: while this chat rests on its own and the box is empty. */
+  const suggestion = live && !chat.busy && !table && !text && !images.length ? chat.suggestion ?? null : null;
+  const takeSuggestion = () => { if (!suggestion) return; setText(suggestion.text); chatSuggestionUsed(keyOf(sessionId)); requestAnimationFrame(() => { const area = input.current; if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); } }); };
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (takesSuggestion(event, !text, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && window.matchMedia?.('(pointer: fine)').matches) { event.preventDefault(); void submit(); } };
   // The box grows with what is written, up to a limit, as on the computer.
   useLayoutEffect(() => { const area = input.current; if (area) { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; } }, [text]);
   const stop = () => { if (!runId) return; void act(table ? { action: 'table-stop', sessionId, runId } : { action: 'interrupt', sessionId, runId }); };
@@ -117,7 +120,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
     <div className="chat-thread" ref={scroller} role="log" aria-label="Conversation" aria-live="polite" onScroll={(event) => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; setAway(!pinned.current); }}>
       {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{live ? <><strong>No messages yet</strong><p>Ask {agent} anything. The conversation is the same one as on the computer.</p></> : <><strong>This chat is not running</strong><p>Start it to write to it.</p></>}</div>}
       <ThreadItems entries={entries} table={table !== null} answerFor={answerSeat} view={setViewing} />
-      {busy && <p className="chat-working" aria-live="polite"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{workingText(workers)}</p>}
+      {busy && <p className="chat-working" aria-live="polite"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{workingText(workers, workingWord, Boolean(table))}</p>}
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
       {away && <button type="button" className="chat-latest quiet-button small" onClick={() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; pinned.current = true; setAway(false); }}><ArrowDown size={13} aria-hidden="true" />Latest</button>}
     </div>
@@ -125,12 +128,13 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button type="button" aria-label={`Remove image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={11} /></button></li>)}</ul>}
       {error && <p className="chat-notice error" role="alert">{error}</p>}
       {note && <p className="chat-notice" role="status">{note}</p>}
+      {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
       <div className="chat-input-row">
         <button type="button" className="chat-icon" aria-label="Attach images or take a photo" disabled={!live} onClick={() => file.current?.click()}><ImagePlus size={18} /></button>
         {openTable && !table && live && <button type="button" className="chat-icon" aria-label={`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`} title={opening ? 'Adding the other agent…' : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={() => { setOpening(true); setError(''); void openTable().then((failure) => { setOpening(false); if (failure) setError(failure); }); }}><Users size={18} /></button>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         {dictation && <button type="button" className={`chat-icon${listening ? ' listening' : ''}`} aria-label="Speak a message" aria-pressed={listening} title={listening ? 'Listening… tap to stop' : 'Speak a message'} disabled={!live} onClick={listen}><Mic size={18} /></button>}
-        <textarea ref={input} rows={1} value={text} disabled={!live} placeholder={listening ? 'Listening… tap the microphone to stop' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => setText(event.target.value)} onKeyDown={onKey} />
+        <textarea ref={input} rows={1} value={text} disabled={!live} placeholder={listening ? 'Listening… tap the microphone to stop' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} />
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {busy && <button type="button" className="chat-icon stop" aria-label={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents` : `Stop ${agent}'s reply`} onClick={stop}><Square size={16} /></button>}

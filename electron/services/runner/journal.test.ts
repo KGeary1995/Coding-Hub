@@ -8,6 +8,10 @@ describe('a chat journal', () => {
     expect(read.overflowed).toBe(false); expect(read.entries.map((entry) => [entry.dir, entry.data.toString()])).toEqual([['in', 'ask\n'], ['out', 'answer\n'], ['in', 'é']]);
     expect(journal.length).toBe(Buffer.byteLength('ask\nanswer\né'));
   });
+  it('keeps each of Trace\'s notes as an entry of its own, in order with the rest, and reads them back', () => {
+    const journal = new Journal(); journal.add('note', Buffer.from('a')); journal.add('note', Buffer.from('b')); journal.add('in', Buffer.from('x\n')); journal.add('out', Buffer.from('y\n')); journal.add('note', Buffer.from('c'));
+    expect(decodeJournal(journal.encode()).entries.map((entry) => [entry.dir, entry.data.toString()])).toEqual([['note', 'a'], ['note', 'b'], ['in', 'x\n'], ['out', 'y\n'], ['note', 'c']]);
+  });
   it('drops everything once it would pass its capacity, and says so: a replay needs it from the start', () => {
     const journal = new Journal(10); journal.add('out', Buffer.from('12345')); journal.add('in', Buffer.from('678901'));
     expect(journal.overflowed).toBe(true); journal.add('out', Buffer.from('x'));

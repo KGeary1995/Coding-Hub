@@ -2,7 +2,8 @@
  * The background runner with real processes (docs/background-runner.md): the runner starts from its kit (its own copy
  * of Electron as Node, its scripts and node-pty, outside the app folder) and starts a real terminal through node-pty.
  * Trace's connection is dropped while the program keeps writing; a new connection lists it, reads its kept output, and
- * stops it. With nothing left, the runner leaves by itself.
+ * stops it. A chat (pipes) keeps its journal, and one Trace's own PtyManager started there is kept through a quit and
+ * taken up by a new Trace. With nothing left, the runner leaves by itself.
  */
 const fs = require('node:fs');
 const net = require('node:net');
@@ -38,6 +39,42 @@ function connect() {
 async function retry(make, timeout = 15000) { const until = Date.now() + timeout; for (;;) { try { return await make(); } catch (error) { if (Date.now() > until) throw error; await new Promise((wake) => setTimeout(wake, 200)); } } }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const text = (frame) => frame.payload.toString('utf8');
+
+async function keptChat() {
+  const { PtyManager } = require('../dist-electron/electron/services/cli/pty-manager.js');
+  const { BackgroundRunner } = require('../dist-electron/electron/services/runner/background.js');
+  const fixture = path.join(__dirname, 'fixtures', 'claude-stream-fixture.cjs');
+  const engine = { info: { engine: 'claude', available: true, executable: 'claude', version: '2.1.296', supportsModel: true, supportsConfig: true, supportsNoDaemon: false, error: null }, executable: { file: process.execPath, prefixArgs: [fixture], extraEnv: {}, displayPath: 'claude' } };
+  const request = { sessionId: 'smoke-kept-chat', cwd: root, config: { engine: 'claude', chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 };
+  const trace = () => {
+    const held = new BackgroundRunner(root, path.join(__dirname, '..'), electron); const chats = []; const events = [];
+    const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => engine, environment: () => ({ ...process.env }), onChat: (_owner, envelope) => chats.push(envelope.event), chatsHeld: () => true,
+      held: { spawn: (...args) => held.spawn(...args), spawnChat: (...args) => held.spawnChat(...args), take: (id) => held.take(id) } });
+    return { held, manager, chats, events };
+  };
+  const until = async (check, what, timeout = 15000) => { const end = Date.now() + timeout; while (!check()) { if (Date.now() > end) throw new Error(`Timed out waiting for ${what}.`); await new Promise((wake) => setTimeout(wake, 50)); } };
+  const first = trace(); const session = await first.manager.start(1, request);
+  first.manager.chat(1, { action: 'send', sessionId: request.sessionId, runId: session.runId, text: 'please write a file', images: [] });
+  await until(() => first.chats.some((event) => event.type === 'permission'), 'the approval');
+  // Trace quits: the chat is left running in the runner, waiting for its answer.
+  await first.manager.dispose(false); first.held.close(); await new Promise((wake) => setTimeout(wake, 1000));
+  if (!alive(session.pid)) throw new Error('The kept chat stopped when Trace quit.');
+  console.log('a chat started in the runner kept running, its approval open, after Trace quit');
+
+  const second = trace(); const taken = await second.manager.start(1, request);
+  if (taken.runId !== session.runId || taken.pid !== session.pid) throw new Error(`The chat was started again instead of taken up: ${JSON.stringify(taken)}`);
+  const asked = second.chats.find((event) => event.type === 'permission');
+  if (!asked || !second.events.some((event) => event.type === 'attention')) throw new Error(`The approval did not come back: ${JSON.stringify(second.chats)}`);
+  if (second.chats.some((event) => event.type === 'notice')) throw new Error(`The chat was not taken up: ${JSON.stringify(second.chats)}`);
+  second.manager.chat(1, { action: 'answer', sessionId: request.sessionId, runId: session.runId, requestId: asked.requestId, allow: true });
+  await until(() => second.chats.some((event) => event.type === 'done'), 'the reply after the answer');
+  if (!second.chats.some((event) => event.type === 'tool-result' && event.text === 'File written.')) throw new Error(`The answer did not reach the program: ${JSON.stringify(second.chats)}`);
+  console.log('a new Trace took the chat up from its journal: the approval came back and its answer reached the same program');
+  await second.manager.stop(1, { sessionId: request.sessionId, runId: session.runId });
+  await until(() => !alive(session.pid), 'the chat to stop');
+  second.held.close();
+  console.log('Stop ended the kept chat');
+}
 
 (async () => {
   const kit = ensureKit(place, path.join(__dirname, '..'), electron); startRunner(kit, place);
@@ -96,6 +133,11 @@ const text = (frame) => frame.payload.toString('utf8');
 
   // Nothing left to run: once Trace leaves too, the runner goes (idle after 60 s; the smoke forgets and waits).
   second.send(Kind.forget, term); second.socket.destroy();
+
+  // A chat kept through a restart (docs/background-runner.md, section 10): Trace's own PtyManager starts the fixture
+  // Claude Code in the runner, asks it to write a file, and quits with the approval open. A new Trace takes the chat up
+  // by replaying its journal: the approval is still there, and answering it reaches the same program, which goes on.
+  await keptChat();
   const until = Date.now() + 75000; while (alive(runner.pid) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 500));
   if (alive(runner.pid)) throw new Error('The runner did not leave when idle.');
   console.log('the runner left by itself when idle');

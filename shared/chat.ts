@@ -21,6 +21,12 @@ export type ChatEvent =
   | { type: 'assistant'; messageId: string; blocks: ChatBlock[] }
   /** What a tool returned, shortened for display. */
   | { type: 'tool-result'; toolUseId: string; text: string; isError: boolean; image: boolean }
+  /**
+   * A step of a subagent's work (Claude chats): `parentId` is the id of the Agent call that started it, `index` the step's
+   * place among that subagent's steps (from 0), so a thread that kept only the last ones knows how many came before.
+   * A Trace that does not know it leaves the thread as it is.
+   */
+  | { type: 'subagent'; parentId: string; index: number; step: SubagentStep }
   /** Claude asks to use a tool the permission settings do not already allow. */
   | { type: 'permission'; requestId: string; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean;
     /** The tool's own name when the name shown (Claude's display name) differs: a Round Table declines edits by either. */
@@ -46,10 +52,25 @@ export type ChatEvent =
    * `used`: the tokens in it now, from an agent that reports both (an ACP `usage_update`: agy, from 1.47).
    */
   | { type: 'context-window'; size: number; used?: number }
+  /**
+   * What a custom agent reported over ACP (never agy's: Gemini's usage is read from its conversation files): `tokens`, a
+   * turn's (the prompt response's `usage`, unstable in the spec), and `cost`, the session's so far in US dollars (a
+   * `usage_update`'s `cost`). The host keeps them with the run's usage (never sent on).
+   */
+  | { type: 'agent-usage'; tokens?: { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null }; cost?: number }
   /** The person's message as the agent received it (the window shows it already; it is kept in the run's history). */
   | { type: 'user'; text: string; images: number; remote?: true }
-  /** A resumed conversation's earlier messages and tool results, sent once as it starts. */
-  | { type: 'history'; messages: ChatHistoryMessage[]; results: Record<string, { text: string; isError: boolean; image: boolean }> }
+  /**
+   * A resumed conversation's earlier messages and tool results, sent once as it starts. `working`: a chat the background
+   * runner kept while Trace was closed, taken up in the middle of a reply that goes on (docs/background-runner.md, section 10).
+   */
+  | { type: 'history'; messages: ChatHistoryMessage[]; results: Record<string, { text: string; isError: boolean; image: boolean }>; working?: true }
+  /**
+   * A predicted next message for the person once a reply has ended (from 1.60): Claude Code's own `prompt_suggestion`,
+   * or one Trace asked a small model for (electron/services/chat/suggest.ts). Shown by the message box, never sent by
+   * itself. `by`: the model Trace asked and the tokens it took, which the chat's usage counts.
+   */
+  | { type: 'suggestion'; text: string; by?: { model: string; tokens: number } }
   /**
    * The Round Table this chat leads changed (sent on the leading channel); null when it ended. `closed`: the person
    * closed it (from any window, phone or computer), so the lead forgets it and its partner is stopped; without it, one
@@ -199,6 +220,43 @@ export type ChatRequest =
 /** The longest piece of a tool's output shown in the thread; the rest stays in Claude's own transcript. */
 export const TOOL_RESULT_LIMIT = 4000;
 
+/**
+ * What a subagent did, under the Agent call that started it: what it wrote, a tool it called (its name and the one line
+ * its card would show, not its input) or what a tool returned. Its thinking and its streamed text are not sent.
+ */
+export type SubagentStep =
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; id: string; name: string; summary: string }
+  | { kind: 'result'; toolUseId: string; text: string; isError: boolean };
+/**
+ * A subagent's steps are many and only glanced at, so they are kept smaller than the agent's own: each text or result at
+ * most SUBAGENT_TEXT_LIMIT characters, a tool's summary SUBAGENT_SUMMARY_LIMIT, and a thread keeps a subagent's last
+ * SUBAGENT_STEPS steps (a phone opening the chat later gets its last SUBAGENT_REPLAY_STEPS, chat-replay.ts).
+ */
+export const SUBAGENT_TEXT_LIMIT = 1000; export const SUBAGENT_SUMMARY_LIMIT = 300; export const SUBAGENT_STEPS = 200; export const SUBAGENT_REPLAY_STEPS = 20;
+/** A tool's output cut to `limit` characters, saying how much more there was. */
+export const shortenText = (value: string, limit = TOOL_RESULT_LIMIT) => value.length > limit ? value.slice(0, limit) + `\n… ${(value.length - limit).toLocaleString('en-US')} more characters` : value;
+
+/** One line saying what a tool call does: the command, the file, the search, the address. */
+/** `input` may be missing or not an object in an event from a linked computer on another version: read as none. */
+export function toolSummary(name: string, given: unknown) {
+  const input: Record<string, unknown> = given && typeof given === 'object' ? given as Record<string, unknown> : {};
+  const value = (key: string) => typeof input[key] === 'string' ? input[key] as string : '';
+  const short = (path: string) => path.split(/[\\/]/).slice(-3).join('/');
+  // Codex's and Gemini CLI's commands are named Shell: in full too (a command cut at 120 characters is not one to approve).
+  if ((name === 'Bash' || name === 'Shell') && value('command')) return value('command');
+  // Codex's file-change approvals name the files (the description gives only their names, without folders).
+  if (Array.isArray(input.files) && input.files.every((item) => typeof item === 'string')) return input.files.join('\n');
+  if (['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return short(value('file_path') || value('notebook_path'));
+  if (name === 'Grep') return `${value('pattern')}${value('path') ? ` in ${short(value('path'))}` : ''}`;
+  if (name === 'Glob') return value('pattern');
+  if (name === 'WebFetch') return value('url');
+  if (name === 'WebSearch') return value('query');
+  if (name === 'Task' || name === 'Agent') return value('description');
+  if (name === 'TodoWrite') return 'updates the task list';
+  return Object.values(input).find((item): item is string => typeof item === 'string')?.slice(0, 120) ?? '';
+}
+
 /** A question Claude Code's AskUserQuestion asks: its options, and whether several may be chosen. */
 export interface ChatQuestion { question: string; header: string; options: { label: string; description: string }[]; multiSelect: boolean }
 /** How many questions an answer may carry, and how long each question and answer may be (shared/schemas.ts chatRequestSchema). */
@@ -228,7 +286,22 @@ export function isTracePrompt(text: string): boolean { return TRACE_PROMPT.test(
  */
 export const SIDE_CHAT_PREFIX = 'side-';
 export const isSideChat = (sessionId: string) => sessionId.startsWith(SIDE_CHAT_PREFIX);
+/** Whether a run's settings are a side chat's: a copy of a Claude conversation or of a Codex thread (`forkOf`). */
+export const isSideConfig = (config: object): boolean => 'forkOf' in config && Boolean(config.forkOf);
 /** The question of a message typed as `/btw <question>` ('' for `/btw` alone, which opens an empty side chat), or null for any other message. */
 export function sideQuestion(text: string): string | null { const match = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim()); return match ? (match[1] ?? '').trim() : null; }
+/** The longest suggested reply shown: a suggestion is one short line, so a longer one is cut there. */
+export const SUGGESTION_LENGTH = 300;
+/**
+ * A suggested reply as the message box shows it: its first line, without wrapping quotes, at most SUGGESTION_LENGTH
+ * characters; null when nothing is left. Read defensively: it comes from a model.
+ */
+export function cleanSuggestion(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const line = value.split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? '';
+  const text = line.replace(/^(["'`])(.*)\1$/, '$2').replace(/^[“‘](.*)[”’]$/, '$1').trim();
+  return text ? text.slice(0, SUGGESTION_LENGTH) : null;
+}
+
 /** What Add to chat sends the conversation: the side question and its answer, as the person's own message. */
 export function fromSideQuestion(question: string, answer: string): string { return `From a side question: ${question.trim()}\n\n${answer.trim()}`; }

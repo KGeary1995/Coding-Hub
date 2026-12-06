@@ -2,10 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IPty } from 'node-pty';
 import type { SessionEvent } from '../../../shared/ipc';
 import type { ChatEnvelope } from '../../../shared/chat';
-import type { CLIEngine } from '../../../shared/types';
+import { SUBMIT_DELAY_MS, submitDelay, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
-import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, suspendsAgent, type HeldMeta, type HeldTerminals } from './pty-manager';
+import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
+import type { IPtyForkOptions } from 'node-pty';
+import type { ChatProcess } from '../chat/chat-process';
+import { decodeJournal, Journal } from '../runner/journal';
+import { SEED } from '../chat/chat-tape';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -146,6 +150,25 @@ describe('PTY lifecycle and IPC ownership', () => {
     const { manager, processes } = fixture(); const run = await manager.start(7, request());
     manager.write(7, { ...runReference(run), data: '' }); manager.writeRemote(runReference(run), ''); manager.write(7, { ...runReference(run), data: 'x' });
     expect(processes[0].write.mock.calls.map(([data]) => data)).toEqual(process.platform === 'win32' ? ['', '', 'x'] : ['x']);
+  });
+  it('types a request from the window as a bracketed paste when its terminal saw one asked for, and only into that window\'s own terminal', async () => {
+    const { manager, processes } = fixture();
+    const shell = await manager.start(7, { sessionId: 'shell-submit', cwd: process.cwd(), config: { engine: 'shell' }, cols: 80, rows: 24 });
+    expect(() => manager.ownTerminal(7, runReference(shell))).not.toThrow();
+    expect(() => manager.ownTerminal(8, runReference(shell))).toThrow(/stale/);
+    // No screen of its own (not Claude Code or Codex): the window's terminal says how to type it.
+    // A paste end inside the text cannot end the paste early and type the rest as keys.
+    await manager.submitRemote(runReference(shell), 'one\ntwo \x1b[201~ echo typed', true);
+    expect(processes[0].write.mock.calls.map(([data]) => data)).toEqual(['\x1b[200~one\ntwo  echo typed\x1b[201~', '\r']);
+    // Typed as keys, a long request waits longer for its Enter (a 4,000-character one stayed in Codex's prompt after 200 ms).
+    expect(submitDelay('x'.repeat(4000), false)).toBeGreaterThanOrEqual(1100); expect(submitDelay('x'.repeat(4000), true)).toBe(SUBMIT_DELAY_MS);
+    // Codex keeps its own screen, which has not seen bracketed paste asked for: it is believed over the window.
+    const codex = await manager.start(7, request()); await manager.submitRemote(runReference(codex), 'fix it', true);
+    expect(processes[1].write.mock.calls.map(([data]) => data)).toEqual(['fix it', '\r']);
+    // A long request goes in pieces of 16 KB at most, in order, then Enter.
+    processes[1].write.mockClear(); const long = 'y'.repeat(40 * 1024); await manager.submitRemote(runReference(codex), long);
+    const written = processes[1].write.mock.calls.map(([data]) => data as string);
+    expect(written.slice(0, -1).map((piece) => piece.length)).toEqual([16384, 16384, 8192]); expect(written.slice(0, -1).join('')).toBe(long); expect(written.at(-1)).toBe('\r');
   });
   it('routes input/resize and flushes the last output before exit', async () => {
     const { manager, processes, events, spawn } = fixture();
@@ -613,6 +636,29 @@ describe('Chat channels', () => {
     expect(written().map((item) => item.request_id)).not.toContain('cmd-2');
     expect(chats.some((chat) => chat.event.type === 'permission' && chat.event.requestId === 'cmd-2')).toBe(true); expect(events.some((event) => event.type === 'attention')).toBe(true);
   });
+  it('starts a Codex side chat on a read-only copy of the thread (thread/fork), declining every request it makes, and never lists it to go on', async () => {
+    const processes: FakePty[] = []; const chats: ChatEnvelope[] = []; const events: SessionEvent[] = [];
+    const manager = new PtyManager((_owner, event) => events.push(event), { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const parent = '01a24cce-9f24-7043-a370-0d71d1970c78';
+    const side = await manager.start(1, { sessionId: 'side-c0de', cwd: process.cwd(), config: { engine: 'codex' as const, chat: true, forkOf: parent, model: '', reasoningEffort: null, permissions: 'ask' as const }, cols: 80, rows: 24 });
+    const pty = processes[0]; const written = () => pty.write.mock.calls.map((call) => JSON.parse(String(call[0])) as { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown });
+    pty.data(JSON.stringify({ id: 1, result: {} }) + '\n');
+    expect(written().find((line) => line.method === 'thread/fork')).toMatchObject({ id: 2, params: { threadId: parent, sandbox: 'read-only', approvalPolicy: 'untrusted' } });
+    pty.data(JSON.stringify({ id: 2, result: { thread: { id: '01a24cce-b49a-7a41-8dd7-67d166eb3e4f' }, model: 'm' } }) + '\n');
+    manager.chat(1, { action: 'send', sessionId: side.sessionId, runId: side.runId, text: 'what is this?', images: [] });
+    expect(written().at(-1)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } } });
+    expect(manager.interrupted()).toEqual([]);
+    // A command Codex does not count as safe, and file changes: both declined at once, with a line each, and no card or alert.
+    pty.data(JSON.stringify({ id: 'r1', method: 'item/commandExecution/requestApproval', params: { command: 'echo hi > probe.txt', threadId: 'x', turnId: 'u', itemId: 'i' } }) + '\n');
+    pty.data(JSON.stringify({ id: 'r2', method: 'item/fileChange/requestApproval', params: { fileChanges: { 'a.txt': {} } } }) + '\n');
+    expect(written().filter((line) => line.id === 'r1' || line.id === 'r2')).toEqual([{ id: 'r1', result: { decision: 'decline' } }, { id: 'r2', result: { decision: 'decline' } }]);
+    expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false); expect(events.some((event) => event.type === 'attention')).toBe(false);
+    expect(chats.filter((chat) => chat.event.type === 'notice').map((chat) => (chat.event as { text: string }).text)).toEqual([
+      'Trace declined Shell: a side question reads the project but does not change it, so it runs only what Codex counts as safe.',
+      'Trace declined File changes: a side question reads the project but does not change it.']);
+  });
 });
 
 
@@ -675,7 +721,7 @@ describe('Gemini CLI terminal runs', () => {
     expect(events.filter((event) => event.type === 'attention').map((event) => (event as { message: string }).message)).toEqual(['Approve Bash: npm test', 'Approve Bash: rm a.txt']);
   });
   it('finds the conversation of a terminal taken up again from the runner, though agy already had it then', async () => {
-    const events: SessionEvent[] = []; const pty = new FakePty(); const looked: [number, string[]][] = []; let meta: HeldMeta | undefined;
+    const events: SessionEvent[] = []; const pty = new FakePty(); const looked: [number, string[]][] = []; let meta: HeldMeta | undefined; const exits: ((event: { exitCode: number }) => void)[] = [];
     const held = { spawn: async (_file: string, _args: string[], _options: unknown, given: HeldMeta) => { meta = given; return pty as unknown as IPty; }, take: async () => null };
     const first = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawn: () => new FakePty() as unknown as IPty, discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), held, geminiKnown: () => [] }); managers.push(first);
     await first.start(1, { sessionId: 'gem', cwd: process.cwd(), config: { engine: 'gemini', model: '' }, cols: 80, rows: 24 });
@@ -925,5 +971,201 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     // A terminal-only definition can't be a chat.
     const plain = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch: async () => ({ file: '/bin/agent', args: [], env: {}, status: undefined, name: 'Aider' }), environment: () => ({ PATH: '/bin' }) }); managers.push(plain);
     await expect(plain.start(1, { sessionId: 'acp2', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'aider', model: '', chat: true }, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'AGENT_NO_CHAT' });
+  });
+});
+
+describe('chats kept in the background runner', () => {
+  const fixtureScript = path.join(__dirname, '../../../scripts/fixtures/claude-stream-fixture.cjs');
+  const chatEngine = (): DiscoveredEngine => { const engine = engines('claude'); engine.executable = { file: process.execPath, prefixArgs: [fixtureScript], extraEnv: {}, displayPath: 'claude' }; return engine; };
+  const chatRequest = (sessionId: string) => ({ sessionId, cwd: process.cwd(), config: { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 });
+  const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+
+  /**
+   * A stand-in for the runner holding one chat: the fixture CLI with real pipes, its journal kept as the runner keeps it
+   * (journal.ts), and a connection that a quitting Trace lets go of, while the CLI goes on. take() is what a Trace that
+   * opens again gets: the journal, and output after it held for the replayed chat (RunnerPty.held).
+   */
+  class Holder {
+    journal = new Journal(); child!: ChatProcess; meta!: HeldMeta; exited = false; private connection = 0; private held: string[] | null = null;
+    private listeners: { connection: number; data: (data: string) => void }[] = [];
+    spawn = async (file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta) => {
+      this.meta = meta; this.child = spawnChatProcess(file, args, options); this.child.onExit(() => { this.exited = true; });
+      this.child.onData((data) => { this.journal.add('out', Buffer.from(data)); if (this.held) this.held.push(data); else for (const listener of this.listeners) if (listener.connection === this.connection) listener.data(data); });
+      return this.facade();
+    };
+    private facade(): NotedChat {
+      const connection = this.connection; const child = this.child;
+      return { pid: child.pid, cols: 80, rows: 24, process: 'claude', handleFlowControl: false,
+        onData: (data: (text: string) => void) => { this.listeners.push({ connection, data }); const held = this.held; if (held) { this.held = null; for (const text of held) data(text); } return { dispose() {} }; },
+        onExit: (listener: (event: { exitCode: number; signal?: number }) => void) => child.onExit((event) => { if (connection === this.connection) listener(event); }),
+        onStderr: () => {}, write: (data: string) => { this.journal.add('in', Buffer.from(data)); child.write(data); }, note: (bytes: Buffer) => { this.journal.add('note', bytes); },
+        kill: (signal?: string) => child.kill(signal), resize: () => {}, pause: () => {}, resume: () => {}, clear: () => {} } as unknown as NotedChat;
+    }
+    /** Trace quit: it hears nothing more of the chat, which goes on. */
+    quit() { this.connection++; }
+    /** `later`: output the CLI wrote after the journal was read, held for the listener (as one socket chunk can bring it). */
+    take(overflowed = false, later: string[] = []): HeldRun { const journal = decodeJournal(this.journal.encode()); this.held = [...later]; return { pty: this.facade() as unknown as IPty, meta: this.meta, tail: '', journal: overflowed ? { overflowed: true, entries: [] } : journal }; }
+  }
+  function trace(holder: Holder, options: { kept?: () => HeldRun | null; chatsHeld?: boolean } = {}) {
+    const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; const adopted: string[] = []; const windows: [string, number][] = [];
+    const history = { type: 'history' as const, messages: [{ role: 'user' as const, text: 'from the transcript', images: 0 }], results: {} };
+    const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+      onChat: (_owner, envelope) => chats.push(envelope), chatHistory: (config) => config.resumeId === '11111111-2222-4333-8444-555555555555' ? history : null, onAdopted: (session) => adopted.push(session.runId), onContextWindow: (runId, size) => windows.push([runId, size]),
+      held: { spawn: async () => { throw new Error('Terminals are not held here.'); }, spawnChat: holder.spawn, take: async () => options.kept?.() ?? null }, chatsHeld: () => options.chatsHeld ?? true });
+    managers.push(manager);
+    return { manager, chats, events, adopted, windows, said: (type: string) => chats.filter((chat) => chat.event.type === type).map((chat) => chat.event) };
+  }
+
+  it('starts a chat there only when the person turned that on', async () => {
+    const holder = new Holder(); const off = trace(holder, { chatsHeld: false });
+    await off.manager.start(1, chatRequest('not-kept')); expect(holder.meta).toBeUndefined();
+  });
+
+  it('keeps a chat running through a restart, and takes it up with its approval still open and its reply still going', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('kept'));
+      expect(holder.meta).toMatchObject({ session: { sessionId: 'kept', runId: session.runId }, chat: { level: 'ask' } }); expect(holder.meta.chat!.seed).toMatch(SEED);
+      first.manager.chat(1, { action: 'send', sessionId: 'kept', runId: session.runId, text: 'please write a file', images: [] });
+      await until(() => first.said('permission').length === 1);
+      // Trace quits, leaving the chat running (its approval waits for the person), and opens again.
+      await first.manager.dispose(false); holder.quit(); expect(holder.exited).toBe(false);
+      const second = trace(holder, { kept: () => holder.take() });
+      const taken = await second.manager.start(1, chatRequest('kept'));
+      expect(taken).toMatchObject({ sessionId: 'kept', runId: session.runId, pid: holder.child.pid }); expect(second.adopted).toEqual([session.runId]);
+      expect(second.events.map((event) => event.type)).toEqual(['started', 'attention']);
+      // The conversation from the CLI's transcript, still working; its model; and the approval, answerable.
+      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'permission']);
+      expect(second.said('history')[0]).toMatchObject({ messages: [{ text: 'from the transcript' }], working: true });
+      const permission = second.said('permission')[0] as { requestId: string }; expect(permission.requestId).toBe((first.said('permission')[0] as { requestId: string }).requestId);
+      expect(second.manager.midTurn('kept')).toBe(true);
+      second.manager.chat(1, { action: 'answer', sessionId: 'kept', runId: session.runId, requestId: permission.requestId, allow: true });
+      await until(() => second.said('done').length === 1);
+      expect(second.said('tool-result')[0]).toMatchObject({ text: 'File written.' }); expect(second.manager.midTurn('kept')).toBe(false);
+      // It goes on as any chat, its actions noted for the next restart.
+      second.manager.chat(1, { action: 'send', sessionId: 'kept', runId: session.runId, text: 'hello', images: [] });
+      await until(() => second.said('done').length === 2);
+      expect(JSON.stringify(second.said('assistant'))).toContain('You said: hello');
+      const notes = decodeJournal(holder.journal.encode()).entries.filter((entry) => entry.dir === 'note').map((entry) => (JSON.parse(entry.data.subarray(6).toString()) as { do: string }).do);
+      expect(notes).toEqual(['start', 'send', 'answer', 'send']);
+      // And a second restart takes it up again, the whole journal replayed.
+      await second.manager.dispose(false); holder.quit();
+      const third = trace(holder, { kept: () => holder.take() }); await third.manager.start(1, chatRequest('kept'));
+      expect(third.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready']); expect(third.said('history')[0]).not.toHaveProperty('working');
+    } finally { holder.child?.kill(); }
+  });
+
+  it('hears output that came after the journal only once the window has the run, so an approval and a done in it are not lost', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('late'));
+      first.manager.chat(1, { action: 'send', sessionId: 'late', runId: session.runId, text: 'slow-fixture-reply', images: [] });
+      await until(() => first.said('ready').length === 1);
+      await first.manager.dispose(false); holder.quit();
+      // Written after the runner read the journal: an approval, and the turn's end, held for Trace's listener.
+      const line = (message: unknown) => JSON.stringify(message) + '\n';
+      const later = [line({ type: 'control_request', request_id: 'perm-late', request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input: { command: 'ls' }, description: 'List files', tool_use_id: 'toolu_late' } }) + line({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage: { input_tokens: 1, output_tokens: 1 } })];
+      const second = trace(holder, { kept: () => holder.take(false, later) });
+      await second.manager.start(1, chatRequest('late'));
+      expect(second.events.map((event) => event.type)).toEqual(['started', 'attention']);
+      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'permission', 'done']);
+      expect(second.chats.every((chat) => chat.runId === session.runId)).toBe(true);
+      expect(second.manager.midTurn('late')).toBe(false);
+    } finally { holder.child?.kill(); }
+  });
+
+  it('shows a suggested reply live, but not one in the journal it replays when it takes the chat up', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('suggested'));
+      first.manager.chat(1, { action: 'send', sessionId: 'suggested', runId: session.runId, text: 'suggest-fixture', images: [] });
+      await until(() => first.said('suggestion').length === 1); expect(first.said('suggestion')).toEqual([{ type: 'suggestion', text: 'Now add a test for it.' }]);
+      await first.manager.dispose(false); holder.quit();
+      // The replay goes through the same result and prompt_suggestion: muted, so the window gets the conversation only.
+      const second = trace(holder, { kept: () => holder.take() }); await second.manager.start(1, chatRequest('suggested'));
+      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready']);
+    } finally { holder.child?.kill(); }
+  });
+
+  it('stops a kept chat it cannot take up, starts its conversation again, and says why in the thread', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('lost'));
+      first.manager.chat(1, { action: 'send', sessionId: 'lost', runId: session.runId, text: 'hi', images: [] }); await until(() => first.said('done').length === 1);
+      await first.manager.dispose(false); holder.quit();
+      const second = trace(holder, { kept: () => holder.take(true), chatsHeld: false });
+      const started = await second.manager.start(1, chatRequest('lost'));
+      await until(() => holder.exited); expect(started.runId).not.toBe(session.runId);
+      expect(second.said('notice')).toEqual([{ type: 'notice', text: expect.stringContaining('passed the 8 MB') }]);
+    } finally { holder.child?.kill(); }
+  });
+});
+
+describe('suggested replies (1.60)', () => {
+  type Used = { model: string; input: number; output: number; cached: number; reasoning: number | null };
+  /** A Codex chat run whose app server has answered its start; `finish` ends a turn whose reply said `reply`. */
+  async function codexChat(on: { claude: boolean; others: boolean }) {
+    const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = []; const usage: unknown[] = [];
+    const asked: { engine: string; prompt: string; done: (result: { text: string | null; usage: Used | null } | null) => void; cancel: ReturnType<typeof vi.fn> }[] = [];
+    const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      suggestions: () => on, onSuggestionUsage: (...args) => { usage.push(args); },
+      suggest: (engine, _executable, _env, prompt, done) => { const cancel = vi.fn(); asked.push({ engine, prompt, done, cancel }); return { cancel }; },
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const run = await manager.start(1, { sessionId: 'codex-chat', cwd: process.cwd(), config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null }, cols: 80, rows: 24 });
+    const push = (message: unknown) => processes[0].data(JSON.stringify(message) + '\n');
+    push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: 'thread-1' }, model: 'gpt-6.1-sol' } });
+    const send = (text: string) => manager.chat(1, { action: 'send', sessionId: run.sessionId, runId: run.runId, text, images: [] });
+    const finish = (reply: string) => { if (reply) push({ method: 'item/completed', params: { item: { type: 'agentMessage', id: `m-${reply.length}`, text: reply } } }); push({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } }); };
+    const suggestions = () => chats.filter((chat) => chat.event.type === 'suggestion').map((chat) => chat.event);
+    return { run, send, finish, asked, usage, suggestions };
+  }
+  const used: Used = { model: 'gpt-6-luna', input: 24107, output: 12, cached: 11776, reasoning: 0 };
+
+  it('asks for one once a Codex reply ends, from that message and reply only, shows it, and counts its tokens with the run', async () => {
+    const chat = await codexChat({ claude: true, others: true });
+    chat.send('Add a --verbose flag to the build script.'); chat.finish('Done. I added --verbose to scripts/build.cjs.');
+    expect(chat.asked).toHaveLength(1); expect(chat.asked[0].engine).toBe('codex');
+    expect(chat.asked[0].prompt).toContain('Add a --verbose flag'); expect(chat.asked[0].prompt).toContain('I added --verbose');
+    chat.asked[0].done({ text: 'Now add a test for it.', usage: used });
+    expect(chat.suggestions()).toEqual([{ type: 'suggestion', text: 'Now add a test for it.', by: { model: 'gpt-6-luna', tokens: 24119 } }]);
+    expect(chat.usage).toEqual([[chat.run.runId, expect.any(String), used, 'codex', null]]);
+  });
+  it('drops one that comes after the next message was sent (its run is stopped), and still counts the tokens it used', async () => {
+    const chat = await codexChat({ claude: true, others: true });
+    chat.send('First.'); chat.finish('One.');
+    chat.send('Second.'); expect(chat.asked[0].cancel).toHaveBeenCalled();
+    chat.asked[0].done({ text: 'Late.', usage: used });
+    expect(chat.suggestions()).toEqual([]); expect(chat.usage).toHaveLength(1);
+  });
+  it('asks for none with the Codex and Gemini setting off, or after a reply with no text', async () => {
+    const off = await codexChat({ claude: true, others: false });
+    off.send('Hi.'); off.finish('Hello.'); expect(off.asked).toEqual([]);
+    const on = await codexChat({ claude: true, others: true });
+    on.send('Hi.'); on.finish(''); expect(on.asked).toEqual([]);
+  });
+  it('asks for them in a Codex chat taken up from the background runner, its CLI and environment found again', async () => {
+    // A stand-in runner holding one Codex app server: what Trace writes and the server's answers go to its journal.
+    const journal = new Journal(); let listener: ((data: string) => void) | null = null; let held: string[] | null = null; let meta: HeldMeta | undefined; const exits: ((event: { exitCode: number }) => void)[] = [];
+    const facade = () => ({ pid: 4321, cols: 80, rows: 24, process: 'codex', handleFlowControl: false,
+      onData: (data: (text: string) => void) => { listener = data; const waiting = held; if (waiting) { held = null; for (const text of waiting) data(text); } return { dispose() {} }; },
+      onExit: (listener: (event: { exitCode: number }) => void) => { exits.push(listener); return { dispose() {} }; }, onStderr: () => {}, write: (data: string) => { journal.add('in', Buffer.from(data)); }, note: (bytes: Buffer) => { journal.add('note', bytes); },
+      kill: () => {}, resize: () => {}, pause: () => {}, resume: () => {}, clear: () => {} }) as unknown as NotedChat;
+    const push = (message: unknown) => { const line = JSON.stringify(message) + '\n'; journal.add('out', Buffer.from(line)); if (held) held.push(line); else listener?.(line); };
+    const asked: { engine: string; executable: unknown; env: Record<string, string> }[] = [];
+    const trace = (kept: () => HeldRun | null) => { const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: () => {},
+      suggestions: () => ({ claude: true, others: true }), suggest: (engine, executable, env) => { asked.push({ engine, executable, env }); return { cancel() {} }; },
+      held: { spawn: async () => { throw new Error('Terminals are not held here.'); }, spawnChat: async (_file, _args, _options, given) => { meta = given; return facade(); }, take: async () => kept() }, chatsHeld: () => true }); managers.push(manager); return manager; };
+    const request = { sessionId: 'codex-kept', cwd: process.cwd(), config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null }, cols: 80, rows: 24 };
+    const first = trace(() => null); const run = await first.start(1, request);
+    push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: 'thread-1' }, model: 'gpt-6.1-sol' } });
+    await first.dispose(false); listener = null;
+    const second = trace(() => { held = []; return { pty: facade() as unknown as IPty, meta: meta!, tail: '', journal: decodeJournal(journal.encode()) }; });
+    expect(await second.start(1, request)).toMatchObject({ runId: run.runId });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    second.chat(1, { action: 'send', sessionId: 'codex-kept', runId: run.runId, text: 'Add a --verbose flag.', images: [] });
+    push({ method: 'item/completed', params: { item: { type: 'agentMessage', id: 'm-1', text: 'Added --verbose.' } } }); push({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
+    expect(asked).toEqual([{ engine: 'codex', executable: engines('codex').executable, env: { PATH: '/bin' } }]);
+    for (const exit of exits) exit({ exitCode: 0 });
   });
 });

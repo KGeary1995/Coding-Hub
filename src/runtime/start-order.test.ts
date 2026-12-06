@@ -78,6 +78,9 @@ describe('the first request', () => {
       const busy = { ...createSession('codex'), status: 'running' as const, runId: 'r2', attention: { message: 'Approve?', at: '' } }; workspace(busy);
       const offered = sendWhenReady(busy.id, 'Hello'); await vi.advanceTimersByTimeAsync(READY_LIMIT_MS + 1000); await offered;
       expect(fake.typed).toEqual([]); expect(useWorkspaceStore.getState().sessions[0].preparedRequest).toEqual({ prompt: 'Hello', label: 'Send first request' });
+      // A failed worktree setup's note is offered under its own button.
+      const note = sendWhenReady(busy.id, '[Trace setup] …', undefined, undefined, 'Tell the agent about the setup'); await vi.advanceTimersByTimeAsync(READY_LIMIT_MS + 1000); await note;
+      expect(useWorkspaceStore.getState().sessions[0].preparedRequest).toEqual({ prompt: '[Trace setup] …', label: 'Tell the agent about the setup' });
     } finally { vi.useRealTimers(); }
   });
   it('is offered again on the tile when a startup question shows soon after it was typed (it was not taken)', async () => {

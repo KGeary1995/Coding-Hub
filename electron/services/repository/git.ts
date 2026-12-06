@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
 import type { GitChange, GitCommit, GitCommitDetail, GitCommitFile, GitFileDiff, GitLog, GitRef, GitStatus } from '../../../shared/types';
 import { gitCommitSchema, gitDiffSchema } from '../../../shared/schemas';
+import type { ProjectGitSummary } from '../../../shared/projects';
 import { HubError } from '../cli/engine-adapter';
 import { hostEnvironment } from '../cli/discovery';
 import { readTextFile, RepositoryFiles, validateRelativePath } from './filesystem';
@@ -100,6 +102,24 @@ export function parseNumstat(output: Buffer): { files: GitCommitFile[]; limited:
   return { files, limited };
 }
 
+const STATUS_ARGS = ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=dirty'];
+/**
+ * A project's branch and how many files differ, as Changes counts them (the Projects page's cards): the same read-only
+ * status, without opening a repository view. Not a Git repository: `git: false`; a repository Git could not read (timed
+ * out, not trusted, Git missing): `unavailable` too.
+ */
+export async function gitSummary(directory: string): Promise<ProjectGitSummary> {
+  try { const status = parseStatus(await git(directory, STATUS_ARGS), directory); return { directory, git: true, branch: status.branch, changed: status.changes.length, limited: status.limited }; }
+  catch { return await inRepository(directory) ? { directory, git: false, unavailable: true } : { directory, git: false }; }
+}
+/** Whether this folder or one above it holds a `.git` (a working tree's folder, or a worktree's file); one that cannot be looked at counts. */
+async function inRepository(directory: string): Promise<boolean> {
+  for (let folder = path.resolve(directory); ;) {
+    try { await stat(path.join(folder, '.git')); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') return true; }
+    const up = path.dirname(folder); if (up === folder) return false; folder = up;
+  }
+}
+
 export class RepositoryGit {
   constructor(private files: RepositoryFiles) {}
 
@@ -117,7 +137,7 @@ export class RepositoryGit {
 
   async status(owner: number, payload: unknown): Promise<GitStatus> {
     const root = await this.root(owner, payload);
-    const output = await git(root, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=dirty']);
+    const output = await git(root, STATUS_ARGS);
     return parseStatus(output, root);
   }
 

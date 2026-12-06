@@ -1,22 +1,26 @@
 import { create } from 'zustand';
-import type { SyncedProject } from '../../shared/hub';
+import { MAX_OPENED_AT, type SyncedProject } from '../../shared/hub';
 import { hubCall, updatePreferences, useHubStore } from '../state/hub-store';
 import { useWorkspaceStore } from '../state/workspace-store';
-import { openProject } from '../state/projects';
+import { clean, openProject } from '../state/projects';
 
 /** Recent projects (several projects, step 4: docs/plans/several-projects.md): the folders opened last, newest first. */
 export const MAX_RECENT = 10;
 export const withRecent = (list: readonly string[], directory: string) => [directory, ...list.filter((item) => item !== directory)].slice(0, MAX_RECENT);
+/** When each project was opened (the Projects page's Last opened): this one now, the oldest left out past MAX_OPENED_AT. */
+export const withOpenedAt = (opened: Readonly<Record<string, string>>, directory: string, at: string) => Object.fromEntries([[directory, at] as const, ...Object.entries(opened).filter(([item]) => item !== directory).sort((a, b) => b[1].localeCompare(a[1]))].slice(0, MAX_OPENED_AT));
 
 /**
  * Keeps the folder the workspace opens in the person's preferences, on this computer only (they are not among the
- * settings that sync between computers). Waits for the preferences to load, so the saved list is not replaced.
+ * settings that sync between computers), with when it was opened; a project removed from the Projects page's list comes
+ * back by being opened. Waits for the preferences to load, so the saved list is not replaced.
  */
 export function rememberProjects(): () => void {
   const remember = () => {
     const directory = useWorkspaceStore.getState().rootDirectory; const hub = useHubStore.getState(); if (!directory || !hub.preferencesLoaded) return;
-    const list = hub.preferences.recentProjects ?? []; if (list[0] === directory) return;
-    void updatePreferences({ recentProjects: withRecent(list, directory) }).catch(() => {});
+    const list = hub.preferences.recentProjects ?? []; const opened = hub.preferences.projectOpenedAt ?? {}; const hidden = hub.preferences.hiddenProjects ?? [];
+    const shown = hidden.filter((item) => clean(item) !== clean(directory)); if (list[0] === directory && opened[directory] && shown.length === hidden.length) return;
+    void updatePreferences({ recentProjects: withRecent(list, directory), projectOpenedAt: withOpenedAt(opened, directory, new Date().toISOString()), ...(shown.length < hidden.length ? { hiddenProjects: shown } : {}) }).catch(() => {});
   };
   const stopWorkspace = useWorkspaceStore.subscribe((state, previous) => { if (state.rootDirectory !== previous.rootDirectory) remember(); });
   const stopHub = useHubStore.subscribe((state, previous) => { if (state.preferencesLoaded && !previous.preferencesLoaded) { remember(); void forgetMissing(); } });

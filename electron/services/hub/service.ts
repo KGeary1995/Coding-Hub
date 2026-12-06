@@ -165,7 +165,7 @@ export class HubService {
       case 'update-preferences': return this.updatePreferences(request.changes, request.unset ?? []);
       case 'usage': {
         const local = this.telemetry?.list() ?? []; const runs = new Set(local.map((record) => record.runId)); const rates = this.preferences().prices;
-        // Other computers' runs are priced with this computer's rates, like its own (by the run's last model).
+        // Other computers' runs are priced with this computer's rates, like its own: each model's tokens at its rate (repriced).
         const others = this.devices.otherUsage().filter((record) => !runs.has(record.runId)).map((record) => repriced(record, rates));
         return [...local, ...others];
       }

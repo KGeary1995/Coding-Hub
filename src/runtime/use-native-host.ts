@@ -61,7 +61,9 @@ import { hiddenSeatIds } from '../../shared/table-seats';
 import type { UsageRecord, HubPreferences } from '../../shared/hub';
 import { isAgentConfig, isChatRun } from '../../shared/types';
 import { AGENT_NAME } from '../components/chat/seat-view';
-import { autoStartInOrder } from './start-order';
+import { autoStartInOrder, sendWhenReady } from './start-order';
+import { takeCoachingPrompt } from './coaching';
+import { SETUP_NOTE_LABEL } from '../../shared/project-tools';
 import { receiveAutoCheck } from '../state/auto-check-store';
 import { guideTurnEnded } from '../state/guide-store';
 import { receiveUndo } from '../state/undo-store';
@@ -180,6 +182,9 @@ export function useNativeHost() {
     const unsubscribeChecks = host.onAutoCheckEvent(receiveAutoCheck); const unsubscribeUndo = host.onUndoEvent(receiveUndo);
     // App preview (1.39.0): addresses channels printed, and the open preview's state; read once for a reloaded window.
     const unsubscribePreview = host.onPreviewEvent(receivePreview); void loadPreviews();
+    // Smaller on a laptop's screen goes by the display the window is on: asked once, then told when it moves to another.
+    const screenSaid = (builtInScreen: boolean | null) => useHubStore.setState({ builtInScreen });
+    const unsubscribeScreen = host.onBuiltInScreen(screenSaid); void host.builtInScreen().then((result) => { if (!cancelled && result.ok) screenSaid(result.value); }).catch(() => {});
     // An agent (task tools) or a plugin changed the Tasks board: shown at once.
     const unsubscribeTasks = host.onTasksChanged(() => { void loadTasks().then(() => refreshTaskWatch()); });
     // A clicked desktop notification opens what it is about.
@@ -233,7 +238,7 @@ export function useNativeHost() {
     });
     void load(); reloadWorkspace = () => { void load(); };
     void refreshEngines();
-    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribePreview(); };
+    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribePreview(); unsubscribeScreen(); };
   }, []);
   useEffect(() => { releaseRemovedTerminals(sessions.map((session) => session.id)); }, [sessions]);
 }
@@ -308,6 +313,10 @@ export async function startSession(id: string, options: { firstRequest?: string 
       focusTerminal(id);
     }
   } catch { useWorkspaceStore.getState().setSessionError(id, 'The channel could not be started.', true); }
+  // A worktree setup that failed before this start (task-worktree.ts tellWhenStarted): the agent is told once it is ready
+  // to read, or the note is offered on its tile. Taken off first, so the tile does not offer it while it waits to go.
+  const told = useWorkspaceStore.getState().sessions.find((item) => item.id === id);
+  if (told?.status === 'running' && told.preparedRequest?.label === SETUP_NOTE_LABEL) { const { prompt } = told.preparedRequest; takeCoachingPrompt(id); void sendWhenReady(id, prompt, undefined, undefined, SETUP_NOTE_LABEL); }
   // A Round Table's hidden seats have no tile to start them from: they start with their lead, and restoreTables seats them again.
   const lead = useWorkspaceStore.getState().sessions.find((item) => item.id === id);
   const seats = hiddenSeats(useWorkspaceStore.getState().sessions, id);

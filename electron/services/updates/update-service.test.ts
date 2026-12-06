@@ -87,7 +87,43 @@ describe('Windows update lifecycle', () => {
     await expect(service.execute({ action: 'install' })).rejects.toMatchObject({ code: 'UPDATE_STATE' });
     await expect(service.execute({ action: 'download' })).rejects.toMatchObject({ code: 'UPDATE_STATE' });
     await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
-    await expect(service.execute({ action: 'check' })).rejects.toMatchObject({ code: 'UPDATE_STATE' });
+    // Downloaded: checking again is allowed (a newer release may have come out); the same version stays ready.
+    expect((await service.execute({ action: 'check' })).phase).toBe('ready');
+  });
+  it('installs the newest release, not the first one it downloaded, when Trace stays open for days', async () => {
+    vi.useFakeTimers(); const { service, updater } = fixture();
+    service.start(); await vi.advanceTimersByTimeAsync(30_000); expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.3.0' });
+    // 1.3.1 comes out: the next scheduled check finds and downloads it in place of 1.3.0.
+    updater.checkForUpdates.mockImplementation(async () => { updater.emit('update-available', { version: '1.3.1' }); });
+    updater.downloadUpdate.mockImplementation(async () => { updater.emit('update-downloaded', { version: '1.3.1' }); });
+    await vi.advanceTimersByTimeAsync(4 * 60 * 60 * 1000); expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.3.1' });
+    // Nothing newer, or the check fails: the downloaded one stays ready to install.
+    await vi.advanceTimersByTimeAsync(4 * 60 * 60 * 1000); expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.3.1' });
+    updater.checkForUpdates.mockImplementation(async () => { updater.emit('error', new Error('offline')); });
+    await vi.advanceTimersByTimeAsync(4 * 60 * 60 * 1000); expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.3.1' }); service.close();
+  });
+  it('Restart to install downloads a newer release first, so the newest is what installs', async () => {
+    const { service, updater } = fixture(); await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    updater.checkForUpdates.mockImplementation(async () => { updater.emit('update-available', { version: '1.4.0' }); });
+    updater.downloadUpdate.mockImplementation(async () => { updater.emit('update-downloaded', { version: '1.4.0' }); });
+    expect(await service.execute({ action: 'install' })).toMatchObject({ phase: 'installing', availableVersion: '1.4.0' }); expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+  });
+  it('Restart to install, offline, installs the downloaded update after 10 seconds, and a late answer changes nothing', async () => {
+    const { service, updater, dependencies } = fixture(); await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    vi.useFakeTimers(); let fail!: (error: Error) => void; const offline = new Error('offline');
+    updater.checkForUpdates.mockImplementation(() => new Promise<void>((_resolve, reject) => { fail = (error) => { updater.emit('error', error); reject(error); }; }));
+    const installing = service.execute({ action: 'install' }); await vi.advanceTimersByTimeAsync(9_000); expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000); expect(await installing).toMatchObject({ phase: 'installing', availableVersion: '1.3.0' }); expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+    updater.emit('update-available', { version: '1.4.0' }); updater.emit('update-not-available'); fail(offline); await vi.advanceTimersByTimeAsync(0);
+    expect(service.status()).toMatchObject({ phase: 'installing', availableVersion: '1.3.0' }); expect(dependencies.installationFailed).not.toHaveBeenCalled();
+  });
+  it('still hears an install failure that comes while a late check is out, once that check ends', async () => {
+    const { service, updater, dependencies } = fixture(); await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    vi.useFakeTimers(); let end!: () => void;
+    updater.checkForUpdates.mockImplementation(() => new Promise<void>((resolve) => { end = resolve; }));
+    const installing = service.execute({ action: 'install' }); await vi.advanceTimersByTimeAsync(10_000); await installing;
+    updater.emit('error', new Error('Squirrel could not install')); expect(service.status().phase).toBe('installing');
+    end(); await vi.advanceTimersByTimeAsync(0); expect(service.status().phase).toBe('error'); expect(dependencies.installationFailed).toHaveBeenCalled();
   });
   it('reports network/verification errors without leaking diagnostics and allows retry', async () => {
     const { service, updater } = fixture();

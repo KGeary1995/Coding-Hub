@@ -74,6 +74,7 @@ const host: CodingHubHost = {
   discoverEngines: () => ipcRenderer.invoke('coding-hub:discover-engines'),
   startSession: (request) => ipcRenderer.invoke('coding-hub:start-session', request),
   writeSession: (request) => ipcRenderer.invoke('coding-hub:write-session', request),
+  submitSession: (request) => ipcRenderer.invoke('coding-hub:submit-session', request),
   resizeSession: (request) => ipcRenderer.invoke('coding-hub:resize-session', request),
   ackSession: (request) => ipcRenderer.invoke('coding-hub:ack-session', request),
   focusChannel: (request) => ipcRenderer.invoke('coding-hub:focus-channel', request),
@@ -132,6 +133,12 @@ const host: CodingHubHost = {
     const receive = (_event: Electron.IpcRendererEvent, value: PreviewEvent) => listener(value);
     ipcRenderer.on('coding-hub:preview-event', receive);
     return () => ipcRenderer.removeListener('coding-hub:preview-event', receive);
+  },
+  builtInScreen: () => ipcRenderer.invoke('coding-hub:built-in-screen'),
+  onBuiltInScreen: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, value: boolean | null) => listener(value);
+    ipcRenderer.on('coding-hub:built-in-screen-event', receive);
+    return () => ipcRenderer.removeListener('coding-hub:built-in-screen-event', receive);
   },
   onCoachingEvent: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, value: LiveTip) => listener(value);

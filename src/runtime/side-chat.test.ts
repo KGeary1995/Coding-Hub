@@ -39,11 +39,14 @@ describe('a side question', () => {
     expect(sideQuestion('/btwx no')).toBeNull(); expect(sideQuestion('please /btw')).toBeNull();
     expect(fromSideQuestion(' Why? ', 'Because.\n')).toBe('From a side question: Why?\n\nBecause.');
   });
-  it('is offered for a running Claude chat only, not at a Round Table or on a Claude Code that cannot copy a conversation', () => {
+  it('is offered for a running Claude or Codex chat, not at a Round Table, not on a copy, or on a Claude Code that cannot copy a conversation', () => {
     const lead = chat();
     expect(canAskAside(lead, false)).toBe(true); expect(canAskAside(lead, true)).toBe(false);
     expect(canAskAside({ ...lead, roundTable: { partner: 'x', driver: 'claude', rounds: 2 } } as never, false)).toBe(false);
-    expect(canAskAside({ ...lead, config: { engine: 'codex', chat: true, model: '', reasoningEffort: null } }, false)).toBe(false);
+    expect(canAskAside({ ...lead, config: { engine: 'codex', chat: true, model: '', reasoningEffort: null } }, false)).toBe(true);
+    expect(canAskAside({ ...lead, config: { engine: 'codex', chat: true, forkOf: CONVERSATION, model: '', reasoningEffort: null } }, false)).toBe(false);
+    expect(canAskAside({ ...lead, config: { engine: 'codex', model: '', reasoningEffort: null } }, false)).toBe(false);
+    expect(canAskAside({ ...lead, config: { engine: 'gemini', chat: true, model: '' } }, false)).toBe(false);
     useWorkspaceStore.setState({ engines: [{ engine: 'claude', available: true, executable: 'claude', version: '2.1.0', supportsFork: false, supportsModel: true, supportsConfig: false, supportsNoDaemon: false, error: null }] });
     expect(canAskAside(lead, false)).toBe(false);
   });
@@ -59,6 +62,17 @@ describe('a side question', () => {
     forgetChatsExcept([lead.id]); expect(useChatStore.getState().threads[side.id]?.items).toHaveLength(1);
     await closeAside(lead.id);
     expect(stops).toEqual([side.id]); expect(sideOf(lead.id)).toBeNull(); expect(useChatStore.getState().threads[side.id]).toBeUndefined();
+  });
+  it("copies the thread a Codex chat's usage names, read-only on its model and reasoning", async () => {
+    const base = chat(); const lead = { ...base, config: { engine: 'codex' as const, chat: true, permissions: 'full' as const, model: 'gpt-6.2-sol', reasoningEffort: 'low' as const } };
+    useWorkspaceStore.setState({ sessions: [lead] }); const { starts } = host();
+    expect(await askAside(lead.id)).toBeNull();
+    const side = sideOf(lead.id)!; expect(side).toMatchObject({ engine: 'codex', status: 'running' });
+    expect(starts[0].config).toEqual({ engine: 'codex', chat: true, forkOf: CONVERSATION, permissions: 'ask', model: 'gpt-6.2-sol', reasoningEffort: 'low' });
+    expect(useChatStore.getState().threads[side.id]?.runId).toBe(side.runId);
+    await closeAside(lead.id);
+    // Its thread is named once its usage is read (after Codex's first reply): before that there is nothing to copy.
+    useHubStore.setState({ usage: [] }); expect(await askAside(lead.id)).toMatch(/once Codex has replied/); expect(starts).toHaveLength(1);
   });
   it('says a question was not asked when its side chat closes while it starts, or before it is sent, so the box keeps it', async () => {
     const lead = chat(); const { chats } = host();

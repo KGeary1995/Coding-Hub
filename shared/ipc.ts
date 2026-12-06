@@ -25,6 +25,8 @@ export interface EngineInfo {
   supportsResume?: boolean;
   /** Claude's --fork-session (with --resume): a side chat starts from a copy of the conversation. */
   supportsFork?: boolean;
+  /** Claude's --prompt-suggestions (2.1.337 has it): a chat gets a suggested next message after each reply. */
+  supportsPromptSuggestions?: boolean;
   supportsModel: boolean;
   supportsConfig: boolean;
   supportsNoDaemon: boolean;
@@ -58,6 +60,8 @@ export type AgentRunningSession = RunningSession & { engine: CLIEngine | 'custom
 /** A run of a built-in CLI, whose usage and memory files Trace reads. */
 export type BuiltInRunningSession = RunningSession & { engine: CLIEngine };
 export const isBuiltInRun = (run: AgentRunningSession): run is BuiltInRunningSession => run.engine !== 'custom';
+/** A message for a terminal channel: typed in now, or held while the person has a half-typed line there (drafts.ts). */
+export type MessageDelivery = 'sent' | 'held';
 export type SessionEvent =
   | ({ type: 'started' } & RunningSession)
   /** `replay`: output a terminal wrote before Trace opened again, kept by the background runner; it is drawn, not saved again. */
@@ -119,6 +123,12 @@ export interface CodingHubHost {
   discoverEngines(): Promise<HostResult<EngineInfo[]>>;
   startSession(request: StartSessionRequest): Promise<HostResult<RunningSession>>;
   writeSession(request: RunReference & { data: string }): Promise<HostResult<null>>;
+  /**
+   * Trace's own request typed into a terminal and sent (a task, a scheduled job's, the handoff request): 'held' while the
+   * person has a half-typed line there, typed once they send or clear it (electron/services/cli/drafts.ts). `bracketed`:
+   * the window's terminal says its program asked for bracketed paste.
+   */
+  submitSession(request: RunReference & { text: string; bracketed: boolean }): Promise<HostResult<MessageDelivery>>;
   resizeSession(request: RunReference & { cols: number; rows: number }): Promise<HostResult<null>>;
   /** The window drew this much of a run's output (flow control). */
   ackSession(request: RunReference & { bytes: number }): Promise<HostResult<null>>;
@@ -145,6 +155,10 @@ export interface CodingHubHost {
   onUndoEvent(listener: (status: UndoStatus) => void): () => void;
   /** App preview (1.39.0): a channel printed a dev server's address, its run ended, or the open preview loaded or stopped. */
   onPreviewEvent(listener: (event: PreviewEvent) => void): () => void;
+  /** Whether the window is on the computer's own screen (Electron's Display.internal); null where Electron cannot tell. */
+  builtInScreen(): Promise<HostResult<boolean | null>>;
+  /** The same, again each time the window moves to another display or the displays change. */
+  onBuiltInScreen(listener: (internal: boolean | null) => void): () => void;
   /** The Tasks board changed outside the window (an agent's task tools, a plugin): read it again. */
   onTasksChanged(listener: () => void): () => void;
   /** A desktop notification was clicked: open what it is about. */
@@ -215,6 +229,7 @@ export const IPC_CHANNELS = {
   discoverEngines: 'coding-hub:discover-engines',
   startSession: 'coding-hub:start-session',
   writeSession: 'coding-hub:write-session',
+  submitSession: 'coding-hub:submit-session',
   resizeSession: 'coding-hub:resize-session',
   ackSession: 'coding-hub:ack-session',
   focusChannel: 'coding-hub:focus-channel',
@@ -232,6 +247,8 @@ export const IPC_CHANNELS = {
   autoCheckEvent: 'coding-hub:auto-check-event',
   undoEvent: 'coding-hub:undo-event',
   previewEvent: 'coding-hub:preview-event',
+  builtInScreen: 'coding-hub:built-in-screen',
+  builtInScreenEvent: 'coding-hub:built-in-screen-event',
   tasksChanged: 'coding-hub:tasks-changed',
   alertClick: 'coding-hub:alert-click',
   chat: 'coding-hub:chat',

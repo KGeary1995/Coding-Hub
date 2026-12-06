@@ -1,0 +1,39 @@
+/* Projects: Your projects, one card per project (ProjectsPanel.tsx). Built from the shared parts in ui.css; the page's
+   Add project forms keep their layout in start.css. */
+.tr-projects-add { margin-bottom: 24px; }
+.tr-projects-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; }
+.tr-projects-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.tr-projects-search { flex: 0 1 320px; min-height: 32px; margin: 0 0 0 auto; }
+.tr-projects-refresh { flex: none; }
+.tr-projects-list-head > .ui-count + .tr-projects-refresh { margin-left: auto; }
+.tr-projects-more { align-self: flex-start; }
+/* Show hidden projects: the removed ones, each with Show again. */
+.tr-projects-hidden { margin-top: 0; }
+.tr-projects-hidden > :is(.ui-list, .error-message) { margin-top: 8px; }
+.tr-projects-hidden .ui-row > svg { flex: none; color: var(--tr-fg-dim); }
+/* Two cards across on a wide page, one on a narrow one; a card is as tall as what it has to say. */
+.tr-projects-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.tr-projects-cards > li { min-width: 0; }
+.tr-project-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tr-projects .tr-project-card .ui-card-head { flex-wrap: wrap; margin-bottom: 0; }
+.tr-project-card .ui-card-head h3 { flex: 0 1 auto; }
+.tr-project-card.open { border-color: var(--tr-accent-line); }
+/* New channel here stands at the card's right edge: its menu opens leftward, inside the card. */
+.tr-project-card .tr-menu-list { left: auto; right: 0; }
+.tr-project-path { min-width: 0; margin: -4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-project-path code { font: var(--tr-t-meta); color: var(--tr-fg-dim); }
+.tr-project-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 16px; margin: 0; padding: 0; list-style: none; }
+.tr-project-facts > li { display: flex; align-items: center; gap: 8px; min-width: 0; font: var(--tr-t-control); color: var(--tr-fg); }
+.tr-project-facts > li > svg { flex: none; color: var(--tr-fg-dim); }
+.tr-project-facts > li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-project-card.missing .tr-project-facts > li:first-child { color: var(--tr-danger); }
+.tr-project-worktrees, .tr-project-settings { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+.tr-project-settings .worktree-project-setup { display: flex; flex-direction: column; gap: 8px; }
+.tr-project-card h4 { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--tr-t-control); font-weight: 600; color: var(--tr-fg-strong); }
+.tr-project-worktrees .ui-row > svg { flex: none; color: var(--tr-fg-dim); }
+.tr-project-confirm, .tr-project-cleanup { display: flex; flex-direction: column; gap: 8px; }
+.tr-project-cleanup ul { margin: 0; padding-left: 16px; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-project-actions { padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+/* Why a button of the card is off, under the buttons (a disabled button takes no focus, so a tooltip alone is not enough). */
+.tr-project-why { margin: -4px 0 0; }
+@container shell (max-width: 760px) { .tr-projects-cards { grid-template-columns: minmax(0, 1fr); } .tr-projects-search { flex-basis: 100%; margin-left: 0; } }

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ManagedWorktree, ProjectToolsResponse } from '../../../shared/project-tools';
 import { HubError } from '../cli/engine-adapter';
@@ -28,6 +28,56 @@ export async function pruneBranches(repository: string, keep: string[] = []) {
     if (keep.includes(branch) || used.includes(`branch refs/heads/${branch}`)) continue;
     try { await git(repository, ['branch', '-d', branch], true); } catch { /* Not merged: kept. */ }
   }
+}
+/** The files a project's setup copied into a worktree, kept in the worktree's own Git folder so they go with it. */
+const COPIED = 'trace-setup-copies.json';
+/** A worktree's own Git folder (its `.git` file names it), or null. */
+function worktreeGitFolder(worktree: string) {
+  try { const named = /^gitdir: (.+)$/m.exec(fs.readFileSync(path.join(worktree, '.git'), 'utf8'))?.[1]?.trim(); return named ? path.resolve(worktree, named) : null; } catch { return null; }
+}
+/**
+ * How much of what the setup copied is hashed, at setup and again at removal: a .env or a config file is tiny, while a
+ * copied dataset or virtual environment would take minutes each time. A copied item over this is not recorded, so it
+ * keeps the worktree for the person to look at, as any file the setup did not copy does: nothing is lost by it.
+ */
+export const HASH_LIMIT = { bytes: 256 * 1024 * 1024, files: 10_000 };
+/** What is left of HASH_LIMIT for one recording or one check; `halted` stops it between files (Stop, the setup's time limit). */
+interface HashBudget { bytes: number; files: number; halted?(): boolean }
+/**
+ * Each file under `relative` (itself, or a folder's files; links left out), by its path with forward slashes, with its
+ * SHA-256. Read as a stream a file at a time, so the window, terminals and phone server keep going; throws once `budget` runs out.
+ */
+export async function fileHashes(root: string, relative: string, into: Record<string, string> = {}, budget: HashBudget = { ...HASH_LIMIT }): Promise<Record<string, string>> {
+  if (budget.halted?.()) throw new Error('Stopped.');
+  const at = path.resolve(root, relative); const stat = await fs.promises.lstat(at); const key = relative.replace(/\\/g, '/').replace(/\/$/, '');
+  if (stat.isSymbolicLink()) return into;
+  if (stat.isDirectory()) { for (const name of await fs.promises.readdir(at)) await fileHashes(root, `${key}/${name}`, into, budget); return into; }
+  budget.bytes -= stat.size; budget.files--; if (budget.bytes < 0 || budget.files < 0) throw new Error('Too much to hash.');
+  const hash = createHash('sha256'); for await (const chunk of fs.createReadStream(at)) hash.update(chunk as Buffer);
+  into[key] = hash.digest('hex'); return into;
+}
+/** trace-setup-copies.json: the main folder they were copied from, and each copied file's hash. Anything else keeps the worktree. */
+const copiedSchema = z.object({ main: z.string().min(1), files: z.record(z.string(), z.string()) }).strict();
+/** Records what the setup copied from `main` (WorktreeSetup), so removal can tell those files from the person's or an agent's. An item too large to hash (HASH_LIMIT) is left out. */
+export async function recordCopied(worktree: string, main: string, relatives: string[], halted?: () => boolean) {
+  const folder = worktreeGitFolder(worktree); if (!folder || !relatives.length) return;
+  const hashes: Record<string, string> = {}; const budget: HashBudget = { ...HASH_LIMIT, halted };
+  for (const relative of relatives) { const one: Record<string, string> = {}; try { await fileHashes(worktree, relative, one, budget); Object.assign(hashes, one); } catch { /* Gone already, or too large: not recorded, so it keeps the worktree. */ } }
+  await fs.promises.writeFile(path.join(folder, COPIED), JSON.stringify({ main, files: hashes } satisfies z.infer<typeof copiedSchema>));
+}
+/**
+ * Whether a `git status --porcelain --ignored` line is only files the setup copied and nobody changed since, and the
+ * main folder still has each of them as it was copied: removing them loses nothing. A changed, added or quoted path is
+ * not, nor one the main folder no longer has or has changed since (the worktree's copy may be the only one left).
+ */
+export async function copiedUnchanged(worktree: string, line: string) {
+  const match = /^(?:!!|\?\?) ([^"].*?)\/?$/.exec(line); const folder = worktreeGitFolder(worktree); if (!match || !folder) return false;
+  let copied: z.infer<typeof copiedSchema>; try { copied = copiedSchema.parse(JSON.parse(fs.readFileSync(path.join(folder, COPIED), 'utf8'))); } catch { return false; }
+  let now: Record<string, string>; try { now = await fileHashes(worktree, match[1]); } catch { return false; }
+  const files = Object.entries(now); if (!files.length || !files.every(([file, hash]) => copied.files[file] === hash)) return false;
+  const budget: HashBudget = { ...HASH_LIMIT };
+  for (const [file, hash] of files) { try { if ((await fileHashes(copied.main, file, {}, budget))[file] !== hash) return false; } catch { return false; } }
+  return true;
 }
 /**
  * An ignored dependency folder in `git status --porcelain --ignored` output (`!! node_modules/`, also one in a workspace
@@ -133,7 +183,11 @@ export class WorktreeService {
       // Installed dependencies (`node_modules`, which Setup for new worktrees puts there) can always be installed again,
       // so they alone do not keep a worktree; anything else ignored or changed does.
       const status = await git(directory, ['status', '--porcelain', '--ignored', '--untracked-files=normal', '--ignore-submodules=dirty']);
-      const lines = status.split('\n').filter(Boolean); const dependencies = lines.map((line) => dependencyFolder(directory, line));
+      const lines = status.split('\n').filter(Boolean);
+      // Files the project's setup copied in (a .env) are still in the main folder: unchanged, they do not keep it either,
+      // and are deleted with the installed packages (Git refuses a worktree with untracked files).
+      const dependencies: (string | null)[] = [];
+      for (const line of lines) { const folder = dependencyFolder(directory, line) ?? (await copiedUnchanged(directory, line) ? path.resolve(directory, line.slice(3).replace(/\/$/, '')) : null); dependencies.push(folder); if (!folder) break; }
       if (dependencies.some((folder) => folder === null)) throw new HubError('WORKTREE_DIRTY', 'This worktree has changes or ignored files (for example .env or build output). Review and preserve them before removal.');
       // Commits made on a detached HEAD belong to no branch, and would be lost with the worktree.
       // `symbolic-ref` fails only on a detached HEAD; a branch with no commit yet (`checkout --orphan`) is not one.

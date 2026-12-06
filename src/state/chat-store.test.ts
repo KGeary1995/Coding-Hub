@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyChatEvent, chatAnswered, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
 import { workingText } from '../components/chat/ChatParts';
 
 const items = () => useChatStore.getState().threads.s.items;
@@ -7,6 +7,19 @@ const event = (value: Parameters<typeof applyChatEvent>[0]['event']) => applyCha
 
 describe('chat threads', () => {
   beforeEach(() => { useChatStore.setState({ threads: {} }); chatStarted('s', 'r', false); });
+  it('keeps a suggested reply while the chat rests, until it is used, a message is sent or a turn starts (1.60)', () => {
+    const suggestion = () => useChatStore.getState().threads.s.suggestion ?? null;
+    event({ type: 'suggestion', text: 'Now add a test.', by: { model: 'gpt-6-luna', tokens: 24119 } });
+    expect(suggestion()).toEqual({ text: 'Now add a test.', by: { model: 'gpt-6-luna', tokens: 24119 } });
+    chatSuggestionUsed('s'); expect(suggestion()).toBeNull();
+    event({ type: 'suggestion', text: 'Again.' }); chatSent('s', 'Something else', []); expect(suggestion()).toBeNull();
+    // One that comes while a reply is under way is already out of date.
+    event({ type: 'suggestion', text: 'Late.' }); expect(suggestion()).toBeNull();
+    event({ type: 'done', isError: false, error: null }); event({ type: 'suggestion', text: 'Next.' }); expect(suggestion()?.text).toBe('Next.');
+    event({ type: 'user', text: 'from the phone', images: 0, remote: true }); expect(suggestion()).toBeNull();
+    event({ type: 'done', isError: false, error: null }); event({ type: 'suggestion', text: 'Next.' });
+    event({ type: 'delta', messageId: 'm', text: 'Hel' }); flushChatDeltas('s'); expect(suggestion()).toBeNull();
+  });
   it('shows a message sent from a phone or another computer, but not a message sent from this window twice', () => {
     chatSent('s', 'from here', []);
     applyChatEvent({ sessionId: 's', runId: 'r', event: { type: 'user', text: 'from here', images: 0 } });
@@ -30,7 +43,7 @@ describe('chat threads', () => {
     // The lead is not answering, and Codex is reasoning and running commands with no text yet: Stop must still show.
     expect(thread().s.busy).toBe(false); expect(thread().p.busy).toBe(false);
     expect(chatWorking(thread().s, [thread().p])).toBe(true);
-    expect(workingText([])).toBe('The Round Table is working');
+    expect(workingText([], 'Pondering', true)).toBe('The Round Table: Pondering…');
     event({ type: 'table', table: { seats, phase: 'idle' } as never });
     expect(chatWorking(thread().s, [thread().p])).toBe(false);
     // A chat with no table is at work only while it replies.
@@ -154,6 +167,14 @@ describe('chat threads', () => {
     event({ type: 'history', messages: [{ role: 'user', text: 'again', images: 0 }], results: {} }); expect(items()).toHaveLength(3);
     event({ type: 'user', text: 'new', images: 0 }); expect(items()).toHaveLength(3);
   });
+  it('shows a chat taken up in the middle of a reply as working, with or without earlier messages, until that reply ends', () => {
+    const busy = () => useChatStore.getState().threads.s.busy;
+    useChatStore.setState({ threads: {} }); chatStarted('s', 'r', true);
+    event({ type: 'history', messages: [{ role: 'user', text: 'hi', images: 0 }], results: {}, working: true }); expect(busy()).toBe(true);
+    event({ type: 'done', isError: false, error: null }); expect(busy()).toBe(false);
+    useChatStore.setState({ threads: {} }); chatStarted('s', 'r', true);
+    event({ type: 'history', messages: [], results: {}, working: true }); expect(busy()).toBe(true); expect(items().map((item) => item.kind)).toEqual(['notice']);
+  });
   it('keeps the thread when a linked computer\'s newer Trace sends an event type this version does not know', () => {
     event({ type: 'assistant', messageId: 'm', blocks: [{ type: 'text', text: 'Hello' }] });
     const before = useChatStore.getState().threads.s;
@@ -176,5 +197,35 @@ describe('chat threads', () => {
     event({ type: 'tool-result', toolUseId: 't1', text: 'late', isError: false, image: false }); expect(useChatStore.getState().threads.s.results.t1).toMatchObject({ text: 'late' });
     event({ type: 'assistant', messageId: 'a2', blocks: [{ type: 'tool', id: 't3', name: 'Bash', input: {} }] }); chatEnded('s');
     expect(useChatStore.getState().threads.s.results.t3).toMatchObject({ ended: true });
+  });
+  describe('subagents', () => {
+    const agents = () => useChatStore.getState().threads.s.agents ?? {};
+    const step = (parentId: string, index: number, text = `step ${index}`) => event({ type: 'subagent', parentId, index, step: { kind: 'text', text } });
+    it('keeps each subagent’s steps apart, under its Agent call, and ends it with its call’s result', () => {
+      step('a', 0); step('b', 0); step('a', 1);
+      expect(agents().a).toEqual({ steps: [{ kind: 'text', text: 'step 0' }, { kind: 'text', text: 'step 1' }], first: 0, ended: false });
+      expect(agents().b.steps).toHaveLength(1);
+      // A subagent's own steps are not the agent's messages.
+      expect(items()).toEqual([]);
+      event({ type: 'tool-result', toolUseId: 'a', text: 'report', isError: false, image: false });
+      expect(agents().a.ended).toBe(true); expect(agents().b.ended).toBe(false);
+      // A background subagent's call returned as it started: a later step shows it at work again.
+      step('a', 2); expect(agents().a.ended).toBe(false);
+    });
+    it('keeps a subagent’s last 200 steps, counting those before, and does not add a step twice', () => {
+      for (let index = 0; index < 250; index++) step('a', index);
+      expect(agents().a.steps).toHaveLength(200); expect(agents().a.first).toBe(50); expect(agents().a.steps[0]).toEqual({ kind: 'text', text: 'step 50' });
+      step('a', 120, 'again'); expect(agents().a.steps.at(-1)).toEqual({ kind: 'text', text: 'step 249' });
+      // A phone that joins late gets the last steps only: the count starts where they do.
+      chatStarted('s', 'r', false); step('c', 180); expect(agents().c).toMatchObject({ first: 180, steps: [{ text: 'step 180' }] });
+      // A kind of step a newer linked computer might send is left out.
+      event({ type: 'subagent', parentId: 'c', index: 181, step: { kind: 'plan' } as never }); expect(agents().c.steps).toHaveLength(1);
+    });
+    it('ends every subagent when the reply or the run ends, keeping the thread object when none runs', () => {
+      step('a', 0); step('b', 0); event({ type: 'done', isError: false, error: null });
+      expect(Object.values(agents()).map((agent) => agent.ended)).toEqual([true, true]);
+      const before = agents(); event({ type: 'settled' }); expect(agents()).toBe(before);
+      step('a', 1); chatEnded('s'); expect(agents().a.ended).toBe(true);
+    });
   });
 });

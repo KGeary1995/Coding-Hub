@@ -48,6 +48,8 @@ interface Deps {
   canMessage(sessionId: string): boolean;
   send(sessionId: string, text: string): Promise<void>;
   publish(status: AutoCheckStatus): void;
+  /** Whether that channel's turns that ended at `since` or later changed the folder's files (TurnSnapshots.turnChanged); null when that cannot be told. */
+  turnChanged?(sessionId: string, folder: string, since: number): Promise<boolean | null>;
   /** Overridable for tests. */
   run?(check: AutoCheck, folder: string): Promise<{ passed: boolean; output: string }>;
 }
@@ -55,48 +57,65 @@ interface Deps {
 const SETTLED_WAIT_MS = 30 * 60_000;
 /** The last run's result here, and the files it ran on (repositoryState), so a task's pull request knows whether it still holds. */
 export interface CheckResult { passed: boolean; summary: string; tested: string | null }
-interface FolderState { baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null }
+/** `ended`: the channels whose turns ended here since the last run began (`since`), the last one last. */
+interface FolderState { baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; ended: string[]; since: number }
 
 /**
  * Automatic project checks (1.38.0): after an agent's turn ends with files changed since the last check, Trace runs the
  * checks the project defines for itself (detectChecks), shows the result on the agent's channel, and sends a failure
  * back to that agent to fix (at most MAX_FIXES times in a row). One run at a time per folder; on unless turned off.
+ * Where channels share a folder, only the one whose turn changed the files is sent the failure, when that can be told (changedBy).
  */
 export class AutoChecks {
   private folders = new Map<string, FolderState>();
   constructor(private deps: Deps) {}
   get running() { return [...this.folders.values()].some((state) => state.running); }
-  private state(folder: string) { let state = this.folders.get(folder); if (!state) { state = { baseline: undefined, timer: null, running: false, again: null, fixes: 0, last: null }; this.folders.set(folder, state); } return state; }
+  private state(folder: string) { let state = this.folders.get(folder); if (!state) { state = { baseline: undefined, timer: null, running: false, again: null, fixes: 0, last: null, ended: [], since: 0 }; this.folders.set(folder, state); } return state; }
   /** An agent channel started in this folder: what its files are now is what a turn's changes are measured from. */
   async started(folder: string) { const state = this.state(folder); if (state.baseline === undefined && !state.running) state.baseline = await repositoryState(folder).catch(() => null); }
   /** An agent's turn ended: checks run once turns have settled, if the files changed. */
   turnEnded(sessionId: string, folder: string) {
     if (!this.deps.enabled() || !detectChecks(folder).length) return;
     const state = this.state(folder); if (state.timer) clearTimeout(state.timer);
+    state.ended = [...state.ended.filter((id) => id !== sessionId), sessionId];
     state.timer = setTimeout(() => { state.timer = null; void this.check(sessionId, folder).catch(() => {}); }, SETTLE_MS);
   }
   private async check(sessionId: string, folder: string) {
     const state = this.state(folder);
     if (state.running) { state.again = sessionId; return; }
     // Busy before the first await, so a second run here (another turn, a task's pull request) waits instead of overlapping.
-    state.running = true;
+    state.running = true; const ended = state.ended.splice(0); const since = state.since; state.since = Date.now();
     try {
       const now = await repositoryState(folder).catch(() => null);
       // A Git folder whose files are as they were at the last check: nothing to check (the agent only answered).
       if (now !== null && now === state.baseline) return;
-      const failed = await this.runAll(state, detectChecks(folder), folder, sessionId, now);
+      // Shown on the channel a failure goes to; with none, on the one whose turn ended last.
+      const to = await this.changedBy(ended.length ? ended : [sessionId], folder, since); const shown = to ?? sessionId;
+      const failed = await this.runAll(state, detectChecks(folder), folder, shown, now);
       if (failed) {
-        const handOver = state.fixes >= MAX_FIXES || !this.deps.canMessage(sessionId);
-        this.deps.publish({ folder, sessionId, state: 'failed', command: failed.check.label, summary: handOver ? `${failed.check.label} failed${state.fixes >= MAX_FIXES ? ` after ${MAX_FIXES} fixes by the agent` : ''}: over to you.` : `${failed.check.label} failed: sent to the agent to fix.`, output: failureText(failed.output), at: new Date().toISOString() });
-        if (!handOver) { state.fixes++; await this.deps.send(sessionId, `[Trace checks] \`${failed.check.label}\` failed after your changes. Fix the cause, then end your turn (Trace checks again).\n\n${failureText(failed.output)}`).catch(() => {}); }
+        const handOver = !to || state.fixes >= MAX_FIXES || !this.deps.canMessage(to);
+        this.deps.publish({ folder, sessionId: shown, state: 'failed', command: failed.check.label, summary: !to ? `${failed.check.label} failed, and no agent's turn here changed the files: over to you.` : handOver ? `${failed.check.label} failed${state.fixes >= MAX_FIXES ? ` after ${MAX_FIXES} fixes by the agent` : ''}: over to you.` : `${failed.check.label} failed: sent to the agent to fix.`, output: failureText(failed.output), at: new Date().toISOString() });
+        if (to && !handOver) { state.fixes++; await this.deps.send(to, `[Trace checks] \`${failed.check.label}\` failed after your changes. Fix the cause, then end your turn (Trace checks again).\n\n${failureText(failed.output)}`).catch(() => {}); }
         return;
       }
       state.fixes = 0;
-      this.deps.publish({ folder, sessionId, state: 'passed', command: null, summary: state.last!.summary, at: new Date().toISOString() });
+      this.deps.publish({ folder, sessionId: shown, state: 'passed', command: null, summary: state.last!.summary, at: new Date().toISOString() });
     } finally {
       state.running = false;
       if (state.again) { const next = state.again; state.again = null; this.turnEnded(next, folder); }
     }
+  }
+  /**
+   * Which channel a failure goes to, of those whose turns ended since the last run (`ended`, the last one last): the one
+   * whose turns since then (every one, not only its last) changed the files, when every one of them can say (turnChanged);
+   * none when none of them did (the person or another program did); otherwise, as before, the channel whose turn ended last.
+   */
+  private async changedBy(ended: string[], folder: string, since: number): Promise<string | null> {
+    const last = ended[ended.length - 1]; if (!this.deps.turnChanged) return last;
+    const changed = await Promise.all(ended.map((id) => this.deps.turnChanged!(id, folder, since).catch(() => null)));
+    if (changed.includes(null)) return last;
+    const by = ended.filter((_id, index) => changed[index]);
+    return by.length === 1 ? by[0] : by.length ? last : null;
   }
   /**
    * Runs the checks in order, each shown on the channel as it starts, and records the result (last); the first that failed, or null.

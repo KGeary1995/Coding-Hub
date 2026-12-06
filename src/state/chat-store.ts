@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { isSideChat, type ChatBlock, type ChatEnvelope, type ChatImage, type RoundTableState } from '../../shared/chat';
+import { isSideChat, SUBAGENT_STEPS, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
@@ -20,8 +20,24 @@ function endTools(current: ChatThread): Record<string, ToolResult> {
   for (const item of current.items) if (item.kind === 'assistant') for (const block of item.blocks) if (block.type === 'tool' && !results[block.id]) results[block.id] = { text: '', isError: false, image: false, ended: true };
   return results;
 }
-/** `table`: the Round Table this chat leads, if any. */
-export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; table?: RoundTableState | null }
+/**
+ * A subagent's steps, under the Agent call that started it: its last SUBAGENT_STEPS, `first` being the place of the
+ * first one kept (so how many came before). `ended`: its Agent call returned, or the reply or run ended. A background
+ * subagent's call returns as it starts, so a step after that shows it at work again.
+ */
+export interface SubagentActivity { steps: SubagentStep[]; first: number; ended: boolean }
+/**
+ * `table`: the Round Table this chat leads, if any. `agents`: subagents' steps, by their Agent call's id. `suggestion`:
+ * the person's predicted next message, until a turn starts or it is used.
+ */
+export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; table?: RoundTableState | null; agents?: Record<string, SubagentActivity>; suggestion?: ChatSuggestion | null }
+export type ChatSuggestion = Omit<Extract<ChatEvent, { type: 'suggestion' }>, 'type'>;
+const STEP_KINDS = new Set<unknown>(['text', 'tool', 'result']);
+/** Every subagent of a thread marked ended (a reply or run ended); the same object when none was running. */
+function endAgents(current: ChatThread): ChatThread['agents'] {
+  const agents = current.agents; if (!agents || Object.values(agents).every((agent) => agent.ended)) return agents;
+  return Object.fromEntries(Object.entries(agents).map(([id, agent]) => [id, agent.ended ? agent : { ...agent, ended: true }]));
+}
 
 const EMPTY: ChatThread = { runId: null, items: [], results: {}, busy: false, model: null };
 export const useChatStore = create<{ threads: Record<string, ChatThread> }>(() => ({ threads: {} }));
@@ -74,7 +90,7 @@ export function flushChatDeltas(sessionId?: string) {
         if (index < 0) items.push({ kind: 'assistant', order: ++counter, id: messageId, blocks: [], streaming: text });
         else { const item = items[index] as Extract<ChatItem, { kind: 'assistant' }>; items[index] = { ...item, streaming: item.streaming + text }; }
       }
-      threads[id] = { ...current, items, busy: true };
+      threads[id] = { ...current, items, busy: true, suggestion: null };
     }
     return { threads };
   });
@@ -87,10 +103,10 @@ export function flushChatDeltas(sessionId?: string) {
  */
 export function chatStarted(sessionId: string, runId: string, resumed: boolean, agent = 'The agent') {
   update(sessionId, (current) => resumed && current.items.length
-    ? { ...current, runId, busy: false, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }
+    ? { ...current, runId, busy: false, suggestion: null, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }
     : { ...EMPTY, runId, items: resumed ? [{ kind: 'notice', order: ++counter, id: nextId(), text: `Resumed a saved conversation. Earlier messages are in ${agent}’s history; new ones appear here.`, error: false }] : [] });
 }
-export function chatEnded(sessionId: string) { update(sessionId, (current) => ({ ...current, busy: false, results: endTools(current), items: current.items.map((item) => item.kind === 'permission' && !item.answer ? { ...item, answer: 'closed' } : item) })); }
+export function chatEnded(sessionId: string) { update(sessionId, (current) => ({ ...current, busy: false, suggestion: null, results: endTools(current), agents: endAgents(current), items: current.items.map((item) => item.kind === 'permission' && !item.answer ? { ...item, answer: 'closed' } : item) })); }
 /**
  * Another computer's chat threads share this store under `computerId:sessionId` keys (linkedChatKey); this computer's
  * session ids never hold a colon.
@@ -122,9 +138,11 @@ export const chatWorking = (lead: ChatThread, seats: readonly ChatThread[]) => l
 /** Returns the message's id in the thread (chatWithdrawn). */
 export function chatSent(sessionId: string, text: string, images: ChatImage[], busy = true): string {
   const id = nextId();
-  update(sessionId, (current) => ({ ...current, busy: busy || current.busy, items: [...current.items, { kind: 'user', order: ++counter, id, text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString() }] }));
+  update(sessionId, (current) => ({ ...current, busy: busy || current.busy, suggestion: null, items: [...current.items, { kind: 'user', order: ++counter, id, text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString() }] }));
   return id;
 }
+/** The suggested reply was used or set aside (the person wrote): it goes. */
+export function chatSuggestionUsed(sessionId: string) { if (thread(sessionId).suggestion) update(sessionId, (current) => ({ ...current, suggestion: null })); }
 /** A message Trace sent for the person that the agent did not take and that is tried again later (a /compact refused as busy): it leaves the thread. */
 export function chatWithdrawn(sessionId: string, id: string) { update(sessionId, (current) => ({ ...current, items: current.items.filter((item) => item.id !== id) })); }
 export function chatAnswered(sessionId: string, requestId: string, allow: boolean) {
@@ -155,9 +173,11 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
     };
     switch (event.type) {
       case 'ready': return { ...current, model: event.model };
+      // Kept only while the chat rests: one that comes as a new turn starts is already out of date.
+      case 'suggestion': return current.busy ? current : { ...current, suggestion: { text: event.text, ...(event.by ? { by: event.by } : {}) } };
       case 'table': return { ...current, table: event.table };
       // The channel's setting, not the thread (handled where chat events arrive).
-      case 'permissions': case 'context-window': return current;
+      case 'permissions': case 'context-window': case 'agent-usage': return current;
       case 'assistant': {
         // Claude sends each block of a reply (thinking, text, a tool call) as its own message with the same id.
         const index = assistant(event.messageId); const item = items[index] as Extract<ChatItem, { kind: 'assistant' }>; const blocks = [...item.blocks];
@@ -166,23 +186,33 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
           if (!duplicate) blocks.push(block);
         }
         items[index] = { ...item, blocks, streaming: event.blocks.some((block) => block.type === 'text') ? '' : item.streaming };
-        return { ...current, items };
+        return { ...current, items, suggestion: null };
       }
-      case 'tool-result': return { ...current, results: { ...current.results, [event.toolUseId]: { text: event.text, isError: event.isError, image: event.image } } };
-      case 'permission': return { ...current, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null }] };
+      // An Agent call's result: its subagent has finished (a background one's comes as it starts; its next step reopens it).
+      case 'tool-result': { const agent = current.agents?.[event.toolUseId]; return { ...current, results: { ...current.results, [event.toolUseId]: { text: event.text, isError: event.isError, image: event.image } }, ...(agent && !agent.ended ? { agents: { ...current.agents, [event.toolUseId]: { ...agent, ended: true } } } : {}) }; }
+      // Kept per subagent, its last SUBAGENT_STEPS; a step already kept (a replay over what came live) is not added twice.
+      case 'subagent': {
+        // A kind of step this version does not know (a newer linked computer's) is left out.
+        const agent = current.agents?.[event.parentId]; if (!STEP_KINDS.has(event.step?.kind) || typeof event.index !== 'number' || (agent && event.index < agent.first + agent.steps.length)) return current;
+        const steps = [...(agent?.steps ?? []), event.step]; const over = Math.max(0, steps.length - SUBAGENT_STEPS);
+        return { ...current, agents: { ...current.agents, [event.parentId]: { steps: over ? steps.slice(over) : steps, first: (agent?.first ?? event.index) + over, ended: false } } };
+      }
+      case 'permission': return { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null }] };
       case 'permission-done': return { ...current, items: items.map((item) => item.kind === 'permission' && item.id === event.requestId && !item.answer ? { ...item, answer: 'closed' } : item) };
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
       // The window adds the person's message itself when it is sent; one sent from a phone or another computer is added here.
       // At a hierarchy table it goes to the planner first, so this chat (the builder) is not busy yet, as when sent here (ChatView).
       // At a discussion table one for other seats only ("@Codex …") leaves this chat idle: no reply of its own would end it.
-      case 'user': return event.remote ? { ...current, busy: current.busy || (current.table?.kind !== 'hierarchy' && (!current.table?.seats?.length || leadAddressed(event.text, current.table.seats))), items: [...items, { kind: 'user', order: ++counter, id: nextId(), text: event.text, images: [], at: new Date().toISOString() }] } : current;
+      case 'user': return event.remote ? { ...current, suggestion: null, busy: current.busy || (current.table?.kind !== 'hierarchy' && (!current.table?.seats?.length || leadAddressed(event.text, current.table.seats))), items: [...items, { kind: 'user', order: ++counter, id: nextId(), text: event.text, images: [], at: new Date().toISOString() }] } : current;
       case 'history': {
-        // A resumed conversation's earlier messages, unless this window still shows the conversation itself.
-        if (items.some((item) => item.kind === 'user' || item.kind === 'assistant') || !event.messages.length) return current;
+        // A resumed conversation's earlier messages, unless this window still shows the conversation itself. A chat taken up
+        // in the middle of a reply is working either way (its Stop and working line), until that reply's `done`.
+        const busy = current.busy || event.working === true;
+        if (items.some((item) => item.kind === 'user' || item.kind === 'assistant') || !event.messages.length) return busy === current.busy ? current : { ...current, busy };
         const earlier: ChatItem[] = event.messages.map((message) => message.role === 'user'
           ? { kind: 'user', order: ++counter, id: nextId(), text: message.images ? `${message.text}${message.text ? '\n' : ''}[${message.images} image${message.images === 1 ? '' : 's'}]` : message.text, images: [], at: '' }
           : { kind: 'assistant', order: ++counter, id: nextId(), blocks: message.blocks, streaming: '' });
-        return { ...current, results: { ...event.results, ...current.results }, items: [...earlier, { kind: 'notice', order: ++counter, id: nextId(), text: 'Resumed. The messages above are from the saved conversation.', error: false }] };
+        return { ...current, busy, results: { ...event.results, ...current.results }, items: [...earlier, { kind: 'notice', order: ++counter, id: nextId(), text: 'Resumed. The messages above are from the saved conversation.', error: false }] };
       }
       // `settled` ends a reply Claude started by itself: the same for what the thread shows, and it carries no error.
       case 'done': case 'settled': {
@@ -190,7 +220,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         // An approval still open when its reply ended no longer belongs to anything, unless the agent says it still waits on it (`open`).
         const open = new Set(event.open ?? []);
         const settled = items.map((item) => item.kind === 'assistant' && item.streaming ? { ...item, blocks: [...item.blocks, { type: 'text' as const, text: item.streaming }], streaming: '' } : item.kind === 'permission' && !item.answer && !open.has(item.id) ? { ...item, answer: 'closed' as const } : item);
-        return { ...current, busy: false, results: endTools(current), items: event.type === 'done' && event.isError && event.error ? [...settled, { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
+        return { ...current, busy: false, results: endTools(current), agents: endAgents(current), items: event.type === 'done' && event.isError && event.error ? [...settled, { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
       }
       // A newer Trace on a linked computer may send events this version does not know: they leave the thread as it is.
       default: return current;

@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { randomUUID } from 'node:crypto';
 import type { UsageRecord } from '../../../shared/hub';
-import { rateFor, TelemetryService, usageCost } from './telemetry';
+import { rateFor, repriced, TelemetryService, usageCost } from './telemetry';
 import { mainStalls } from '../storage/host-health';
 
 const roots: string[] = [];
@@ -191,6 +192,22 @@ describe('subagents started by a workflow', () => {
       await telemetry.end(run.runId); expect(telemetry.runUsage(run.runId)).toMatchObject({ input: 11111, output: 5 });
     } finally { telemetry.close(); }
   });
+  it('never name the run\'s model, and their tokens are kept by model so another computer prices each at its rate', async () => {
+    vi.useFakeTimers(); const { root, home, dir } = setup(); const run = { runId: randomUUID(), sessionId: 's', engine: 'claude' as const, cwd: '/project', pid: 1 };
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const said = (id: string, model: string, input: number, output: number) => JSON.stringify({ type: 'assistant', message: { id, model, usage: { input_tokens: input, output_tokens: output } } }) + '\n';
+      const agent = path.join(dir, run.runId, 'subagents', 'agent-x.jsonl'); fs.mkdirSync(path.dirname(agent), { recursive: true });
+      fs.writeFileSync(path.join(dir, run.runId + '.jsonl'), said('main', 'claude-opus-5-5', 100, 10)); telemetry.start(run, claude); vi.advanceTimersByTime(750);
+      // The subagent replies last, on another model.
+      fs.writeFileSync(agent, said('x', 'claude-haiku-5-5', 1000, 100)); vi.advanceTimersByTime(5000); await telemetry.end(run.runId);
+      const usage = telemetry.runUsage(run.runId)!;
+      expect(usage).toMatchObject({ model: 'claude-opus-5-5', input: 1100, output: 110 });
+      expect(usage.models).toEqual([{ model: 'claude-opus-5-5', input: 100, output: 10, cached: 0, cacheWrite: 0 }, { model: 'claude-haiku-5-5', input: 1000, output: 100, cached: 0, cacheWrite: 0 }]);
+      // Priced so, the other computer's estimate is this computer's.
+      expect(repriced({ ...usage, cost: null }, []).cost).toBeCloseTo(usage.cost!, 12);
+    } finally { telemetry.close(); }
+  });
   it('are counted for a resumed run only by what they gain after the resume', async () => {
     vi.useFakeTimers(); const { root, home, dir } = setup(); const run = { runId: randomUUID(), sessionId: 's', engine: 'claude' as const, cwd: '/project', pid: 1 };
     const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
@@ -214,6 +231,54 @@ describe('subagents started by a workflow', () => {
       telemetry.start(run, claude); vi.advanceTimersByTime(750); await telemetry.end(run.runId);
       fs.writeFileSync(agent, reply('x-1', 10, 90, new Date(2026, 9, 26, 12).toISOString()));
       expect(telemetry.backfillDays([home])).toBe(1); expect(telemetry.runUsage(run.runId)!.days).toEqual({ '2026-10-26': { tokens: 100, cost: null } });
+    } finally { telemetry.close(); }
+  });
+});
+
+describe('suggested replies Trace asked for (1.60)', () => {
+  it('count with their chat run at the small model’s price, once each, without becoming the run’s model', () => {
+    const { root, home } = setup(); const published: UsageRecord[] = [];
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    try {
+      const run = { runId: randomUUID(), sessionId: 's', engine: 'gemini' as const, cwd: '/project', pid: 1 };
+      telemetry.startGemini(run, { engine: 'gemini', chat: true, model: 'gemini-4-argon-high' } as never);
+      const used = { model: 'gemini-4-hydrogen', input: 16478, output: 194, cached: 0, reasoning: 186 };
+      telemetry.addSuggestion(run.runId, 'one', used); telemetry.addSuggestion(run.runId, 'one', used);
+      const usage = telemetry.runUsage(run.runId)!;
+      expect(usage).toMatchObject({ model: 'gemini-4-argon-high', input: 16478, output: 194, reasoning: 186, context: null });
+      expect(usage.cost).toBeCloseTo((16478 * 1.5 + 194 * 7.5) / 1e6, 9); expect(published.at(-1)).toMatchObject({ input: 16478 });
+      telemetry.addSuggestion(randomUUID(), 'two', used); expect(telemetry.list()).toHaveLength(1);
+    } finally { telemetry.close(); }
+  });
+});
+
+describe('custom agents’ runs', () => {
+  it('are recorded with their agent, start and end, saying when no tokens were reported, and count only what the agent reports', async () => {
+    const { root, home } = setup(); const published: UsageRecord[] = [];
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [{ model: 'claude-opus-5-5', input: 100, output: 100, cacheRead: 100, cacheWrite: 100 }], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    try {
+      const quiet = { runId: randomUUID(), sessionId: 'a', cwd: '/project' }; telemetry.startCustom(quiet, 'Agent default', 'Aider');
+      await telemetry.end(quiet.runId);
+      expect(telemetry.runUsage(quiet.runId)).toMatchObject({ engine: 'custom', agent: 'Aider', model: 'Agent default', unreported: true, input: 0, output: 0, cost: null, costBasis: 'unpriced', endedAt: expect.any(String) });
+      // An ACP chat that reports its turns' tokens and its cost: counted as said, never priced from Trace's rates.
+      const chat = { runId: randomUUID(), sessionId: 'b', cwd: '/project' }; telemetry.startCustom(chat, 'claude-opus-5-5', 'My ACP agent');
+      const turn = { input: 14212, output: 1396, cached: 15149, cacheWrite: 0, reasoning: 871 };
+      telemetry.addAgentUsage(chat.runId, { tokens: turn }); telemetry.addAgentUsage(chat.runId, { tokens: turn }); telemetry.addAgentUsage(chat.runId, { cost: 0.01 }); telemetry.addAgentUsage(chat.runId, { cost: 0.042 });
+      const usage = telemetry.runUsage(chat.runId)!;
+      expect(usage).toMatchObject({ engine: 'custom', input: 28424, output: 2792, cached: 30298, reasoning: 1742, cost: 0.042, costBasis: 'agent-reported', source: 'acp' });
+      expect(usage.unreported).toBeUndefined(); expect(Object.values(usage.days!)).toEqual([{ tokens: 28424 + 2792, cost: null }]);
+      expect(published.at(-1)).toMatchObject({ runId: chat.runId, cost: 0.042 });
+      // Not a run of a custom agent (or one that ended): nothing is added.
+      await telemetry.end(chat.runId); telemetry.addAgentUsage(chat.runId, { tokens: turn }); expect(telemetry.runUsage(chat.runId)!.input).toBe(28424);
+    } finally { telemetry.close(); }
+  });
+  it('count every run’s turns, not only the first run’s', () => {
+    const { root, home } = setup(); const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const turn = { input: 100, output: 0, cached: 0, cacheWrite: 0, reasoning: null }; const a = { runId: randomUUID(), sessionId: 'a', cwd: '/project' }; const b = { runId: randomUUID(), sessionId: 'b', cwd: '/project' };
+      telemetry.startCustom(a, 'm', 'ACP'); for (let i = 0; i < 2; i++) telemetry.addAgentUsage(a.runId, { tokens: turn });
+      telemetry.startCustom(b, 'm', 'ACP'); for (let i = 0; i < 3; i++) telemetry.addAgentUsage(b.runId, { tokens: turn });
+      expect(telemetry.runUsage(a.runId)!.input).toBe(200); expect(telemetry.runUsage(b.runId)!.input).toBe(300);
     } finally { telemetry.close(); }
   });
 });
@@ -268,6 +333,50 @@ describe('Codex runs', () => {
       telemetry.setResumeSource(run.runId, file, 'codex', ''); telemetry.start(run, codex as never);
       fs.appendFileSync(file, codexTotal(1500, 150)); vi.advanceTimersByTime(750); await telemetry.end(run.runId);
       expect(telemetry.runUsage(run.runId)).toMatchObject({ input: 500, output: 50 });
+    } finally { telemetry.close(); }
+  });
+  it('count only what a resumed conversation gains when Codex had compressed its rollout (.jsonl.zst)', async () => {
+    vi.useFakeTimers(); const { root, home } = setup(); const run = codexRun();
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const plain = path.join(root, 'rollout.jsonl'); const lines = JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6.2-sol' } }) + '\n' + codexTotal(1000, 100);
+      fs.writeFileSync(`${plain}.zst`, zlib.zstdCompressSync(Buffer.from(lines)));
+      telemetry.setResumeSource(run.runId, `${plain}.zst`, 'codex', ''); telemetry.start(run, codex as never);
+      // The thread written to again as a .jsonl under the rollout's own name, its earlier lines included.
+      fs.writeFileSync(plain, lines + codexTotal(1500, 150)); vi.advanceTimersByTime(750); await telemetry.end(run.runId);
+      expect(telemetry.runUsage(run.runId)).toMatchObject({ input: 500, output: 50, model: 'gpt-6.2-sol' });
+    } finally { telemetry.close(); }
+  });
+  it('count only what a side chat\'s copy (thread/fork) adds, beside the chat in the same folder, each found by the thread it names', async () => {
+    // As codex-cli 0.171 wrote them (2026-12-06): the copy's rollout holds none of the thread's lines, but its running total
+    // goes on from the thread's; each report's `last` is that request's own.
+    const usage = (input: number, cached: number, output: number) => ({ input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: 0, output_tokens: output, reasoning_output_tokens: 0, total_tokens: input + output });
+    const count = (total: object, last: object) => JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: total, last_token_usage: last, model_context_window: 258400 } } }) + '\n';
+    const meta = (id: string) => JSON.stringify({ timestamp: new Date().toISOString(), type: 'session_meta', payload: { id, timestamp: new Date().toISOString(), cwd: '/project' } }) + '\n';
+    vi.useFakeTimers(); const { root, home } = setup(); const main = { ...codexRun(), sessionId: 'main' }; const side = { ...codexRun(), sessionId: 'side-1' };
+    const thread = randomUUID(); const copy = randomUUID(); const now = new Date();
+    const folder = path.join(root, 'codex', 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')); fs.mkdirSync(folder, { recursive: true });
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      telemetry.start(main, { ...codex, chat: true } as never); telemetry.setCodexThread(main.runId, thread);
+      fs.writeFileSync(path.join(folder, `rollout-a-${thread}.jsonl`), meta(thread) + count(usage(29935, 13952, 5), usage(29935, 13952, 5)));
+      vi.advanceTimersByTime(750);
+      telemetry.start(side, { ...codex, chat: true, forkOf: thread } as never); telemetry.setCodexThread(side.runId, copy);
+      fs.writeFileSync(path.join(folder, `rollout-b-${copy}.jsonl`), meta(copy) + count(usage(59902, 27904, 46), usage(29967, 13952, 41)) + count(usage(89955, 57728, 51), usage(30053, 29824, 5)));
+      vi.advanceTimersByTime(750); await telemetry.end(side.runId); await telemetry.end(main.runId);
+      expect(telemetry.runUsage(side.runId)).toMatchObject({ input: 60020, cached: 43776, output: 46, conversationId: copy, context: { used: 30058, limit: 258400 } });
+      expect(telemetry.runUsage(main.runId)).toMatchObject({ input: 29935, cached: 13952, output: 5, conversationId: thread });
+    } finally { telemetry.close(); }
+  });
+  it('take a copy\'s whole first total as the thread\'s when its first report does not say what the request used, never counting the thread twice', async () => {
+    vi.useFakeTimers(); const { root, home } = setup(); const side = codexRun(); const copy = randomUUID(); const now = new Date();
+    const folder = path.join(root, 'codex', 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')); fs.mkdirSync(folder, { recursive: true });
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      telemetry.start(side, { ...codex, chat: true, forkOf: randomUUID() } as never); telemetry.setCodexThread(side.runId, copy);
+      fs.writeFileSync(path.join(folder, `rollout-${copy}.jsonl`), codexTotal(1000, 100) + codexTotal(1300, 120));
+      vi.advanceTimersByTime(750); await telemetry.end(side.runId);
+      expect(telemetry.runUsage(side.runId)).toMatchObject({ input: 300, output: 20 });
     } finally { telemetry.close(); }
   });
   it('look for a rollout they cannot tell apart less often after the first minute', () => {

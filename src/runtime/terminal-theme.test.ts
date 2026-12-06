@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ENGINE_CURSOR, SMALL_SCREEN_WIDTH, TERMINAL_THEME, terminalFontSize, windowsPty } from './terminal-theme';
+import { ENGINE_CURSOR, laptopScreen, SMALL_SCREEN_WIDTH, TERMINAL_THEME, terminalFontSize, windowsPty } from './terminal-theme';
 
 /** The hex value a token has in src/tokens.css (the first definition, which is the one on :root). */
 const sheet = readFileSync(resolve(__dirname, '../tokens.css'), 'utf8');
@@ -21,12 +21,23 @@ describe('the terminal theme', () => {
 
 describe('the terminals’ font size', () => {
   it('shows a size left at the default one smaller on a laptop’s screen, and keeps a size the person set', () => {
-    expect(terminalFontSize(13, true, 1470)).toBe(12); expect(terminalFontSize(13, true, SMALL_SCREEN_WIDTH)).toBe(13); expect(terminalFontSize(13, true, 2560)).toBe(13);
-    expect(terminalFontSize(14, true, 1470)).toBe(14); expect(terminalFontSize(11, true, 1470)).toBe(11);
+    expect(terminalFontSize(13, true, true)).toBe(12); expect(terminalFontSize(13, true, false)).toBe(13);
+    expect(terminalFontSize(14, true, true)).toBe(14); expect(terminalFontSize(11, true, true)).toBe(11);
     // Turned off in Settings: 13 on a laptop too.
-    expect(terminalFontSize(13, false, 1470)).toBe(13);
-    // No screen to measure (a test window): as set.
-    expect(terminalFontSize(13, true, Infinity)).toBe(13);
+    expect(terminalFontSize(13, false, true)).toBe(13);
+  });
+  it('counts the computer’s own screen as a laptop’s, and a monitor as not, whatever their width', () => {
+    expect(laptopScreen(true, 2560)).toBe(true); expect(laptopScreen(true, 1470)).toBe(true);
+    // A 1920 × 1080 monitor at Windows’ 125% is 1536 points wide: a laptop’s by width alone (before 1.60.0), not now.
+    expect(laptopScreen(false, 1536)).toBe(false); expect(laptopScreen(false, 1280)).toBe(false);
+  });
+  it('goes by width where Electron cannot tell which screen is built in', () => {
+    for (const unknown of [null, undefined]) {
+      expect(laptopScreen(unknown, 1470)).toBe(true); expect(laptopScreen(unknown, 1536)).toBe(true);
+      expect(laptopScreen(unknown, SMALL_SCREEN_WIDTH)).toBe(false); expect(laptopScreen(unknown, 2560)).toBe(false);
+      // No screen to measure (a test window): not a laptop's.
+      expect(laptopScreen(unknown, Infinity)).toBe(false);
+    }
   });
 });
 

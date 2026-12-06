@@ -4,11 +4,11 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { workbench } from './workbench';
 import type { Session } from '../../shared/types';
-import { isAgentConfig, isChatEngineConfig, isChatRun, submitDelay, typedRequest } from '../../shared/types';
+import { isAgentConfig, isChatEngineConfig, isChatRun } from '../../shared/types';
 import type { RunReference, SessionEvent } from '../../shared/ipc';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { useHubStore } from '../state/hub-store';
-import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME, terminalFontSize, windowsPty } from './terminal-theme';
+import { ENGINE_CURSOR, laptopScreen, TERMINAL_FONT, TERMINAL_THEME, terminalFontSize, windowsPty } from './terminal-theme';
 import { forgetActivity, isPersonInput, recordActivity } from '../state/activity-store';
 import { exitNotice } from '../../shared/terminal-input';
 import { measureLikeTheCLIs } from '../../shared/terminal-width';
@@ -16,7 +16,7 @@ import { addPastedImage, clearPastedImages, markPastedImagesSent, quotePath } fr
 import { clearTerminalTitle, setTerminalTitle } from '../state/channel-names';
 import { forgetChatsExcept } from '../state/chat-store';
 import { osc52Text, unwrapCopied, type CopiedRow } from './copy-text';
-import { inputPieces } from './input-pieces';
+import { inputPieces } from '../../shared/input-pieces';
 
 const MAC = /Mac/.test(navigator.userAgent);
 const WINDOWS = /Windows/.test(navigator.userAgent);
@@ -100,9 +100,15 @@ const terminals = new Map<string, TerminalEntry>();
 useHubStore.subscribe((state, previous) => {
   // Terminals made before the preferences loaded, or before the setting changed, follow it now.
   if (state.preferences.terminalWebGL !== previous.preferences.terminalWebGL) for (const entry of terminals.values()) setWebGL(entry, webglWanted());
-  if (state.preferences.terminalFontSize === previous.preferences.terminalFontSize && state.preferences.terminalFontFit === previous.preferences.terminalFontFit) return;
-  for (const entry of terminals.values()) { entry.terminal.options.fontSize = terminalFontSize(state.preferences.terminalFontSize, state.preferences.terminalFontFit !== false); try { entry.fit.fit(); } catch { /* Hidden terminal fits on remount. */ } }
+  // So do they when the window moves between the computer's own screen and a monitor (Smaller on a laptop's screen).
+  if (state.preferences.terminalFontSize === previous.preferences.terminalFontSize && state.preferences.terminalFontFit === previous.preferences.terminalFontFit && state.builtInScreen === previous.builtInScreen) return;
+  for (const entry of terminals.values()) { entry.terminal.options.fontSize = terminalFont(); try { entry.fit.fit(); } catch { /* Hidden terminal fits on remount. */ } }
 });
+/** The terminals' font size now: Settings' size, and whether the window is on a laptop's screen (the host says; else its width). */
+export function terminalFont() {
+  const { preferences, builtInScreen } = useHubStore.getState();
+  return terminalFontSize(preferences.terminalFontSize, preferences.terminalFontFit !== false, laptopScreen(builtInScreen, typeof window === 'undefined' ? Infinity : window.screen?.width ?? Infinity));
+}
 
 /**
  * WebGL drawing (Settings). When the graphics context is lost (a driver reset, the GPU process restarting), the addon
@@ -159,7 +165,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
     disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
     windowsPty: windowsPty(WINDOWS, window.codingHub?.windowsBuild),
     fontFamily: TERMINAL_FONT,
-    fontSize: terminalFontSize(useHubStore.getState().preferences.terminalFontSize, useHubStore.getState().preferences.terminalFontFit !== false), lineHeight: 1.45,
+    fontSize: terminalFont(), lineHeight: 1.45,
     theme: { ...TERMINAL_THEME, cursor: ENGINE_CURSOR[session.config.engine] },
     // Links a CLI marks itself (OSC 8), such as a file name that points at a pull request.
     linkHandler: { activate: openTerminalLink, ...linkHover(element) },
@@ -222,12 +228,19 @@ function sendSize(id: string, entry: TerminalEntry, cols: number, rows: number) 
   }).catch(() => reportInputError(id, 'The native terminal connection was lost.'));
 }
 
-/** Types a request into an agent's terminal and sends it: the text (typedRequest), then its Enter on its own (submitDelay). */
+/**
+ * Trace's own request (a task, a scheduled job's, the handoff request, review comments) typed into an agent's terminal
+ * and sent. The host types it (the text, then its Enter: PtyManager.submitRemote) and holds it while the person has a
+ * half-typed line there (electron/services/cli/drafts.ts), so it is not mixed into their line. True once sent or held.
+ */
 export async function submitTerminal(id: string, text: string): Promise<boolean> {
-  const bracketed = Boolean(terminals.get(id)?.terminal.modes.bracketedPasteMode);
-  if (!await writeTerminal(id, typedRequest(text, bracketed))) return false;
-  await new Promise((resolve) => setTimeout(resolve, submitDelay(text, bracketed)));
-  return writeTerminal(id, '\r');
+  const entry = terminals.get(id); const run = entry?.run;
+  if (!entry || !run || !window.codingHub) return false;
+  try {
+    const result = await window.codingHub.submitSession({ ...run, text, bracketed: Boolean(entry.terminal.modes.bracketedPasteMode) });
+    if (!result.ok && entry.run?.runId === run.runId) reportInputError(id, result.error.message);
+    return result.ok;
+  } catch { reportInputError(id, 'The native terminal connection was lost.'); return false; }
 }
 export function writeTerminal(id: string, data: string): Promise<boolean> {
   const entry = terminals.get(id);
