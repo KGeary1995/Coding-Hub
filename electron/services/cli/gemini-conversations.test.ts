@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { geminiConversationFile, geminiConversations, geminiConversationSince, geminiTime } from './gemini-conversations';
+import { geminiConversationFile, geminiConversations, geminiConversationSince, geminiSubagents, geminiTime } from './gemini-conversations';
 import { parseGeminiModels } from './model-catalog';
 
 const homes: string[] = [];
@@ -62,6 +62,16 @@ describe('Gemini CLI conversations', () => {
     const root = home([{ id: A, folder: project, at: '2026-11-19 05:10:00+00:00' }]);
     expect(geminiConversationFile(A, root)).toBe(path.join(root, 'conversations', `${A}.db`));
     expect(geminiConversationFile(B, root)).toBeUndefined(); expect(geminiConversationFile('../../x', root)).toBeUndefined();
+  });
+});
+
+describe('Gemini CLI subagents', () => {
+  it('are found under the conversation that started them, however deep, and none for another or a missing list', () => {
+    const D = '0b6f3d2e-1a9c-4c55-8e21-7f0a9d3b6c11';
+    // As agy 1.5 lists them (2026-12-06): each subagent's own conversation, with its parent and nesting depth.
+    const root = home([{ id: A, folder: project, at: '2026-11-19 05:00:00+00:00' }, { id: B, folder: project, at: '2026-11-19 05:01:00+00:00', depth: 1, parent: A }, { id: C, folder: project, at: '2026-11-19 05:02:00+00:00', depth: 2, parent: B }, { id: D, folder: other, at: '2026-11-19 05:03:00+00:00' }]);
+    expect(geminiSubagents(A, root).sort()).toEqual([B, C].sort()); expect(geminiSubagents(D, root)).toEqual([]);
+    expect(geminiSubagents(A, path.join(os.tmpdir(), 'trace-no-agy-here'))).toEqual([]);
   });
 });
 

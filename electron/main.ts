@@ -42,7 +42,7 @@ import { macScreenLock } from './services/remote/screen-lock';
 import { POWERSHELL, windowsPowerShellEnv } from './services/remote/screen-input';
 import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSession, type HostResult, type SessionEvent } from '../shared/ipc';
 import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironment, hostEnvironment } from './services/cli/discovery';
-import { geminiConversationSince, geminiHome } from './services/cli/gemini-conversations';
+import { geminiConversationSince, geminiHome, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
@@ -1117,7 +1117,7 @@ else app.whenReady().then(() => {
     });
     hub.telemetry.onError = (_run, message) => { hostHealth?.record('telemetry-read-failed'); reportStorageError(message); };
     hub.telemetry.onConversation = (run, conversationId) => manager.notifyConversation(run.runId, conversationId);
-    hub.telemetry.geminiHome = () => geminiHome(); hub.telemetry.findGeminiConversation = (cwd, since, known) => geminiConversationSince(cwd, since, known);
+    hub.telemetry.geminiHome = () => geminiHome(); hub.telemetry.findGeminiConversation = (cwd, since, known) => geminiConversationSince(cwd, since, known); hub.telemetry.findGeminiSubagents = (conversation) => geminiSubagents(conversation);
     // Once, two minutes after starting (it reads Claude Code's older transcripts): each older reply's day.
     const telemetry = hub.telemetry; setTimeout(() => { try { telemetry.backfillDays([process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), ...claudeProfiles.list().map((profile) => claudeProfiles.directory(profile.id))]); } catch { hostHealth?.record('usage-days-backfill-failed'); } }, 120000).unref();
   } catch { /* Live sessions remain available without optional storage integrations. */ }

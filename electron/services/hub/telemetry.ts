@@ -18,6 +18,8 @@ interface Snapshot { key: string; model: string; input: number; output: number; 
   at?: string;
   /** Claude Code compacted the conversation here: no tokens of its own, only what the context holds afterwards (null when it did not say). */
   compacted?: true;
+  /** A subagent's request or reply (Claude Code's subagent transcripts, agy's subagent conversations): the run's tokens, never its model or context. */
+  sub?: true;
   /** A resumed Claude conversation's context and last reply as the run starts (setResumeSource): no tokens of its own. */
   carried?: true;
   /** Tokens the run used outside its CLI's log (a suggested reply Trace asked for, addSuggestion): counted, but never the run's model or context. */
@@ -169,7 +171,11 @@ interface GeminiWatch { run: BuiltInRunningSession; config: CLIEngineConfig; sta
   /** Conversations Gemini CLI already had when the run started, so one of them is never taken for this run's new one. */
   known: Set<string>;
   /** When a terminal's new conversation was last looked for. */
-  looked: number }
+  looked: number;
+  /** Its subagents' conversations (agy writes each to a file of its own), read as the conversation is; when they were last looked for. */
+  subagents: Map<string, GeminiRows>; subLooked: number }
+/** Where one of a Gemini run's conversation files was read to: the rows before `baseline` are not the run's. */
+interface GeminiRows { baseline: number; rows: number; stamp: string }
 /** How often a Gemini run's conversation file is checked, and its new conversation looked for (each look lists agy's conversations). */
 const GEMINI_EVERY = 2000; const GEMINI_FIND_EVERY = 6000;
 export class TelemetryService {
@@ -218,6 +224,8 @@ export class TelemetryService {
   /** Where Gemini CLI keeps its data (null: nowhere, as in most tests), and how a terminal's new conversation is found; main sets both. */
   geminiHome: () => string | null = () => null;
   findGeminiConversation: (cwd: string, since: number, known: ReadonlySet<string>) => string | null = () => null;
+  /** The conversations of a Gemini conversation's subagents, however deep (agy's summary list, geminiSubagents); main sets it. */
+  findGeminiSubagents: (conversation: string) => string[] = () => [];
   private geminiFile(id: string) { const home = this.geminiHome(); return home && UUID.test(id) ? path.join(home, 'conversations', `${id.toLowerCase()}.db`) : null; }
   /** A conversation file's size and times, with its write-ahead log's: a running agy writes there first, and the file itself can stay as it was for a while. */
   private geminiStamp(file: string) { return [file, file + '-wal'].map((name) => { try { const stat = fs.statSync(name); return `${stat.size}:${stat.mtimeMs}`; } catch { return '-'; } }).join('|'); }
@@ -228,7 +236,7 @@ export class TelemetryService {
   startGemini(run: BuiltInRunningSession, config: CLIEngineConfig) {
     const start = Date.now(); const home = this.geminiHome(); let names: string[] = []; try { if (home) names = fs.readdirSync(path.join(home, 'conversations')); } catch { /* No conversations yet. */ }
     const known = new Set(names.filter((name) => name.endsWith('.db') && UUID.test(name.slice(0, -3))).map((name) => name.slice(0, -3).toLowerCase()));
-    const watch: GeminiWatch = { run, config, start, stopped: false, conversation: null, baseline: 0, rows: 0, stamp: '', known, looked: 0 };
+    const watch: GeminiWatch = { run, config, start, stopped: false, conversation: null, baseline: 0, rows: 0, stamp: '', known, looked: 0, subagents: new Map(), subLooked: 0 };
     this.database.prepare('INSERT OR REPLACE INTO metadata(run,value) VALUES(?,?)').run(run.runId, JSON.stringify({ runId: run.runId, sessionId: run.sessionId, engine: 'gemini', model: config.model || 'Gemini CLI default', cwd: run.cwd, timestamp: new Date(start).toISOString() })); this.totals.delete(run.runId);
     this.geminiWatches.set(run.runId, watch);
     if (config.resumeId) this.setGeminiConversation(run.runId, config.resumeId);
@@ -252,14 +260,16 @@ export class TelemetryService {
     if (w.conversation) this.pollGemini(w, true);
     const file = this.geminiFile(id); let baseline = 0;
     if (file && w.known.has(id)) baseline = readGeminiRequests(file, Number.MAX_SAFE_INTEGER)?.rows ?? 0;
-    w.conversation = id; w.baseline = baseline; w.rows = baseline; w.stamp = '';
+    w.conversation = id; w.baseline = baseline; w.rows = baseline; w.stamp = ''; w.subagents = new Map(); w.subLooked = 0;
     try { const record = this.database.prepare('SELECT value FROM metadata WHERE run=?').get(runId); if (record) { this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...JSON.parse(String(record.value)), conversationId: id }), runId); this.totals.delete(runId); } } catch { /* Usage is still counted. */ }
     this.pollGemini(w, true);
   }
   /**
-   * Reads what a Gemini CLI run's conversation gained. Each request is one event, named by its conversation and row, so
-   * a row counts once however often it is read, and for one run only (tally). The last row read is read again: Gemini
-   * CLI can still be adding to it.
+   * Reads what a Gemini CLI run's conversation, and its subagents' conversations, gained. Each request is one event,
+   * named by its conversation and row, so a row counts once however often it is read, and for one run only (tally). The
+   * last row read is read again: Gemini CLI can still be adding to it. A subagent's conversation is found by its parent
+   * in agy's summary list (`parent_conversation_id`, agy 1.5); one that was there before the run counts from the rows it
+   * has when found. The day's totals read every conversation file already, so they count subagents once, apart from this.
    */
   private pollGemini(w: GeminiWatch, force = false) {
     if (this.closed) return;
@@ -275,25 +285,39 @@ export class TelemetryService {
         if ([...this.geminiWatches.values()].some((other) => other !== w && other.conversation === found.toLowerCase())) return;
         this.setGeminiConversation(w.run.runId, found); return;
       }
-      const file = this.geminiFile(w.conversation); if (!file) return;
-      const stamp = this.geminiStamp(file); if (!force && stamp === w.stamp) return;
-      const read = readGeminiRequests(file, Math.max(w.baseline, w.rows - 1)); if (!read) return;
-      let changed = false; const started = localDay(new Date(w.start));
-      const own = !this.writing; if (own) { this.database.exec('BEGIN'); this.writing = true; }
-      try {
-        for (const request of read.requests) {
-          if (request.row < w.baseline) continue;
-          const snapshot: Snapshot = { key: `gemini:${w.conversation}:${request.row}`, model: request.model, input: request.input, output: request.output, cached: request.cached, cacheWrite: 0, reasoning: request.thinking || null, context: null, day: request.at === null ? started : localDay(new Date(request.at * 1000)) };
-          const old = this.select.get(w.run.runId, snapshot.key);
-          if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; if ((['input', 'output', 'cached'] as const).every((key) => prev[key] >= snapshot[key])) continue; for (const key of ['input', 'output', 'cached'] as const) snapshot[key] = Math.max(snapshot[key], prev[key]); }
-          this.upsert.run(w.run.runId, snapshot.key, JSON.stringify(snapshot)); changed = true;
+      let changed = this.geminiRows(w, w.conversation, w, force, false);
+      const now = Date.now();
+      if (force || now - w.subLooked >= GEMINI_FIND_EVERY) {
+        w.subLooked = now;
+        for (const id of this.findGeminiSubagents(w.conversation).map((item) => item.toLowerCase())) if (UUID.test(id) && !w.subagents.has(id)) {
+          const file = this.geminiFile(id); const baseline = file && w.known.has(id) ? readGeminiRequests(file, Number.MAX_SAFE_INTEGER)?.rows ?? 0 : 0;
+          w.subagents.set(id, { baseline, rows: baseline, stamp: '' });
         }
-        if (own) this.database.exec('COMMIT');
-      } catch (error) { if (own) try { this.database.exec('ROLLBACK'); } catch { /* Not open. */ } throw error; }
-      finally { if (own) this.writing = false; }
-      w.rows = read.rows; w.stamp = stamp;
+      }
+      for (const [id, state] of w.subagents) try { changed = this.geminiRows(w, id, state, force, true) || changed; } catch { /* This subagent's file is read again at the next check. */ }
       if (changed) { this.totals.delete(w.run.runId); const usage = this.runUsage(w.run.runId); if (usage) this.publish(usage); }
     } catch { /* Read again at the next check: a file Gemini CLI is replacing, or a busy database. */ }
+  }
+  /** Records what one of a Gemini run's conversation files gained since `state`; whether anything did. */
+  private geminiRows(w: GeminiWatch, conversation: string, state: GeminiRows, force: boolean, sub: boolean): boolean {
+    const file = this.geminiFile(conversation); if (!file) return false;
+    const stamp = this.geminiStamp(file); if (!force && stamp === state.stamp) return false;
+    const read = readGeminiRequests(file, Math.max(state.baseline, state.rows - 1)); if (!read) return false;
+    let changed = false; const started = localDay(new Date(w.start));
+    const own = !this.writing; if (own) { this.database.exec('BEGIN'); this.writing = true; }
+    try {
+      for (const request of read.requests) {
+        if (request.row < state.baseline) continue;
+        const snapshot: Snapshot = { key: `gemini:${conversation}:${request.row}`, model: request.model, input: request.input, output: request.output, cached: request.cached, cacheWrite: 0, reasoning: request.thinking || null, context: null, day: request.at === null ? started : localDay(new Date(request.at * 1000)), ...(sub ? { sub: true as const } : {}) };
+        const old = this.select.get(w.run.runId, snapshot.key);
+        if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; if ((['input', 'output', 'cached'] as const).every((key) => prev[key] >= snapshot[key])) continue; for (const key of ['input', 'output', 'cached'] as const) snapshot[key] = Math.max(snapshot[key], prev[key]); }
+        this.upsert.run(w.run.runId, snapshot.key, JSON.stringify(snapshot)); changed = true;
+      }
+      if (own) this.database.exec('COMMIT');
+    } catch (error) { if (own) try { this.database.exec('ROLLBACK'); } catch { /* Not open. */ } throw error; }
+    finally { if (own) this.writing = false; }
+    state.rows = read.rows; state.stamp = stamp;
+    return changed;
   }
   /** Each run's totals as last read from the database; a run's entry goes when its rows or metadata change. */
   private totals = new Map<string, RunTotals | null>();
@@ -537,7 +561,7 @@ export class TelemetryService {
           const key = `${part.model}\n${part.day}`; const group = totals.groups.get(key) ?? { model: part.model, day: part.day, input: 0, output: 0, cached: 0, cacheWrite: 0 }; totals.groups.set(key, group);
           for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += Math.max(0, part[name] - before[name]); before = part;
         }
-        if (!snapshot.extra) totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
+        if (!snapshot.extra && !snapshot.sub) totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
     }
     this.totals.set(runId, totals); return totals;
   }

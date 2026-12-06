@@ -239,6 +239,20 @@ describe('a Gemini CLI run’s own usage', () => {
     telemetry.close();
   });
 
+  it('counts its subagents’ conversations with the run, never as its model, and the day’s total counts each request once', async () => {
+    const root = home(); const now = new Date(2026, 10, 22, 15); const { telemetry } = service(root); const SUB = THIRD; const OLD = OTHER;
+    // A subagent of the resumed conversation from an earlier run (counted from what it gains), and one this run starts.
+    conversation(root, ID, [row(1000, 100, 0, day(22, 8))]); conversation(root, OLD, [row(400, 40, 0, day(22, 8))]);
+    let subagents: string[] = [OLD]; telemetry.findGeminiSubagents = (parent) => parent === ID ? subagents : [];
+    telemetry.startGemini(run('r1', 's1') as never, { ...seat, resumeId: ID } as never);
+    conversation(root, ID, [row(200, 20, 2, day(22, 9))]); subagents = [OLD, SUB];
+    conversation(root, SUB, [{ data: request({ input: 5000, output: 500 }, 'gemini-4-hydrogen', 0), step: 0, at: day(22, 9) }]); conversation(root, OLD, [row(30, 3, 2, day(22, 9))]);
+    await telemetry.end('r1');
+    expect(telemetry.runUsage('r1')).toMatchObject({ model: NEON, input: 200 + 5000 + 30, output: 20 + 500 + 3 });
+    const logs = new DayUsage(() => [], () => [], () => now, null, () => root); await logs.refresh();
+    expect(logs.totals().gemini).toBe(1100 + 220 + 5500 + 440 + 33);
+    telemetry.close();
+  });
   it('takes a conversation as changed when only its write-ahead log is newer', () => {
     const root = home(); const file = conversation(root, ID, [row(1, 1, 0, day(22, 9))]);
     const before = geminiUsageFiles(root, 0)[0].mtime; const later = new Date(Date.now() + 60_000);
