@@ -26,7 +26,7 @@ import { CLAUDE_MODELS, modelLabel } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
 import { AccountLoginManager } from './services/cli/account-login-manager';
-import { app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
@@ -991,9 +991,16 @@ function createWindow(hidden = false) {
   const current = window;
   // View → Zoom in or out (Ctrl+= or Ctrl+-, the menu hidden) was kept by Chromium for the page and came back at every
   // start, on top of Windows' scaling and Settings → Interface scale, which still read 100%: Trace opened larger or
-  // smaller with nothing saying why. It now lasts until Trace closes; Interface scale is the size that is kept.
+  // smaller with nothing saying why. Those keys now step Interface scale (the menu has no zoom; AccessibilityControls),
+  // and a zoom saved by an older Trace is still undone here.
   current.webContents.once('did-finish-load', () => current.webContents.setZoomLevel(0));
   const owner = current.webContents.id;
+  // Smaller on a laptop's screen follows the display the window is on: told again when it moves to another one, or when
+  // the displays change (a monitor plugged in or out, a lid closed).
+  let builtIn = builtInScreen(current);
+  const recheckScreen = () => { const next = builtInScreen(current); if (next === builtIn) return; builtIn = next; sendToRenderer(IPC_CHANNELS.builtInScreenEvent, next, owner); };
+  current.on('moved', recheckScreen); screen.on('display-metrics-changed', recheckScreen); screen.on('display-added', recheckScreen); screen.on('display-removed', recheckScreen);
+  current.on('closed', () => { screen.removeListener('display-metrics-changed', recheckScreen); screen.removeListener('display-added', recheckScreen); screen.removeListener('display-removed', recheckScreen); });
   current.webContents.on('render-process-gone', (_event, details) => {
     if (details.reason === 'clean-exit') return;
     hostHealth?.record('renderer-process-gone', details.reason, details.exitCode);
@@ -1048,13 +1055,20 @@ function createWindow(hidden = false) {
   current.on('unresponsive', () => hostHealth?.stall('window', 'unresponsive'));
   current.on('responsive', () => hostHealth?.stall('window', 'responsive'));
 }
+/** Whether a window is on the computer's own screen (Electron's Display.internal); null without one, or where Electron does not say. */
+function builtInScreen(target: BrowserWindow | null): boolean | null {
+  if (!target || target.isDestroyed()) return null;
+  const internal: unknown = screen.getDisplayMatching(target.getBounds()).internal; return typeof internal === 'boolean' ? internal : null;
+}
 /**
  * Electron's default menu reloads (Ctrl+R, Ctrl+Shift+R) and closes (Ctrl+W) the window, which stops every channel
- * without asking, and opens DevTools in the installed app. Trace's menu keeps only editing, zoom, full screen and
- * quitting (DevTools in source runs); it stays hidden on Windows and Linux, as before, until Alt is pressed.
+ * without asking, and opens DevTools in the installed app. Trace's menu keeps only editing, full screen and quitting
+ * (DevTools in source runs); it stays hidden on Windows and Linux, as before, until Alt is pressed. It has no zoom: a
+ * menu's keys are taken before the page sees them, even in a field, and Chromium's zoom is not Interface scale. Ctrl+=,
+ * Ctrl+- and Ctrl+0 (Cmd on a Mac) reach the window, which steps Interface scale (AccessibilityControls).
  */
 function applicationMenu(): MenuItemConstructorOptions[] {
-  const view: MenuItemConstructorOptions = { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' } as const])] };
+  const view: MenuItemConstructorOptions = { label: 'View', submenu: [{ role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' } as const])] };
   if (process.platform !== 'darwin') return [{ role: 'editMenu' }, view];
   // No Close Window (Cmd+W); the window's own close button and Quit (Cmd+Q) stay. Quit is Trace's own, so it can ask
   // before cutting off other computers and phones; the system's shutdown and sign-out still quit without asking.
@@ -1690,6 +1704,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const report = windowHealthSchema.parse(payload);
     hostHealth?.recordFromWindow(report.kind, report.ms ?? null, report.detail ?? null); return null;
   });
+  handle(IPC_CHANNELS.builtInScreen, (_owner, payload) => { z.undefined().parse(payload); return builtInScreen(window); });
   handle(IPC_CHANNELS.discoverEngines, async () => (await Promise.all([discoverEngine('claude'), discoverEngine('codex'), discoverEngine('gemini')])).map((engine) => engine.info));
   handle(IPC_CHANNELS.startSession, (owner, payload) => {
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is preparing to install an update.'); refuseDuringScriptUpdate();

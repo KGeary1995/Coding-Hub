@@ -9,6 +9,9 @@ describe('keys in Help', () => {
     expect(draw('F1: open this guide.')).toBe('<kbd>F1</kbd>: open this guide.');
     expect(draw('Ctrl+Shift+P (Cmd+Shift+P): the command menu')).toBe('<kbd>Ctrl+Shift+P</kbd> (<kbd>Cmd+Shift+P</kbd>): the command menu');
   });
+  it('draws the zoom keys, = and -, as key caps too', () => {
+    expect(draw('Ctrl+= and Ctrl+- (Cmd+= on a Mac); Ctrl+0 resets.')).toBe('<kbd>Ctrl+=</kbd> and <kbd>Ctrl+-</kbd> (<kbd>Cmd+=</kbd> on a Mac); <kbd>Ctrl+0</kbd> resets.');
+  });
   it('leaves a Round Table’s finding numbers as words', () => {
     expect(draw('Trace numbers them F1, F2, …; the driver answers FIXED or DECLINED.')).toBe('Trace numbers them F1, F2, …; the driver answers FIXED or DECLINED.');
   });

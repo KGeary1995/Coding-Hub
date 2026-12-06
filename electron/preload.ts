@@ -134,6 +134,12 @@ const host: CodingHubHost = {
     ipcRenderer.on('coding-hub:preview-event', receive);
     return () => ipcRenderer.removeListener('coding-hub:preview-event', receive);
   },
+  builtInScreen: () => ipcRenderer.invoke('coding-hub:built-in-screen'),
+  onBuiltInScreen: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, value: boolean | null) => listener(value);
+    ipcRenderer.on('coding-hub:built-in-screen-event', receive);
+    return () => ipcRenderer.removeListener('coding-hub:built-in-screen-event', receive);
+  },
   onCoachingEvent: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, value: LiveTip) => listener(value);
     ipcRenderer.on('coding-hub:coaching-event', receive);

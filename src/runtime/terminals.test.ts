@@ -74,6 +74,19 @@ describe('WebGL terminals', () => {
   });
 });
 
+describe('the terminals’ font size', () => {
+  afterEach(() => { releaseRemovedTerminals([]); useHubStore.setState({ preferences: DEFAULT_PREFERENCES, builtInScreen: null }); });
+  it('is one smaller on the computer’s own screen and follows the window to a monitor and back', () => {
+    const entry = terminalFor(createSession('claude')) as unknown as { terminal: FakeTerminal };
+    // The host says so once the window has loaded: a terminal already open follows.
+    useHubStore.setState({ builtInScreen: true }); expect(entry.terminal.options.fontSize).toBe(DEFAULT_PREFERENCES.terminalFontSize - 1);
+    useHubStore.setState({ builtInScreen: false }); expect(entry.terminal.options.fontSize).toBe(DEFAULT_PREFERENCES.terminalFontSize);
+    useHubStore.setState({ builtInScreen: true }); expect(entry.terminal.options.fontSize).toBe(DEFAULT_PREFERENCES.terminalFontSize - 1);
+    // Electron cannot tell: by the screen's width, and this test window has none to measure, so as set.
+    useHubStore.setState({ builtInScreen: null }); expect(entry.terminal.options.fontSize).toBe(DEFAULT_PREFERENCES.terminalFontSize);
+  });
+});
+
 describe('a CLI setting the clipboard (OSC 52)', () => {
   afterEach(() => { releaseRemovedTerminals([]); copied.length = 0; });
   const request = btoa('copied text');
