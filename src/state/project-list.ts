@@ -30,6 +30,8 @@ export const channelOn = (session: Session) => session.status === 'running' || s
 /** Another computer's project as a key in `hiddenProjects`. */
 export const syncedKey = (project: Pick<SyncedProject, 'repository'>) => `github:${project.repository}`;
 
+/** A drive root, a share's root, or a home folder (or the folder of them): never a project the folders inside it join. */
+export const container = (key: string) => /^(?:[a-z]:|\/\/[^/]+\/[^/]+)?$|^(?:[a-z]:\/users|\/users|\/home)(?:\/[^/]+)?$/.test(key);
 const newest = (a: string | null, b: string | null) => !a ? b : !b ? a : a > b ? a : b;
 export function buildProjects(sources: ProjectSources): ProjectCard[] {
   const { rootDirectory, worktrees } = sources; const now = sources.now ?? new Date();
@@ -37,15 +39,22 @@ export function buildProjects(sources: ProjectSources): ProjectCard[] {
   const base = (folder: string) => worktrees.find((tree) => within(folder, tree.directory))?.repository ?? folder;
   const cards = new Map<string, ProjectCard>();
   const add = (directory: string) => { const key = clean(directory); if (!cards.has(key)) cards.set(key, { key, name: folderName(directory), directory, open: Boolean(rootDirectory) && key === clean(rootDirectory!), channels: [], running: 0, tasks: { open: 0, review: 0 }, week: { tokens: 0, cost: null, unpriced: 0, runs: 0 }, openedAt: null, lastUsed: null, worktrees: [], synced: null }); return cards.get(key)!; };
-  // The person's own projects stand as they are, a folder inside one too; every other folder joins the deepest project it is in.
+  // The person's own projects stand as they are, a folder inside one too; every other folder joins the deepest one that takes it in.
   for (const directory of [rootDirectory, ...sources.recent]) if (directory) add(directory);
   const channelFolder = (session: Session) => { const folder = channelDirectory(session, rootDirectory); return folder ? base(folder) : null; };
   const records = sources.usage.filter((record) => !record.machine && record.cwd);
   const others = [...sources.channels.map(channelFolder), ...sources.tasks.map((task) => base(task.directory)), ...worktrees.map((tree) => tree.repository), ...new Set(records.map((record) => base(record.cwd)))].filter((folder): folder is string => Boolean(folder));
-  const deepest = (folder: string) => { let found: ProjectCard | null = null; for (const card of cards.values()) if (within(folder, card.directory!) && (!found || card.key.length > found.key.length)) found = card; return found; };
-  for (const folder of [...new Set(others)].sort((a, b) => clean(a).length - clean(b).length)) if (!deepest(folder)) add(folder);
+  /**
+   * Which folders take in the folders inside them: a project opened here (now or among the last MAX_OPENED_AT) and a managed
+   * worktree's repository (a Git repository's top). A folder known only from runs, tasks or channels may be a parent of
+   * projects (a channel once run in the home folder), so it takes in none; nor does a drive root or a home folder.
+   */
+  const roots = new Set([rootDirectory, ...sources.recent, ...Object.keys(sources.openedAt), ...worktrees.map((tree) => tree.repository)].flatMap((folder) => folder && !container(clean(folder)) ? [clean(folder)] : []));
+  const holder = (folder: string) => { const key = clean(folder); let found: ProjectCard | null = null; for (const card of cards.values()) if ((card.key === key || (roots.has(card.key) && within(key, card.key))) && (!found || card.key.length > found.key.length)) found = card; return found; };
+  // Outermost first, so a project opened here is a card before the folders inside it come to it.
+  for (const folder of [...new Set(others)].sort((a, b) => clean(a).length - clean(b).length)) if (!holder(folder)) add(folder);
   // Every folder now has its project; each is looked up once (a long run history repeats a few folders many times).
-  const owners = new Map<string, ProjectCard | null>(); const owner = (folder: string) => { if (!owners.has(folder)) owners.set(folder, deepest(base(folder))); return owners.get(folder)!; };
+  const owners = new Map<string, ProjectCard | null>(); const owner = (folder: string) => { if (!owners.has(folder)) owners.set(folder, holder(base(folder))); return owners.get(folder)!; };
   for (const session of sources.channels) { const folder = channelFolder(session); const card = folder ? owner(folder) : null; if (!card) continue; card.channels.push(session); if (channelOn(session)) card.running++; }
   for (const task of sources.tasks) { const card = owner(task.directory); if (!card) continue; if (task.status === 'review') card.tasks.review++; else if (task.status !== 'done') card.tasks.open++; }
   for (const tree of worktrees) owner(tree.repository)?.worktrees.push({ tree, tasks: sources.tasks.filter((task) => within(task.directory, tree.directory)), channels: sources.channels.filter((session) => { const folder = channelDirectory(session, rootDirectory); return Boolean(folder) && within(folder!, tree.directory); }).length });
