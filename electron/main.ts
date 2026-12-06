@@ -130,6 +130,13 @@ let updateRestart = false;
 let scriptUpdate = false;
 /** Jobs the install script would cut off do not start while it downloads; everything else keeps working. */
 function refuseDuringScriptUpdate() { if (scriptUpdate) throw new HubError('UPDATE_RUNNING', 'Trace is installing an update another computer started. It restarts in a minute or two; try again then.'); }
+/** Changes to Trace's own data (settings, rules, memory, tasks), from the window or a phone, wait out a backup copying it and an update restart. */
+function refuseDataWrite() {
+  if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before changing settings, memory or tasks.');
+  if (updateRestart) throw new HubError('HOST_CLOSING', 'Trace is restarting to install an update. Try again once it has opened.');
+}
+/** The hub's requests that only read: they go on during a backup or an update restart. Every other one changes something. */
+const HUB_READS = ['usage', 'catalog', 'preferences', 'drive-status', 'device-sync-status', 'synced-projects', 'rules-read', 'inventory', 'drive-conflicts', 'memory-list', 'memory-key', 'memory-projects', 'memory-commits', 'memory-entries'];
 let lastFlushSucceeded = false;
 let updates: UpdateService | null = null;
 let projectChecks: ProjectChecks | null = null;
@@ -1134,7 +1141,7 @@ else app.whenReady().then(() => {
   /** A task's status, however it is set (the window, an agent's task tools, the phone): one newly ready for review gets its pull request (task-pr.ts). */
   const setTaskStatus = async (payload: unknown) => {
     // Ready for review pushes a branch: not while a Mac script update would cut it off, from any of them.
-    refuseDuringScriptUpdate();
+    refuseDuringScriptUpdate(); refuseDataWrite();
     const id = (payload as { id?: unknown } | null)?.id; const before = tasks.list().find((task) => task.id === id)?.status;
     const result = await tasks.execute(payload) as Task | null; if (result?.status === 'review' && before !== 'review') void taskPullRequests?.ready(result.id);
     return result;
@@ -1228,7 +1235,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
     // every other preference kept; the window then reads them again, so its Settings does not save an older copy over them.
     settings: () => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot show its settings right now.'); return phoneSettings(hub.preferences()); },
-    changeSettings: (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), change) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); },
+    changeSettings: (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), change) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); },
     add: (engine, chat, like, agent) => addChannel(engine, chat, like, agent), agents: () => customAgents?.looks() ?? [],
     chat: (request) => manager.chatRemote(request),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on
@@ -1271,7 +1278,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     resume: (key) => resumeConversation(key),
     memoryProjects: () => channelProjects(),
     memoryNotes: (project) => { if (!hub) throw new HubError('HUB_STORAGE', 'Memory storage is unavailable on this computer.'); return hub.memory.listLater(project); },
-    writeMemory: (project, title, content) => { if (!hub) throw new HubError('HUB_STORAGE', 'Memory storage is unavailable on this computer.'); hub.execute({ action: 'memory-write', project, title, content, author: 'human' }); },
+    writeMemory: (project, title, content) => { if (!hub) throw new HubError('HUB_STORAGE', 'Memory storage is unavailable on this computer.'); refuseDataWrite(); hub.execute({ action: 'memory-write', project, title, content, author: 'human' }); },
     // The app a channel printed the address of (1.39.0): its address for the channel list, and pictures of it.
     preview: (sessionId) => previewOffers.list().find((offer) => offer.sessionId === sessionId)?.url ?? null,
     previewPicture: (sessionId) => { const offer = previewOffers.list().find((item) => item.sessionId === sessionId); if (!offer) throw new HubError('PREVIEW_UNKNOWN', 'This channel is not running an app Trace can show.'); return appPreview.picture(sessionId, previewOffers.allowed(sessionId, offer.port)); },
@@ -1536,6 +1543,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.updates, (_owner, payload) => updates!.execute(payload));
   handle(IPC_CHANNELS.hub, async (_owner, payload) => {
     if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Local integrations require a writable storage folder.');
+    if (!HUB_READS.includes(String((payload as { action?: unknown } | null)?.action))) refuseDataWrite();
     const signIn = openAtLogin(); const result = await hub.executeAsync(payload);
     // A saved setting takes effect now: the sign-in entry, and the tray (Keep running when the window is closed). The
     // entry only when Open Trace when you sign in changed, so one turned off in Windows' Startup apps stays off.
