@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { conptyOptions, ensureSpawnHelper, ptyProcessEnded, skipConsoleProcessLookup } from './native-pty';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { closeStoppedPty, conptyOptions, ensureSpawnHelper, ptyProcessEnded, skipConsoleProcessLookup } from './native-pty';
 
 describe('node-pty Windows internals Trace relies on', () => {
   it('replaces the console process lookup and reads the exit node-pty has not reported yet', async () => {
@@ -12,6 +12,12 @@ describe('node-pty Windows internals Trace relies on', () => {
     expect(ptyProcessEnded({ _agent: agent })).toBe(false); agent.exitCode = 0; expect(ptyProcessEnded({ _agent: agent })).toBe(true);
     // A POSIX terminal has no such agent: nothing to replace, and no early exit to see.
     expect(() => skipConsoleProcessLookup({})).not.toThrow(); expect(ptyProcessEnded({})).toBe(false); expect(ptyProcessEnded(null)).toBe(false);
+  });
+  it('closes a stopped terminal without the console lookup (stopProcess and the runner both use it)', async () => {
+    const agent = { _getConsoleProcessList: async () => [4242] }; let lookup: number[] | null = null;
+    const pty = { _agent: agent, kill: () => { void agent._getConsoleProcessList().then((pids) => { lookup = pids; }); } };
+    closeStoppedPty(pty); await Promise.resolve(); await Promise.resolve(); expect(lookup).toEqual([]);
+    const posix = { kill: vi.fn() }; closeStoppedPty(posix); expect(posix.kill).toHaveBeenCalledTimes(1);
   });
   it('are still where the installed node-pty keeps them', () => {
     const lib = path.join(path.dirname(createRequire(path.join(process.cwd(), 'package.json')).resolve('node-pty/package.json')), 'lib');
