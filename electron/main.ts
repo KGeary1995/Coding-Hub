@@ -1510,7 +1510,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Local integrations require a writable storage folder.');
     const result = await hub.executeAsync(payload);
     // A saved setting takes effect now: the sign-in entry, and the tray (Keep running when the window is closed).
-    if ((payload as { action?: unknown } | null)?.action === 'save-preferences') { applyLoginItem(true); try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } }
+    const action = (payload as { action?: unknown } | null)?.action; if (action === 'save-preferences' || action === 'update-preferences') { applyLoginItem(true); try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } }
     return result;
   });
   handle(IPC_CHANNELS.openRepository, (owner, payload) => repositoryFiles.open(owner, payload));

@@ -6,7 +6,9 @@ import { execFileSync } from 'node:child_process';
 import { HubService } from './service';
 import { defaultDriveDirectory } from './preferences';
 import { mainStalls } from '../storage/host-health';
-import { DEFAULT_PREFERENCES, type MemoryNote } from '../../../shared/hub';
+import { DEFAULT_PREFERENCES, type HubPreferences, type MemoryNote, type UsageRecord } from '../../../shared/hub';
+import { SYNC_FOLDER } from './device-sync';
+import type { TelemetryService } from './telemetry';
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const step of cleanup.splice(0)) await step(); });
@@ -92,6 +94,24 @@ describe('the Drive folder of a computer with no saved preferences', () => {
   });
 });
 
+describe('saving some settings', () => {
+  // A window saved its whole copy, up to a minute old, so a setting synced from another computer meanwhile was put back.
+  it('changes only the given settings on top of the saved ones, and answers with the result', () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const service = new HubService(path.join(root, 'hub'));
+    cleanup.push(() => { service.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    service.execute({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, prices: [], limitWarning: 70 } });
+    // Synced from another computer after the window read its copy.
+    service.execute({ action: 'save-preferences', preferences: { ...service.preferences(), terminalFontSize: 17 } });
+    const saved = service.execute({ action: 'update-preferences', changes: { guideSeen: true }, unset: ['limitWarning'] }) as HubPreferences;
+    expect(saved).toMatchObject({ terminalFontSize: 17, guideSeen: true }); expect(saved.limitWarning).toBeUndefined(); expect(service.preferences()).toEqual(saved);
+    // A value the settings do not allow, an unknown setting, or unsetting a required one is refused, and nothing changes.
+    expect(() => service.execute({ action: 'update-preferences', changes: { terminalFontSize: 99 } })).toThrow(); expect(() => service.execute({ action: 'update-preferences', changes: { other: 1 } })).toThrow();
+    expect(() => service.execute({ action: 'update-preferences', changes: {}, unset: ['driveDirectory'] })).toThrow(); expect(service.preferences()).toEqual(saved);
+    // With none saved yet, the defaults are the base.
+    fs.rmSync(service.preferencesPath); expect(service.execute({ action: 'update-preferences', changes: { advancedTools: true } })).toMatchObject({ advancedTools: true, terminalFontSize: DEFAULT_PREFERENCES.terminalFontSize });
+  });
+});
+
 describe('device sync from the hub', () => {
   it('publishes this computer’s usage at once for Sync now and when Trace quits, and at most every few minutes otherwise', () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -100,6 +120,29 @@ describe('device sync from the hub', () => {
     sync.mockClear(); service.close(); expect(sync).toHaveBeenCalledWith(true);
     // A failure at quit does not stop the rest of closing.
     sync.mockImplementation(() => { throw new Error('Drive gone'); }); expect(() => service.close()).not.toThrow();
+  });
+  /** A hub syncing between computers through a temporary Drive folder, with `list` standing in for its usage store. */
+  function syncing(list: () => UsageRecord[]) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const drive = path.join(root, 'drive'); fs.mkdirSync(drive);
+    const service = new HubService(path.join(root, 'hub')); cleanup.push(() => { service.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    service.execute({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, prices: [], driveDirectory: drive, syncDevices: true } });
+    service.telemetry = { list, close: () => {} } as unknown as TelemetryService;
+    return { service, usage: (suffix: string) => path.join(drive, SYNC_FOLDER, 'usage', service.devices.machine.id + suffix) };
+  }
+  const run = (runId: string, engine: UsageRecord['engine']): UsageRecord => ({ runId, sessionId: 's', engine, model: 'm', cwd: '/p', timestamp: new Date().toISOString(), input: 10, output: 5, cached: 0, cacheWrite: 0, reasoning: null, context: null, cost: null });
+  // 1.58.1 gave Gemini runs their own file, but the hub filtered them out before device sync saw them.
+  it('shares Gemini CLI runs with the other computers, in their own file', () => {
+    const { service, usage } = syncing(() => [run('run-c', 'claude'), run('run-g', 'gemini')]);
+    service.execute({ action: 'device-sync-now' });
+    const read = (suffix: string) => (JSON.parse(fs.readFileSync(usage(suffix), 'utf8')) as { value: UsageRecord[] }).value.map((record) => record.runId);
+    expect(read('.json')).toEqual(['run-c']); expect(read('.gemini.json')).toEqual(['run-g']);
+  });
+  it('keeps this computer’s shared usage when its usage store could not be opened', () => {
+    const { service, usage } = syncing(() => [run('run-c', 'claude')]);
+    service.execute({ action: 'device-sync-now' }); const before = fs.readFileSync(usage('.json'), 'utf8');
+    // A locked or damaged usage.db leaves the hub without telemetry: before, an empty list was published over the history.
+    service.telemetry = null; service.execute({ action: 'device-sync-now' });
+    expect(fs.readFileSync(usage('.json'), 'utf8')).toBe(before);
   });
   it('labels the device sync in the 30-second tick for the stall record', async () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const service = new HubService(path.join(root, 'hub'));

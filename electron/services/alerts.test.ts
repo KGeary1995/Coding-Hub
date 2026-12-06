@@ -36,6 +36,17 @@ describe('usage warnings', () => {
     expect(usageAlerts(today(0), [claude(90, null as unknown as string)], {}, warned)).toHaveLength(1);
     expect(usageAlerts({ ...today(0), day: '2026-11-09' }, [claude(90, null as unknown as string)], {}, warned)).toHaveLength(1);
   });
+  // Before, the default sign-in and a profile on the same account each warned.
+  it('warns once for an account read twice: the default sign-in and a profile signed in to the same account', () => {
+    const profile = (name: string, usedPercent = 90): PlanLimits => ({ ...claude(usedPercent), account: name });
+    // Known to be the same account (the default is signed in as the Work profile's account): the profile's warning stands.
+    expect(usageAlerts(today(0), [{ ...claude(90), signedInAs: 'Work' }, profile('Work')], {}, new Set()).map((alert) => alert.title)).toEqual(['90% of the Claude (Work) week limit used']);
+    // Not known: the same shares and reset times in one check are taken for the same account.
+    expect(usageAlerts(today(0), [claude(90), profile('Work')], {}, new Set())).toHaveLength(1);
+    // Other accounts still warn each.
+    expect(usageAlerts(today(0), [{ ...claude(90), signedInAs: 'me@example.com' }, profile('Work', 95)], {}, new Set())).toHaveLength(2);
+    expect(usageAlerts(today(0), [claude(90), { ...claude(90), engine: 'codex' }], {}, new Set())).toHaveLength(2);
+  });
   it('warns about a window that resets at the same hour on a later day (a reset with no date)', () => {
     const warned = new Set<string>();
     expect(usageAlerts(today(0), [claude(85, '11pm')], {}, warned)).toHaveLength(1); expect(usageAlerts(today(0), [claude(86, '10:59pm')], {}, warned)).toEqual([]);
