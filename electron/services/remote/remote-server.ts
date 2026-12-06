@@ -144,16 +144,11 @@ const subscribeSchema = z.object({ endpoint: z.string().max(2048), expirationTim
 /** At most one alert per channel and kind in this window, so a CLI that keeps asking does not flood the phone. */
 const ALERT_INTERVAL = 20000;
 type Device = z.infer<typeof deviceSchema>;
+/** `autoLink`: the switch of Link my computers automatically, removed on 2026-12-06: kept only so an older remote.json still reads. */
 const settingsSchema = z.object({ enabled: z.boolean(), autoLink: z.boolean().optional() }).strict();
 const pairSchema = z.object({ code: z.string().min(1).max(40), name: z.string().max(200), machineId: z.uuid().optional() }).strict();
-const autoLinkSchema = z.object({ name: z.string().max(200), machineId: z.uuid() }).strict();
-/**
- * Computers removed here, by the machine id they sent: Trace on such a computer links again only with a code. The id is
- * the caller's own word, so a program that makes up a new one is not stopped by this; `onAutoLinked` is what shows it.
- * A file of its own, so an older Trace still reads remote.json.
- */
-const UNLINKED_FILE = 'remote-unlinked.json'; const UNLINKED_MAX = 200;
-const unlinkedSchema = z.array(z.uuid()).max(UNLINKED_MAX);
+/** What another computer is told when it asks to link without a code (an older Trace's auto-link): a code is always needed (owner's decision, 2026-12-06). */
+const LINK_NEEDS_CODE = 'Linking needs a code. Make one in Settings → Phone and computers on one computer, and enter it on the other.';
 /** A waiting prompt's text as phones and linked computers get it: a whole shell command can be kilobytes (linked computers take 2,000 characters). */
 const ATTENTION_LIMIT = 1000; const ALERT_BODY = 200;
 /** A phone's size on a channel no stream of it follows any more is given back after this (a reconnect takes about 2 s). */
@@ -213,9 +208,8 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
  * The phone remote. It listens only on this computer (127.0.0.1); a phone reaches it through `tailscale serve`, which
  * adds HTTPS and admits only devices on the person's tailnet. On top of that every request needs a device key, given
  * once to a phone that presents a short-lived pairing code shown on this computer. Only key hashes are stored, and a
- * key can be revoked at any time. With Link my computers automatically on (the default), another computer Tailscale says
- * is signed in to the same login gets a computer's key without a code (`owner`); this computer is told each time
- * (`onAutoLinked`), and Trace on a computer removed here needs a code again. A phone can read channel output, type into running CLIs and use chat channels; it
+ * key can be revoked at any time. Another computer links only with a code made for computers here, never by its
+ * Tailscale login alone (owner's decision, 2026-12-06). A phone can read channel output, type into running CLIs and use chat channels; it
  * starts, stops, restarts or adds channels only once the person allows that for it (`canRun`, off by default). Another
  * of the person's computers, linked with a code made for computers, can always do those; phones see linked computers'
  * channels through this one (RemoteRelay).
@@ -257,8 +251,6 @@ export class RemoteServer {
    * call this computer directly when that one is off, so these origins are allowed alongside this computer's own.
    */
   allowedOrigins: () => string[] = () => [];
-  /** A computer linked itself without a code (see `owner`): the person here is told, so one they do not know is seen. */
-  onAutoLinked: (name: string, machineId: string) => void = () => {};
   /** A start still listening: a second start (startup and a toggle at once) or a stop waits for it. */
   private starting: Promise<void> | null = null; private stopping: Promise<void> | null = null;
   /** When each device last wrote a handoff. */
@@ -327,15 +319,6 @@ export class RemoteServer {
   private saveDevices(devices: Device[]) { save(this.root, 'remote-devices.json', devicesSchema.parse(devices)); }
   private settings() { return load(this.root, 'remote.json', settingsSchema, { enabled: false }); }
   get enabled() { return this.settings().enabled; }
-  /** On unless turned off: the person's own computers link without a code (see `owner`). */
-  get autoLink() { return this.settings().autoLink ?? true; }
-  setAutoLink(autoLink: boolean) { save(this.root, 'remote.json', { ...this.settings(), autoLink }); return this.status(); }
-  private unlinked(): string[] { return load(this.root, UNLINKED_FILE, unlinkedSchema, []); }
-  /** Adds a removed computer to the list, or takes it off once it is linked with a code; written only when it changes. */
-  private setUnlinked(machineId: string, removed: boolean) {
-    const list = this.unlinked(); if (list.includes(machineId) === removed) return;
-    save(this.root, UNLINKED_FILE, removed ? [...list, machineId].slice(-UNLINKED_MAX) : list.filter((id) => id !== machineId));
-  }
 
   async setEnabled(enabled: boolean) { save(this.root, 'remote.json', { ...this.settings(), enabled }); if (enabled) await this.start(); else await this.stop(); }
   async start() {
@@ -473,8 +456,6 @@ export class RemoteServer {
     const devices = this.devices(); const device = devices.find((item) => item.id === id); if (!device) throw new HubError('REMOTE_DEVICE', 'That phone is no longer paired.');
     // A linked computer's phones were given keys here through it (relayKey `<its id>:<phone>`): they go with it.
     const removed = new Set([id, ...devices.filter((item) => item.relayKey?.startsWith(id + ':')).map((item) => item.id)]);
-    // Trace on a computer removed here does not link itself again: Remove means a code is needed (see `owner`).
-    if (device.kind === 'computer' && device.machineId) this.setUnlinked(device.machineId, true);
     this.saveDevices(devices.filter((item) => !removed.has(item.id)));
     this.dropped(removed);
     // A phone of this computer was given keys on linked computers through this one: ask them to forget those too.
@@ -497,7 +478,7 @@ export class RemoteServer {
   status(): RemoteStatus {
     const base = this.tailscale.serving && this.tailscale.host ? `https://${this.tailscale.host}/` : null;
     const pairing = this.pairing && this.pairing.expires > Date.now() ? { code: this.pairing.code, url: (base ?? `http://127.0.0.1:${this.port}/`) + PAIRING_PREFIX + this.pairing.code, expiresAt: new Date(this.pairing.expires).toISOString(), kind: this.pairing.kind } : null;
-    return { enabled: this.enabled, listening: Boolean(this.server), port: this.port, url: base, error: this.error, tailscale: this.tailscale, pairing, serveProblem: this.tailscale.serving ? null : this.serveProblem, autoLink: this.autoLink,
+    return { enabled: this.enabled, listening: Boolean(this.server), port: this.port, url: base, error: this.error, tailscale: this.tailscale, pairing, serveProblem: this.tailscale.serving ? null : this.serveProblem,
       devices: this.devices().map(({ id, name, createdAt, lastSeen, push, kind, canRun }): RemoteDevice => ({ id, name, createdAt, lastSeen, notifications: Boolean(push), kind: kind ?? 'phone', canRun: kind === 'computer' || canRun === true })) };
   }
 
@@ -770,17 +751,14 @@ export class RemoteServer {
     return { token, device: { id: device.id, name: device.name, kind }, ...(kind === 'computer' && this.identity ? { computer: this.identity } : {}) };
   }
   /**
-   * The request came through `tailscale serve` from a computer signed in to the same Tailscale login as this one.
-   * Serve removes any Tailscale-User-* headers the sender wrote and sets its own from the tailnet's record of who is
-   * connecting; it sets none for tagged devices or Funnel (refused in `handle`). It says nothing of the device type, so
-   * a phone on that login can ask too, and a program on this computer can call the loopback port with the header
-   * written in (one run by the person can read Trace's keys anyway). Hence each auto-link is shown here
-   * (`onAutoLinked`), and Trace on a computer removed here (the same machine id) is refused until it links with a code
-   * (`unlinked`). A caller that sends a new machine id is not refused: only the notification shows it.
+   * The request came through `tailscale serve` from a device signed in to the same Tailscale login as this one: Serve
+   * sets that header itself (none for tagged devices or Funnel). It is only good enough to say who this computer is
+   * (/api/hello), so the person's computers list each other to link with a code: a phone on that login, or a program on
+   * this computer writing the header to the loopback port, could ask too, so it never gives a key.
    */
   private owner(request: http.IncomingMessage) {
     const login = request.headers['tailscale-user-login'];
-    return this.autoLink && this.tailscale.serving && Boolean(this.tailscale.login) && typeof login === 'string' && login.trim().toLowerCase() === this.tailscale.login;
+    return this.tailscale.serving && Boolean(this.tailscale.login) && typeof login === 'string' && login.trim().toLowerCase() === this.tailscale.login;
   }
   private device(request: http.IncomingMessage): Device | null {
     const header = request.headers.authorization; if (!header?.startsWith('Bearer ')) return null;
@@ -837,26 +815,15 @@ export class RemoteServer {
       // Full since the code was made: the code is kept, to use again once one is removed.
       if (this.devices().filter((item) => !(machineId && item.kind === 'computer' && item.machineId === machineId)).length >= 20) return this.send(response, 409, { error: 'Up to 20 phones and computers can be paired. Remove one on the computer, then enter the code again.' });
       this.pairing = null;
-      // Linked with a code: a computer removed before may link itself again from now on.
-      if (machineId) this.setUnlinked(machineId, false);
       return this.send(response, 200, this.issue(pairing.kind, parsed.data.name, machineId));
     }
-    // The person's other computers find this one on the tailnet and link to it without a code (see `owner`).
+    // The person's other computers find this one on the tailnet, to link to it with a code (see `owner`).
     if (request.method === 'GET' && url.pathname === '/api/hello') {
-      if (!this.owner(request) || !this.identity) return this.send(response, 403, { error: 'Link with a code from Settings → Other computers.' });
+      if (!this.owner(request) || !this.identity) return this.send(response, 403, { error: LINK_NEEDS_CODE });
       return this.send(response, 200, { computer: this.identity });
     }
-    if (request.method === 'POST' && url.pathname === '/api/auto-link') {
-      if (!this.owner(request)) return this.send(response, 403, { error: 'Link with a code from Settings → Other computers.' });
-      const parsed = autoLinkSchema.safeParse(await this.body(request));
-      if (!parsed.success || parsed.data.machineId === this.identity?.id) return this.send(response, 400, { error: 'Not a computer to link.' });
-      if (this.unlinked().includes(parsed.data.machineId)) return this.send(response, 403, { error: 'This computer was removed there. Link it with a code from Settings → Other computers.' });
-      const others = this.devices().filter((item) => !(item.kind === 'computer' && item.machineId === parsed.data.machineId));
-      if (others.length >= 20) return this.send(response, 409, { error: 'Up to 20 phones and computers can be paired. Remove one first.' });
-      const linked = this.issue('computer', parsed.data.name, parsed.data.machineId);
-      try { this.onAutoLinked(linked.device.name, parsed.data.machineId); } catch { /* Telling the person must not undo the link. */ }
-      return this.send(response, 200, linked);
-    }
+    // An older Trace asking to link without a code: refused, whoever asks (it keeps listing this computer to link with one).
+    if (request.method === 'POST' && url.pathname === '/api/auto-link') return this.send(response, 403, { error: LINK_NEEDS_CODE });
     if (!url.pathname.startsWith('/api/')) return this.send(response, 404, { error: 'Not found.' });
     const device = this.device(request); if (!device) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
     const kind: RemoteDeviceKind = device.kind ?? 'phone';

@@ -305,10 +305,9 @@ describe('linked computers', () => {
     pc.server.revoke(pc.server.status().devices.find((device) => device.kind === 'computer')!.id);
     for (let i = 0; i < 400 && link.status()[0].linked; i++) await new Promise((resolve) => setTimeout(resolve, 25));
     expect(link.status()).toEqual([expect.objectContaining({ id: PC, linked: false, connected: false, error: 'Removed on Obsidian-Halo. Enter a code from Obsidian-Halo to link again.' })]);
-    // After a restart the dead key is gone, not retried: the computer is just not linked, and is not auto-linked.
+    // After a restart the dead key is gone, not retried: the computer is just not linked.
     const restarted = make(); cleanup.push(() => restarted.stop()); restarted.start();
     expect(restarted.status()).toEqual([expect.objectContaining({ id: PC, linked: false })]);
-    expect(fs.readFileSync(path.join(root, 'linked-computers-declined.json'), 'utf8')).toContain(PC);
     // A new code links it again straight from that row.
     await restarted.link(PC, pc.server.pair('computer').pairing!.code);
     expect(restarted.status()).toEqual([expect.objectContaining({ id: PC, linked: true, error: null })]);
@@ -449,33 +448,26 @@ describe('linked computers', () => {
     expect(linkableAddress(null)).toBeNull();
   });
 
-  it('finds the person\'s computers on the tailnet and links them without a code, but not one they unlinked', async () => {
+  it('finds the person\'s computers on the tailnet to link with a code, and never links one without it', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
     pc.server.tailscale = { ...pc.server.tailscale, host: 'pc.example.ts.net', serving: true, login: 'person@example.com' };
     // Tailscale Serve writes who is connecting; here the requests come from the same login.
-    let login = 'someone@else.com';
-    const serve: typeof fetch = (input, init) => fetch(input, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), 'Tailscale-User-Login': login } });
+    let login = 'someone@else.com'; const asked: string[] = [];
+    const serve: typeof fetch = (input, init) => { asked.push(String(input)); return fetch(input, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), 'Tailscale-User-Login': login } }); };
     // Not in Drive at all (the Drive folders differ): found only through Tailscale.
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }, serve);
     mac.peers = async () => [pc.url]; cleanup.push(() => mac.stop());
 
     // Another person's login gets nothing, not even the computer's name.
-    await mac.autoLink(); expect(mac.status()).toEqual([]); expect(pc.server.status().devices).toEqual([]);
-    login = 'person@example.com'; await mac.autoLink();
-    expect(mac.status()[0]).toMatchObject({ id: PC, name: 'Obsidian-Halo', linked: true });
+    await mac.discover(); expect(mac.status()).toEqual([]); expect(pc.server.status().devices).toEqual([]);
+    // The same login: listed, to link with a code, but not linked, and no key is asked for.
+    login = 'person@example.com'; await mac.discover();
+    expect(mac.status()).toEqual([expect.objectContaining({ id: PC, name: 'Obsidian-Halo', linked: false })]);
+    expect(pc.server.status().devices).toEqual([]); expect(asked.some((url) => url.endsWith('api/auto-link'))).toBe(false);
+    // A code made there links it.
+    await mac.link(PC, pc.server.pair('computer').pairing!.code); expect(mac.status()[0].linked).toBe(true);
     expect(pc.server.status().devices).toEqual([expect.objectContaining({ name: 'MacBook', kind: 'computer' })]);
     await until(() => mac.status()[0].connected && mac.status()[0].channels.length === 1, 'the stream');
-
-    // Unlinked by the person: still listed, never linked again by itself, and a code links it again.
-    await mac.unlink(PC); await mac.autoLink();
-    expect(mac.status()[0]).toMatchObject({ id: PC, linked: false }); expect(pc.server.status().devices).toEqual([]);
-    await mac.link(PC, pc.server.pair('computer').pairing!.code); expect(mac.status()[0].linked).toBe(true);
-    await mac.unlink(PC);
-
-    // With auto-link off there, it is listed only once linked with a code.
-    pc.server.setAutoLink(false); const other = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }, serve);
-    other.peers = async () => [pc.url]; cleanup.push(() => other.stop());
-    await other.autoLink(); expect(other.status()).toEqual([]);
   });
 
   it('passes a linked computer’s chat channels to this window’s tab and this computer’s phones, and their requests back', async () => {
@@ -533,7 +525,7 @@ describe('linked computers', () => {
     // Before this computer's tailnet is known, an unlinked computer is offered where Drive says.
     expect(mac.status().find((item) => item.id === SPARE)?.url).toBe('https://spare.tail9999.ts.net/');
     // Tailscale lists the PC under a new name: its key moves there; the other tailnet's names are no longer offered or asked.
-    mac.peers = async () => ['https://pc2.tail1234.ts.net/']; await mac.autoLink();
+    mac.peers = async () => ['https://pc2.tail1234.ts.net/']; await mac.discover();
     expect(mac.status().find((item) => item.id === SPARE)?.url).toBeNull();
     expect(asked.some((url) => url.includes('tail9999'))).toBe(false);
     expect(mac.access(PC)?.url).toBe('https://pc2.tail1234.ts.net/');
@@ -579,12 +571,12 @@ describe('linked computers', () => {
     const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input); asked.push(`${url} ${new Headers(init?.headers).get('Authorization') ?? ''}`.trim());
       if (url.endsWith('api/hello')) return new Response(JSON.stringify({ computer: { id: PC, name: 'Obsidian-Halo' } }));
-      if (url.endsWith('api/pair') || url.endsWith('api/auto-link')) return new Response(JSON.stringify({ token, device: { kind: 'computer' }, computer: { id: PC } }));
+      if (url.endsWith('api/pair')) return new Response(JSON.stringify({ token, device: { kind: 'computer' }, computer: { id: PC } }));
       return new Response('{}');
     }) as typeof fetch;
     const mac = new LinkedComputers(root, () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: 'https://pc.tail1234.ts.net/' }], () => {}, quiet, fetcher); cleanup.push(() => mac.stop());
     await expect(mac.link(PC, 'CODE123456')).rejects.toMatchObject({ code: 'LINK_LIMIT' });
-    mac.peers = async () => ['https://pc.tail1234.ts.net/']; await mac.autoLink();
+    mac.peers = async () => ['https://pc.tail1234.ts.net/']; await mac.discover();
     expect(asked).toEqual(['https://pc.tail1234.ts.net/api/hello']);
     // With room again, a key in a format this Trace cannot use is given back to the computer that made it.
     await mac.unlink(id(0)); asked.length = 0;
@@ -614,7 +606,7 @@ describe('linked computers', () => {
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => advertised, () => {}, quiet, (async (input: string | URL | Request) => { asked.push(String(input)); return new Response('{}', { status: 503 }); }) as typeof fetch);
     cleanup.push(() => mac.stop()); mac.tailnet = () => 'tail1234.ts.net';
     expect(mac.status().find((item) => item.id === SPARE)?.url).toBeNull(); expect(mac.status().find((item) => item.id === PC)?.url).toBe('https://pc.tail1234.ts.net/');
-    await mac.autoLink(); await expect(mac.link(SPARE, '123456')).rejects.toMatchObject({ code: 'LINK_ADDRESS' });
+    await mac.discover(); await expect(mac.link(SPARE, '123456')).rejects.toMatchObject({ code: 'LINK_ADDRESS' });
     expect(asked.some((url) => url.includes('tail9999'))).toBe(false); expect(asked).toContain('https://pc.tail1234.ts.net/api/hello');
   });
 

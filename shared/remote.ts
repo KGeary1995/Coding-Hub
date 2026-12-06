@@ -95,8 +95,6 @@ export interface RemoteStatus {
   pairing: { code: string; url: string; expiresAt: string; kind: RemoteDeviceKind } | null;
   /** Why the last `tailscale serve` failed, until HTTPS on the tailnet works. */
   serveProblem: ServeProblem | null;
-  /** The person's other computers on the same Tailscale login link with this one without a code. */
-  autoLink: boolean;
 }
 /**
  * What stopped Tailscale HTTPS: `certificates` (HTTPS certificates or MagicDNS are off for the tailnet), `approve`
@@ -114,7 +112,6 @@ export type RemoteRequest =
   /** `automatic` retries after the person returns from Tailscale's settings: no confirmation and no page opened. */
   | { action: 'remote-serve'; automatic?: boolean }
   | { action: 'remote-open-tailscale' }
-  | { action: 'remote-auto-link'; enabled: boolean }
   /** Lets a paired phone start, stop, restart and add channels, or takes that away. */
   | { action: 'remote-can-run'; id: string; canRun: boolean };
 /**

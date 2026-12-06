@@ -44,8 +44,7 @@ export function OtherComputersCard() {
         hints share a box so they stand 4 px apart, not the card's 12 px plus 4 (ui.css). */}
     <div><p className="ui-hint ui-help-line">They connect over Tailscale, and each link's key stays on this computer.<HelpTip label="Help: how computers find each other" text="Computers find each other on your tailnet and through the Drive sync folder." /></p>
     <p className="ui-hint">A phone paired with either computer sees the channels of both.</p></div>
-    <label className="ui-check"><input type="checkbox" checked={remote?.autoLink ?? true} disabled={busy || !remote} onChange={(event) => { const enabled = event.target.checked; void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-auto-link', enabled }))); }} />Link my computers automatically</label>
-    <p className="ui-hint">Your computers on Tailscale ({remote?.tailscale.login ?? 'not known yet'}) link without a code when both have this on.</p>
+    <p className="ui-hint">To link two computers, make a code in Settings → Phone and computers on one of them and enter it on the other.</p>
     {!computers.length && <div className="ui-empty"><Monitor aria-hidden="true" /><h4>No other computers yet</h4><p>On each computer, turn on Phone access with Tailscale HTTPS; computers on your Tailscale account appear here within a minute.</p></div>}
     {computers.length > 0 && <ul className="ui-list linked-computers" aria-label="Other computers">{computers.map((computer) => <li key={computer.id} className="ui-row">
       <div className="ui-row-main"><strong>{computer.name}</strong>
@@ -84,7 +83,7 @@ export function OtherComputersCard() {
       {!ready && !share.enabled && <p className="ui-hint">Set up Phone access with Tailscale HTTPS above first.</p>}
     </section>}
     {/* What is only how to: what each computer needs, kept closed until asked for (docs/design/midnight, section 7). */}
-    <HowThisWorks><p>The other computer reaches this one the same way your phone does. Shared and tagged devices still need a code, and a computer you unlink stays unlinked until you link it with a code.</p>{share?.supported && <p>To share this screen, this computer must be on, awake and unlocked. A Trace icon by the clock shows while someone is watching, with <strong>Disconnect</strong>.</p>}</HowThisWorks>
+    <HowThisWorks><p>The other computer reaches this one the same way your phone does. Every link needs a code made on the computer being linked to, and a computer you unlink stays unlinked until you link it with a new code.</p>{share?.supported && <p>To share this screen, this computer must be on, awake and unlocked. A Trace icon by the clock shows while someone is watching, with <strong>Disconnect</strong>.</p>}</HowThisWorks>
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
   </article>;
 }

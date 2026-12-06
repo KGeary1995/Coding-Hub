@@ -139,41 +139,26 @@ describe('phone remote', () => {
     expect(server.status().devices).toHaveLength(1); expect(server.status().pairing).toBeNull();
   });
 
-  it('links the person\'s own computers without a code only when Tailscale Serve vouches for the same login', async () => {
-    const { server, root } = await remote(); await server.setEnabled(true); server.identity = { id: '11111111-1111-4111-8111-111111111111', name: 'Desk' };
+  it('never links a computer without a code: Tailscale Serve vouching for the same login only lets it say who it is', async () => {
+    const { server } = await remote(); await server.setEnabled(true); server.identity = { id: '11111111-1111-4111-8111-111111111111', name: 'Desk' };
     const MACHINE = '6f1c2b9e-1d2a-4c3b-8e4f-5a6b7c8d9e0f'; const me = { 'Tailscale-User-Login': 'Person@Example.com' };
     const hello = (headers: Record<string, string>) => fetch(base(server) + '/api/hello', { headers });
-    const autoLink = (headers: Record<string, string>, machineId = MACHINE) => fetch(base(server) + '/api/auto-link', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ name: 'Laptop', machineId }) });
-    const shown: string[][] = []; server.onAutoLinked = (name, machineId) => { shown.push([name, machineId]); };
+    const autoLink = (headers: Record<string, string>) => fetch(base(server) + '/api/auto-link', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ name: 'Laptop', machineId: MACHINE }) });
     // Not serving on the tailnet, or no login known: nobody is vouched for.
-    expect((await hello(me)).status).toBe(403); expect((await autoLink(me)).status).toBe(403);
+    expect((await hello(me)).status).toBe(403);
     server.tailscale = { ...server.tailscale, host: 'desk.example.ts.net', serving: true, login: 'person@example.com' };
     // Someone else's login, a tagged device or a request without Serve's header, and Funnel traffic, are refused.
     const strangers: Record<string, string>[] = [{}, { 'Tailscale-User-Login': 'someone@else.com' }, { ...me, 'Tailscale-Funnel-Request': '?1' }];
-    for (const headers of strangers) { expect((await hello(headers)).status).toBe(403); expect((await autoLink(headers)).status).toBe(403); }
+    for (const headers of strangers) expect((await hello(headers)).status).toBe(403);
     expect(await (await hello(me)).json()).toEqual({ computer: { id: '11111111-1111-4111-8111-111111111111', name: 'Desk' } });
-    // Its own identity is not a computer to link. (Serve says nothing of the device type: whatever asks gets a computer's key.)
-    expect((await autoLink(me, '11111111-1111-4111-8111-111111111111')).status).toBe(400); expect(shown).toEqual([]);
-    const response = await autoLink(me); expect(response.status).toBe(200);
-    const body = await response.json() as { token: string; device: { kind: string }; computer: { id: string } };
-    expect(body.device.kind).toBe('computer'); expect(body.computer.id).toBe('11111111-1111-4111-8111-111111111111');
-    expect((await fetch(base(server) + '/api/channels', { headers: { Authorization: `Bearer ${body.token}` } })).status).toBe(200);
-    expect(fs.readFileSync(path.join(root, 'remote-devices.json'), 'utf8')).not.toContain(body.token);
-    // Linking again replaces the key rather than adding a second one.
-    await autoLink(me); expect(server.status().devices.filter((device) => device.kind === 'computer')).toHaveLength(1);
-    // The person here is told each time a computer links itself.
-    expect(shown).toEqual([['Laptop', MACHINE], ['Laptop', MACHINE]]);
-    // Removed here, Trace there (the same machine id) needs a code again; linked with a code, it may link itself again.
-    server.revoke(server.status().devices[0].id);
-    const refused = await autoLink(me); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: 'This computer was removed there. Link it with a code from Settings → Other computers.' });
-    expect(server.status().devices).toEqual([]); expect(shown).toHaveLength(2);
-    // The id is the caller's word: one that sends a new id is not refused, and only the notification shows it.
-    const other = '7a2d3c4b-5e6f-4a1b-9c8d-0e1f2a3b4c5d'; expect((await autoLink(me, other)).status).toBe(200); expect(shown.at(-1)).toEqual(['Laptop', other]);
-    server.revoke(server.status().devices[0].id);
-    await computer(server); expect((await autoLink(me)).status).toBe(200);
-    // Turned off, a code is needed again; turning phone access off and on keeps the choice.
-    expect(server.setAutoLink(false).autoLink).toBe(false); expect((await autoLink(me)).status).toBe(403);
-    await server.setEnabled(false); await server.setEnabled(true); expect(server.autoLink).toBe(false);
+    // An older Trace's auto-link (or any program on that login) gets no key, and is told how to link.
+    for (const headers of [me, ...strangers.slice(0, 2)]) {
+      const refused = await autoLink(headers); expect(refused.status).toBe(403);
+      expect(await refused.json()).toEqual({ error: 'Linking needs a code. Make one in Settings → Phone and computers on one computer, and enter it on the other.' });
+    }
+    expect(server.status().devices).toEqual([]); expect(server.status()).not.toHaveProperty('autoLink');
+    // A code made here still links it.
+    const token = await computer(server); expect((await fetch(base(server) + '/api/channels', { headers: { Authorization: `Bearer ${token}` } })).status).toBe(200);
   });
 
   it('drops a pairing code after ten wrong tries', async () => {

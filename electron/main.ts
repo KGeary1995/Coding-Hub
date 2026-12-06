@@ -1267,13 +1267,6 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     devices.agents = customAgents;
     // This computer's Drive folder was moved to the one its other computers use: said here and as a notification.
     devices.onJoined = (moved) => { hostHealth?.record('sync-folder-joined'); desktopAlert({ title: 'Trace now syncs with your other computers', body: `This computer’s Drive folder was changed to ${moved.to}, which ${moved.computers.join(', ')} ${moved.computers.length === 1 ? 'uses' : 'use'}. Settings → Sync between computers can move it back.`, target: { view: 'settings' } }, true); };
-    // Auto-link needs no code, so the person is always told, even with Trace in front; clicking opens that computer's tab.
-    // The window's banner shows it too, and host health records it, so it is not lost when desktop alerts are off.
-    phone.onAutoLinked = (name, machineId) => {
-      const body = `${name.slice(0, 80)} linked itself through your Tailscale login. If it isn't yours, remove it under Settings → Other computers.`;
-      hostHealth?.record('computer-auto-linked'); reportStorageError(`A computer linked to Trace here: ${body}`);
-      desktopAlert({ title: 'A computer linked to Trace here', body, target: { computerId: machineId } }, true);
-    };
     /** This computer's own tailnet (`tail1234.ts.net`), from its Tailscale name; null until that is known. */
     const ownTailnet = () => phone.tailscale.host ? tailnetOf('https://' + phone.tailscale.host) : null;
     devices.advertise = () => phone.enabled && phone.tailscale.serving ? phone.status().url : null;
@@ -1321,15 +1314,15 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   }
   // Phones are accepted only on this computer's tailnet name: one failed `tailscale status` (a timeout, say) must not
   // forget it, or every phone request gets "Unknown host" until the next check.
-  let checkedTailscale = 0; let autoLinked = 0; let checkingTailscale: Promise<void> | null = null;
+  let checkedTailscale = 0; let discovered = 0; let checkingTailscale: Promise<void> | null = null;
   // One check at a time: Settings asking again while one runs waits for it instead of starting more tailscale processes.
   const refreshTailscale = (): Promise<void> => checkingTailscale ??= (async () => {
     if (!phone.enabled) return; const started = checkedTailscale = Date.now(); const next = await tailscaleState(runTailscale, phone.port);
     phone.tailscale = !next.host && next.error && phone.tailscale.host ? { ...next, host: phone.tailscale.host } : next;
     if (phone.tailscale.serving) { phone.serveProblem = null; phone.serveLink = null; }
-    // The person's other computers on the tailnet are found and linked at most once a minute, however often Settings asks.
+    // The person's other computers on the tailnet are found (to link with a code) at most once a minute, however often Settings asks.
     // Timed from the check's start, as the timer is, so a quicker check a minute later is not skipped by a few milliseconds.
-    if (phone.autoLink && phone.tailscale.running && started - autoLinked >= 60000 && !(!app.isPackaged && process.env.CODING_HUB_TEST_REMOTE_PORT && process.env.CODING_HUB_TEST_TAILNET !== '1')) { autoLinked = started; void linked?.autoLink().catch(() => {}); }
+    if (phone.tailscale.running && started - discovered >= 60000 && !(!app.isPackaged && process.env.CODING_HUB_TEST_REMOTE_PORT && process.env.CODING_HUB_TEST_TAILNET !== '1')) { discovered = started; void linked?.discover().catch(() => {}); }
   })().finally(() => { checkingTailscale = null; });
   void phone.start().then(refreshTailscale).catch(() => hostHealth?.record('remote-start-failed'));
   // Every minute, and every ten seconds while the tailnet name is not known yet.
@@ -1341,11 +1334,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       z.object({ action: z.literal('remote-revoke'), id: z.uuid() }).strict(), z.object({ action: z.literal('remote-serve'), automatic: z.boolean().optional() }).strict(),
       z.object({ action: z.literal('remote-open-tailscale') }).strict(),
       z.object({ action: z.literal('remote-test-alert'), id: z.uuid() }).strict(),
-      z.object({ action: z.literal('remote-auto-link'), enabled: z.boolean() }).strict(),
       z.object({ action: z.literal('remote-can-run'), id: z.uuid(), canRun: z.boolean() }).strict(),
     ]).parse(payload);
-    if (request.action === 'remote-auto-link') { phone.setAutoLink(request.enabled); autoLinked = 0; }
-    if (request.action === 'remote-enable') { autoLinked = 0; await phone.setEnabled(request.enabled); if (!request.enabled) { serveConsent = false; await stopServing(runTailscale, phone.port).catch(() => hostHealth?.record('tailscale-serve-off-failed')); } }
+    if (request.action === 'remote-enable') { discovered = 0; await phone.setEnabled(request.enabled); if (!request.enabled) { serveConsent = false; await stopServing(runTailscale, phone.port).catch(() => hostHealth?.record('tailscale-serve-off-failed')); } }
     if (request.action === 'remote-cancel-pairing') return phone.cancelPairing();
     if (request.action === 'remote-revoke') return phone.revoke(request.id);
     if (request.action === 'remote-can-run') return phone.setCanRun(request.id, request.canRun);
@@ -1355,7 +1346,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       // Once agreed, a retry runs the same command: after fixing Tailscale's settings the person is not asked again.
       // An automatic retry never asks and never opens a page, so returning to Trace cannot bounce back to the browser.
       const confirmed = serveConsent || !request.automatic && (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Set up Tailscale HTTPS', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Reach Trace from your phone',
-        message: 'Let devices on your tailnet reach Trace?', detail: `This runs "tailscale serve --bg --https=443 http://127.0.0.1:${phone.port}". Devices signed in to your Tailscale network can then open Trace's phone page; each phone still has to be paired here before it can see or type into channels. With Link my computers automatically on, your other computers signed in to the same Tailscale account link without a code; Trace tells you when one does. It is not exposed to the internet. It stays set until you remove it with "tailscale serve reset".` })).response === 0;
+        message: 'Let devices on your tailnet reach Trace?', detail: `This runs "tailscale serve --bg --https=443 http://127.0.0.1:${phone.port}". Devices signed in to your Tailscale network can then open Trace's phone page; each phone still has to be paired here before it can see or type into channels, and each of your other computers linked with a code made here. It is not exposed to the internet. It stays set until you remove it with "tailscale serve reset".` })).response === 0;
       if (confirmed) {
         serveConsent = true;
         // An older Trace's "phone access off" removed /api/screen from Tailscale's settings; the screen service puts it back.
@@ -1368,7 +1359,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       }
     }
     // A check already running may have read Tailscale before this change: the answer comes from one started after it.
-    if (request.action === 'remote-serve' || request.action === 'remote-enable' || request.action === 'remote-auto-link') await checkingTailscale?.catch(() => {});
+    if (request.action === 'remote-serve' || request.action === 'remote-enable') await checkingTailscale?.catch(() => {});
     // Settings polls remote-status every few seconds while a code shows: it gets the last check unless that is 10 s old.
     if (request.action !== 'remote-status' || Date.now() - checkedTailscale >= 10000) await refreshTailscale().catch(() => {});
     return request.action === 'remote-pair' ? phone.pair(request.kind) : phone.status();
