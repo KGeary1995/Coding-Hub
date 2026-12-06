@@ -31,14 +31,15 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 /**
  * One reading per account: the default sign-in and a Claude profile signed in to the same account report the same limits,
  * which warned twice. The default is left out when it is signed in to a profile's account (`signedInAs` names that
- * profile, by the email both keep). Where that is unknown (no email beside a sign-in), a reading whose windows match an
+ * profile, by the email both keep) and that profile has its own reading: a profile whose check failed (no windows, an\r
+ * expired sign-in) leaves the default's reading to warn. Where that is unknown (no email beside a sign-in), a reading whose windows match an
  * earlier one of the same engine exactly (each share and reset time, read in the same check) is taken for the same account.
  */
 export function distinctAccounts(limits: PlanLimits[]): PlanLimits[] {
   const same = (a: PlanLimits, b: PlanLimits) => JSON.stringify(a.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets])) === JSON.stringify(b.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets]));
   const kept: PlanLimits[] = [];
   for (const plan of limits) {
-    if (plan.account === 'Default' && plan.signedInAs && limits.some((other) => other !== plan && other.engine === plan.engine && other.account === plan.signedInAs)) continue;
+    if (plan.account === 'Default' && plan.signedInAs && limits.some((other) => other !== plan && other.engine === plan.engine && other.account === plan.signedInAs && other.windows.length > 0)) continue;
     if (plan.windows.length && kept.some((other) => other.engine === plan.engine && other.account !== plan.account && same(other, plan))) continue;
     kept.push(plan);
   }
