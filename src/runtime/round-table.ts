@@ -1,7 +1,7 @@
 import { MAX_CHANNELS } from '../../shared/schemas';
 import type { ChatImage, RoundTableState } from '../../shared/chat';
 import type { SeatEngine, Session } from '../../shared/types';
-import { BUILT_IN_PRESETS, checkSeats, leadingMentions, MAX_SEATS, mentionedEngine, mentionedSeats, mentionKey, savedSeats, seatNames, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
+import { BUILT_IN_PRESETS, checkSeats, leadAddressed, leadingMentions, MAX_SEATS, mentionedEngine, mentionedSeats, mentionKey, savedSeats, seatNames, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
 import { createSession, fitTiles, hiddenSeats, seatsOf, useWorkspaceStore } from '../state/workspace-store';
 import { tableOpenFailed } from '../state/hierarchy-state';
 import { lookOf, useAgentStore } from '../state/agent-store';
@@ -115,11 +115,9 @@ export const openRoundTable = (leadId: string): Promise<string | null> => {
  */
 export function agentsToSeat(leadId: string, text: string): TablePresetSeat[] {
   const tokens = leadingMentions(text); if (!tokens.length) return [];
-  const sessions = useWorkspaceStore.getState().sessions; const lead = sessions.find((session) => session.id === leadId); if (!lead || !isAgentConfig(lead.config)) return [];
+  const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId); if (!lead || !isAgentConfig(lead.config)) return [];
   const agents = useAgentStore.getState().agents;
-  const present: TablePresetSeat[] = lead.roundTable ? tableSeats(leadId) : [{ engine: engineOf(lead), model: lead.config.model, ...(lead.config.engine === 'custom' ? { agent: lead.config.agentId } : {}) }];
-  const seated = present.map((seat) => ({ engine: seat.engine, ...(seat.engine === 'custom' && seat.agent ? { agentName: lookOf(agents, seat.agent).name } : {}), ...(seat.name ? { name: seat.name } : {}) }));
-  const names = seatNames(seated, 'discussion'); const wanted: TablePresetSeat[] = [];
+  const seated = presentSeats(lead); const names = seatNames(seated, 'discussion'); const wanted: TablePresetSeat[] = [];
   for (const token of tokens) {
     const found = mentionedSeats(`@${token}`, seated, names); if (found && 'seats' in found) continue;
     const engine = mentionedEngine(token);
@@ -128,6 +126,26 @@ export function agentsToSeat(leadId: string, text: string): TablePresetSeat[] {
     if (seat && !wanted.some((each) => each.engine === seat.engine && each.agent === seat.agent)) wanted.push(seat);
   }
   return wanted;
+}
+/** A seat as an @name finds it (shared/table-seats.ts): its agent, a custom agent's name, and its own name. */
+const mentionable = (seat: TablePresetSeat) => ({ engine: seat.engine, ...(seat.engine === 'custom' && seat.agent ? { agentName: lookOf(useAgentStore.getState().agents, seat.agent).name } : {}), ...(seat.name ? { name: seat.name } : {}) });
+/** Who sits at a chat now, the lead first: its table's seats (the open table's, as the host names them, or as saved), or the chat's own agent alone. */
+function presentSeats(lead: Session) {
+  const open = tableOf(lead.id)?.seats; if (open?.length) return open.map(({ engine, agentName, name }) => ({ engine, ...(agentName ? { agentName } : {}), ...(name ? { name } : {}) }));
+  if (lead.roundTable) return tableSeats(lead.id).map(mentionable);
+  return isAgentConfig(lead.config) ? [mentionable({ engine: engineOf(lead), model: lead.config.model, ...(lead.config.engine === 'custom' ? { agent: lead.config.agentId } : {}) })] : [];
+}
+/**
+ * Whether the person's message goes to this chat's own agent, which then answers it (and shows as working until it has).
+ * At a discussion table an @name message goes only to the seats named (from 1.59.1), so "@Codex …" leaves the lead
+ * idle, as does one to agents being seated for it (`seating`, which join after the seats there now). A hierarchy's lead
+ * is made busy by its chain, not by the message.
+ */
+export function leadAnswers(leadId: string, text: string, seating: readonly TablePresetSeat[] = []): boolean {
+  const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId); if (!lead) return true;
+  const open = tableOf(leadId); if (open?.kind === 'hierarchy') return false;
+  if (!open && !seating.length) return true;
+  return leadAddressed(text, [...presentSeats(lead), ...seating.map(mentionable)]);
 }
 /**
  * Seats the agents a message called (agentsToSeat) at this chat: a table opened from it, the chat's own agent driving, or

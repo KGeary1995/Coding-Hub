@@ -20,6 +20,13 @@ describe('chat threads', () => {
     expect(useChatStore.getState().threads.s.busy).toBe(false);
     expect(items().at(-1)).toMatchObject({ kind: 'user', text: 'build the thing' });
   });
+  it('leaves a discussion table’s lead at rest when a phone writes to another seat only, and busy when it writes to it', () => {
+    event({ type: 'table', table: { seats: [{ sessionId: 's', runId: 'r', engine: 'claude' }, { sessionId: 'p', runId: 'r2', engine: 'codex' }] } as never });
+    event({ type: 'user', text: '@Codex is this safe?', images: 0, remote: true });
+    expect(useChatStore.getState().threads.s.busy).toBe(false);
+    event({ type: 'user', text: '@Claude and you?', images: 0, remote: true });
+    expect(useChatStore.getState().threads.s.busy).toBe(true);
+  });
   it('streams a reply, then merges the per-block messages Claude sends under one id', () => {
     chatSent('s', 'hello', [{ mediaType: 'image/png', data: 'AAAA' }]);
     expect(items()[0]).toMatchObject({ kind: 'user', text: 'hello', images: ['data:image/png;base64,AAAA'] });

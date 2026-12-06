@@ -5,7 +5,7 @@ import { savedWorkspaceSchema } from '../../shared/schemas';
 import { arrangeTiles, channelNumber, channelsFullNote, channelsOf, createSession, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
 import { channelAlerts } from '../state/channel-state';
 import { useChatStore } from '../state/chat-store';
-import { agentsToSeat, changeSeats, forgetTable, hierarchyDetached, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatRoom, startTable, tableDetached, tableSeats } from './round-table';
+import { agentsToSeat, changeSeats, forgetTable, hierarchyDetached, leadAnswers, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatRoom, startTable, tableDetached, tableSeats } from './round-table';
 import { useAgentStore } from '../state/agent-store';
 import type { TablePreset } from '../../shared/table-seats';
 import { closeChannel, remoteControl, startSession, stopSession } from './use-native-host';
@@ -477,5 +477,21 @@ describe('agents an @name calls into a chat (from 1.59.1)', () => {
     const { lead, partner } = seated();
     useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === lead.id ? { ...session, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2, seats: [{ session: lead.id }, { session: partner.id }] } } : session) }));
     expect(agentsToSeat(lead.id, '@Codex check it')).toEqual([]); expect(agentsToSeat(lead.id, '@Gemini check it')).toEqual([{ engine: 'gemini', model: '' }]);
+  });
+  it('leaves the lead idle for a message to other seats only: no reply of its own would end its turn', () => {
+    const { lead, partner, table } = seated();
+    const open = (kind?: 'hierarchy') => useChatStore.setState({ threads: { [lead.id]: { runId: RUN_A, items: [], results: {}, busy: false, model: null, table: { ...table, ...(kind ? { kind } : {}), seats: [{ sessionId: lead.id, runId: RUN_A, engine: 'claude' }, { sessionId: partner.id, runId: RUN_B, engine: 'codex' }] } } } });
+    // A plain chat: its own agent answers, an @name for it included.
+    expect(leadAnswers(lead.id, '@Claude go on')).toBe(true); expect(leadAnswers(lead.id, 'hello')).toBe(true);
+    // A brand-new chat's first message calls Codex in: Codex alone answers it (the table opens with no summary to write).
+    expect(leadAnswers(lead.id, '@Codex is this right?', [{ engine: 'codex', model: '' }])).toBe(false);
+    expect(leadAnswers(lead.id, '@Claude @Codex compare', [{ engine: 'codex', model: '' }])).toBe(true);
+    open();
+    expect(leadAnswers(lead.id, '@Codex check it')).toBe(false); expect(leadAnswers(lead.id, 'check it')).toBe(true);
+    expect(leadAnswers(lead.id, '@Claude check it')).toBe(true); expect(leadAnswers(lead.id, '@Codex @Claude check it')).toBe(true);
+    // A name no seat has is refused by the table: it reaches nobody.
+    expect(leadAnswers(lead.id, '@Nobody check it')).toBe(false);
+    // A hierarchy's lead is made busy by its chain.
+    open('hierarchy'); expect(leadAnswers(lead.id, 'build it')).toBe(false);
   });
 });

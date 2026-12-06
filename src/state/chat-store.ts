@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { isSideChat, type ChatBlock, type ChatEnvelope, type ChatImage, type RoundTableState } from '../../shared/chat';
+import { leadAddressed } from '../../shared/table-seats';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
  * Round Table can merge two agents' threads in time. Tool results are kept by tool call and shown on its card. */
@@ -156,7 +157,8 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
       // The window adds the person's message itself when it is sent; one sent from a phone or another computer is added here.
       // At a hierarchy table it goes to the planner first, so this chat (the builder) is not busy yet, as when sent here (ChatView).
-      case 'user': return event.remote ? { ...current, busy: current.busy || current.table?.kind !== 'hierarchy', items: [...items, { kind: 'user', order: ++counter, id: nextId(), text: event.text, images: [], at: new Date().toISOString() }] } : current;
+      // At a discussion table one for other seats only ("@Codex …") leaves this chat idle: no reply of its own would end it.
+      case 'user': return event.remote ? { ...current, busy: current.busy || (current.table?.kind !== 'hierarchy' && (!current.table?.seats?.length || leadAddressed(event.text, current.table.seats))), items: [...items, { kind: 'user', order: ++counter, id: nextId(), text: event.text, images: [], at: new Date().toISOString() }] } : current;
       case 'history': {
         // A resumed conversation's earlier messages, unless this window still shows the conversation itself.
         if (items.some((item) => item.kind === 'user' || item.kind === 'assistant') || !event.messages.length) return current;

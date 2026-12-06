@@ -12,7 +12,7 @@ import { useHubStore } from '../../state/hub-store';
 import { IdleCompact } from './IdleCompact';
 import { lookOf, useAgentLook, useAgentStore } from '../../state/agent-store';
 import { channelToday } from '../../state/channel-state';
-import { agentsToSeat, archiveFindings, forgetTable, hierarchyDetached, reopenTable, seatAgents, TABLE_FULL, tableRequest } from '../../runtime/round-table';
+import { agentsToSeat, archiveFindings, forgetTable, hierarchyDetached, leadAnswers, reopenTable, seatAgents, TABLE_FULL, tableRequest } from '../../runtime/round-table';
 import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
@@ -152,7 +152,8 @@ export function ChatView({ session }: { session: Session }) {
     // here is replying, since seating it would stop that reply.
     const seating = hierarchy ? [] : agentsToSeat(session.id, message);
     if (seating.length && (chat.busy || threads.some((thread) => thread.busy))) { setError(`Send this once the reply under way has finished: Trace then adds ${seating.length === 1 ? 'that agent' : 'those agents'} to this chat.`); return; }
-    chatSent(session.id, message, attached, !hierarchy); setText(''); setImages([]); pinned.current = true;
+    // This chat shows as working only if the message is for its agent: not one for other seats ("@Codex …"), at a table or one opened for it.
+    chatSent(session.id, message, attached, !hierarchy && leadAnswers(session.id, message, seating)); setText(''); setImages([]); pinned.current = true;
     // A message that was not taken goes back in the box (unless something new was written meanwhile), so nothing is lost.
     // Kept by channel too, as the view may have closed meanwhile.
     const restore = () => { const kept = chatDrafts.get(session.id); chatDrafts.set(session.id, { text: kept?.text || message, images: kept?.images.length ? kept.images : attached }); setText((current) => current || message); setImages((current) => current.length ? current : attached); };
