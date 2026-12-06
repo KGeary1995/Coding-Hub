@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { ChatProcess } from './chat-process';
 import { readSuggestion, suggest, suggestArgs, suggestionPrompt, SUGGEST_MODEL } from './suggest';
 
@@ -19,7 +21,18 @@ describe('suggested replies Trace asks for (Codex, Gemini)', () => {
   });
   it('runs Codex ephemeral, read-only and without the person\'s config (so none of their MCP servers start) on the small model, with the prompt on stdin; agy with slash commands off', () => {
     expect(suggestArgs('codex', 'P')).toEqual({ args: ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-s', 'read-only', '-m', 'gpt-6-luna', '--json', '-'], stdin: 'P' });
-    expect(suggestArgs('gemini', 'P')).toEqual({ args: ['-p', 'P', '--output-format', 'json', '--model', 'gemini-4-hydrogen-low', '--disable-slash-commands'], stdin: null });
+    expect(suggestArgs('gemini', 'P').args.slice(0, 7)).toEqual(['-p', 'P', '--output-format', 'json', '--model', 'gemini-4-hydrogen-low', '--disable-slash-commands']);
+  });
+  it('keeps agy\'s run from acting: plan mode, the terminal sandbox, every tool but a read asking, and none of the person\'s allow rules', () => {
+    const { args } = suggestArgs('gemini', 'P', { allow: ['command(npm test)', 'mcp(github/create_issue)'], deny: ['read_file(.env)'], ask: [7] });
+    expect(args.slice(7, 11)).toEqual(['--mode', 'plan', '--sandbox', '--settings']);
+    expect(JSON.parse(args[11])).toEqual({ toolPermission: 'strict', permissions: { allow: [], deny: ['read_file(.env)'] } });
+    expect(JSON.parse(suggestArgs('gemini', 'P').args[11])).toEqual({ toolPermission: 'strict', permissions: { allow: [] } });
+  });
+  it('gives the run the chat\'s environment without Trace\'s own variables, so Trace\'s agy plugin offers it no channel or memory tools', () => {
+    const run = fakeRun(); const spawn = vi.fn(() => run.child); const permissions = vi.fn(() => ({ deny: ['read_file(.env)'] }));
+    suggest('gemini', executable, { PATH: '/bin', CODING_HUB_CHANNEL_TOOLS_URL: 'http://127.0.0.1:1/t', CODING_HUB_MEMORY_KEY: 'k', coding_hub_memory_root: '/m' }, 'p', vi.fn(), { spawn, permissions });
+    expect(spawn).toHaveBeenCalledWith('/bin/cli', ['entry.js', ...suggestArgs('gemini', 'p', { deny: ['read_file(.env)'] }).args], expect.objectContaining({ env: { PATH: '/bin', EXTRA: '1' } }));
   });
   it('reads the suggestion and its tokens from what each CLI printed', () => {
     expect(readSuggestion('codex', CODEX_OUTPUT)).toEqual({ text: 'Now commit it and push the branch.', usage: { model: 'gpt-6-luna', input: 24107, output: 12, cached: 11776, reasoning: 0 }, conversation: null });
@@ -54,6 +67,18 @@ describe('suggested replies Trace asks for (Codex, Gemini)', () => {
     // Its answer came before it was stopped: the tokens it used are reported, the suggestion is not.
     late.print(AGY_OUTPUT); late.exit(); expect(cleanLate).toHaveBeenCalled(); expect(doneLate).toHaveBeenCalledTimes(2);
     expect(doneLate.mock.calls[1][0]).toEqual({ text: null, usage: expect.objectContaining({ input: 16478 }), conversation: '7d32e1f9-5d1f-49ca-93b8-90d9201f695c' });
+  });
+  it('deletes the conversation of a Gemini run stopped before its answer, found by the run\'s own folder, and only that folder\'s', () => {
+    const folders: string[] = []; const spawn = vi.fn((_file: string, _args: string[], options: { cwd: string }) => { folders.push(options.cwd); return runs[folders.length - 1].child; });
+    const runs = [fakeRun(), fakeRun()]; const clean = vi.fn(); const find = vi.fn((folder: string) => folder === folders[0] ? ['0b9f5a52-2c4e-4d7e-9b0a-3f1e2d4c5b6a'] : []);
+    const first = suggest('gemini', executable, {}, 'p', vi.fn(), { spawn, clean, find, stop: vi.fn(async () => {}), permissions: () => undefined });
+    suggest('gemini', executable, {}, 'p', vi.fn(), { spawn, clean, find, stop: vi.fn(async () => {}), permissions: () => undefined });
+    // Each run works in a folder of its own inside Trace's, made for it and removed once it ends.
+    expect(folders[0]).not.toBe(folders[1]); for (const folder of folders) { expect(path.basename(path.dirname(folder))).toBe('trace-suggest'); expect(fs.existsSync(folder)).toBe(true); }
+    first.cancel(); runs[0].exit();
+    expect(find).toHaveBeenCalledWith(folders[0]); expect(clean.mock.calls).toEqual([[executable, {}, '0b9f5a52-2c4e-4d7e-9b0a-3f1e2d4c5b6a']]); expect(fs.existsSync(folders[0])).toBe(false);
+    // One that printed its answer names its conversation: the folder is not searched.
+    runs[1].print(AGY_OUTPUT); runs[1].exit(); expect(find).toHaveBeenCalledTimes(1); expect(clean).toHaveBeenLastCalledWith(executable, {}, '7d32e1f9-5d1f-49ca-93b8-90d9201f695c');
   });
   it('leaves a run stopped before it reported its usage uncounted: its tokens are not known', () => {
     const run = fakeRun(); const done = vi.fn(); const handle = suggest('codex', executable, {}, 'p', done, { spawn: () => run.child, stop: vi.fn(async () => {}) });

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { geminiConversationFile, geminiConversations, geminiConversationSince, geminiSubagents, geminiTime } from './gemini-conversations';
+import { geminiConversationFile, geminiConversations, geminiConversationSince, geminiConversationsIn, geminiSubagents, geminiTime } from './gemini-conversations';
 import { parseGeminiModels } from './model-catalog';
 
 const homes: string[] = [];
@@ -57,6 +57,10 @@ describe('Gemini CLI conversations', () => {
     // One agy already had when the run started (the person's own terminal, say) is not the run's, so the other is.
     expect(geminiConversationSince(project, since, new Set([A]), two)).toBe(C);
     expect(geminiConversationSince(project, since, new Set([A, C]), two)).toBeNull();
+  });
+  it('lists every conversation in one folder, and none of another folder\'s', () => {
+    const root = home([{ id: A, folder: project, at: '2026-11-19 05:10:00+00:00' }, { id: B, folder: other, at: '2026-11-19 05:20:00+00:00' }, { id: C, folder: project, at: '2026-11-19 04:00:00+00:00' }]);
+    expect(geminiConversationsIn(project, root)).toEqual([A, C]); expect(geminiConversationsIn(path.join(os.tmpdir(), 'elsewhere'), root)).toEqual([]);
   });
   it('resumes only a conversation agy still has, by a real ID', () => {
     const root = home([{ id: A, folder: project, at: '2026-11-19 05:10:00+00:00' }]);

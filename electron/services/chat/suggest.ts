@@ -1,9 +1,12 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { cleanSuggestion } from '../../../shared/chat';
+import { geminiLockedSettings } from '../../../shared/safe-actions';
 import type { Executable } from '../cli/discovery';
+import { geminiConversationsIn, geminiPermissions } from '../cli/gemini-conversations';
 import { stopProcess } from '../cli/stop-process';
 import { spawnChatProcess, type ChatProcess } from './chat-process';
 
@@ -13,9 +16,9 @@ import { spawnChatProcess, type ChatProcess } from './chat-process';
  * yet" (checked 2026-12-06), and agy's ACP server sends nothing of the kind (1.5.25). So once a Codex or Gemini chat's
  * reply ends, Trace asks a small model through the same CLI, in a one-shot run of its own: it is given only the person's
  * last message and the reply (shortened), never the conversation, so the chat's history and context are untouched. The
- * run is in an empty folder (no project instructions to read, nothing to change, and Trace never takes it for a Gemini
- * terminal's conversation), and leaves nothing saved: Codex runs it --ephemeral, and Gemini's conversation is deleted
- * through agy once read. Its tokens are counted in the chat's usage (telemetry addSuggestion) and in the day's totals
+ * run is in an empty folder of its own (no project instructions to read, nothing to change, and Trace never takes it for
+ * a Gemini terminal's conversation), removed once it ends, and leaves nothing saved: Codex runs it --ephemeral, and
+ * Gemini's conversation is deleted through agy once read, or found by that folder when the run was stopped first. Its tokens are counted in the chat's usage (telemetry addSuggestion) and in the day's totals
  * (DayUsage.addSuggestion): Codex's run leaves no rollout, and agy's conversation is gone before the totals read it.
  *
  * Measured 2026-12-06: Codex with gpt-6-luna took 24,107 input tokens (about half cached; Codex's own instructions and
@@ -48,11 +51,20 @@ export function suggestionPrompt(ask: string, reply: string): string {
  * Codex runs with --ignore-user-config (sign-in still comes from CODEX_HOME), so the person's MCP servers in config.toml
  * are not started for every suggestion. `-c mcp_servers={}` does not do it: it merges into config.toml's servers
  * (codex-cli 0.171, checked 2026-12-06 with `codex mcp list` and the run's process tree, without a model request).
+ * agy has no such switch (1.5.25: `--settings` refuses `mcpServers` and `plugins`, and no flag turns them off), so its
+ * run is kept from acting instead: plan mode (a headless run otherwise starts in Auto mode, which edits and runs
+ * commands), the terminal sandbox (agy turns it off and asks instead where Windows or Linux has none), and
+ * geminiLockedSettings (`own`: the person's saved permissions), so every tool but a read asks, which print mode refuses.
  */
-export function suggestArgs(engine: SuggestEngine, prompt: string): { args: string[]; stdin: string | null } {
+export function suggestArgs(engine: SuggestEngine, prompt: string, own?: unknown): { args: string[]; stdin: string | null } {
   if (engine === 'codex') return { args: ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-s', 'read-only', '-m', SUGGEST_MODEL.codex.run, '--json', '-'], stdin: prompt };
-  return { args: ['-p', prompt, '--output-format', 'json', '--model', SUGGEST_MODEL.gemini.run, '--disable-slash-commands'], stdin: null };
+  return { args: ['-p', prompt, '--output-format', 'json', '--model', SUGGEST_MODEL.gemini.run, '--disable-slash-commands', '--mode', 'plan', '--sandbox', '--settings', geminiLockedSettings(own)], stdin: null };
 }
+/**
+ * The chat's environment without Trace's own variables (its memory key, its channel tools' address): Trace's agy plugin,
+ * which agy starts in every session, then offers no tools, so a suggestion run cannot reach the channel or its notes.
+ */
+export function suggestEnvironment(env: Record<string, string>): Record<string, string> { return Object.fromEntries(Object.entries(env).filter(([key]) => !key.toUpperCase().startsWith('CODING_HUB_'))); }
 
 const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -78,9 +90,17 @@ export function readSuggestion(engine: SuggestEngine, output: string): Suggestio
   return { text: result.status === 'SUCCESS' ? cleanSuggestion(result.response) : null, usage, conversation };
 }
 
-/** The empty folder the runs work in. */
-function folder() { const dir = path.join(os.tmpdir(), 'trace-suggest'); fs.mkdirSync(dir, { recursive: true }); return dir; }
-export interface SuggestDependencies { spawn?: (file: string, args: string[], options: { cwd: string; env: Record<string, string> }) => ChatProcess; stop?: (child: ChatProcess, exit: Promise<void>) => Promise<unknown>; clean?: (executable: Executable, env: Record<string, string>, conversation: string) => void; timeoutMs?: number }
+/**
+ * The empty folder the runs work in, Trace's own `trace-suggest` in the system's temporary folder; with `run`, a folder of
+ * that run's own inside it, so the conversations agy names with it are that run's alone. Its real path (no short names),
+ * as agy records it.
+ */
+function folder(run?: string) { const dir = path.join(os.tmpdir(), 'trace-suggest', ...(run ? [run] : [])); fs.mkdirSync(dir, { recursive: true }); try { return fs.realpathSync.native(dir); } catch { return dir; } }
+/**
+ * `permissions`: the person's saved agy permissions (geminiPermissions), for a Gemini run's locked settings. `find`: the
+ * conversations agy names with a folder (geminiConversationsIn).
+ */
+export interface SuggestDependencies { spawn?: (file: string, args: string[], options: { cwd: string; env: Record<string, string> }) => ChatProcess; stop?: (child: ChatProcess, exit: Promise<void>) => Promise<unknown>; clean?: (executable: Executable, env: Record<string, string>, conversation: string) => void; timeoutMs?: number; permissions?: () => unknown; find?: (folder: string) => string[] }
 /** Deletes the conversation agy saved for a suggestion, through agy itself (`conversations clean`). */
 function cleanGemini(executable: Executable, env: Record<string, string>, conversation: string) {
   execFile(executable.file, [...executable.prefixArgs, 'conversations', 'clean', '-y', conversation], { cwd: folder(), env, windowsHide: true, timeout: 20_000 }, () => {});
@@ -95,18 +115,22 @@ function cleanGemini(executable: Executable, env: Record<string, string>, conver
 export function suggest(engine: SuggestEngine, executable: Executable, env: Record<string, string>, prompt: string, done: (result: Suggestion | null) => void, dependencies: SuggestDependencies = {}): { cancel(): void } {
   let finished = false; let dropped = false; let output = ''; let timer: ReturnType<typeof setTimeout> | undefined;
   const finish =(result: Suggestion | null) => { if (finished) return; finished = true; clearTimeout(timer); done(result); };
-  const { args, stdin } = suggestArgs(engine, prompt);
-  let child: ChatProcess;
-  try { child = (dependencies.spawn ?? ((file, list, options) => spawnChatProcess(file, list, options)))(executable.file, [...executable.prefixArgs, ...args], { cwd: folder(), env: { ...env, ...executable.extraEnv } }); }
-  catch { finish(null); return { cancel() {} }; }
+  const { args, stdin } = suggestArgs(engine, prompt, engine === 'gemini' ? (dependencies.permissions ?? geminiPermissions)() : undefined);
+  let child: ChatProcess; let workspace: string | undefined;
+  const leave = () => { if (workspace) try { fs.rmSync(workspace, { recursive: true, force: true }); } catch { /* Still in use: left in the temporary folder. */ } };
+  try { workspace = folder(randomUUID()); child = (dependencies.spawn ?? ((file, list, options) => spawnChatProcess(file, list, options)))(executable.file, [...executable.prefixArgs, ...args], { cwd: workspace, env: { ...suggestEnvironment(env), ...executable.extraEnv } }); }
+  catch { leave(); finish(null); return { cancel() {} }; }
   let exited!: () => void; const exit = new Promise<void>((resolve) => { exited = resolve; });
   const stop = () => { void (dependencies.stop ?? ((process, ended) => stopProcess(process, ended)))(child, exit).catch(() => {}); };
   timer = setTimeout(() => { dropped = true; finish(null); stop(); }, dependencies.timeoutMs ?? SUGGEST_TIMEOUT_MS); timer.unref?.();
   child.onData((data) => { output = (output + data).slice(-200_000); });
-  // A conversation agy reports is deleted even when the suggestion was no longer wanted.
+  // A conversation agy reports is deleted even when the suggestion was no longer wanted. A run stopped before its answer
+  // names none: those agy names with the run's own folder are its, and only those are deleted.
   child.onExit(() => {
     exited(); const read = readSuggestion(engine, output);
-    if (read.conversation) (dependencies.clean ?? cleanGemini)(executable, env, read.conversation);
+    const saved = read.conversation ? [read.conversation] : engine === 'gemini' ? (dependencies.find ?? geminiConversationsIn)(workspace!) : [];
+    for (const conversation of saved) (dependencies.clean ?? cleanGemini)(executable, env, conversation);
+    leave();
     // Stopped before it answered: its tokens count when its output already says them.
     if (dropped) { if (read.usage) done({ text: null, usage: read.usage, conversation: read.conversation }); return; }
     finish({ text: read.text, usage: read.usage, conversation: read.conversation });

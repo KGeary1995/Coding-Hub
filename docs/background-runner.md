@@ -193,7 +193,7 @@ When Trace opens again and the window starts the channel, `take()` finds the pip
 1. **Builds the stream** as it first was (the seed, level and options from `meta.chat`). Its writes are kept instead of sent, and only the run itself hears its events.
 2. **Replays** (`ChatTape.replay`). For each note in order, it gives the stream the program's output up to that note's `at`, then does what the note says, as `chatRequest` did it (`PtyManager.redo`, with the run's `turnOpen` and Stop). A `timer` note fires that timer. Then it gives the stream the rest of the output.
 3. **Checks** that what the stream wrote is exactly what the journal says Trace wrote. If not (a stream changed in a way a replay cannot follow, or a note was lost in a crash), the chat is not taken up.
-4. **Goes live:** timers still waiting are set for real, and the held output is given to the stream.
+4. **Timers** still waiting are set for real.
 5. **Tells the window,** which has nothing of this conversation after a restart:
    - `started`
    - `history`, from the CLI's own transcript of the conversation the replay's `ready` named (`chatHistory`). It carries `working: true` when a reply is under way, and `chat-store.ts` keeps the chat working until that reply's `done`.
@@ -201,8 +201,9 @@ When Trace opens again and the window starts the channel, `take()` finds the pip
    - each approval or question still open, with its Needs you
 
    The last context window goes to telemetry (`onContextWindow`). Claude reported that value; Trace does not guess it.
+6. **Goes live:** only now is the held output given to the stream (`Replayed.live`). `RunnerPty.onData` hands it over at once, so it comes after the run is registered and the window has `started`: an approval or a `done` in the same chunk as the journal is shown, not dropped as another run's.
 
-The replay's own events reach nothing else: no window, Round Table, alert, hook, saved log or usage. A suggested reply in the journal (Claude's `prompt_suggestion`) is not shown again, and a replayed reply's end starts no Codex suggestion run. A taken-up Codex chat asks for no suggestions (Trace does not keep the CLI and environment they are asked through); a taken-up Claude chat shows Claude Code's live ones again.
+The replay's own events reach nothing else: no window, Round Table, alert, hook, saved log or usage. A suggested reply in the journal (Claude's `prompt_suggestion`) is not shown again, and a replayed reply's end starts no Codex suggestion run. A taken-up Codex chat asks for them again once Trace has found its CLI and environment as a start finds them (`PtyManager.codexShot`, not waited for: the runner keeps neither, and a Codex chat's launch adds no variables of its own); a taken-up Claude chat shows Claude Code's live ones again.
 
 ### A turn in progress
 
@@ -263,6 +264,8 @@ A reply under way at that point is cut off, as it is today without the runner.
 - **`electron/services/runner/journal.test.ts`, `client.test.ts`:** notes in the journal; output held from the journal until the replayed chat listens, none given twice.
 - **`electron/services/cli/pty-manager.test.ts`** (`chats kept in the background runner`), with the fixture CLI behind a stand-in runner, through two restarts:
   - the approval comes back with Needs you, and its answer reaches the same program;
+  - an approval and a `done` held after the journal reach the window after `started`, with Needs you;
+  - a taken-up Codex chat (a stand-in app server) asks for suggested replies again;
   - later actions are noted for the next restart;
   - an overflowed journal stops the chat, starts it again, and says why;
   - with the preference off, nothing starts there.

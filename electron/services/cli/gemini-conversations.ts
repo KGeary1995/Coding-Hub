@@ -6,6 +6,11 @@ import { DatabaseSync } from 'node:sqlite';
 
 /** Where Gemini CLI (agy) keeps its conversations; CODING_HUB_GEMINI_HOME points tests and smoke runs elsewhere. */
 export const geminiHome = () => process.env.CODING_HUB_GEMINI_HOME || path.join(homedir(), '.gemini', 'antigravity-cli');
+/** The `permissions` of the person's agy settings.json (allow, deny and ask lists); undefined when none are saved or it cannot be read. */
+export function geminiPermissions(home = geminiHome()): unknown {
+  // agy reads a file saved with a byte order mark too (1.5.x), as Windows PowerShell writes it.
+  try { return (JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8').replace(/^﻿/, '')) as { permissions?: unknown }).permissions; } catch { return undefined; }
+}
 export interface GeminiConversation { id: string; directory: string | null; modified: number; file: string }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -74,6 +79,11 @@ const sameFolder = (a: string, b: string) => process.platform === 'win32' || pro
 export function geminiConversationSince(cwd: string, since: number, known: ReadonlySet<string> = new Set(), home = geminiHome()): string | null {
   const found = geminiConversations(home, 50).filter((conversation) => !known.has(conversation.id) && conversation.directory && sameFolder(conversation.directory, cwd) && conversation.modified >= since - 1000);
   return found.length === 1 ? found[0].id : null;
+}
+
+/** Every conversation agy names with `cwd` as its folder (none of a subagent's), newest first among its latest 50. */
+export function geminiConversationsIn(cwd: string, home = geminiHome()): string[] {
+  return geminiConversations(home, 50).filter((conversation) => conversation.directory && sameFolder(conversation.directory, cwd)).map((conversation) => conversation.id);
 }
 
 /** A conversation's own file, when agy still has it: what resuming it needs. */
