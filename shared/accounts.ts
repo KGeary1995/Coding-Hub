@@ -4,10 +4,10 @@ export interface ClaudeAccountProfile { id: string; name: string; createdAt: str
 /** What a Claude sign-in is called on its channels, and which of the account colours it gets. */
 export interface AccountLabel { name: string; tone: number }
 /**
- * `sameAccount`: named profiles signed in to one Claude account (its email, and the profiles' names), so they share its
+ * `sameAccount`: named profiles signed in to one Claude account (its email and organization, and the profiles' names), so they share its
  * limits; usually a profile meant for another account that the browser signed in to the one it already had.
  */
-export interface AccountLabels { default: AccountLabel | null; profiles: Record<string, AccountLabel>; sameAccount?: { email: string; names: string[] }[] }
+export interface AccountLabels { default: AccountLabel | null; profiles: Record<string, AccountLabel>; sameAccount?: { email: string; organization: string | null; names: string[] }[] }
 export interface AccountConnection {
   profileId?: string;
   provider: AccountProvider;
