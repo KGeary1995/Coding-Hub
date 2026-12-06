@@ -297,6 +297,26 @@ describe('linked computers', () => {
     await until(() => !owed().includes(phoneId), 'the revocation to be sent'); expect(await works()).toBe(false);
   });
 
+  it('tells a computer unlinked while it was off once it answers, keeping what it is owed until then', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = await computer(MAC, 'MacBook', 'mac-1'); const root = temporary(); let off = false;
+    const fetcher = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => off ? Promise.reject(new TypeError('off')) : fetch(input, init)) as typeof fetch;
+    const link = new LinkedComputers(root, () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }, fetcher);
+    cleanup.push(() => link.stop()); mac.server.setRelay(link);
+    await link.link(PC, pc.server.pair('computer').pairing!.code);
+    const phone = await phoneToken(mac.server); const key = (await (await fetch(`${mac.url}api/computer-key`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: PC }) })).json() as { token: string }).token;
+    const works = async () => (await fetch(`${pc.url}api/channels`, { headers: { Authorization: `Bearer ${key}` } })).status === 200;
+    const file = (name: string) => fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8') : '';
+    // The PC is off: the phone is removed here, then the PC unlinked. Neither reaches it, and both are kept.
+    off = true; const phoneId = mac.server.status().devices.find((device) => device.kind === 'phone')!.id; mac.server.revoke(phoneId);
+    await until(() => file('linked-revocations.json').includes(phoneId), 'the revocation to be kept');
+    await link.unlink(PC); expect(link.status()[0]).toMatchObject({ id: PC, linked: false });
+    expect(file('linked-revocations.json')).toContain(phoneId); expect(file('linked-unlinking.json')).toContain(PC); expect(await works()).toBe(true);
+    // Back on: the next look for computers tells it, and it forgets this computer and the phone's key.
+    off = false; await link.discover();
+    await until(() => !file('linked-unlinking.json').includes(PC), 'the unlink to be delivered');
+    expect(await works()).toBe(false); expect(pc.server.status().devices).toEqual([]); expect(file('linked-revocations.json')).not.toContain(phoneId);
+  });
+
   it('gives a phone removed here no new key through its own computer, until it is paired again there', async () => {
     const HOME = '55555555-5555-4555-8555-555555555555';
     const home = await computer(HOME, 'Home', 'home-1'); const mac = await computer(MAC, 'MacBook', 'mac-1');

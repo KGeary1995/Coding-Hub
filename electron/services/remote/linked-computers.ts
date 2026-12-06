@@ -22,6 +22,12 @@ const FILE = 'linked-computers.json';
 /** Phones removed here whose key a linked computer has not yet been told to forget (it was off): per link id, the phones' ids (relayKey), never a token. */
 const REVOKED = 'linked-revocations.json';
 const revokedSchema = z.record(z.uuid(), z.array(z.string().max(100)).max(100));
+/**
+ * Computers unlinked here while they could not be told (off, asleep): the key, kept only to tell them with api/unpair
+ * once they answer, which also withdraws every phone key they gave through this one. Until then their owed revocations
+ * (REVOKED) are kept too.
+ */
+const UNLINKING = 'linked-unlinking.json';
 const linkSchema = z.object({ id: z.uuid(), name: z.string().min(1).max(100), url: z.string().max(500), token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), linkedAt: z.iso.datetime() }).strict();
 type Link = z.infer<typeof linkSchema>;
 /** The most computers one Trace links. */
@@ -135,7 +141,7 @@ export class LinkedComputers implements RemoteRelay {
   }
   /** No room for `id` (a computer linked already is only updated, so it always has room). */
   private full(id: string, links = this.links()) { return links.filter((item) => item.id !== id).length >= LINK_LIMIT; }
-  start() { for (const link of this.links()) this.connect(link); }
+  start() { for (const link of this.links()) this.connect(link); void this.farewells(); }
   stop() { this.stopActive(); for (const connection of this.connections.values()) this.disconnect(connection); this.connections.clear(); }
 
   status(): LinkedComputer[] {
@@ -181,7 +187,7 @@ export class LinkedComputers implements RemoteRelay {
     }
     if (body.computer?.id && body.computer.id !== id) { await this.handBack(url, body.token); throw new HubError('LINK_MISMATCH', 'That address answered as a different computer. Sync now on both computers and try again.'); }
     await this.keepNew({ id, name: computer.name, url, token: body.token, linkedAt: new Date().toISOString() });
-    this.removed.delete(id);
+    this.removed.delete(id); this.unlinking({ done: id });
     return this.status();
   }
   /** Gives a key back to the computer that made it, which then forgets this one (best effort: it can be removed there). */
@@ -219,6 +225,8 @@ export class LinkedComputers implements RemoteRelay {
    * listed, or its key moved, under another one's identity.
    */
   discover(): Promise<void> {
+    // Also a moment to tell computers unlinked while they were off.
+    void this.farewells();
     this.discovering ??= this.find().finally(() => { this.discovering = null; });
     return this.discovering;
   }
@@ -253,12 +261,33 @@ export class LinkedComputers implements RemoteRelay {
   async unlink(id: string): Promise<LinkedComputer[]> {
     const links = this.current(); const link = links.find((item) => item.id === id); if (!link) return this.status();
     const connection = this.connections.get(id); if (connection) { this.disconnect(connection); this.connections.delete(id); }
-    save(this.root, FILE, links.filter((item) => item.id !== id)); this.owed(id, { all: true });
-    // Best effort: the other computer forgets this one's key too. If it is off, remove it there later.
-    try { await this.request(link, 'api/unpair', { method: 'POST', body: '{}', signal: AbortSignal.timeout(5000) }); } catch { /* Unreachable. */ }
+    save(this.root, FILE, links.filter((item) => item.id !== id));
+    // The other computer forgets this one's key too; one that is off is told when it next answers (`farewells`).
+    if (!await this.farewell(link)) this.unlinking({ add: link });
     this.notify(); this.sink.changed();
     return this.status();
   }
+  private unlinking(change?: { add?: Link; done?: string }): Link[] {
+    let list: Link[] = []; try { list = load(this.root, UNLINKING, z.array(linkSchema).max(LINK_LIMIT * 2), []); } catch { /* Unreadable: none to tell. */ }
+    if (change && (change.add || list.some((item) => item.id === change.done))) {
+      list = [...list.filter((item) => item.id !== (change.add?.id ?? change.done)), ...(change.add ? [change.add] : [])].slice(-LINK_LIMIT * 2);
+      try { save(this.root, UNLINKING, list); } catch { /* Told again, or kept, next time. */ }
+    }
+    return list;
+  }
+  /**
+   * Tells a computer unlinked here to forget this one's key (api/unpair), which takes every phone key it gave through
+   * this one with it: then nothing is owed to it any more. True once it has answered, or no longer knows the key.
+   */
+  private async farewell(link: Link) {
+    try { await this.request(link, 'api/unpair', { method: 'POST', body: '{}', signal: AbortSignal.timeout(5000) }); }
+    catch (error) { if (!(error instanceof HubError && error.code === 'LINK_REVOKED')) return false; }
+    // Linked again meanwhile, it moved those phones to the new key: what is owed is then sent over the new link.
+    if (!this.links().some((item) => item.id === link.id)) this.owed(link.id, { all: true });
+    this.unlinking({ done: link.id }); return true;
+  }
+  /** Tells each computer unlinked while it was off, once it answers. */
+  private farewells() { return Promise.allSettled(this.unlinking().map((link) => this.farewell(link))); }
 
   /**
    * Both callers, the window's 'linked-input' and a phone's keys (write), pass INPUT_TIMEOUT: each drops what is queued
