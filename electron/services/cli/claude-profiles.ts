@@ -96,8 +96,12 @@ export class ClaudeProfiles {
    */
   labels(): AccountLabels {
     const profiles = this.read(); const result: AccountLabels = { default: null, profiles: {} };
-    const emails = profiles.map((profile) => this.identity(path.join(this.root, profile.id))?.email.toLowerCase());
+    const identities = profiles.map((profile) => this.identity(path.join(this.root, profile.id))); const emails = identities.map((identity) => identity?.email.toLowerCase());
     profiles.forEach((profile, tone) => { result.profiles[profile.id] = { name: profile.name, tone }; });
+    // Two named profiles on one account share its limits; the default sign-in on a profile's account is the usual set-up.
+    const accounts = new Map<string, { email: string; names: string[] }>();
+    profiles.forEach((profile, index) => { const identity = identities[index]; if (!identity) return; const key = identity.email.toLowerCase(); const group = accounts.get(key) ?? { email: identity.email, names: [] }; group.names.push(profile.name); accounts.set(key, group); });
+    const sameAccount = [...accounts.values()].filter((group) => group.names.length > 1); if (sameAccount.length) result.sameAccount = sameAccount;
     const own = this.identity(this.defaultDirectory); if (!own) return result;
     const same = emails.indexOf(own.email.toLowerCase());
     const label: AccountLabel = same >= 0 ? { name: profiles[same].name, tone: same } : { name: own.email, tone: profiles.length };

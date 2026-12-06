@@ -70,5 +70,9 @@ describe('which account each Claude sign-in is', () => {
     // Unreadable settings give no name rather than an error.
     fs.writeFileSync(path.join(home, '.claude.json'), '{not json'); expect(store.labels().default).toBeNull();
     expect(JSON.stringify(store.labels())).not.toContain('private-id');
+    // Two profiles on different accounts: nothing to warn about. Work signed in to Personal's account: both are named.
+    expect(store.labels().sameAccount).toBeUndefined();
+    account(path.join(store.directory(work.id), '.claude.json'), 'Me@example.com', 'Mine');
+    expect(store.labels().sameAccount).toEqual([{ email: 'me@example.com', names: ['Personal', 'Work'] }]);
   });
 });
