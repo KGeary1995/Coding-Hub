@@ -40,8 +40,11 @@ describe('the Windows screen service', () => {
     const token = ensureLocalScreenToken(root); expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/); expect(ensureLocalScreenToken(root)).toBe(token);
     const sid = /"(S-1-[0-9-]+)"/.exec(execFileSync(path.win32.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))![1];
     // Without a PowerShell 7 module path (GitHub's runners start the tests from one), or Get-Acl cannot be loaded.
-    const access = execFileSync(POWERSHELL,['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath '${path.join(root, LOCAL_FILE)}').Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }`], { encoding: 'utf8', env: windowsPowerShellEnv() }).trim().split(/\r?\n/).sort();
-    expect(access).toEqual([sid, 'S-1-5-18'].sort());
+    const access = execFileSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath '${path.join(root, LOCAL_FILE)}').Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }`], { encoding: 'utf8', env: windowsPowerShellEnv() }).trim().split(/\r?\n/).sort();
+    // Run as administrator (GitHub's runners: the built-in Administrator, elevated), the file also lists the Administrators
+    // group, which can read every file anyway; as an ordinary user, only this user and SYSTEM.
+    const elevated = /S-1-16-12288|S-1-16-16384/.test(execFileSync(path.win32.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'whoami.exe'), ['/groups', '/fo', 'csv', '/nh'], { encoding: 'utf8' }));
+    expect(access.filter((entry) => !(elevated && entry === 'S-1-5-32-544'))).toEqual([sid, 'S-1-5-18'].sort());
   });
 
   it('opens Trace for a linked computer, at most once while it starts, and for nobody else', async () => {
