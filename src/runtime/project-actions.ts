@@ -4,6 +4,7 @@ import { GIT_SUMMARY_LIMIT, type ProjectGitSummary, type ProjectRequest, type Pr
 import type { ManagedWorktree } from '../../shared/project-tools';
 import { updatePreferences, useHubStore } from '../state/hub-store';
 import { refreshWorktrees } from '../state/projects';
+import { withRecent } from './recent-projects';
 
 /**
  * The Projects page's Git line for each folder, read when its card is shown and the line is older than GIT_FRESH_MS (so
@@ -53,6 +54,14 @@ export async function revealProject(directory: string) { await call({ action: 'r
 export async function hideProject(entry: string, directory: string | null) {
   const preferences = useHubStore.getState().preferences; const hidden = preferences.hiddenProjects ?? [];
   await updatePreferences({ hiddenProjects: [entry, ...hidden.filter((item) => item !== entry)].slice(0, MAX_HIDDEN_PROJECTS), ...(directory && preferences.recentProjects?.includes(directory) ? { recentProjects: preferences.recentProjects.filter((item) => item !== directory) } : {}) });
+}
+/**
+ * Puts a removed project back on the list (Show hidden projects). A folder also goes back first among the recent projects,
+ * as hiding took it out of them: a folder no channel, task or run knows would otherwise have no card to come back to.
+ */
+export async function showProject(entry: string) {
+  const preferences = useHubStore.getState().preferences; const recent = preferences.recentProjects ?? [];
+  await updatePreferences({ hiddenProjects: (preferences.hiddenProjects ?? []).filter((item) => item !== entry), ...(!entry.startsWith('github:') && !recent.includes(entry) ? { recentProjects: withRecent(recent, entry) } : {}) });
 }
 
 /** What Clean up did: the worktrees removed, and each one kept with the reason removal gave. */

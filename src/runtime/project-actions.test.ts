@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ManagedWorktree } from '../../shared/project-tools';
-import { cleanUpWorktrees, GIT_FRESH_MS, hideProject, loadProjectGit, useProjectGit } from './project-actions';
+import { cleanUpWorktrees, GIT_FRESH_MS, hideProject, loadProjectGit, showProject, useProjectGit } from './project-actions';
 import { useHubStore } from '../state/hub-store';
 
 const tree = (id: string): ManagedWorktree => ({ id, repository: '/app', directory: `/trees/${id}`, branch: `coding-hub/${id}`, createdAt: '' });
@@ -20,6 +20,13 @@ describe('Projects page actions', () => {
     useHubStore.getState().setPreferences({ ...useHubStore.getState().preferences, recentProjects: ['/a', '/b'], hiddenProjects: ['github:me/x'] });
     await hideProject('/b', '/b');
     expect(saved).toEqual([{ action: 'update-preferences', changes: { hiddenProjects: ['/b', 'github:me/x'], recentProjects: ['/a'] } }]);
+  });
+  it('shows a removed project again: a folder back first among the recent ones, another computer’s only off the hidden list', async () => {
+    const saved: unknown[] = [];
+    vi.stubGlobal('window', { codingHub: { hub: async (request: { changes: object }) => { saved.push(request); const preferences = { ...useHubStore.getState().preferences, ...request.changes }; return { ok: true, value: preferences }; } } });
+    useHubStore.getState().setPreferences({ ...useHubStore.getState().preferences, recentProjects: ['/a'], hiddenProjects: ['/b', 'github:me/x'] });
+    await showProject('/b'); expect(saved.at(-1)).toEqual({ action: 'update-preferences', changes: { hiddenProjects: ['github:me/x'], recentProjects: ['/b', '/a'] } });
+    await showProject('github:me/x'); expect(saved.at(-1)).toEqual({ action: 'update-preferences', changes: { hiddenProjects: [] } });
   });
   it('reads Git for folders not read yet, a dozen a request, and marks unanswered ones as unavailable', async () => {
     const asked: string[][] = [];

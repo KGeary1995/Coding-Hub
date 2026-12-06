@@ -7,6 +7,10 @@
 .tr-projects-refresh { flex: none; }
 .tr-projects-list-head > .ui-count + .tr-projects-refresh { margin-left: auto; }
 .tr-projects-more { align-self: flex-start; }
+/* Show hidden projects: the removed ones, each with Show again. */
+.tr-projects-hidden { margin-top: 0; }
+.tr-projects-hidden > :is(.ui-list, .error-message) { margin-top: 8px; }
+.tr-projects-hidden .ui-row > svg { flex: none; color: var(--tr-fg-dim); }
 /* Two cards across on a wide page, one on a narrow one; a card is as tall as what it has to say. */
 .tr-projects-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .tr-projects-cards > li { min-width: 0; }

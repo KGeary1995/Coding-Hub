@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ManagedWorktree } from '../../shared/project-tools';
 import type { Task } from '../../shared/workbench';
-import { gitText, ProjectCardView, ProjectsPage, ProjectsPanel, SEARCH_FROM, weekText } from './ProjectsPanel';
+import { gitText, ProjectCardView, ProjectsPage, ProjectsPanel, RemoveStep, SEARCH_FROM, weekText } from './ProjectsPanel';
 import { buildProjects, type ProjectCard } from '../state/project-list';
 import { useWorkspaceStore } from '../state/workspace-store';
 
@@ -65,6 +65,18 @@ describe('the Projects page', () => {
     // Up to a page of cards at first.
     const many = Array.from({ length: 30 }, (_, index) => `C:/code/q${index}`);
     expect(renderToStaticMarkup(<ProjectsPage cards={buildProjects({ rootDirectory: null, recent: [], openedAt: {}, hidden: [], synced: [], worktrees: [], channels: [], tasks: many.map((directory, index) => ({ id: `${index}`, title: 't', directory, sessionId: null, scope: [], status: 'queued', notes: '', verificationId: null, createdAt: '' })), usage: [] })} />)).toContain('Show 12 more of 18');
+  });
+  it('lists the removed projects under the list, each with Show again, leaving out one still listed', () => {
+    const hidden = ['C:\\code\\old', 'github:me/api', 'C:/code/open'];
+    const html = renderToStaticMarkup(<ProjectsPage cards={[card({ key: 'c:/code/open', name: 'open', directory: 'C:/code/open', open: true })]} hidden={hidden} />);
+    expect(html).toContain('<summary>Show hidden projects (2)</summary>'); expect(html).toContain('<strong>old</strong>'); expect(html).toContain('<code>C:\\code\\old</code>');
+    expect(html).toContain('<strong>api</strong>'); expect(html).toContain('<code>me/api</code>'); expect(html).toContain('aria-label="Show me/api again"'); expect(html).not.toContain('Show C:/code/open again');
+    expect(renderToStaticMarkup(<ProjectsPage cards={[card()]} />)).not.toContain('Show hidden projects');
+  });
+  it('asks before removing a project from the list, saying it can be shown again', () => {
+    const html = renderToStaticMarkup(<RemoveStep card={card()} busy={false} onRemove={() => {}} onCancel={() => {}} />);
+    expect(html).toContain('Remove app from the list? Its files are not touched; Show hidden projects brings it back.'); expect(html).toContain('>Remove from list</button>'); expect(html).toContain('>Keep</button>');
+    expect(renderToStaticMarkup(<RemoveStep card={card({ synced: { name: 'api', repository: 'me/api', machine: 'Laptop' } })} busy={false} onRemove={() => {}} onCancel={() => {}} />)).toContain('Nothing on the other computer changes');
   });
   it('shows the add forms at once when there is no project yet', () => {
     const html = renderToStaticMarkup(<ProjectsPanel />);
