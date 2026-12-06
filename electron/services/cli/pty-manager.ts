@@ -401,6 +401,8 @@ export class PtyManager {
   }
   private leadsTableOrSeat(runId: string) { return this.tables.isSeated(runId) || this.tables.leads(runId) || this.chains.isSeated(runId) || this.chains.has(runId); }
   get hasHeldSessions(): boolean { return [...this.runs.values()].some((run) => this.keeps(run) && !run.finished) || this.pending.size > 0; }
+  /** How many channels quitting leaves running in the background runner, for a linked computer asking to restart or update this one. */
+  get heldCount(): number { return [...this.runs.values()].filter((run) => this.keeps(run) && !run.finished).length; }
   /** Every process still running, whichever window owns it: what quitting would leave behind. */
   processIds(): number[] { return this.active().map((run) => run.session.pid); }
   /**

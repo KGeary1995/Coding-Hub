@@ -507,6 +507,52 @@ describe('failures, coaching and updates for other devices', () => {
   });
 });
 
+describe('restart and update from a linked computer (after 1.60)', () => {
+  const status = { version: '1.61.0', platform: 'darwin', running: 2, kept: 1, update: { phase: 'available' as const, availableVersion: '1.62.0', progress: null, message: 'Version 1.62.0 is available to download.', canUpdate: true, note: null } };
+  async function controlled() {
+    const made = await remote(); const host = (made.server as unknown as { host: RemoteHost }).host; const quits: string[] = []; const updates: boolean[] = [];
+    host.traceStatus = () => status;
+    host.restart = async () => ({ message: 'Restarting Trace there.', quit: () => { quits.push('quit'); } });
+    host.traceUpdate = async (stopKept) => { updates.push(stopKept); return stopKept ? { state: 'installing', version: '1.62.0', message: 'Installing.' } : { state: 'refused', reason: 'kept', version: '1.62.0', message: '1 channel there is kept running.' }; };
+    await made.server.setEnabled(true); return { ...made, host, quits, updates };
+  }
+  const post = (server: RemoteServer, pathname: string, token: string, body = '{}', headers: Record<string, string> = {}) => fetch(base(server) + pathname, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...headers }, body });
+  it('tells a linked computer how Trace is here, and never a phone', async () => {
+    const { server } = await controlled();
+    const read = (token: string) => fetch(base(server) + '/api/trace-status', { headers: { Authorization: `Bearer ${token}` } });
+    const answer = await read(await computer(server)); expect(answer.status).toBe(200); expect(await answer.json()).toEqual(status);
+    expect((await read(await paired(server))).status).toBe(403); expect((await read('')).status).toBe(401);
+  });
+  it('restarts for a linked computer only after answering it, at most once a while, and never for a phone, a stranger or Funnel', async () => {
+    const { server, quits } = await controlled(); const laptop = await computer(server);
+    for (const token of [await paired(server)]) expect((await post(server, '/api/trace-restart', token)).status).toBe(403);
+    expect((await post(server, '/api/trace-restart', 'x'.repeat(43))).status).toBe(401);
+    expect((await post(server, '/api/trace-restart', laptop, '{}', { 'Tailscale-Funnel-Request': '?1' })).status).toBe(403);
+    // Nothing but an empty body: no command, no path, nothing else rides along.
+    expect((await post(server, '/api/trace-restart', laptop, '{"command":"rm -rf /"}')).status).toBe(400); expect(quits).toEqual([]);
+    const answer = await post(server, '/api/trace-restart', laptop); expect(answer.status).toBe(200); expect(await answer.json()).toEqual({ message: 'Restarting Trace there.' });
+    for (let i = 0; i < 50 && !quits.length; i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(quits).toEqual(['quit']);
+    const again = await post(server, '/api/trace-restart', laptop); expect(again.status).toBe(429); expect(quits).toHaveLength(1);
+  });
+  it('says why it will not restart', async () => {
+    const { server, host, quits } = await controlled(); host.restart = async () => { throw new HubError('RESTART_REFUSED', 'Something is running there.'); };
+    const answer = await post(server, '/api/trace-restart', await computer(server)); expect(answer.status).toBe(409); expect(await answer.json()).toEqual({ error: 'Something is running there.' }); expect(quits).toEqual([]);
+  });
+  it('updates for a linked computer: a refusal costs nothing, so it can confirm and ask again; then at most once a while', async () => {
+    const { server, updates } = await controlled(); const laptop = await computer(server);
+    expect((await post(server, '/api/trace-update', await paired(server))).status).toBe(403);
+    expect((await post(server, '/api/trace-update', laptop, '{"stopKept":"yes"}')).status).toBe(400);
+    expect((await post(server, '/api/trace-update', laptop, '{"url":"https://example.com/evil.exe"}')).status).toBe(400); expect(updates).toEqual([]);
+    expect(await (await post(server, '/api/trace-update', laptop)).json()).toMatchObject({ state: 'refused', reason: 'kept' });
+    expect(await (await post(server, '/api/trace-update', laptop, '{"stopKept":true}')).json()).toMatchObject({ state: 'installing' }); expect(updates).toEqual([false, true]);
+    expect((await post(server, '/api/trace-update', laptop, '{"stopKept":true}')).status).toBe(429); expect(updates).toHaveLength(2);
+  });
+  it('turns a body that is too large away before reading it whole', async () => {
+    const { server, updates } = await controlled();
+    expect((await post(server, '/api/trace-update', await computer(server), JSON.stringify({ stopKept: true, pad: 'x'.repeat(5000) }))).status).toBe(413); expect(updates).toEqual([]);
+  });
+});
+
 describe('channel transcripts', () => {
   it('gives phones and linked computers a channel\'s conversation, and refuses unknown channels', async () => {
     const { server } = await remote();

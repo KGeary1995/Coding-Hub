@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem } from '../../../shared/remote';
 import type { ChatEnvelope, ChatEvent, ChatRequest } from '../../../shared/chat';
 import { ChatReplayBuffer, CHAT_REPLAY_EVENTS } from './chat-replay';
 import type { ChannelEngine } from '../../../shared/types';
@@ -44,6 +44,15 @@ const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title:
   permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(),
   models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500),
   agent: z.object({ name: z.string().max(40), models: z.boolean(), permissions: z.boolean() }).optional() });
+/** Another computer's Trace and update (its GET /api/trace-status): fields it adds later are dropped, text cut. */
+const TRACE_STATUS_SCHEMA = z.object({ version: z.string().max(40), platform: z.string().max(20), running: z.number().int().min(0).max(1000), kept: z.number().int().min(0).max(1000),
+  update: z.object({ phase: z.enum(['disabled', 'idle', 'checking', 'available', 'current', 'downloading', 'ready', 'installing', 'error']), availableVersion: z.string().max(40).nullable(), progress: z.number().min(0).max(100).nullable(),
+    message: z.string().max(2000).transform((text) => text.slice(0, 400)), canUpdate: z.boolean(), note: z.string().max(2000).transform((text) => text.slice(0, 600)).nullable() }) });
+/** Its answer to Update (POST /api/trace-update). */
+const UPDATE_ANSWER_SCHEMA = z.union([
+  z.object({ state: z.enum(['checking', 'current', 'downloading', 'installing']), version: z.string().max(40).nullable(), message: z.string().max(2000).transform((text) => text.slice(0, 600)) }),
+  z.object({ state: z.literal('refused'), reason: z.enum(['manual', 'closing', 'running', 'kept', 'saving']), version: z.string().max(40).nullable(), message: z.string().max(2000).transform((text) => text.slice(0, 600)) }),
+]);
 const RETRY_MAX = 30000;
 /** A link must stay up this long before its retry delay starts again from 2 s, so one that keeps dropping backs off (herdr's rule). */
 export const STABLE_MS = 60000;
@@ -341,6 +350,35 @@ export class LinkedComputers implements RemoteRelay {
     try { const body = await (await this.request(link, 'api/update', { method: 'POST', body: '{}', signal: AbortSignal.timeout(10 * 60000) })).json() as { message?: unknown }; return { message: typeof body.message === 'string' ? body.message.slice(0, 300) : `Trace on ${link.name} is updating.` }; }
     catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Trace on ${link.name} is older than 1.15, so it can't be updated from here. Install the latest version there by hand once.`); throw error; }
   }
+  /** That computer's Trace (GET /api/trace-status, after 1.60), checked here; null from a Trace there too old to say. */
+  async traceStatus(id: string): Promise<LinkedTraceStatus | null> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, 'api/trace-status', { signal: AbortSignal.timeout(10000) })).json(); }
+    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) return null; throw error; }
+    const parsed = TRACE_STATUS_SCHEMA.safeParse(body); if (!parsed.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
+    return parsed.data;
+  }
+  /** Restarts Trace there; it answers before it quits, and the link connects again by itself once it is back. */
+  async restart(id: string): Promise<{ message: string }> {
+    const link = this.linked(id); let body: { message?: unknown };
+    try { body = await (await this.request(link, 'api/trace-restart', { method: 'POST', body: '{}', signal: AbortSignal.timeout(30000) })).json() as { message?: unknown }; }
+    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to restart it from here.`); throw error; }
+    return { message: typeof body.message === 'string' ? body.message.slice(0, 400) : `Trace on ${link.name} is restarting.` };
+  }
+  /**
+   * Checks for an update there now and installs it (POST /api/trace-update, after 1.60), answered at once. A Trace there
+   * that has no such route gets the older Update (api/update), which answers only once it has downloaded.
+   */
+  async traceUpdate(id: string, stopKept = false): Promise<LinkedUpdateAnswer> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, 'api/trace-update', { method: 'POST', body: JSON.stringify(stopKept ? { stopKept } : {}), signal: AbortSignal.timeout(60000) })).json(); }
+    catch (error) {
+      if (!(error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message))) throw error;
+      return { state: 'installing', version: null, message: (await this.update(id)).message };
+    }
+    const parsed = UPDATE_ANSWER_SCHEMA.safeParse(body); if (!parsed.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
+    return parsed.data;
+  }
   /** Whether that computer's screen is locked; null when it cannot say (Trace there is closed, or older than this check). */
   async screenState(id: string): Promise<LinkedScreenState> {
     const link = this.linked(id);
@@ -372,9 +410,10 @@ export class LinkedComputers implements RemoteRelay {
     catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to resume its conversations from here.`); throw error; }
   }
   /**
-   * Starts Trace there when it is closed, through its screen service (Windows, with Share this screen on), which runs from
-   * sign-in: https://<name>.ts.net/api/screen/open-trace, with this computer's link key. It starts in the tray there and
-   * the link connects by itself. Each answer that is not a start says what to do instead.
+   * Starts Trace there when it is closed, through its start service (Let my other computers start Trace here: Windows'
+   * screen service, a Mac's LaunchAgent), which runs from sign-in: https://<name>.ts.net/api/screen/open-trace, with this
+   * computer's link key. It starts in the tray there and the link connects by itself. Each answer that is not a start
+   * says what to do instead.
    */
   async openTrace(id: string) {
     const link = this.linked(id); let response: Response;
@@ -383,8 +422,8 @@ export class LinkedComputers implements RemoteRelay {
     if (response.ok) return;
     const said = (await response.json().catch(() => ({})) as { error?: unknown }).error;
     if (response.status === 401) throw new HubError('LINK_REVOKED', `${link.name} no longer accepts this computer. Link it again in Settings → Other computers.`);
-    // Nothing answers at that address: no screen service (a Mac, or Share this screen off), or the computer sleeps.
-    if (response.status === 502 || response.status === 503 || response.status === 504) throw new HubError('OPEN_UNAVAILABLE', `Nothing on ${link.name} could open Trace. On a Windows computer, turn on Settings → Other computers → Share this screen there once; a Mac opens Trace when you sign in. If it is asleep or off, wake it first.`);
+    // Nothing answers at that address: no start service (a Trace there from 1.60 or before, or the setting off), or the computer sleeps.
+    if (response.status === 502 || response.status === 503 || response.status === 504) throw new HubError('OPEN_UNAVAILABLE', `Nothing on ${link.name} could start Trace. Open Trace there once and check Settings → Other computers → Let my other computers start Trace here; from then on it can be started from here. If it is asleep or off, wake it first.`);
     if (response.status === 404) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to open it from here.`);
     throw new HubError('OPEN_REFUSED', typeof said === 'string' && said ? said.slice(0, 300) : `${link.name} did not open Trace.`);
   }

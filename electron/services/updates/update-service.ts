@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import { z } from 'zod';
 import type { UpdateRequest, UpdateStatus } from '../../../shared/updates';
+import type { LinkedUpdateAnswer } from '../../../shared/remote';
 import { HubError } from '../cli/engine-adapter';
+import { remoteStep, type Refusal } from './remote-update';
 
 interface Updater {
   autoDownload: boolean;
@@ -25,12 +27,17 @@ interface Dependencies {
   updater: Updater;
   publish: (status: UpdateStatus) => void;
   hasSessions: () => boolean;
-  /** `remote`: asked for from a linked computer, so no one is here to answer a dialog. */
-  prepareRestart: (remote?: boolean) => Promise<boolean>;
+  /**
+   * `remote`: asked for from a linked computer, so no one is here to answer a dialog. `stopKept`: that computer confirmed
+   * that a Mac's kept channels stop (remote-update.ts), so they do not hold it back and are stopped as Trace quits.
+   */
+  prepareRestart: (remote?: boolean, stopKept?: boolean) => Promise<boolean>;
   installationFailed?: () => void;
   /** Opens the public downloads page, for editions that are updated by hand. */
   openDownloads?: () => Promise<void>;
 }
+/** An update another computer asked for: its rules, read again when it is ready to install, and whether a Mac's kept channels may stop. */
+type Asked = { refusal: () => Refusal | null; stopKept: boolean };
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['status', 'check', 'download', 'install', 'downloads']) }).strict(),
   z.object({ action: z.enum(['automatic', 'install-on-quit']), enabled: z.boolean() }).strict(),
@@ -84,6 +91,50 @@ export class UpdateService {
   private async download() {
     const updater = this.dependencies.updater; if (this.windows) updater.autoInstallOnAppQuit = true;
     try { await updater.downloadUpdate(); } finally { updater.autoInstallOnAppQuit = false; }
+    // Another computer asked for this update: it installs now that it is here, if nothing holds it back by then.
+    const asked = this.asked; this.asked = null; if (asked && this.state.phase === 'ready') setTimeout(() => void this.installAsked(asked), 0);
+  }
+  /** An update another computer asked for, to install once downloaded: its rules, read again then (remote-update.ts). */
+  private asked: Asked | null = null;
+  /** Why the update another computer asked for was not installed once downloaded, for that computer's tab. */
+  private note: string | null = null;
+  get remoteNote() { return this.note; }
+  private async installAsked(asked: Asked): Promise<LinkedUpdateAnswer> {
+    const version = this.state.availableVersion; const refused = asked.refusal();
+    if (refused) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${refused.message}`; return { state: 'refused', ...refused, version }; }
+    try { if (!await this.dependencies.prepareRestart(true, asked.stopKept)) throw new HubError('UPDATE_FAILED', 'Trace there could not get ready to restart.'); }
+    catch (error) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${error instanceof HubError ? error.message : 'it could not get ready to restart.'}`; return { state: 'refused', reason: 'saving', version, message: this.note }; }
+    this.note = null; this.set({ phase: 'installing', message: 'Restarting to install the update…' });
+    // After the answer has gone; a throw here would otherwise leave Trace refusing everything as 'restarting'.
+    setTimeout(() => { try { this.dependencies.updater.quitAndInstall(false, true); } catch { this.fail(); } }, 1500);
+    return { state: 'installing', version, message: `Installing Trace ${version ?? 'update'} there. It restarts and is back in about a minute.` };
+  }
+  /**
+   * Update asked for by a linked computer (after 1.60), answered at once: it checks the feed now and says it is up to
+   * date, or starts the download and installs once it is ready (`refusal` is asked then, as for an update the person
+   * starts here), or installs one already downloaded. The other computer follows the download in /api/trace-status.
+   */
+  async remoteUpdate(refusal: () => Refusal | null, stopKept = false): Promise<LinkedUpdateAnswer> {
+    if (!this.dependencies.enabled) return { state: 'refused', reason: 'manual', version: null, message: this.state.message };
+    const step = remoteStep(this.state.phase, this.recoveryPhase, this.busy); const version = () => this.state.availableVersion;
+    if (step === 'busy') return { state: 'installing', version: version(), message: 'Trace there is already installing an update.' };
+    if (step === 'install') return this.installAsked({ refusal, stopKept });
+    // Refused before anything is downloaded, so the person hears it now rather than after the download.
+    const refused = refusal(); if (refused) return { state: 'refused', ...refused, version: version() };
+    this.note = null; this.asked = { refusal, stopKept };
+    if (step === 'wait') return this.state.phase === 'checking' ? { state: 'checking', version: null, message: 'Trace there is checking for an update.' } : { state: 'downloading', version: version(), message: `Trace there is downloading ${version() ?? 'the update'}; it installs once it is ready.` };
+    this.busy = true;
+    try {
+      if (step === 'check') {
+        this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates();
+        if (this.state.phase === 'current') { this.asked = null; return { state: 'current', version: null, message: `Trace ${this.dependencies.version} there is the latest version.` }; }
+        if (this.state.phase !== 'available') throw new Error('no answer');
+      }
+      this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the update…' });
+    } catch { this.busy = false; this.asked = null; this.fail(); throw new HubError('UPDATE_FAILED', 'Trace there could not check for updates. Check its connection.'); }
+    // The download goes on after the answer; installAsked follows it (download).
+    void this.download().catch(() => { this.asked = null; this.fail(); }).finally(() => { this.busy = false; });
+    return { state: 'downloading', version: version(), message: `Downloading Trace ${version() ?? 'update'} there. It installs and restarts once it is ready.` };
   }
   /**
    * Trace is quitting (main.ts, once channels were stopped or left to the background runner and storage is saved):

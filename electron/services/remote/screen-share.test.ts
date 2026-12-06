@@ -321,3 +321,32 @@ describe('sharing the screen as administrator', () => {
     expect(setting()).toEqual({ enabled: false }); expect(login.at(-1)!.openAtLogin).toBe(false);
   });
 });
+
+describe('the service for starting Trace (Let my other computers start Trace here, after 1.60)', () => {
+  /** With a computer linked here, sharing off, and Tailscale's commands recorded. */
+  async function starting() {
+    const made = await share(); const served: string[][] = [];
+    (made.screen as unknown as { runTailscale: (args: string[]) => Promise<string> }).runTailscale = async (args) => { served.push(args); return ''; };
+    fs.writeFileSync(path.join(made.root, 'remote-devices.json'), JSON.stringify([{ id: crypto.randomUUID(), name: 'MacBook', tokenHash: 'a'.repeat(64), createdAt: new Date().toISOString(), lastSeen: null, kind: 'computer' }]));
+    fs.writeFileSync(path.join(made.root, SHARE_FILE), JSON.stringify({ enabled: false })); made.screen.startsHere = () => true; return { ...made, served };
+  }
+  it('runs from sign-in for a linked computer with sharing off, and nothing about the screen is set up', async () => {
+    const { screen, calls, served } = await starting();
+    await screen.ensure(); expect(login.at(-1)!.openAtLogin).toBe(true); expect(served.at(-1)).toContain('--set-path=/api/screen');
+    expect(calls).toEqual([]); expect(screen.shared).toBe(true);
+  });
+  it('keeps the service when sharing is turned off, and lets it go when starting is turned off too', async () => {
+    const { screen, served } = await starting(); fs.writeFileSync(path.join((screen as unknown as { root: string }).root, SHARE_FILE), JSON.stringify({ enabled: true }));
+    await screen.set(false); expect(login.at(-1)!.openAtLogin).toBe(true); expect(served.some((args) => args.includes('off'))).toBe(false);
+    await screen.setStart(false); expect(login.at(-1)!.openAtLogin).toBe(false); expect(served.at(-1)).toEqual(['serve', '--https=443', '--set-path=/api/screen', 'off']); expect(screen.shared).toBe(false);
+    await screen.setStart(true); expect(login.at(-1)!.openAtLogin).toBe(true); expect(served.at(-1)!.slice(0, 4)).toEqual(['serve', '--bg', '--https=443', '--set-path=/api/screen']);
+  });
+  it('does nothing for starting Trace in a source run or a test on its own data folder', async () => {
+    const { screen, served } = await starting(); screen.startsHere = () => false;
+    await screen.ensure(); expect(login).toEqual([]); expect(served).toEqual([]); expect(screen.shared).toBe(false);
+  });
+  it('does nothing for starting Trace while no computer is linked here', async () => {
+    const { screen, root, served } = await starting(); fs.writeFileSync(path.join(root, 'remote-devices.json'), '[]');
+    await screen.ensure(); expect(login).toEqual([]); expect(served).toEqual([]); expect(screen.shared).toBe(false);
+  });
+});

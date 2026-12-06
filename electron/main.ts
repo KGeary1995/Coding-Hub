@@ -21,7 +21,7 @@ import { LiveCoach } from './services/coaching/live';
 import { HandoffImport } from './services/design/handoff';
 import type { AccountLabel, AccountLabels } from '../shared/accounts';
 import type { ChannelEngine, CustomChannelConfig } from '../shared/types';
-import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
+import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
 import { CLAUDE_MODELS, modelLabel } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
@@ -77,9 +77,11 @@ import { channelChangeSchema, RemoteServer } from './services/remote/remote-serv
 import { serveFailure, serveRemote, stopServing, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
 import { openTraceScreen, ScreenSharing, screenHost } from './services/remote/screen-sharing';
-import { localScreenToken, shareEnabled } from './services/remote/screen-service-server';
+import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
+import { bundleOf, MacStartAgent, traceAnswers } from './services/remote/mac-start-agent';
+import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
 import { ScreenShare } from './services/remote/screen-share';
-import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PORT } from '../shared/screen';
+import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
 import { PlanLimitsService } from './services/hub/plan-limits';
 import { DayUsage } from './services/hub/day-usage';
 import { load, save } from './services/workbench/local-store';
@@ -153,6 +155,12 @@ let autoMemory: AutoMemory | null = null;
 const runOwners = new Map<string, number>();
 /** Whether anything an update or backup would cut off is running: channels, sign-ins and the other long jobs (set once they exist). */
 let busyJobs = () => manager.hasSessions;
+/** What holds back a restart or update a linked computer asks for (remote-update.ts); everything, until the jobs exist. */
+let remoteGate = (): RemoteGate => ({ platform: process.platform, closing: true, blocked: true, kept: 0 });
+/** A linked computer restarted Trace: it starts again once quit (in the tray when its window was not showing). Kept Trace open: cleared. */
+let restartAfterQuit: { hidden: boolean } | null = null;
+/** A Mac's LaunchAgent for Let my other computers start Trace here (mac-start-agent.ts); null elsewhere and in source runs. */
+let macStart: MacStartAgent | null = null;
 let storageFailure = 'Local storage is unavailable. Check access to ~/.coding-hub.';
 let workspaceLoaded = false;
 let pendingFlush: { requestId: string; owner: number; resolve: () => void; promise: Promise<void> } | null = null;
@@ -644,6 +652,9 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-history-resume'), id: z.uuid(), key: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal('linked-open-trace'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-update'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-trace-status'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-restart'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-trace-update'), id: z.uuid(), stopKept: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('linked-coach-review'), id: z.uuid(), tip: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-paste-image'), id: z.uuid(), sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), image: z.string().min(8).max(21 * 1024 * 1024) }).strict(),
   z.object({ action: z.literal('linked-watch'), id: z.uuid() }).strict(),
@@ -681,12 +692,23 @@ const screenSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('screen-forget-credentials'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('screen-share-status') }).strict(),
   z.object({ action: z.literal('screen-share-set'), enabled: z.boolean(), elevated: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal('trace-start-status') }).strict(),
+  z.object({ action: z.literal('trace-start-set'), enabled: z.boolean() }).strict(),
 ]);
 async function screenRequest(owner: number, payload: unknown) {
   const request = screenSchema.parse(payload);
   if (request.action === 'screen-share-status' || request.action === 'screen-share-set') {
     if (!screenShare) throw new HubError('SCREEN_UNAVAILABLE', 'Sharing this screen needs writable local storage.');
     return request.action === 'screen-share-set' ? screenShare.set(request.enabled, request.elevated) : screenShare.status();
+  }
+  // Let my other computers start Trace here: Windows' screen service, or a Mac's LaunchAgent.
+  if (request.action === 'trace-start-status' || request.action === 'trace-start-set') {
+    if (request.action === 'trace-start-set') {
+      if (process.platform === 'win32') { if (!screenShare) throw new HubError('SCREEN_UNAVAILABLE', 'Starting Trace from other computers needs writable local storage.'); await screenShare.setStart(request.enabled); }
+      else if (macStart) { saveStartEnabled(storageRoot, request.enabled); await ensureMacStart(true); }
+      else throw new HubError('START_UNSUPPORTED', 'Only an installed Trace on Windows or a Mac can be started from your other computers.');
+    }
+    return traceStartStatus();
   }
   if (!screens) throw new HubError('SCREEN_UNAVAILABLE', 'Screen sharing needs linked computers, which need writable local storage.');
   if (request.action === 'screen-open') return screens.open(owner, request.id, request.streamId, request.display ?? 0);
@@ -704,9 +726,13 @@ async function screenRequest(owner: number, payload: unknown) {
 async function remoteUpdate(): Promise<string> {
   if (updates && updates.status().phase !== 'disabled') return updates.remoteInstall();
   if (process.platform !== 'darwin' || !app.isPackaged) throw new HubError('UPDATES_DISABLED', 'This copy of Trace is updated by hand (a portable or source copy).');
+  return (await macScriptUpdate()).message;
+}
+/** The Mac install script's update (a copy not signed with the Developer ID): `current` when there is nothing newer. */
+async function macScriptUpdate(): Promise<{ current: boolean; version: string; message: string }> {
   const release = await latestMacRelease(); if (!release) throw new HubError('UPDATE_FAILED', 'Trace there could not read the latest version. Check its connection.');
   const { version } = release;
-  if (!isNewerVersion(version, app.getVersion())) return `Trace ${app.getVersion()} there is already the latest version (the downloads page has ${version}).`;
+  if (!isNewerVersion(version, app.getVersion())) return { current: true, version, message: `Trace ${app.getVersion()} there is already the latest version (the downloads page has ${version}).` };
   // The script quits Trace without asking again, so nothing may be running, and nothing may start while it downloads.
   if (updateRestart || scriptUpdate) throw new HubError('UPDATE_RUNNING', 'Trace there is already installing an update.');
   if (busyJobs()) throw new HubError('ACTIVE_SESSIONS', 'Stop the channels, sign-ins and other jobs running there first, then try again.');
@@ -719,7 +745,58 @@ async function remoteUpdate(): Promise<string> {
   // after 15 minutes when Trace cannot see it exit.
   let ended = false; const end = () => { if (!ended) { ended = true; scriptUpdate = false; } };
   if (script instanceof ChildProcess) script.once('exit', end); setTimeout(end, 15 * 60000).unref();
-  return `Installing Trace ${version} there. It quits, restarts and is back in about a minute; if the new version does not start, the old one is put back.`;
+  return { current: false, version, message: `Installing Trace ${version} there. It quits, restarts and is back in about a minute; if the new version does not start, the old one is put back.` };
+}
+/**
+ * Update asked for from a linked computer's tab (after 1.60), answered at once: a copy that updates itself checks now,
+ * downloads and installs (UpdateService.remoteUpdate, under the rules of remote-update.ts); a Mac copy that cannot uses
+ * the install script, which needs nothing running; a source or portable copy is refused.
+ */
+async function remoteTraceUpdate(stopKept: boolean): Promise<LinkedUpdateAnswer> {
+  if (updates && updates.status().phase !== 'disabled') return updates.remoteUpdate(() => updateRefusal(remoteGate(), stopKept), stopKept && process.platform === 'darwin');
+  if (process.platform !== 'darwin' || !app.isPackaged) return { state: 'refused', reason: 'manual', version: null, message: 'This copy of Trace is updated by hand (a source or portable copy): install the latest version there.' };
+  try { const done = await macScriptUpdate(); return { state: done.current ? 'current' : 'installing', version: done.version, message: done.message }; }
+  catch (error) {
+    if (error instanceof HubError && (error.code === 'ACTIVE_SESSIONS' || error.code === 'UPDATE_RUNNING')) return { state: 'refused', reason: error.code === 'UPDATE_RUNNING' ? 'closing' : 'running', version: null, message: error.message };
+    throw error;
+  }
+}
+/**
+ * Restart asked for from a linked computer's tab (after 1.60): Trace's own quit, then it starts again (restartAfterQuit),
+ * so the quit's rules hold: channels in the background runner keep running, others stop and come back on their
+ * conversations, and what quitting cannot stop is asked about on this computer (Try stopping again / Keep Trace open).
+ * Refused while that quit would cut off work (remote-update.ts). `quit` quits, once the answer has gone.
+ */
+async function remoteRestart(): Promise<{ message: string; quit: () => void }> {
+  const refused = restartRefusal(remoteGate()); if (refused) throw new HubError('RESTART_REFUSED', refused.message);
+  if (workspaceLoaded) { await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('RESTART_SAVE_FAILED', 'Trace there could not save its workspace. Resolve the storage issue there before restarting.'); }
+  const gate = remoteGate(); const again = restartRefusal(gate); if (again) throw new HubError('RESTART_REFUSED', again.message);
+  const count = (n: number) => `${n} ${n === 1 ? 'channel' : 'channels'}`; const others = manager.running().length - gate.kept;
+  const resume = preference((saved) => saved.resumeOnStart !== false, true);
+  const message = ['Restarting Trace there; it is back in a few seconds.', gate.kept ? `${count(gate.kept)} keep running.` : '', others > 0 ? `${count(others)} stop${resume ? ' and start again on their conversations' : ''}.` : ''].filter(Boolean).join(' ');
+  return { message, quit: () => { if (quitting) return; restartAfterQuit = { hidden: !(window && !window.isDestroyed() && window.isVisible()) }; app.quit(); } };
+}
+/** This Trace for a linked computer's Restart and Update (GET /api/trace-status). */
+function traceStatus(): LinkedTraceStatus {
+  const status = updates?.status(); const self = Boolean(status && status.phase !== 'disabled');
+  return { version: app.getVersion(), platform: process.platform, running: manager.running().length, kept: background ? manager.heldCount : 0,
+    update: { phase: status?.phase ?? 'disabled', availableVersion: status?.availableVersion ?? null, progress: status?.progress ?? null, message: (status?.message ?? '').slice(0, 400), canUpdate: self || (process.platform === 'darwin' && app.isPackaged), note: updates?.remoteNote ?? null } };
+}
+/**
+ * Let my other computers start Trace here, on a Mac: its LaunchAgent and Tailscale path follow the setting and whether a
+ * computer is linked here (Windows: ScreenShare). `serve`: put the path back even when nothing changed (at start, and
+ * after phone access set Tailscale up again). An installed Trace only, as for Open Trace when you sign in.
+ */
+async function ensureMacStart(serve: boolean) {
+  if (!macStart) return;
+  const wanted = serviceWanted(storageRoot); const name = hub?.devices.machine.name ?? os.hostname();
+  const result = await macStart.apply(wanted, process.execPath, ['--screen-service', `--storage=${storageRoot}`, `--name=${name}`]);
+  const tailscale = tailscaleRunner();
+  if (result === 'removed') await tailscale(['serve', '--https=443', `--set-path=${SCREEN_SERVICE_PATH}`, 'off']).catch(() => {});
+  else if (wanted && (serve || result !== 'unchanged')) await tailscale(['serve', '--bg', '--https=443', `--set-path=${SCREEN_SERVICE_PATH}`, `http://127.0.0.1:${SCREEN_SERVICE_PORT}`]).catch(() => hostHealth?.record('start-service-serve-failed'));
+}
+async function traceStartStatus(): Promise<TraceStartStatus> {
+  return { supported: Boolean(screenShare?.supported && screenShare.startsHere()) || macStart !== null, enabled: startEnabled(storageRoot), linked: linkedHere(storageRoot), running: await traceAnswers(SCREEN_SERVICE_PORT) };
 }
 async function linkedRequest(payload: unknown) {
   if (!linked) throw new HubError('LINK_UNAVAILABLE', 'Linking computers needs writable local storage.');
@@ -736,6 +813,9 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-history-resume') { await linked.resumeHistory(request.id, request.key); return null; }
   if (request.action === 'linked-open-trace') { await linked.openTrace(request.id); return null; }
   if (request.action === 'linked-update') return linked.update(request.id);
+  if (request.action === 'linked-trace-status') return linked.traceStatus(request.id);
+  if (request.action === 'linked-restart') return linked.restart(request.id);
+  if (request.action === 'linked-trace-update') return linked.traceUpdate(request.id, request.stopKept === true);
   if (request.action === 'linked-coach-review') { await linked.coachReview(request.id, request.tip); return null; }
   if (request.action === 'linked-paste-image') { await linked.pasteImage(request.id, request.sessionId, request.runId, request.image); return null; }
   if (request.action === 'linked-screen-state') return linked.screenState(request.id);
@@ -1066,7 +1146,7 @@ let quitAttempt: { kept: boolean } | null = null;
  * read the last one), so a crash later does not start the channels of a quit that never happened.
  */
 function quitAborted() {
-  stopChannelsOnQuit = false; if (!quitAttempt) return; quitAttempt = null;
+  stopChannelsOnQuit = false; restartAfterQuit = null; if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
 }
@@ -1284,6 +1364,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     },
     resize: (reference, cols, rows) => manager.resizeRemote(reference, cols, rows),
     update: () => remoteUpdate(),
+    // Restart and Update from a linked computer's tab (after 1.60): what holds them back is remote-update.ts.
+    traceStatus, traceUpdate: (stopKept) => remoteTraceUpdate(stopKept), restart: () => remoteRestart(),
     coaching: (sessionId) => liveCoach.latest(sessionId),
     askCoach: (id) => liveCoach.ask(id),
     // Keyboard and mouse use of this computer, so a phone does not shrink channels while the person is here.
@@ -1328,6 +1410,13 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // A service that runs but cannot capture is said at once, here and as a notification: nothing else would show it until someone tried Screen.
   screenShare.onProblem = (message) => { hostHealth?.record('screen-capture-failed'); reportStorageError(message); desktopAlert({ title: 'Screen sharing is not working', body: message, target: { view: 'settings' } }, true); };
   if (!testServicePort) { void screenShare.ensure().catch(() => hostHealth?.record('screen-service-start-failed')); screenShare.watch(); }
+  // A Mac's start service (Let my other computers start Trace here): an installed Trace in its own bundle only, never a
+  // source run or one on another data folder (tests). Checked again every minute, so the first computer linked here gets it.
+  if (process.platform === 'darwin' && app.isPackaged && !process.env.CODING_HUB_STORAGE_DIR && bundleOf(process.execPath)) {
+    macStart = new MacStartAgent(os.homedir(), os.userInfo().uid, () => traceAnswers(SCREEN_SERVICE_PORT));
+    const ensure = (serve: boolean) => void ensureMacStart(serve).catch(() => hostHealth?.record('start-service-failed'));
+    ensure(true); setInterval(() => ensure(false), 60_000).unref();
+  }
   // Other computers: each advertises its remote's tailnet address through the Drive sync folder, and links with a code.
   if (hub) {
     const devices = hub.devices; phone.identity = devices.machine;
@@ -1418,7 +1507,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       if (confirmed) {
         serveConsent = true;
         // An older Trace's "phone access off" removed /api/screen from Tailscale's settings; the screen service puts it back.
-        try { await serveRemote(runTailscale, phone.port); phone.serveProblem = null; phone.serveLink = null; void screenShare?.ensure().catch(() => hostHealth?.record('screen-service-start-failed')); }
+        try { await serveRemote(runTailscale, phone.port); phone.serveProblem = null; phone.serveLink = null; void screenShare?.ensure().catch(() => hostHealth?.record('screen-service-start-failed')); void ensureMacStart(true).catch(() => hostHealth?.record('start-service-failed')); }
         catch (error) {
           const { url, ...problem } = serveFailure(error as TailscaleError);
           phone.serveProblem = problem; phone.serveLink = url;
@@ -1558,6 +1647,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // not hold an update back. A Mac's runner still runs from the app an update replaces.
   // A chat does not hold an update back while restarting channels is on: the updated Trace starts it again (and asks one cut off mid-reply to go on).
   busyJobs = () => manager.blocksUpdate(Boolean(background) && process.platform === 'win32', preference((saved) => saved.resumeOnStart !== false, true)) || longJobs() || Boolean(backups?.busy);
+  // For a linked computer's Restart and Update: the runner's channels counted apart (`kept`), since a quit leaves them
+  // running everywhere and only a Mac's update stops them (remote-update.ts).
+  remoteGate = () => ({ platform: process.platform, closing: quitting || updateRestart || scriptUpdate, blocked: manager.blocksUpdate(Boolean(background), preference((saved) => saved.resumeOnStart !== false, true)) || longJobs() || Boolean(backups?.busy), kept: background ? manager.heldCount : 0 });
   updates = new UpdateService({
     version: app.getVersion(),
     enabled: updatesEnabled(app.isPackaged, process.platform, process.resourcesPath, Boolean(process.env.PORTABLE_EXECUTABLE_DIR), macUpdates()),
@@ -1568,13 +1660,15 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     updater: autoUpdater,
     publish: (status) => { sendToRenderer(IPC_CHANNELS.updateStatus, status); },
     hasSessions: () => busyJobs(),
-    installationFailed: () => { updateRestart = false; },
-    prepareRestart: async (remote) => {
+    installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; },
+    prepareRestart: async (remote, stopKept) => {
       const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}` });
       if (answer.response !== 0) return false;
       updateRestart = true;
       try {
-        if (busyJobs()) throw new HubError('ACTIVE_SESSIONS', 'Stop all channels before restarting.');
+        // A Mac whose kept channels a linked computer agreed may stop: only the rest holds it back, and the quit stops them
+        // (saved first, so they start again on their conversations).
+        if (stopKept ? remoteGate().blocked : busyJobs()) throw new HubError('ACTIVE_SESSIONS', 'Stop all channels before restarting.');
         if (workspaceLoaded) { await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('UPDATE_SAVE_FAILED', 'The workspace could not be saved. Resolve the storage issue before updating.'); }
         else throw new HubError('UPDATE_SAVE_FAILED', 'Load the local workspace successfully before updating.');
         // The installer closes Trace about two seconds after it starts and then ends it by force, so nothing slow may be
@@ -1582,6 +1676,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
         // Then those summaries (and other notes still on their way) reach Drive for the other computers.
         await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
+        if (stopKept) stopChannelsOnQuit = true;
         return true;
       } catch (error) { updateRestart = false; throw error; }
     },
@@ -1801,14 +1896,16 @@ app.on('before-quit', (event) => {
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
     try { mainStalls.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
-      const reopening = reopenAfterQuit && !relaunching && !updateRestart && !scriptUpdate;
+      // A linked computer's Restart opens it again too, in the tray unless its window was showing (or it was opened again).
+      const reopening = (reopenAfterQuit || restartAfterQuit !== null) && !relaunching && !updateRestart && !scriptUpdate;
+      const hidden = restartAfterQuit?.hidden === true && !reopenAfterQuit;
       // A downloaded update installs now (Install when Trace quits), unless something was left running, Trace opens
       // again at once, this quit is itself a restart, or Share this screen is on (the installer would stop its service,
       // and only Trace starts it again). On a Mac the updater quits once Squirrel has it; if it fails, or has not within
       // a minute, Trace quits anyway, opening again if asked to meanwhile.
       const giveUp = () => { if (reopenAfterQuit && !relaunching) app.relaunch(); app.quit(); };
       let installing = false; try { installing = Boolean(updates?.quitting({ safe: !leftBehind && !reopening && !relaunching && !updateRestart && !scriptUpdate && !screenShare?.shared, kept: attempt.kept, giveUp })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
-      if (reopening) app.relaunch();
+      if (reopening) app.relaunch(hidden ? { args: [...process.argv.slice(1).filter((arg) => arg !== '--hidden'), '--hidden'] } : undefined);
       // Its windows go while Squirrel fetches the update: storage is closed, so nothing done in them would be kept.
       if (installing) { for (const open of BrowserWindow.getAllWindows()) if (!open.isDestroyed()) open.destroy(); setTimeout(giveUp, 60_000); } else app.quit();
     }
