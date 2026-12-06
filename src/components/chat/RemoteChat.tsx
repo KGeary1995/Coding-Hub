@@ -109,7 +109,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
   const workers = table ? views.filter((view) => view.lead ? chat.busy : threads[hiddenIds.indexOf(view.id)]?.busy).map((view) => view.working) : [agent];
   const everyone = views.length > 2 ? `all ${views.length} agents` : joinNames(views.map((view) => view.name));
   /** The message box's hint, then shorter forms for a narrow tile or the phone (useHint). */
-  const placeholder = useHint(input, !live ? ['Not running'] : hierarchy ? (table?.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : ['Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? ['Or write here to decline and say why', 'Decline and say why'] : [`Message ${agent}`]);
+  const placeholder = useHint(input, !live ? ['Not running'] : hierarchy ? (table?.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : ['Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? ['Or write here to decline and say why', 'Decline and say why'] : [`Message ${agent}`]);
 
   return <div ref={root} className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}`}>
     {table && runId && hierarchy && <ChainBar table={table} busy={busy} plannerName="The planner" builderName="The builder" onRequest={(request) => void act({ ...request, sessionId, runId })} />}

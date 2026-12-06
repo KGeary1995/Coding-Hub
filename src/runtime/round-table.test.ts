@@ -5,7 +5,8 @@ import { savedWorkspaceSchema } from '../../shared/schemas';
 import { arrangeTiles, channelNumber, channelsFullNote, channelsOf, createSession, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
 import { channelAlerts } from '../state/channel-state';
 import { useChatStore } from '../state/chat-store';
-import { changeSeats, forgetTable, hierarchyDetached, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatRoom, startTable, tableDetached, tableSeats } from './round-table';
+import { agentsToSeat, changeSeats, forgetTable, hierarchyDetached, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatRoom, startTable, tableDetached, tableSeats } from './round-table';
+import { useAgentStore } from '../state/agent-store';
 import type { TablePreset } from '../../shared/table-seats';
 import { closeChannel, remoteControl, startSession, stopSession } from './use-native-host';
 import { useTaskStore } from '../state/task-store';
@@ -457,5 +458,24 @@ describe('seat names and saved seats', () => {
     const { lead, partner } = seated(); useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === lead.id ? { ...session, status: 'running' as const, runId: RUN_A, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2 } } : session) }));
     expect(tableDetached(lead.id)).toMatch(/stopped\. Press Reopen to start it again\./); expect(hierarchyDetached(lead.id)).toBeNull();
     run(partner.id, RUN_B); expect(tableDetached(lead.id)).toMatch(/opening/);
+  });
+});
+
+describe('agents an @name calls into a chat (from 1.59.1)', () => {
+  afterEach(() => { useAgentStore.setState({ agents: [], loaded: false, error: '' }); });
+  it('names the agents that are not at a plain chat yet, built in or added, and nothing for its own agent or plain text', () => {
+    const lead = claudeChat(); useWorkspaceStore.setState({ sessions: [lead], tiles: arrangeTiles([lead], 'columns') });
+    const look = (id: string, name: string, chat: boolean) => ({ id, name, color: '#7c9cff', initials: 'AI', ...(chat ? { chat: true as const } : {}) });
+    useAgentStore.setState({ agents: [{ id: 'aider', look: look('aider', 'Aider', true), active: true }, { id: 'goose', look: look('goose', 'Goose', true), active: false }, { id: 'plain', look: look('plain', 'Plain', false), active: true }] as never, loaded: true, error: '' });
+    expect(agentsToSeat(lead.id, '@Codex is this right?')).toEqual([{ engine: 'codex', model: '' }]);
+    expect(agentsToSeat(lead.id, '@Codex @Gemini compare')).toEqual([{ engine: 'codex', model: '' }, { engine: 'gemini', model: '' }]);
+    expect(agentsToSeat(lead.id, '@Aider look')).toEqual([{ engine: 'custom', agent: 'aider', model: '' }]);
+    // Its own agent, an agent turned off or without a chat, a name nobody has, or no @name at the start: nothing to seat.
+    for (const text of ['@Claude go on', '@ClaudeCode go on', '@Goose hi', '@Plain hi', '@everyone hi', 'ask @Codex later']) expect(agentsToSeat(lead.id, text)).toEqual([]);
+  });
+  it('names only the agents not yet at the chat’s table', () => {
+    const { lead, partner } = seated();
+    useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === lead.id ? { ...session, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2, seats: [{ session: lead.id }, { session: partner.id }] } } : session) }));
+    expect(agentsToSeat(lead.id, '@Codex check it')).toEqual([]); expect(agentsToSeat(lead.id, '@Gemini check it')).toEqual([{ engine: 'gemini', model: '' }]);
   });
 });

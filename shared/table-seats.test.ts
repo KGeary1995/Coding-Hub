@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILT_IN_PRESETS, checkSeats, defaultSeatName, hiddenSeatIds, isBuiltInPreset, savedSeats, seatNames, type SeatSettings } from './table-seats';
+import { BUILT_IN_PRESETS, checkSeats, defaultSeatName, hiddenSeatIds, isBuiltInPreset, mentionedSeats, savedSeats, seatNames, type SeatSettings } from './table-seats';
 import { chatRequestSchema, savedWorkspaceSchema, tablePresetSchema } from './schemas';
 
 const RUN = '11111111-1111-4111-8111-111111111111';
@@ -112,5 +112,24 @@ describe('Round Table seats', () => {
     expect(savedWorkspaceSchema.safeParse(workspace).success).toBe(true);
     // A seat that is in no table's list needs a tile like any channel.
     expect(savedWorkspaceSchema.safeParse({ ...workspace, sessions: [...workspace.sessions, session('d')] }).success).toBe(false);
+  });
+});
+
+describe('a Round Table message for some seats only (@names at its start)', () => {
+  const seats = [{ engine: 'claude' as const }, { engine: 'codex' as const }, { engine: 'claude' as const, name: 'Reviewer' }, { engine: 'custom' as const, agentName: 'Aider' }];
+  const names = seatNames(seats, 'discussion');
+  const to = (text: string) => mentionedSeats(text, seats, names);
+  it('names seats by agent, by their own name, or by a name with its spaces and case changed', () => {
+    expect(to('@Codex is this safe?')).toEqual({ seats: [1] });
+    // @Claude reaches every Claude seat; the seat's own name picks one.
+    expect(to('@Claude what next?')).toEqual({ seats: [0, 2] }); expect(to('@reviewer check it')).toEqual({ seats: [2] });
+    expect(to('@ClaudeCode x')).toEqual({ seats: [0, 2] }); expect(to('@claude-code x')).toEqual({ seats: [0, 2] }); expect(to('@Aider go')).toEqual({ seats: [3] });
+    // Two Claudes with no names of their own are told apart by their numbered names.
+    const two = [{ engine: 'claude' as const }, { engine: 'claude' as const }]; expect(mentionedSeats('@ClaudeCode2 you', two, seatNames(two, 'discussion'))).toEqual({ seats: [1] });
+    expect(to('@Claude and @Codex compare')).toEqual({ seats: [0, 1, 2] }); expect(to('@codex, @Reviewer: check')).toEqual({ seats: [1, 2] }); expect(to('  @Codex')).toEqual({ seats: [1] });
+  });
+  it('reads only the start of the message, and says which name no seat answers to', () => {
+    expect(to('hello @Codex')).toBeNull(); expect(to('me@codex.com is the address')).toBeNull(); expect(to('no names')).toBeNull();
+    expect(to('@everyone hi')).toEqual({ unknown: 'everyone' }); expect(to('@Codex @Gemini hi')).toEqual({ unknown: 'Gemini' });
   });
 });

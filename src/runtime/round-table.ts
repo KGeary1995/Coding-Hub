@@ -1,7 +1,7 @@
 import { MAX_CHANNELS } from '../../shared/schemas';
 import type { ChatImage, RoundTableState } from '../../shared/chat';
 import type { SeatEngine, Session } from '../../shared/types';
-import { BUILT_IN_PRESETS, checkSeats, MAX_SEATS, savedSeats, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
+import { BUILT_IN_PRESETS, checkSeats, leadingMentions, MAX_SEATS, mentionedEngine, mentionedSeats, mentionKey, savedSeats, seatNames, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
 import { createSession, fitTiles, hiddenSeats, seatsOf, useWorkspaceStore } from '../state/workspace-store';
 import { tableOpenFailed } from '../state/hierarchy-state';
 import { lookOf, useAgentStore } from '../state/agent-store';
@@ -107,6 +107,43 @@ export const openRoundTable = (leadId: string): Promise<string | null> => {
   const engine = engineOf(useWorkspaceStore.getState().sessions.find((session) => session.id === leadId));
   return openTable(leadId, { ...builtIn('discussion'), seats: [{ engine, model: '' }, { engine: engine === 'claude' ? 'codex' : 'claude', model: '' }] });
 };
+
+/**
+ * The agents a message's leading @names call that are not at this chat yet (from 1.59.1): Claude Code, Codex or Gemini by
+ * name, or an added agent that is turned on and can chat, by its name or id. A name that is already at the chat (its own
+ * agent, or a seat of its table) adds nothing; one that is neither stays for the table to refuse.
+ */
+export function agentsToSeat(leadId: string, text: string): TablePresetSeat[] {
+  const tokens = leadingMentions(text); if (!tokens.length) return [];
+  const sessions = useWorkspaceStore.getState().sessions; const lead = sessions.find((session) => session.id === leadId); if (!lead || !isAgentConfig(lead.config)) return [];
+  const agents = useAgentStore.getState().agents;
+  const present: TablePresetSeat[] = lead.roundTable ? tableSeats(leadId) : [{ engine: engineOf(lead), model: lead.config.model, ...(lead.config.engine === 'custom' ? { agent: lead.config.agentId } : {}) }];
+  const seated = present.map((seat) => ({ engine: seat.engine, ...(seat.engine === 'custom' && seat.agent ? { agentName: lookOf(agents, seat.agent).name } : {}), ...(seat.name ? { name: seat.name } : {}) }));
+  const names = seatNames(seated, 'discussion'); const wanted: TablePresetSeat[] = [];
+  for (const token of tokens) {
+    const found = mentionedSeats(`@${token}`, seated, names); if (found && 'seats' in found) continue;
+    const engine = mentionedEngine(token);
+    const custom = engine ? undefined : agents.find((agent) => agent.active && agent.look.chat && (mentionKey(agent.look.name) === mentionKey(token) || mentionKey(agent.id) === mentionKey(token)));
+    const seat: TablePresetSeat | null = engine ? { engine, model: '' } : custom ? { engine: 'custom', agent: custom.id, model: '' } : null;
+    if (seat && !wanted.some((each) => each.engine === seat.engine && each.agent === seat.agent)) wanted.push(seat);
+  }
+  return wanted;
+}
+/**
+ * Seats the agents a message called (agentsToSeat) at this chat: a table opened from it, the chat's own agent driving, or
+ * new seats at its open discussion table. The new agents are given the conversation so far: at a new table the leading
+ * agent sums it up for them (RoundTables.open), at an open one they get its latest messages. The error message, or null.
+ */
+export async function seatAgents(leadId: string, seats: TablePresetSeat[]): Promise<string | null> {
+  const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId); if (!lead) return 'This chat is gone.';
+  if (!lead.roundTable) {
+    const own = isAgentConfig(lead.config) ? { engine: engineOf(lead), model: lead.config.model, ...(lead.config.engine === 'custom' ? { agent: lead.config.agentId } : {}) } : { engine: engineOf(lead), model: '' };
+    return openTable(leadId, { ...builtIn('discussion'), seats: [own, ...seats], driver: 0 });
+  }
+  if (lead.roundTable.kind === 'hierarchy') return 'A hierarchy Round Table keeps its seats: change them with Seats.';
+  const current = tableSeats(leadId);
+  return changeSeats(leadId, { seats: [...current.map(({ session, lead: _lead, driver: _driver, status: _status, ...seat }) => ({ ...seat, session })), ...seats] });
+}
 
 /**
  * The lead forgets its table, and its hidden partner is stopped and removed. A partner that would not stop is kept,

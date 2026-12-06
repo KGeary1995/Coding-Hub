@@ -2,7 +2,7 @@ import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, type
 import { HubError } from '../cli/engine-adapter';
 import type { PermissionLevel, SeatEngine } from '../../../shared/types';
 import { apply, type Finding, findingsFor, makeRoomForFinding, MAX_FINDINGS, parseAnswers, parseFindings, unreadLines, unreadNotice } from '../../../shared/findings';
-import { checkSeats, seatNames, type SeatSettings, type TableKind } from '../../../shared/table-seats';
+import { checkSeats, mentionedSeats, seatNames, type SeatSettings, type TableKind } from '../../../shared/table-seats';
 
 type Engine = SeatEngine;
 /** What the coordinator needs from the run manager: chat runs it can read about and write to on the person's behalf. */
@@ -53,6 +53,10 @@ const RELAY_LIMIT = 12_000;
 export const cut = (text: string) => text.length > RELAY_LIMIT ? `[… earlier part shortened by Trace]\n${text.slice(-RELAY_LIMIT)}` : text;
 /** Messages kept per chat run, so a newcomer gets the recent ones word for word. */
 const RECENT = 8;
+/** The messages to other seats a seat keeps to catch up on (the newest; each is cut like a relayed answer). */
+const MISSED = 4;
+/** Whether two messages are for the same seats (null: every seat). */
+const sameSeats = (a: readonly object[] | null, b: readonly object[] | null) => a === b || (a !== null && b !== null && a.length === b.length && a.every((seat) => b.includes(seat)));
 /** Images in one message (chatRequestSchema). */
 const MAX_IMAGES = 10;
 /** The most image data (base64 characters) a waiting message keeps through a restart; the saved workspace carries it. */
@@ -85,7 +89,9 @@ interface Seat { runId: string; sessionId: string; engine: Engine; agentName?: s
   /** Still in a turn from before this table opened: its `done` ends that old turn and is never taken as an answer. */
   stale?: boolean;
   /** In a turn Trace gave it alone (`aside`: its handoff, or compacting): its `done` frees it and is never an answer. */
-  aside?: boolean }
+  aside?: boolean;
+  /** Messages the person sent to other seats only (@names) and their answers, given to this seat with its next message. */
+  missed?: string[] }
 interface Table {
   /** Every seat, the lead first; `driver` is the one that edits files. */
   owner: number; lead: Seat; seats: Seat[]; driver: Seat; rounds: number; round: number;
@@ -107,6 +113,8 @@ interface Table {
    * the driver included, and then the driver gets one more turn to do the work (`carryOut`). False with no rounds.
    */
   act: boolean;
+  /** The person's message went to these seats only (it began with their @names): they answer, with no discussion. */
+  direct?: { seats: Seat[]; text: string } | null;
 }
 
 /**
@@ -236,12 +244,16 @@ export class RoundTables {
    */
   send(leadRunId: string, text: string, images: ChatImage[]) {
     const table = this.leading(leadRunId);
+    // Checked now, while the person is there to fix it: a message meant for one agent must never go to all.
+    const to = this.to(table, text, true);
     // A message kept from before a restart is the person's to send or drop; a new one is not mixed into it.
     if (table.kept) throw new HubError('TABLE_KEPT', 'A message from before Trace restarted is waiting. Send it or drop it first (on the Round Table bar).');
     if (this.busy(table) || table.reviewing) {
       // Waiting messages go as one, and a message carries at most ten images: refused rather than dropped.
       if (table.queued && table.queued.images.length + images.length > MAX_IMAGES) throw new HubError('TABLE_IMAGES', `The waiting messages already have ${table.queued.images.length} images and a message carries at most ${MAX_IMAGES}. Send this one after the agents finish.`);
       checkWaiting(table.queued, text);
+      // Waiting messages go as one: only if they are for the same seats (an @name starts the first).
+      if (table.queued && !sameSeats(this.to(table, table.queued.text, false), to)) throw new HubError('TABLE_WAITING_OTHER', `A message for ${this.whom(table, this.to(table, table.queued.text, false))} is already waiting. Send this one, for ${this.whom(table, to)}, once the agents have finished.`);
       table.queued = table.queued ? { text: [table.queued.text, text].filter(Boolean).join('\n\n'), images: [...table.queued.images, ...images] } : { text, images };
       // Published at once, so the window saves it: a restart before the agents finish keeps the message.
       this.publish(table); return;
@@ -249,6 +261,7 @@ export class RoundTables {
     this.ask(table, text, images);
   }
   private ask(table: Table, text: string, images: ChatImage[]) {
+    const to = this.to(table, text, false); if (to) { this.askDirect(table, to, text, images); return; }
     table.round = 0; table.agreed = false; table.halted = false; table.phase = 'answering'; this.snapshot(table);
     // With rounds to discuss in, nobody changes files yet: the driver does once the discussion is over.
     table.act = table.rounds > 0; this.roles(table);
@@ -259,9 +272,57 @@ export class RoundTables {
     for (const seat of table.seats) this.remember(seat.runId, { type: 'user', text, images: images.length });
     for (const seat of table.seats) {
       seat.busy = true; seat.text = ''; seat.answer = null;
-      this.host.send(seat.runId, `${intros.get(seat)}${text}${first}`, images);
+      this.host.send(seat.runId, `${intros.get(seat)}${this.catchUp(seat)}${text}${first}`, images);
     }
     this.publish(table);
+  }
+
+  /** The seats a message's leading @names pick (shared/table-seats.ts), or null for every seat (none named, or all). */
+  private to(table: Table, text: string, strict: boolean): Seat[] | null {
+    const names = seatNames(table.seats, 'discussion'); const found = mentionedSeats(text, table.seats, names);
+    if (!found) return null;
+    if ('unknown' in found) {
+      if (strict) throw new HubError('TABLE_NAME', `No seat at this Round Table is called @${found.unknown}. Its seats are ${list(names.map((name) => `@${name.replace(/\s+/g, '')}`))}; start without an @name to write to all of them.`);
+      return null;
+    }
+    return found.seats.length === table.seats.length ? null : found.seats.map((index) => table.seats[index]);
+  }
+  private whom(table: Table, seats: Seat[] | null) { return seats ? list(seats.map((seat) => this.nameOf(table, seat))) : 'everyone'; }
+  /**
+   * A message for some seats only (owner's choice of 2026-12-05): they answer it, and nobody else is asked anything; no
+   * rounds follow. The driver may edit if it is among them, as with no rounds. The others see the message and the answers
+   * with their next message (endDirect), so they are not left without what was said.
+   */
+  private askDirect(table: Table, to: Seat[], text: string, images: ChatImage[]) {
+    table.round = table.rounds; table.agreed = false; table.halted = false; table.phase = 'answering'; table.act = false; this.snapshot(table);
+    table.direct = { seats: to, text }; this.roles(table);
+    for (const seat of table.seats) { seat.answer = null; seat.text = ''; this.remember(seat.runId, { type: 'user', text, images: images.length }); }
+    const others = table.seats.filter((seat) => !to.includes(seat));
+    for (const seat of to) {
+      const also = to.filter((other) => other !== seat);
+      const intro = this.intro(table, seat);
+      seat.busy = true;
+      this.host.send(seat.runId, `${intro}${this.catchUp(seat)}${text}\n\n[Trace Round Table] The person wrote this to you${also.length ? ` and ${this.whom(table, also)}` : ''} only: answer it. ${this.whom(table, others)} ${others.length === 1 ? 'does' : 'do'} not answer this one, and there is no discussion round after it.`, images);
+    }
+    this.notice(table, `Sent to ${this.whom(table, to)} only. ${others.length === 1 ? 'The other seat sees' : 'The others see'} it, and the answer, with ${others.length === 1 ? 'its' : 'their'} next message.`);
+    this.publish(table);
+  }
+  /** A message for some seats only has its answers: each other seat keeps a note of both for its next message. */
+  private endDirect(table: Table) {
+    const direct = table.direct; if (!direct) return; table.direct = null;
+    const answers = direct.seats.map((seat) => `${this.nameOf(table, seat)} answered:\n\n${cut(seat.answer || '(no answer)')}`).join('\n\n');
+    const note = `[Trace Round Table · while you waited] The person wrote to ${this.whom(table, direct.seats)} only:\n\n${cut(direct.text)}\n\n${answers}`;
+    for (const seat of table.seats) if (!direct.seats.includes(seat)) seat.missed = [...(seat.missed ?? []), note].slice(-MISSED);
+  }
+  /** The newcomers' summary of a conversation under way, given with their first message (catchUp). */
+  private joinNote(table: Table, summary: string) {
+    const recent = table.recent.slice(-RECENT).join('\n\n');
+    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [`You are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}${recent ? `\n\nThe latest messages:\n\n${recent}` : ''}`];
+  }
+  /** What a seat missed (endDirect), given once, before its next message. */
+  private catchUp(seat: Seat) {
+    if (!seat.missed?.length) return ''; const notes = seat.missed.join('\n\n'); seat.missed = [];
+    return `${notes}\n\n[That was for your information only; the person's message to you follows.]\n\n`;
   }
 
   /**
@@ -402,7 +463,12 @@ export class RoundTables {
   /** `failed`: the seat's turn ended in an error. */
   private settle(table: Table, seat: Seat, failed = false) {
     if (this.busy(table)) { this.publish(table); return; }
-    if (table.phase === 'joining' && table.queued && !table.kept) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return; }
+    // A message waited while the lead summed up (an @name that seated an agent, from 1.59.1): the newcomers get the
+    // summary and the latest messages with it, as they would have before their first message.
+    if (table.phase === 'joining' && table.queued && !table.kept) {
+      if (!table.halted && !failed) this.joinNote(table, seat.answer || '(no summary)');
+      const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return;
+    }
     if (table.phase === 'joining') {
       // Stop, or a failed summary, leaves the newcomers unbriefed (a later message briefs them) instead of starting them anyway.
       if (table.halted || failed) { table.phase = 'idle'; this.publish(table); return; }
@@ -426,6 +492,7 @@ export class RoundTables {
   }
   /** A message the person sent meanwhile goes next, in place of further rounds; otherwise the discussion goes on. */
   private next(table: Table) {
+    this.endDirect(table);
     if (table.queued && !table.kept) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return; }
     this.discuss(table);
   }
@@ -456,7 +523,7 @@ export class RoundTables {
       const intro = this.intro(table, each);
       each.busy = true; each.answer = null; each.text = '';
       const waiting = findingsFor(table.findings, each === table.driver ? 'driver' : 'reviewer');
-      this.host.send(each.runId, `${intro}[Trace Round Table · round ${table.round} of ${table.rounds}] ${relayed}\n\n${waiting ? `${waiting}\n\n` : ''}Reply briefly: agree, disagree or add what is missing. If you fully agree and have nothing to add, reply with exactly AGREE.`, []);
+      this.host.send(each.runId, `${intro}${this.catchUp(each)}[Trace Round Table · round ${table.round} of ${table.rounds}] ${relayed}\n\n${waiting ? `${waiting}\n\n` : ''}Reply briefly: agree, disagree or add what is missing. If you fully agree and have nothing to add, reply with exactly AGREE.`, []);
     }
     this.publish(table);
   }
@@ -474,7 +541,7 @@ export class RoundTables {
     for (const seat of table.seats) { seat.answer = null; seat.text = ''; }
     driver.busy = true;
     const waiting = findingsFor(table.findings, 'driver');
-    this.host.send(driver.runId, `${intro}[Trace Round Table · the discussion is over: ${how}] ${relayed}${waiting ? `${waiting}\n\n` : ''}Now carry out what the person asked. You may change files again. Go by the whole conversation: use what the others said where they are right, and say in a line where you chose otherwise and why. If nothing is left to do (the person only asked a question, say), give the answer you reached in a few lines instead. End with a short summary of what you changed.`, []);
+    this.host.send(driver.runId, `${intro}${this.catchUp(driver)}[Trace Round Table · the discussion is over: ${how}] ${relayed}${waiting ? `${waiting}\n\n` : ''}Now carry out what the person asked. You may change files again. Go by the whole conversation: use what the others said where they are right, and say in a line where you chose otherwise and why. If nothing is left to do (the person only asked a question, say), give the answer you reached in a few lines instead. End with a short summary of what you changed.`, []);
     this.publish(table);
   }
 
