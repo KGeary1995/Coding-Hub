@@ -7,8 +7,12 @@ import { hostEnvironment } from '../cli/discovery';
 import { readOnlyGitOptions } from './git-safety';
 import { execFileTree, type TreeError } from './process-tree';
 
-/** Snapshots kept for each channel; older ones are let go (their files can then no longer be put back). */
-export const SNAPSHOT_KEEP = 20;
+/**
+ * Snapshots kept for each channel; older ones are let go (their files can then no longer be put back). A turn usually
+ * adds one (its start is the previous turn's end when nothing changed between them); edits between turns add a second,
+ * so 40 still reaches back about 20 turns, as 20 did before turns' starts were kept. Unchanged files cost nothing extra.
+ */
+export const SNAPSHOT_KEEP = 40;
 /** More new (untracked, not ignored) bytes than this and no snapshot is taken: each would add them to the repository's objects. */
 const NEW_BYTES_LIMIT = 200 * 1024 * 1024;
 /** A turn's last file writes land within this after its end is reported; turns ending close together make one snapshot. */
@@ -161,7 +165,45 @@ async function restoreFiles(repo: Repo, from: string, to: string) {
   return count;
 }
 
-interface Deps { publish(status: UndoStatus): void; settleMs?: number }
+/** How long a message or Enter waits for its turn's snapshot before it goes anyway (the snapshot then may hold some of the turn). */
+export const TURN_WAIT_MS = 3000;
+interface GateDeps {
+  /** Starts the turn's snapshot (TurnSnapshots.turnStarting); null when none is due. */
+  snapshot(sessionId: string): Promise<void> | null;
+  /** The message that was to start the turn was refused: it did not start one (TurnSnapshots.turnNotStarted). */
+  notStarted(sessionId: string): void;
+  /** The snapshot failed or took longer than the wait: the message went anyway. */
+  problem(kind: 'slow' | 'failed'): void;
+  waitMs?: number;
+}
+/**
+ * What starts a turn (a chat message, Enter in a terminal) reaches the agent only after Undo's snapshot of the files, so
+ * that snapshot never holds the turn's first writes. Only a turn's start waits, and only when a snapshot is due; other
+ * keys go at once, unless something of that channel is already waiting, behind which they queue, so nothing is reordered.
+ */
+export class TurnGate {
+  private held = new Map<string, Promise<void>>();
+  constructor(private deps: GateDeps) {}
+  deliver<T>(sessionId: string, starts: boolean, send: () => T): T | Promise<T> {
+    const queued = this.held.get(sessionId); const snapshot = starts ? this.snapshot(sessionId) : null;
+    const guarded = () => { try { return send(); } catch (error) { if (snapshot) this.deps.notStarted(sessionId); throw error; } };
+    if (!queued && !snapshot) return send();
+    // The last one waiting clears the channel's queue as it is delivered, so keys after it go at once again.
+    let settled: Promise<void> | null = null;
+    const next = (queued ?? Promise.resolve()).then(() => snapshot).then(guarded).finally(() => { if (this.held.get(sessionId) === settled) this.held.delete(sessionId); });
+    settled = next.then(() => {}, () => {}); this.held.set(sessionId, settled);
+    return next;
+  }
+  private snapshot(sessionId: string): Promise<void> | null {
+    let job: Promise<void> | null; try { job = this.deps.snapshot(sessionId); } catch { this.deps.problem('failed'); return null; }
+    if (!job) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((resolve) => { timer = setTimeout(() => { this.deps.problem('slow'); resolve(); }, this.deps.waitMs ?? TURN_WAIT_MS); });
+    return Promise.race([job.catch(() => this.deps.problem('failed')), limit]).finally(() => clearTimeout(timer));
+  }
+}
+
+interface Deps { publish(status: UndoStatus): void; settleMs?: number; /** Tests keep fewer (SNAPSHOT_KEEP). */ keep?: number }
 
 /**
  * Undo last turn (1.39.0). Before each agent turn, Trace keeps the project's files as a commit object under
@@ -196,13 +238,16 @@ export class TurnSnapshots {
   /**
    * The person sent a message (a chat), or pressed Enter in a terminal: when the channel is not mid-turn (nor asking for
    * an approval), a turn starts now, so the files as they are now are what Undo goes back to. A pending end-of-turn
-   * snapshot is this one: taken later, it could hold the new turn's first writes.
+   * snapshot is this one: taken later, it could hold the new turn's first writes. null when no snapshot is due, decided
+   * at once, so main.ts holds the message or Enter only when one is (it is delivered once this resolves).
    */
-  turnStarting(channel: SnapshotChannel, folder: string): Promise<void> {
-    if (!snapshotsFor(channel) || this.open.has(channel.id) || this.working.has(channel.id)) return Promise.resolve();
+  turnStarting(channel: SnapshotChannel, folder: string): Promise<void> | null {
+    if (!snapshotsFor(channel) || this.open.has(channel.id) || this.working.has(channel.id)) return null;
     this.open.add(channel.id); this.cancelSettle(channel.id);
     return this.started(channel, folder, 'before');
   }
+  /** The message that was to start a turn was refused (an empty chat message, a stopped channel): the next one starts it. */
+  turnNotStarted(sessionId: string) { this.open.delete(sessionId); }
   private cancelSettle(sessionId: string) { const pending = this.timers.get(sessionId); if (pending) { clearTimeout(pending.timer); this.timers.delete(sessionId); pending.done(); } }
   /** A turn ended: a snapshot once its last writes have landed (a later end in the same channel replaces this one). */
   turnEnded(channel: SnapshotChannel, folder: string): Promise<void> {
@@ -218,7 +263,7 @@ export class TurnSnapshots {
       await run(repo, ['update-ref', `${prefix(sessionId)}/${(last?.n ?? 0) + 1}`, await commit(repo, tree, kind)]);
       // Files changed since an undo: taking it back now would lose them.
       await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {}); await run(repo, ['update-ref', '-d', redoFromRef(sessionId)]).catch(() => {});
-      for (const old of list.slice(0, Math.max(0, list.length + 1 - SNAPSHOT_KEEP))) await run(repo, ['update-ref', '-d', old.ref]);
+      for (const old of list.slice(0, Math.max(0, list.length + 1 - (this.deps.keep ?? SNAPSHOT_KEEP)))) await run(repo, ['update-ref', '-d', old.ref]);
     }
     this.deps.publish(await this.statusOf(repo, sessionId));
   }

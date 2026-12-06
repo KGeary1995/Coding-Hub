@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { UndoStatus } from '../../../shared/undo';
-import { snapshotsFor, TurnSnapshots, SNAPSHOT_KEEP } from './turn-snapshots';
+import { snapshotsFor, TurnGate, TurnSnapshots, SNAPSHOT_KEEP } from './turn-snapshots';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -163,11 +163,42 @@ describe('Undo last turn', () => {
   });
 
   it('keeps the newest snapshots only', async () => {
+    const { repo, git, write } = fixture(); const snapshots = new TurnSnapshots({ publish: () => {}, settleMs: 10, keep: 5 });
+    await snapshots.started(agent, repo);
+    for (let turn = 1; turn <= 7; turn++) { write('keep.txt', `turn ${turn}\n`); await snapshots.started(agent, repo); }
+    const kept = refs(git); expect(kept).toHaveLength(5); expect(kept).not.toContain('refs/trace/snapshots/ch-1/1');
+    // 40 by default: a turn adds one snapshot unless the files changed between turns, so that is about 20 turns or more.
+    expect(SNAPSHOT_KEEP).toBe(40);
+  }, 60_000);
+  it('adds one snapshot per turn when nothing changes between turns', async () => {
     const { repo, git, write, snapshots } = fixture();
     await snapshots.started(agent, repo);
-    for (let turn = 1; turn <= SNAPSHOT_KEEP + 2; turn++) { write('keep.txt', `turn ${turn}\n`); await snapshots.started(agent, repo); }
-    const kept = refs(git); expect(kept).toHaveLength(SNAPSHOT_KEEP); expect(kept).not.toContain('refs/trace/snapshots/ch-1/1');
-  }, 60_000);
+    for (let turn = 1; turn <= 3; turn++) { await snapshots.turnStarting(agent, repo); write('keep.txt', `turn ${turn}\n`); await snapshots.turnEnded(agent, repo); }
+    expect(refs(git)).toHaveLength(4);
+  });
+  it('gives the agent a turn\'s message or Enter only after its snapshot, and keeps later keys in order', async () => {
+    const { repo, git, write, read, snapshots } = fixture(); await snapshots.started(agent, repo); write('keep.txt', 'turn 1\n'); await snapshots.turnEnded(agent, repo);
+    const order: string[] = []; const problems: string[] = [];
+    const gate = new TurnGate({ snapshot: () => { const job = snapshots.turnStarting(agent, repo); if (job) order.push('snapshot asked'); return job && job.then(() => { order.push('snapshot taken'); }); }, notStarted: (id) => snapshots.turnNotStarted(id), problem: (kind) => problems.push(kind) });
+    // The person edits a file, then presses Enter; the agent writes at once when it gets it.
+    write('src/gone.txt', 'person edit\n');
+    const typed = gate.deliver(agent.id, true, () => { order.push('enter'); write('src/edit.txt', 'agent at once\n'); });
+    // A key typed meanwhile waits behind the Enter; with nothing held, keys go at once (not a promise).
+    const after = gate.deliver(agent.id, false, () => { order.push('key'); });
+    expect(order).toEqual(['snapshot asked']); await typed; await after;
+    expect(order).toEqual(['snapshot asked', 'snapshot taken', 'enter', 'key']); expect(gate.deliver(agent.id, false, () => 'now')).toBe('now');
+    expect(git('show', 'refs/trace/snapshots/ch-1/3:src/edit.txt')).toBe('original\n'); expect(git('show', 'refs/trace/snapshots/ch-1/3:src/gone.txt')).toBe('person edit\n');
+    await snapshots.turnEnded(agent, repo); await snapshots.restore(agent, repo);
+    expect([read('src/edit.txt'), read('src/gone.txt')]).toEqual(['original\n', 'person edit\n']); expect(problems).toEqual([]);
+    // Mid-turn, Enter (an approval, a queued message) goes at once: no snapshot is due.
+    await gate.deliver(agent.id, true, () => {}); expect(gate.deliver(agent.id, true, () => 'mid-turn')).toBe('mid-turn');
+  });
+  it('sends anyway when the snapshot fails or is slow, and a refused message does not start the turn', async () => {
+    const problems: string[] = []; let started = 0; const stopped: string[] = [];
+    const gate = new TurnGate({ snapshot: (id) => id === 'slow' ? new Promise(() => {}) : id === 'fails' ? Promise.reject(new Error('git')) : (started++, Promise.resolve()), notStarted: (id) => stopped.push(id), problem: (kind) => problems.push(kind), waitMs: 50 });
+    expect(await gate.deliver('slow', true, () => 'sent')).toBe('sent'); expect(await gate.deliver('fails', true, () => 'sent')).toBe('sent'); expect(problems).toEqual(['slow', 'failed']);
+    await expect(gate.deliver('ok', true, () => { throw new Error('empty message'); })).rejects.toThrow('empty message'); expect([started, stopped]).toEqual([1, ['ok']]);
+  });
 
   it('works in a repository with no commits yet', async () => {
     const { repo, git, write, read, snapshots } = fixture(false);
