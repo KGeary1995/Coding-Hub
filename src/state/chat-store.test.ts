@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyChatEvent, chatAnswered, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
 import { workingText } from '../components/chat/ChatParts';
 
 const items = () => useChatStore.getState().threads.s.items;
@@ -7,6 +7,19 @@ const event = (value: Parameters<typeof applyChatEvent>[0]['event']) => applyCha
 
 describe('chat threads', () => {
   beforeEach(() => { useChatStore.setState({ threads: {} }); chatStarted('s', 'r', false); });
+  it('keeps a suggested reply while the chat rests, until it is used, a message is sent or a turn starts (1.60)', () => {
+    const suggestion = () => useChatStore.getState().threads.s.suggestion ?? null;
+    event({ type: 'suggestion', text: 'Now add a test.', by: { model: 'gpt-6-luna', tokens: 24119 } });
+    expect(suggestion()).toEqual({ text: 'Now add a test.', by: { model: 'gpt-6-luna', tokens: 24119 } });
+    chatSuggestionUsed('s'); expect(suggestion()).toBeNull();
+    event({ type: 'suggestion', text: 'Again.' }); chatSent('s', 'Something else', []); expect(suggestion()).toBeNull();
+    // One that comes while a reply is under way is already out of date.
+    event({ type: 'suggestion', text: 'Late.' }); expect(suggestion()).toBeNull();
+    event({ type: 'done', isError: false, error: null }); event({ type: 'suggestion', text: 'Next.' }); expect(suggestion()?.text).toBe('Next.');
+    event({ type: 'user', text: 'from the phone', images: 0, remote: true }); expect(suggestion()).toBeNull();
+    event({ type: 'done', isError: false, error: null }); event({ type: 'suggestion', text: 'Next.' });
+    event({ type: 'delta', messageId: 'm', text: 'Hel' }); flushChatDeltas('s'); expect(suggestion()).toBeNull();
+  });
   it('shows a message sent from a phone or another computer, but not a message sent from this window twice', () => {
     chatSent('s', 'from here', []);
     applyChatEvent({ sessionId: 's', runId: 'r', event: { type: 'user', text: 'from here', images: 0 } });

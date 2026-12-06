@@ -5,7 +5,7 @@ import { sideQuestion, type ChatImage } from '../../../shared/chat';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
-import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatWorking, useChatStore } from '../../state/chat-store';
+import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatSuggestionUsed, chatWorking, useChatStore } from '../../state/chat-store';
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
 import { useHubStore } from '../../state/hub-store';
@@ -17,7 +17,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, type BarSeat, ChainBar, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, seatState, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
+import { AGENT, type BarSeat, ChainBar, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, seatState, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -181,7 +181,11 @@ export function ChatView({ session }: { session: Session }) {
   // Steady across renders, so a message that did not change is not drawn again (sameItem); an approval from any seat goes to that seat's run.
   const answerSeat = useSeatAnswers((seatId, requestId, allow, allowEdits, answers) => answerFor(seatId === session.id ? session : hidden.find((item) => item?.id === seatId) ?? null)(requestId)(allow, allowEdits, answers));
   const interrupt = () => { if (table) void tableRequest(session.id, { action: 'table-stop' }); else if (session.runId) void window.codingHub?.chat({ action: 'interrupt', sessionId: session.id, runId: session.runId }); };
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
+  /** The suggested next message, shown while this chat rests on its own (not at a Round Table) and the box is empty. */
+  const suggestion = running && !chat.busy && !table && !record && !seatedAt && !text && !images.length ? chat.suggestion ?? null : null;
+  /** Puts the suggestion in the box, the cursor at its end, to edit or send. */
+  const takeSuggestion = () => { if (!suggestion) return; setText(suggestion.text); chatSuggestionUsed(session.id); requestAnimationFrame(() => { const area = input.current; if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); } }); };
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (takesSuggestion(event, !text, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
   const onPaste = (event: ClipboardEvent) => { const files = [...event.clipboardData.files].filter((item) => item.type.startsWith('image/')); if (files.length) { event.preventDefault(); void attach(files); } };
   const onDrop = (event: DragEvent) => { const files = [...event.dataTransfer.files]; if (files.some((item) => item.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } };
   const others = views.filter((view) => !view.lead);
@@ -260,6 +264,7 @@ export function ChatView({ session }: { session: Session }) {
       {engine === 'claude' && running && session.runId && !chat.busy && !table && !seatedAt && <IdleCompact sessionId={session.id} runId={session.runId} usage={idleUsage} />}
       {confirmFull && <div className="ui-banner warning chat-confirm" role="alertdialog" aria-label="Turn on Full access?"><TriangleAlert aria-hidden="true" /><div><p><strong>Turn on Full access?</strong> {permissionHelp(engine, 'full', true, agent)}{tableNote}</p>
         <div className="ui-actions"><button className="button danger solid small" onClick={() => choose('full', true)}>Turn on Full access</button><button className="button secondary small" onClick={() => setConfirmFull(false)}>Cancel</button></div></div></div>}
+      {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
       <div className="chat-input-row">
         <button className="chat-icon" aria-label="Attach images" title="Attach images (or paste or drop them)" disabled={!running || Boolean(seatedAt)} onClick={() => file.current?.click()}><ImagePlus size={16} /></button>
         {!table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={channels >= MAX_CHANNELS ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || channels >= MAX_CHANNELS} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /></button>}
@@ -268,7 +273,7 @@ export function ChatView({ session }: { session: Session }) {
           {levelsFor(engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
-        <textarea ref={input} rows={1} value={text} disabled={!running || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => setText(event.target.value)} onKeyDown={onKey} onPaste={onPaste} />
+        <textarea ref={input} rows={1} value={text} disabled={!running || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(session.id); }} onKeyDown={onKey} onPaste={onPaste} />
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {busy && <button className="chat-icon stop" aria-label={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents` : `Stop ${agent}'s reply`} title={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents and the discussion` : `Stop the reply (${agent} keeps what it has done)`} onClick={interrupt}><Square size={14} /></button>}

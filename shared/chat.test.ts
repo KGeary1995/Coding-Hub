@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { isTracePrompt } from './chat';
+import { cleanSuggestion, isTracePrompt, SUGGESTION_LENGTH } from './chat';
+
+describe('cleanSuggestion', () => {
+  it('keeps a suggestion’s first line, without wrapping quotes, cut to its length', () => {
+    expect(cleanSuggestion('What\'s the capital of Spain?')).toBe('What\'s the capital of Spain?');
+    expect(cleanSuggestion('\n  "Now add a test."\nSecond line')).toBe('Now add a test.');
+    expect(cleanSuggestion('“Run the build”')).toBe('Run the build');
+    expect(cleanSuggestion('Rename "foo" to "bar"')).toBe('Rename "foo" to "bar"');
+    expect(cleanSuggestion('x'.repeat(400))).toHaveLength(SUGGESTION_LENGTH);
+  });
+  it('gives null for nothing at all', () => { for (const value of ['', '  \n ', '""', null, 3, {}]) expect(cleanSuggestion(value)).toBeNull(); });
+});
 
 describe('isTracePrompt', () => {
   it('recognises the prompts Trace sends a Round Table builder', () => {

@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState, type Re
 import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, MessagesSquare, Settings2, Sparkle, Square, TerminalSquare, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
 import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState } from '../../../shared/chat';
-import type { ChatItem, ChatThread, ToolResult } from '../../state/chat-store';
+import type { ChatItem, ChatSuggestion, ChatThread, ToolResult } from '../../state/chat-store';
 import type { SeatEngine, Session } from '../../../shared/types';
 import { Markdown } from './Markdown';
 import type { SeatDuty } from '../../../shared/table-seats';
@@ -222,6 +222,19 @@ export const workingText = (names: readonly string[]) => names.length ? `${joinN
  * mid-letter with no ellipsis, so a narrow tile or the phone gets a shorter wording instead. Without ResizeObserver
  * (tests) the first stays.
  */
+/**
+ * A suggested next message (from 1.60), above the empty message box once a reply has ended. A click, or Tab in the empty
+ * box, puts it in the box to edit or send: it is never sent by itself. It goes once the person writes or a turn starts.
+ */
+export function SuggestedReply({ suggestion, onUse }: { suggestion: ChatSuggestion; onUse: () => void }) {
+  const source = suggestion.by ? `Suggested by ${suggestion.by.model} (${suggestion.by.tokens.toLocaleString('en-US')} tokens, counted in this chat's usage).` : 'Suggested by the agent.';
+  return <button type="button" className="chat-suggestion" title={`${source} Press Tab or click to put it in the message box.`} aria-label={`Suggested message: ${suggestion.text}. Put it in the message box.`} onClick={onUse}>
+    <span className="chat-suggestion-label">Suggested</span><span className="chat-suggestion-text">{suggestion.text}</span><kbd aria-hidden="true">Tab</kbd>
+  </button>;
+}
+/** Whether Tab in the message box should take the suggestion: the box is empty and one is shown. */
+export const takesSuggestion = (event: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }, empty: boolean, shown: boolean) => shown && empty && event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+
 export function useHint(field: RefObject<HTMLTextAreaElement>, hints: string[]) {
   const key = hints.join('\n'); const [shown, setShown] = useState(0);
   useLayoutEffect(() => {

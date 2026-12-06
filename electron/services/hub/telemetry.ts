@@ -19,6 +19,8 @@ interface Snapshot { key: string; model: string; input: number; output: number; 
   compacted?: true;
   /** A resumed Claude conversation's context and last reply as the run starts (setResumeSource): no tokens of its own. */
   carried?: true;
+  /** Tokens the run used outside its CLI's log (a suggested reply Trace asked for, addSuggestion): counted, but never the run's model or context. */
+  extra?: true;
   /** Codex's running total as each earlier day ended, oldest first: a run over midnight counts on each day what it used then. */
   earlier?: DayEnd[] }
 type DayEnd = { day: string; model: string; input: number; output: number; cached: number; cacheWrite: number };
@@ -276,6 +278,16 @@ export class TelemetryService {
     this.windows.set(runId, size); if (used !== undefined) this.inUse.set(runId, used);
     const usage = this.runUsage(runId); if (usage) this.publish(usage);
   }
+  /**
+   * A suggested reply Trace asked a small model for, for this chat run (chat/suggest.ts): its tokens join the run's
+   * usage, priced at that model's rate, on today. `id` names it, so the same one counts once. Unknown runs are ignored.
+   */
+  addSuggestion(runId: string, id: string, usage: { model: string; input: number; output: number; cached: number; reasoning: number | null }) {
+    if (this.closed || !this.database.prepare('SELECT 1 FROM metadata WHERE run=?').get(runId)) return;
+    const snapshot: Snapshot = { key: `suggestion:${id}`.slice(0, 200), model: usage.model, input: usage.input, output: usage.output, cached: usage.cached, cacheWrite: 0, reasoning: usage.reasoning, context: null, day: localDay(new Date()), at: new Date().toISOString(), extra: true };
+    this.upsert.run(runId, snapshot.key, JSON.stringify(snapshot)); this.totals.delete(runId);
+    const record = this.runUsage(runId); if (record) this.publish(record);
+  }
   /** Told once per run when its usage log keeps failing to read (main shows it); token limits depend on that log. */
   onError: (run: BuiltInRunningSession, message: string) => void = () => {};
   /** Each new line of a run's own transcript (not a subagent's), for live coaching; never the lines before a resume. */
@@ -488,7 +500,7 @@ export class TelemetryService {
           const key = `${part.model}\n${part.day}`; const group = totals.groups.get(key) ?? { model: part.model, day: part.day, input: 0, output: 0, cached: 0, cacheWrite: 0 }; totals.groups.set(key, group);
           for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += Math.max(0, part[name] - before[name]); before = part;
         }
-        totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
+        if (!snapshot.extra) totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
     }
     this.totals.set(runId, totals); return totals;
   }

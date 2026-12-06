@@ -927,3 +927,48 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     await expect(plain.start(1, { sessionId: 'acp2', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'aider', model: '', chat: true }, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'AGENT_NO_CHAT' });
   });
 });
+
+describe('suggested replies (1.60)', () => {
+  type Used = { model: string; input: number; output: number; cached: number; reasoning: number | null };
+  /** A Codex chat run whose app server has answered its start; `finish` ends a turn whose reply said `reply`. */
+  async function codexChat(on: { claude: boolean; others: boolean }) {
+    const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = []; const usage: unknown[] = [];
+    const asked: { engine: string; prompt: string; done: (result: { text: string | null; usage: Used | null } | null) => void; cancel: ReturnType<typeof vi.fn> }[] = [];
+    const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      suggestions: () => on, onSuggestionUsage: (...args) => { usage.push(args); },
+      suggest: (engine, _executable, _env, prompt, done) => { const cancel = vi.fn(); asked.push({ engine, prompt, done, cancel }); return { cancel }; },
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const run = await manager.start(1, { sessionId: 'codex-chat', cwd: process.cwd(), config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null }, cols: 80, rows: 24 });
+    const push = (message: unknown) => processes[0].data(JSON.stringify(message) + '\n');
+    push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: 'thread-1' }, model: 'gpt-6.1-sol' } });
+    const send = (text: string) => manager.chat(1, { action: 'send', sessionId: run.sessionId, runId: run.runId, text, images: [] });
+    const finish = (reply: string) => { if (reply) push({ method: 'item/completed', params: { item: { type: 'agentMessage', id: `m-${reply.length}`, text: reply } } }); push({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } }); };
+    const suggestions = () => chats.filter((chat) => chat.event.type === 'suggestion').map((chat) => chat.event);
+    return { run, send, finish, asked, usage, suggestions };
+  }
+  const used: Used = { model: 'gpt-6-luna', input: 24107, output: 12, cached: 11776, reasoning: 0 };
+
+  it('asks for one once a Codex reply ends, from that message and reply only, shows it, and counts its tokens with the run', async () => {
+    const chat = await codexChat({ claude: true, others: true });
+    chat.send('Add a --verbose flag to the build script.'); chat.finish('Done. I added --verbose to scripts/build.cjs.');
+    expect(chat.asked).toHaveLength(1); expect(chat.asked[0].engine).toBe('codex');
+    expect(chat.asked[0].prompt).toContain('Add a --verbose flag'); expect(chat.asked[0].prompt).toContain('I added --verbose');
+    chat.asked[0].done({ text: 'Now add a test for it.', usage: used });
+    expect(chat.suggestions()).toEqual([{ type: 'suggestion', text: 'Now add a test for it.', by: { model: 'gpt-6-luna', tokens: 24119 } }]);
+    expect(chat.usage).toEqual([[chat.run.runId, expect.any(String), used]]);
+  });
+  it('drops one that comes after the next message was sent (its run is stopped), and still counts the tokens it used', async () => {
+    const chat = await codexChat({ claude: true, others: true });
+    chat.send('First.'); chat.finish('One.');
+    chat.send('Second.'); expect(chat.asked[0].cancel).toHaveBeenCalled();
+    chat.asked[0].done({ text: 'Late.', usage: used });
+    expect(chat.suggestions()).toEqual([]); expect(chat.usage).toHaveLength(1);
+  });
+  it('asks for none with the Codex and Gemini setting off, or after a reply with no text', async () => {
+    const off = await codexChat({ claude: true, others: false });
+    off.send('Hi.'); off.finish('Hello.'); expect(off.asked).toEqual([]);
+    const on = await codexChat({ claude: true, others: true });
+    on.send('Hi.'); on.finish(''); expect(on.asked).toEqual([]);
+  });
+});

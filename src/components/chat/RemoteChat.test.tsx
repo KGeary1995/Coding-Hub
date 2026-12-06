@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { RoundTableState } from '../../../shared/chat';
 // Server rendering reads a store's initial state, so the threads come from this stand-in.
 let threads: Record<string, unknown> = {};
-vi.mock('../../state/chat-store', async (actual) => ({ EMPTY_THREAD: null, useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads }), chatAnswered: () => {}, chatWorking: (await actual<typeof import('../../state/chat-store')>()).chatWorking }));
+vi.mock('../../state/chat-store', async (actual) => ({ EMPTY_THREAD: null, useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads }), chatAnswered: () => {}, chatSuggestionUsed: () => {}, chatWorking: (await actual<typeof import('../../state/chat-store')>()).chatWorking }));
 const { RemoteChat } = await import('./RemoteChat');
 const { tableSeatIds } = await import('./seat-view');
 
@@ -56,6 +56,16 @@ describe('a Round Table with several seats on the phone and other computers', ()
     expect(html).toContain('Claude Code · Driver'); expect(html).toContain('Codex · Review'); expect(html).toContain('Tester · Review'); expect(html).toContain('Codex 2 wants to use Bash'); expect(html).not.toContain('Trace prompt');
     expect(html).toContain('Codex and Tester are working'); expect(html).toContain('Stop all agents'); expect(html).toContain('Stop all'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('>Seats<');
     expect(html).toContain('placeholder="Message all 4 agents, or start with @name for one"');
+  });
+  it('shows a suggested reply above the empty box on its own chat, and none at a Round Table (1.60)', () => {
+    const resting = { runId: 'l', items: [said('a1', 1, 'Done.')], results: {}, busy: false, model: null, suggestion: { text: 'Now add a test.', by: { model: 'gpt-6-luna', tokens: 24119 } } };
+    threads = { lead: resting };
+    const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="codex" running send={async () => {}} />);
+    expect(html).toContain('chat-suggestion'); expect(html).toContain('Now add a test.'); expect(html).toContain('24,119 tokens, counted in this chat&#x27;s usage');
+    threads = { lead: { ...resting, table } };
+    expect(renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="codex" running send={async () => {}} follow={() => () => {}} />)).not.toContain('chat-suggestion');
+    threads = { lead: { ...resting, busy: true } };
+    expect(renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="codex" running send={async () => {}} />)).not.toContain('chat-suggestion');
   });
   it('lists every other seat to follow, and none for a chat that leads no table', () => {
     expect(tableSeatIds(discussion, 'lead')).toEqual(['b', 'c', 'd']); expect(tableSeatIds({ ...discussion, seats: undefined }, 'lead')).toEqual(['b']);
