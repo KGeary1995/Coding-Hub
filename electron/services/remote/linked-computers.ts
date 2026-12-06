@@ -108,6 +108,8 @@ export class LinkedComputers implements RemoteRelay {
   /** Computers that removed this computer's key, kept listed (with a code box) until linked again. */
   private removed = new Map<string, { name: string; url: string }>();
   private discovering: Promise<void> | null = null;
+  /** Tests only (two Traces on one computer): an address from Drive may be this computer's loopback. */
+  static loopback = false;
   /** This computer's tailnet, as its peers' names give it (`tail1234.ts.net`); empty until they have been read. */
   private tailnets = new Set<string>();
   /** The HTTPS addresses of the person's online computers on the tailnet (`tailscalePeers`); none until set. */
@@ -164,10 +166,12 @@ export class LinkedComputers implements RemoteRelay {
   }
   /**
    * An address from Drive or the tailnet, used only on this computer's own tailnet once that is known: anyone who can
-   * write the Drive folder could otherwise name another tailnet's public Funnel address to receive a code.
+   * write the Drive folder could otherwise name another tailnet's public Funnel address to receive a code. Never
+   * loopback (as siblingOrigin): a record naming `http://localhost:<port>` was asked who it is, and sent a typed link code,
+   * so whatever listens on that local port received it.
    */
   private trusted(value: string | null) {
-    const url = linkableAddress(value); if (!url) return null;
+    const url = linkableAddress(value); if (!url || !LinkedComputers.loopback && !url.startsWith('https://')) return null;
     const own = this.tailnet(); const tailnets = own ? new Set([own]) : this.tailnets;
     const tailnet = tailnetOf(url); return !tailnet || !tailnets.size || tailnets.has(tailnet) ? url : null;
   }

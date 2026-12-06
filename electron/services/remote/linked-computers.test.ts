@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,8 @@ import { save } from '../workbench/local-store';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); });
+// The computers here are Traces on this one computer, reached on loopback; Trace itself never takes such an address from Drive.
+beforeEach(() => { LinkedComputers.loopback = true; });
 const until = async (check: () => boolean, what: string) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); if (!check()) throw new Error('Timed out waiting for ' + what); };
 const temporary = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linked-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true })); return root; };
 
@@ -677,6 +679,15 @@ describe('linked computers', () => {
     expect(mac.status().find((item) => item.id === SPARE)?.url).toBeNull(); expect(mac.status().find((item) => item.id === PC)?.url).toBe('https://pc.tail1234.ts.net/');
     await mac.discover(); await expect(mac.link(SPARE, '123456')).rejects.toMatchObject({ code: 'LINK_ADDRESS' });
     expect(asked.some((url) => url.includes('tail9999'))).toBe(false); expect(asked).toContain('https://pc.tail1234.ts.net/api/hello');
+  });
+
+  // Before, a Drive record naming http://localhost:<port> was asked who it is, and sent a typed link code, as siblingOrigin already refused it.
+  it('never asks, or sends a link code to, a loopback address from the Drive folder', async () => {
+    LinkedComputers.loopback = false; const asked: string[] = [];
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: 'http://localhost:5173/' }, { id: '44444444-4444-4444-8444-444444444444', name: 'Spare', url: 'http://127.0.0.1:8080/' }], () => {}, quiet, (async (input: string | URL | Request) => { asked.push(String(input)); return new Response(JSON.stringify({ computer: { id: PC, name: 'Obsidian-Halo' } })); }) as typeof fetch);
+    cleanup.push(() => mac.stop());
+    await mac.discover(); expect(asked).toEqual([]); expect(mac.status().map((item) => item.url)).toEqual([null, null]);
+    await expect(mac.link(PC, 'CODE123456')).rejects.toMatchObject({ code: 'LINK_ADDRESS' }); expect(asked).toEqual([]);
   });
 
   it('gives a phone’s typing to a linked computer a time limit, but not the window’s, which queues keys behind each other', async () => {
