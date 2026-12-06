@@ -561,6 +561,21 @@ describe('the lead’s joining summary', () => {
       expect(toCodex[0]).toContain('Claude Code could not write a summary of it for you'); expect(toCodex[0]).toContain('The person: Build the phone chat view');
     }
   });
+  it('is passed on when it was complete before Stop, which ends only the newcomer’s old turn', () => {
+    for (const waiting of [false, true]) {
+      const { tables, sent, say, done, last, runs } = setup();
+      tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Add a dark mode', images: 0 } }); say(CLAUDE, 'Dark mode added.');
+      (runs[CODEX] as { busy?: boolean }).busy = true;
+      tables.open(1, CLAUDE, CODEX, 'claude', 2);
+      if (waiting) tables.send(CLAUDE, '@Codex does it look right?', []);
+      say(CLAUDE, 'Summary: dark mode is in.'); done(CLAUDE);
+      tables.stop(CLAUDE); done(CODEX);
+      // Stop starts nobody: without a waiting message the summary goes with the person's next one.
+      if (!waiting) { expect(sent.filter((item) => item.runId === CODEX)).toEqual([]); expect(last().table).toMatchObject({ phase: 'idle' }); tables.send(CLAUDE, 'What is left?', []); }
+      const toCodex = sent.filter((item) => item.runId === CODEX).map((item) => item.text);
+      expect(toCodex).toHaveLength(1); expect(toCodex[0]).toContain('Summary: dark mode is in.'); expect(toCodex[0]).not.toContain('could not write a summary');
+    }
+  });
   it('reaches a newcomer whose old turn ends after it, with the message that waited', () => {
     const { tables, sent, say, done, runs } = setup();
     tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Add a dark mode', images: 0 } }); say(CLAUDE, 'Dark mode added.');
