@@ -203,7 +203,14 @@ export class TurnGate {
   }
 }
 
-interface Deps { publish(status: UndoStatus): void; settleMs?: number; /** Tests keep fewer (SNAPSHOT_KEEP). */ keep?: number }
+/** How often a turn started by Enter is checked for having started at all (TurnSnapshots.watchOpen). */
+const OPEN_CHECK_MS = 5000;
+interface Deps {
+  publish(status: UndoStatus): void; settleMs?: number; /** Tests keep fewer (SNAPSHOT_KEEP). */ keep?: number;
+  /** The run's own signals say its agent is mid-turn (PtyManager.midTurn), whether or not the turn started through Trace's gate. */
+  midTurn?(sessionId: string): boolean;
+  /** Tests check sooner (OPEN_CHECK_MS). */ openCheckMs?: number;
+}
 
 /**
  * Undo last turn (1.39.0). Before each agent turn, Trace keeps the project's files as a commit object under
@@ -216,6 +223,7 @@ interface Deps { publish(status: UndoStatus): void; settleMs?: number; /** Tests
 export class TurnSnapshots {
   private queues = new Map<string, Promise<unknown>>(); private timers = new Map<string, { timer: ReturnType<typeof setTimeout>; done(): void }>(); private active = 0;
   private lastOutput = new Map<string, number>(); private working = new Set<string>(); private open = new Set<string>();
+  private openChecks = new Map<string, ReturnType<typeof setInterval>>();
   constructor(private deps: Deps) {}
   /** A snapshot, undo or redo is under way (updates and backups wait for it). */
   get running() { return this.active > 0; }
@@ -242,9 +250,26 @@ export class TurnSnapshots {
    * at once, so main.ts holds the message or Enter only when one is (it is delivered once this resolves).
    */
   turnStarting(channel: SnapshotChannel, folder: string): Promise<void> | null {
-    if (!snapshotsFor(channel) || this.open.has(channel.id) || this.working.has(channel.id)) return null;
-    this.open.add(channel.id); this.cancelSettle(channel.id);
+    // Mid-turn by the run's own signals too: a first request given as launch arguments, or a terminal taken up from the
+    // runner mid-turn, never passed the gate, and a snapshot now would split that turn in two for Undo.
+    if (!snapshotsFor(channel) || this.open.has(channel.id) || this.working.has(channel.id) || this.deps.midTurn?.(channel.id)) return null;
+    this.open.add(channel.id); this.cancelSettle(channel.id); this.watchOpen(channel.id);
     return this.started(channel, folder, 'before');
+  }
+  /**
+   * An Enter that starts no turn (an empty line, /clear) ends no turn either, and `open` would hold back the next turn's
+   * snapshot until a later turn ended. So `open` goes once the channel is quiet (no output for QUIET_MS, no approval asked)
+   * and its CLI's own signals do not say a turn is under way: checked every few seconds rather than once, as a turn that
+   * prints nothing for a while is quiet but still under way when its CLI says so, and an agent that gives no such signal
+   * prints while it works (a spinner, a timer).
+   */
+  private watchOpen(sessionId: string) {
+    clearInterval(this.openChecks.get(sessionId));
+    const timer = setInterval(() => {
+      if (this.open.has(sessionId) && (this.busy(sessionId) || this.deps.midTurn?.(sessionId))) return;
+      this.open.delete(sessionId); clearInterval(timer); if (this.openChecks.get(sessionId) === timer) this.openChecks.delete(sessionId);
+    }, this.deps.openCheckMs ?? OPEN_CHECK_MS);
+    timer.unref?.(); this.openChecks.set(sessionId, timer);
   }
   /** The message that was to start a turn was refused (an empty chat message, a stopped channel): the next one starts it. */
   turnNotStarted(sessionId: string) { this.open.delete(sessionId); }

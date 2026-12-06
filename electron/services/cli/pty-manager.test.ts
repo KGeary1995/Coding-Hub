@@ -624,8 +624,15 @@ describe('OSC 7501 from agents other than Gemini (1.43.0)', () => {
     const spawn = vi.fn(() => { const pty = new FakePty(); processes.push(pty); return pty as unknown as IPty; });
     const manager = new PtyManager((_owner, event) => events.push(event), { stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawn, discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }) });
     managers.push(manager);
-    return { processes, events, start: () => manager.start(1, { sessionId: 'cdx', cwd: process.cwd(), config: { engine: 'codex' as const, model: '', reasoningEffort: null }, cols: 80, rows: 24 }) };
+    return { manager, processes, events, start: () => manager.start(1, { sessionId: 'cdx', cwd: process.cwd(), config: { engine: 'codex' as const, model: '', reasoningEffort: null }, cols: 80, rows: 24 }) };
   }
+  it('says the run is mid-turn from working until the turn ends, asking for an approval too', async () => {
+    const { manager, processes, start } = codexFixture(); await start(); const pty = processes[0];
+    expect(manager.midTurn('cdx')).toBe(false);
+    pty.data(status('state=working')); expect(manager.midTurn('cdx')).toBe(true);
+    pty.data(status(`state=blocked:kind=permission:msg=${Buffer.from('Approve?').toString('base64')}`)); expect(manager.midTurn('cdx')).toBe(true);
+    pty.data(status('state=done')); expect(manager.midTurn('cdx')).toBe(false); expect(manager.midTurn('nobody')).toBe(false);
+  });
   const told = (events: SessionEvent[]) => events.filter((event) => ['attention', 'answered'].includes(event.type)).map((event) => event.type === 'attention' ? ['attention', event.message] : ['answered', 'finished' in event ? event.finished : false]);
   it('reads a question, its answer and the turn’s end from any CLI that sends it', async () => {
     const { processes, events, start } = codexFixture(); await start(); const pty = processes[0];
@@ -881,6 +888,15 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     expect(events.filter((event) => event.type === 'answered').map((event) => (event as { finished?: true }).finished ?? false)).toEqual([false, true]);
     const bare = new PtyManager(() => {}, { spawn, discover, environment: () => ({ PATH: '/bin' }) }); managers.push(bare);
     await expect(bare.start(1, { sessionId: 'c2', cwd: process.cwd(), config, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'CUSTOM_AGENTS' });
+  });
+  it('says a run started with its first request as arguments is mid-turn until that turn ends', async () => {
+    const processes: FakePty[] = []; const spawn = vi.fn(() => { const pty = new FakePty(); processes.push(pty); return pty as unknown as IPty; });
+    const customLaunch = vi.fn(async () => ({ file: '/bin/agent', args: ['--message', 'Fix it'], env: { PATH: '/bin' }, status: { turnEnd: ['^> $'] }, name: 'Aider', prompted: true }));
+    const manager = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawn, discover: async (engine) => engines(engine), customLaunch, environment: () => ({ PATH: '/bin' }) }); managers.push(manager);
+    await manager.start(1, { sessionId: 'c3', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'aider', model: '' }, cols: 80, rows: 24, firstRequest: 'Fix it' });
+    expect(manager.midTurn('c3')).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 300)); processes[0].data('Done.\r\n> '); await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(manager.midTurn('c3')).toBe(false);
   });
   it('runs a custom agent’s chat over ACP (phase 2): its acp launch, the channel’s level, its name for a Round Table, no screen reading', async () => {
     const processes: FakePty[] = []; const chats: ChatEnvelope[] = []; const terminal = vi.fn();

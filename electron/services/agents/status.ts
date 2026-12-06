@@ -35,6 +35,8 @@ export class CustomStatusReader {
   input(data: string) { if (/[\r\n]/.test(data)) this.begin(); }
   /** A turn starts: Enter in the channel, or a run started with its first request as arguments (`firstRequest`). */
   begin() { this.armed = true; this.answered = Date.now(); this.output = false; this.wait(); }
+  /** A turn started and has not ended, as far as the definition's signals tell: never when it names none that end one. */
+  get turnOpen() { return this.armed && (this.osc.length > 0 || this.turnEnd.length > 0 || this.quietMs > 0); }
 
   push(data: string) {
     if (this.disposed) return;

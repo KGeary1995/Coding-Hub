@@ -156,6 +156,23 @@ describe('Undo last turn', () => {
     expect(git('log', '-1', '--format=%s', 'refs/trace/snapshots/ch-1/2').trim()).toBe('Trace snapshot before a turn');
   });
 
+  it('takes no turn-start snapshot while the run says it is mid-turn, though no Enter through Trace started that turn', async () => {
+    const { repo, git, write } = fixture(); let mid = true;
+    const snapshots = new TurnSnapshots({ publish: () => {}, settleMs: 10, midTurn: () => mid });
+    // A first request given as launch arguments: the turn is under way, and the person presses Enter in it.
+    await snapshots.started(agent, repo); write('keep.txt', 'first half of the turn\n');
+    expect(snapshots.turnStarting(agent, repo)).toBeNull(); expect(refs(git)).toHaveLength(1);
+    mid = false; await snapshots.turnStarting(agent, repo); expect(refs(git)).toHaveLength(2);
+  });
+  it('an Enter that starts no turn (an empty line, /clear) does not hold back the next turn\'s snapshot', async () => {
+    const { repo, git, write } = fixture(); let mid = false; const wait = () => new Promise((resolve) => setTimeout(resolve, 80));
+    const snapshots = new TurnSnapshots({ publish: () => {}, settleMs: 10, openCheckMs: 20, midTurn: () => mid });
+    await snapshots.started(agent, repo);
+    // While the CLI says a turn is under way, the channel stays open.
+    const first = snapshots.turnStarting(agent, repo); mid = true; await first; await wait(); mid = false; expect(snapshots.turnStarting(agent, repo)).toBeNull();
+    // Quiet, and no turn under way: the next Enter takes its snapshot.
+    await wait(); write('keep.txt', 'person edit\n'); await snapshots.turnStarting(agent, repo); expect(refs(git)).toHaveLength(2);
+  });
   it('puts back files changed by a turn whose end has not settled yet', async () => {
     const { repo, write, read, snapshots } = fixture();
     await snapshots.started(agent, repo); write('keep.txt', 'mid-turn\n');
