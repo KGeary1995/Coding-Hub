@@ -1,8 +1,29 @@
 ## What's new
 
-1.59.3 tells you when two Claude profiles are signed in to the same account.
+1.60.0 brings a real Projects page, suggested replies, chats that keep running when Trace closes, a view of what Claude's subagents are doing, and more accurate usage counts.
 
-- **Profiles on one account are pointed out.** If two of your Claude profiles (say Personal and Work) are signed in to the same Claude account, they share that account's limits, so Usage shows the same percentages for both. This usually happens when the browser was still signed in to your other account while you connected a profile. Accounts & connections now says which profiles share an account, and how to fix it: sign out of claude.ai in your browser, then reconnect the profile and sign in with the right account.
+- **Projects page.** Projects now lists your projects, one card each. Every card shows its Git branch and changed files, the channels running there, open tasks and tasks ready for review, this week's usage, when you last opened it, and its worktrees. Projects from your other computers have a **Clone here** button. Each card can open the project, start a new channel there, show the folder, be removed from the list (your files stay; **Show hidden projects** brings it back), clean up its finished worktrees, and hold the project's settings. Search appears once you have more than five projects. Opening, creating and cloning a project are under **Add project**.
+- **Suggested replies.** After a reply, a "Suggested" chip above the message box offers a likely next message. Press Tab or click it to put it in the box to edit; it's never sent by itself. Claude chats get Claude Code's own suggestions. Codex and Gemini chats can get them too, under **Settings → Agents**; that's off by default, because it costs a little usage per reply. Suggestion runs see only your last message and the end of the reply, never your project, and can't change anything.
+- **Chats keep running when Trace closes.** Turn on **Settings → Preferences → Keep chats running after Trace quits too**, and Claude and Codex chats carry on in the background through a quit, a crash or a Windows update. When Trace opens again it picks each one back up: the conversation, a reply still being written, and an approval still waiting. Gemini and custom-agent chats still start again on their conversation, as before. On a Mac, an update still stops them; that's fixed in the next release.
+- **See what subagents are doing.** In a Claude chat, each subagent Claude starts shows under its card, with a live line such as "Reading src/app.ts". Open it to see every step it took.
+- **Side questions in Codex chats.** The **?** button and `/btw` now work in Codex chats too, read-only, as in Claude chats.
+- **Your typing stays intact.** What Trace sends into a terminal channel by itself (tasks, scheduled jobs, the automatic handoff, review comments) now waits while you have a half-typed line, as agents' messages already did.
+- **Check failures go to the right agent.** When two agents share a folder, a failed automatic check goes only to the agent whose turn changed the files. If no agent's turn changed them, it's shown on the tile for you, and no agent is asked to fix it.
+- **Setup steps for new worktrees.** Under **Create isolated worktree** in a channel's settings, or on a project's card, you can have Trace copy files from your main folder (a `.env`, say) and run one command in every new worktree. Trace asks you to confirm the command. If a step fails, the agent still starts and is told what didn't finish. Files Trace copied, left unchanged, don't stop automatic clean-up.
+- **Phone settings.** **Watch each task's pull request** and **Clean up finished work by itself** are now in the phone's Settings.
+- **Pages fit your screen.** On large screens, pages such as Accounts, Agents and Memory use the space and sit centred, and chats sit in one centred column. On smaller or highly scaled screens, a grid of 4 or 8 channels always fits without scrolling.
+- **Zoom keys.** Ctrl+= and Ctrl+- (Cmd on a Mac) now change **Settings → Interface scale**, and Ctrl+0 resets it, so the size you pick is shown and kept. Before, they zoomed Trace without Settings knowing, and the zoom stuck after a restart.
+- **Laptop font.** The smaller terminal font now applies only on a laptop's own screen, not on a desktop monitor with display scaling.
+- **Playful working words.** A chat's working line shows a word such as "Razzle-dazzling…" or "Pondering…", picked again for each reply.
+- **Profiles on one account.** Accounts & connections tells you when two Claude profiles are signed in to the same account, since they then share its limits, and how to fix it.
+- **Updates install the newest version.** A Trace left open for days used to install the first update it had downloaded, even after newer ones came out. It now keeps checking, and Restart to install checks once more first.
+- **More accurate usage.**
+  - Codex days that showed 0 now count: Trace reads Codex's compressed records.
+  - Gemini's helper agents count toward their chat.
+  - Suggestions count in the daily totals.
+  - The Model column shows the conversation's own model, not a subagent's, so costs on your other computers are right.
+  - Custom agents' sessions appear in Sessions, with their tokens when the agent reports them.
+  - The Usage page now says plainly what each engine counts and what it can't. Claude's `/compact` summaries and its suggested replies leave no usage record to read.
 
 1.59.2 is a bug-fix release from a full review of Trace. The one change you'll notice: linking another computer now always needs a code.
 
