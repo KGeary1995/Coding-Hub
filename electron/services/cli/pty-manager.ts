@@ -700,6 +700,7 @@ export class PtyManager {
       return `This chat kept running while Trace was closed, but Trace could not take it up (${why}), so it stopped it and started the conversation again. A reply it was writing then was cut off.`;
     }
     this.runs.set(session.sessionId, run);
+    if (config.engine === 'codex') void this.codexShot(run);
     pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));
     try { this.dependencies.onAdopted?.(session, meta, owner); } catch { this.dependencies.onEventError?.(); }
     this.send(owner, { type: 'started', ...session });
@@ -715,6 +716,18 @@ export class PtyManager {
     for (const asked of replayed.open.values()) { said(asked); if (asked.type === 'permission') this.notifyAttention(session.runId, askMessage(asked)); }
     replayed.live?.();
     return session;
+  }
+
+  /**
+   * What a taken-up Codex chat's suggested replies are asked through (suggestFor): its CLI and environment, found again as
+   * start finds them (a Codex chat's own launch adds no variables), since the runner keeps neither. Not waited for: a
+   * reply that ends before they are found gets no suggestion, and none at all when Codex cannot be found.
+   */
+  private async codexShot(run: ManagedRun) {
+    try {
+      const env = await this.environment(); const engine = await this.discover('codex', env);
+      if (engine.executable && !run.finished) run.oneShot = { engine: 'codex', executable: engine.executable, env: { ...env, ...engine.executable.extraEnv } };
+    } catch { /* No suggestions for it. */ }
   }
 
   /** Stops a kept run that is not taken up, its whole process tree, as Stop does. */

@@ -721,7 +721,7 @@ describe('Gemini CLI terminal runs', () => {
     expect(events.filter((event) => event.type === 'attention').map((event) => (event as { message: string }).message)).toEqual(['Approve Bash: npm test', 'Approve Bash: rm a.txt']);
   });
   it('finds the conversation of a terminal taken up again from the runner, though agy already had it then', async () => {
-    const events: SessionEvent[] = []; const pty = new FakePty(); const looked: [number, string[]][] = []; let meta: HeldMeta | undefined;
+    const events: SessionEvent[] = []; const pty = new FakePty(); const looked: [number, string[]][] = []; let meta: HeldMeta | undefined; const exits: ((event: { exitCode: number }) => void)[] = [];
     const held = { spawn: async (_file: string, _args: string[], _options: unknown, given: HeldMeta) => { meta = given; return pty as unknown as IPty; }, take: async () => null };
     const first = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawn: () => new FakePty() as unknown as IPty, discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), held, geminiKnown: () => [] }); managers.push(first);
     await first.start(1, { sessionId: 'gem', cwd: process.cwd(), config: { engine: 'gemini', model: '' }, cols: 80, rows: 24 });
@@ -1143,5 +1143,29 @@ describe('suggested replies (1.60)', () => {
     off.send('Hi.'); off.finish('Hello.'); expect(off.asked).toEqual([]);
     const on = await codexChat({ claude: true, others: true });
     on.send('Hi.'); on.finish(''); expect(on.asked).toEqual([]);
+  });
+  it('asks for them in a Codex chat taken up from the background runner, its CLI and environment found again', async () => {
+    // A stand-in runner holding one Codex app server: what Trace writes and the server's answers go to its journal.
+    const journal = new Journal(); let listener: ((data: string) => void) | null = null; let held: string[] | null = null; let meta: HeldMeta | undefined; const exits: ((event: { exitCode: number }) => void)[] = [];
+    const facade = () => ({ pid: 4321, cols: 80, rows: 24, process: 'codex', handleFlowControl: false,
+      onData: (data: (text: string) => void) => { listener = data; const waiting = held; if (waiting) { held = null; for (const text of waiting) data(text); } return { dispose() {} }; },
+      onExit: (listener: (event: { exitCode: number }) => void) => { exits.push(listener); return { dispose() {} }; }, onStderr: () => {}, write: (data: string) => { journal.add('in', Buffer.from(data)); }, note: (bytes: Buffer) => { journal.add('note', bytes); },
+      kill: () => {}, resize: () => {}, pause: () => {}, resume: () => {}, clear: () => {} }) as unknown as NotedChat;
+    const push = (message: unknown) => { const line = JSON.stringify(message) + '\n'; journal.add('out', Buffer.from(line)); if (held) held.push(line); else listener?.(line); };
+    const asked: { engine: string; executable: unknown; env: Record<string, string> }[] = [];
+    const trace = (kept: () => HeldRun | null) => { const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: () => {},
+      suggestions: () => ({ claude: true, others: true }), suggest: (engine, executable, env) => { asked.push({ engine, executable, env }); return { cancel() {} }; },
+      held: { spawn: async () => { throw new Error('Terminals are not held here.'); }, spawnChat: async (_file, _args, _options, given) => { meta = given; return facade(); }, take: async () => kept() }, chatsHeld: () => true }); managers.push(manager); return manager; };
+    const request = { sessionId: 'codex-kept', cwd: process.cwd(), config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null }, cols: 80, rows: 24 };
+    const first = trace(() => null); const run = await first.start(1, request);
+    push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: 'thread-1' }, model: 'gpt-6.1-sol' } });
+    await first.dispose(false); listener = null;
+    const second = trace(() => { held = []; return { pty: facade() as unknown as IPty, meta: meta!, tail: '', journal: decodeJournal(journal.encode()) }; });
+    expect(await second.start(1, request)).toMatchObject({ runId: run.runId });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    second.chat(1, { action: 'send', sessionId: 'codex-kept', runId: run.runId, text: 'Add a --verbose flag.', images: [] });
+    push({ method: 'item/completed', params: { item: { type: 'agentMessage', id: 'm-1', text: 'Added --verbose.' } } }); push({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
+    expect(asked).toEqual([{ engine: 'codex', executable: engines('codex').executable, env: { PATH: '/bin' } }]);
+    for (const exit of exits) exit({ exitCode: 0 });
   });
 });

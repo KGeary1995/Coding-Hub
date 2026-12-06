@@ -203,7 +203,7 @@ When Trace opens again and the window starts the channel, `take()` finds the pip
    The last context window goes to telemetry (`onContextWindow`). Claude reported that value; Trace does not guess it.
 6. **Goes live:** only now is the held output given to the stream (`Replayed.live`). `RunnerPty.onData` hands it over at once, so it comes after the run is registered and the window has `started`: an approval or a `done` in the same chunk as the journal is shown, not dropped as another run's.
 
-The replay's own events reach nothing else: no window, Round Table, alert, hook, saved log or usage. A suggested reply in the journal (Claude's `prompt_suggestion`) is not shown again, and a replayed reply's end starts no Codex suggestion run. A taken-up Codex chat asks for no suggestions (Trace does not keep the CLI and environment they are asked through); a taken-up Claude chat shows Claude Code's live ones again.
+The replay's own events reach nothing else: no window, Round Table, alert, hook, saved log or usage. A suggested reply in the journal (Claude's `prompt_suggestion`) is not shown again, and a replayed reply's end starts no Codex suggestion run. A taken-up Codex chat asks for them again once Trace has found its CLI and environment as a start finds them (`PtyManager.codexShot`, not waited for: the runner keeps neither, and a Codex chat's launch adds no variables of its own); a taken-up Claude chat shows Claude Code's live ones again.
 
 ### A turn in progress
 
@@ -265,6 +265,7 @@ A reply under way at that point is cut off, as it is today without the runner.
 - **`electron/services/cli/pty-manager.test.ts`** (`chats kept in the background runner`), with the fixture CLI behind a stand-in runner, through two restarts:
   - the approval comes back with Needs you, and its answer reaches the same program;
   - an approval and a `done` held after the journal reach the window after `started`, with Needs you;
+  - a taken-up Codex chat (a stand-in app server) asks for suggested replies again;
   - later actions are noted for the next restart;
   - an overflowed journal stops the chat, starts it again, and says why;
   - with the preference off, nothing starts there.
