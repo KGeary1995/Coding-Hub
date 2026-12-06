@@ -89,8 +89,10 @@ function project(options: { lockfile?: boolean; install?: string; confirm?: bool
   const step = path.join(base, 'step.cjs'); writeFileSync(step, `const fs = require('fs'); fs.appendFileSync('order.txt', 'command ' + fs.existsSync('.env') + ' ' + process.env.CI + '\\n'); if (process.argv[2] === 'fail') { console.error('build broke'); process.exit(2); } if (process.argv[2] === 'wait') setInterval(() => {}, 1000);`);
   const command = (argument = '') => `"${process.execPath}" "${step}"${argument ? ` ${argument}` : ''}`;
   const record: ManagedWorktree = { id: randomUUID(), repository: main, directory: tree, branch: 'coding-hub/x', createdAt: new Date().toISOString() };
-  const asked: WorktreeProjectSetup[] = [];
-  const service = new WorktreeSetup({ enabled: () => options.enabled !== false, worktrees: () => [record], root: storage, timeoutMs: options.timeoutMs, confirm: async (setup) => { asked.push(setup); return options.confirm !== false; },
+  const asked: WorktreeProjectSetup[] = []; const key = (folder: string) => realpathSync(folder).toLowerCase();
+  // The folders Trace lists as projects (main.ts knownProject): the project and its worktree.
+  const known = (directory: string) => { try { return [main, tree].some((folder) => key(folder) === key(directory)); } catch { return false; } };
+  const service = new WorktreeSetup({ enabled: () => options.enabled !== false, worktrees: () => [record], root: storage, timeoutMs: options.timeoutMs, known, confirm: async (setup) => { asked.push(setup); return options.confirm !== false; },
     findTool: () => ({ file: process.execPath, args: [tool], env: { ...process.env as Record<string, string>, ELECTRON_RUN_AS_NODE: '1' } }) });
   const save = (copy: string[], line: string | null, directory = main) => service.execute({ action: 'worktree-project-setup-save', directory, copy, command: line });
   const run = () => service.execute({ action: 'worktree-setup', id: record.id }) as Promise<WorktreeSetupResult>;
@@ -109,6 +111,13 @@ describe('a project\'s own setup for its new worktrees', () => {
     await save(['.env'], command(), tree); expect(asked).toHaveLength(1); await save(['.env'], command('fail')); expect(asked).toHaveLength(2);
     // Nothing to copy and no command: the project has no setup any more.
     await save([], null); expect(JSON.parse(readFileSync(path.join(storage, 'worktree-setup.json'), 'utf8'))).toEqual({ projects: [] });
+  });
+  it('is saved only for a folder Trace lists as a project', async () => {
+    const { base, storage, record, save, asked, command } = project(); const other = path.join(base, 'other'); mkdirSync(path.join(other, '.git'), { recursive: true });
+    await expect(save(['.env'], command(), other)).rejects.toMatchObject({ code: 'PROJECT_UNKNOWN' }); expect(asked).toEqual([]); expect(existsSync(path.join(storage, 'worktree-setup.json'))).toBe(false);
+    // Nothing to tell known folders by: nothing is saved.
+    const unsure = new WorktreeSetup({ enabled: () => true, worktrees: () => [record], root: storage, confirm: async () => true });
+    await expect(unsure.execute({ action: 'worktree-project-setup-save', directory: other, copy: ['.env'], command: null })).rejects.toMatchObject({ code: 'PROJECT_UNKNOWN' });
   });
   it('is not saved when the person declines the command on the computer', async () => {
     const { main, storage, service, save, command } = project({ confirm: false });

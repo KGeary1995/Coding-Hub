@@ -87,6 +87,8 @@ interface Deps {
   removing?(id: string): boolean;
   /** Trace's storage folder, where each project's own setup is kept (worktree-setup.json); none: no project setups. */
   root?: string;
+  /** Whether Trace knows this folder as a project (main.ts knownProject): only such a folder's setup is saved. */
+  known?(directory: string): boolean;
   /** Asks the person, in a native dialog with the exact command, before a new or changed command is saved. */
   confirm?(setup: WorktreeProjectSetup): Promise<boolean>;
   /** Overridable for tests. */
@@ -184,6 +186,9 @@ export class WorktreeSetup {
   }
   private async saveProjectSetup(directory: string, copy: string[], command: string | null): Promise<WorktreeProjectSetup> {
     if (!this.deps.root) throw new HubError('LOCAL_DATA', 'Trace cannot save a project setup here.');
+    // The window names the folder: only one Trace lists as a project, so it cannot set a command to run for any other.
+    let known = false; try { known = this.deps.known?.(directory) ?? false; } catch { /* Unknown. */ }
+    if (!known) throw new HubError('PROJECT_UNKNOWN', 'Trace saves a setup only for the projects it lists. Open this folder as a project first.');
     const current = this.projectSetup(directory); const value: WorktreeProjectSetup = { directory: current.directory, copy: [...new Set(copy)], command };
     if (command && command !== current.command && !await this.deps.confirm?.(value)) throw new HubError('WORKTREE_SETUP_DECLINED', 'The setup was not saved.');
     // Read again after the question: another save may have come meanwhile.
