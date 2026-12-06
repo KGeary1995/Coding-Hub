@@ -214,7 +214,8 @@ export function ThreadItems({ entries, table, answerFor, view }: { entries: Thre
   return <>{entries.map(({ item, seat, thread }) => <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} role={table ? seat.role : undefined} answer={answerFor(seat.id)} view={view} />)}</>;
 }
 /** The "… is working" line: who works now, from the seats that are busy. */
-export const workingText = (names: readonly string[]) => `${joinNames(names)} ${names.length > 1 ? 'are' : 'is'} working`;
+/** No names: a table at work whose seats have not written yet (chatWorking), so who is working is not known here. */
+export const workingText = (names: readonly string[]) => names.length ? `${joinNames(names)} ${names.length > 1 ? 'are' : 'is'} working` : 'The Round Table is working';
 
 /**
  * The message box's hint, longest first: the first that fits the box's width, else the last. A text area's hint is cut

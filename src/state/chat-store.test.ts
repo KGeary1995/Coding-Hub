@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyChatEvent, chatAnswered, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatDrafts, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { applyChatEvent, chatAnswered, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { workingText } from '../components/chat/ChatParts';
 
 const items = () => useChatStore.getState().threads.s.items;
 const event = (value: Parameters<typeof applyChatEvent>[0]['event']) => applyChatEvent({ sessionId: 's', runId: 'r', event: value });
@@ -19,6 +20,21 @@ describe('chat threads', () => {
     event({ type: 'user', text: 'build the thing', images: 0, remote: true });
     expect(useChatStore.getState().threads.s.busy).toBe(false);
     expect(items().at(-1)).toMatchObject({ kind: 'user', text: 'build the thing' });
+  });
+  it('shows a table at work from an @name turn for another seat, before that seat has written anything', () => {
+    const seats = [{ sessionId: 's', runId: 'r', engine: 'claude' }, { sessionId: 'p', runId: 'r2', engine: 'codex' }];
+    chatStarted('p', 'r2', false);
+    chatSent('s', '@Codex run the tests', [], false);
+    event({ type: 'table', table: { seats, phase: 'answering' } as never });
+    const thread = () => useChatStore.getState().threads;
+    // The lead is not answering, and Codex is reasoning and running commands with no text yet: Stop must still show.
+    expect(thread().s.busy).toBe(false); expect(thread().p.busy).toBe(false);
+    expect(chatWorking(thread().s, [thread().p])).toBe(true);
+    expect(workingText([])).toBe('The Round Table is working');
+    event({ type: 'table', table: { seats, phase: 'idle' } as never });
+    expect(chatWorking(thread().s, [thread().p])).toBe(false);
+    // A chat with no table is at work only while it replies.
+    expect(chatWorking({ ...thread().s, table: null }, [])).toBe(false);
   });
   it('leaves a discussion table’s lead at rest when a phone writes to another seat only, and busy when it writes to it', () => {
     event({ type: 'table', table: { seats: [{ sessionId: 's', runId: 'r', engine: 'claude' }, { sessionId: 'p', runId: 'r2', engine: 'codex' }] } as never });

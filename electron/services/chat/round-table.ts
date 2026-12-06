@@ -124,6 +124,8 @@ interface Table {
   over?: boolean;
   /** The lead's joining summary ended in an error: it is not passed on as a summary (noSummary). */
   summaryFailed?: boolean;
+  /** The lead's joining summary ended complete before any Stop: a Stop after it (a newcomer's old turn still ending) does not lose it. */
+  summarized?: boolean;
 }
 
 /**
@@ -483,6 +485,7 @@ export class RoundTables {
     // ends the discussion: the others are not sent "(no answer)" for every round left. Worded to fit either cause.
     // The lead's joining summary failed: remembered, since a newcomer's old turn may settle the table later (stale branch).
     if (event.isError && table.phase === 'joining' && seat === table.lead) table.summaryFailed = true;
+    else if (table.phase === 'joining' && seat === table.lead && !table.halted) table.summarized = true;
     if (event.isError && !table.halted) {
       table.round = table.rounds; table.over = true; table.act = false;
       this.notice(table, `${this.nameOf(table, seat)} ended its turn early, so the Round Table discussion ends here${event.error ? `: ${event.error}` : '.'}`);
@@ -496,7 +499,8 @@ export class RoundTables {
     if (this.busy(table)) { this.publish(table); return; }
     // A message waited while the lead summed up (an @name that seated an agent, from 1.59.1): the newcomers get the
     // summary and the latest messages with it, as they would have before their first message.
-    const unsummed = table.phase === 'joining' && (table.halted || failed || table.summaryFailed === true);
+    // A Stop pressed after the summary was complete stops no summary: only one it cut short is not passed on.
+    const unsummed = table.phase === 'joining' && ((table.halted && !table.summarized) || failed || table.summaryFailed === true);
     if (table.phase === 'joining' && table.queued && !table.kept) {
       if (unsummed) this.noSummary(table); else this.joinNote(table, seat.answer || '(no summary)');
       const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return;
@@ -505,6 +509,8 @@ export class RoundTables {
       // Stop, or a failed summary, does not start the newcomers: their next message brings the latest messages instead.
       if (unsummed) { this.noSummary(table); table.phase = 'idle'; this.publish(table); return; }
       const summary = seat.answer || '(no summary)';
+      // Stopped after the summary was complete: it goes with their next message, and nobody is started.
+      if (table.halted) { this.joinNote(table, summary); table.lead.answer = null; table.phase = 'idle'; this.publish(table); return; }
       const recent = table.recent.slice(-RECENT).join('\n\n');
       table.phase = 'answering'; table.round = table.rounds; table.over = true;
       // The summary is no answer: the review record must not read it (a FINDING line in it would become a finding).
