@@ -160,6 +160,23 @@ describe('scheduled runs', () => {
     expect(trace.tasks[0]).toMatchObject({ sessionId: null, status: 'queued' }); expect(trace.tasks[0].notes).toContain('all 8 channels were in use');
     expect(jobs.data().jobs[0].lastRun).toMatchObject({ result: 'skipped', taskId: trace.tasks[0].id }); expect(jobs.data().jobs[0].running).toBe(false);
   });
+  it('with every channel taken and no task added (the board full), still records the skipped run, and later jobs run', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(local(7, 6, 7)); const root = fixture(); const { HubError } = await import('../cli/engine-adapter');
+    const trace = host(); trace.isFull = true; const add = trace.addTask; let refuse = true;
+    trace.addTask = async (fields) => { if (refuse) { refuse = false; throw new HubError('TASK_LIMIT', 'Remove finished tasks before adding more.'); } return add(fields); };
+    let changed = 0; trace.changed = () => { changed++; }; const jobs = new ScheduledJobs(root, trace);
+    await save(jobs, root); await save(jobs, root, { name: 'Second job' }); vi.setSystemTime(local(7, 6, 8, 1)); await jobs.tick();
+    const [first, second] = jobs.data().jobs;
+    expect(first.lastRun).toMatchObject({ result: 'skipped', note: 'Skipped: all 8 channels were in use, and no task could be added for it (Remove finished tasks before adding more). Close a channel, then press Run now.' }); expect(first.lastRun?.taskId).toBeUndefined();
+    expect(second.lastRun).toMatchObject({ result: 'skipped', note: 'Skipped: all 8 channels were in use.' }); expect(changed).toBe(2);
+  });
+  it('records a run that failed in an unforeseen way, and goes on to the next job', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(local(7, 6, 7)); const root = fixture(); let calls = 0;
+    const trace = host({ channelsFull: () => { if (calls++ === 0) throw new Error('window gone'); return false; } }); const jobs = new ScheduledJobs(root, trace);
+    await save(jobs, root); await save(jobs, root, { name: 'Second job' }); vi.setSystemTime(local(7, 6, 8, 1)); await jobs.tick();
+    const [first, second] = jobs.data().jobs;
+    expect(first.lastRun).toMatchObject({ result: 'failed', note: 'Did not start: something unexpected went wrong.' }); expect(second.lastRun).toMatchObject({ result: 'started' }); expect(jobs.running).toBe(false);
+  });
   it('records why a channel did not open, on the run and its task', async () => {
     vi.useFakeTimers(); vi.setSystemTime(local(7, 6, 7)); const root = fixture(); const { HubError } = await import('../cli/engine-adapter');
     const trace = host({ open: async () => { throw new HubError('REMOTE_CONTROL', 'Claude Code is not installed.'); } }); const jobs = new ScheduledJobs(root, trace);
