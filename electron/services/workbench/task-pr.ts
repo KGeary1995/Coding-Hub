@@ -49,6 +49,11 @@ export function withNote(notes: string, note: string) {
 /** Why nothing was opened, as the task shows it: what happened and what to do. */
 class Refusal extends Error {}
 /** A pull request's head branch, read with gh (`gh pr view`); null when gh cannot read it or says something else. */
+/** owner/repository, lowercase, from a github.com pull request or remote URL (https, ssh or scp form); null for anything else. */
+export function gitHubRepository(url: string) {
+  const match = /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?(?:\/pull\/\d+)?\/?$/i.exec(url.trim());
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
+}
 export async function pullRequestHead(folder: string, url: string) {
   if (pullRequestUrl(url) !== url) return null;
   try { const read = JSON.parse((await deliveryCommand(folder, 'gh', ['pr', 'view', url, '--json', 'headRefName,isCrossRepository'], 30000)).toString()) as { headRefName?: unknown; isCrossRepository?: unknown }; return typeof read.headRefName === 'string' && read.headRefName ? { branch: read.headRefName, fork: read.isCrossRepository === true } : null; }
@@ -88,8 +93,8 @@ export class TaskPullRequests {
     const first = await this.deps.delivery.inspect(task.directory).catch((error) => { if (error instanceof HubError && error.code === 'NOT_A_REPOSITORY') throw new Refusal('No pull request: this project does not use Git, so there is nothing to send to GitHub.'); throw error; });
     const root = first.directory; const isGitHub = this.deps.isGitHub ?? onGitHub;
     // origin first, as people and GitHub name it; else the first remote on GitHub.
-    const remotes = [...first.remotes].sort((a, b) => Number(b === 'origin') - Number(a === 'origin')); let remote: string | null = null;
-    for (const name of remotes) if (isGitHub(await this.git(root, ['remote', 'get-url', '--push', name]).catch(() => ''))) { remote = name; break; }
+    const remotes = [...first.remotes].sort((a, b) => Number(b === 'origin') - Number(a === 'origin')); let remote: string | null = null; let remoteUrl = '';
+    for (const name of remotes) { const url = await this.git(root, ['remote', 'get-url', '--push', name]).catch(() => ''); if (isGitHub(url)) { remote = name; remoteUrl = url; break; } }
     if (!remote) throw new Refusal(`No pull request: this project is not on GitHub yet. Publish it to GitHub (GitHub Desktop or "gh repo create" can do it). ${AGAIN}`);
     const signIn = await this.deps.github();
     if (signIn !== 'signed-in') throw new Refusal(signIn === 'missing' ? `No pull request: GitHub CLI is not installed. Install it and sign in to GitHub in Accounts & connections to have pull requests opened for you. ${AGAIN}` : signIn === 'signed-out' ? `No pull request: sign in to GitHub in Accounts & connections to have pull requests opened for you. ${AGAIN}` : `No pull request: Trace could not tell whether GitHub is signed in. Check Accounts & connections. ${AGAIN}`);
@@ -101,6 +106,9 @@ export class TaskPullRequests {
     // from a managed worktree is on coding-hub/<uuid>, and the title may have changed since (not the trace/<title> made now).
     const head = task.pullRequest ? await (this.deps.pullRequestHead ?? pullRequestHead)(root, task.pullRequest) : null;
     if (task.pullRequest && !head) throw new Refusal(`No changes sent: Trace could not read which branch its pull request (${task.pullRequest}) is on. Check that GitHub can be reached and the pull request still exists. ${AGAIN}`);
+    // A pull request attached from another repository would get this project's push under a branch name it happens to share.
+    const prRepo = task.pullRequest ? gitHubRepository(task.pullRequest) : null; const pushRepo = gitHubRepository(remoteUrl);
+    if (prRepo && pushRepo && prRepo !== pushRepo) throw new Refusal(`No changes sent: its pull request (${task.pullRequest}) is in another repository than ${remote} (${pushRepo}), so Trace does not push there.`);
     if (head?.fork) throw new Refusal(`No changes sent: its pull request is opened from another repository (a fork), which Trace does not push to. Push branch ${head.branch} there yourself.`);
     return this.deps.delivery.hold(root, async () => {
       const status = await this.deps.delivery.inspect(root); const all = [...new Set([...status.staged, ...status.unstaged])];

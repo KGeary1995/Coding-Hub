@@ -7,7 +7,7 @@ import type { Task } from '../../../shared/workbench';
 import { Delivery } from './delivery';
 import { Tasks } from './tasks';
 import type { Verification } from './verification';
-import { branchName, looksSecret, TaskPullRequests, withNote, type GitHubSignIn, type TaskPullRequestDeps } from './task-pr';
+import { branchName, gitHubRepository, looksSecret, TaskPullRequests, withNote, type GitHubSignIn, type TaskPullRequestDeps } from './task-pr';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -187,6 +187,11 @@ describe('when something is missing, nothing changes and the task says why', () 
 });
 
 describe('notes and names', () => {
+  it('reads the GitHub repository of a pull request and of a remote, so another repository’s pull request is never pushed to', () => {
+    for (const url of ['https://github.com/Me/App/pull/12', 'https://github.com/me/app.git', 'git@github.com:me/App.git', 'ssh://git@github.com/me/app', 'https://github.com/me/app/']) expect(gitHubRepository(url)).toBe('me/app');
+    expect(gitHubRepository('https://github.com/other/app/pull/3')).not.toBe(gitHubRepository('git@github.com:me/app.git'));
+    for (const url of ['', 'C:/temp/remote.git', 'https://gitlab.com/me/app', 'https://github.com/me']) expect(gitHubRepository(url)).toBeNull();
+  });
   it('replaces its own last note and keeps the person’s', () => {
     expect(withNote('Mine.\nTrace: old reason', 'new\nreason')).toBe('Mine.\nTrace: new reason');
     expect(withNote('', 'x')).toBe('Trace: x');

@@ -30,7 +30,7 @@ const health = async (port: number, version: string) => {
  * one from before it told its version); once it is ended the ordinary one starts. `installed`: the helper in Program
  * Files (null: none, a setup from before 1.46). `shipped`: false for a Trace built without the helper.
  */
-async function share(options: { delay?: number; undeletable?: boolean; refuse?: boolean; left?: string; installed?: string | null; shipped?: boolean; fail?: { code: number; output: string; timedOut?: boolean } } = {}) {
+async function share(options: { delay?: number; undeletable?: boolean; gone?: boolean; refuse?: boolean; left?: string; installed?: string | null; shipped?: boolean; fail?: { code: number; output: string; timedOut?: boolean } } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-share-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
   const port = await freePort(); const calls: { file: string; args: string[] }[] = [];
   let whole: http.Server | null = options.left !== undefined ? await health(port, options.left) : null; if (!whole) await health(port, '1.27.0');
@@ -40,7 +40,7 @@ async function share(options: { delay?: number; undeletable?: boolean; refuse?: 
     if (file === POWERSHELL && options.delay) await new Promise((resolve) => setTimeout(resolve, options.delay));
     if (file === POWERSHELL && options.fail) return options.fail;
     if (file === POWERSHELL && options.refuse) return { code: 1, output: 'Start-Process : This command cannot be run due to the error: The operation was canceled by the user.' };
-    if (file === 'schtasks.exe' && args[0] === '/Delete' && options.undeletable) return { code: 1, output: 'ERROR: Access is denied.' };
+    if (file === 'schtasks.exe' && args[0] === '/Delete' && options.undeletable) return { code: 1, output: options.gone ? 'ERROR: The system cannot find the file specified.' : 'ERROR: Access is denied.' };
     if (file === 'schtasks.exe' && args[0] === '/End') { piped = false; if (whole) { await stop(whole); whole = null; await health(port, '1.27.0'); } }
     // The task runs the protected helper (1.46), which answers on its pipe.
     if (file === 'schtasks.exe' && args[0] === '/Run' && !whole) piped = true;
@@ -164,6 +164,10 @@ describe('sharing the screen as administrator', () => {
     const stuck = await share({ installed: null, refuse: true, undeletable: true }); fs.writeFileSync(path.join(stuck.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
     const told: string[] = []; stuck.screen.onProblem = (message) => told.push(message);
     await stuck.screen.ensure(); expect(told).toHaveLength(1); expect(told[0]).toContain(`“${TASK_NAME}” may still start`); expect(told[0]).toContain('open Task Scheduler as administrator and delete that task');
+    // A task already gone is not reported as left behind.
+    const gone = await share({ installed: null, refuse: true, undeletable: true, gone: true }); fs.writeFileSync(path.join(gone.root, SHARE_FILE), JSON.stringify({ enabled: true, elevated: true }));
+    const goneTold: string[] = []; gone.screen.onProblem = (message) => goneTold.push(message);
+    await gone.screen.ensure(); expect(goneTold).toHaveLength(1); expect(goneTold[0]).not.toContain('Task Scheduler');
     // A replacement that fails once it runs as administrator removes the old task in the same run.
     const script = replaceLegacyScript('C:\\Trace\\trace-input.exe', 'ab12', 'PC\\me'); const failed = script.slice(script.indexOf('\n} catch {'));
     expect(script.startsWith('try {')).toBe(true); expect(failed).toContain(`Unregister-ScheduledTask -TaskName '${TASK_NAME}'`); expect(failed).toContain(STOP_LEGACY); expect(failed).toContain('throw $failure');

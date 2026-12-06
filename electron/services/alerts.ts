@@ -31,7 +31,7 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 /**
  * One reading per account: the default sign-in and a Claude profile signed in to the same account report the same limits,
  * which warned twice. The default is left out when it is signed in to a profile's account (`signedInAs` names that
- * profile, by the email both keep) and that profile has its own reading: a profile whose check failed (no windows, an\r
+ * profile, by the email both keep) and that profile has its own reading: a profile whose check failed (no windows, an
  * expired sign-in) leaves the default's reading to warn. Where that is unknown (no email beside a sign-in), a reading whose windows match an
  * earlier one of the same engine exactly (each share and reset time, read in the same check) is taken for the same account.
  */

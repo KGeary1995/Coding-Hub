@@ -242,7 +242,9 @@ export class ScreenShare {
     catch (error) {
       if (plan === 'replace') why = (error as Error).message;
       // No step noted that it ran as administrator (refused, or not answered in time): this user may be allowed to delete it.
-      if (!this.adminRan) removed = (await this.run('schtasks.exe', ['/Delete', '/TN', TASK_NAME, '/F']).catch(() => ({ code: 1 }))).code === 0;
+      // A task already gone (the step did run as administrator, with no folder to note that in) is removed too; Windows says
+      // so in English only, so elsewhere the person is told how to check.
+      if (!this.adminRan) { const deleted = await this.run('schtasks.exe', ['/Delete', '/TN', TASK_NAME, '/F']).catch(() => ({ code: 1, output: '' })); removed = deleted.code === 0 || /cannot find/i.test(deleted.output); }
     }
     save(this.root, SHARE_FILE, { enabled: setting.enabled });
     const left = removed ? '' : ` Its task could not be removed, so “${TASK_NAME}” may still start that older part as administrator when you sign in: open Task Scheduler as administrator and delete that task.`;
