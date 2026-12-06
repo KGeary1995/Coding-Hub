@@ -151,4 +151,14 @@ describe('device sync from the hub', () => {
     await (service as unknown as { tick(): Promise<void> }).tick();
     expect(timed).toHaveBeenCalledWith('hub-tick', expect.any(Function)); expect(sync).toHaveBeenCalledTimes(1);
   });
+  it('skips the tick while held (a backup copying storage), and syncs again at the next one', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const service = new HubService(path.join(root, 'hub'));
+    const sync = vi.spyOn(service.devices, 'sync'); const drive = vi.spyOn(service.drive, 'syncLater');
+    cleanup.push(() => { service.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    service.execute({ action: 'memory-write', project: 'shared', title: 'Handoff', content: 'Body', author: 'human' }); await service.drain(5000); drive.mockClear();
+    const tick = () => (service as unknown as { tick(): Promise<void> }).tick();
+    let held = true; service.held = () => held;
+    await tick(); expect(sync).not.toHaveBeenCalled(); expect(drive).not.toHaveBeenCalled();
+    held = false; await tick(); expect(sync).toHaveBeenCalledTimes(1); expect(drive).toHaveBeenCalledWith('shared');
+  });
 });
