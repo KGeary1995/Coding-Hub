@@ -21,7 +21,14 @@ it('says which recent project folders are gone, not those on a drive that is awa
   const result = await service.execute({ action: 'missing', directories: [parent, deleted, path.join(deleted, 'inside'), away] });
   expect(result).toEqual({ missing: [deleted, path.join(deleted, 'inside')] });
   // Under a mount folder (an unplugged drive on a Mac or Linux): not gone.
-  expect(gone('/Volumes/Unplugged-Trace-Test/code/app')).toBe(false); expect(gone('/media/someone/USB-Trace-Test/app')).toBe(false);
+  expect(await gone('/Volumes/Unplugged-Trace-Test/code/app')).toBe(false); expect(await gone('/media/someone/USB-Trace-Test/app')).toBe(false);
+  // A share that does not answer is not gone either: it is left as unknown after the timeout, and never blocks.
+  const hanging = () => new Promise(() => {}); const started = Date.now();
+  expect(await gone(deleted, 50, hanging)).toBe(false); expect(Date.now() - started).toBeLessThan(1000);
+  // A path not there whose parent answers late (a share waking up) is not gone; one under a folder that is there is.
+  const enoent = () => Promise.reject(Object.assign(new Error('no'), { code: 'ENOENT' }));
+  expect(await gone(path.join(parent, 'x'), 50, (item) => item === parent ? new Promise(() => {}) : enoent())).toBe(false);
+  expect(await gone(path.join(parent, 'x'), 50, (item) => item === parent ? Promise.resolve({}) : enoent())).toBe(true);
   await expect(service.execute({ action: 'missing', directories: ['relative/path'] })).rejects.toMatchObject({ code: 'INVALID_PROJECT_REQUEST' });
 });
 it('reads Git and shows in the file manager only the projects Trace knows, a few folders at a time', async () => {
