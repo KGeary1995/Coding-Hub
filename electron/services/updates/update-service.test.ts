@@ -108,6 +108,23 @@ describe('Windows update lifecycle', () => {
     updater.downloadUpdate.mockImplementation(async () => { updater.emit('update-downloaded', { version: '1.4.0' }); });
     expect(await service.execute({ action: 'install' })).toMatchObject({ phase: 'installing', availableVersion: '1.4.0' }); expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
   });
+  it('Restart to install, offline, installs the downloaded update after 10 seconds, and a late answer changes nothing', async () => {
+    const { service, updater, dependencies } = fixture(); await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    vi.useFakeTimers(); let fail!: (error: Error) => void; const offline = new Error('offline');
+    updater.checkForUpdates.mockImplementation(() => new Promise<void>((_resolve, reject) => { fail = (error) => { updater.emit('error', error); reject(error); }; }));
+    const installing = service.execute({ action: 'install' }); await vi.advanceTimersByTimeAsync(9_000); expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000); expect(await installing).toMatchObject({ phase: 'installing', availableVersion: '1.3.0' }); expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+    updater.emit('update-available', { version: '1.4.0' }); updater.emit('update-not-available'); fail(offline); await vi.advanceTimersByTimeAsync(0);
+    expect(service.status()).toMatchObject({ phase: 'installing', availableVersion: '1.3.0' }); expect(dependencies.installationFailed).not.toHaveBeenCalled();
+  });
+  it('still hears an install failure that comes while a late check is out, once that check ends', async () => {
+    const { service, updater, dependencies } = fixture(); await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    vi.useFakeTimers(); let end!: () => void;
+    updater.checkForUpdates.mockImplementation(() => new Promise<void>((resolve) => { end = resolve; }));
+    const installing = service.execute({ action: 'install' }); await vi.advanceTimersByTimeAsync(10_000); await installing;
+    updater.emit('error', new Error('Squirrel could not install')); expect(service.status().phase).toBe('installing');
+    end(); await vi.advanceTimersByTimeAsync(0); expect(service.status().phase).toBe('error'); expect(dependencies.installationFailed).toHaveBeenCalled();
+  });
   it('reports network/verification errors without leaking diagnostics and allows retry', async () => {
     const { service, updater } = fixture();
     updater.checkForUpdates.mockRejectedValueOnce(new Error('secret-token'));

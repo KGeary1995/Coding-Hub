@@ -73,6 +73,12 @@ describe('which account each Claude sign-in is', () => {
     // Two profiles on different accounts: nothing to warn about. Work signed in to Personal's account: both are named.
     expect(store.labels().sameAccount).toBeUndefined();
     account(path.join(store.directory(work.id), '.claude.json'), 'Me@example.com', 'Mine');
-    expect(store.labels().sameAccount).toEqual([{ email: 'me@example.com', names: ['Personal', 'Work'] }]);
+    expect(store.labels().sameAccount).toEqual([{ email: 'me@example.com', organization: 'Mine', names: ['Personal', 'Work'] }]);
+    // The same email in another organization is another account, with limits of its own: nothing to warn about, and the
+    // default sign-in is not named after a profile in another organization.
+    account(path.join(store.directory(work.id), '.claude.json'), 'me@example.com', 'Team');
+    expect(store.labels().sameAccount).toBeUndefined();
+    account(path.join(home, '.claude.json'), 'me@example.com', 'Team'); expect(store.labels().default).toEqual({ name: 'Work', tone: 1 });
+    account(path.join(home, '.claude.json'), 'me@example.com', 'Elsewhere'); expect(store.labels().default).toEqual({ name: 'me@example.com', tone: 2 });
   });
 });

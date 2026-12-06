@@ -112,6 +112,13 @@ describe('automatic checks after a turn', () => {
     release(); await vi.advanceTimersByTimeAsync(0); files.state = 'b'; await settle();
     expect(asked).toEqual(['s1', 's2']); expect(to).toEqual(['s2']);
   });
+  it('asks about every turn since the last run began, not only each channel’s last', async () => {
+    vi.useFakeTimers(); const since: number[] = []; const folder = project({ 'package.json': pkg({ test: 'vitest' }) });
+    const checks = new AutoChecks({ enabled: () => true, canMessage: () => true, send: async () => {}, publish: () => {}, turnChanged: async (_id, _folder, from) => { since.push(from); return true; }, run: async () => ({ passed: false, output: '' }) });
+    files.state = 'a'; checks.turnEnded('s1', folder); await settle(); const began = Date.now() - 1000;
+    files.state = 'b'; checks.turnEnded('s1', folder); await settle();
+    expect(since).toEqual([0, began]);
+  });
   // What a task's pull request waits for (settled, 1.39.0).
   it('waits for a due run and reuses its result while the files are as it checked them', async () => {
     vi.useFakeTimers(); const { folder, checks, ran } = setup([true, true]);
