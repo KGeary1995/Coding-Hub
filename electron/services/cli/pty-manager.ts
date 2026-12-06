@@ -174,6 +174,8 @@ interface ManagedRun {
   stopped?: boolean;
   /** Its terminal is in the background runner: quitting Trace leaves it running (docs/background-runner.md). */
   held?: boolean;
+  /** A held run left running by a quit (dispose(false)): watched still, never stopped or counted, until reopen() takes it back. */
+  released?: boolean;
   /** Started here and put in a Windows job (`jobs`): Stop ends the job too, and its end lets go of it. */
   job?: boolean;
   /** A side chat (a copy of a Claude conversation, `forkOf`): it reads but does not edit, and has no channel of its own. */
@@ -321,7 +323,7 @@ export class PtyManager {
 
   usesProfile(id: string): boolean { return [...this.runs.values()].some((run) => run.session.accountProfileId === id) || [...this.pending.values()].some((run) => run.profileId === id); }
 
-  get hasSessions(): boolean { return this.runs.size > 0 || this.pending.size > 0; }
+  get hasSessions(): boolean { return this.active().length > 0 || this.pending.size > 0; }
   /** Runs an update would stop: all but those in the background runner, which an update leaves running. */
   get hasLocalSessions(): boolean { return [...this.runs.values()].some((run) => !run.held) || this.pending.size > 0; }
   /** Channels in the background runner, which keep running when Trace quits (unless stopped); a start still on its way may become one. */
@@ -345,10 +347,15 @@ export class PtyManager {
   private leadsTableOrSeat(runId: string) { return this.tables.isSeated(runId) || this.tables.leads(runId) || this.chains.isSeated(runId) || this.chains.has(runId); }
   get hasHeldSessions(): boolean { return [...this.runs.values()].some((run) => run.held && !run.finished) || this.pending.size > 0; }
   /** Every process still running, whichever window owns it: what quitting would leave behind. */
-  processIds(): number[] { return [...this.runs.values()].map((run) => run.session.pid); }
-  /** Undoes dispose() when the person cancels quitting, so channels can start again. */
-  reopen() { this.closing = false; }
-  ownedProcessIds(owner: number): number[] { return [...this.runs.values()].filter((run) => run.owner === owner).map((run) => run.session.pid); }
+  processIds(): number[] { return this.active().map((run) => run.session.pid); }
+  /**
+   * Undoes dispose() when the person cancels quitting (Keep Trace open), so channels can start again, and the held runs
+   * it left running are the channels' again: they were never let go of (the runner connection closes only once the quit is final).
+   */
+  reopen() { this.closing = false; for (const run of this.runs.values()) run.released = false; }
+  ownedProcessIds(owner: number): number[] { return this.active().filter((run) => run.owner === owner).map((run) => run.session.pid); }
+  /** Runs Trace still answers for: all but held runs a quit left running (released). */
+  private active() { return [...this.runs.values()].filter((run) => !run.released); }
 
   async start(owner: number, payload: unknown): Promise<RunningSession> {
     const parsed = startSessionSchema.safeParse(payload);
@@ -829,7 +836,7 @@ export class PtyManager {
 
   async stopOwner(owner: number) {
     for (const reservation of this.pending.values()) if (reservation.owner === owner) reservation.cancelled = true;
-    const runs = [...this.runs.values()].filter((run) => run.owner === owner);
+    const runs = this.active().filter((run) => run.owner === owner);
     const results = await Promise.allSettled(runs.map((run) => this.stop(owner, { sessionId: run.session.sessionId, runId: run.session.runId })));
     for (let index = 0; index < results.length; index++) {
       if (results[index].status === 'rejected') this.send(owner, { type: 'error', sessionId: runs[index].session.sessionId, runId: runs[index].session.runId, message: 'A CLI process could not be stopped. Check your system process manager.' });
@@ -837,16 +844,14 @@ export class PtyManager {
   }
 
   /**
-   * Trace is quitting. Runs in the background runner are let go of, still running, unless `stopHeld` (the tray's Stop
-   * all channels and quit); the next Trace takes them up again. Every other run is stopped.
+   * Trace is quitting. Runs in the background runner are left running (released), unless `stopHeld` (the tray's Stop
+   * all channels and quit); the next Trace takes them up again. Every other run is stopped. A released run stays here,
+   * watched, so a quit the person then cancels (reopen) gives every channel back as it was.
    */
   async dispose(stopHeld = true) {
     this.closing = true;
     for (const reservation of this.pending.values()) reservation.cancelled = true;
-    if (!stopHeld) for (const run of [...this.runs.values()]) if (run.held && !run.finished) {
-      run.finished = true; if (run.stall) clearTimeout(run.stall); if (run.flushTimer) clearTimeout(run.flushTimer); run.screen?.dispose(); run.custom?.dispose(); if (run.settle) clearTimeout(run.settle);
-      this.runs.delete(run.session.sessionId); run.resolveExit();
-    }
-    await Promise.all([...new Set([...this.runs.values()].map((run) => run.owner))].map((owner) => this.stopOwner(owner)));
+    if (!stopHeld) for (const run of this.runs.values()) if (run.held && !run.finished) run.released = true;
+    await Promise.all([...new Set(this.active().map((run) => run.owner))].map((owner) => this.stopOwner(owner)));
   }
 }

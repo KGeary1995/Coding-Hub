@@ -1672,7 +1672,7 @@ app.on('before-quit', (event) => {
   let kept = false; let leftBehind = false;
   // Channels in the background runner keep running (Trace takes them up when it opens), unless the tray's Stop all
   // channels and quit was chosen.
-  void flushWorkspace().then(() => { kept = !stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close()]); }).then(() => background?.close()).catch(() => hostHealth?.record('shutdown-stop-failed'))
+  void flushWorkspace().then(() => { kept = !stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close()]); }).catch(() => hostHealth?.record('shutdown-stop-failed'))
     .then(async () => {
       // Quitting would leave these running with nothing to control them; let the person decide.
       const left = [...manager.processIds(), ...accounts.processIds()];
@@ -1689,6 +1689,8 @@ app.on('before-quit', (event) => {
     })
     .then(async (quit) => {
     if (!quit) return;
+    // Only now is the runner let go of, its channels still running: Keep Trace open (above) still had them (PtyManager.reopen).
+    try { background?.close(); } catch { hostHealth?.record('shutdown-stop-failed'); }
     // Stopping sessions starts their memory summaries; let them save before storage closes.
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.

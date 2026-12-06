@@ -823,6 +823,21 @@ describe('quitting with the background runner', () => {
     expect(heldPty.kill).not.toHaveBeenCalled(); expect(manager.processIds()).toEqual([]); expect(manager.hasSessions).toBe(false);
     expect(events.some((event) => event.type === 'exit')).toBe(false);
   });
+  it('gives the held runs back, still running, when the person keeps Trace open after a quit that could not stop everything', async () => {
+    const events: SessionEvent[] = []; const heldPty = new FakePty(); heldPty.pid = 4321;
+    const manager = new PtyManager((_owner, event) => events.push(event), { stopDependencies: { platform: 'linux', signalGroup: () => {}, isAlive: () => false, waitMilliseconds: 5 }, spawn: () => new FakePty() as unknown as IPty, discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), held: { spawn: async () => heldPty as unknown as IPty, take: async () => null } });
+    managers.push(manager);
+    const session = await manager.start(1, request('tile-held'));
+    // A window going away while the quit asks must not stop a channel the quit leaves running.
+    await manager.dispose(false); await manager.stopOwner(1); expect(heldPty.kill).not.toHaveBeenCalled();
+    manager.reopen();
+    expect(manager.processIds()).toEqual([4321]); expect(manager.running().map((run) => run.sessionId)).toEqual(['tile-held']);
+    manager.write(1, { sessionId: 'tile-held', runId: session.runId, data: 'ls\r' }); expect(heldPty.write).toHaveBeenCalledWith('ls\r');
+    heldPty.data('still here'); await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(events.some((event) => event.type === 'data' && event.data === 'still here')).toBe(true);
+    await manager.stop(1, { sessionId: 'tile-held', runId: session.runId }); expect(heldPty.kill).toHaveBeenCalled();
+    expect(events.at(-1)).toMatchObject({ type: 'exit', runId: session.runId });
+  });
 });
 
 describe('updates with the background runner', () => {
