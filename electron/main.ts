@@ -73,7 +73,7 @@ import { RepositoryGit } from './services/repository/git';
 import { HubService } from './services/hub/service';
 import { channelChangeSchema, RemoteServer } from './services/remote/remote-server';
 import { serveFailure, serveRemote, stopServing, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
-import { INPUT_TIMEOUT, LinkedComputers, linkableAddress, tailnetOf } from './services/remote/linked-computers';
+import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
 import { openTraceScreen, ScreenSharing, screenHost } from './services/remote/screen-sharing';
 import { localScreenToken, shareEnabled } from './services/remote/screen-service-server';
 import { ScreenShare } from './services/remote/screen-share';
@@ -1310,7 +1310,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Only addresses on this computer's own tailnet: a Drive writer could list another tailnet's (Funnel) name.
     // Linked computers count too: one linked over the tailnet may not share this computer's Drive folder.
     const linkedAddresses = () => { try { return linked?.status().filter((computer) => computer.linked).map((computer) => computer.url) ?? []; } catch { return []; } };
-    phone.allowedOrigins = () => { const own = ownTailnet(); return [...new Set([...devices.advertised().map((computer) => computer.url), ...linkedAddresses()].flatMap((address) => { const url = linkableAddress(address); const net = url ? tailnetOf(url) : null; return url && (!own || !net || net === own) ? [url.replace(/\/$/, '').toLowerCase()] : []; }))]; };
+    phone.allowedOrigins = () => { const own = ownTailnet(); return [...new Set([...devices.advertised().map((computer) => computer.url), ...linkedAddresses()].flatMap((address) => { const origin = siblingOrigin(address); return origin && (!own || tailnetOf(origin) === own) ? [origin] : []; }))]; };
   }
   // Phones are accepted only on this computer's tailnet name: one failed `tailscale status` (a timeout, say) must not
   // forget it, or every phone request gets "Unknown host" until the next check.

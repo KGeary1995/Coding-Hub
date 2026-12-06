@@ -6,7 +6,7 @@ import type { RunReference, RunningSession } from '../../../shared/ipc';
 import type { ChannelControl, LinkedComputerEvent } from '../../../shared/remote';
 import type { AgentLook } from '../../../shared/agent-look';
 import { RemoteServer, type RemoteHost } from './remote-server';
-import { INPUT_TIMEOUT, LINK_LIMIT, LinkedComputers, linkableAddress, tailnetOf } from './linked-computers';
+import { INPUT_TIMEOUT, LINK_LIMIT, LinkedComputers, linkableAddress, siblingOrigin, tailnetOf } from './linked-computers';
 import { ChatReplayBuffer } from './chat-replay';
 import { save } from '../workbench/local-store';
 
@@ -510,6 +510,11 @@ describe('linked computers', () => {
     expect(linkableAddress('https://user:pass@desk.tail1234.ts.net/')).toBeNull();
     expect(linkableAddress('http://127.0.0.1:47821/')).toBe('http://127.0.0.1:47821/');
     expect(linkableAddress(null)).toBeNull();
+  });
+
+  it('lets in, as another computer’s phone app, only a tailnet HTTPS name from a record, never loopback', () => {
+    expect(siblingOrigin('https://Desk.tail1234.ts.net/')).toBe('https://desk.tail1234.ts.net');
+    for (const value of ['http://localhost:5173/', 'http://127.0.0.1:47821/', 'http://desk.tail1234.ts.net/', 'https://evil.example.com/', null]) expect(siblingOrigin(value), String(value)).toBeNull();
   });
 
   it('finds the person\'s computers on the tailnet to link with a code, and never links one without it', async () => {

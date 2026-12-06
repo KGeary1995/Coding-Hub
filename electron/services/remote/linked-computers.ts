@@ -70,6 +70,14 @@ export function linkableAddress(value: string | null): string | null {
   const ok = url.protocol === 'https:' && host.endsWith('.ts.net') || url.protocol === 'http:' && (host === '127.0.0.1' || host === 'localhost');
   return ok && !url.username && !url.password ? `${url.protocol}//${url.host}/` : null;
 }
+/**
+ * An origin the phone app served by another of the person's computers may call this one from: that computer's tailnet
+ * HTTPS name only. Never loopback, which linkableAddress takes for tests: a record in the Drive folder naming
+ * `http://localhost:<port>` would otherwise let a web page on that local port read this computer's answers.
+ */
+export function siblingOrigin(value: string | null): string | null {
+  const url = linkableAddress(value); return url?.startsWith('https://') ? url.replace(/\/$/, '').toLowerCase() : null;
+}
 /** The tailnet a Tailscale HTTPS name belongs to (`tail1234.ts.net` for `desk.tail1234.ts.net`); null for any other address. */
 export function tailnetOf(url: string): string | null {
   const host = new URL(url).hostname.toLowerCase(); return host.endsWith('.ts.net') ? host.slice(host.indexOf('.') + 1) : null;
