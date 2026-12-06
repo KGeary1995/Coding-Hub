@@ -628,6 +628,29 @@ describe('Chat channels', () => {
     expect(written().map((item) => item.request_id)).not.toContain('cmd-2');
     expect(chats.some((chat) => chat.event.type === 'permission' && chat.event.requestId === 'cmd-2')).toBe(true); expect(events.some((event) => event.type === 'attention')).toBe(true);
   });
+  it('starts a Codex side chat on a read-only copy of the thread (thread/fork), declining every request it makes, and never lists it to go on', async () => {
+    const processes: FakePty[] = []; const chats: ChatEnvelope[] = []; const events: SessionEvent[] = [];
+    const manager = new PtyManager((_owner, event) => events.push(event), { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const parent = '01a24cce-9f24-7043-a370-0d71d1970c78';
+    const side = await manager.start(1, { sessionId: 'side-c0de', cwd: process.cwd(), config: { engine: 'codex' as const, chat: true, forkOf: parent, model: '', reasoningEffort: null, permissions: 'ask' as const }, cols: 80, rows: 24 });
+    const pty = processes[0]; const written = () => pty.write.mock.calls.map((call) => JSON.parse(String(call[0])) as { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown });
+    pty.data(JSON.stringify({ id: 1, result: {} }) + '\n');
+    expect(written().find((line) => line.method === 'thread/fork')).toMatchObject({ id: 2, params: { threadId: parent, sandbox: 'read-only', approvalPolicy: 'untrusted' } });
+    pty.data(JSON.stringify({ id: 2, result: { thread: { id: '01a24cce-b49a-7a41-8dd7-67d166eb3e4f' }, model: 'm' } }) + '\n');
+    manager.chat(1, { action: 'send', sessionId: side.sessionId, runId: side.runId, text: 'what is this?', images: [] });
+    expect(written().at(-1)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } } });
+    expect(manager.interrupted()).toEqual([]);
+    // A command Codex does not count as safe, and file changes: both declined at once, with a line each, and no card or alert.
+    pty.data(JSON.stringify({ id: 'r1', method: 'item/commandExecution/requestApproval', params: { command: 'echo hi > probe.txt', threadId: 'x', turnId: 'u', itemId: 'i' } }) + '\n');
+    pty.data(JSON.stringify({ id: 'r2', method: 'item/fileChange/requestApproval', params: { fileChanges: { 'a.txt': {} } } }) + '\n');
+    expect(written().filter((line) => line.id === 'r1' || line.id === 'r2')).toEqual([{ id: 'r1', result: { decision: 'decline' } }, { id: 'r2', result: { decision: 'decline' } }]);
+    expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false); expect(events.some((event) => event.type === 'attention')).toBe(false);
+    expect(chats.filter((chat) => chat.event.type === 'notice').map((chat) => (chat.event as { text: string }).text)).toEqual([
+      'Trace declined Shell: a side question reads the project but does not change it, so it runs only what Codex counts as safe.',
+      'Trace declined File changes: a side question reads the project but does not change it.']);
+  });
 });
 
 

@@ -276,3 +276,24 @@ describe('Stop while Codex is still opening its conversation', () => {
     expect(sent.some((message) => message.method === 'turn/start')).toBe(false);
   });
 });
+
+/**
+ * A side chat's copy, as codex-cli 0.171 answered thread/fork in a live probe (2026-12-06): a new thread (its own id,
+ * `forkedFromId` the thread's) whose response reports `sandbox: { type: 'readOnly' }` and `approvalPolicy: 'untrusted'`.
+ */
+describe('Codex side chat (thread/fork)', () => {
+  it('copies the thread read-only, asking about anything not safe, whatever the level, and keeps both with each turn', () => {
+    const { stream, sent, events, reply } = codex({ cwd: '/p', model: 'gpt-6.2-sol', reasoningEffort: 'low', forkOf: 'parent', permissions: 'full' });
+    stream.setReadOnly(true); stream.start(); reply(1, {});
+    expect(sent.at(-1)).toEqual({ id: 2, method: 'thread/fork', params: { threadId: 'parent', cwd: '/p', model: 'gpt-6.2-sol', config: { model_reasoning_effort: 'low' }, approvalPolicy: 'untrusted', sandbox: 'read-only', excludeTurns: true } });
+    reply(2, { thread: { id: 'copy', forkedFromId: 'parent' }, model: 'gpt-6.2-sol', approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });
+    expect(events).toEqual([{ type: 'ready', conversationId: 'copy', model: 'gpt-6.2-sol' }]);
+    stream.send('what is this for?', []);
+    expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 'copy', approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } } });
+  });
+  it('says Codex could not copy the conversation when thread/fork fails', () => {
+    const { stream, events, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, forkOf: 'parent' }); stream.start(); reply(1, {});
+    stream.push(JSON.stringify({ id: 2, error: { code: -32600, message: '' } }) + '\n');
+    expect(events).toEqual([{ type: 'done', isError: true, error: 'Codex could not copy the conversation.' }]);
+  });
+});

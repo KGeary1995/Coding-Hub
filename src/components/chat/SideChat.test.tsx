@@ -7,7 +7,7 @@ import type { ChatThread } from '../../state/chat-store';
 
 afterEach(() => { useChatStore.setState({ threads: {} }); useSideChats.setState({ sides: {} }); });
 const thread = (busy: boolean): ChatThread => ({ runId: 'r', busy, model: null, results: {}, items: [{ kind: 'user', id: 'u', text: 'why?', images: [], at: '' }, { kind: 'assistant', id: 'a', blocks: [{ type: 'text', text: 'Because.' }], streaming: '' }] });
-const panel = (busy = false) => renderToStaticMarkup(<SidePanel leadId="lead" side={{ id: 'side-1', runId: 'r', status: 'running', leadRunId: 'l', error: null }} thread={thread(busy)} onAdd={() => {}} />);
+const panel = (busy = false, engine: 'claude' | 'codex' = 'claude') => renderToStaticMarkup(<SidePanel leadId="lead" side={{ id: 'side-1', engine, runId: 'r', status: 'running', leadRunId: 'l', error: null }} thread={thread(busy)} onAdd={() => {}} />);
 
 describe('the side question panel', () => {
   it('shows nothing for a chat without a side chat', () => { expect(renderToStaticMarkup(<SideChat leadId="lead" onAdd={() => {}} />)).toBe(''); });
@@ -18,5 +18,9 @@ describe('the side question panel', () => {
   it('offers no Add to chat while Claude still answers, and Stop instead of Ask', () => {
     const html = panel(true);
     expect(html).not.toContain('Add to chat'); expect(html).toContain('Stop the side answer');
+  });
+  it('names the agent answering: Codex for a side chat on a Codex chat', () => {
+    expect(panel()).toContain('Claude reads this conversation');
+    const html = panel(true, 'codex'); expect(html).toContain('Codex reads this conversation and the project, and does not edit files.'); expect(html).toContain('Codex is answering'); expect(html).not.toContain('Claude');
   });
 });

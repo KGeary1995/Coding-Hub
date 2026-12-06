@@ -10,11 +10,13 @@ const shorten = (value: string) => value.length > TOOL_RESULT_LIMIT ? value.slic
 const record = (value: unknown) => (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
 
 /** How a Codex thread starts: the model and reasoning chosen for the channel, and a saved thread to resume. */
-export interface CodexThreadOptions { cwd: string; model: string; reasoningEffort: string | null; resumeId?: string; permissions?: PermissionLevel; /** Where a steered message's id comes from (random); a replay gives the same ones (runner step 2). */ ids?: () => string }
+export interface CodexThreadOptions { cwd: string; model: string; reasoningEffort: string | null; resumeId?: string; /** A side chat: the thread to copy (thread/fork), read-only. */ forkOf?: string; permissions?: PermissionLevel; /** Where a steered message's id comes from (random); a replay gives the same ones (runner step 2). */ ids?: () => string }
 /** Codex's approval policy and sandbox per level (the app server's names); `ask` keeps what Codex started with. */
 const APPROVAL = { edits: 'on-request', full: 'never' } as const;
 const SANDBOX = { edits: 'workspace-write', full: 'danger-full-access' } as const;
 const SANDBOX_POLICY = { edits: { type: 'workspaceWrite' }, full: { type: 'dangerFullAccess' } } as const;
+/** A side chat's: Codex's read-only sandbox, asking before anything it does not count as safe (`untrusted`). */
+const FORK_POLICY = { approvalPolicy: 'untrusted', sandbox: { type: 'readOnly' } } as const;
 
 /**
  * One chat run's conversation with Codex's app server (`codex app-server`, the protocol its IDE extension uses):
@@ -68,22 +70,28 @@ export class CodexStream implements ChatStream {
   awaiting() { return this.approvals.size > 0; }
   setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; } }
   private policy() {
-    const approvalPolicy = this.level === 'ask' ? this.own.approvalPolicy : APPROVAL[this.level];
-    const sandboxPolicy = this.readOnly ? { type: 'readOnly' } : this.level === 'ask' ? this.own.sandbox : SANDBOX_POLICY[this.level];
+    // A side chat's copy asks about anything not safe at every level (Trace declines it): none lets it act unasked.
+    const approvalPolicy = this.level === 'ask' || this.options.forkOf ? this.own.approvalPolicy : APPROVAL[this.level];
+    const sandboxPolicy = this.readOnly || this.options.forkOf ? { type: 'readOnly' } : this.level === 'ask' ? this.own.sandbox : SANDBOX_POLICY[this.level];
     return { approvalPolicy, sandboxPolicy };
   }
 
   start() {
     this.request('initialize', { clientInfo: { name: 'trace', title: 'Trace', version: '1' }, capabilities: null }, () => {
       this.line({ method: 'initialized' });
-      const { cwd, model, reasoningEffort, resumeId } = this.options;
+      const { cwd, model, reasoningEffort, resumeId, forkOf } = this.options;
       const level = this.level;
-      const settings = { cwd, ...(model ? { model } : {}), ...(reasoningEffort ? { config: { model_reasoning_effort: reasoningEffort } } : {}), ...(level !== 'ask' ? { approvalPolicy: APPROVAL[level], sandbox: SANDBOX[level] } : {}) };
-      this.request(resumeId ? 'thread/resume' : 'thread/start', resumeId ? { threadId: resumeId, ...settings } : settings, (response) => {
+      const settings = { cwd, ...(model ? { model } : {}), ...(reasoningEffort ? { config: { model_reasoning_effort: reasoningEffort } } : {}), ...(level !== 'ask' && !forkOf ? { approvalPolicy: APPROVAL[level], sandbox: SANDBOX[level] } : {}) };
+      // A side chat's copy (checked with codex-cli 0.171, 2026-12-06): thread/fork writes a new rollout and leaves the thread's
+      // own as it was. It is read-only, and asks about anything Codex does not count as safe (Trace declines all of it,
+      // pty-manager); its turns keep both (FORK_POLICY). The parent's turns are not sent back (excludeTurns): Trace has them.
+      if (forkOf) this.own = FORK_POLICY;
+      const [method, params] = forkOf ? ['thread/fork', { threadId: forkOf, ...settings, approvalPolicy: FORK_POLICY.approvalPolicy, sandbox: 'read-only', excludeTurns: true }] : resumeId ? ['thread/resume', { threadId: resumeId, ...settings }] : ['thread/start', settings];
+      this.request(method, params, (response) => {
         const result = record(response.result); const thread = record(result.thread);
-        if (level === 'ask' && result.approvalPolicy !== undefined && result.sandbox && typeof result.sandbox === 'object') this.own = { approvalPolicy: result.approvalPolicy, sandbox: result.sandbox };
+        if (level === 'ask' && !forkOf && result.approvalPolicy !== undefined && result.sandbox && typeof result.sandbox === 'object') this.own = { approvalPolicy: result.approvalPolicy, sandbox: result.sandbox };
         if (response.error || !text(thread.id)) {
-          this.failed = text(record(response.error).message) || 'Codex could not start the conversation.'; this.emit({ type: 'done', isError: true, error: this.failed });
+          this.failed = text(record(response.error).message) || (forkOf ? 'Codex could not copy the conversation.' : 'Codex could not start the conversation.'); this.emit({ type: 'done', isError: true, error: this.failed });
           // Anything already written fails too, so the window is not left "working" on it.
           this.queued.splice(0); return;
         }

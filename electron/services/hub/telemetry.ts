@@ -50,6 +50,15 @@ function parseSnapshot(engine: 'claude' | 'codex', raw: Json, fallbackModel: str
   return { key: 'cumulative', model: fallbackModel, input: number(u.input_tokens), output: number(u.output_tokens), cached: number(u.cached_input_tokens), cacheWrite: number(u.cache_write_input_tokens), reasoning: typeof u.reasoning_output_tokens === 'number' ? number(u.reasoning_output_tokens) : null, context: limit > 0 && last ? { used: number(last.input_tokens) + number(last.output_tokens), limit } : null };
 }
 /**
+ * The running total a forked Codex thread's first token report started from: its total less that request's own
+ * (`last_token_usage`). Without that, the whole total is taken as inherited, so the request goes uncounted rather than
+ * the thread's tokens counted twice.
+ */
+function inherited(raw: Json, snapshot: Snapshot): Snapshot {
+  const last = (raw.type === 'event_msg' ? raw.payload : raw)?.info?.last_token_usage ?? {}; const less = (total: number, own: unknown) => Math.max(0, total - number(own));
+  return { ...snapshot, input: less(snapshot.input, last.input_tokens), output: less(snapshot.output, last.output_tokens), cached: less(snapshot.cached, last.cached_input_tokens), cacheWrite: less(snapshot.cacheWrite, last.cache_write_input_tokens), reasoning: snapshot.reasoning === null ? null : less(snapshot.reasoning, last.reasoning_output_tokens) };
+}
+/**
  * Subagent transcripts are looked for this many folders deep under `subagents/` (a workflow's agents are two down), among
  * at most this many entries, and at most this many are read, the newest: a live run walks them every few seconds.
  */
@@ -129,6 +138,8 @@ interface Watcher { requiresThread: boolean; baseline: Snapshot | null; claudeHo
   quietUntil?: number;
   /** A conversation the run switched to whose transcript has not been found yet; the window is told once it is. */
   following?: string;
+  /** The thread a Codex chat said it is in (setCodexThread): its rollout is found by it, not by the folder or the CLI's log. */
+  named?: string;
   /** While the CLI's log is not found: since when it has been looked for, and when to look next. */
   searching?: number; nextFind?: number }
 /** Totals of a run's recorded usage, kept between reads: `list()` runs every 30 s and grows with a year of history. */
@@ -209,6 +220,14 @@ export class TelemetryService {
     this.geminiWatches.set(run.runId, watch);
     if (config.resumeId) this.setGeminiConversation(run.runId, config.resumeId);
     watch.timer = setInterval(() => timed('telemetry-poll', () => this.pollGemini(watch)), GEMINI_EVERY); watch.timer.unref?.();
+  }
+  /**
+   * The thread a Codex chat's app server opened (its `ready`): its rollout is the one named after it, however many Codex
+   * runs share the folder (a chat and its side chat always do). A run whose rollout was found already keeps it.
+   */
+  setCodexThread(runId: string, threadId: string) {
+    const w = this.watches.get(runId); const id = threadId.toLowerCase(); if (!w || w.run.engine !== 'codex' || !UUID.test(id) || w.file || this.closed) return;
+    w.named = id; w.thread = id; w.nextFind = 0;
   }
   /**
    * The conversation a Gemini CLI run writes to: a chat seat's, as it reports it when ready, or a terminal's, as Gemini
@@ -357,7 +376,8 @@ export class TelemetryService {
       try { for (const d of fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).slice(0, 5000)) { const file = path.join(root, d.name, (w.config.resumeId ?? w.run.runId) + '.jsonl'); if (fs.existsSync(file) && fs.lstatSync(file).isFile()) return file; } } catch { /* CLI has not written structured output yet. */ }
       return null;
     }
-    try {
+    if (w.named) w.thread = w.named;
+    else try {
       for (const entry of fs.readdirSync(w.logDir).slice(0, 10)) { const log = path.join(w.logDir, entry); if (!fs.lstatSync(log).isFile()) continue; const size = fs.statSync(log).size; const fd = fs.openSync(log, 'r'); const data = Buffer.alloc(Math.min(size, 128000)); try { fs.readSync(fd, data, 0, data.length, Math.max(0, size - data.length)); } finally { fs.closeSync(fd); } const match = data.toString().match(/(?:thread_id|session_id)[=:]?\s*["']?([0-9a-f]{8}-[0-9a-f-]{27})/i); if (match) w.thread = match[1]; }
     } catch { /* Per-run TUI log is optional. */ }
     const matches: string[] = [];
@@ -448,6 +468,10 @@ export class TelemetryService {
           const copied = w.config.engine === 'claude' && Boolean(w.config.forkOf) && typeof raw.timestamp === 'string' && Date.parse(raw.timestamp) < w.start;
           if (!subagent && !copied && !this.closing && at + start >= (w.quietUntil ?? 0)) try { this.onLine(w.run, w.config, raw); } catch { /* Coaching never affects usage. */ } if (!subagent && raw.type === 'turn_context' && typeof raw.payload?.model === 'string') w.model = raw.payload.model;
           let parsed = w.run.engine === 'gemini' || copied ? null : parseUsage(w.run.engine, raw, w.model); if (parsed && subagent) { if (parsed.compacted) parsed = null; else parsed.context = null; }
+          // A Codex side chat's rollout (thread/fork) holds none of the thread's lines, but its running total goes on from the
+          // thread's (codex-cli 0.171, 2026-12-06): its first report is the thread's total plus that request. That total is the
+          // other run's, so it is where this run counts from.
+          if (parsed && !w.baseline && w.config.engine === 'codex' && w.config.forkOf) w.baseline = inherited(raw, parsed);
           if (parsed) { if (w.baseline && w.run.engine === 'codex') { for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(0, parsed[key] - w.baseline[key]); if (parsed.reasoning !== null) parsed.reasoning = Math.max(0, parsed.reasoning - (w.baseline.reasoning ?? 0)); } const old = this.select.get(w.run.runId, parsed.key); if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(parsed[key], prev[key]); if (prev.reasoning !== null) parsed.reasoning = Math.max(parsed.reasoning ?? 0, prev.reasoning);
             if (parsed.key === 'cumulative') { const earlier = [...(prev.earlier ?? []), ...(prev.day && parsed.day && prev.day !== parsed.day ? [{ day: prev.day, model: prev.model, input: prev.input, output: prev.output, cached: prev.cached, cacheWrite: prev.cacheWrite }] : [])]; if (earlier.length) parsed.earlier = earlier; } }
             this.upsert.run(w.run.runId, parsed.key, JSON.stringify(parsed)); changed = true;

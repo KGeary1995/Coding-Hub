@@ -108,10 +108,10 @@ export function ChatView({ session }: { session: Session }) {
     try { const read = await Promise.all(files.filter((item) => item.type.startsWith('image/')).map(readImage)); setImages((current) => [...current, ...read].slice(0, 10)); }
     catch (e) { setError((e as Error).message); }
   };
-  /** A side question (T3 Code's side chats): a Claude chat, not at a Round Table, once Claude has saved a reply to copy. */
+  /** A side question (T3 Code's side chats): a Claude or Codex chat, not at a Round Table, once it has saved a reply to copy. */
   const side = useSideChats((state) => state.sides[session.id] ?? null);
   const asideable = running && !table && canAskAside(session, Boolean(seatedAt));
-  const replied = chat.items.some((item) => item.kind === 'assistant') || (session.config.engine === 'claude' && Boolean(session.config.resumeId));
+  const replied = chat.items.some((item) => item.kind === 'assistant') || ((session.config.engine === 'claude' || session.config.engine === 'codex') && Boolean(session.config.resumeId));
   const aside = (question = '') => { setError(''); return askAside(session.id, question).then((why) => { if (why) setError(why); return why; }); };
   /** Add to chat: a side answer, sent to this chat as the person's message (only when they press it). */
   const addToChat = async (message: string) => {
@@ -132,7 +132,7 @@ export function ChatView({ session }: { session: Session }) {
     // `/btw <question>` asks it on the side (T3 Code's command), not in this conversation.
     const btw = asideable && !attached.length ? sideQuestion(message) : null;
     if (btw !== null) {
-      if (!replied) { setError('Ask a side question once Claude has replied: it starts from the conversation so far.'); return; }
+      if (!replied) { setError(`Ask a side question once ${agent} has replied: it starts from the conversation so far.`); return; }
       // Not asked (the side chat closed meanwhile, say): the question goes back in the box, kept by channel as the view may have closed.
       setText(''); const why = await aside(btw); if (why) { setText((current) => current || message); const kept = chatDrafts.get(session.id); if (!kept?.text) chatDrafts.set(session.id, { text: message, images: kept?.images ?? [] }); } return;
     }
@@ -263,7 +263,7 @@ export function ChatView({ session }: { session: Session }) {
       <div className="chat-input-row">
         <button className="chat-icon" aria-label="Attach images" title="Attach images (or paste or drop them)" disabled={!running || Boolean(seatedAt)} onClick={() => file.current?.click()}><ImagePlus size={16} /></button>
         {!table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={channels >= MAX_CHANNELS ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || channels >= MAX_CHANNELS} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /></button>}
-        {asideable && !side && <button className="chat-icon" aria-label="Side question" title={replied ? 'Side question: ask Claude something about this conversation without adding it (or type /btw and the question)' : 'Side questions start from the conversation so far: ask once Claude has replied'} disabled={!replied} onClick={() => void aside()}><MessageCircleQuestion size={16} /></button>}
+        {asideable && !side && <button className="chat-icon" aria-label="Side question" title={replied ? `Side question: ask ${agent} something about this conversation without adding it (or type /btw and the question)` : `Side questions start from the conversation so far: ask once ${agent} has replied`} disabled={!replied} onClick={() => void aside()}><MessageCircleQuestion size={16} /></button>}
         {!seatedAt && isAgentConfig(session.config) && <select className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>
           {levelsFor(engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select>}

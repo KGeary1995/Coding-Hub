@@ -2,13 +2,13 @@ import { create } from 'zustand';
 import type { ChatItem, ChatThread } from './chat-store';
 
 /**
- * A chat channel's side chat (T3 Code's `/btw`), by the channel's session id: a Claude run of its own on a copy of the
- * channel's conversation, shown in a panel on the chat, never a channel. In memory only: it ends with its panel, its
- * channel's run, or Trace.
+ * A chat channel's side chat (T3 Code's `/btw`), by the channel's session id: a Claude or Codex run of its own on a copy
+ * of the channel's conversation, shown in a panel on the chat, never a channel. In memory only: it ends with its panel,
+ * its channel's run, or Trace.
  */
 export interface SideChat {
   /** Its own session id (`side-…`), which names its run and its thread in the chat store. */
-  id: string; runId: string | null; status: 'starting' | 'running' | 'exited';
+  id: string; engine: 'claude' | 'codex'; runId: string | null; status: 'starting' | 'running' | 'exited';
   /** The channel's run it was asked from: when that run ends, the side chat closes. */
   leadRunId: string; error: string | null;
 }
@@ -25,7 +25,7 @@ export function updateSide(leadId: string, change: Partial<SideChat>) { const si
 const words = (item: Extract<ChatItem, { kind: 'assistant' }>) => [...item.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []), item.streaming].filter(Boolean).join('\n\n').trim();
 /**
  * The side chat's latest answer and the question it answers, once its reply has ended: what Add to chat sends. Null while
- * Claude still answers, or when it has said nothing yet.
+ * the agent still answers, or when it has said nothing yet.
  */
 export function latestAnswer(thread: ChatThread): { question: string; answer: string } | null {
   if (thread.busy) return null;

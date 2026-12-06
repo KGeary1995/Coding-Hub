@@ -37,7 +37,7 @@ import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { chatHistory, chatText, taskHistory } from './services/chat/transcript';
-import { isSideChat } from '../shared/chat';
+import { isSideChat, isSideConfig } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
 import { POWERSHELL, windowsPowerShellEnv } from './services/remote/screen-input';
 import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSession, type HostResult, type SessionEvent } from '../shared/ipc';
@@ -412,6 +412,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   const text = chatText(envelope.event); if (text) try { storage?.append(envelope.runId, text); } catch { reportStorageError('Session output could not be saved. Live terminal output remains available.'); }
   // A Gemini CLI seat says which conversation it writes to as soon as it is ready: its tokens are counted from that file.
   if (envelope.event.type === 'ready') try { hub?.telemetry?.setGeminiConversation(envelope.runId, envelope.event.conversationId); } catch { hostHealth?.record('telemetry-read-failed'); }
+  // A Codex chat names its thread too: its usage is read from that thread's rollout (another Codex run in the folder, its
+  // side chat say, would otherwise leave it unknown). A side chat's copy (a new thread) stays out of the conversations to resume.
+  if (envelope.event.type === 'ready') try { hub?.telemetry?.setCodexThread(envelope.runId, envelope.event.conversationId); } catch { hostHealth?.record('telemetry-read-failed'); }
+  if (envelope.event.type === 'ready' && isSideChat(envelope.sessionId)) try { storage?.sideConversation(envelope.event.conversationId); } catch { reportStorageError('A side chat could not be recorded, so its copy may be listed among the conversations to resume.'); }
   sendToRenderer(IPC_CHANNELS.chatEvent, envelope, owner);
   try { channelTools.onChat(envelope); } catch { hostHealth?.record('channel-tools-event-failed'); }
   turnSnapshots.chatActivity(envelope.sessionId, envelope.event.type);
@@ -447,16 +451,18 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     }
     return;
   }
-  // A side chat copies the conversation as Claude saved it: one Claude has not replied in yet has nothing to copy.
-  if (config.engine === 'claude' && config.forkOf && !nativeSessions.source('claude', config.forkOf, config.accountProfileId)) throw new HubError('NATIVE_SESSION', 'Claude has not saved this conversation yet. Ask a side question once Claude has replied.');
+  // A side chat copies the conversation as Claude or Codex saved it: one not replied in yet has nothing to copy. A Codex
+  // copy is its app server's thread/fork, in a chat (pty-manager), never a terminal or a resumed thread.
+  if (config.engine === 'codex' && config.forkOf && (!config.chat || config.resumeId)) throw new HubError('INVALID_FORK', 'A side chat is a chat of its own that starts from a copy of the conversation.');
+  if ((config.engine === 'claude' || config.engine === 'codex') && config.forkOf && !nativeSessions.source(config.engine, config.forkOf, config.engine === 'claude' ? config.accountProfileId : undefined)) { const agent = config.engine === 'claude' ? 'Claude' : 'Codex'; throw new HubError('NATIVE_SESSION', `${agent} has not saved this conversation yet. Ask a side question once ${agent} has replied.`); }
   if (config.resumeId) { if (hub?.telemetry?.isConversationActive(config.engine, config.resumeId)) throw new HubError('RESUME_BUSY', 'This conversation is still active in another tile. Stop it before resuming.'); const source = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); if (!source) throw new HubError('NATIVE_SESSION', 'This native conversation is unavailable. Refresh CLI history before resuming.'); hub?.telemetry?.setResumeSource(run.runId, source, config.engine, config.model); }
   if (config.engine === 'claude' && config.tokenLimits.maxSessionTokens !== null && !hub?.telemetry) throw new HubError('TELEMETRY_UNAVAILABLE', 'Token limits require writable local telemetry storage.');
   hub?.telemetry?.prepare(run, config, info, launch);
   // The channel tools' address for this run (null when both settings are off), added to the CLI below. Registered once:
   // each registration makes a new secret.
-  // A side chat (a read-only copy of a Claude conversation) gets neither the channel tools nor shared memory: it would
-  // otherwise write handoffs and message channels from a question the main chat never sees.
-  const side = config.engine === 'claude' && Boolean(config.forkOf);
+  // A side chat (a read-only copy of a Claude conversation or a Codex thread) gets neither the channel tools nor shared
+  // memory: it would otherwise write handoffs and message channels from a question the main chat never sees.
+  const side = isSideConfig(config);
   const toolsUrl = side ? null : channelTools.register(run.runId);
   // Let the agent say when it is waiting for the person. Older CLIs run without it.
   if (config.engine === 'claude' && info.supportsSettings && supportsHttpHooks(info.version)) {
@@ -493,7 +499,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   try { storage?.beginRun(run, config); }
   catch { reportStorageError('This run could not be recorded in local history. The CLI session is still available.'); }
   // A side chat writes no session summary: the conversation it was copied from has its own.
-  if (config.engine === 'claude' && config.forkOf) autoMemory?.seated([run.runId]);
+  if (isSideConfig(config)) autoMemory?.seated([run.runId]);
   // A custom agent has no usage files Trace reads (docs/custom-agents.md).
   if (!isBuiltInRun(run) || !isBuiltInAgent(config)) return;
   if (config.engine === 'gemini') { try { hub?.telemetry?.startGemini(run, config); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
@@ -1084,7 +1090,7 @@ else app.whenReady().then(() => {
   catch { hostHealth.record('crash-dump-setup-unavailable'); }
   try { storage = new WorkspaceStorage(storageRoot, reportStorageError); }
   catch (error) { if (error instanceof HubError) storageFailure = error.message; }
-  // Side chats' copies of Claude conversations are left out of the conversations to resume.
+  // Side chats' copies of Claude conversations and Codex threads are left out of the conversations to resume.
   nativeSessions.hiddenIds = () => new Set(storage?.sideRuns() ?? []);
   try {
     hub = new HubService(storageRoot);
@@ -1599,7 +1605,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     database.restoreBackup(backup.file); hostHealth?.record('layout-backup-restored'); return true;
   });
   // Side chats are asked from a chat channel and are not conversations of their own (their usage still counts).
-  handle(IPC_CHANNELS.listHistory, () => localStorage().history().filter((run) => !(run.config.engine === 'claude' && run.config.forkOf)));
+  handle(IPC_CHANNELS.listHistory, () => localStorage().history().filter((run) => !isSideConfig(run.config)));
   handle(IPC_CHANNELS.readRunLog, (_owner, payload) => localStorage().readLog(payload));
   handle(IPC_CHANNELS.finishWorkspaceFlush, (owner, payload) => {
     const request = z.object({ requestId: z.string().uuid() }).passthrough().safeParse(payload);

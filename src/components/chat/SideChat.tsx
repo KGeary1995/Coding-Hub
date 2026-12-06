@@ -3,13 +3,13 @@ import { CornerDownLeft, MessageCircleQuestion, Send, Square, X } from 'lucide-r
 import { fromSideQuestion } from '../../../shared/chat';
 import { chatAnswered, chatDrafts, useChatStore, type ChatThread } from '../../state/chat-store';
 import { latestAnswer, useSideChats, type SideChat as SideChatState } from '../../state/side-chats';
-import { closeAside, sendAside, stopAside } from '../../runtime/side-chat';
+import { closeAside, sendAside, sideAgent, stopAside } from '../../runtime/side-chat';
 import { EMPTY, Item } from './ChatParts';
 
 /**
  * A chat's side chat (T3 Code's side chats): a small panel over the message box where a quick question is asked on a copy
  * of the conversation. Nothing here reaches the chat unless the person presses Add to chat, which sends the latest answer
- * as their message. Closing the panel stops its Claude.
+ * as their message. Closing the panel stops its Claude or Codex.
  */
 export function SideChat({ leadId, onAdd }: { leadId: string; onAdd: (message: string) => void }) {
   const side = useSideChats((state) => state.sides[leadId] ?? null);
@@ -23,7 +23,7 @@ export function SidePanel({ leadId, side, thread, onAdd }: { leadId: string; sid
   useEffect(() => { if (text) chatDrafts.set(side.id, { text, images: [] }); else chatDrafts.delete(side.id); }, [side.id, text]);
   useLayoutEffect(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; }, [thread.items]);
   useEffect(() => { input.current?.focus(); }, []);
-  const running = side.status === 'running'; const latest = latestAnswer(thread);
+  const running = side.status === 'running'; const latest = latestAnswer(thread); const agent = sideAgent(side);
   const ask = () => { const message = text.trim(); if (!message || !running || thread.busy) return; setText(''); setError(''); void sendAside(leadId, message).then((why) => { if (why) { setError(why); setText((current) => current || message); } }); };
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); ask(); } if (event.key === 'Escape') { event.preventDefault(); void closeAside(leadId); } };
   const answer = (requestId: string) => async (allow: boolean, _allowEdits?: boolean, answers?: Record<string, string>) => {
@@ -34,13 +34,13 @@ export function SidePanel({ leadId, side, thread, onAdd }: { leadId: string; sid
   return <section className="side-chat" aria-label="Side question">
     <header className="side-chat-head">
       <MessageCircleQuestion size={14} aria-hidden="true" /><strong>Side question</strong>
-      <span>Claude reads this conversation and the project, and does not edit files. The chat does not see this unless you add it.</span>
+      <span>{agent} reads this conversation and the project, and does not edit files. The chat does not see this unless you add it.</span>
       <button className="icon-button" aria-label="Close the side question" title="Close (Esc): stops this side chat" onClick={() => void closeAside(leadId)}><X size={14} /></button>
     </header>
     <div className="side-chat-thread chat-thread" ref={scroller} role="log" aria-label="Side question conversation" aria-live="polite">
       {!thread.items.length && <p className="chat-notice">{side.status === 'starting' ? 'Copying the conversation…' : side.status === 'exited' ? 'This side chat has stopped.' : 'Ask about this conversation. Your question and its answer stay here.'}</p>}
-      {thread.items.map((item) => <Item key={item.id} item={item} results={thread.results} agent="Claude" engine="claude" answer={answer} view={() => {}} />)}
-      {thread.busy && <p className="chat-working"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>Claude is answering</p>}
+      {thread.items.map((item) => <Item key={item.id} item={item} results={thread.results} agent={agent} engine={side.engine} answer={answer} view={() => {}} />)}
+      {thread.busy && <p className="chat-working"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{agent} is answering</p>}
       {(error || side.error) && <p className="chat-notice error" role="alert">{error || side.error}</p>}
     </div>
     {latest && <div className="side-chat-add"><button className="button secondary small" title="Send this answer to the chat as your message, with the question it answers" onClick={() => onAdd(fromSideQuestion(latest.question, latest.answer))}><CornerDownLeft size={13} aria-hidden="true" />Add to chat</button></div>}
