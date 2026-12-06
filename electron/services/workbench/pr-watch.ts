@@ -73,8 +73,12 @@ export class PullRequestWatch {
       const told: string[] = []; const cleaned: string[] = []; const left: string[] = [];
       for (const task of tasks) {
         if (!task.pullRequest) continue;
-        const known = saved[task.id]?.url === task.pullRequest ? saved[task.id] : undefined; const item: WatchRecord = known ?? { url: task.pullRequest, said: [] }; next[task.id] = item;
-        if (!item.ended && this.deps.enabled()) await this.watch(task, item, !known, told).catch(() => { /* gh could not be reached: the next look tries again. */ });
+        const known = saved[task.id]?.url === task.pullRequest ? saved[task.id] : undefined; const item: WatchRecord = known ?? { url: task.pullRequest, said: [] };
+        // A pull request is first recorded once it has been read with the watch on: until then its next look is still its
+        // first, so an old one's past stays unsaid (the watch turned on later, or gh not reached).
+        let seen = Boolean(known);
+        if (!item.ended && this.deps.enabled()) seen = await this.watch(task, item, !known, told).then(() => true, () => seen);
+        if (!seen) continue; next[task.id] = item;
         if (item.ended && !item.cleaned && this.deps.cleanup()) await this.clean(task, item, cleaned, left);
       }
       try { save(this.root, FILE, next); } catch { /* Storage unwritable: the next look reads the old record and may say an event again. */ }
