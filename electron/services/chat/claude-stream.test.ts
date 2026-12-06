@@ -294,6 +294,16 @@ describe('Claude chat protocol', () => {
         push(tasks('local_agent')); push(result()); push(tasks()); stream.close(); vi.advanceTimersByTime(60000); expect(dones()).toBe(1); expect(vi.getTimerCount()).toBe(0);
       } finally { vi.useRealTimers(); }
     });
+    it('shows a background subagent’s steps while its turn is held, and still gives one done', () => {
+      vi.useFakeTimers();
+      try {
+        const { events, stream, push, dones } = setup();
+        stream.send('use an agent', []); push(tasks('local_agent')); push(say('STARTED')); push(result());
+        push({ type: 'assistant', parent_tool_use_id: 'toolu_bg', message: { id: 's1', content: [{ type: 'tool_use', id: 'g1', name: 'Grep', input: { pattern: 'TODO' } }] } });
+        expect(dones()).toBe(0); expect(events.at(-1)).toMatchObject({ type: 'subagent', parentId: 'toolu_bg', step: { kind: 'tool', summary: 'TODO' } });
+        push(tasks()); vi.advanceTimersByTime(15_000); expect(dones()).toBe(1);
+      } finally { vi.useRealTimers(); }
+    });
     it('holds until the last of two subagents is gone', () => {
       const { push, dones } = setup();
       push(tasks('local_agent', 'local_agent')); push(result()); push(tasks('local_agent')); push(result(notification)); expect(dones()).toBe(0);
@@ -310,12 +320,30 @@ describe('Claude chat protocol', () => {
     stream.push(JSON.stringify({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'agent result' }] } }) + '\n');
     stream.push(JSON.stringify({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'DO' } } }) + '\n');
     stream.push(assistant(null, 'm4', [{ type: 'text', text: 'DONE' }]));
+    // Its text and tool results are its steps, under the Agent call; its thinking and streamed pieces are not sent.
     expect(events).toEqual([
       { type: 'assistant', messageId: 'm1', blocks: [{ type: 'tool', id: 'toolu_1', name: 'Agent', input: {} }] },
+      { type: 'subagent', parentId: 'toolu_1', index: 0, step: { kind: 'text', text: 'PINEAPPLE' } },
+      { type: 'subagent', parentId: 'toolu_1', index: 1, step: { kind: 'result', toolUseId: 'toolu_2', text: 'sub result', isError: false } },
       { type: 'tool-result', toolUseId: 'toolu_1', text: 'agent result', isError: false, image: false },
       { type: 'delta', messageId: 'streaming', text: 'DO' },
       { type: 'assistant', messageId: 'm4', blocks: [{ type: 'text', text: 'DONE' }] },
     ]);
+  });
+  it('sends a subagent’s tool calls as a summary line and its long output cut short, counting each subagent’s steps', () => {
+    const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));
+    const line = (value: unknown) => stream.push(JSON.stringify(value) + '\n');
+    line({ type: 'assistant', parent_tool_use_id: 'toolu_a', message: { id: 'a1', content: [{ type: 'tool_use', id: 'r1', name: 'Write', input: { file_path: 'C:\\code\\app\\src\\app.ts', content: 'x'.repeat(50_000) } }] } });
+    line({ type: 'assistant', parent_tool_use_id: 'toolu_b', message: { id: 'b1', content: [{ type: 'tool_use', id: 'r2', name: 'Bash', input: { command: 'echo ' + 'y'.repeat(1000) } }] } });
+    line({ type: 'user', parent_tool_use_id: 'toolu_a', message: { content: [{ type: 'tool_result', tool_use_id: 'r1', is_error: true, content: [{ type: 'text', text: 'z'.repeat(5000) }, { type: 'image' }] }] } });
+    // The prompt a subagent is given (a user message's text) is not a step.
+    line({ type: 'user', parent_tool_use_id: 'toolu_a', message: { content: [{ type: 'text', text: 'Look at the app' }] } });
+    const steps = events.filter((event): event is Extract<ChatEvent, { type: 'subagent' }> => event.type === 'subagent');
+    expect(steps.map(({ parentId, index }) => [parentId, index])).toEqual([['toolu_a', 0], ['toolu_b', 0], ['toolu_a', 1]]);
+    expect(steps[0].step).toEqual({ kind: 'tool', id: 'r1', name: 'Write', summary: 'app/src/app.ts' });
+    expect(steps[1].step).toMatchObject({ kind: 'tool', name: 'Bash' }); expect((steps[1].step as { summary: string }).summary).toHaveLength(300);
+    expect(steps[2].step).toMatchObject({ kind: 'result', toolUseId: 'r1', isError: true }); expect((steps[2].step as { text: string }).text).toMatch(/^z{1000}\n… 4,000 more characters$/);
+    expect(JSON.stringify(events).length).toBeLessThan(3000);
   });
   it('ends a held turn at once when Stop is pressed while its background subagent still runs', () => {
     const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));

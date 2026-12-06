@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatBlock } from '../../../shared/chat';
-import type { ChatItem, ToolResult } from '../../state/chat-store';
-import { Item, type ItemProps, questionAnswer, sameItem, TableBar } from './ChatParts';
+import type { ChatItem, SubagentActivity, ToolResult } from '../../state/chat-store';
+import { Item, type ItemProps, questionAnswer, sameItem, stepLine, TableBar } from './ChatParts';
 import { seatViews } from './seat-view';
 
 const said = (id: string, text: string, streaming = ''): ChatItem => ({ kind: 'assistant', id, blocks: [{ type: 'text', text }], streaming });
@@ -181,5 +181,38 @@ describe('Claude’s questions (AskUserQuestion)', () => {
   it('an approval of any other tool stays an approval', () => {
     const html = renderToStaticMarkup(<Item {...props({ kind: 'permission', id: 'b', toolName: 'Bash', description: '', canAllowEdits: false, answer: null, input: { command: 'ls' } })} />);
     expect(html).toContain('>Allow<'); expect(html).not.toContain('Send answer');
+  });
+});
+
+describe('a subagent under its Agent call', () => {
+  const call = (id: string): ChatItem => ({ kind: 'assistant', id: `m-${id}`, blocks: [{ type: 'tool', id, name: 'Agent', input: { description: `Agent ${id}` } }], streaming: '' });
+  const working: SubagentActivity = { first: 0, ended: false, steps: [{ kind: 'text', text: 'Looking at the app.' }, { kind: 'tool', id: 'r1', name: 'Read', summary: 'src/app.ts' }, { kind: 'result', toolUseId: 'r1', text: 'export const app = 1;', isError: false }] };
+  it('is folded, with its latest action while it works, and its steps inside', () => {
+    const html = renderToStaticMarkup(<Item {...props(call('a'))} agents={{ a: working }} />);
+    expect(html).toContain('chat-subagent running'); expect(html).not.toMatch(/<details[^>]*chat-subagent[^>]* open/);
+    expect(html).toContain('title="Reading src/app.ts"'); expect(html).toContain('working…');
+    // Open, each step: the words, and the tool call with what it returned.
+    expect(html).toContain('Looking at the app.'); expect(html).toContain('export const app = 1;');
+    expect(html.indexOf('Agent a')).toBeLessThan(html.indexOf('chat-subagent'));
+  });
+  it('says when it finished, how many steps it took and how many are not shown', () => {
+    const html = renderToStaticMarkup(<Item {...props(call('a'), { a: { text: 'report', isError: false, image: false } })} agents={{ a: { ...working, first: 40, ended: true } }} />);
+    expect(html).toContain('chat-subagent done'); expect(html).toContain('Finished · 43 steps'); expect(html).toContain('40 earlier steps not shown');
+  });
+  it('draws parallel subagents each under its own call, and none under a call without one', () => {
+    const item: ChatItem = { kind: 'assistant', id: 'm', streaming: '', blocks: [{ type: 'tool', id: 'a', name: 'Agent', input: {} }, { type: 'tool', id: 'b', name: 'Agent', input: {} }, { type: 'tool', id: 'c', name: 'Bash', input: { command: 'ls' } }] };
+    const html = renderToStaticMarkup(<Item {...props(item)} agents={{ a: working, b: { first: 0, ended: false, steps: [{ kind: 'tool', id: 'g', name: 'Grep', summary: 'TODO in src' }] } }} />);
+    expect(html.match(/chat-subagent /g)).toHaveLength(2);
+    expect(html.indexOf('Reading src/app.ts')).toBeLessThan(html.indexOf('Searching for TODO in src'));
+  });
+  it('a new step redraws only the message whose Agent call it belongs to', () => {
+    const results = {}; const item = call('a'); const before = { a: working }; const after = { ...before, b: working };
+    expect(sameItem({ ...props(item, results), agents: before }, { ...props(item, results), agents: after })).toBe(true);
+    expect(sameItem({ ...props(item, results), agents: before }, { ...props(item, results), agents: { a: { ...working, ended: true } } })).toBe(false);
+  });
+  it('names what a step does in one line', () => {
+    expect(stepLine({ kind: 'tool', id: 'x', name: 'Bash', summary: 'npm test\nmore' })).toBe('Running npm test');
+    expect(stepLine({ kind: 'tool', id: 'x', name: 'mcp__memory__read', summary: '' })).toBe('mcp__memory__read');
+    expect(stepLine({ kind: 'text', text: `\n${'w'.repeat(200)}\nsecond` })).toBe(`${'w'.repeat(120)}…`);
   });
 });

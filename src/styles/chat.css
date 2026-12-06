@@ -84,6 +84,15 @@
 .chat-tool pre { margin: 0; padding: 8px 12px; max-height: 280px; overflow: auto; border-top: 1px solid var(--tr-line-faint); font: 400 12px/18px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-diff .removed { background: var(--tr-del-bg); }
 .chat-diff .added { background: var(--tr-add-bg); }
+/* A subagent's steps: a tool card set in under its Agent call's card, its latest action on the folded line. */
+.chat-subagent { margin: 4px 0 0 16px; border-left: 2px solid var(--tr-line); }
+.chat-subagent-steps { margin: 0; padding: 4px 12px 8px 28px; border-top: 1px solid var(--tr-line-faint); font: 400 12px/18px var(--tr-font-ui); }
+.chat-subagent-steps li { margin: 4px 0; overflow-wrap: anywhere; }
+.chat-subagent-steps li.error strong { color: var(--tr-danger); }
+.chat-subagent-summary { color: var(--tr-fg-muted); font-family: var(--tr-font-mono); }
+.chat-subagent-text { white-space: pre-wrap; }
+.chat-subagent-earlier { list-style: none; color: var(--tr-fg-dim); }
+.chat-subagent-steps pre { margin: 4px 0 0; padding: 4px 8px; max-height: 160px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); }
 /* An approval: a card that needs the person, framed and glowing in the waiting colour as a tile is. */
 .chat-permission { position: relative; padding: 12px 16px; border: 1px solid var(--tr-st-waiting); border-radius: var(--tr-r-panel); background: linear-gradient(180deg, var(--tr-surface), var(--tr-surface-2)); box-shadow: var(--tr-shadow-card), var(--tr-glow-waiting); }
 .chat-permission p { margin: 0 0 8px; }

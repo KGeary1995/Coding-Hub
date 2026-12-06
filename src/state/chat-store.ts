@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { isSideChat, type ChatBlock, type ChatEnvelope, type ChatImage, type RoundTableState } from '../../shared/chat';
+import { isSideChat, SUBAGENT_STEPS, type ChatBlock, type ChatEnvelope, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
@@ -20,8 +20,20 @@ function endTools(current: ChatThread): Record<string, ToolResult> {
   for (const item of current.items) if (item.kind === 'assistant') for (const block of item.blocks) if (block.type === 'tool' && !results[block.id]) results[block.id] = { text: '', isError: false, image: false, ended: true };
   return results;
 }
-/** `table`: the Round Table this chat leads, if any. */
-export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; table?: RoundTableState | null }
+/**
+ * A subagent's steps, under the Agent call that started it: its last SUBAGENT_STEPS, `first` being the place of the
+ * first one kept (so how many came before). `ended`: its Agent call returned, or the reply or run ended. A background
+ * subagent's call returns as it starts, so a step after that shows it at work again.
+ */
+export interface SubagentActivity { steps: SubagentStep[]; first: number; ended: boolean }
+/** `table`: the Round Table this chat leads, if any. `agents`: subagents' steps, by their Agent call's id. */
+export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; table?: RoundTableState | null; agents?: Record<string, SubagentActivity> }
+const STEP_KINDS = new Set<unknown>(['text', 'tool', 'result']);
+/** Every subagent of a thread marked ended (a reply or run ended); the same object when none was running. */
+function endAgents(current: ChatThread): ChatThread['agents'] {
+  const agents = current.agents; if (!agents || Object.values(agents).every((agent) => agent.ended)) return agents;
+  return Object.fromEntries(Object.entries(agents).map(([id, agent]) => [id, agent.ended ? agent : { ...agent, ended: true }]));
+}
 
 const EMPTY: ChatThread = { runId: null, items: [], results: {}, busy: false, model: null };
 export const useChatStore = create<{ threads: Record<string, ChatThread> }>(() => ({ threads: {} }));
@@ -90,7 +102,7 @@ export function chatStarted(sessionId: string, runId: string, resumed: boolean, 
     ? { ...current, runId, busy: false, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }
     : { ...EMPTY, runId, items: resumed ? [{ kind: 'notice', order: ++counter, id: nextId(), text: `Resumed a saved conversation. Earlier messages are in ${agent}’s history; new ones appear here.`, error: false }] : [] });
 }
-export function chatEnded(sessionId: string) { update(sessionId, (current) => ({ ...current, busy: false, results: endTools(current), items: current.items.map((item) => item.kind === 'permission' && !item.answer ? { ...item, answer: 'closed' } : item) })); }
+export function chatEnded(sessionId: string) { update(sessionId, (current) => ({ ...current, busy: false, results: endTools(current), agents: endAgents(current), items: current.items.map((item) => item.kind === 'permission' && !item.answer ? { ...item, answer: 'closed' } : item) })); }
 /**
  * Another computer's chat threads share this store under `computerId:sessionId` keys (linkedChatKey); this computer's
  * session ids never hold a colon.
@@ -168,7 +180,15 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         items[index] = { ...item, blocks, streaming: event.blocks.some((block) => block.type === 'text') ? '' : item.streaming };
         return { ...current, items };
       }
-      case 'tool-result': return { ...current, results: { ...current.results, [event.toolUseId]: { text: event.text, isError: event.isError, image: event.image } } };
+      // An Agent call's result: its subagent has finished (a background one's comes as it starts; its next step reopens it).
+      case 'tool-result': { const agent = current.agents?.[event.toolUseId]; return { ...current, results: { ...current.results, [event.toolUseId]: { text: event.text, isError: event.isError, image: event.image } }, ...(agent && !agent.ended ? { agents: { ...current.agents, [event.toolUseId]: { ...agent, ended: true } } } : {}) }; }
+      // Kept per subagent, its last SUBAGENT_STEPS; a step already kept (a replay over what came live) is not added twice.
+      case 'subagent': {
+        // A kind of step this version does not know (a newer linked computer's) is left out.
+        const agent = current.agents?.[event.parentId]; if (!STEP_KINDS.has(event.step?.kind) || typeof event.index !== 'number' || (agent && event.index < agent.first + agent.steps.length)) return current;
+        const steps = [...(agent?.steps ?? []), event.step]; const over = Math.max(0, steps.length - SUBAGENT_STEPS);
+        return { ...current, agents: { ...current.agents, [event.parentId]: { steps: over ? steps.slice(over) : steps, first: (agent?.first ?? event.index) + over, ended: false } } };
+      }
       case 'permission': return { ...current, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null }] };
       case 'permission-done': return { ...current, items: items.map((item) => item.kind === 'permission' && item.id === event.requestId && !item.answer ? { ...item, answer: 'closed' } : item) };
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
@@ -190,7 +210,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         // An approval still open when its reply ended no longer belongs to anything, unless the agent says it still waits on it (`open`).
         const open = new Set(event.open ?? []);
         const settled = items.map((item) => item.kind === 'assistant' && item.streaming ? { ...item, blocks: [...item.blocks, { type: 'text' as const, text: item.streaming }], streaming: '' } : item.kind === 'permission' && !item.answer && !open.has(item.id) ? { ...item, answer: 'closed' as const } : item);
-        return { ...current, busy: false, results: endTools(current), items: event.type === 'done' && event.isError && event.error ? [...settled, { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
+        return { ...current, busy: false, results: endTools(current), agents: endAgents(current), items: event.type === 'done' && event.isError && event.error ? [...settled, { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
       }
       // A newer Trace on a linked computer may send events this version does not know: they leave the thread as it is.
       default: return current;
