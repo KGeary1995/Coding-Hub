@@ -112,6 +112,23 @@ describe('RunnerClient', () => {
     (trace as unknown as { receive(frame: { kind: number; term: number; payload: Buffer }): void }).receive({ kind: 14, term: pty.term, payload: Buffer.alloc(0) });
     await until(() => redrawn.length === 1); expect(redrawn).toEqual(['one two']);
   });
+  it('draws output that comes after the kept output, in the same chunk too, after the redraw and not wiped by it', async () => {
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-runner-client-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-runner-client-${randomBytes(6).toString('hex')}.sock`);
+    let socket!: net.Socket;
+    // A runner that answers the tail request with output sent before it, the tail, and newer output, in one chunk.
+    const server = net.createServer((connection) => { socket = connection; const reader = new FrameReader(); connection.on('error', () => {}); connection.on('data', (chunk) => { for (const frame of reader.push(chunk)) {
+      if (frame.kind === Kind.hello) connection.write(encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: 1, draining: false, pipes: true }));
+      else if (frame.kind === Kind.spawn) connection.write(encode(Kind.spawned, 0, { id: 'run-1', term: 5, pid: 4321 }));
+      else if (frame.kind === Kind.tail) connection.write(Buffer.concat([encode(Kind.output, 5, 'more '), encode(Kind.tail, 5, 'kept more '), encode(Kind.output, 5, 'newest')]));
+    } }); });
+    servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    const trace = new RunnerClient(address, 's'); clients.push(trace); await trace.connect(); const pty = await trace.spawn(request('run-1'));
+    const drawn: string[] = []; pty.onData((text) => drawn.push(`data ${text}`)); pty.onRedraw((kept) => drawn.push(`redraw ${kept}`));
+    socket.write(encode(Kind.skipped, 5));
+    await until(() => drawn.length >= 2); await new Promise((resolve) => setTimeout(resolve, 30));
+    // "more " is in the kept output already; "newest" came after it.
+    expect(drawn).toEqual(['redraw kept more ', 'data newest']);
+  });
   it('answers a tail asked of a terminal the runner no longer has at once, empty', async () => {
     const { client } = await start(); const trace = await client();
     const started = Date.now(); expect((await trace.tail(42)).length).toBe(0); expect(Date.now() - started).toBeLessThan(2000);
