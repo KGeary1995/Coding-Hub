@@ -1131,6 +1131,8 @@ else app.whenReady().then(() => {
   const tasksChanged = () => { sendToRenderer(IPC_CHANNELS.tasksChanged, null); };
   /** A task's status, however it is set (the window, an agent's task tools, the phone): one newly ready for review gets its pull request (task-pr.ts). */
   const setTaskStatus = async (payload: unknown) => {
+    // Ready for review pushes a branch: not while a Mac script update would cut it off, from any of them.
+    refuseDuringScriptUpdate();
     const id = (payload as { id?: unknown } | null)?.id; const before = tasks.list().find((task) => task.id === id)?.status;
     const result = await tasks.execute(payload) as Task | null; if (result?.status === 'review' && before !== 'review') void taskPullRequests?.ready(result.id);
     return result;
@@ -1448,7 +1450,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action.startsWith('native-')) return nativeSessions.execute(payload);
     if (backups?.busy && ['verification-run', 'verification-save', 'verification-delete', 'hook-save', 'hook-delete', 'task-save', 'experiment-save', 'trial-add', 'experiment-delete', 'trial-delete'].includes(action)) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before changing local workspace data.');
     // Jobs that run or rewrite local data wait out a Mac script update, as channel starts do (it restarts Trace once it is done).
-    if (['verification-run', 'backup-create', 'backup-restore', 'backup-import'].includes(action)) refuseDuringScriptUpdate();
+    if (['verification-run', 'backup-create', 'backup-restore', 'backup-import', 'undo-turn', 'redo-turn'].includes(action)) refuseDuringScriptUpdate();
     if (action.startsWith('verification-')) return verification!.execute(payload);
     if (action.startsWith('hook-')) return eventHooks!.execute(payload);
     if (action.startsWith('agent-')) { if (!customAgents) throw new HubError('CUSTOM_AGENTS', 'Custom agents are unavailable: Trace’s storage could not be opened.'); return customAgents.execute(payload); }
