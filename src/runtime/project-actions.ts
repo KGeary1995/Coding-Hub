@@ -6,10 +6,15 @@ import { updatePreferences, useHubStore } from '../state/hub-store';
 import { refreshWorktrees } from '../state/projects';
 
 /**
- * The Projects page's Git line for each folder, read the first time its card is shown and again on Refresh, a dozen
- * folders a request (the host reads three at a time): never Git on every project at once. `missing`: the folders gone.
+ * The Projects page's Git line for each folder, read when its card is shown and the line is older than GIT_FRESH_MS (so
+ * again when the page is opened again), and on Refresh, a dozen folders a request (the host reads three at a time):
+ * never Git on every project at once. `readAt`: when each line was read. `missing`: the folders gone.
  */
-export const useProjectGit = create<{ byFolder: Record<string, ProjectGitSummary | 'loading'>; missing: string[] }>(() => ({ byFolder: {}, missing: [] }));
+export const useProjectGit = create<{ byFolder: Record<string, ProjectGitSummary | 'loading'>; readAt: Record<string, number>; missing: string[] }>(() => ({ byFolder: {}, readAt: {}, missing: [] }));
+/** How long a card's Git line stands before showing the card reads it again. */
+export const GIT_FRESH_MS = 60_000;
+/** The folders being read now: each is read once at a time, and a card read before keeps its line meanwhile. */
+const reading = new Set<string>();
 
 async function call(request: ProjectRequest): Promise<ProjectResponse> {
   const host = window.codingHub; if (!host) throw new Error('This needs the desktop app.');
@@ -17,14 +22,18 @@ async function call(request: ProjectRequest): Promise<ProjectResponse> {
 }
 const chunks = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, index) => list.slice(index * size, (index + 1) * size));
 
-/** Reads the Git state of these folders, those not read yet (all of them `again`). One that cannot be read shows as no Git. */
+/** Reads the Git state of these folders, those not read in the last GIT_FRESH_MS (all of them `again`). One that cannot be read shows as no Git. */
 export async function loadProjectGit(directories: string[], again = false) {
   if (!window.codingHub) return;
-  const known = useProjectGit.getState().byFolder; const wanted = [...new Set(directories)].filter((item) => again ? known[item] !== 'loading' : !(item in known)); if (!wanted.length) return;
-  useProjectGit.setState((state) => ({ byFolder: { ...state.byFolder, ...Object.fromEntries(wanted.map((item) => [item, 'loading' as const])) } }));
+  const { byFolder, readAt } = useProjectGit.getState(); const now = Date.now();
+  const wanted = [...new Set(directories)].filter((item) => !reading.has(item) && (again || !(item in byFolder) || now - (readAt[item] ?? 0) >= GIT_FRESH_MS)); if (!wanted.length) return;
+  for (const item of wanted) reading.add(item);
+  useProjectGit.setState((state) => ({ byFolder: { ...state.byFolder, ...Object.fromEntries(wanted.filter((item) => !(item in state.byFolder)).map((item) => [item, 'loading' as const])) } }));
   for (const asked of chunks(wanted, GIT_SUMMARY_LIMIT)) {
-    const found = await call({ action: 'git-summary', directories: asked }).then((value) => (value as { summaries?: ProjectGitSummary[] }).summaries ?? [], () => [] as ProjectGitSummary[]);
-    useProjectGit.setState((state) => ({ byFolder: { ...state.byFolder, ...Object.fromEntries(asked.map((item) => [item, found.find((summary) => summary.directory === item) ?? { directory: item, git: false as const }])) } }));
+    try {
+      const found = await call({ action: 'git-summary', directories: asked }).then((value) => (value as { summaries?: ProjectGitSummary[] }).summaries ?? [], () => [] as ProjectGitSummary[]); const at = Date.now();
+      useProjectGit.setState((state) => ({ byFolder: { ...state.byFolder, ...Object.fromEntries(asked.map((item) => [item, found.find((summary) => summary.directory === item) ?? { directory: item, git: false as const }])) }, readAt: { ...state.readAt, ...Object.fromEntries(asked.map((item) => [item, at])) } }));
+    } finally { for (const item of asked) reading.delete(item); }
   }
 }
 /** Which of these folders are gone (deleted or moved; not on a drive that is away), as the recent list's check finds. */

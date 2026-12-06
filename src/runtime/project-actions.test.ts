@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ManagedWorktree } from '../../shared/project-tools';
-import { cleanUpWorktrees, hideProject, loadProjectGit, useProjectGit } from './project-actions';
+import { cleanUpWorktrees, GIT_FRESH_MS, hideProject, loadProjectGit, useProjectGit } from './project-actions';
 import { useHubStore } from '../state/hub-store';
 
 const tree = (id: string): ManagedWorktree => ({ id, repository: '/app', directory: `/trees/${id}`, branch: `coding-hub/${id}`, createdAt: '' });
 
 describe('Projects page actions', () => {
-  afterEach(() => { vi.unstubAllGlobals(); useProjectGit.setState({ byFolder: {}, missing: [] }); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); useProjectGit.setState({ byFolder: {}, readAt: {}, missing: [] }); });
   it('removes finished worktrees one at a time and says why each kept one was kept', async () => {
     const asked: unknown[] = [];
     vi.stubGlobal('window', { codingHub: { projectTools: async (request: { action: string; id?: string }) => { asked.push(request); if (request.action === 'worktree-list') return { ok: true, value: [] }; return request.id === 'b' ? { ok: false, error: { code: 'WORKTREE_DIRTY', message: 'This worktree has changes.' } } : { ok: true, value: null }; } } });
@@ -29,5 +29,18 @@ describe('Projects page actions', () => {
     expect(asked.map((list) => list.length)).toEqual([12, 2]); expect(useProjectGit.getState().byFolder['/p3']).toEqual({ directory: '/p3', git: false });
     await loadProjectGit(['/p1', '/p20']); expect(asked.at(-1)).toEqual(['/p20']);
     await loadProjectGit(['/p1'], true); expect(asked.at(-1)).toEqual(['/p1']);
+  });
+  it('reads a card’s Git again once it is a minute old, keeping its line meanwhile, and never the same folder twice at once', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(2026, 11, 6, 12));
+    const asked: string[][] = []; let answer: (() => void) | null = null; let branch = 'main';
+    vi.stubGlobal('window', { codingHub: { projects: async (request: { directories: string[] }) => { asked.push(request.directories); if (branch === 'slow') await new Promise<void>((resolve) => { answer = resolve; }); return { ok: true, value: { summaries: request.directories.map((directory) => ({ directory, git: true, branch, changed: 0, limited: false })) } }; } } });
+    await loadProjectGit(['/a']); expect(asked).toEqual([['/a']]);
+    // The page opened again within the minute: nothing is read.
+    vi.setSystemTime(Date.now() + GIT_FRESH_MS - 1); await loadProjectGit(['/a']); expect(asked).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 1); branch = 'slow'; const read = loadProjectGit(['/a']); await Promise.resolve();
+    expect(asked).toHaveLength(2); expect(useProjectGit.getState().byFolder['/a']).toMatchObject({ branch: 'main' });
+    await loadProjectGit(['/a'], true); expect(asked).toHaveLength(2);
+    await vi.waitFor(() => expect(answer).not.toBeNull()); answer!(); await read;
+    expect(useProjectGit.getState().byFolder['/a']).toMatchObject({ branch: 'slow' }); expect(useProjectGit.getState().readAt['/a']).toBe(Date.now());
   });
 });
