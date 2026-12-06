@@ -270,10 +270,10 @@ export class RoundTables {
     const intros = new Map(table.seats.map((seat) => [seat, this.intro(table, seat)]));
     // The person's messages reach the agents from here, not from the window, so they are remembered here.
     for (const seat of table.seats) this.remember(seat.runId, { type: 'user', text, images: images.length });
-    for (const seat of table.seats) {
-      seat.busy = true; seat.text = ''; seat.answer = null;
-      this.host.send(seat.runId, `${intros.get(seat)}${this.catchUp(seat)}${text}${first}`, images);
-    }
+    // Every seat is busy before any is sent to: a seat whose chat already failed ends its turn inside send(), and the
+    // table must not settle (and lift the driver's read-only) while the seats after it are still to start.
+    for (const seat of table.seats) { seat.busy = true; seat.text = ''; seat.answer = null; }
+    for (const seat of table.seats) this.host.send(seat.runId, `${intros.get(seat)}${this.catchUp(seat)}${text}${first}`, images);
     this.publish(table);
   }
 
@@ -298,10 +298,11 @@ export class RoundTables {
     table.direct = { seats: to, text }; this.roles(table);
     for (const seat of table.seats) { seat.answer = null; seat.text = ''; this.remember(seat.runId, { type: 'user', text, images: images.length }); }
     const others = table.seats.filter((seat) => !to.includes(seat));
+    // All busy before any is sent to (as in ask).
+    for (const seat of to) seat.busy = true;
     for (const seat of to) {
       const also = to.filter((other) => other !== seat);
       const intro = this.intro(table, seat);
-      seat.busy = true;
       this.host.send(seat.runId, `${intro}${this.catchUp(seat)}${text}\n\n[Trace Round Table] The person wrote this to you${also.length ? ` and ${this.whom(table, also)}` : ''} only: answer it. ${this.whom(table, others)} ${others.length === 1 ? 'does' : 'do'} not answer this one, and there is no discussion round after it.`, images);
     }
     this.notice(table, `Sent to ${this.whom(table, to)} only. ${others.length === 1 ? 'The other seat sees' : 'The others see'} it, and the answer, with ${others.length === 1 ? 'its' : 'their'} next message.`);
@@ -475,9 +476,10 @@ export class RoundTables {
       const summary = seat.answer || '(no summary)';
       const recent = table.recent.slice(-RECENT).join('\n\n');
       table.phase = 'answering'; table.round = table.rounds;
-      for (const each of table.seats) {
-        if (each === table.lead || each.briefed) continue;
-        each.briefed = true; each.newcomer = false; each.busy = true;
+      // All busy before any is sent to (as in ask).
+      const joining = table.seats.filter((each) => each !== table.lead && !each.briefed);
+      for (const each of joining) { each.briefed = true; each.newcomer = false; each.busy = true; }
+      for (const each of joining) {
         this.host.send(each.runId, `${this.brief(table, each)}\n\nYou are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}\n\nThe latest messages:\n\n${recent}\n\nSay briefly that you are caught up and anything you would add. Wait for the person's next message before changing anything.`, []);
       }
       this.publish(table); return;
@@ -518,10 +520,11 @@ export class RoundTables {
     table.round++; table.phase = 'discussing'; this.snapshot(table);
     // Every answer is read before any seat starts its next turn (which clears its answer).
     const given = new Map(table.seats.map((seat) => [seat, seat.answer]));
+    // All busy before any is sent to (as in ask).
+    for (const each of table.seats) { each.busy = true; each.answer = null; each.text = ''; }
     for (const each of table.seats) {
       const relayed = this.relayed(table, each, given);
       const intro = this.intro(table, each);
-      each.busy = true; each.answer = null; each.text = '';
       const waiting = findingsFor(table.findings, each === table.driver ? 'driver' : 'reviewer');
       this.host.send(each.runId, `${intro}${this.catchUp(each)}[Trace Round Table · round ${table.round} of ${table.rounds}] ${relayed}\n\n${waiting ? `${waiting}\n\n` : ''}Reply briefly: agree, disagree or add what is missing. If you fully agree and have nothing to add, reply with exactly AGREE.`, []);
     }

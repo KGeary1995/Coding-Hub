@@ -491,3 +491,16 @@ describe('an agent seated by an @name in a chat under way (from 1.59.1)', () => 
     expect(sent.filter((item) => item.runId === CLAUDE)).toHaveLength(1);
   });
 });
+
+describe('a seat whose chat already failed (its done comes inside send)', () => {
+  it('does not settle the table, or lift the driver’s read-only, while the other seats are still to start', () => {
+    const { tables, sent, modes, last, runs } = setup();
+    const host = (tables as unknown as { host: TableHost }).host; const send = host.send;
+    host.send = (runId, text, images) => { send(runId, text, images); if (runId === CLAUDE) tables.observe({ sessionId: runs[CLAUDE].sessionId, runId: CLAUDE, event: { type: 'done', isError: true, error: 'Restart the channel to try again.' } }); };
+    tables.open(1, CLAUDE, CODEX, 'claude', 2);
+    tables.send(CLAUDE, 'Plan?', []);
+    expect(sent.map((item) => item.runId)).toEqual([CLAUDE, CODEX]);
+    // Codex is still at work: the table waits for it, and the driver stays read-only.
+    expect(last().table).toMatchObject({ phase: 'answering' }); expect(modes[CLAUDE]).toBe(true);
+  });
+});
