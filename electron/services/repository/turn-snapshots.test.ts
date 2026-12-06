@@ -248,6 +248,30 @@ describe('Undo last turn', () => {
     expect(fs.readFileSync(path.join(repo, 'src', 'edit.txt'), 'utf8')).toBe('lf only\nline two\n');
   });
 
+  it('tells the automatic checks whether a channel\'s last turn changed the files, and not when another channel worked meanwhile', async () => {
+    const { repo, write, snapshots } = fixture(); const other = { id: 'ch-2', engine: 'codex' }; const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+    await snapshots.started(agent, repo); expect(await snapshots.turnChanged(agent, repo)).toBeNull();
+    await snapshots.turnStarting(agent, repo); write('src/edit.txt', 'agent edit\n'); await snapshots.turnEnded(agent, repo);
+    expect(await snapshots.turnChanged(agent, repo)).toBe(true);
+    await snapshots.turnStarting(agent, repo); await snapshots.turnEnded(agent, repo); expect(await snapshots.turnChanged(agent, repo)).toBe(false);
+    // A turn that started with no snapshot (it ended twice with no start between): its start is not known.
+    write('keep.txt', 'unseen start\n'); await snapshots.turnEnded(agent, repo); expect(await snapshots.turnChanged(agent, repo)).toBeNull();
+    // Another channel's turn during this one: snapshots hold the whole folder, so its changes would look like this one's.
+    await later(); await snapshots.turnStarting(agent, repo); await later(); await snapshots.started(other, repo); await snapshots.turnStarting(other, repo);
+    write('src/edit.txt', 'other edit\n'); await snapshots.turnEnded(other, repo); await snapshots.turnEnded(agent, repo);
+    expect(await snapshots.turnChanged(agent, repo)).toBeNull(); expect(await snapshots.turnChanged(other, repo)).toBeNull();
+    // Another channel at work now: the same.
+    await later(); await snapshots.turnStarting(agent, repo); write('keep.txt', 'agent again\n'); await snapshots.turnEnded(agent, repo);
+    snapshots.activity({ type: 'attention', sessionId: other.id }); expect(await snapshots.turnChanged(agent, repo)).toBeNull();
+    // Idle again, and nothing of it since this turn began: this turn is told apart.
+    snapshots.activity({ type: 'answered', sessionId: other.id }); expect(await snapshots.turnChanged(agent, repo)).toBe(true);
+    expect(await snapshots.turnChanged({ id: 'sh-1', engine: 'shell' }, repo)).toBeNull();
+    // A start snapshot that read the files after TurnGate let the message go: the turn's first writes may be in it.
+    const real = Date.now; let shift = 0; const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + shift);
+    try { const starting = snapshots.turnStarting(agent, repo); shift = 4000; await starting; } finally { clock.mockRestore(); }
+    write('keep.txt', 'slow start\n'); await snapshots.turnEnded(agent, repo); expect(await snapshots.turnChanged(agent, repo)).toBeNull();
+  });
+
   it('knows when a channel is mid-turn', () => {
     const { snapshots } = fixture();
     expect(snapshots.busy('t')).toBe(false);

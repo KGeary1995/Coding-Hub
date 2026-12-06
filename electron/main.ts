@@ -240,6 +240,8 @@ const autoChecks = new AutoChecks({
   canMessage: (sessionId) => { const channel = channelList().find((item) => item.sessionId === sessionId); return Boolean(channel?.running && !channelTools.waitingOf(sessionId)); },
   send: async (sessionId, text) => { await sendToChannel(sessionId, text); },
   publish: (status) => { sendToRenderer(IPC_CHANNELS.autoCheckEvent, status); },
+  // Where channels share a folder, which one's turn changed the files: told by Undo's snapshots before and after it.
+  turnChanged: async (sessionId, folder) => { const own = workspaceChannels().find((session) => session.id === sessionId); return own ? turnSnapshots.turnChanged(own, folder) : null; },
 });
 /**
  * App preview (1.39.0): dev-server addresses any channel prints (Claude Code, Codex, Gemini or a terminal), and the page
