@@ -354,6 +354,9 @@ export class RoundTables {
   /** A message kept from before a restart: sent now (to every seat, once they are free), or dropped. */
   waiting(leadRunId: string, send: boolean) {
     const table = this.leading(leadRunId); if (!table.queued) return this.state(table);
+    // Its @names were checked against the seats before the restart: a seat since removed or renamed refuses it (it stays
+    // kept, to drop), rather than it going to everyone.
+    if (send) { const found = mentionedSeats(table.queued.text, table.seats, seatNames(table.seats, 'discussion')); if (found && 'unknown' in found) throw new HubError('TABLE_NAME', `The waiting message is for @${found.unknown}, and no seat at this Round Table is called that now. Drop it, and write it again to the seats there are.`); }
     table.kept = false;
     if (!send) { table.queued = null; this.publish(table); return this.state(table); }
     if (!this.busy(table) && !table.reviewing) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); }

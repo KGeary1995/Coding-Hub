@@ -362,6 +362,14 @@ describe('Round Table after a restart', () => {
     expect(after.sent.map((item) => item.runId)).toEqual([CLAUDE, CODEX]); expect(after.sent[0].text).toContain('Then check the docs.');
     expect(after.last().table!.waiting).toBeUndefined();
   });
+  it('refuses to send a kept @name message whose seat is gone, and keeps it to drop', () => {
+    const { tables, sent, last } = setup();
+    // Saved as "@Gemini …" at a table that had a Gemini seat; it opens again with Claude Code and Codex.
+    tables.open(1, CLAUDE, CODEX, 'claude', 2, { waiting: '@Gemini check the docs' });
+    expect(() => tables.waiting(CLAUDE, true)).toThrow(expect.objectContaining({ code: 'TABLE_NAME', message: expect.stringContaining('for @Gemini') }));
+    expect(sent).toEqual([]); expect(last().table).toMatchObject({ waiting: '@Gemini check the docs', waitingKept: true });
+    tables.waiting(CLAUDE, false); expect(last().table!.waiting).toBeUndefined();
+  });
   it('keeps findings, and an image-only message, and says when images are too large to keep', () => {
     const { tables, sent, last } = setup();
     const finding = { id: 'F1', severity: 'high' as const, evidence: 'a.ts:1', text: 'bug', status: 'fixed' as const, response: 'done', check: '', reviewedAt: 'aaaaaaaaaaaa', changedAt: null, round: 1, at: '2026-11-10T00:00:00.000Z' };
