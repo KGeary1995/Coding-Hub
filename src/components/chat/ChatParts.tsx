@@ -8,6 +8,7 @@ import { Markdown } from './Markdown';
 import type { SeatDuty } from '../../../shared/table-seats';
 import { joinNames, seatViews, type SeatColour, type SeatView } from './seat-view';
 import { SIGNAL_INSTRUCTION } from '../../../shared/task-signal';
+import { useDraft } from '../../state/drafts';
 
 /**
  * The parts of a chat thread shared by the desktop's chat channels and the phone: messages, tool cards, approvals and
@@ -97,7 +98,9 @@ const OTHER = '\u0000other';
  * gives Claude the answers; Skip declines, so Claude knows they were not answered.
  */
 export function Questions({ item, questions, agent, answer }: { item: Extract<ChatItem, { kind: 'permission' }>; questions: ChatQuestion[]; agent: string; answer: Answer }) {
-  const [chosen, setChosen] = useState<string[][]>(() => questions.map(() => [])); const [other, setOther] = useState<string[]>(() => questions.map(() => ''));
+  // Kept by request (useDraft): the thread is drawn anew when its tile is maximised or another page opens, and the picks outlive it.
+  const [draft, setDraft] = useDraft(`question:${item.id}`, { chosen: questions.map((): string[] => []), other: questions.map(() => '') }); const { chosen, other } = draft;
+  const setChosen = (change: (current: string[][]) => string[][]) => setDraft((current) => ({ ...current, chosen: change(current.chosen) })); const setOther = (change: (current: string[]) => string[]) => setDraft((current) => ({ ...current, other: change(current.other) }));
   const pick = (index: number, label: string, many: boolean) => setChosen((current) => current.map((list, at) => at !== index ? list : many ? (list.includes(label) ? list.filter((item) => item !== label) : [...list, label]) : [label]));
   const answers = questions.map((_question, index) => questionAnswer(chosen[index], other[index]));
   const ready = answers.every(Boolean);
