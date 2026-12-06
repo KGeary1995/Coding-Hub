@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import { Diagnostics } from './services/workbench/diagnostics';
 import { NativeSessions } from './services/workbench/native-sessions';
 import { Backups, resolveStorageRoot } from './services/workbench/backups';
+import { HUB_READS, workbenchWrite } from './services/workbench/backup-gate';
 import { Verification } from './services/workbench/verification';
 import { Tasks } from './services/workbench/tasks';
 import { ScheduledJobs } from './services/workbench/scheduled-jobs';
@@ -135,8 +136,6 @@ function refuseDataWrite() {
   if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before changing settings, memory or tasks.');
   if (updateRestart) throw new HubError('HOST_CLOSING', 'Trace is restarting to install an update. Try again once it has opened.');
 }
-/** The hub's requests that only read: they go on during a backup or an update restart. Every other one changes something. */
-const HUB_READS = ['usage', 'catalog', 'preferences', 'drive-status', 'device-sync-status', 'synced-projects', 'rules-read', 'inventory', 'drive-conflicts', 'memory-list', 'memory-key', 'memory-projects', 'memory-commits', 'memory-entries'];
 let lastFlushSucceeded = false;
 let updates: UpdateService | null = null;
 let projectChecks: ProjectChecks | null = null;
@@ -336,7 +335,7 @@ let ownJobs: Jobs | null = null;
 const jobs = () => ownJobs ??= new Jobs(path.join(app.getAppPath(), 'dist-electron', 'native', 'trace-jobs.exe'), (message) => hostHealth?.record('job-helper', message.slice(0, 200)));
 const savedPorts = () => readPorts(runnerPlace(storageRoot));
 function savePorts() { try { writePorts(runnerPlace(storageRoot), { attention: attention.listening, tools: channelTools.listening }); } catch { hostHealth?.record('runner-ports-unsaved'); } }
-/** The tray's Stop all channels and quit: the runner's channels stop too, instead of running on. */
+/** The tray's Stop all channels and quit: the runner's channels stop too, instead of running on. Cleared when that quit is called off (quitAborted), so a later ordinary quit keeps them. */
 let stopChannelsOnQuit = false;
 /** The channel-tools MCP server's settings file for each Claude run, removed when the run ends. */
 const channelToolFiles = new Map<string, string>();
@@ -1049,7 +1048,7 @@ let quitAttempt: { kept: boolean } | null = null;
  * read the last one), so a crash later does not start the channels of a quit that never happened.
  */
 function quitAborted() {
-  if (!quitAttempt) return; quitAttempt = null;
+  stopChannelsOnQuit = false; if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
 }
@@ -1465,7 +1464,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     }
     if (action === 'diagnose') return diagnostics.execute(payload);
     if (action.startsWith('native-')) return nativeSessions.execute(payload);
-    if (backups?.busy && ['verification-run', 'verification-save', 'verification-delete', 'hook-save', 'hook-delete', 'task-save', 'experiment-save', 'trial-add', 'experiment-delete', 'trial-delete'].includes(action)) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before changing local workspace data.');
+    if (backups?.busy && workbenchWrite(action)) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before changing local workspace data.');
     // Jobs that run or rewrite local data wait out a Mac script update, as channel starts do (it restarts Trace once it is done).
     if (['verification-run', 'backup-create', 'backup-restore', 'backup-import', 'undo-turn', 'redo-turn'].includes(action)) refuseDuringScriptUpdate();
     if (action.startsWith('verification-')) return verification!.execute(payload);

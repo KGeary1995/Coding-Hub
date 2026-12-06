@@ -112,6 +112,13 @@ describe('phone remote', () => {
     const chat = (key: string) => fetch(base(server) + '/api/chat', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: '{}' });
     const first = open(); const second = open(); await new Promise((resolve) => setTimeout(resolve, 50));
     const refused = await chat(token); expect(refused.status).toBe(429); expect(((await refused.json()) as { error: string }).error).toMatch(/still sending/);
+    // Before, a Stop or an approval got 429 too while two sends (images, say) were in flight. Now it goes on (here to a channel that
+    // takes no chat messages, 409); a send does not, nor anything larger than a steering request.
+    const steer = (body: unknown) => fetch(base(server) + '/api/chat', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const run = { sessionId: 's1', runId: '00000000-0000-4000-8000-000000000000' };
+    for (const body of [{ ...run, action: 'interrupt' }, { ...run, action: 'answer', requestId: 'r1', allow: true }, { ...run, action: 'table-stop' }]) expect((await steer(body)).status, body.action).toBe(409);
+    expect((await steer({ ...run, action: 'send', text: 'hi', images: [] })).status).toBe(429);
+    expect((await steer({ ...run, action: 'interrupt', padding: 'x'.repeat(600 * 1024) })).status).toBe(429);
     // Another device is not held up; a finished request gives its place back.
     expect((await chat(other)).status).toBe(400);
     first.req.end('"x":1}'); expect(await first.answer).toBe(400); expect((await chat(token)).status).toBe(400);

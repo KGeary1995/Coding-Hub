@@ -41,6 +41,8 @@ describe('usage warnings', () => {
     const profile = (name: string, usedPercent = 90): PlanLimits => ({ ...claude(usedPercent), account: name });
     // Known to be the same account (the default is signed in as the Work profile's account): the profile's warning stands.
     expect(usageAlerts(today(0), [{ ...claude(90), signedInAs: 'Work' }, profile('Work')], {}, new Set()).map((alert) => alert.title)).toEqual(['90% of the Claude (Work) week limit used']);
+    // The profile's own check failed (an expired sign-in): the default's reading of that account still warns.
+    expect(usageAlerts(today(0), [{ ...claude(95), signedInAs: 'Work' }, { ...profile('Work'), windows: [], error: 'Signed out' }], {}, new Set()).map((alert) => alert.title)).toEqual(['95% of the Claude week limit used']);
     // Not known: the same shares and reset times in one check are taken for the same account.
     expect(usageAlerts(today(0), [claude(90), profile('Work')], {}, new Set())).toHaveLength(1);
     // Other accounts still warn each.

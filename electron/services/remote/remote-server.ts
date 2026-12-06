@@ -177,6 +177,13 @@ const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custo
 const CHAT_BODY = 10 * 14 * 1024 * 1024 + 256 * 1024;
 /** Chat requests one device may have in progress at once (each up to CHAT_BODY), and streams it may hold open (its oldest goes). */
 const CHAT_AT_ONCE = 2; const STREAMS_PER_DEVICE = 4;
+/**
+ * Requests that steer a run (Stop, an approval or answer, its permissions), read with CONTROL_BODY: they never wait on
+ * sends in progress. A linked computer is one device for its window and every phone it relays, so two image sends in
+ * flight made a Stop get 429. They have places of their own (CONTROL_AT_ONCE), so memory stays bounded.
+ */
+const CONTROL_ACTIONS = new Set(['interrupt', 'answer', 'permissions', 'table-stop']); const CONTROL_BODY = 512 * 1024; const CONTROL_AT_ONCE = 8;
+const CHAT_BUSY = 'This device is still sending earlier messages. Wait for them to arrive, then send again.';
 /** How much of a body past its limit is read and dropped so the sender gets the 413; past that the connection is cut. */
 const DROP_MAX = 64 * 1024 * 1024;
 /** A Windows computer's screen (Trace's screen service) asks no password of its own, so a phone needs the same setting as starting agents. */
@@ -267,6 +274,13 @@ export class RemoteServer {
   private handoffs = new Map<string, number>();
   /** Chat requests in progress, per device (CHAT_AT_ONCE). */
   private chatting = new Map<string, number>();
+  /** Requests that steer a run taken while a device's chat places are full, per device (CONTROL_AT_ONCE). */
+  private controlling = new Map<string, number>();
+  /** Runs work holding one of a device's places. */
+  private async counted<T>(places: Map<string, number>, id: string, work: () => Promise<T>) {
+    places.set(id, (places.get(id) ?? 0) + 1);
+    try { return await work(); } finally { const left = (places.get(id) ?? 1) - 1; if (left > 0) places.set(id, left); else places.delete(id); }
+  }
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private channelsTimer: ReturnType<typeof setTimeout> | null = null; private sentChannels = '';
   tailscale: TailscaleState = { installed: false, running: false, host: null, serving: false, funnel: false, error: null };
@@ -805,9 +819,13 @@ export class RemoteServer {
     return value === `http://127.0.0.1:${port}` || value === `http://localhost:${port}` || Boolean(this.tailscale.host) && value === `https://${this.tailscale.host!.toLowerCase()}`;
   }
 
-  /** POST /api/chat from a device, once it has a place (see CHAT_AT_ONCE). */
-  private async chatRequest(request: http.IncomingMessage, response: http.ServerResponse, device: Device, kind: RemoteDeviceKind) {
-    const parsed = chatRequestSchema.safeParse(await this.body(request, CHAT_BODY)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid chat request. Images must be PNG, JPEG, GIF or WebP, at most 10 per message.' });
+  /** POST /api/chat from a device, once it has a place (see CHAT_AT_ONCE). control: a place for steering only (CONTROL_ACTIONS). */
+  private async chatRequest(request: http.IncomingMessage, response: http.ServerResponse, device: Device, kind: RemoteDeviceKind, control = false) {
+    let body: unknown;
+    try { body = await this.body(request, control ? CONTROL_BODY : CHAT_BODY); } catch (error) { if (control && error instanceof HubError && error.code === 'REMOTE_BODY') return this.send(response, 429, { error: CHAT_BUSY }); throw error; }
+    const parsed = chatRequestSchema.safeParse(body);
+    if (control && !(parsed.success && CONTROL_ACTIONS.has(parsed.data.action))) return this.send(response, 429, { error: CHAT_BUSY });
+    if (!parsed.success) return this.send(response, 400, { error: 'Invalid chat request. Images must be PNG, JPEG, GIF or WebP, at most 10 per message.' });
     const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
     const chat = parsed.data; const local = this.local(chat.sessionId);
     // Seating agents joins more running agents to the conversation: that takes the same permission as starting one.
@@ -874,11 +892,10 @@ export class RemoteServer {
     if (request.method === 'POST' && url.pathname === '/api/chat') {
       // Each request may hold up to CHAT_BODY in memory until it is answered: a device gets CHAT_AT_ONCE at a time, and
       // one more is drained unread (not buffered) and refused.
-      const busy = this.chatting.get(device.id) ?? 0;
-      if (busy >= CHAT_AT_ONCE) { request.resume(); return this.send(response, 429, { error: 'This device is still sending earlier messages. Wait for them to arrive, then send again.' }); }
-      this.chatting.set(device.id, busy + 1);
-      try { return await this.chatRequest(request, response, device, kind); }
-      finally { const left = (this.chatting.get(device.id) ?? 1) - 1; if (left > 0) this.chatting.set(device.id, left); else this.chatting.delete(device.id); }
+      if ((this.chatting.get(device.id) ?? 0) < CHAT_AT_ONCE) return this.counted(this.chatting, device.id, () => this.chatRequest(request, response, device, kind));
+      // Full: only a small request that steers a run goes on, in a place of its own (CONTROL_ACTIONS).
+      if (Number(request.headers['content-length'] ?? 0) > CONTROL_BODY || (this.controlling.get(device.id) ?? 0) >= CONTROL_AT_ONCE) { request.resume(); return this.send(response, 429, { error: CHAT_BUSY }); }
+      return this.counted(this.controlling, device.id, () => this.chatRequest(request, response, device, kind, true));
     }
     if (request.method === 'GET' && url.pathname === '/api/stream') {
       const sessionId = url.searchParams.get('sessionId'); const all = url.searchParams.get('all') === '1';
