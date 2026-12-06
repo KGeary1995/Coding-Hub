@@ -761,7 +761,7 @@ describe('the background runner', () => {
     pty.data('before '); redraw('all it kept');
     expect(events.filter((event) => event.type === 'data')).toEqual([
       { type: 'data', sessionId: 'tile-a', runId: session.runId, data: 'before ' },
-      { type: 'data', sessionId: 'tile-a', runId: session.runId, data: 'call it kept', replay: true },
+      { type: 'data', sessionId: 'tile-a', runId: session.runId, data: '\x1bcall it kept', replay: true },
     ]);
   });
 

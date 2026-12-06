@@ -511,7 +511,7 @@ export class PtyManager {
     // tile is reset and drawn again from it, as a replay (the skipped part is not saved: it never reached Trace).
     (pty as Partial<Redrawable>).onRedraw?.((kept) => {
       if (run.finished) return;
-      this.flush(run); const data = 'c' + kept; run.outputTail = kept.slice(-OUTPUT_TAIL); run.screen?.write(data);
+      this.flush(run); const data = '\x1bc' + kept; run.outputTail = kept.slice(-OUTPUT_TAIL); run.screen?.write(data);
       for (let offset = 0; offset < data.length; offset += 16 * 1024) this.send(run.owner, { type: 'data', sessionId: session.sessionId, runId: session.runId, data: data.slice(offset, offset + 16 * 1024), replay: true });
     });
     // Claude Code and Codex terminals: their screen is read too, to catch an approval their own signal missed and to
