@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RunnerClient } from './client';
 import { Runner, type RunnerPty as HeldPty } from './runner';
+import { encode, FrameReader, Kind, RUNNER_PROTOCOL, type Frame } from './protocol';
 
 class FakePty implements HeldPty {
   pid = 777; written: string[] = []; size: [number, number] | null = null; calls: string[] = [];
@@ -132,5 +133,17 @@ describe('RunnerClient', () => {
     // A terminal has no journal.
     await back.spawn(request('term-1')); const terminals = await back.list(); expect(await back.journal(terminals[1].term)).toBeNull();
   });
-});
 
+  it('gives up on requests a runner that hangs does not answer, and stops a channel it starts too late', async () => {
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-runner-client-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-runner-client-${randomBytes(6).toString('hex')}.sock`);
+    const seen: Frame[] = []; let socket!: net.Socket;
+    const server = net.createServer((connection) => { socket = connection; const reader = new FrameReader(); connection.on('error', () => {}); connection.on('data', (chunk) => { for (const frame of reader.push(chunk)) { seen.push(frame); if (frame.kind === Kind.hello) connection.write(encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: 1, draining: false, pipes: true })); } }); });
+    servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    const trace = new RunnerClient(address, 's', 50); clients.push(trace); await trace.connect();
+    await expect(trace.list()).rejects.toThrow('did not answer'); expect((await trace.tail(1)).length).toBe(0); expect(await trace.journal(1)).toBeNull();
+    await expect(trace.spawn(request('run-late'))).rejects.toThrow('in time');
+    // The runner starts it after all: it is stopped, not left running unseen beside the copy Trace started itself.
+    socket.write(encode(Kind.spawned, 0, { id: 'run-late', term: 9, pid: 4321 }));
+    await until(() => seen.some((frame) => frame.kind === Kind.signal && frame.term === 9));
+  });
+});

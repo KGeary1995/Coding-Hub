@@ -17,6 +17,8 @@ const WINDOW = 1024 * 1024;
 const CLOSE_GRACE_MS = 1500;
 /** hc's protocol generation this speaks (hello). */
 const GENERATION = 1;
+/** How long a request to hc waits for its answer (machine.exec itself may take 10 s): a hung hc must not hold a start or Stop forever. */
+const CALL_TIMEOUT_MS = 30_000;
 type Listener<T> = (value: T) => void;
 interface Facts { address: string; pid: number | null; state: string; exit_code: number | null; signal: number | null; cols?: number; rows?: number; labels?: Record<string, string> }
 
@@ -26,7 +28,7 @@ class HcConnection {
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   private streams = new Map<number, { data: (bytes: Buffer) => void; closed: (reason: string) => void }>();
   ready: Promise<void>; lost = false; onLost?: () => void;
-  constructor(hc: string) {
+  constructor(hc: string, private callMs = CALL_TIMEOUT_MS) {
     // A core this starts starts with Trace's own environment, without an agent session's variables (withoutAgentSession).
     this.child = spawn(hc, ['connect'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: withoutAgentSession(process.env as Record<string, string>) });
     this.child.stdout.on('data', (chunk: Buffer) => this.received(chunk));
@@ -39,7 +41,10 @@ class HcConnection {
   call<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> {
     if (this.lost) return Promise.reject(new Error('hc connect ended.'));
     const id = this.next++; const message = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
-    const answer = new Promise<T>((resolve, reject) => this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject }));
+    const answer = new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => { if (this.pending.delete(id)) reject(new Error(`hc did not answer ${method} in time.`)); }, this.callMs); timer.unref?.();
+      this.pending.set(id, { resolve: (value) => { clearTimeout(timer); (resolve as (value: unknown) => void)(value); }, reject: (error) => { clearTimeout(timer); reject(error); } });
+    });
     // Plain mode until hello's answer: one message a line; framed after.
     if (method === 'hello' || !this.framed) this.write(Buffer.concat([message, Buffer.from('\n')])); else this.frame(0, FRAME.data, message);
     return answer;
