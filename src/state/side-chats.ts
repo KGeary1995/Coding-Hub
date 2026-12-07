@@ -12,6 +12,8 @@ export interface SideChat {
   id: string; engine: 'claude' | 'codex' | 'custom'; agent?: string; runId: string | null; status: 'starting' | 'running' | 'exited';
   /** The channel's run it was asked from: when that run ends, the side chat closes. */
   leadRunId: string; error: string | null;
+  /** Not started yet: Hermes copies a conversation only between turns, so its copy waits for the chat's reply to end. */
+  waiting?: boolean;
 }
 export const useSideChats = create<{ sides: Record<string, SideChat> }>(() => ({ sides: {} }));
 export const sideOf = (leadId: string): SideChat | null => useSideChats.getState().sides[leadId] ?? null;

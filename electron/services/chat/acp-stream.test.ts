@@ -191,13 +191,27 @@ describe('a custom agent’s usage over ACP', () => {
     expect(copied.type === 'ready' && copied.conversationId).toMatch(/^fx-fork-/);
     side.stream.send('What did we decide?', []); expect(side.textOf(await side.reply())).toBe(`ACP read-only fx-small got: What did we decide? (mcp: coding-hub-memory) (fork of ${id})`);
     expect(side.received().map((item) => item.method)).toContain('session/fork'); expect(side.received().map((item) => item.method)).not.toContain('session/new');
+    // The request as Hermes' fork_session(cwd, session_id, mcp_servers) takes it.
+    expect(side.received().find((item) => item.method === 'session/fork')?.params).toEqual({ sessionId: id, cwd: side.cwd, mcpServers: AGENT.mcpServers });
+  });
+  it('says plainly when the agent refuses to copy a session that is at work (Hermes 0.23.6: "Internal error", session_busy), once, with the question waiting', async () => {
+    const side = run({ forkOf: 'busy-1' }); side.stream.setReadOnly(true);
+    // The question sent while the copy is being made (the panel takes it once the run starts) waits for it.
+    side.stream.send('Read only audit', []);
+    const done = await side.until(() => side.events.find((event) => event.type === 'done'), 'the refusal');
+    expect(done).toEqual({ type: 'done', isError: true, error: 'Fixture ACP could not copy this conversation: it copies one only between turns, and the chat was still at work. Ask again once its reply ends.' });
+    // Said once: the waiting question's error carries it, with no notice beside it.
+    expect(side.events.filter((event) => event.type === 'notice')).toEqual([]);
   });
   it('says so when the agent cannot copy a session, or the copy fails', () => {
-    for (const [capabilities, answer, said] of [[{}, null, 'Fixture ACP cannot copy a conversation, so it cannot answer a side question.'], [{ sessionCapabilities: { fork: {} } }, { sessionId: '' }, 'Fixture ACP could not copy this conversation (no answer).']] as const) {
+    // An error's code is named when it is one (an identifier), never its free text.
+    const refused = (details: string) => ({ error: { code: -32603, message: 'Internal error', data: { details } } });
+    for (const [capabilities, answer, said] of [[{}, null, 'Fixture ACP cannot copy a conversation, so it cannot answer a side question.'], [{ sessionCapabilities: { fork: {} } }, { result: { sessionId: '' } }, 'Fixture ACP could not copy this conversation (no answer).'],
+      [{ sessionCapabilities: { fork: {} } }, refused('stale_generation'), 'Fixture ACP could not copy this conversation (Internal error: stale_generation).'], [{ sessionCapabilities: { fork: {} } }, refused('C:\\Users\\x failed'), 'Fixture ACP could not copy this conversation (Internal error).']] as const) {
       const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];
       const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p', forkOf: 'sess-1' }, { ...AGENT, modes: {} });
       const push = (message: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
-      stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: capabilities } }); if (answer) push({ id: 2, result: answer });
+      stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: capabilities } }); if (answer) push({ id: 2, ...answer });
       expect(events).toEqual([{ type: 'notice', text: said }]); expect(written.map((item) => item.method)).toEqual(answer ? ['initialize', 'session/fork'] : ['initialize']);
     }
   });

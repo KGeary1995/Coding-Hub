@@ -34,6 +34,15 @@ export function offeredModels(answer: unknown): string[] {
   return Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : !result.models ? modelOption(result.configOptions) ?? [] : [];
 }
 
+/** An error's code when the agent sends only one (a short identifier in `data.details`); never free text, which could carry anything. */
+const errorCode = (message: Record<string, unknown>) => { const code = text(record(record(message.error).data).details); return /^[a-z][a-z_]{0,39}$/.test(code) ? code : ''; };
+/**
+ * A copy refused because the session was at work. Hermes 0.23.6's gateway branches a session only when it is idle (no turn
+ * running or queued: `require_idle` in persistence/sqlite/authority/_mutation.py), and its ACP `fork_session` does not
+ * catch the refusal, so it arrives as "Internal error" with `session_busy`.
+ */
+const busyCopy = (message: Record<string, unknown>) => errorCode(message) === 'session_busy';
+
 /** An MCP server as ACP's `session/new` takes it (stdio): Trace's shared memory and channel tools for a custom agent. */
 export interface AcpMcpServer { name: string; command: string; args: string[]; env: { name: string; value: string }[] }
 /**
@@ -192,7 +201,7 @@ export class AcpStream implements ChatStream {
         const result = record(created.result); const sessionId = created.error ? '' : text(result.sessionId) || resume || '';
         const earlier = (this.replay ?? []).slice(-REPLAYED); this.replay = null;
         if (sessionId && earlier.length) this.emit({ type: 'history', messages: earlier, results: {} });
-        if (!sessionId) return this.fail(fork ? `${name} could not copy this conversation (${this.errorText(created)}).` : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
+        if (!sessionId) return this.fail(fork ? (busyCopy(created) ? `${name} could not copy this conversation: it copies one only between turns, and the chat was still at work. Ask again once its reply ends.` : `${name} could not copy this conversation (${this.errorText(created)}).`) : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
         this.sessionId = sessionId; this.readConfig(result.configOptions);
         const models = record(result.models);
         // An agent with no `models` object whose config options name the model is set through that option (not agy, held to set_model as before).
@@ -216,7 +225,8 @@ export class AcpStream implements ChatStream {
       });
     });
   }
-  private errorText(message: Record<string, unknown>) { return text(record(message.error).message) || 'no answer'; }
+  /** The error's message, with the agent's code when it sends one: Hermes' refusals reach ACP as "Internal error" with only their code (`data.details`, acp's connection.py). */
+  private errorText(message: Record<string, unknown>) { const said = text(record(message.error).message) || 'no answer'; const code = errorCode(message); return code ? `${said}: ${code}` : said; }
   private describe() { return `model ${this.config.model || 'unknown'}, thinking ${this.config.level || 'unknown'}, mode ${this.config.mode || 'unknown'}`; }
   private confirmed() { const mode = this.mode(); return (mode === undefined || this.config.mode === mode) && (!this.model || (this.config.model === this.parts.model && this.config.level === this.parts.level) || this.config.model === this.model); }
   private readConfig(options: unknown) {
@@ -248,9 +258,9 @@ export class AcpStream implements ChatStream {
   private open() { return this.ready && this.asked === null && this.confirmed(); }
   private fail(reason: string) {
     if (this.failed) return; this.failed = reason; clearTimeout(this.confirmTimer);
-    this.emit({ type: 'notice', text: reason });
-    // Messages already waiting end at once, with the reason.
+    // Messages already waiting end at once, with the reason; it is said once (a notice too showed it twice, grey and red).
     const waiting = this.queued.splice(0).length + this.after.splice(0).length;
+    if (!waiting) this.emit({ type: 'notice', text: reason });
     for (let index = 0; index < waiting; index++) this.emit({ type: 'done', isError: true, error: reason });
   }
 
