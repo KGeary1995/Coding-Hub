@@ -23,6 +23,8 @@
   --tr-line-strong: #6584c8;   /* overlay borders, hovered control: 3:1 against --tr-raised */
   --tr-tile-border: transparent; /* a channel tile's frame: none, the card's fill sets it off (#314c80 until December 2026) */
   --tr-card-line: transparent; /* a card's frame: none. Higher contrast draws both frames (below) */
+  --tr-well-line: var(--tr-line); /* a well that stands on the window, not in a card (a linked computer's screen, the phone's
+                                     terminal and shared screen): --tr-term is 1.01:1 on --tr-bg, so this edge (2.1:1) is its outline */
 
   /* text */
   --tr-fg-strong: #f4f7ff;     /* titles, values */
@@ -153,7 +155,7 @@
 /* Higher contrast (Settings > Display): tokens, not single rules, since later stylesheets draw the borders from them.
    Control outlines go from 3.4:1 to 7.3:1 on a card, the frames a flat card and tile go without come back at 5.4:1 on
    the window, and the dimmest marks (idle trace, drag handle, offline computer) become readable text. */
-:root[data-contrast="high"] { --tr-line-control: var(--tr-fg-dim); --tr-tile-border: var(--tr-line-strong); --tr-card-line: var(--tr-line-strong); --tr-fg-off: var(--tr-fg-faint); }
+:root[data-contrast="high"] { --tr-line-control: var(--tr-fg-dim); --tr-tile-border: var(--tr-line-strong); --tr-card-line: var(--tr-line-strong); --tr-well-line: var(--tr-line-strong); --tr-fg-off: var(--tr-fg-faint); }
 
 body { background: var(--tr-window); color: var(--tr-fg); font: var(--tr-t-body); -webkit-font-smoothing: antialiased; }
 :focus-visible { outline: var(--tr-focus); outline-offset: 2px; }

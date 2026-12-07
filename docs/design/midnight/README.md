@@ -59,6 +59,7 @@ Names keep the `--tr-` prefix so existing rules keep working. Colours are define
 | `--tr-line-strong` | `#6584c8` | overlay borders, hovered control (3:1 against `--tr-raised`) |
 | `--tr-tile-border` | `transparent` | a channel tile's frame: none (`#314c80` until December 2026). Higher contrast: `--tr-line-strong` |
 | `--tr-card-line` | `transparent` | a card's frame: none. Higher contrast: `--tr-line-strong` |
+| `--tr-well-line` | `var(--tr-line)` | the edge of a well that stands on the window rather than in a card: a linked computer's screen, and the phone's terminal and shared screen. `--tr-term` is 1.01:1 on `--tr-bg`, so with no card around it this edge (2.1:1 on the window and on the well) is all that bounds it. Higher contrast: `--tr-line-strong` |
 
 Corrected on 2026-11-18, when the contrast of every token was measured: `--tr-line-control` was `#344c7d`, which is 2.1:1 on a card and 2.3:1 on a well, below the 3:1 a control's outline needs. `--tr-line-strong` was `#4a67a3`, which the new control line nearly equals, so it moved up to stay the visibly stronger of the two.
 
@@ -146,7 +147,7 @@ Only these sizes exist: **11, 12, 13, 14, 15, 18, 22, 28, 32**. Titles of 22 px 
 - **Spacing:** 4, 8, 12, 16, 20, 24, 32, 40, 48, 64 (`--tr-s-1` … `--tr-s-16`). Padding, gap and margin use only these. 2 and 6 are allowed inside controls 28 px tall or less; 6 is also the card's edge around a tile's well (`--tr-tile-inset`), and the space between two chips in the status bar.
 - **Radii:** `--tr-r-small` 6 (controls 24 px tall or less, key hints), `--tr-r-control` 8, `--tr-r-inset` 8 (rows in a card), `--tr-r-tile` 12 (a channel tile, a page's icon tile, a 40 px avatar; a tile's well and the strips beside it are `--tr-r-small`, the tile's radius less `--tr-tile-inset`), `--tr-r-panel` 12 (cards), `--tr-r-overlay` 14, `--tr-r-chip` 999 (badges).
 - **Card:** `background: var(--tr-card)` (flat `--tr-surface`), a 1 px frame in `--tr-card-line` (none; Higher contrast draws it), no shadow (`--tr-shadow-card` is a no-op shadow, kept so a rule may list it beside a glow).
-- **A tile's well:** `--tr-term`, with no frame and no shadow (`--tr-shadow-well` is a no-op); its darker fill sets it into the card. With Higher contrast it takes the `--tr-tile-border` frame.
+- **A tile's well:** `--tr-term`, with no frame and no shadow (`--tr-shadow-well` is a no-op); its darker fill sets it into the card. With Higher contrast it takes the `--tr-tile-border` frame. A well with no card around it, on the window itself, has nothing for its fill to stand out from, so it keeps a 1 px `--tr-well-line` edge (a linked computer's screen, the phone's terminal and shared screen).
 - **Selected tile:** border `--tr-accent` and `--tr-glow-accent: 0 0 0 1px rgba(76,154,255,.12), 0 0 28px rgba(46,110,255,.14)`.
 - **Overlay:** `--tr-shadow-overlay: 0 24px 64px rgba(0,0,0,.6), 0 0 0 1px rgba(76,154,255,.16)` over the scrim `--tr-scrim: rgba(3,6,14,.72)`. No blur (it is costly over terminals).
 - **Focus:** `outline: 2px solid var(--tr-accent); outline-offset: 2px` on every control. A channel tile draws the same ring on its own edge (`outline-offset: -2px`): 2 px outside it, the grid's scroll box cut the ring off on the tile's outer sides.
