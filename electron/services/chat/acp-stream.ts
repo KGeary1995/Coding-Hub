@@ -131,6 +131,8 @@ export class AcpStream implements ChatStream {
    * that ends before then is not counted: its counters hold every earlier turn too.
    */
   private baseline: boolean;
+  /** Hermes' model calls in this agent, from the gateway's `session.usage`: fewer than before means it built its agent again, whose counters start anew. */
+  private modelCalls: number | null = null; private rebuilt = false;
   /**
    * The model that answered this turn (`provider:model`) and the one Hermes fell back to, from its gateway's
    * `session.usage` (gatewayEvent): what the turn's tokens are counted as, rather than the model the session was set to.
@@ -274,8 +276,9 @@ export class AcpStream implements ChatStream {
       const used = record(result.usage); const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
       if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) {
         const reported: Counters = { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) };
-        const tokens = !this.agent.cumulativeUsage ? reported : this.baseline ? turnGain(reported, this.counters) : null;
-        if (this.agent.cumulativeUsage) { this.counters = reported; this.baseline = true; }
+        // Counters that went down, or an agent built again (its model calls counted anew), start the count again.
+        const tokens = !this.agent.cumulativeUsage ? reported : this.baseline ? turnGain(reported, this.rebuilt ? null : this.counters) : null;
+        if (this.agent.cumulativeUsage) { this.counters = reported; this.baseline = true; this.rebuilt = false; }
         // The model that answered (Hermes' gateway), else the one the session reports it is on.
         const model = this.answered?.model || this.config.model;
         if (tokens) this.emit({ type: 'agent-usage', tokens, ...(model ? { model } : {}) });
@@ -334,6 +337,7 @@ export class AcpStream implements ChatStream {
     // during a turn may hold part of it.
     if (type === 'trace.stats') { if (this.agent.cumulativeUsage && !this.baseline && !this.turn.busy && typeof payload.input_tokens === 'number') { this.counters = { input: whole(payload.input_tokens), output: whole(payload.output_tokens), cached: whole(payload.cache_read_tokens), cacheWrite: whole(payload.cache_write_tokens), reasoning: whole(payload.reasoning_tokens) }; this.baseline = true; } return; }
     if (type === 'session.usage') {
+      const calls = payload.api_calls; if (typeof calls === 'number' && Number.isSafeInteger(calls) && calls >= 0) { if (this.modelCalls !== null && calls < this.modelCalls) this.rebuilt = true; this.modelCalls = calls; }
       if (!this.turn.busy) return;
       const model = text(payload.model).trim(); const provider = text(payload.provider).trim(); const fallback = text(payload.fallback_model).trim();
       // `upstage/solar-mini-4-5:free` has a colon of its own: only the provider's own name before one is a prefix.

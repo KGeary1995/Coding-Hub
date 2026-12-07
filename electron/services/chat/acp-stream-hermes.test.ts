@@ -62,6 +62,13 @@ describe('a Hermes chat’s usage and its gateway events', () => {
     chat.stream.send('Go on', []); await chat.answer(ACP_TURN_ONE);
     expect(chat.usage()).toEqual([]);
   });
+  it('counts all of a turn’s counters again when Hermes built its agent again, though they went up (its model calls started anew)', async () => {
+    const chat = hermes(); await chat.settle();
+    chat.stream.send('One', []); chat.stream.gatewayEvent('session.usage', { ...SESSION_USAGE, api_calls: 3 }); await chat.answer(ACP_TURN_ONE);
+    // A new agent: its calls counted from 1, its counters already past the old ones.
+    chat.stream.send('Two', []); chat.stream.gatewayEvent('session.usage', { ...SESSION_USAGE, api_calls: 1 }); await chat.answer(ACP_TURN_TWO);
+    expect(chat.usage()[1].tokens).toEqual({ input: 16790, output: 3332, cached: 0, cacheWrite: 0, reasoning: 40 });
+  });
   it('counts a turn as the model that answered, and says once when Hermes fell back to another', async () => {
     const chat = hermes(); await chat.settle();
     chat.stream.send('Hi', []); chat.stream.gatewayEvent('session.usage', SESSION_USAGE); await chat.answer(ACP_TURN_ONE);
