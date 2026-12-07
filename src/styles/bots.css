@@ -1,5 +1,7 @@
 /* Bots page (docs/bots.md, section 6): the roster of cards, the editors and the run history. */
-.bots-roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; margin-top: 16px; }
+.bots-roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; margin-top: 16px; }
+/* A page's cards stand 12 px apart (8 in compact density), as .ui-grid's do. */
+[data-density="compact"] .bots-roster { gap: 8px; }
 .bot-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bot-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .bot-card-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
