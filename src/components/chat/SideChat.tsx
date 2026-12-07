@@ -34,7 +34,8 @@ export function SidePanel({ leadId, side, thread, onAdd }: { leadId: string; sid
   return <section className="side-chat" aria-label="Side question">
     <header className="side-chat-head">
       <MessageCircleQuestion size={14} aria-hidden="true" /><strong>Side question</strong>
-      <span>{agent} reads this conversation and the project, and does not edit files. The chat does not see this unless you add it.</span>
+      {/* A custom agent's copy (Hermes Agent's) has no read-only mode: what it still runs is said. */}
+      <span>{agent} reads this conversation and the project{side.engine === 'custom' ? '. Trace declines every edit and command it asks about, but it still runs, without asking, the shell commands it does not find dangerous.' : ', and does not edit files.'} The chat does not see this unless you add it.</span>
       <button className="icon-button" aria-label="Close the side question" title="Close (Esc): stops this side chat" onClick={() => void closeAside(leadId)}><X size={14} /></button>
     </header>
     <div className="side-chat-thread chat-thread" ref={scroller} role="log" aria-label="Side question conversation" aria-live="polite">

@@ -81,7 +81,16 @@ export function exitTail(output: string): string {
  * shell's `fg`, but Trace starts agents with no shell around them: the channel would stay stopped, its typing only echoed
  * below the last screen. Not sent; a Terminal channel has its shell and keeps the key, and Windows has no such stop.
  */
-export const suspendsAgent = (engine: RunningSession['engine'], data: string, platform: NodeJS.Platform = process.platform) => platform !== 'win32' && engine !== 'shell' && /^\x1a+$/.test(data);
+/**
+ * The line a side question's thread gets when Trace declines what it asked. Claude's plan mode and Codex's read-only
+ * sandbox keep the copy from changing the project. Hermes Agent (the one custom agent that offers a copy, docs/hermes.md)
+ * has no read-only mode or toolset an ACP session can choose: it runs the shell commands it does not find dangerous
+ * without asking, so its line says what can still run.
+ */
+export const sideDeclined = (engine: RunningSession['engine'], agentName: string | undefined, toolName: string, edit: boolean) => engine === 'custom'
+  ? `Trace declined ${toolName}: Trace declines everything a side question asks to do. ${agentName ?? 'This agent'} still runs, without asking, the shell commands it does not find dangerous, so this copy can change the project through them.`
+  : `Trace declined ${toolName}: a side question reads the project but does not change it${edit ? '' : ', so it runs only what Codex counts as safe'}.`;
+export const suspendsAgent =(engine: RunningSession['engine'], data: string, platform: NodeJS.Platform = process.platform) => platform !== 'win32' && engine !== 'shell' && /^\x1a+$/.test(data);
 
 export function windowsSudoMode(): Promise<number> {
   return new Promise((resolve) => execFile('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo', '/v', 'Enabled'], { encoding: 'utf8', timeout: 3000, windowsHide: true }, (error, output) => {
@@ -656,7 +665,7 @@ export class PtyManager {
       // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread. A Codex side chat's every
       // request is: its read-only sandbox runs what Codex counts as safe without asking, and asks about the rest (a command
       // it does not know, file changes, an MCP tool), which, allowed, might run outside that sandbox.
-      if (event.type === 'permission' && run.side && (isEdit(event) || run.session.engine !== 'claude')) { run.chat?.answer(event.requestId, false); emit({ type: 'notice', text: `Trace declined ${event.toolName}: a side question reads the project but does not change it${isEdit(event) ? '' : ', so it runs only what Codex counts as safe'}.` }); return; }
+      if (event.type === 'permission' && run.side && (isEdit(event) || run.session.engine !== 'claude')) { run.chat?.answer(event.requestId, false); emit({ type: 'notice', text: sideDeclined(run.session.engine, run.agentName, event.toolName, isEdit(event)) }); return; }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.

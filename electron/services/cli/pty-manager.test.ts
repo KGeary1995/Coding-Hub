@@ -5,7 +5,7 @@ import type { ChatEnvelope } from '../../../shared/chat';
 import { SUBMIT_DELAY_MS, submitDelay, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
-import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
+import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, sideDeclined, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
 import type { IPtyForkOptions } from 'node-pty';
 import type { ChatProcess } from '../chat/chat-process';
 import { decodeJournal, Journal } from '../runner/journal';
@@ -696,6 +696,15 @@ describe('Chat channels', () => {
     expect(chats.filter((chat) => chat.event.type === 'notice').map((chat) => (chat.event as { text: string }).text)).toEqual([
       'Trace declined Shell: a side question reads the project but does not change it, so it runs only what Codex counts as safe.',
       'Trace declined File changes: a side question reads the project but does not change it.']);
+  });
+});
+
+describe('what a side question says when Trace declines a request', () => {
+  it('names the agent: Codex runs only what it counts as safe; Hermes still runs the commands it does not find dangerous', () => {
+    expect(sideDeclined('codex', undefined, 'Shell', false)).toBe('Trace declined Shell: a side question reads the project but does not change it, so it runs only what Codex counts as safe.');
+    expect(sideDeclined('claude', undefined, 'File changes', true)).toBe('Trace declined File changes: a side question reads the project but does not change it.');
+    expect(sideDeclined('custom', 'Hermes Agent', 'Shell', false)).toBe('Trace declined Shell: Trace declines everything a side question asks to do. Hermes Agent still runs, without asking, the shell commands it does not find dangerous, so this copy can change the project through them.');
+    expect(sideDeclined('custom', 'Hermes Agent', 'File changes', true)).toMatch(/^Trace declined File changes: Trace declines everything/);
   });
 });
 
