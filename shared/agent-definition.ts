@@ -57,7 +57,8 @@ export const agentDefinitionSchema = z.object({
   program: z.object({ command: programCommand, args: args().optional() }).strict(),
   version: z.object({ args: args() }).strict().optional(),
   models: z.object({ choices: z.array(z.string().regex(AGENT_MODEL)).max(50).optional(), listArgs: args().nullable().optional(), arg: args(['model']).optional() }).strict().optional(),
-  permissions: z.object({ ask: args(), edits: args(), full: args() }).strict().optional(),
+  // A level left out (a drafted or pasted definition that names only some) takes no arguments, rather than refusing the agent.
+  permissions: z.object({ ask: args().default([]), edits: args().default([]), full: args().default([]) }).strict().optional(),
   resume: z.object({ args: args(['id']), listArgs: args().nullable().optional() }).strict().optional(),
   firstRequest: z.object({ args: args(['prompt']) }).strict().optional(),
   status: z.object({

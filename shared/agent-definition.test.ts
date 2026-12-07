@@ -16,6 +16,11 @@ const aider = (): AgentDefinition => ({
 const refused = (change: (definition: any) => void) => { const definition: any = aider(); change(definition); const result = agentDefinitionSchema.safeParse(definition); return result.success ? null : definitionProblems(result.error).join(' | '); };
 
 describe('agent definitions', () => {
+  it('takes a permission level left out as no arguments, rather than refusing the agent', () => {
+    const definition: any = aider(); delete definition.permissions.edits; delete definition.permissions.ask;
+    const parsed = agentDefinitionSchema.safeParse(definition);
+    expect(parsed.success).toBe(true); expect(parsed.data?.permissions).toEqual({ ask: [], edits: [], full: ['--yes-always'] });
+  });
   it('accepts the documented example and a minimal one', () => {
     expect(agentDefinitionSchema.safeParse(aider()).success).toBe(true);
     expect(agentDefinitionSchema.safeParse({ schema: 1, id: 'my-agent', name: 'Mine', program: { command: 'C:\\Tools\\mine.exe' } }).success).toBe(true);
