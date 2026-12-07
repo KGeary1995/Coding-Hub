@@ -1023,7 +1023,8 @@ function updateTray() {
   const words = running ? `${running} ${running === 1 ? 'channel' : 'channels'} running` : 'No channels running';
   tray.setToolTip(`Trace · ${words}`);
   // Bot routines the runner would keep running after a quit count as running work too (docs/bots.md, section 4.4).
-  let routines = false; try { routines = Boolean(background && bots?.runnerArmed()); } catch { /* Shown without them. */ }
+  // Asked of the bots, not of whether the runner was reached yet: armed from the start (BotService.start rebuilds this menu).
+  let routines = false; try { routines = Boolean(bots?.runnerArmed()); } catch { /* Shown without them. */ }
   const kept = background && running ? (routines ? 'channels and bot routines' : 'channels') : routines ? 'bot routines' : null;
   tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Show Trace', click: showWindow }, { label: words, enabled: false }, { type: 'separator' }, ...(kept ? [{ label: 'Stop all channels and quit', click: () => void quitFromTrace(true) }] : []), { label: kept ? `Quit Trace (${kept} keep running)` : 'Quit Trace', click: () => void quitFromTrace() }]));
 }

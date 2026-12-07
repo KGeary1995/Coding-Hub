@@ -79,6 +79,8 @@ export const botRequestSchema = z.discriminatedUnion('action', [
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
 const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string().max(200), z.number());
 
+/** Whether the runner may run a routine while Trace is away: a schedule routine of a Claude Code or Codex bot, not a task routine (its channel opens in the window, so it waits for Trace). */
+const runnerEligible = (bot: Bot, routine: Routine) => (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') && routine.trigger.kind === 'schedule' && routine.target !== 'task';
 interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number }
 interface Active { runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void }
 const sameDay = (iso: string | undefined, now: Date) => Boolean(iso) && new Date(iso!).toDateString() === now.toDateString();
@@ -109,7 +111,8 @@ export class BotService {
   /** Task routines whose run's channel is being opened. */
   private opening = new Set<string>();
 
-  start() { this.halted = false; if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); }
+  /** `changed`: the window and the tray read the bots again (the tray offers Stop all channels and quit when routines are armed). */
+  start() { this.halted = false; if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); this.host.changed(); }
   /** The local webhook listener runs while some routine takes webhooks (paused ones too: they answer 401, as on the phone server). */
   private syncHooks() { let on = false; try { on = this.store.bots().some((bot) => bot.routines.some((routine) => routine.trigger.kind === 'webhook')); } catch { /* Unreadable: as it was. */ return; } this.host.hooks?.want(on); }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
@@ -121,8 +124,14 @@ export class BotService {
    * what Trace already ran (docs/bots.md, section 4.4). Not sealed again: a bot changed since its last seal stays out.
    */
   async quitting() { this.stop(); await this.serial(() => this.sendTable(false)).catch(() => {}); }
-  /** Whether the runner holds routines it would run after Trace quits (the tray offers to stop them). */
-  runnerArmed(): boolean { if (!this.host.runner()) return false; return (this.table() ?? []).some((routine) => !routine.paused); }
+  /**
+   * Whether the runner holds routines it would run after Trace quits (the tray offers to stop them): from the store, so
+   * it is so from the start, before the first seal (the table goes to the runner at the latest when Trace quits).
+   */
+  runnerArmed(): boolean {
+    if (!this.host.runner()) return false; let data; try { data = this.store.data(); } catch { return false; }
+    return !data.pausedAll && (data.bots as Bot[]).some((bot) => !bot.paused && bot.routines.some((routine) => !routine.paused && runnerEligible(bot, routine)));
+  }
   /**
    * The tray's Stop all channels and quit (docs/bots.md, section 4.4): the clock stops, the runs the runner made are
    * saved, one still going is recorded as stopped, and the runner drops its table and stops its runs. The store keeps
@@ -446,8 +455,7 @@ export class BotService {
     for (const bot of data.bots as Bot[]) {
       const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
       for (const routine of bot.routines) {
-        // A task routine opens a channel in the window: it waits for Trace.
-        if (routine.trigger.kind !== 'schedule' || routine.target === 'task') continue;
+        if (!runnerEligible(bot, routine)) continue;
         let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info), routineMessage(routine, 'schedule, while Trace was closed', null)); } catch { continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }

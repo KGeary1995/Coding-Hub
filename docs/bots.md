@@ -211,7 +211,8 @@ the `routines` frame with an empty table and `stop: true`, on which the runner d
 the runs going (`RunnerRoutines.stopAll`); with nothing left it leaves after its idle minute. An older runner ignores
 `stop` and only drops its table. Each routine keeps its `checkedAt` in `bots.json`, so the next Trace catches up what fell
 due meanwhile, once (4.3). The tray offers **Stop all channels and quit** when channels run or the runner holds
-routines (`runnerArmed`), and plain **Quit Trace** says which keep running. A quit called off (Keep Trace open) starts the
+routines (`runnerArmed`: from the store, so from the start, before the runner was reached or anything sealed; the clock's
+start rebuilds the tray), and plain **Quit Trace** says which keep running. A quit called off (Keep Trace open) starts the
 clock again.
 
 **A Mac update:** a Mac's runner runs from the app bundle (background-runner.md, section 7, step 6), so an update stops

@@ -202,6 +202,18 @@ describe('BotService', () => {
     expect(service.store.bot(bot.id).routines[0]).toMatchObject({ paused: false });
   });
 
+  it('says the runner holds routines from the start, before any seal, and has the tray rebuilt when the clock starts', async () => {
+    const { service, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn(); let changes = 0;
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'task' }) }) as BotData).bots[0].routines[0];
+    // A Trace started again: nothing sealed yet. A task routine waits for Trace, so nothing is armed.
+    const again = new BotService((service as unknown as { store: { root: string } }).store.root, { ...(service as unknown as { host: BotHost }).host, changed: () => { changes++; } });
+    expect(again.runnerArmed()).toBe(false);
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh' }), id: routine.id } });
+    expect(again.runnerArmed()).toBe(true); again.start(); again.stop(); expect(changes).toBe(1);
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: true }); expect(again.runnerArmed()).toBe(false);
+  });
+
   it('keeps Stop all channels and quit when a tick was already talking to the runner', async () => {
     const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
     const sent: { size: number; stop: boolean }[] = []; const real = runner.setRoutines;
