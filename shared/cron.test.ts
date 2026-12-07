@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cronOf, describeCron, nextCron, parseCron, pickOf, previousCron, validZone, wallToInstant } from './cron';
+import { cronOf, describeCron, type CronPick, nextCron, parseCron, pickOf, previousCron, validZone, wallToInstant } from './cron';
 
 const next = (text: string, zone: string, after: string) => nextCron(parseCron(text)!, zone, new Date(after))?.toISOString();
 const previous = (text: string, zone: string, at: string) => previousCron(parseCron(text)!, zone, new Date(at))?.toISOString();
@@ -46,7 +46,7 @@ describe('cron', () => {
   it('knows IANA zones', () => { expect(validZone('America/New_York')).toBe(true); expect(validZone('Mars/Base')).toBe(false); expect(validZone('')).toBe(false); });
 
   it('turns the plain-words picker into cron and back', () => {
-    const picks = [{ kind: 'minutes', every: 15 }, { kind: 'hourly', minute: 5 }, { kind: 'daily', time: '08:30' }, { kind: 'weekdays', time: '09:00' }, { kind: 'days', time: '18:00', days: [1, 3, 5] }, { kind: 'monthly', day: 1, time: '07:00' }] as const;
+    const picks = [{ kind: 'minutes', every: 15 }, { kind: 'hourly', minute: 5 }, { kind: 'daily', time: '08:30' }, { kind: 'weekdays', time: '09:00' }, { kind: 'days', time: '18:00', days: [1, 3, 5] }, { kind: 'monthly', day: 1, time: '07:00' }] satisfies CronPick[];
     for (const pick of picks) expect(pickOf(cronOf(pick))).toEqual(pick);
     expect(cronOf({ kind: 'weekdays', time: '08:00' })).toBe('0 8 * * 1-5');
     expect(describeCron('0 8 * * 1-5')).toBe('Weekdays at 08:00');

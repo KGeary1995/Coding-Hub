@@ -77,7 +77,8 @@ export class RunnerRoutines {
     for (const other of this.table.values()) if (other.botId === routine.botId) other.runsLeft--;
     let pty: RunnerPty;
     try { pty = this.deps.spawn({ ...routine.spawn, id, pipe: true }); } catch (error) { record.endedAt = this.now().toISOString(); record.error = `Did not start: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500); return; }
-    if (routine.spawn.stdin !== undefined) { try { pty.write(routine.spawn.stdin); pty.end?.(); } catch { /* It ended at once: its exit says so. */ } }
+    // A pipe run (chat-process.ts) closes its stdin with end(), so a CLI that reads its prompt from there starts.
+    if (routine.spawn.stdin !== undefined) { try { pty.write(routine.spawn.stdin); (pty as RunnerPty & { end?: () => void }).end?.(); } catch { /* It ended at once: its exit says so. */ } }
     let ended!: () => void; const exited = new Promise<void>((resolve) => { ended = resolve; });
     this.running.set(routine.botId, { pty, exited }); let output = ''; let error = '';
     pty.onData((data) => { output = keep(output, data, OUTPUT_BYTES); });

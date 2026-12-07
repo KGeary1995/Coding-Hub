@@ -56,6 +56,10 @@ export type BotRequest =
 export type BotInput = Omit<Bot, 'id' | 'routines' | 'createdAt' | 'chatSessionId' | 'paused'> & { id?: string };
 export type RoutineInput = Omit<Routine, 'id' | 'checkedAt' | 'pausedUntil'> & { id?: string };
 
+/** A routine's message for the bot's chat: the host asks the window (`bot-run`), which opens the chat if it must. */
+export interface BotChatRequest { botId: string; sessionId: string; title: string; engine: BotEngine; directory: string; permissions: BotLevel; memoryKey?: string; message: string }
+export type BotRunRequest = BotChatRequest & { requestId: string };
+
 /** A bot's memory key: its notes are Trace memory notes under it (docs/bots.md, section 2). */
 export const botMemoryKey = (id: string) => `bot-${id.slice(0, 8).toLowerCase()}`;
 export const LEVEL_ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2 };

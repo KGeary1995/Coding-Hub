@@ -2,7 +2,12 @@ import { redactDiagnostic } from '../shared/productivity';
 import { Workflows } from './services/workbench/workflows';
 import { Delivery } from './services/workbench/delivery';
 import { TaskPullRequests } from './services/workbench/task-pr';
-import { PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
+import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
+import { BotService, type SealedSpawn } from './services/bots/service';
+import { GitHubWatch } from './services/bots/github';
+import { withBotApps, withBotPrompt } from './services/bots/launch';
+import { spawnChatProcess } from './services/chat/chat-process';
+import { stopProcess } from './services/cli/stop-process';
 import { inspectAccount } from './services/cli/account-connections';
 import { ChildProcess, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -23,6 +28,7 @@ import type { AccountLabel, AccountLabels } from '../shared/accounts';
 import type { ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
+import type { BotChatRequest } from '../shared/bots';
 import { CLAUDE_MODELS, modelLabel } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
@@ -95,7 +101,7 @@ import { usageAlerts, type DesktopAlert } from './services/alerts';
 import { channelName, DEFAULT_TITLES } from '../shared/channel-name';
 import { hiddenSeatIds } from '../shared/table-seats';
 import { TelemetryService } from './services/hub/telemetry';
-import { AutoMemory, projectMemoryKey } from './services/hub/auto-memory';
+import { AutoMemory, codexInstructions, projectMemoryKey } from './services/hub/auto-memory';
 import { GEMINI_PLUGIN, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin } from './services/hub/gemini-plugin';
 import { setBackupRoot } from './services/hub/file-backups';
 import { isAgentConfig, isBuiltInAgent, isChatEngineConfig, isChatRun } from '../shared/types';
@@ -153,7 +159,7 @@ let linked: LinkedComputers | null = null;
 let screens: ScreenSharing | null = null;
 let screenShare: ScreenShare | null = null;
 /** Start/stop requests from linked computers, waiting for the desktop window to carry them out. */
-const pendingControls = new Map<string, { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+const pendingControls = new Map<string, { resolve: (held?: 'held') => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 let autoMemory: AutoMemory | null = null;
 /** The window that owns each run, so a token limit stops the run even when that window is not the current one. */
 const runOwners = new Map<string, number>();
@@ -447,6 +453,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   try { channelTools.onChat(envelope); } catch { hostHealth?.record('channel-tools-event-failed'); }
   turnSnapshots.chatActivity(envelope.sessionId, envelope.event.type);
   if (envelope.event.type === 'done' && !envelope.event.isError) checkEvent('turn-ended', envelope.sessionId);
+  // A routine run sent to a bot's chat ends with that chat's reply (docs/bots.md, section 4).
+  if (envelope.event.type === 'done') try { bots?.chatEvent(envelope.sessionId, 'done', envelope.event.isError); } catch { hostHealth?.record('bots-event-failed'); }
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
   // Phones and linked computers following the channel get it too.
   try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
@@ -528,6 +536,14 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     } else if (config.engine === 'codex' && info.supportsConfig) launch.args.push('--config', `mcp_servers.trace-channels.command=${JSON.stringify(server.command)}`, '--config', `mcp_servers.trace-channels.args=${JSON.stringify(server.args)}`, '--config', `mcp_servers.trace-channels.env={ELECTRON_RUN_AS_NODE="1",CODING_HUB_CHANNEL_TOOLS_URL=${JSON.stringify(toolsUrl)}}`, ...LOOK_ONLY_TOOLS.flatMap((tool) => ['--config', `mcp_servers.trace-channels.tools.${tool}.approval_mode="approve"`]));
     else channelTools.unregister(run.runId);
   }
+  // A bot's chat (docs/bots.md, section 3): its system prompt joins the launch's, and a Claude Code bot's apps join the
+  // --mcp-config list, which stays last.
+  const bot = config.chat && !side ? bots?.botOfChat(run.sessionId) : null;
+  if (bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) {
+    let args = withBotPrompt(config.engine, launch.args, bots!.promptFor(bot), (text) => codexInstructions(run.cwd, text));
+    if (config.engine === 'claude' && info.supportsMcpConfig) try { args = withBotApps(args, bot.apps, path.join(storageRoot, 'bots', bot.id)); } catch { /* Started without its apps. */ }
+    launch.args.splice(0, launch.args.length, ...args);
+  }
 }), abandonLaunch: (run) => { attention.unregister(run.runId); channelTools.unregister(run.runId); const file = channelToolFiles.get(run.runId); if (file) { channelToolFiles.delete(run.runId); fs.rm(file, { force: true }, () => {}); } hub?.telemetry?.abandon(run.runId); autoMemory?.abandon(run.runId); }, onSeated: (runIds) => autoMemory?.seated(runIds), onStarted: (run, config, owner) => {
   runOwners.set(run.runId, owner);
   try { storage?.beginRun(run, config); }
@@ -551,6 +567,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
 
 /** Custom agents (1.40.0, docs/custom-agents.md): built once storage is known, below. */
 let customAgents: CustomAgents | null = null;
+/** Bots (docs/bots.md): built once storage is known, below. */
+let bots: BotService | null = null;
 /**
  * A custom agent's launch: its confirmed definition and program, the shared rules check, and, when the definition says
  * how the program takes MCP servers, shared memory (with its notes as instructions) and the channel tools. A claude-json
@@ -567,6 +585,8 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
     // A side question's copy (forkOf) gets neither shared memory nor the channel tools, as Claude's and Codex's do not.
     if ((takesTools(definition) || config.chat) && !isSideConfig(config)) {
       const memory = autoMemory?.customMemory(run.cwd) ?? null; if (memory) { servers['coding-hub-memory'] = memory.server; instructions = memory.context; }
+      // A bot's chat: its system prompt, where the definition takes instructions (docs/bots.md, section 3).
+      const bot = config.chat ? bots?.botOfChat(run.sessionId) : null; if (bot) instructions = [bots!.promptFor(bot), instructions].filter(Boolean).join('\n\n');
       const toolsUrl = channelTools.register(run.runId);
       if (toolsUrl) servers['trace-channels'] = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
     }
@@ -836,6 +856,10 @@ async function resumeConversation(key: string): Promise<void> {
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }
 function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string } | { settings: RemoteChannelChange } | { preferences: true } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
+  return askWindowFor(request, channel).then(() => undefined);
+}
+/** As askWindow; the window may answer `held` (a bot routine's message waits: docs/bots.md, section 4.3). */
+function askWindowFor(request: Parameters<typeof askWindow>[0] | BotChatRequest, channel: string): Promise<'held' | void> {
   if (!window || window.isDestroyed()) return Promise.reject(new HubError('REMOTE_NO_WINDOW', 'Trace’s window is closed on this computer, so its channels cannot be started or stopped from elsewhere.'));
   const requestId = randomUUID();
   return new Promise((resolve, reject) => {
@@ -1254,6 +1278,38 @@ else app.whenReady().then(() => {
     changed: tasksChanged,
   });
   scheduledJobs.start();
+  /** Bots (docs/bots.md): their clock and queue here, the runner's table for when Trace is away, GitHub events and webhooks. */
+  bots = new BotService(storageRoot, {
+    ready: () => workspaceLoaded && Boolean(window && !window.isDestroyed()),
+    held: () => updateRestart || scriptUpdate ? 'Trace is installing an update.' : backups?.busy ? 'A backup or restore is running.' : null,
+    deliver: async (request) => await askWindowFor(request, IPC_CHANNELS.botRun) === 'held' ? 'held' : 'sent',
+    prepare: async (bot, args, stdin) => {
+      const env = await freshHostEnvironment(); const found = await discoverEngine(bot.engine.engine as 'claude' | 'codex', env);
+      if (!found.executable) throw new HubError('ENGINE_UNAVAILABLE', found.info.error ?? 'The bot’s CLI is not installed.');
+      // As a chat's environment, without another agent's session variables or Trace's per-run secrets.
+      return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: { ...env, ...found.executable.extraEnv }, stdin } satisfies SealedSpawn;
+    },
+    run: (spawn, minutes) => {
+      const child = spawnChatProcess(spawn.file, spawn.args, { cwd: spawn.cwd, env: spawn.env }); let output = ''; let stderr = ''; let timedOut = false;
+      let exited!: () => void; const exit = new Promise<void>((resolve) => { exited = resolve; });
+      const stop = () => { void stopProcess(child, exit).catch(() => {}); };
+      const timer = setTimeout(() => { timedOut = true; stop(); }, minutes * 60_000); timer.unref?.();
+      child.onData((data) => { output = (output + data).slice(-256 * 1024); }); child.onStderr((data) => { stderr = (stderr + data).slice(-16 * 1024); });
+      const done = new Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>((resolve) => child.onExit(({ exitCode }) => { clearTimeout(timer); exited(); resolve({ exitCode, output, stderr, timedOut }); }));
+      child.write(spawn.stdin); child.end?.();
+      return { done, stop };
+    },
+    runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
+    memoryTitles: (key) => (hub?.memory.list(key) ?? []).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((note) => note.title),
+    writeMemory: (key, title, content) => { if (!hub) return; refuseDataWrite(); hub.execute({ action: 'memory-write', project: key, title: title.slice(0, 200), content: content.slice(0, 60000), author: 'human' }); },
+    notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
+    notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
+    changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); },
+  });
+  bots.start();
+  // GitHub events for routines: the PR watch's gh, read only, every 2 minutes; it waits out updates and backups.
+  new GitHubWatch(storageRoot, { api: async (route) => { const read = await gh(['api', '-H', 'Accept: application/vnd.github+json', route]); if (read.code !== 0) throw new HubError('BOTS_GH', 'GitHub CLI could not read it.'); return JSON.parse(read.stdout) as unknown; },
+    routines: () => bots?.githubRoutines() ?? [], fire: (botId, routineId, fired, details) => { bots?.fire(botId, routineId, fired, details); }, held: () => updateRestart || scriptUpdate || Boolean(backups?.busy) || !workspaceLoaded }).start();
   // Plugins: the API they call back on, and the service that runs them (docs/plugins.md).
   pluginApi = new PluginApi({
     plugin: (id, token) => plugins?.pluginOfToken(id, token) ?? null,
@@ -1290,7 +1346,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   { const left = hermesTurns.list(); if (left.length) cancelHermes(left); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
-  const longJobs = () => autoChecks.running || turnSnapshots.running || scheduledJobs.running || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);
+  const longJobs = () => autoChecks.running || turnSnapshots.running || scheduledJobs.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);
   const readyForBackup = async () => { if (manager.hasSessions || longJobs()) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
   backups = new Backups(storageBase, storageRoot, profileRoot, app.getVersion(), { ready: readyForBackup,
     exportFile: async () => (await dialog.showSaveDialog(window!, { title: 'Export local backup', defaultPath: `Trace-${app.getVersion()}.hub-backup.gz`, filters: [{ name: 'Trace backup', extensions: ['gz'] }] })).filePath ?? null,
@@ -1362,6 +1418,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       await dayUsage.settled(); return { today: dayUsage.totals(), limits: planLimits.current(), budget };
     },
     tasks: () => tasks.list(),
+    botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },
     history: async () => { const labels = workflows?.labels() ?? []; return (await nativeSessions.list()).map((item) => { const label = labels.find((entry) => entry.key === item.key)?.name; return label ? { ...item, label } : item; }); },
     resume: (key) => resumeConversation(key),
@@ -1551,6 +1608,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'task-status') { const result = await setTaskStatus(payload); const value = result as { status?: string; id?: string; title?: string } | null; if (value?.status === 'review') plugins?.fire('task.ready-for-review', value.id ?? '', { project: storage?.load()?.rootDirectory ?? null, message: value.title ?? '' }); return result; }
     if (action.startsWith('task-')) return tasks.execute(payload);
     if (action.startsWith('job-')) return scheduledJobs.execute(payload);
+    if (action.startsWith('bot-')) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable: Trace’s storage could not be opened.'); return bots.execute(payload); }
     if (action.startsWith('experiment-') || action.startsWith('trial-')) return experiments.execute(payload);
     if (action.startsWith('backup-')) return backups!.execute(payload);
     throw new HubError('INVALID_REQUEST', 'Unknown workbench operation.');
@@ -1705,10 +1763,11 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     return null;
   });
   handle(IPC_CHANNELS.finishRemoteControl, (_owner, payload) => {
-    const result = z.object({ requestId: z.uuid(), error: z.string().max(500).optional() }).strict().parse(payload);
+    const result = z.object({ requestId: z.uuid(), error: z.string().max(500).optional(), held: z.literal(true).optional() }).strict().parse(payload);
     const pending = pendingControls.get(result.requestId); if (!pending) return null;
     pendingControls.delete(result.requestId); clearTimeout(pending.timer);
-    if (result.error) pending.reject(new HubError('REMOTE_CONTROL', result.error)); else pending.resolve();
+    // `held`: a bot routine's message waits, as the person writes in that chat (docs/bots.md, section 4.3).
+    if (result.error) pending.reject(new HubError('REMOTE_CONTROL', result.error)); else pending.resolve(result.held ? 'held' : undefined);
     return null;
   });
   ipcMain.handle(IPC_CHANNELS.pickDirectory, async (event) => {

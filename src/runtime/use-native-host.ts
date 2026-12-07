@@ -68,6 +68,7 @@ import { receiveAutoCheck } from '../state/auto-check-store';
 import { guideTurnEnded } from '../state/guide-store';
 import { receiveUndo } from '../state/undo-store';
 import { scheduledRun } from './scheduled-run';
+import { botRun } from './bot-run';
 import { sendToChannel } from './send-to-channel';
 import { loadPreviews, receivePreview } from '../state/preview-store';
 import { lookOf, useAgentStore } from '../state/agent-store';
@@ -192,6 +193,8 @@ export function useNativeHost() {
     // A phone resumed a conversation from its History: a channel for it here, as Session history's Resume makes.
     const unsubscribeResume = host.onRemoteResume((request) => { const error = remoteResume(request); host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) }); });
     // A scheduled job's run is due (1.39.0): its channel opens here, and its task is sent once the agent is ready.
+    // A bot routine's message for the bot's chat (docs/bots.md): its chat opens here if it must; `held` while the person writes there.
+    const unsubscribeBots = host.onBotRun((request) => { void botRun(request).catch(() => ({ error: 'The bot’s chat could not be opened.' })).then((result) => host.finishRemoteControl({ requestId: request.requestId, ...result })).catch(() => {}); });
     const unsubscribeScheduled = host.onScheduledRun((request) => { void scheduledRun(request).catch(() => 'The channel could not be opened.').then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {}); });
     const unsubscribeControl = host.onRemoteControl((request) => {
       void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent)) : remoteControl(request.sessionId, request.control))
@@ -238,7 +241,7 @@ export function useNativeHost() {
     });
     void load(); reloadWorkspace = () => { void load(); };
     void refreshEngines();
-    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribePreview(); unsubscribeScreen(); };
+    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribeBots(); unsubscribePreview(); unsubscribeScreen(); };
   }, []);
   useEffect(() => { releaseRemovedTerminals(sessions.map((session) => session.id)); }, [sessions]);
 }

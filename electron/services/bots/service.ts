@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { botMemoryKey, botPrompt, routineMessage, triggerText, type Bot, type BotData, type BotEngine, type BotLevel, type BotRun, type BotSaved, type BotView, type Routine } from '../../../shared/bots';
+import { botMemoryKey, botPrompt, routineMessage, type Bot, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotView, type Routine } from '../../../shared/bots';
+export type { BotChatRequest } from '../../../shared/bots';
 import { dueRun, nextRunOf, RATE_LIMIT_PAUSE_MS, ROUTINE_TICK_MS } from '../../../shared/routine-clock';
 import type { EngineInfo } from '../../../shared/ipc';
 import { HubError } from '../cli/engine-adapter';
@@ -11,8 +12,6 @@ import { botInputSchema, BotStore, routineInputSchema } from './store';
 import { WebhookGate, type WebhookVerdict } from './webhook';
 import type { WatchedRoutine } from './github';
 
-/** A routine message for the bot's chat, delivered by the window (src/runtime/bot-run.ts), which opens the chat if it must. */
-export interface BotChatRequest { botId: string; sessionId: string; title: string; engine: BotEngine; directory: string; permissions: BotLevel; memoryKey?: string; message: string }
 export interface SealedSpawn { file: string; args: string[]; cwd: string; env: Record<string, string>; stdin: string }
 /** What the bots need of Trace (main.ts); tests give their own. */
 export interface BotHost {

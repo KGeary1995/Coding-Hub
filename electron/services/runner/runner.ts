@@ -13,8 +13,6 @@ export interface RunnerPty {
   write(data: string): void; resize(cols: number, rows: number): void; kill(): void; pause?(): void; resume?(): void;
   /** A pipe run's stderr (chat-process.ts); a terminal has none. */
   onStderr?(listener: (data: string) => void): unknown;
-  /** Closes a pipe run's stdin (chat-process.ts). */
-  end?(): void;
 }
 export interface RunnerDependencies {
   spawn(request: SpawnRequest): RunnerPty;
