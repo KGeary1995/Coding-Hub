@@ -182,6 +182,8 @@ const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id)
 const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: () => hermesInUse(), profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
+// Hermes Agent's sessions in Session history (docs/hermes.md), only once its agent is turned on here.
+nativeSessions.hermes = () => hermesInUse() ? hermesConversations(hermesHome()) : [];
 const modelCatalog = new ModelCatalog({ clientVersion: app.getVersion() });
 const repositoryFiles = new RepositoryFiles();
 const repositoryGit = new RepositoryGit(repositoryFiles);
@@ -440,7 +442,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
   suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true, engines: enginesInUse(saved) }), { claude: true, others: false, engines: ALL_ENGINES_ON }),
   onAgentUsage: (runId, usage) => { try { hub?.telemetry?.addAgentUsage(runId, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
-  onSuggestionUsage: (runId, id, usage, engine, conversation) => { dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
+  // Hermes' suggestions are in its state.db, which the day's totals read (DayUsage.readHermes): not told twice.
+  onSuggestionUsage: (runId, id, usage, engine, conversation) => { if (engine !== 'hermes') dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
   hub?.rules.verifyLaunch(run.cwd);
@@ -812,6 +815,7 @@ function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: 
  */
 async function resumeConversation(key: string): Promise<void> {
   const { conversation, directory } = await nativeSessions.execute({ action: 'native-resume', key }) as NativeResume;
+  if (conversation.engine === 'hermes') throw new HubError('NATIVE_SESSION', 'Resume a Hermes conversation from Session history on that computer.');
   const label = workflows?.labels().find((item) => item.key === conversation.key)?.name;
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }

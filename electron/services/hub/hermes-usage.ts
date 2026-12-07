@@ -62,7 +62,10 @@ export function hermesConversations(home: string, limit = 500): HermesConversati
   let database: DatabaseSync | null = null;
   try {
     database = openGeminiDatabase(file);
-    const rows = database.prepare("SELECT id, title, cwd, source, COALESCE(last_activity_at, ended_at, started_at) AS modified FROM sessions WHERE parent_session_id IS NULL AND COALESCE(message_count, 0) > 0 ORDER BY modified DESC LIMIT ?").all(limit) as Record<string, unknown>[];
+    // Archived and hidden ones (Trace archives its suggested replies' sessions) are left out where Hermes has those columns.
+    const columns = new Set((database.prepare("SELECT name FROM pragma_table_info('sessions')").all() as { name: string }[]).map((column) => column.name));
+    const shown = ['archived', 'hidden'].filter((name) => columns.has(name)).map((name) => ` AND COALESCE(${name}, 0) = 0`).join('');
+    const rows = database.prepare(`SELECT id, title, cwd, source, COALESCE(last_activity_at, ended_at, started_at) AS modified FROM sessions WHERE parent_session_id IS NULL AND COALESCE(message_count, 0) > 0${shown} ORDER BY modified DESC LIMIT ?`).all(limit) as Record<string, unknown>[];
     return rows.flatMap((row) => { const id = clip(row.id, 120); return /^[A-Za-z0-9][\w.:-]{0,119}$/.test(id) ? [{ id, title: clip(row.title, 200), cwd: clip(row.cwd, 4096), source: clip(row.source, 40), modified: typeof row.modified === 'number' && Number.isFinite(row.modified) ? row.modified * 1000 : 0 }] : []; });
   } catch { return []; }
   finally { try { database?.close(); } catch { /* Not open. */ } }

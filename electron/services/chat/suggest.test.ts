@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ChatProcess } from './chat-process';
-import { readSuggestion, suggest, suggestArgs, suggestionPrompt, SUGGEST_MODEL } from './suggest';
+import { readSuggestion, suggest, suggestArgs, suggestionPrompt, suggestOverAcp, SUGGEST_MODEL } from './suggest';
+import type { Suggestion } from './suggest';
 
 /** What the one-shot runs printed, recorded 2026-12-06 (codex-cli 0.171.0 `exec --json`, agy 1.5.25 `-p --output-format json`). */
 const CODEX_OUTPUT = [
@@ -96,5 +97,22 @@ describe('suggested replies Trace asks for (Codex, Gemini)', () => {
   });
   it('reports nothing when the CLI cannot be started', () => {
     const done = vi.fn(); suggest('codex', executable, {}, 'p', done, { spawn: () => { throw new Error('gone'); } }); expect(done).toHaveBeenCalledWith(null);
+  });
+});
+
+describe('a Hermes chat’s suggested reply, over its own ACP server (docs/hermes.md)', () => {
+  const FIXTURE = path.join(__dirname, '../../../scripts/fixtures/acp-agent.cjs');
+  it('asks the model read-only in an empty folder with no MCP servers of Trace’s, takes its line, and archives the session it saved', async () => {
+    const log = path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'trace-suggest-log-')), 'received.log'); const archived: string[] = [];
+    const result = await new Promise<Suggestion | null>((resolve) => { suggestOverAcp({ file: process.execPath, prefixArgs: [FIXTURE, 'acp'], extraEnv: {}, displayPath: 'node' }, { ...process.env, ACP_FIXTURE_LOG: log, CODING_HUB_MEMORY_KEY: 'k' } as Record<string, string>, 'Run the tests next?', resolve, { model: 'fx-small', archive: (dir) => archived.push(dir) }); });
+    expect(result).toEqual({ text: 'ACP default fx-small got: Run the tests next? (mcp: none)', usage: null });
+    const received = fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+    expect(received.find((item) => item.method === 'session/new')!.params).toMatchObject({ mcpServers: [] }); expect(String(received.find((item) => item.method === 'session/new')!.params.cwd)).toMatch(/trace-suggest/);
+    expect(received.filter((item) => item.method === 'session/prompt')).toHaveLength(1);
+    await vi.waitFor(() => expect(archived).toHaveLength(1)); expect(archived[0]).toMatch(/trace-suggest/);
+  });
+  it('gives no suggestion when the sign-in does not offer the free model (Trace never picks a paid one)', async () => {
+    const result = await new Promise<Suggestion | null>((resolve) => { suggestOverAcp({ file: process.execPath, prefixArgs: [FIXTURE], extraEnv: {}, displayPath: 'node' }, process.env as Record<string, string>, 'Next?', resolve, { archive: () => {} }); });
+    expect(result).toBeNull();
   });
 });

@@ -33,6 +33,7 @@ import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
 import { suggest, suggestionPrompt, type SuggestEngine, type SuggestionUsage } from '../chat/suggest';
 import type { Executable } from './discovery';
 import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type RoundTableState } from '../../../shared/chat';
+import { HERMES_ID } from '../../../shared/hermes';
 import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
 import type { JournalEntry } from '../runner/journal';
@@ -469,6 +470,8 @@ export class PtyManager {
         if (chat && !acp) throw new HubError('AGENT_NO_CHAT', `${launch.name} can’t run as a chat: its definition has no acp arguments.`);
         if (chat) level = launch.level ?? 'ask';
         env = { ...launch.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+        // Hermes Agent's chat (docs/hermes.md) gets suggested replies from its own ACP server, as Codex and Gemini from theirs; never its side questions.
+        if (chat && request.config.agentId === HERMES_ID && !isSideConfig(request.config)) oneShot = { engine: 'hermes', executable: { file, prefixArgs: args, extraEnv: {}, displayPath: file }, env: launch.env };
       } else if (request.config.engine === 'shell') {
         // A plain terminal: no agent discovery, flags, rules, usage or memory, and its output is not recorded.
         const sudo = process.platform === 'win32' && existsSync(windowsSudoPath(baseEnvironment)) ? await (this.dependencies.sudoMode ?? windowsSudoMode)() : 0;

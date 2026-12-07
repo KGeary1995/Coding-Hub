@@ -26,7 +26,8 @@ export function remoteTasks(tasks: Task[], sessionIds: string[]): RemoteTask[] {
 export const HISTORY_LIMIT = 100;
 /** The desktop's list (already newest first) under the names the person gave conversations there. */
 export function remoteHistory(items: (NativeConversation & { label?: string })[]): RemoteHistoryItem[] {
-  return items.slice(0, HISTORY_LIMIT).map((item) => ({ key: item.key, engine: item.engine, title: item.label || item.title, folder: lastSegment(item.directory), modified: item.modifiedAt }));
+  // Hermes Agent's sessions (docs/hermes.md) are resumed on the computer only: a phone's list is Claude Code's, Codex's and Gemini's.
+  return items.flatMap((item) => item.engine === 'hermes' ? [] : [{ ...item, engine: item.engine }]).slice(0, HISTORY_LIMIT).map((item) => ({ key: item.key, engine: item.engine, title: item.label || item.title, folder: lastSegment(item.directory), modified: item.modifiedAt }));
 }
 export const MEMORY_NOTES = 30; export const MEMORY_CONTENT = 20000;
 export function remoteMemory(project: { project: string; directory: string }, notes: MemoryNote[]): RemoteMemory {

@@ -11,6 +11,7 @@ import type { ChatHistoryMessage } from '../../../shared/chat';
 import { geminiHistory, historyOf } from '../chat/transcript';
 import { findWords, mayContain } from './native-search';
 import { readRollout, rolloutHead } from '../hub/rollouts';
+import type { HermesConversation } from '../hub/hermes-usage';
 /** At most this many conversations are listed, the most recent first. */
 const LISTED = 500;
 /** Each CLI home (and Claude profile) is searched through at most this many folder entries. */
@@ -26,6 +27,8 @@ export class NativeSessions {
   private sources = new Map<string, string>();
   /** Conversations that are Trace's own side chats (copies of a conversation), left out of the list; main sets it once storage is known. */
   hiddenIds: () => ReadonlySet<string> = () => new Set();
+  /** Hermes Agent's sessions (hermes-usage.ts, read only; none unless its agent is turned on here); main sets it. Listed and resumed, not searched: their messages are not read. */
+  hermes: () => HermesConversation[] = () => [];
   /** `hidden`: folders whose conversations are Trace's own (live coaching's reviews), left out of the list. */
   constructor(private profiles: ClaudeProfiles, private hidden: string[] = [], private claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'), private gemini: { list: typeof geminiConversations; file: typeof geminiConversationFile } = { list: geminiConversations, file: geminiConversationFile }) {}
   private roots(): Source[] {
@@ -99,6 +102,10 @@ export class NativeSessions {
       const conversation = await this.describe(candidate); if (!conversation || this.hidden.some((folder) => conversation.directory && path.resolve(conversation.directory).toLowerCase() === path.resolve(folder).toLowerCase())) continue;
       sources.set(key, candidate.file); result.push(conversation);
     }
+    // Hermes Agent's sessions, by when each last changed, among the rest (its own titles; never its messages).
+    let hermes: HermesConversation[] = []; try { hermes = this.hermes(); } catch { /* None listed. */ }
+    for (const item of hermes) { const folder = item.cwd && path.isAbsolute(item.cwd) ? item.cwd : null; result.push({ key: `hermes:default:${item.id}`, id: item.id, engine: 'hermes', directory: folder, title: `Hermes · ${item.title || (folder ? path.basename(folder) : 'Conversation')} · ${item.id.replace(/^local-/, '').slice(0, 8)}`, modifiedAt: new Date(item.modified || 0).toISOString() }); }
+    result.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)); result.splice(LISTED);
     this.sources = sources;
     return result;
   }
@@ -119,7 +126,7 @@ export class NativeSessions {
     const deadline = Date.now() + limits.ms; const items = await this.list(); const read = new Set<string>(); const results: NativeSearch['results'] = []; let skipped = 0; let partial = false;
     for (const item of items) {
       if (results.length >= limits.results || Date.now() >= deadline) { partial = true; break; }
-      const file = this.sources.get(item.key); if (!file || read.has(file)) continue; read.add(file);
+      const file = this.sources.get(item.key); if (!file || read.has(file) || item.engine === 'hermes') continue; read.add(file);
       let messages: ChatHistoryMessage[];
       try {
         if ((await fs.promises.stat(file)).size > limits.bytes) { skipped++; continue; }
