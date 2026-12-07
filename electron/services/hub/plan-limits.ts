@@ -52,10 +52,11 @@ export function readHermesLimits(executable: Executable, env: Record<string, str
   const checkedAt = new Date().toISOString();
   return new Promise((resolve) => {
     const child = execFile(executable.file, [...executable.prefixArgs, 'usage', '--json'], { cwd: probeDirectory(), env: { ...env, ...executable.extraEnv }, timeout: 45000, maxBuffer: 256 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      const read = parseHermesUsage(stdout); const said = String(stderr).trim().split(/\r?\n/).at(-1)?.slice(0, 300) ?? '';
+      const read = parseHermesUsage(stdout);
       if (read?.windows.length) return resolve({ engine: 'hermes', account: 'Default', windows: read.windows, plan: read.plan ?? (read.provider ? read.provider : null), checkedAt, error: null });
-      const none = /no usage endpoint/i.test(said);
-      resolve({ engine: 'hermes', account: 'Default', windows: [], plan: null, checkedAt, error: read ? read.reason ?? 'Hermes reported no usage limits for its provider.' : none ? `${said} Nous Portal's credits show in a Hermes chat with /usage.` : said || (error?.killed ? 'Hermes did not answer hermes usage in time.' : 'Hermes did not report usage limits.'), failed: !read && !none });
+      // stderr is only matched, never shown: it may hold a traceback with paths, and this text goes to the window and the phone.
+      const said = String(stderr); const none = /no usage endpoint/i.test(said); const provider = /provider '([a-z][a-z0-9_-]{0,39})'/i.exec(said)?.[1];
+      resolve({ engine: 'hermes', account: 'Default', windows: [], plan: null, checkedAt, error: read ? read.reason ?? 'Hermes reported no usage limits for its provider.' : none ? `Hermes' provider${provider ? ` (${provider})` : ''} has no usage endpoint, so Trace cannot show its limits. Nous Portal's credits show in a Hermes chat with /usage.` : error?.killed ? 'Hermes did not answer hermes usage in time.' : 'Hermes did not report usage limits.', failed: !read && !none });
     });
     closeInput(child);
   });
