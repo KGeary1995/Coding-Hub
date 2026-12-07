@@ -82,9 +82,9 @@ export class BackgroundRunner implements HeldTerminals {
    * Bot routines (docs/bots.md, section 4.4): gives the runner the table it may run while Trace is away, starting it when
    * `start` (a table with something to run). False when the runner does not run routines (an earlier one) or is not there.
    */
-  async setRoutines(table: RunnerRoutine[], start: boolean): Promise<boolean> {
+  async setRoutines(table: RunnerRoutine[], start: boolean, stop = false): Promise<boolean> {
     let client: RunnerClient; try { client = await this.connect(start); } catch { return false; }
-    return client.setRoutines(table);
+    return client.setRoutines(table, stop);
   }
   /** The routine runs the runner made while Trace was away, from a runner already running; [] when none. */
   async firedRoutines(): Promise<{ runs: FiredRun[]; forget: (ids: string[]) => void }> {

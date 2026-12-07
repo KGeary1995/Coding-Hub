@@ -119,7 +119,7 @@ Status (1.47.0): the first two are done; the third is a switch, off by default a
 6. Updates with DRAIN; the tray's **Quit and stop**; Settings. **Partly built (1.36.0):**
    - On Windows, channels in the runner no longer hold an update back (`PtyManager.hasLocalSessions`). The update quits Trace, which lets go of them, and the new Trace takes them up.
    - A Mac update still waits, because its runner runs from the app bundle the update replaces.
-   - The tray has **Stop all channels and quit**, and Settings has the switch.
+   - The tray has **Stop all channels and quit** (which also stops the bot routines the runner holds: [bots.md](bots.md) section 4.4), and Settings has the switch.
    - Not built yet: DRAIN of a runner on an older protocol. There is only protocol 1 so far, and each protocol has its own address, so a later protocol must drain protocol 1's runner at its address.
    - Not tried: a real update of an installed Trace while channels run.
 

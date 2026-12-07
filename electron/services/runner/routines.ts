@@ -100,6 +100,12 @@ export class RunnerRoutines {
   fired(): FiredRun[] { return [...this.records.values()]; }
   /** Trace saved these: ended ones leave the list. */
   forget(ids: string[]) { for (const id of ids) { const record = this.records.get(id); if (record && (record.missed || record.endedAt)) this.records.delete(id); } }
+  /**
+   * The tray's Stop all channels and quit: the table and what waits are dropped, and the runs going are stopped. Their
+   * records stay for Trace (it marked them stopped already); the clock keeps ticking over an empty table until Trace
+   * sends one again.
+   */
+  async stopAll() { this.table.clear(); this.queue = []; await Promise.all([...this.running.values()].map(({ pty, exited }) => this.deps.stop(pty, exited).catch(() => {}))); }
   /** Stops every routine run (the runner is leaving). */
   async close() { this.stop(); await Promise.all([...this.running.values()].map(({ pty, exited }) => this.deps.stop(pty, exited).catch(() => {}))); }
 }

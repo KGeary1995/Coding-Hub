@@ -192,6 +192,16 @@ is on (as for channels: on by default in an installed Trace; a source run needs 
 table with something to run. With it off, or with herdr-core holding channels (background-runner.md section 9),
 routines run only while Trace runs, and catch up when it opens.
 
+**Stop all channels and quit** (the tray; the owner's decision of 2026-12-07) stops routines too
+(`BotService.stopRunnerRoutines`, from the shutdown in `main.ts`): Trace stops its clock, collects the runs the runner
+made and saves them, records one still going as `failed` ("Stopped: you chose Stop all channels and quit"), and sends
+the `routines` frame with an empty table and `stop: true`, on which the runner drops its table and what waits and stops
+the runs going (`RunnerRoutines.stopAll`); with nothing left it leaves after its idle minute. An older runner ignores
+`stop` and only drops its table. Each routine keeps its `checkedAt` in `bots.json`, so the next Trace catches up what fell
+due meanwhile, once (4.3). The tray offers **Stop all channels and quit** when channels run or the runner holds
+routines (`runnerArmed`), and plain **Quit Trace** says which keep running. A quit called off (Keep Trace open) starts the
+clock again.
+
 **A Mac update:** a Mac's runner runs from the app bundle (background-runner.md, section 7, step 6), so an update stops
 it and routines with it until the updated Trace opens; the first tick catches up (4.3). A later release moves the Mac
 runner out of the bundle. On Windows the runner runs from its kit and keeps going through an update.
@@ -379,6 +389,7 @@ task is on the board like any other, so they read and move it as before.
 | The routine clock (catch-up, rate limits) | `shared/routine-clock.ts` | `shared/routine-clock.test.ts` |
 | Trace's scheduler, queue, hold, budgets, fresh runs | `electron/services/bots/service.ts`, `fresh.ts` | `service.test.ts`, `fresh.test.ts` |
 | The runner's scheduler (protocol 1, `routines`, `fired`) | `electron/services/runner/routines.ts`, `runner.ts`, `client.ts`, `background.ts`, `kit.ts` | `routines.test.ts`, `kit.test.ts`, `npm run test:runner` (the real runner from its kit runs a sealed routine while no Trace is connected) |
+| Stop all channels and quit stops routines | `BotService.stopRunnerRoutines`, `RunnerRoutines.stopAll`, the tray in `main.ts` | `service.test.ts`, `routines.test.ts` (over the protocol too) |
 | GitHub events | `electron/services/bots/github.ts` (with `gh` from `pr-watch.ts`) | `triggers.test.ts` |
 | Signed webhooks | `electron/services/bots/webhook.ts`, `/api/bot-hook/<id>` in `remote-server.ts` | `triggers.test.ts`, `service.test.ts` |
 | Bot chats (system prompt, apps, opening and the hold) | `electron/services/bots/launch.ts`, `main.ts` (`prepareLaunch`, `customLaunch`), `src/runtime/bot-run.ts` | `launch.test.ts`, `src/runtime/bot-run.test.ts` |
@@ -405,8 +416,8 @@ task is on the board like any other, so they read and move it as before.
   (`claude-stream.ts`, `suggest.ts`), but no real fresh run was made.
 - The rate-limit wording of real Claude Code and Codex errors (`rateLimited` matches 429, rate limit, usage limit and
   too many requests).
-- A real quit with routines in an installed Trace's runner, on Windows and on a Mac; a computer asleep through a
-  scheduled time.
+- A real quit with routines in an installed Trace's runner, on Windows and on a Mac, including **Stop all channels and
+  quit** from the tray with a routine run going; a computer asleep through a scheduled time.
 - GitHub reads through a real `gh api` (the shapes are GitHub's REST API's, checked only against fakes).
 - A webhook over Tailscale `serve` from another device; the Bots page and the phone's Bots page by eye.
 - The move of real scheduled jobs on a computer that has them (the tests use files shaped as 1.39.0 to 1.61.0 wrote

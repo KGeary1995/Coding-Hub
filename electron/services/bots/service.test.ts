@@ -147,6 +147,20 @@ describe('BotService', () => {
     expect(delivered).toHaveLength(0); expect(runner.table![0].checkedAt).toBe('2026-12-07T13:00:10.000Z');
   });
 
+  it('on Stop all channels and quit, saves the runner’s runs, marks one still going as stopped, and has the runner stop', async () => {
+    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const stops: boolean[] = []; const real = runner.setRoutines; runner.setRoutines = async (table: RunnerRoutine[], _start?: boolean, stop?: boolean) => { stops.push(Boolean(stop)); return real(table); };
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+    await service.tick(); expect(service.runnerArmed()).toBe(true);
+    runner.fired.push({ id: '11111111-1111-4111-8111-111111111111', routineId: routine.id, botId: bot.id, at: '2026-12-07T13:00:00.000Z', checkedAt: '2026-12-07T13:00:10.000Z', startedAt: '2026-12-07T13:00:10.000Z' });
+    await service.stopRunnerRoutines();
+    expect(runner.table).toEqual([]); expect(stops.at(-1)).toBe(true);
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', where: 'runner', note: 'Stopped: you chose Stop all channels and quit.' });
+    // The routine keeps its schedule: the next Trace finds it as it was.
+    expect(service.store.bot(bot.id).routines[0]).toMatchObject({ paused: false });
+  });
+
   it('fires a webhook routine on a good signature only, with the body fenced as untrusted, and not while paused', async () => {
     const { service, clock, delivered } = setup('2026-12-07T13:00:20Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

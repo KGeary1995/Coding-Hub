@@ -368,7 +368,7 @@ let ownJobs: Jobs | null = null;
 const jobs = () => ownJobs ??= new Jobs(path.join(app.getAppPath(), 'dist-electron', 'native', 'trace-jobs.exe'), (message) => hostHealth?.record('job-helper', message.slice(0, 200)));
 const savedPorts = () => readPorts(runnerPlace(storageRoot));
 function savePorts() { try { writePorts(runnerPlace(storageRoot), { attention: attention.listening, tools: channelTools.listening }); } catch { hostHealth?.record('runner-ports-unsaved'); } }
-/** The tray's Stop all channels and quit: the runner's channels stop too, instead of running on. Cleared when that quit is called off (quitAborted), so a later ordinary quit keeps them. */
+/** The tray's Stop all channels and quit: the runner's channels stop too, instead of running on, and so do the bot routines it holds (docs/bots.md, section 4.4). Cleared when that quit is called off (quitAborted), so a later ordinary quit keeps them. */
 let stopChannelsOnQuit = false;
 /** The channel-tools MCP server's settings file for each Claude run, removed when the run ends. */
 const channelToolFiles = new Map<string, string>();
@@ -1010,7 +1010,10 @@ function updateTray() {
   const running = manager.running().length;
   const words = running ? `${running} ${running === 1 ? 'channel' : 'channels'} running` : 'No channels running';
   tray.setToolTip(`Trace · ${words}`);
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Show Trace', click: showWindow }, { label: words, enabled: false }, { type: 'separator' }, ...(background && running ? [{ label: 'Stop all channels and quit', click: () => void quitFromTrace(true) }] : []), { label: background && running ? 'Quit Trace (channels keep running)' : 'Quit Trace', click: () => void quitFromTrace() }]));
+  // Bot routines the runner would keep running after a quit count as running work too (docs/bots.md, section 4.4).
+  let routines = false; try { routines = Boolean(background && bots?.runnerArmed()); } catch { /* Shown without them. */ }
+  const kept = background && running ? (routines ? 'channels and bot routines' : 'channels') : routines ? 'bot routines' : null;
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Show Trace', click: showWindow }, { label: words, enabled: false }, { type: 'separator' }, ...(kept ? [{ label: 'Stop all channels and quit', click: () => void quitFromTrace(true) }] : []), { label: kept ? `Quit Trace (${kept} keep running)` : 'Quit Trace', click: () => void quitFromTrace() }]));
 }
 function createWindow(hidden = false) {
   window = new BrowserWindow({
@@ -1149,6 +1152,8 @@ function quitAborted() {
   stopChannelsOnQuit = false; if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
+  // Stop all channels and quit stopped the bots' clock; kept open, it runs again (and sends the runner its table).
+  bots?.start();
 }
 /** app.relaunch() was already called (Restart); a second call would start two copies. */
 let relaunching = false;
@@ -1295,7 +1300,7 @@ else app.whenReady().then(() => {
     writeMemory: (key, title, content) => { if (!hub) return; refuseDataWrite(); hub.execute({ action: 'memory-write', project: key, title: title.slice(0, 200), content: content.slice(0, 60000), author: 'human' }); },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
     notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
-    changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); },
+    changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); updateTray(); },
     // Task routines (scheduled jobs until they became routines): the clock is here, so runs happen while the window is
     // hidden; the window opens each run's channel.
     tasks: {
@@ -1901,7 +1906,7 @@ app.on('before-quit', (event) => {
   let leftBehind = false;
   // Channels in the background runner keep running (Trace takes them up when it opens), unless the tray's Stop all
   // channels and quit was chosen. A retry finds none held (the first try let them go), so it keeps the first's answer.
-  void flushWorkspace().then(() => { if (!stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions) attempt.kept = true; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close()]); }).catch(() => hostHealth?.record('shutdown-stop-failed'))
+  void flushWorkspace().then(() => { if (!stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions) attempt.kept = true; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close(), stopChannelsOnQuit ? bots?.stopRunnerRoutines() : undefined]); }).catch(() => hostHealth?.record('shutdown-stop-failed'))
     .then(async () => {
       // Quitting would leave these running with nothing to control them; let the person decide.
       const left = [...manager.processIds(), ...accounts.processIds()];

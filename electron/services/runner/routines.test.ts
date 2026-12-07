@@ -65,6 +65,15 @@ describe('the runner’s bot routines', () => {
     expect(ptys).toHaveLength(0); expect(clock.fired()[0].error).toMatch(/runs for the day/);
   });
 
+  it('stops everything on Stop all channels and quit: the table, what waits and the runs going', async () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now);
+    clock.set([routine(), routine({ id: 'r2' })]); clock.tick(); expect(ptys).toHaveLength(1);
+    await clock.stopAll();
+    expect(ptys[0].killed).toBe(true); expect(clock.armed()).toBe(false); expect(clock.fired()[0]).toMatchObject({ routineId: 'r1', exitCode: 143 });
+    // The one that waited does not start, and nothing falls due over the empty table.
+    now.value = new Date('2026-12-07T08:00:20Z'); clock.tick(); expect(requests).toHaveLength(1);
+  });
+
   it('stays armed while a routine may run, and not once all are paused', () => {
     const { clock } = routines({ value: new Date() });
     expect(clock.armed()).toBe(false); clock.set([routine()]); expect(clock.armed()).toBe(true); clock.set([routine({ paused: true })]); expect(clock.armed()).toBe(false);
@@ -88,5 +97,18 @@ describe('routines over the runner protocol', () => {
     expect(runner.routines.armed()).toBe(true);
     // Trace leaves: an armed runner does not leave after its idle time.
     socket.destroy(); await new Promise((resolve) => setTimeout(resolve, 120)); expect(exits).toBe(0);
+  });
+
+  it('drops its table on stop, and leaves once Trace is gone and nothing else runs', async () => {
+    let exits = 0; const runner = new Runner('s3cret', { spawn: () => new FakePty(), exit: () => { exits++; }, idleMs: 30 });
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-routines-stop-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-routines-stop-${randomBytes(6).toString('hex')}.sock`);
+    const server = net.createServer((socket) => runner.connect(socket)); servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    const socket = net.connect(address); sockets.push(socket); await new Promise((resolve) => socket.once('connect', resolve));
+    socket.write(encode(Kind.hello, 0, { version: RUNNER_PROTOCOL, secret: 's3cret' }));
+    socket.write(encode(Kind.routines, 0, { routines: [routine()] }));
+    for (let i = 0; i < 50 && !runner.routines.armed(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(runner.routines.armed()).toBe(true);
+    socket.write(encode(Kind.routines, 0, { routines: [], stop: true }));
+    for (let i = 0; i < 50 && runner.routines.armed(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(runner.routines.armed()).toBe(false);
+    socket.destroy(); await new Promise((resolve) => setTimeout(resolve, 150)); expect(exits).toBe(1);
   });
 });

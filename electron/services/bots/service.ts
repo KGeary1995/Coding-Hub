@@ -29,7 +29,7 @@ export interface BotHost {
   /** Runs a sealed spawn in Trace; `done` has its output. */
   run(spawn: SealedSpawn, minutes: number): { done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
   /** The background runner, when it is on. */
-  runner(): { setRoutines(table: RunnerRoutine[], start: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }> } | null;
+  runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }> } | null;
   memoryTitles(key: string): string[];
   writeMemory(key: string, title: string, content: string): void;
   notify(title: string, body: string): void;
@@ -96,6 +96,21 @@ export class BotService {
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
   /** Trace is quitting: the clock stops and a fresh run Trace started itself is stopped (the runner's go on: they are its). */
   close() { this.stop(); for (const active of this.active.values()) active.stop?.(); }
+  /** Whether the runner holds routines it would run after Trace quits (the tray offers to stop them). */
+  runnerArmed(): boolean { if (!this.host.runner()) return false; return (this.table() ?? []).some((routine) => !routine.paused); }
+  /**
+   * The tray's Stop all channels and quit (docs/bots.md, section 4.4): the clock stops, the runs the runner made are
+   * saved, one still going is recorded as stopped, and the runner drops its table and stops its runs. The store keeps
+   * each routine's checkedAt, so the next Trace catches up what falls due meanwhile, once (4.3).
+   */
+  async stopRunnerRoutines() {
+    this.stop(); const runner = this.host.runner(); if (!runner) return;
+    try {
+      const { runs, forget } = await runner.firedRoutines(); const saved = this.collect(runs); forget(saved);
+      for (const fired of runs.filter((item) => !saved.includes(item.id))) this.record({ id: fired.id, botId: fired.botId, routineId: fired.routineId, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false }, { result: 'failed', where: 'runner', note: 'Stopped: you chose Stop all channels and quit.', endedAt: this.now().toISOString() });
+    } catch { /* The runner's records are read again when Trace next opens. */ }
+    await runner.setRoutines([], false, true).catch(() => false);
+  }
 
   // ---- What the window and the phone see ----
   private state(bot: Bot): BotView['state'] {

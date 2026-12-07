@@ -141,7 +141,7 @@ export class RunnerClient {
     return new Promise((resolve) => { const waiting = this.journals.get(term) ?? []; waiting.push(resolve); this.journals.set(term, waiting); this.late(() => resolve(null)); this.send(Kind.journal, term); });
   }
   /** The bot routines the runner may run while Trace is away (replaces the last table); false when it does not run them. */
-  setRoutines(table: RunnerRoutine[]) { if (!this.connected || !this.routines) return false; this.send(Kind.routines, 0, { routines: table }); return true; }
+  setRoutines(table: RunnerRoutine[], stop = false) { if (!this.connected || !this.routines) return false; this.send(Kind.routines, 0, { routines: table, ...(stop ? { stop: true } : {}) }); return true; }
   /** The routine runs it made while Trace was away; null when it does not run them, went away or did not answer. */
   fired(): Promise<FiredRun[] | null> {
     if (!this.connected || !this.routines) return Promise.resolve(null);

@@ -86,7 +86,13 @@ export class Runner {
     if (frame.kind === Kind.spawn) { this.spawn(socket, frame); return; }
     if (frame.kind === Kind.list) { this.send(socket, encode(Kind.list, 0, this.list())); return; }
     if (frame.kind === Kind.drain) { this.drain(); return; }
-    if (frame.kind === Kind.routines) { const table = safeJson<{ routines?: unknown }>(frame)?.routines; if (Array.isArray(table) && !this.draining) this.routines.set(table.filter(routineShape)); this.idle(); return; }
+    if (frame.kind === Kind.routines) {
+      // `stop`: the tray's Stop all channels and quit (docs/bots.md, section 4.4): the table goes and the runs going end too.
+      const given = safeJson<{ routines?: unknown; stop?: unknown }>(frame); const table = given?.routines;
+      if (given?.stop === true) void this.routines.stopAll().finally(() => this.idle());
+      else if (Array.isArray(table) && !this.draining) this.routines.set(table.filter(routineShape));
+      this.idle(); return;
+    }
     if (frame.kind === Kind.fired) {
       const forget = frame.payload.length ? safeJson<{ forget?: unknown }>(frame)?.forget : undefined;
       if (Array.isArray(forget)) { this.routines.forget(forget.filter((id): id is string => typeof id === 'string')); this.idle(); } else this.send(socket, encode(Kind.fired, 0, this.routines.fired()));
