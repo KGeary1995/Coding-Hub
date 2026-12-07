@@ -1,6 +1,6 @@
 import { useActivityStore, ACTIVITY_WINDOW } from '../../state/activity-store';
 import type { ChannelState } from '../../state/channel-state';
-import { limitLevel } from '../../state/plan-limits-store';
+import { limitLevel } from '../../../shared/plan-limits';
 import { TRACE_HEIGHT, TRACE_WIDTH, tracePath } from '../../state/trace';
 import type { ChannelEngine } from '../../../shared/types';
 import { compact } from '../shell/StatusBar';

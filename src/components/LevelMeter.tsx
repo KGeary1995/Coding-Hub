@@ -1,4 +1,4 @@
-import { limitLevel } from '../state/plan-limits-store';
+import { limitLevel } from '../../shared/plan-limits';
 
 /**
  * A level against a known limit, as a segmented meter (docs/design/midnight/README.md, section 3: `.ui-level`): the lit
