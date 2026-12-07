@@ -222,13 +222,15 @@ Checked 2026-12-06 with Hermes Agent v0.23.6 on Windows 11 (`%LOCALAPPDATA%\herm
 { "schema": 1, "id": "hermes", "name": "Hermes Agent", "color": "#d4a64a",
   "program": { "command": "hermes", "args": ["chat", "--cli"] },
   "version": { "args": ["--version"] },
-  "models": {},
+  "models": { "arg": ["-m", "{model}"] },
   "permissions": { "ask": [], "edits": [], "full": ["--yolo"] },
   "resume": { "args": ["--resume", "{id}"] },
   "firstRequest": { "args": ["-q", "{prompt}"] },
   "status": { "osc": true },
   "acp": { "args": ["acp"], "modes": { "ask": "default", "edits": "accept_edits", "full": "dont_ask" } } }
 ```
+
+`models.arg` was added after this check (first `"models": {}`): the terminal takes the chat's `provider:model` id with `-m`, and a copy saved without it gets the same by its id ([hermes.md, Terminal model](hermes.md#terminal-model)).
 
 What its ACP server (`hermes acp`) did, driven by a JSON-RPC script, with three model requests in all:
 

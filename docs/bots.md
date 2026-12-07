@@ -10,7 +10,7 @@ feature like Hermes' Bot Mode and xAI's GrokBot, and chose for the first release
 Messaging apps (Telegram and others) and importing GrokBot or Hermes bots come later. The model below is shaped so both
 fit without a change of format (section 9).
 
-Section 11 says what is built, what is not, and what has not been tried in the running app.
+Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`).
 
 ## 1. What the others do, and what Trace takes
 
@@ -59,6 +59,9 @@ while the run waits, `details` (an event's details, at most 8,000 characters, fo
 
 Webhook secrets are in `bot-secrets.json` (mode 0600), not in `bots.json`, so the Bots page and the phone never read
 them: see section 5.3.
+
+What a bot learned (its switch, ledger, waiting lessons and run outcomes) is in `bots/learning/<bot id>.json`: see
+section 12.
 
 ## 3. The bot's permanent chat
 
@@ -339,6 +342,8 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   and events, or webhook with its address and the secret shown once), target (chat, fresh or task, as the agent allows),
   paused, **Run now**.
 - **Run history:** per bot, newest first, with the summary and a link to the chat.
+- **What it learned** (section 12): under a bot's settings, with **Learn from runs**; the card says when lessons wait
+  and offers a skill after 3 clean runs of a routine.
 - The bot's chat opens as a channel tile (a Gemini CLI bot has none, so no **Open chat**).
 - **Tasks** says, where the Scheduled jobs card was, that a bot's routine can run as a task, with **Open Bots**.
 
@@ -374,6 +379,8 @@ trigger in words, paused), and the bot chat's session id. `POST /api/bot-action`
 as starting a channel does): `run` (a routine now), `pause` / `resume` (a bot), `pause-all` / `resume-all`. The phone's
 Bots screen lists them with those buttons; **Open chat** opens the bot's chat as the phone opens any channel (when it
 runs), and is not shown for a bot whose `chat` is `false` (Gemini CLI). Webhook secrets and settings are not on the phone.
+A bot's `learned` list (section 12) is shown to read under **What <bot> learned**: each item's kind, routine, time and
+status, and a lesson's text (a waiting one too). A skill's text is instructions, so the phone gets none.
 Scheduled jobs were never on the phone, a linked computer or in device sync (checked: `remote-server.ts`,
 `device-sync.ts`, `phone/`), so no older phone or computer reads them; an older phone app is not served, as this
 Trace serves its own.
@@ -457,6 +464,7 @@ task is on the board like any other, so they read and move it as before.
 | The Bots page | `src/components/BotsPanel.tsx`, `src/styles/bots.css` | `BotsPanel.test.tsx` |
 | The phone | `phone/screens.tsx` (`BotsScreen`), `phone/main.ts` (More → Bots), `/api/bots`, `/api/bot-action`, `remoteBots` | `phone.test.ts` |
 | Task routines (scheduled jobs' runs) | `electron/services/bots/service.ts` (`taskRun`), `src/runtime/scheduled-run.ts` | `service.test.ts`, `src/runtime/scheduled-run.test.ts` |
+| Learning from runs (section 12; branch `feat-bot-learning`) | `shared/bot-learning.ts`, `electron/services/bots/learning.ts`, `threats.ts`, `BotService` (`learned`, `chatEvent`, `chatDenied`), `LearnedList` and `SkillOfferEditor` in `BotsPanel.tsx`, `BotLearned` in `phone/screens.tsx` | `shared/bot-learning.test.ts` (parsing, caps, the instruction), `learning.test.ts` (each run kind, the untrusted hold, the 10 cap, screening, undo with a retired note, the skill streak, cap, undo and dismiss), `threats.test.ts` (Hermes' strict pattern tests), `BotsPanel.test.tsx`, `phone/screens.test.tsx`, `phone.test.ts`, `auto-memory.test.ts` |
 | Scheduled jobs moved into routines | `electron/services/bots/jobs-migration.ts` | `jobs-migration.test.ts` (one of each schedule kind and agent, the old scheduler's times across both daylight-saving nights, idempotence, an unreadable file) |
 
 ### Deferred
@@ -484,3 +492,95 @@ task is on the board like any other, so they read and move it as before.
   listens; the Bots page and the phone's Bots page by eye.
 - The move of real scheduled jobs on a computer that has them (the tests use files shaped as 1.39.0 to 1.61.0 wrote
   them; this computer had none), and a task routine's channel opening in the running app.
+- Learning from runs (section 12): no routine run has yet ended with real `Lesson:` lines from Claude Code, Codex or a
+  task channel; Claude Code's `permission_denials` in `claude -p --output-format json` is read as its SDK documents it,
+  not checked against a real denial; the "What it learned" list, the card's skill offer and the phone's list by eye.
+
+## 12. Learning from runs
+
+The owner chose (2026-12-07) three pieces, modelled on how Hermes Agent learns (its background review, memory store,
+strict threat patterns and skill ledger, read in Hermes 0.23.6's source): **A** lessons after each run, **E** a "What it
+learned" list with undo, and **C** suggested skills. Not built, by the owner's choice: facts learned from the person's
+messages (B) and approval rules (D). Unlike Hermes, no extra model call is made: the run itself is asked for its lessons.
+
+### 12.1 Lessons after each run
+
+- **Asked for:** while the bot learns, every routine message ends with a closing instruction (`lessonInstruction`,
+  `shared/bot-learning.ts`): at most 3 lines starting `Lesson:`, each under 300 characters, each resting on something
+  that happened in this run, and Hermes' "do not capture" list adapted: no missing tool, setup or sign-in problem or
+  error that went away, no "this tool is broken", no story of this one run, no failed attempts written up as a method.
+  It is in `chat` and `fresh` messages, in the runner's sealed messages (sealed again when the switch changes), and in a
+  Claude Code or Codex `task` routine's task details (asked to go just before the TASK COMPLETE line, and only when the
+  instruction and it fit a task's 2,000 characters). A Gemini CLI or custom agent task runs in a terminal, whose reply
+  Trace does not read, so it is not asked.
+- **Read from:** the run's final reply. `parseLessons` takes only the run of `Lesson:` lines that ends it (a task's
+  signal line and blank lines after them are passed over), so one quoted mid-reply never counts; at most 3, a line of 300
+  characters or more is dropped, not cut. Where each reply comes from:
+  - `chat`: the chat's last `assistant` event before the routine turn's `done` (main.ts hands the text to
+    `BotService.chatEvent`; it is also the run record's `summary` now);
+  - `fresh` and the runner: the CLI's answer (`readFresh`; its last 4,000 characters, `ending`, when it is longer than
+    the summary keeps);
+  - `task`: the first reply in the run's chat channel (kept in memory while Trace runs; a task run Trace quit during is
+    not read).
+- **Saved as:** one immutable memory note per run (rule 6) under the bot's key `bot-<id8>`, titled
+  `Lesson: <routine> <YYYY-MM-DD>`, its content the lessons as a list and the run's id, author `human` (Trace wrote it).
+  As before, only note titles go into the bot's system prompt (`botPrompt`); a bot in its own folder also gets the
+  newest notes' text in its launch context through automatic shared memory, as it did for routine reports.
+- **Outside input:** a run whose message carried an event's text, or whose routine is fired by GitHub or a webhook (a
+  Run now of one included: what it reads there is outside text too), saves nothing: its lessons wait in the list as a
+  proposal until the person approves (then they are saved as above; the note's id is kept on the proposal before the
+  ledger is written, so approving again after a failed write uses that note, not a second) or dismisses them. This holds
+  for a task routine's run too. At most 10 wait per bot; more are
+  dropped and the ledger says so. A dismissed set's hash is kept, so the same lessons are never offered again.
+- **Screening** (`electron/services/bots/threats.ts`): every lesson is checked against a TypeScript port of Hermes'
+  threat patterns at their strict scope (prompt injection, role hijack, command-and-control wording, exfiltration,
+  SSH and agent-config writes, hardcoded secrets, invisible and TAG characters, after NFKC folding), with Hermes' tests
+  ported (`threats.test.ts`). A lesson that matches is dropped, and the ledger records which patterns, never its text.
+  A kept lesson then has keys, tokens, passwords in links and `NAME=secret` values masked as `[redacted]` (Trace had no
+  secret redaction to reuse; the key shapes are a subset of Hermes' `agent/redact.py`). The ported patterns differ from
+  Python only as `threats.ts` says (Unicode classes for `\w`; no chunking, as learned text is short; the
+  `hardcoded_secret` carve-out checked after the match).
+
+### 12.2 What it learned, with undo
+
+- **The list** (`LearnedList` under a bot's **Settings**; `bot-learning` request): every saved lesson, waiting lesson,
+  offered skill and learned skill, newest first, with its kind, routine, date and the run it came from; **Undo** for one
+  in effect, **Approve** and **Dismiss** for a waiting lesson, **Review skill** and **Dismiss** for an offer. Undone ones
+  stay listed as undone. The card says when lessons wait or a skill is offered.
+- **The ledger:** `bots/learning/<bot id>.json`, written as the run records are (`local-store.ts`: a temp file renamed,
+  links refused, 4 MB at most), so one file per bot holds the switch, the newest 500 ledger entries (each with its kind,
+  action `saved`, `undone`, `dismissed`, `blocked` or `dropped`, routine, run, and its `before` and `after`: a lesson's
+  note id and lines, or a skill's whole text), up to 10 waiting lessons, the dismissed hashes and the newest 200 run
+  outcomes. JSON rather than JSON lines, so the same safe writer serves it. It is apart from `bots.json`, whose schema is
+  strict: a Trace before this one still reads its bots.
+- **Undo a lesson:** notes are immutable, so a new note titled `Retired lesson: <its title>` is written with
+  `supersedes` set to the lesson's note (the mechanism `write_handoff` and open items use). `liveTitles` leaves out a
+  superseded note and the retiring note, so the bot's prompt no longer lists either; automatic shared memory leaves both
+  out too; `read_memory` still shows both, the lesson marked `supersededBy`.
+- **Undo a skill:** puts back the skill's version from before it was learned (from the ledger's `before`), or removes it
+  when there was none. One changed or removed in the bot's settings since is the person's, and undo refuses it.
+- **Learn from runs:** a per-bot switch, on by default. Off: no closing instruction, nothing read, nothing offered.
+- **Phone:** `/api/bots` gives each bot's newest 20 items to read (a lesson's text at most 600 characters; a skill's
+  text, which is instructions, not at all); approving, dismissing and undoing are on the computer.
+
+### 12.3 Suggested skills
+
+- **When:** a routine's last 3 runs, under its instruction as it is now, were all clean: `done`, with no error and no
+  approval the person declined (a `chat` or task run: the `answer` with `allow: false` from any window or phone,
+  `PtyManager` `onDenied`; a Claude Code `fresh` run: its `permission_denials`; a Codex `fresh` run never asks). A run that
+  failed, was rate limited or was not sent breaks the streak; a task run counts once its first reply ends with TASK
+  COMPLETE. The card then offers **Save how <bot> does <routine> as a skill?**
+- **The draft** (`skillDraft`): the routine's name, "How <bot> does <routine>", and its instruction followed by its
+  lessons still in effect (up to 10). No model call. It is screened as lessons are (a draft that matches is not offered).
+- **Saving:** the full text is shown in an editor first. The person's edit is screened again: a threat pattern or a key
+  refuses the save, with why. It joins the bot's skills, replacing one of the same name, within the 20-skill cap, and
+  the ledger keeps the version it replaced. An offer is not made again for a routine whose skill was saved or undone, or
+  whose offer was dismissed, until its instruction changes.
+
+### 12.4 Safety
+
+- Learning changes only memory notes and the bot's skills: never its permission levels, folder, apps or routines
+  (`learning.test.ts` checks a saved skill leaves the rest of the bot as it was).
+- Learned text is screened before it is saved or shown; text from outside input is saved only once the person approves.
+- Only note titles go into the bot's prompt, as before.
+- A learned skill changes the bot's prompt: the runner's sealed runs are sealed again, as after a settings change.

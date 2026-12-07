@@ -15,6 +15,17 @@ export const HERMES_NAME = 'Hermes';
 export const isHermesConfig = (config: ChannelConfig | null | undefined): boolean => config?.engine === 'custom' && config.agentId === HERMES_ID;
 export const isHermesChat = (config: ChannelConfig | null | undefined): boolean => isHermesConfig(config) && config?.engine === 'custom' && config.chat === true;
 /**
+ * How a Hermes terminal takes a model (docs/hermes.md): its ACP id whole, `-m nous:openai/gpt-5.5`, without `--provider`.
+ * Hermes Agent 0.23.6 reads `-m provider:model` with the same parser its ACP server reads a picked id with
+ * (`parse_model_input`, through `resolve_startup_model_route`), so `custom:<name>:<model>` ids reach the same provider too.
+ */
+export const HERMES_MODEL_ARG: readonly string[] = ['-m', '{model}'];
+/**
+ * The arguments a definition's terminal takes a model with: its `models.arg`, or for the ready-made Hermes (keyed on its
+ * id, like the rest of this file) HERMES_MODEL_ARG, because a copy added before its terminal took a model was saved with none (and a changed copy would need confirming again). Null: no model.
+ */
+export const terminalModelArg = (definition: { id: string; models?: { arg?: string[] }; acp?: unknown }): readonly string[] | null => definition.models?.arg ?? (definition.id === HERMES_ID && definition.acp ? HERMES_MODEL_ARG : null);
+/**
  * What a Hermes terminal says at Ask and Allow edits (docs/hermes.md): `hermes chat` has no setting that asks before a file
  * edit (Hermes Agent 0.23.6: its approvals are for commands it finds dangerous), so its terminal edits files at every
  * level. Its chat asks before each edit (ACP's `default` mode), and Trace declines them at Ask. Null at Full access.
@@ -29,6 +40,12 @@ export const hermesTerminalNote = (level: string | undefined) => level === 'full
 export const HERMES_COMMANDS_NOTE = 'Hermes runs shell commands it does not find dangerous without asking, at every level: its approvals ask only for commands it finds risky, and it has no stricter setting.';
 /** Its ACP command that compacts the conversation (listed in `available_commands_update`; answered by Hermes itself, with a model request of its own). */
 export const HERMES_COMPACT = 'compress';
+/**
+ * A message written during a Hermes reply joins it (docs/hermes.md, Writing while Hermes works): a prompt of `/steer <text>`,
+ * which Hermes Agent 0.23.6's ACP adapter answers with its gateway's `session.steer` on the running turn, and with this
+ * line once taken (acp_adapter/gateway_commands.py `_steer`), or else submits as the next turn.
+ */
+export const HERMES_STEER = { command: 'steer', taken: '⏩ Steer queued for the active turn: ' };
 /**
  * The model Trace asks for a suggested reply (chat/suggest.ts): free on Nous Portal (`:free`), so a suggestion costs no
  * credits. A sign-in that does not offer it gets no suggestion; Trace never picks a paid model by itself.

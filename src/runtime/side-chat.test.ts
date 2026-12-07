@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fromSideQuestion, sideQuestion } from '../../shared/chat';
 import type { SessionEvent } from '../../shared/ipc';
-import { applyChatEvent, chatSent, forgetChatsExcept, useChatStore } from '../state/chat-store';
+import { applyChatEvent, chatEnded, chatSent, forgetChatsExcept, useChatStore } from '../state/chat-store';
 import { latestAnswer, sideOf, useSideChats } from '../state/side-chats';
 import { useHubStore } from '../state/hub-store';
 import { createSession, useWorkspaceStore } from '../state/workspace-store';
@@ -76,6 +76,21 @@ describe('a side question', () => {
     await closeAside(lead.id);
     // A chat whose session Trace does not know yet has nothing to copy.
     useWorkspaceStore.setState({ sessions: [{ ...lead, config: { ...lead.config, resumeId: undefined } }] }); expect(await askAside(lead.id)).toMatch(/once .* has replied/); expect(starts).toHaveLength(1);
+  });
+  it('waits for a Hermes chat’s reply to end before copying it, as Hermes copies only between turns, and asks nothing once closed meanwhile', async () => {
+    const base = chat(); const lead = { ...base, config: { engine: 'custom' as const, agentId: 'hermes', chat: true, permissions: 'full' as const, model: '', resumeId: 'local-abc' } };
+    useWorkspaceStore.setState({ sessions: [lead] }); const { starts, chats } = host();
+    chatSent(lead.id, 'Audit the project', []);
+    const asked = askAside(lead.id, 'Read only audit');
+    await Promise.resolve(); expect(sideOf(lead.id)).toMatchObject({ status: 'starting', waiting: true }); expect(starts).toHaveLength(0);
+    chatEnded(lead.id);
+    expect(await asked).toBeNull(); expect(starts).toHaveLength(1); expect(sideOf(lead.id)).toMatchObject({ status: 'running', waiting: false });
+    expect(chats.at(-1)).toMatchObject({ action: 'send', text: 'Read only audit' });
+    await closeAside(lead.id);
+    // Closed while it waited: nothing starts, and the question is kept (NOT_ASKED).
+    chatSent(lead.id, 'Again', []); const again = askAside(lead.id, 'Another');
+    await Promise.resolve(); await closeAside(lead.id);
+    expect(await again).toMatch(/closed before the question was asked/); expect(starts).toHaveLength(1);
   });
   it("copies the thread a Codex chat's usage names, read-only on its model and reasoning", async () => {
     const base = chat(); const lead = { ...base, config: { engine: 'codex' as const, chat: true, permissions: 'full' as const, model: 'gpt-6.2-sol', reasoningEffort: 'low' as const } };

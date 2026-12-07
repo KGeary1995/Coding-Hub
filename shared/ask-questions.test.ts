@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askedQuestions } from './chat';
+import { answersOf, askedQuestions, MAX_ANSWER_TEXT, MAX_QUESTIONS } from './chat';
 import { chatRequestSchema } from './schemas';
 
 describe('AskUserQuestion in a chat', () => {
@@ -16,5 +16,11 @@ describe('AskUserQuestion in a chat', () => {
     expect(chatRequestSchema.safeParse({ ...base, answers: { 'Which colour?': 'x'.repeat(4001) } }).success).toBe(false);
     expect(chatRequestSchema.safeParse({ ...base, answers: Object.fromEntries(Array.from({ length: 11 }, (_, index) => [`q${index}`, 'a'])) }).success).toBe(false);
     expect(chatRequestSchema.safeParse({ ...base, answers: { 'Which colour?': 3 } }).success).toBe(false);
+  });
+  it('keeps the answers a thread shows as text, within the same limits, whatever another version sent', () => {
+    expect(answersOf({ 'Which colour?': 'Blue', '': 'x', 'Size?': 3 })).toEqual({ 'Which colour?': 'Blue' });
+    for (const bad of [undefined, null, 'Blue', ['Blue'], {}, { q: 1 }]) expect(answersOf(bad)).toBeUndefined();
+    expect(answersOf({ q: 'x'.repeat(MAX_ANSWER_TEXT + 10) })!.q).toHaveLength(MAX_ANSWER_TEXT);
+    expect(Object.keys(answersOf(Object.fromEntries(Array.from({ length: MAX_QUESTIONS + 5 }, (_, index) => [`q${index}`, 'a'])))!)).toHaveLength(MAX_QUESTIONS);
   });
 });

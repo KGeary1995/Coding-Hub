@@ -194,6 +194,18 @@ describe('chat threads', () => {
     useChatStore.setState({ threads: {} }); chatStarted('s', 'r', true);
     event({ type: 'history', messages: [], results: {}, working: true }); expect(busy()).toBe(true); expect(items().map((item) => item.kind)).toEqual(['notice']);
   });
+  it('shows a question answered in another window as answered, with its answers; a Skip or a closed one without (after 1.62.0)', () => {
+    const asked = (requestId: string) => event({ type: 'permission', requestId, toolName: 'AskUserQuestion', description: '', input: { questions: [{ question: 'Which colour?', options: [{ label: 'Red' }] }] }, canAllowEdits: false });
+    const card = (id: string) => items().find((item) => item.kind === 'permission' && item.id === id) as Extract<ReturnType<typeof items>[number], { kind: 'permission' }>;
+    asked('q1'); event({ type: 'permission-done', requestId: 'q1', answers: { 'Which colour?': 'Red' } });
+    expect(card('q1')).toMatchObject({ answer: 'allowed', answers: { 'Which colour?': 'Red' } });
+    // Answered here: the window marks it as the host's event did, and keeps the answers.
+    chatAnswered('s', 'q1', true); expect(card('q1').answers).toEqual({ 'Which colour?': 'Red' });
+    asked('q2'); chatAnswered('s', 'q2', false); event({ type: 'permission-done', requestId: 'q2' }); expect(card('q2')).toMatchObject({ answer: 'denied' }); expect(card('q2').answers).toBeUndefined();
+    asked('q3'); event({ type: 'permission-done', requestId: 'q3' }); expect(card('q3').answer).toBe('closed');
+    // From an older or newer Trace: answers that are not text are left out.
+    asked('q4'); event({ type: 'permission-done', requestId: 'q4', answers: 'Red' } as unknown as Parameters<typeof event>[0]); expect(card('q4').answer).toBe('closed');
+  });
   it('keeps the thread when a linked computer\'s newer Trace sends an event type this version does not know', () => {
     event({ type: 'assistant', messageId: 'm', blocks: [{ type: 'text', text: 'Hello' }] });
     const before = useChatStore.getState().threads.s;

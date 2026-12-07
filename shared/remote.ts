@@ -139,6 +139,8 @@ export interface RemoteBot {
   lastRun: { at: string; result: string; note: string } | null; nextAt: string | null; chatSessionId: string; routines: { id: string; name: string; trigger: string; paused: boolean }[];
   /** False for a bot with no chat to open (Gemini CLI: its routines are tasks); absent for every other bot. */
   chat?: false;
+  /** What it learned, newest first, to read only (docs/bots.md, section 12): approving, dismissing and undoing are on the computer. `text`: a lesson's only (a skill's is instructions). */
+  learned?: { kind: 'lesson' | 'skill'; status: 'saved' | 'pending' | 'offered' | 'undone'; routine: string; at: string; text?: string }[];
 }
 export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean }
 /** POST /api/bot-action: needs Can start and stop agents. */

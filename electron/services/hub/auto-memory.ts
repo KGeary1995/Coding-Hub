@@ -8,6 +8,7 @@ import type { EngineInfo, BuiltInRunningSession } from '../../../shared/ipc';
 import type { MemoryNote } from '../../../shared/hub';
 import type { MemoryService } from './memory';
 import { decisions, isItemNote, openItems } from '../../../shared/memory-items';
+import { RETIRED_LESSON_PREFIX } from '../../../shared/bot-learning';
 import { readConfig, updateConfig } from './config';
 import { readOnlyGitOptions } from '../repository/git-safety';
 import { HubError } from '../cli/engine-adapter';
@@ -106,7 +107,8 @@ export function memoryContext(key: string, notes: MemoryNote[], server = SERVER)
   // A revised note is replaced by its revision; read_memory still has both. Items and resolutions are listed above.
   const replaced = new Set(notes.flatMap((note) => note.supersedes ? [note.supersedes] : []));
   // Curated notes first (newest first), then at most SUMMARIES_IN_CONTEXT automatic summaries in the space left.
-  const shown = notes.filter((item) => !replaced.has(item.id) && !isItemNote(item));
+  // A bot's retired lesson (docs/bots.md, section 12) is only there to supersede its lesson.
+  const shown = notes.filter((item) => !replaced.has(item.id) && !isItemNote(item) && !item.title.startsWith(RETIRED_LESSON_PREFIX));
   const curated = shown.filter((item) => !isSessionSummary(item)); const summaries = shown.filter(isSessionSummary).slice(0, SUMMARIES_IN_CONTEXT);
   for (const note of [...curated, ...summaries].slice(0, 8)) {
     const body = clip(note.content, 1200);

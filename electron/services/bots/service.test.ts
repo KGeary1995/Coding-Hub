@@ -313,7 +313,7 @@ describe('BotService', () => {
     const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Update dependencies', instruction: 'Update dependencies and run the tests.', target: 'task' }) }) as BotData).bots[0].routines[0];
     clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
     expect(delivered).toHaveLength(0); expect(board.tasks).toHaveLength(1);
-    expect(board.tasks[0]).toMatchObject({ title: 'Update dependencies', details: 'Update dependencies and run the tests.', directory: fs.realpathSync(os.tmpdir()) });
+    expect(board.tasks[0]).toMatchObject({ title: 'Update dependencies', details: expect.stringMatching(/^Update dependencies and run the tests\.\n\nJust before the last line of your reply \(TASK COMPLETE or TASK BLOCKED\), you may add at most 3 lines that start with "Lesson:"/), directory: fs.realpathSync(os.tmpdir()) });
     expect(board.opened[0]).toMatchObject({ taskId: board.tasks[0].id, engine: 'codex', title: 'Update dependencies', permissions: 'ask', model: 'gpt-5.5' }); expect(board.opened[0].replace).toBeUndefined();
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', where: 'task', taskId: board.tasks[0].id, sessionId: board.opened[0].sessionId });
     expect(service.store.bot(bot.id).routines[0].active).toEqual({ taskId: board.tasks[0].id, sessionId: board.opened[0].sessionId });

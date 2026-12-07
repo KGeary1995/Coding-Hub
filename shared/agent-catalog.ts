@@ -1,4 +1,5 @@
 import type { AgentDefinition } from './agent-definition';
+import { HERMES_MODEL_ARG } from './hermes';
 
 /**
  * Ready-made agents (Agent setup → Agents → Ready-made; docs/custom-agents.md): definitions Trace ships for agents it was
@@ -22,7 +23,8 @@ export interface ReadyAgent {
  *   first request (on a terminal it starts the session with it), `--resume <id>` and `--yolo`. It asks before no file
  *   edit at any level (only its own "smart" approval of risky commands), so only Full access changes it: `--yolo`.
  * - Chat and Round Tables: `hermes acp`. Its modes: default (asks before edits), accept_edits, dont_ask. Its models come
- *   from session/new (provider:model ids such as nous:openai/gpt-5.5), so the terminal keeps Hermes' own model.
+ *   from session/new (provider:model ids such as nous:openai/gpt-5.5); its terminal takes the same id with `-m`
+ *   (HERMES_MODEL_ARG), so both list what ACP offers.
  * - Its `sessions list` prints the ID last, which Trace's conversation list does not read, so the ID is typed.
  */
 const HERMES: ReadyAgent = {
@@ -30,7 +32,7 @@ const HERMES: ReadyAgent = {
     schema: 1, id: 'hermes', name: 'Hermes Agent', color: '#d4a64a',
     program: { command: 'hermes', args: ['chat', '--cli'] },
     version: { args: ['--version'] },
-    models: {},
+    models: { arg: [...HERMES_MODEL_ARG] },
     permissions: { ask: [], edits: [], full: ['--yolo'] },
     resume: { args: ['--resume', '{id}'] },
     firstRequest: { args: ['-q', '{prompt}'] },

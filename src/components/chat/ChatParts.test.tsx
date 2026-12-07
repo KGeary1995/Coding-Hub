@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatBlock } from '../../../shared/chat';
 import type { ChatItem, SubagentActivity, ToolResult } from '../../state/chat-store';
-import { followsBottom, Item, type ItemProps, questionAnswer, sameItem, stepLine, TableBar, useWorkingWord, WORKING_WORDS, workingText } from './ChatParts';
+import { answeredChoices, followsBottom, Item, type ItemProps, questionAnswer, sameItem, stepLine, TableBar, useWorkingWord, WORKING_WORDS, workingText } from './ChatParts';
 import { seatViews } from './seat-view';
 
 const said = (id: string, text: string, streaming = ''): ChatItem => ({ kind: 'assistant', id, blocks: [{ type: 'text', text }], streaming });
@@ -163,7 +163,7 @@ describe('a Round Table bar and its token counts', () => {
 });
 
 describe('Claude’s questions (AskUserQuestion)', () => {
-  const asked = (answer: 'allowed' | null = null): ChatItem => ({ kind: 'permission', id: 'q1', toolName: 'AskUserQuestion', description: '', canAllowEdits: false, answer,
+  const asked = (answer: 'allowed' | 'denied' | null = null, answers?: Record<string, string>): ChatItem => ({ kind: 'permission', id: 'q1', toolName: 'AskUserQuestion', description: '', canAllowEdits: false, answer, ...(answers ? { answers } : {}),
     input: { questions: [{ question: 'Which colour?', header: 'Colour', options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: '' }], multiSelect: false }, { question: 'Which sizes?', header: 'Size', options: [{ label: 'S', description: '' }, { label: 'M', description: '' }], multiSelect: true }] } });
   it('draws a question card with its options and Other, not an Allow/Deny approval', () => {
     const html = renderToStaticMarkup(<Item {...props(asked())} />);
@@ -172,6 +172,19 @@ describe('Claude’s questions (AskUserQuestion)', () => {
     // Nothing chosen yet: sending waits until every question has an answer.
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Send answers/);
     expect(renderToStaticMarkup(<Item {...props(asked('allowed'))} />)).toContain('Answered');
+  });
+  it('shows what was chosen once answered, in a window that did not answer too, and nothing for a Skip', () => {
+    const html = renderToStaticMarkup(<Item {...props(asked('allowed', { 'Which colour?': 'Blue', 'Which sizes?': 'S, a tall one' }))} />);
+    expect(html).toContain('Answered'); expect(html).toContain('Your answer: Blue'); expect(html).toContain('Your answer: S, a tall one');
+    // Blue, S and Other are ticked; Red and M are not.
+    expect(html.match(/checked=""/g)).toHaveLength(3); expect(html).toMatch(/<input type="radio" name="q1-0" checked=""\/><span><b>Blue/);
+    const skipped = renderToStaticMarkup(<Item {...props(asked('denied'))} />); expect(skipped).toContain('Skipped'); expect(skipped).not.toContain('Your answer');
+    expect(renderToStaticMarkup(<Item {...props(asked('allowed'))} />)).not.toContain('Your answer');
+  });
+  it('reads an answer back into its choices, with text no option has as Other', () => {
+    const one = { question: 'Which colour?', header: '', multiSelect: false, options: [{ label: 'Red', description: '' }, { label: 'Red, dark', description: '' }] };
+    expect(answeredChoices(one, 'Red, dark')).toEqual(['Red, dark']); expect(answeredChoices(one, 'teal')).toEqual(['\u0000other']); expect(answeredChoices(one, '')).toEqual([]);
+    expect(answeredChoices({ ...one, multiSelect: true }, 'Red, teal')).toEqual(['Red', '\u0000other']);
   });
   it('joins several choices, with Other’s text in its place, as one answer', () => {
     expect(questionAnswer(['S', 'M'], '')).toBe('S, M');

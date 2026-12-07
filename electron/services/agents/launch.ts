@@ -3,7 +3,7 @@ import type { BasicLevel, CustomChannelConfig } from '../../../shared/types';
 import { basicLevel, permissionLevel } from '../../../shared/schemas';
 import { HubError } from '../cli/engine-adapter';
 import type { AcpAgent } from '../chat/acp-stream';
-import { HERMES_COMPACT, HERMES_ID } from '../../../shared/hermes';
+import { HERMES_COMPACT, HERMES_ID, terminalModelArg, HERMES_STEER } from '../../../shared/hermes';
 
 /** An MCP server Trace gives a run (shared memory, the channel tools), as Claude's and Codex's configs name them. */
 export interface McpServer { command: string; args: string[]; env: Record<string, string> }
@@ -21,9 +21,11 @@ export function buildCustomLaunch(input: { definition: AgentDefinition; config: 
   const { definition, config } = input; const args = [...definition.program.args ?? []]; const env: Record<string, string> = { ...definition.env };
   if (definition.permissions) args.push(...definition.permissions[customLevel(definition, config)]);
   if (config.model) {
-    if (!definition.models?.arg) throw new HubError('AGENT_MODEL', `${definition.name} takes no model setting in its terminal. Clear the model in the channel’s settings.`);
+    // The ready-made Hermes takes one even when its saved copy names no models.arg (terminalModelArg).
+    const modelArg = terminalModelArg(definition);
+    if (!modelArg) throw new HubError('AGENT_MODEL', `${definition.name} takes no model setting in its terminal. Clear the model in the channel’s settings.`);
     if (!validModel(config.model)) throw new HubError('AGENT_MODEL', 'That model name can’t be used. Use letters, digits and . : / @ + - _ only.');
-    args.push(...fillArgs(definition.models.arg, { model: config.model }));
+    args.push(...fillArgs(modelArg, { model: config.model }));
   }
   if (config.resumeId) {
     if (!definition.resume) throw new HubError('AGENT_RESUME', `${definition.name} has no resume arguments, so it can’t continue a conversation. Clear the conversation in the channel’s settings.`);
@@ -69,6 +71,6 @@ export function buildAcpLaunch(input: { definition: AgentDefinition; config: Cus
   const env: Record<string, string> = { ...definition.env };
   if (input.instructions && definition.instructions && 'env' in definition.instructions) env[definition.instructions.env] = input.instructions;
   const mcpServers = Object.entries(input.servers).map(([name, server]) => ({ name, command: server.command, args: server.args, env: Object.entries(server.env).map(([key, value]) => ({ name: key, value })) }));
-  // Hermes Agent (docs/hermes.md) compacts with its own `/compress` command, which it lists over ACP, and reports its session's counters as a turn's usage.
-  return { args: [...definition.acp.args], env, agent: { name: definition.name, prefix: 'acp', modes: { ...definition.acp.modes }, allowEdits: true, mcpServers, ...(definition.id === HERMES_ID ? { compactCommand: HERMES_COMPACT, cumulativeUsage: true } : {}) } };
+  // Hermes Agent (docs/hermes.md) compacts with its own `/compress` command, which it lists over ACP, and reports its session's counters as a turn's usage; a message written during its reply joins it (`/steer`).
+  return { args: [...definition.acp.args], env, agent: { name: definition.name, prefix: 'acp', modes: { ...definition.acp.modes }, allowEdits: true, mcpServers, ...(definition.id === HERMES_ID ? { compactCommand: HERMES_COMPACT, cumulativeUsage: true, steer: HERMES_STEER } : {}) } };
 }

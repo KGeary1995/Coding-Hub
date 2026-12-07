@@ -612,8 +612,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await restored.getByRole('article', { name: `Project ${path.basename(projects[0])}`, exact: true }).waitFor();
     await restored.getByRole('button', { name: 'Add project', exact: true }).click();
     await restored.getByLabel('Existing folder path', { exact: true }).fill(projects[0]);
-    await restored.getByRole('button', { name: 'Open this path', exact: true }).click();
-    // Opening a project, the open one too, ends All projects: the channel in the second repository is hidden again.
+    await restored.getByRole('button', { name: 'Add this path', exact: true }).click();
+    // Adding a project (here the open one) lists it and opens nothing (2026-12-07), so All projects stays on; its own menu item turns it off,
+    // and the channel in the second repository is hidden again.
+    await restored.getByRole('status').filter({ hasText: `${path.basename(projects[0])} is the open project, and on your list.` }).waitFor();
+    assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), 'Project All projects');
+    await restored.getByRole('button', { name: /^Project /, exact: false }).first().click(); await restored.getByRole('menuitem', { name: /^All projects/ }).click();
+    await restored.getByRole('button', { name: 'Workspace', exact: true }).click();
     await restored.waitForFunction(() => document.querySelectorAll('.session-tile').length === 2);
     assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
     await restored.getByRole('button', { name: 'Projects', exact: true }).click();
@@ -621,8 +626,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await restored.getByLabel('Project parent folder', { exact: true }).fill(root);
     await restored.getByLabel('New project name', { exact: true }).fill('new-desktop-project');
     await restored.getByLabel('Initialize a Git repository (requires Git)', { exact: true }).uncheck();
-    await restored.getByRole('button', { name: 'Create and open project', exact: true }).click();
-    // It opens (1.46.0: the channels already open stay with their own project instead of moving to it).
+    await restored.getByRole('button', { name: 'Create project', exact: true }).click();
+    // It is listed, and the open project stays open; its card's Open opens it (1.46.0: the channels already open stay with
+    // their own project instead of moving to it).
+    const created = restored.getByRole('article', { name: 'Project new-desktop-project', exact: true });
+    await created.waitFor();
+    assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
+    await created.getByRole('button', { name: 'Open', exact: true }).click();
     await restored.getByRole('button', { name: 'Project new-desktop-project', exact: true }).waitFor();
     // The workspace is saved once changes settle.
     await waitForPage(restored, async (expected) => (await window.codingHub.loadWorkspace()).value.workspace.rootDirectory === expected, path.join(root, 'new-desktop-project'), 'The new project was not saved as the workspace root.');

@@ -34,6 +34,15 @@ export function offeredModels(answer: unknown): string[] {
   return Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : !result.models ? modelOption(result.configOptions) ?? [] : [];
 }
 
+/** An error's code when the agent sends only one (a short identifier in `data.details`); never free text, which could carry anything. */
+const errorCode = (message: Record<string, unknown>) => { const code = text(record(record(message.error).data).details); return /^[a-z][a-z_]{0,39}$/.test(code) ? code : ''; };
+/**
+ * A copy refused because the session was at work. Hermes 0.23.6's gateway branches a session only when it is idle (no turn
+ * running or queued: `require_idle` in persistence/sqlite/authority/_mutation.py), and its ACP `fork_session` does not
+ * catch the refusal, so it arrives as "Internal error" with `session_busy`.
+ */
+const busyCopy = (message: Record<string, unknown>) => errorCode(message) === 'session_busy';
+
 /** An MCP server as ACP's `session/new` takes it (stdio): Trace's shared memory and channel tools for a custom agent. */
 export interface AcpMcpServer { name: string; command: string; args: string[]; env: { name: string; value: string }[] }
 /**
@@ -53,8 +62,10 @@ export interface AcpMcpServer { name: string; command: string; args: string[]; e
  * - `cumulativeUsage`: the prompt response's `usage` is the session's counters so far, not the turn's (as ACP has it), so a
  *   turn's tokens are what they gained. Hermes Agent 0.23.6 sends its agent's session counters there
  *   (acp_adapter/gateway_session_meta.py `turn_usage`); counted as each turn's, a chat's second turn counted the first again.
+ * - `steer`: a message sent during a turn joins it as a prompt of `/<command> <text>`, which the agent answers with the
+ *   line `taken` when it took it in (Hermes Agent, shared/hermes.ts HERMES_STEER); otherwise it goes as the next turn.
  */
-export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; cumulativeUsage?: boolean; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
+export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; cumulativeUsage?: boolean; steer?: { command: string; taken: string }; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
 type Counters = { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null };
 /** What a turn used, from the session's counters now and at the last report: their gain, or all of them when they went down (Hermes built its agent again: a restart, a model switch). */
 export function turnGain(now: Counters, before: Counters | null): Counters {
@@ -104,6 +115,16 @@ export class AcpStream implements ChatStream {
    * message at a time; before, a second prompt started beside the first, whose reply and `done` were then lost.
    */
   private after: (() => void)[] = [];
+  /**
+   * `steer` agents (Hermes): messages sent while a turn runs, in order. Each joins the turn once it has said something
+   * (`heard`): before, Hermes may not have taken the turn in yet and runs the message as the next turn instead, which a Stop
+   * would then cancel in place of the running one (acp_adapter/gateway_server.py `cancel`). `waiting`: not sent (images,
+   * a command, too early, refused, or one behind those), so it goes as the next turn; `steering`: no answer yet; `joined`:
+   * the agent said it took it in. The reply ends once none is left (settle).
+   */
+  private joining: { message: string; images: ChatImage[]; state: 'waiting' | 'steering' | 'joined' }[] = [];
+  /** The turn's own prompt has no answer yet; and why it ended, when an error or Stop ended it (said if the reply goes on). */
+  private prompting = false; private ending: string | null = null;
   /** Read-only at a Round Table: Ask's mode, whatever the level. The mode last asked for, while its answer is awaited. */
   private readOnly = false; private asked: string | null = null;
   /** A loaded conversation's messages as the agent replays them before it answers `session/load` (their text only), for the thread. */
@@ -117,7 +138,7 @@ export class AcpStream implements ChatStream {
   private offers = { load: false, images: false };
   private confirmTimer: ReturnType<typeof setTimeout> | undefined;
   /** The turn under way: the message being streamed (text and thinking), and whether one is running. */
-  private turn = { busy: false, count: 0, messageId: '', text: '', thinking: '', segment: 0 };
+  private turn = { busy: false, count: 0, messageId: '', text: '', thinking: '', segment: 0, heard: false, joined: false };
   /** The agent's own id for the message it streams (ACP's `messageId`) and its text so far. */
   private said = { id: '', text: '' };
   private tools = new Map<string, { title: string; kind: string }>();
@@ -192,7 +213,7 @@ export class AcpStream implements ChatStream {
         const result = record(created.result); const sessionId = created.error ? '' : text(result.sessionId) || resume || '';
         const earlier = (this.replay ?? []).slice(-REPLAYED); this.replay = null;
         if (sessionId && earlier.length) this.emit({ type: 'history', messages: earlier, results: {} });
-        if (!sessionId) return this.fail(fork ? `${name} could not copy this conversation (${this.errorText(created)}).` : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
+        if (!sessionId) return this.fail(fork ? (busyCopy(created) ? `${name} could not copy this conversation: it copies one only between turns, and the chat was still at work. Ask again once its reply ends.` : `${name} could not copy this conversation (${this.errorText(created)}).`) : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
         this.sessionId = sessionId; this.readConfig(result.configOptions);
         const models = record(result.models);
         // An agent with no `models` object whose config options name the model is set through that option (not agy, held to set_model as before).
@@ -216,7 +237,8 @@ export class AcpStream implements ChatStream {
       });
     });
   }
-  private errorText(message: Record<string, unknown>) { return text(record(message.error).message) || 'no answer'; }
+  /** The error's message, with the agent's code when it sends one: Hermes' refusals reach ACP as "Internal error" with only their code (`data.details`, acp's connection.py). */
+  private errorText(message: Record<string, unknown>) { const said = text(record(message.error).message) || 'no answer'; const code = errorCode(message); return code ? `${said}: ${code}` : said; }
   private describe() { return `model ${this.config.model || 'unknown'}, thinking ${this.config.level || 'unknown'}, mode ${this.config.mode || 'unknown'}`; }
   private confirmed() { const mode = this.mode(); return (mode === undefined || this.config.mode === mode) && (!this.model || (this.config.model === this.parts.model && this.config.level === this.parts.level) || this.config.model === this.model); }
   private readConfig(options: unknown) {
@@ -248,49 +270,96 @@ export class AcpStream implements ChatStream {
   private open() { return this.ready && this.asked === null && this.confirmed(); }
   private fail(reason: string) {
     if (this.failed) return; this.failed = reason; clearTimeout(this.confirmTimer);
-    this.emit({ type: 'notice', text: reason });
-    // Messages already waiting end at once, with the reason.
+    // Messages already waiting end at once, with the reason; it is said once (a notice too showed it twice, grey and red).
     const waiting = this.queued.splice(0).length + this.after.splice(0).length;
+    if (!waiting) this.emit({ type: 'notice', text: reason });
     for (let index = 0; index < waiting; index++) this.emit({ type: 'done', isError: true, error: reason });
   }
 
   send(message: string, images: ChatImage[]) {
     if (this.failed) { this.emit({ type: 'done', isError: true, error: this.failed }); return; }
     if (!this.open()) { this.queued.push(() => this.send(message, images)); return; }
+    if (this.turn.busy && this.agent.steer) {
+      if (!this.steerable(message, images)) this.emit({ type: 'notice', text: `${this.agent.name} takes this message once its reply ends${images.length ? ' (it adds only text to a reply under way)' : ''}.` });
+      this.joining.push({ message, images, state: 'waiting' }); this.steer(); return;
+    }
     if (this.turn.busy) { this.after.push(() => this.send(message, images)); return; }
+    this.begin(message, images);
+  }
+  /** Whether a turn went out (an image-only message to an agent without images ends at once, with no turn). */
+  private begin(message: string, images: ChatImage[]): boolean {
     // An agent that does not take images gets the text, and the thread says so.
-    if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return; } }
+    if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return false; } }
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
-    this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0 }; this.said = { id: '', text: '' }; this.drifts = 0; this.answered = null;
+    this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0, heard: false, joined: false }; this.prompting = true; this.said = { id: '', text: '' }; this.drifts = 0; this.answered = null;
     const count = this.turn.count; const sessionId = this.sessionId!;
     this.request('session/prompt', { sessionId, prompt }, (response) => {
-      this.options.onTurn?.(sessionId, false);
-      if (count !== this.turn.count) return;
-      this.flush(); this.turn.busy = false;
-      // Approvals the turn left open no longer belong to anything: withdrawn (cancelled), so the person is not asked about a turn that is over.
-      for (const requestId of [...this.approvals.keys()]) { const pending = this.approvals.get(requestId)!; this.approvals.delete(requestId); this.line({ jsonrpc: '2.0', id: pending.id, result: { outcome: { outcome: 'cancelled' } } }); this.emit({ type: 'permission-done', requestId }); }
-      // A mode asked for during the turn (a table's roles, the person's level) is set before the next one.
-      this.applyMode();
-      const result = record(response.result); const stop = text(result.stopReason);
-      // The turn's tokens, when the agent reports them (the prompt response's `usage`; agy's are read from its files).
-      const used = record(result.usage); const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-      if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) {
-        const reported: Counters = { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) };
-        // Counters that went down, or an agent built again (its model calls counted anew), start the count again.
-        const tokens = !this.agent.cumulativeUsage ? reported : this.baseline ? turnGain(reported, this.rebuilt ? null : this.counters) : null;
-        if (this.agent.cumulativeUsage) { this.counters = reported; this.baseline = true; this.rebuilt = false; }
-        // The model that answered (Hermes' gateway), else the one the session reports it is on.
-        const model = this.answered?.model || this.config.model;
-        if (tokens) this.emit({ type: 'agent-usage', tokens, ...(model ? { model } : {}) });
-      }
-      if (response.error) this.emit({ type: 'done', isError: true, error: `${this.agent.name}: ${this.errorText(response)}` });
-      else if (stop === 'cancelled') this.emit({ type: 'done', isError: true, error: 'Stopped.' });
-      else if (stop === 'refusal') this.emit({ type: 'done', isError: true, error: `${this.agent.name} refused to answer.` });
-      else this.emit({ type: 'done', isError: false, error: null });
-      // The next message sent during the turn goes now (one at a time: the rest wait behind it).
-      this.after.shift()?.();
+      if (count !== this.turn.count) { this.options.onTurn?.(sessionId, false); return; }
+      this.prompting = false; this.ended(sessionId, response);
     });
-    this.options.onTurn?.(sessionId, true);
+    this.options.onTurn?.(sessionId, true); return true;
+  }
+  /** A prompt's answer: the turn's own, or a message's `/steer` the agent ran as a turn of its own (no turn was left to join). */
+  private ended(sessionId: string, response: Record<string, unknown>) {
+    this.flush();
+    const result = record(response.result); const stop = text(result.stopReason);
+    // The turn's tokens, when the agent reports them (the prompt response's `usage`; agy's are read from its files).
+    const used = record(result.usage); const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) {
+      const reported: Counters = { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) };
+      // Counters that went down, or an agent built again (its model calls counted anew), start the count again.
+      const tokens = !this.agent.cumulativeUsage ? reported : this.baseline ? turnGain(reported, this.rebuilt ? null : this.counters) : null;
+      if (this.agent.cumulativeUsage) { this.counters = reported; this.baseline = true; this.rebuilt = false; }
+      // The model that answered (Hermes' gateway), else the one the session reports it is on.
+      const model = this.answered?.model || this.config.model;
+      if (tokens) this.emit({ type: 'agent-usage', tokens, ...(model ? { model } : {}) });
+    }
+    const error = response.error ? `${this.agent.name}: ${this.errorText(response)}` : stop === 'cancelled' ? 'Stopped.' : stop === 'refusal' ? `${this.agent.name} refused to answer.` : null;
+    // Hermes drops a stopped turn's steers it has not yet passed to its model (agent/interrupt_control.py `clear_interrupt`), and Trace cannot tell which.
+    if (stop === 'cancelled' && this.turn.joined) this.emit({ type: 'notice', text: `${this.agent.name} may not have read the message you sent during its reply. Send it again if it is not answered.` });
+    if (error) this.ending = error;
+    this.settle(sessionId);
+  }
+  /** The reply ends once the turn and every message sent during it have their answers; messages no turn took go on as the next turn (as Codex's do). */
+  private settle(sessionId: string) {
+    if (this.prompting || this.joining.some((entry) => entry.state !== 'waiting')) return;
+    this.turn.busy = false;
+    // Approvals the turn left open no longer belong to anything: withdrawn (cancelled), so the person is not asked about a turn that is over.
+    for (const requestId of [...this.approvals.keys()]) { const pending = this.approvals.get(requestId)!; this.approvals.delete(requestId); this.line({ jsonrpc: '2.0', id: pending.id, result: { outcome: { outcome: 'cancelled' } } }); this.emit({ type: 'permission-done', requestId }); }
+    // A mode asked for during the turn (a table's roles, the person's level) is set before the next one.
+    this.applyMode();
+    const left = this.joining.splice(0); const error = this.ending; this.ending = null;
+    if (left.length) {
+      // The turn that ended stays open for Hermes' record (hermes-turns.json) only while a new one takes its place.
+      if (this.failed) { this.options.onTurn?.(sessionId, false); this.emit({ type: 'done', isError: true, error: this.failed }); return; }
+      if (error) this.emit({ type: 'notice', text: `${error} ${this.agent.name} goes on with the message you sent since.` });
+      const go = () => { if (!this.begin(left.map((entry) => entry.message).filter(Boolean).join('\n\n'), left.flatMap((entry) => entry.images))) this.options.onTurn?.(sessionId, false); };
+      if (this.open()) go(); else this.queued.push(go);
+      return;
+    }
+    this.options.onTurn?.(sessionId, false);
+    this.emit(error ? { type: 'done', isError: true, error } : { type: 'done', isError: false, error: null });
+    // The next message sent during the turn goes now (one at a time: the rest wait behind it).
+    this.after.shift()?.();
+  }
+  /** Whether a message can join a turn: text only (Hermes runs `/steer` only without images), not a command of its own. */
+  private steerable(message: string, images: ChatImage[]) { return Boolean(this.agent.steer && this.commands.has(this.agent.steer.command) && !images.length && message.trim() && !message.trimStart().startsWith('/')); }
+  /** Sends the messages waiting to join the running turn, in order, once it has said something; one that cannot join keeps those behind it for the next turn. */
+  private steer() {
+    const steer = this.agent.steer; const sessionId = this.sessionId;
+    if (!steer || !sessionId || !this.prompting || !this.turn.heard) return;
+    for (const entry of this.joining) {
+      if (entry.state !== 'waiting') continue; if (!this.steerable(entry.message, entry.images)) break;
+      entry.state = 'steering';
+      this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: `/${steer.command} ${entry.message.trim()}` }] }, (response) => {
+        const joined = entry.state === 'joined';
+        // Refused while the turn runs: it goes as the next turn. Taken: the turn answers it. Neither: Hermes found no turn of
+        // Trace's to join and ran it as the next one, whose reply streamed as this one's (an error then is that turn's, never sent again).
+        if (response.error && !joined && this.prompting) { entry.state = 'waiting'; this.settle(sessionId); return; }
+        this.joining.splice(this.joining.indexOf(entry), 1);
+        if (joined) this.settle(sessionId); else this.ended(sessionId, response);
+      });
+    }
   }
   /**
    * Compacts the conversation as a turn of its own (from 1.47, for a Round Table seat's handoff): agy runs a prompt of
@@ -404,6 +473,14 @@ export class AcpStream implements ChatStream {
     }
     if (this.replay && (kind === 'user_message_chunk' || kind === 'agent_message_chunk')) { this.replayed(kind === 'user_message_chunk' ? 'user' : 'assistant', text(record(update.content).text)); return; }
     if (!this.turn.busy) return;
+    // The agent's line saying it took a message into the turn (`steer`'s `taken`, with the message's start) is not part of the reply.
+    const taken = this.agent.steer?.taken; const steering = this.joining.filter((entry) => entry.state === 'steering');
+    if (kind === 'agent_message_chunk' && taken && steering.length) {
+      const said = text(record(update.content).text);
+      if (said.startsWith(taken)) { const shown = said.slice(taken.length).trim().replace(/\.\.\.$/, ''); (steering.find((entry) => entry.message.trim().startsWith(shown)) ?? steering[0]).state = 'joined'; this.turn.joined = true; return; }
+    }
+    // The turn has said something, so the agent has taken it in: messages sent meanwhile can join it.
+    if (!this.turn.heard && this.prompting && (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk' || kind === 'tool_call')) { this.turn.heard = true; this.steer(); }
     if (kind === 'agent_message_chunk') { const piece = this.newPart(text(update.messageId), text(record(update.content).text)); if (piece) { this.turn.text += piece; this.emit({ type: 'delta', messageId: this.messageId(), text: piece }); } return; }
     if (kind === 'agent_thought_chunk') { this.turn.thinking += text(record(update.content).text); return; }
     if (kind === 'tool_call') {

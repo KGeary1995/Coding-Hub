@@ -81,5 +81,7 @@ describe('the Projects page', () => {
   it('shows the add forms at once when there is no project yet', () => {
     const html = renderToStaticMarkup(<ProjectsPanel />);
     expect(html).toContain('Existing folder path'); expect(html).toContain('Load GitHub repositories'); expect(html).toContain('No projects yet'); expect(html).not.toContain('Search projects');
+    // Adding lists a project without opening it (addProject), so the forms say add, not open.
+    expect(html).toContain('<h2>Add a folder on this computer</h2>'); expect(html).toContain('>Add this path</button>'); expect(html).toContain('Create project</button>'); expect(html).not.toContain('and open');
   });
 });

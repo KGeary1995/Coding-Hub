@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ManagedWorktree } from '../../shared/project-tools';
-import { cleanUpWorktrees, GIT_FRESH_MS, hideProject, loadProjectGit, showProject, useProjectGit } from './project-actions';
+import { addProject, cleanUpWorktrees, GIT_FRESH_MS, hideProject, loadProjectGit, showProject, useProjectGit } from './project-actions';
 import { useHubStore } from '../state/hub-store';
+import { useWorkspaceStore } from '../state/workspace-store';
 
 const tree = (id: string): ManagedWorktree => ({ id, repository: '/app', directory: `/trees/${id}`, branch: `coding-hub/${id}`, createdAt: '' });
 
@@ -27,6 +28,14 @@ describe('Projects page actions', () => {
     useHubStore.getState().setPreferences({ ...useHubStore.getState().preferences, recentProjects: ['/a'], hiddenProjects: ['/b', 'github:me/x'] });
     await showProject('/b'); expect(saved.at(-1)).toEqual({ action: 'update-preferences', changes: { hiddenProjects: ['github:me/x'], recentProjects: ['/b', '/a'] } });
     await showProject('github:me/x'); expect(saved.at(-1)).toEqual({ action: 'update-preferences', changes: { hiddenProjects: [] } });
+  });
+  it('adds a project first among the recent ones and off the hidden list, without opening it or marking it opened', async () => {
+    const saved: unknown[] = [];
+    vi.stubGlobal('window', { codingHub: { hub: async (request: { changes: object }) => { saved.push(request); return { ok: true, value: { ...useHubStore.getState().preferences, ...request.changes } }; } } });
+    useWorkspaceStore.setState({ rootDirectory: '/open' }); useHubStore.getState().setPreferences({ ...useHubStore.getState().preferences, recentProjects: ['/open', '/b'], hiddenProjects: ['C:/Code/New', 'github:me/x'] });
+    await addProject('c:\\code\\new'); expect(saved.at(-1)).toEqual({ action: 'update-preferences', changes: { recentProjects: ['c:\\code\\new', '/open', '/b'], hiddenProjects: ['github:me/x'] } });
+    await addProject('/b'); expect(saved.at(-1)).toEqual({ action: 'update-preferences', changes: { recentProjects: ['/b', 'c:\\code\\new', '/open'] } });
+    expect(useWorkspaceStore.getState().rootDirectory).toBe('/open');
   });
   it('reads Git for folders not read yet, a dozen a request, and marks unanswered ones as unavailable', async () => {
     const asked: string[][] = [];

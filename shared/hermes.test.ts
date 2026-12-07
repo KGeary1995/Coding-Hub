@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hermesTerminalNote, isHermesChat, isHermesConfig, matchModel, mentionName, modelMatchProblem, modelOptions, modelProvider, modelSeatName, typedMention } from './hermes';
+import { HERMES_MODEL_ARG, hermesTerminalNote, isHermesChat, isHermesConfig, matchModel, mentionName, modelMatchProblem, modelOptions, modelProvider, modelSeatName, terminalModelArg, typedMention } from './hermes';
 import { builtInRate, modelCore } from './model-prices';
 
 /** Part of the list Hermes Agent 0.23.6 offered over ACP on 2026-12-06 (96 models). */
@@ -46,4 +46,12 @@ describe('Hermes model names', () => {
     expect(hermesTerminalNote(undefined)).toMatch(/^Hermes edits files without asking in a terminal, at Ask too.*Hermes chat/); expect(hermesTerminalNote('edits')).toMatch(/at Allow edits too/); expect(hermesTerminalNote('full')).toBeNull();
   });
   it('names a seat by the model as typed', () => { expect(modelSeatName('Hermes', 'Opus-5.5')).toBe('Hermes · Opus 5.5'); });
+});
+
+describe('Hermes terminal model', () => {
+  it('takes a model with -m for the ready-made id, a definition’s own models.arg first, and none for other agents', () => {
+    expect(terminalModelArg({ id: 'hermes', models: {}, acp: { args: ['acp'] } })).toEqual(['-m', '{model}']); expect(HERMES_MODEL_ARG).toEqual(['-m', '{model}']);
+    expect(terminalModelArg({ id: 'hermes', models: { arg: ['--model', '{model}'] }, acp: { args: ['acp'] } })).toEqual(['--model', '{model}']);
+    expect(terminalModelArg({ id: 'hermes', models: {} })).toBeNull(); expect(terminalModelArg({ id: 'aider', models: {}, acp: { args: ['acp'] } })).toBeNull();
+  });
 });

@@ -9,6 +9,7 @@ import type { SeatDuty } from '../../../shared/table-seats';
 import { joinNames, seatViews, type SeatColour, type SeatView } from './seat-view';
 import { SIGNAL_INSTRUCTION } from '../../../shared/task-signal';
 import { useDraft } from '../../state/drafts';
+import { HERMES_ID } from '../../../shared/hermes';
 
 /**
  * The parts of a chat thread shared by the desktop's chat channels and the phone: messages, tool cards, approvals and
@@ -103,6 +104,11 @@ export type Answer = (allow: boolean, allowEdits?: boolean, answers?: Record<str
 /** One question's answer: the options chosen (with Other's text in its place), joined as Claude Code's own does for several. */
 export const questionAnswer = (chosen: readonly string[], other: string) => chosen.map((label) => label === OTHER ? other.trim() : label).filter(Boolean).join(', ').slice(0, MAX_ANSWER_TEXT);
 const OTHER = '\u0000other';
+/** The choices an answer names (questionAnswer read back), ticked in a window that did not answer; text no option has is Other's. */
+export function answeredChoices(question: ChatQuestion, answer: string): string[] {
+  if (!answer) return []; const labels = question.options.map((option) => option.label); const parts = question.multiSelect ? answer.split(', ') : [answer];
+  const named = labels.filter((label) => parts.includes(label)); return parts.some((part) => !labels.includes(part)) ? [...named, OTHER] : named;
+}
 
 /**
  * Claude's questions (AskUserQuestion): each with its options, one or several, and Other to type an answer. Sending
@@ -116,13 +122,17 @@ export function Questions({ item, questions, agent, answer }: { item: Extract<Ch
   const answers = questions.map((_question, index) => questionAnswer(chosen[index], other[index]));
   const ready = answers.every(Boolean);
   const send = () => { if (ready) answer(true, false, Object.fromEntries(questions.map((question, index) => [question.question, answers[index]]))); };
+  // Once answered: what was chosen, as the thread has it (from any window), or this window's own picks from a Trace that does not send them.
+  const given = item.answer === 'allowed' ? questions.map((question, index) => item.answers ? item.answers[question.question] ?? '' : answers[index]) : null;
+  const ticked = (index: number) => given && !chosen[index].length ? answeredChoices(questions[index], given[index]) : chosen[index];
   return <div className={`chat-permission chat-questions ${item.answer ?? 'open'}`} role={item.answer ? undefined : 'alert'}>
     <p><strong>{agent} asks you {questions.length > 1 ? `${questions.length} questions` : 'a question'}</strong></p>
     {questions.map((question, index) => { const many = question.multiSelect; const name = `${item.id}-${index}`; return <fieldset key={index} className="chat-question" disabled={Boolean(item.answer)}>
       <legend>{question.header && <span className="chat-question-header">{question.header}</span>}{question.question}</legend>
-      {question.options.map((option) => <label key={option.label} className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={chosen[index].includes(option.label)} onChange={() => pick(index, option.label, many)} /><span><b>{option.label}</b>{option.description && <small>{option.description}</small>}</span></label>)}
-      <label className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={chosen[index].includes(OTHER)} onChange={() => pick(index, OTHER, many)} /><span><b>Other</b></span></label>
+      {question.options.map((option) => <label key={option.label} className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={ticked(index).includes(option.label)} onChange={() => pick(index, option.label, many)} /><span><b>{option.label}</b>{option.description && <small>{option.description}</small>}</span></label>)}
+      <label className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={ticked(index).includes(OTHER)} onChange={() => pick(index, OTHER, many)} /><span><b>Other</b></span></label>
       {chosen[index].includes(OTHER) && <input className="chat-question-other" aria-label={`Your answer to: ${question.question}`} placeholder="Type your answer" maxLength={MAX_ANSWER_TEXT} value={other[index]} onChange={(event) => { const value = event.target.value; setOther((current) => current.map((text, at) => at === index ? value : text)); }} onKeyDown={(event) => { if (event.key === 'Enter') send(); }} />}
+      {given?.[index] && <p className="chat-question-answer">Your answer: {given[index]}</p>}
     </fieldset>; })}
     {item.answer ? <p className="chat-permission-answer">{item.answer === 'allowed' ? 'Answered' : item.answer === 'denied' ? 'Skipped' : 'No longer waiting'}</p>
       : <div className="chat-permission-actions">
@@ -156,10 +166,11 @@ export function Permission({ item, agent, engine, answer }: { item: Extract<Chat
 
 /**
  * Whether a message can be sent while the agent replies: Claude Code takes it into the reply under way (1.56.0,
- * ClaudeStream.waiting), Codex into its running turn (turn/steer, CodexStream.steered). Gemini and custom agents answer
- * one message at a time, so theirs waits in the box.
+ * ClaudeStream.waiting), Codex into its running turn (turn/steer, CodexStream.steered), Hermes Agent (`agentId`) into its
+ * running turn too (`/steer`, AcpStream.joining). Gemini and other custom agents answer one message at a time, so theirs
+ * waits in the box.
  */
-export const joinsReply = (engine: SeatEngine) => engine === 'claude' || engine === 'codex';
+export const joinsReply = (engine: SeatEngine, agentId?: string) => engine === 'claude' || engine === 'codex' || (engine === 'custom' && agentId === HERMES_ID);
 /** Whether a message written while the agent waits for an approval declines it and says why: Claude alone takes a reason (`answer`'s `reason`). */
 export const declinesWithMessage = (engine: SeatEngine) => engine === 'claude';
 /** `custom`: a custom agent's own name is used where its session is known (agentLabel). */

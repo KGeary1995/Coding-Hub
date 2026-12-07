@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bot as BotIcon, FolderOpen, History, MessageSquare, Pause, Play, Plus, Settings2, Trash2 } from 'lucide-react';
-import { BOT_COLORS, BOT_HOOK_PORT, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput } from '../../shared/bots';
+import { Bot as BotIcon, FolderOpen, History, MessageSquare, Pause, Play, Plus, Settings2, Sparkles, Trash2 } from 'lucide-react';
+import { BOT_COLORS, BOT_HOOK_PORT, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
+import type { BotLearningView, LearnedItem } from '../../shared/bot-learning';
 import { cronOf, describeCron, nextCron, parseCron, pickOf, validZone, type CronPick } from '../../shared/cron';
 import { workbench } from '../runtime/workbench';
 import { openBotChat } from '../runtime/bot-run';
@@ -54,7 +55,20 @@ export function BotsPanel() {
   const [data, setData] = useState<BotData>({ bots: [], pausedAll: false, runnerRoutines: false }); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [bot, setBot] = useState<BotForm | null>(null); const [routine, setRoutine] = useState<{ botId: string; form: RoutineForm; engine: BotEngine['engine'] } | null>(null);
   const [secret, setSecret] = useState<BotSaved['secret'] | null>(null); const [runs, setRuns] = useState<{ bot: BotView; runs: BotRun[] } | null>(null); const [removing, setRemoving] = useState<string | null>(null);
-  const refresh = () => workbench<BotData>({ action: 'bot-list' }).then(setData).catch((e: Error) => setError(e.message));
+  const refresh = () => workbench<BotData>({ action: 'bot-list' }).then((value) => { setData(value); return value; }).catch((e: Error) => { setError(e.message); return null; });
+  /** What a bot learned (docs/bots.md, section 12): shown under its settings; `offer` is a skill being reviewed before it is saved. */
+  const [learned, setLearned] = useState<{ botId: string; view: BotLearningView } | null>(null); const [offer, setOffer] = useState<{ botId: string; name: string; routineId: string; routine: string; skill: BotSkill } | null>(null);
+  const openLearned = (botId: string) => workbench<BotLearningView>({ action: 'bot-learning', botId }).then((view) => setLearned({ botId, view })).catch((e: Error) => setError(e.message));
+  const learn = async (request: Parameters<typeof workbench>[0] & { botId: string }) => {
+    setBusy(true); setError('');
+    try {
+      const view = await workbench<BotLearningView>(request); setLearned({ botId: request.botId, view });
+      // A learned skill changes the bot's skills: an open settings form takes them, so saving it does not put the old ones back.
+      const fresh = await refresh(); const saved = fresh?.bots.find((item) => item.id === request.botId);
+      if (saved) setBot((form) => form?.id === saved.id ? { ...form, skills: saved.skills } : form); return true;
+    } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
+  };
+  const review = (view: Pick<BotView, 'id' | 'name'>, routineId: string, routine: string, skill: BotSkill) => setOffer({ botId: view.id, name: view.name, routineId, routine, skill });
   useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 30000); const unsubscribe = window.codingHub?.onBotsChanged?.(() => void refresh()); return () => { clearInterval(timer); unsubscribe?.(); }; }, []);
   const act = async (request: Parameters<typeof workbench>[0], after?: (value: BotData & Partial<BotSaved>) => void) => {
     setBusy(true); setError(''); try { const value = await workbench<BotData & Partial<BotSaved>>(request); setData(value); after?.(value); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
@@ -80,6 +94,13 @@ export function BotsPanel() {
       <p className="ui-hint">POST to <code>{data.webhook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}{secret.path}</code> from this computer, or, with Phone access on, the same path at this computer’s Tailscale address. Sign with <code>X-Trace-Timestamp</code> (Unix seconds) and <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>.</p>
       <button type="button" className="button secondary small" onClick={() => setSecret(null)}>I have copied it</button></div>}
     {bot && <BotEditor form={bot} setForm={setBot} agents={chatAgents.map((agent) => ({ id: agent.id, name: agent.look.name }))} busy={busy} onSave={saveBot} onCancel={() => setBot(null)} />}
+    {offer && <SkillOfferEditor name={offer.name} routine={offer.routine} skill={offer.skill} setSkill={(skill) => setOffer({ ...offer, skill })} busy={busy}
+      onSave={() => void learn({ action: 'bot-skill-save', botId: offer.botId, routineId: offer.routineId, skill: offer.skill }).then((done) => { if (done) setOffer(null); })}
+      onDismiss={() => void learn({ action: 'bot-skill-dismiss', botId: offer.botId, routineId: offer.routineId }).then((done) => { if (done) setOffer(null); })} onCancel={() => setOffer(null)} />}
+    {bot?.id && learned?.botId === bot.id && <LearnedList name={bot.name} view={learned.view} busy={busy} onSwitch={(on) => void learn({ action: 'bot-learning-switch', botId: learned.botId, on })}
+      onApprove={(item) => void learn({ action: 'bot-learning-approve', botId: learned.botId, id: item.id })} onUndo={(item) => void learn({ action: 'bot-learning-undo', botId: learned.botId, id: item.id })}
+      onDismiss={(item) => void learn(item.status === 'offered' ? { action: 'bot-skill-dismiss', botId: learned.botId, routineId: item.routineId } : { action: 'bot-learning-dismiss', botId: learned.botId, id: item.id })}
+      onReview={(item) => { if (item.skill) review({ id: learned.botId, name: bot.name }, item.routineId, item.routine, item.skill); }} />}
     {routine && <RoutineEditor form={routine.form} engine={routine.engine} hook={data.webhook} setForm={(form) => setRoutine({ ...routine, form })} busy={busy} onSave={saveRoutine} onCancel={() => setRoutine(null)} />}
     {!data.bots.length && !bot && <p className="ui-hint">No bots yet. A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning.</p>}
     <div className="bots-roster">{data.bots.map((view) => <article key={view.id} className="ui-card bot-card" aria-label={view.name}>
@@ -87,10 +108,11 @@ export function BotsPanel() {
         <small>{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
         <span className={`ui-badge ${view.state === 'running' ? 'accent' : view.state === 'paused' ? 'neutral' : view.state === 'held' ? 'warning' : 'success'}`}>{STATE[view.state]}</span></div>
       <p className="ui-hint">{view.lastRun ? `Last run ${when(view.lastRun.endedAt ?? view.lastRun.at)}: ${RESULT[view.lastRun.result]}.` : 'No runs yet.'} {view.nextAt ? `Next: ${when(view.nextAt)}.` : ''}</p>
+      <BotLearningNote view={view} onOpen={() => { setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
       <div className="bot-card-actions">
         {botHasChat(view.engine.engine) && <button type="button" className="button primary small" onClick={() => open(view)}><MessageSquare aria-hidden="true" />Open chat</button>}
         <button type="button" className="quiet-button small" disabled={busy} onClick={() => void act({ action: 'bot-pause', id: view.id, paused: !view.paused })}>{view.paused ? <><Play aria-hidden="true" />Resume</> : <><Pause aria-hidden="true" />Pause</>}</button>
-        <button type="button" className="quiet-button small" onClick={() => setBot({ ...view, factsText: view.facts.join('\n') })}><Settings2 aria-hidden="true" />Settings</button>
+        <button type="button" className="quiet-button small" onClick={() => { setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }}><Settings2 aria-hidden="true" />Settings</button>
         <button type="button" className="quiet-button small" onClick={() => void history(view)}><History aria-hidden="true" />Runs</button>
         {removing === view.id ? <ConfirmStep question="Delete this bot and its routines? Its chat channel and memory notes stay." action="Delete bot" busy={busy} onCancel={() => setRemoving(null)} onConfirm={() => { setRemoving(null); void act({ action: 'bot-delete', id: view.id }); }} />
           : <button type="button" className="icon-button" aria-label={`Delete ${view.name}`} disabled={busy} onClick={() => setRemoving(view.id)}><Trash2 size={14} aria-hidden="true" /></button>}
@@ -114,6 +136,49 @@ export function BotsPanel() {
         {run.summary && <details><summary>Answer</summary><p className="bot-run-summary">{run.summary}</p></details>}</span></li>)}</ul>}
     </section>}
   </section>;
+}
+
+/** On a bot's card: lessons waiting for the person, and each skill offered, "Save how <bot> does <routine> as a skill?". */
+export function BotLearningNote({ view, onOpen, onReview }: { view: Pick<BotView, 'name' | 'learning'>; onOpen: () => void; onReview: (offer: NonNullable<BotView['learning']>['offers'][number]) => void }) {
+  const learning = view.learning; if (!learning || !learning.pending && !learning.offers.length) return null;
+  return <div className="bot-learned-note">
+    {learning.pending > 0 && <p className="ui-hint"><Sparkles size={14} aria-hidden="true" /> {learning.pending === 1 ? '1 lesson waits' : `${learning.pending} lessons wait`} for you to approve. <button type="button" className="quiet-button small" onClick={onOpen}>What it learned</button></p>}
+    {learning.offers.map((offered) => <p key={offered.routineId} className="ui-hint"><Sparkles size={14} aria-hidden="true" /> Save how {view.name} does “{offered.routine}” as a skill? <button type="button" className="button secondary small" onClick={() => onReview(offered)}>Review skill</button></p>)}
+  </div>;
+}
+const LEARNED_KIND: Record<LearnedItem['kind'], string> = { lesson: 'Lesson', skill: 'Skill' };
+const LEARNED_STATUS: Record<LearnedItem['status'], [string, string]> = { saved: ['In effect', 'success'], pending: ['Waiting for you', 'warning'], offered: ['Offered', 'accent'], undone: ['Undone', 'neutral'] };
+/**
+ * "What <bot> learned" (docs/bots.md, section 12): every lesson, waiting lesson, offered skill and learned skill, with the
+ * run it came from, its date and kind; Undo, Approve and Dismiss. The text was screened on the host before it came here.
+ */
+export function LearnedList({ name, view, busy, onSwitch, onApprove, onDismiss, onUndo, onReview }: { name: string; view: BotLearningView; busy: boolean; onSwitch: (on: boolean) => void; onApprove: (item: LearnedItem) => void; onDismiss: (item: LearnedItem) => void; onUndo: (item: LearnedItem) => void; onReview: (item: LearnedItem) => void }) {
+  return <section className="ui-card bot-learned" aria-label={`What ${name} learned`}>
+    <div className="ui-card-head"><Sparkles aria-hidden="true" /><h2>What {name} learned</h2></div>
+    <label className="ui-check"><input type="checkbox" checked={view.on} disabled={busy} onChange={(e) => onSwitch(e.target.checked)} />Learn from runs</label>
+    <p className="ui-hint">Each routine run may end with up to 3 lessons, saved as notes in {name}’s memory. Lessons from GitHub or a webhook wait here for you first. After 3 clean runs of a routine, {name} offers to keep how it does it as a skill. Learning never changes its permissions, folder, apps or routines.</p>
+    {!view.items.length ? <p className="ui-hint">Nothing learned yet.</p> : <ul className="ui-list">{view.items.map((item) => { const [status, tone] = LEARNED_STATUS[item.status]; return <li key={item.id} className="ui-row">
+      <span className="ui-row-main"><strong>{LEARNED_KIND[item.kind]} · {item.routine} <span className={`ui-badge ${tone}`}>{status}</span></strong>
+        <small>{when(item.at)}{item.run ? ` · from the run of ${when(item.run.at)}` : ''}</small>
+        <p className="bot-run-summary">{item.skill && item.status !== 'offered' ? `${item.skill.name}: ${item.text}` : item.text}</p></span>
+      <span className="scheduled-job-actions">
+        {item.status === 'saved' && <button type="button" className="quiet-button small" disabled={busy} onClick={() => onUndo(item)}>Undo</button>}
+        {item.status === 'pending' && <button type="button" className="button secondary small" disabled={busy} onClick={() => onApprove(item)}>Approve</button>}
+        {item.status === 'offered' && <button type="button" className="button secondary small" disabled={busy} onClick={() => onReview(item)}>Review skill</button>}
+        {(item.status === 'pending' || item.status === 'offered') && <button type="button" className="quiet-button small" disabled={busy} onClick={() => onDismiss(item)}>Dismiss</button>}
+      </span></li>; })}</ul>}
+  </section>;
+}
+/** A skill offered from a routine's clean runs: its full text, to edit before it is saved (docs/bots.md, section 12). */
+export function SkillOfferEditor({ name, routine, skill, setSkill, busy, onSave, onDismiss, onCancel }: { name: string; routine: string; skill: BotSkill; setSkill: (skill: BotSkill) => void; busy: boolean; onSave: () => void; onDismiss: () => void; onCancel: () => void }) {
+  return <form className="ui-card bot-editor" aria-label={`Skill from ${routine}`} onSubmit={(e) => { e.preventDefault(); onSave(); }}>
+    <h2>Save how {name} does “{routine}” as a skill?</h2>
+    <p className="ui-hint">Drafted from the routine’s instruction and what its runs taught. It joins {name}’s skills (part of its instructions) and replaces a skill of the same name; Undo puts back what was there.</p>
+    <label className="ui-field">Name<input aria-label="Skill name" required maxLength={80} value={skill.name} onChange={(e) => setSkill({ ...skill, name: e.target.value })} /></label>
+    <label className="ui-field">When to use it<input aria-label="Skill use" maxLength={500} value={skill.description} onChange={(e) => setSkill({ ...skill, description: e.target.value })} /></label>
+    <label className="ui-field">The skill’s steps and rules<textarea aria-label="Skill text" required rows={8} maxLength={20000} value={skill.instructions} onChange={(e) => setSkill({ ...skill, instructions: e.target.value })} /></label>
+    <div className="ui-actions"><button className="button primary" disabled={busy || !skill.name.trim() || !skill.instructions.trim()}>Save skill</button><button type="button" className="quiet-button" disabled={busy} onClick={onDismiss}>Dismiss</button><button type="button" className="quiet-button" onClick={onCancel}>Cancel</button></div>
+  </form>;
 }
 
 export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { form: BotForm; setForm: (form: BotForm) => void; agents: { id: string; name: string }[]; busy: boolean; onSave: () => void; onCancel: () => void }) {

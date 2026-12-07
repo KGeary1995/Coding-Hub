@@ -7,6 +7,8 @@ import { BotService, type SealedSpawn } from './services/bots/service';
 import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
+import { liveTitles } from '../shared/bot-learning';
+import type { MemoryNote } from '../shared/hub';
 import { remoteBots } from './services/remote/phone-data';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { spawnChatProcess } from './services/chat/chat-process';
@@ -466,6 +468,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (envelope.event.type === 'done' && !envelope.event.isError) checkEvent('turn-ended', envelope.sessionId);
   // A routine run sent to a bot's chat ends with that chat's reply (docs/bots.md, section 4).
   if (envelope.event.type === 'done') try { bots?.chatEvent(envelope.sessionId, 'done', envelope.event.isError); } catch { hostHealth?.record('bots-event-failed'); }
+  // Its text, for the routine run's summary and its lessons (docs/bots.md, section 12): only a bot's chat or a task routine's channel keeps it.
+  if (envelope.event.type === 'assistant') try { bots?.chatEvent(envelope.sessionId, 'assistant', false, envelope.event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n')); } catch { hostHealth?.record('bots-event-failed'); }
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
   // Phones and linked computers following the channel get it too.
   try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
@@ -555,7 +559,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     if (config.engine === 'claude' && info.supportsMcpConfig) try { args = withBotApps(args, bot.apps, path.join(storageRoot, 'bots', bot.id)); } catch { /* Started without its apps. */ }
     launch.args.splice(0, launch.args.length, ...args);
   }
-}), abandonLaunch: (run) => { attention.unregister(run.runId); channelTools.unregister(run.runId); const file = channelToolFiles.get(run.runId); if (file) { channelToolFiles.delete(run.runId); fs.rm(file, { force: true }, () => {}); } hub?.telemetry?.abandon(run.runId); autoMemory?.abandon(run.runId); }, onSeated: (runIds) => autoMemory?.seated(runIds), onStarted: (run, config, owner) => {
+}), abandonLaunch: (run) => { attention.unregister(run.runId); channelTools.unregister(run.runId); const file = channelToolFiles.get(run.runId); if (file) { channelToolFiles.delete(run.runId); fs.rm(file, { force: true }, () => {}); } hub?.telemetry?.abandon(run.runId); autoMemory?.abandon(run.runId); }, onSeated: (runIds) => autoMemory?.seated(runIds), onDenied: (sessionId) => { try { bots?.chatDenied(sessionId); } catch { hostHealth?.record('bots-event-failed'); } }, onStarted: (run, config, owner) => {
   runOwners.set(run.runId, owner);
   try { storage?.beginRun(run, config); }
   catch { reportStorageError('This run could not be recorded in local history. The CLI session is still available.'); }
@@ -1315,8 +1319,9 @@ else app.whenReady().then(() => {
       return { done, stop };
     },
     runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
-    memoryTitles: (key) => (hub?.memory.list(key) ?? []).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((note) => note.title),
-    writeMemory: (key, title, content) => { if (!hub) return; refuseDataWrite(); hub.execute({ action: 'memory-write', project: key, title: title.slice(0, 200), content: content.slice(0, 60000), author: 'human' }); },
+    // A superseded note (a retired lesson) and the retiring note are left out (docs/bots.md, section 12).
+    memoryTitles: (key) => liveTitles(hub?.memory.list(key) ?? []),
+    writeMemory: (key, title, content, supersedes) => { if (!hub) return; refuseDataWrite(); return (hub.execute({ action: 'memory-write', project: key, title: title.slice(0, 200), content: content.slice(0, 60000), author: 'human', ...(supersedes ? { supersedes } : {}) }) as MemoryNote).id; },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
     notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
     changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); updateTray(); },
@@ -1452,7 +1457,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       await dayUsage.settled(); return { today: dayUsage.totals(), limits: planLimits.current(), budget };
     },
     tasks: () => tasks.list(),
-    bots: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBots(bots.data(), (id) => customAgents?.look(id)?.name ?? id); },
+    bots: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBots(bots.data(), (id) => customAgents?.look(id)?.name ?? id, (botId) => { try { return bots!.learning.view(bots!.store.bot(botId)).items; } catch { return []; } }); },
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
       await bots.execute(request.action === 'run' ? { action: 'bot-run-now', botId: request.botId, routineId: request.routineId } : request.action === 'pause' || request.action === 'resume' ? { action: 'bot-pause', id: request.botId, paused: request.action === 'pause' } : { action: 'bot-pause-all', paused: request.action === 'pause-all' }); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },

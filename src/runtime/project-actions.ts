@@ -3,7 +3,7 @@ import { MAX_HIDDEN_PROJECTS } from '../../shared/hub';
 import { GIT_SUMMARY_LIMIT, type ProjectGitSummary, type ProjectRequest, type ProjectResponse } from '../../shared/projects';
 import type { ManagedWorktree } from '../../shared/project-tools';
 import { updatePreferences, useHubStore } from '../state/hub-store';
-import { refreshWorktrees } from '../state/projects';
+import { clean, refreshWorktrees } from '../state/projects';
 import { withRecent } from './recent-projects';
 
 /**
@@ -49,7 +49,7 @@ export async function revealProject(directory: string) { await call({ action: 'r
 
 /**
  * Takes a project off the Projects page's list and the project menu's recent ones; its files are not touched. It comes
- * back when it is opened again (rememberProjects). `entry`: its folder, or `github:owner/repository` for another computer's.
+ * back when it is opened or added again (rememberProjects, addProject). `entry`: its folder, or `github:owner/repository` for another computer's.
  */
 export async function hideProject(entry: string, directory: string | null) {
   const preferences = useHubStore.getState().preferences; const hidden = preferences.hiddenProjects ?? [];
@@ -62,6 +62,16 @@ export async function hideProject(entry: string, directory: string | null) {
 export async function showProject(entry: string) {
   const preferences = useHubStore.getState().preferences; const recent = preferences.recentProjects ?? [];
   await updatePreferences({ hiddenProjects: (preferences.hiddenProjects ?? []).filter((item) => item !== entry), ...(!entry.startsWith('github:') && !recent.includes(entry) ? { recentProjects: withRecent(recent, entry) } : {}) });
+}
+
+/**
+ * Lists a folder on the Projects page without opening it (Add project; the owner's choice of 2026-12-07: adding eight in a
+ * row left the last one open, so new channels went there): first among the recent projects, and off the hidden ones. Not
+ * marked opened: its card says Not opened here yet until it is.
+ */
+export async function addProject(directory: string) {
+  const preferences = useHubStore.getState().preferences; const hidden = preferences.hiddenProjects ?? []; const shown = hidden.filter((item) => clean(item) !== clean(directory));
+  await updatePreferences({ recentProjects: withRecent(preferences.recentProjects ?? [], directory), ...(shown.length < hidden.length ? { hiddenProjects: shown } : {}) });
 }
 
 /** What Clean up did: the worktrees removed, and each one kept with the reason removal gave. */

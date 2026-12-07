@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { isSideChat, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
+import { answersOf, isSideChat, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
@@ -7,7 +7,8 @@ import { leadAddressed } from '../../shared/table-seats';
 export type ChatItem =
   | { kind: 'user'; id: string; order?: number; text: string; images: string[]; at: string }
   | { kind: 'assistant'; id: string; order?: number; blocks: ChatBlock[]; streaming: string }
-  | { kind: 'permission'; id: string; order?: number; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean; answer: 'allowed' | 'denied' | 'closed' | null }
+  /** `answers`: a Claude question's answers as the host sent them (permission-done), from whichever window answered. */
+  | { kind: 'permission'; id: string; order?: number; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean; answer: 'allowed' | 'denied' | 'closed' | null; answers?: Record<string, string> }
   | { kind: 'notice'; id: string; order?: number; text: string; error: boolean };
 /** `ended`: no result came before the reply or the run ended (stopped, crashed): the card says so instead of running for ever. */
 export interface ToolResult { text: string; isError: boolean; image: boolean; ended?: boolean }
@@ -205,7 +206,8 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         return { ...current, agents: { ...current.agents, [event.parentId]: { steps: over ? steps.slice(over) : steps, first: (agent?.first ?? event.index) + over, ended: false } } };
       }
       case 'permission': return { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null }] };
-      case 'permission-done': return { ...current, items: items.map((item) => item.kind === 'permission' && item.id === event.requestId && !item.answer ? { ...item, answer: 'closed' } : item) };
+      // Answers come only with a question answered (in any window): every window then shows it answered, with them.
+      case 'permission-done': { const answers = answersOf(event.answers); return { ...current, items: items.map((item) => item.kind !== 'permission' || item.id !== event.requestId ? item : answers ? { ...item, answer: 'allowed', answers } : item.answer ? item : { ...item, answer: 'closed' }) }; }
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
       // The window adds the person's message itself when it is sent; one sent from a phone or another computer is added here,
       // with the host's thumbnails of its images, or how many there were when it has none.

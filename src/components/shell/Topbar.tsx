@@ -17,9 +17,7 @@ import { ENGINE_ICONS } from '../tile/engine-icons';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import { refreshAgents, useAgentStore } from '../../state/agent-store';
 import { EngineAvatar } from '../tile/EngineAvatar';
-import { useHubStore } from '../../state/hub-store';
-import { folderName, openProject, otherProjects, projectLabel, setAllProjects, useAllProjects, useWorktrees, within } from '../../state/projects';
-import { cloneSyncedProject, useSyncedProjects } from '../../runtime/recent-projects';
+import { folderName, openProject, otherProjects, projectLabel, setAllProjects, useAllProjects, useWorktrees } from '../../state/projects';
 import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
 import { useEngineUse } from '../../state/engine-use';
 
@@ -53,6 +51,15 @@ export async function openProjectFolder() {
   if (selected) openProject(selected);
 }
 
+/** The project menu's projects (from otherProjects), led by All projects; under it each says what picking it does. */
+export function projectMenuItems(withChannels: { folder: string; channels: number }[], rootDirectory: string | null, allProjects: boolean): MenuItem[] {
+  return [
+    ...(withChannels.length || allProjects ? [{ label: 'All projects', detail: allProjects && rootDirectory ? `On · pick to show only ${folderName(rootDirectory)}’s channels` : 'Show every project’s channels at once', icon: <Folder size={16} aria-hidden="true" />, current: allProjects, onSelect: () => setAllProjects(!allProjects) }] : []),
+    ...withChannels.map(({ folder, channels }) => { const open = allProjects && folder === rootDirectory;
+      return { label: folderName(folder), detail: `${!allProjects ? '' : open ? 'New channels start here · ' : 'Start new channels here · '}${channels ? `${channels} ${channels === 1 ? 'channel' : 'channels'}` : 'No channels'} · ${folder}`, icon: <Folder size={16} aria-hidden="true" />, current: open, onSelect: () => openProject(folder) }; }),
+  ];
+}
+
 /** The keycap and the name; it leads back to the workspace. */
 function Wordmark() {
   return <a className="tr-wordmark" href="#workspace" aria-label="Trace home" onClick={(event) => { event.preventDefault(); useWorkspaceStore.getState().setView('workspace'); }}>
@@ -74,19 +81,13 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   const [setup, setSetup] = useState<TableKind | null>(null);
   const linkedComputers = useLinkedStore((state) => state.computers); const computerId = useWorkspaceStore((state) => state.computerId);
   const allProjects = useAllProjects((state) => state.on); const project = projectLabel(rootDirectory, allProjects);
-  // The project menu opens a recent project in one press (several projects, step 4); the open one is not listed.
-  const recent = useHubStore((state) => state.preferences.recentProjects) ?? []; const worktrees = useWorktrees((state) => state.list); const synced = useSyncedProjects((state) => state.list); const cloneError = useSyncedProjects((state) => state.error);
-  // The other projects with channels first (the grid shows only the active project's), then the recent ones. Under All
-  // projects the open one is listed too: the button names none, and picking it shows only its channels again.
+  // The project menu lists only the other projects with open channels (the owner's choice of 2026-12-07; the grid shows only
+  // the active project's). Recent and other computers' projects are on Projects. Under All projects the open one is listed
+  // too, as the one new channels start in (the button names none). Picking a project then only moves new channels there,
+  // and All projects itself turns it off (the owner's choice of 2026-12-07; until 1.62.0 picking a project did).
+  const worktrees = useWorktrees((state) => state.list);
   const withChannels = otherProjects(channelsOf(sessions), rootDirectory, worktrees, allProjects);
-  const pickProject = openProject;
-  const recentItems: MenuItem[] = [
-    ...(withChannels.length || allProjects ? [{ label: 'All projects', detail: allProjects ? 'Every project’s channels are shown' : 'Show every project’s channels at once', icon: <Folder size={16} aria-hidden="true" />, current: allProjects, onSelect: () => setAllProjects(!allProjects) }] : []),
-    ...withChannels.map(({ folder, channels }) => ({ label: folderName(folder), detail: `${channels ? `${channels} ${channels === 1 ? 'channel' : 'channels'}` : 'No channels'} · ${folder}`, icon: <Folder size={16} aria-hidden="true" />, onSelect: () => pickProject(folder) })),
-    ...(cloneError ? [{ label: 'Clone failed', detail: cloneError, onSelect: () => useSyncedProjects.setState({ error: null }) }] : []),
-    ...synced.map((item) => ({ label: item.name, detail: `On ${item.machine} · ${item.repository} · clone here`, icon: <Folder size={16} aria-hidden="true" />, onSelect: () => void cloneSyncedProject(item).catch(() => {}) })),
-    ...recent.filter((directory) => directory !== rootDirectory && !withChannels.some((item) => within(item.folder, directory) && within(directory, item.folder))).slice(0, 10).map((directory) => ({ label: folderName(directory), detail: directory, icon: <Folder size={16} aria-hidden="true" />, onSelect: () => pickProject(directory) })),
-  ];
+  const recentItems = projectMenuItems(withChannels, rootDirectory, allProjects);
   const toItems = (views: { view: NavigationView; label: string; icon: LucideIcon }[]): MenuItem[] => views.map(({ view, label, icon: Icon }) => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => setView(view) }));
   const advanced = useAdvanced();
   const insight = INSIGHT_VIEWS.find((item) => item.view === activeView);

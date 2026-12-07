@@ -30,6 +30,8 @@ const engine = z.discriminatedUnion('engine', [
 ]);
 const folder = z.discriminatedUnion('kind', [z.object({ kind: z.literal('project'), directory: z.string().min(1).max(4096) }).strict(), z.object({ kind: z.literal('own') }).strict()]);
 const skill = z.object({ name, description: text(500), instructions: z.string().trim().min(1).max(20_000) }).strict();
+/** A skill as saved, for skills a bot learns (learning.ts). */
+export const botSkillSchema = skill;
 const app = z.object({ name, url: z.url({ protocol: /^https$/ }).max(500) }).strict();
 const budgets = z.object({ runsPerDay: z.number().int().min(1).max(200), minutesPerRun: z.number().int().min(1).max(120) }).strict();
 /** Saved names keep the older, looser rule, so bots.json saved before still reads; a new save takes GitHub's (githubRepo), and the watch skips any other. */

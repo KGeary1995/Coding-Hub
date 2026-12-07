@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type SubagentStep } from '../../../shared/chat';
+import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type SubagentStep } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
@@ -149,7 +149,8 @@ export class ClaudeStream implements ChatStream {
       ? { behavior: 'allow', updatedInput: answers ? { ...request.input, answers } : request.input, ...(allowEdits && request.suggestions.some(acceptsEdits) ? { updatedPermissions: request.suggestions.filter(allowsEdits) } : {}) }
       : { behavior: 'deny', message: reason ? `The person declined this in Trace and wrote instead: ${reason}` : 'The person declined this in Trace.' };
     this.line({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
-    this.emit({ type: 'permission-done', requestId });
+    // The answers go with it, so a window that did not answer (the phone, another computer) shows what was chosen.
+    const chosen = allow ? answersOf(answers) : undefined; this.emit({ type: 'permission-done', requestId, ...(chosen ? { answers: chosen } : {}) });
     return true;
   }
   /** Stop while a turn's end is held for a background subagent ends the turn now: Claude may send no further result. */

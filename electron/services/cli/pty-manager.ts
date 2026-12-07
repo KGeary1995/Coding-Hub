@@ -283,7 +283,7 @@ export class PtyManager {
       /** A launch that was prepared but did not start: what prepareLaunch set up for it is released. */
       abandonLaunch?: (session: AgentRunningSession) => void;
       /** Runs just seated at a Round Table without a tile of their own (partner, reviewer, planner). */
-      onSeated?: (runIds: string[]) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
+      onSeated?: (runIds: string[]) => void; /** The person declined an approval in a chat (a bot routine's run is then not clean: docs/bots.md, section 12). */ onDenied?: (sessionId: string) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
       /** Whether chats suggest the person's next message: Claude Code's own, and (`others`) one Trace asks for in Codex and Gemini chats. */
       /** `engines`: those used on this computer (Settings → Agents); a channel of one switched off asks for no suggestion. */
       suggestions?: () => { claude: boolean; others: boolean; engines?: Partial<Record<string, boolean>> };
@@ -886,9 +886,9 @@ export class PtyManager {
     const request = parsed.data;
     if (request.action === 'send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
-      // Gemini and custom agents answer one message at a time (ChatParts joinsReply): one sent during a reply (from Tasks,
-      // a review comment) is refused, so the run's turn and its reply stay one.
-      if (run.turnOpen && run.session.engine !== 'claude' && run.session.engine !== 'codex') throw new HubError('CHAT_BUSY', `${run.agentName ?? 'Gemini'} answers one message at a time. Send this once its reply has finished.`);
+      // Gemini and other custom agents answer one message at a time (ChatParts joinsReply): one sent during a reply (from Tasks,
+      // a review comment) is refused, so the run's turn and its reply stay one. Hermes takes it into the reply (AcpStream.joining).
+      if (run.turnOpen && run.session.engine !== 'claude' && run.session.engine !== 'codex' && run.agentId !== HERMES_ID) throw new HubError('CHAT_BUSY', `${run.agentName ?? 'Gemini'} answers one message at a time. Send this once its reply has finished.`);
       // Before the send: a stream that fails at once emits `done` during send(), which must leave the run not busy.
       // A suggestion still being asked for is no longer wanted; this message and its reply are what the next one starts from.
       run.suggesting?.cancel(); run.suggesting = undefined; run.lastAsk = request.text; run.lastReply = '';
@@ -906,6 +906,7 @@ export class PtyManager {
     else if (request.action === 'answer') {
       const reason = request.allow ? undefined : request.reason;
       if (!run.chat.answer(request.requestId, request.allow, request.allowEdits, request.answers, reason)) throw new HubError('ANSWERED', 'That request was already answered.');
+      if (!request.allow) try { this.dependencies.onDenied?.(request.sessionId); } catch { this.dependencies.onEventError?.(); }
       // What was written instead of answering is part of the conversation, as a message is (the phone shows it from this).
       if (reason) this.said(owner, request, reason, [], remote);
     }

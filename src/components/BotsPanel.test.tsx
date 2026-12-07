@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotAvatar, BotEditor, NEW_BOT, NEW_ROUTINE, RoutineEditor, triggerWords } from './BotsPanel';
+import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, SkillOfferEditor, triggerWords } from './BotsPanel';
+import type { BotLearningView } from '../../shared/bot-learning';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -38,5 +39,33 @@ describe('the Bots page', () => {
     const html = renderToStaticMarkup(<BotEditor form={{ ...NEW_BOT(), permissions: 'edits' }} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
     const routines = html.match(/aria-label="Routine permission"[\s\S]*?<\/select>/)![0];
     expect(routines).toContain('Allow edits'); expect(routines).not.toContain('Full access');
+  });
+
+  it('lists what a bot learned with its kind, run and date, and the buttons each state allows', () => {
+    const run = { id: '55555555-5555-4555-8555-555555555555', at: '2026-12-07T08:00:00.000Z' }; const skill = { name: 'Morning check', description: 'How Ops does it.', instructions: 'Check the board.' };
+    const view: BotLearningView = { on: true, items: [
+      { id: 'a', kind: 'lesson', status: 'saved', routineId: 'r', routine: 'Morning check', run, at: '2026-12-07T08:01:00.000Z', text: 'Wait for CI.' },
+      { id: 'b', kind: 'lesson', status: 'pending', routineId: 'r', routine: 'Deploy hook', run, at: '2026-12-07T08:02:00.000Z', text: '<b>Use the branch name.</b>' },
+      { id: 'c', kind: 'skill', status: 'offered', routineId: 'r', routine: 'Morning check', run, at: '2026-12-07T08:03:00.000Z', text: skill.instructions, skill },
+      { id: 'd', kind: 'skill', status: 'undone', routineId: 'r', routine: 'Morning check', run: null, at: '2026-12-07T08:04:00.000Z', text: skill.instructions, skill },
+    ] };
+    const html = renderToStaticMarkup(<LearnedList name="Ops" view={view} busy={false} onSwitch={() => {}} onApprove={() => {}} onDismiss={() => {}} onUndo={() => {}} onReview={() => {}} />);
+    expect(html).toContain('aria-label="What Ops learned"'); expect(html).toMatch(/<input type="checkbox" checked=""\/>Learn from runs/);
+    const rows = html.split('<li').slice(1);
+    expect(rows[0]).toContain('Lesson · Morning check'); expect(rows[0]).toContain('In effect'); expect(rows[0]).toContain('from the run of'); expect(rows[0]).toContain('>Undo<'); expect(rows[0]).not.toContain('Approve');
+    // Learned text is shown as text, never as markup.
+    expect(rows[1]).toContain('Waiting for you'); expect(rows[1]).toContain('&lt;b&gt;Use the branch name.&lt;/b&gt;'); expect(rows[1]).toContain('>Approve<'); expect(rows[1]).toContain('>Dismiss<'); expect(rows[1]).not.toContain('>Undo<');
+    expect(rows[2]).toContain('Skill · Morning check'); expect(rows[2]).toContain('>Review skill<'); expect(rows[2]).toContain('>Dismiss<');
+    expect(rows[3]).toContain('Undone'); expect(rows[3]).toContain('Morning check: Check the board.'); expect(rows[3]).not.toContain('<button');
+    expect(renderToStaticMarkup(<LearnedList name="Ops" view={{ on: false, items: [] }} busy={false} onSwitch={() => {}} onApprove={() => {}} onDismiss={() => {}} onUndo={() => {}} onReview={() => {}} />)).toMatch(/<input type="checkbox"\/>Learn from runs[\s\S]*Nothing learned yet\./);
+  });
+
+  it('shows an offered skill’s full text to edit before saving, and offers it on the bot’s card', () => {
+    const skill = { name: 'Morning check', description: 'How Ops does “Morning check”.', instructions: 'Check the board.\n\nWhat earlier runs taught:\n- Wait for CI.' };
+    const html = renderToStaticMarkup(<SkillOfferEditor name="Ops" routine="Morning check" skill={skill} setSkill={() => {}} busy={false} onSave={() => {}} onDismiss={() => {}} onCancel={() => {}} />);
+    expect(html).toContain('Save how Ops does “Morning check” as a skill?'); expect(html).toContain('What earlier runs taught:\n- Wait for CI.</textarea>'); expect(html).toContain('>Save skill<');
+    const card = renderToStaticMarkup(<BotLearningNote view={{ name: 'Ops', learning: { on: true, pending: 2, offers: [{ routineId: 'r', routine: 'Morning check', skill }] } }} onOpen={() => {}} onReview={() => {}} />);
+    expect(card).toContain('2 lessons wait for you to approve.'); expect(card).toContain('Save how Ops does “Morning check” as a skill?');
+    expect(renderToStaticMarkup(<BotLearningNote view={{ name: 'Ops', learning: { on: true, pending: 0, offers: [] } }} onOpen={() => {}} onReview={() => {}} />)).toBe('');
   });
 });
