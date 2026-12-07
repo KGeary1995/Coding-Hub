@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { AgentEntry, AgentList } from '../../shared/agents';
 import { agentLook, type AgentLook } from '../../shared/agent-look';
 import { workbench } from '../runtime/workbench';
+import { mentionKey } from '../../shared/table-seats';
 
 /**
  * The custom agents on this computer (docs/custom-agents.md), as the host lists them: for the Agents page, + Channel and
@@ -34,3 +35,18 @@ export function agentModels(id: string): Promise<string[]> {
 }
 /** Whether a turned-on agent takes a model in its chat (its definition has `acp` and `models`): only those take @Agent-<model>. */
 export const choosesModels = (agent: AgentEntry) => agent.active && Boolean(agent.look.chat && agent.definition?.acp && agent.definition.models);
+/**
+ * The added agent a leading @name calls, and the model written after a dash (docs/hermes.md): "Hermes" or "HermesAgent"
+ * is Hermes Agent on its default model, "Hermes-Opus-5.5" Hermes on the model "Opus-5.5" names. `agent` is the name as
+ * typed (the seat is called "Hermes · Opus 5.5"). Only an agent that is turned on and chats; a model only for one whose
+ * chat takes models. Null when the @name calls no such agent.
+ */
+export function mentionedAgent(token: string, agents: readonly AgentEntry[]): { entry: AgentEntry; agent: string; model: string } | null {
+  const usable = agents.filter((agent) => agent.active && agent.look.chat); const named = (key: string) => usable.find((agent) => mentionKey(agent.look.name) === key || mentionKey(agent.id) === key);
+  const whole = named(mentionKey(token)); if (whole) return { entry: whole, agent: token, model: '' };
+  for (let at = token.indexOf('-'); at > 0; at = token.indexOf('-', at + 1)) {
+    const entry = named(mentionKey(token.slice(0, at))); const model = token.slice(at + 1).replace(/^-+/, '');
+    if (entry && model && choosesModels(entry)) return { entry, agent: token.slice(0, at), model };
+  }
+  return null;
+}

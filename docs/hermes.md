@@ -110,6 +110,7 @@ In a chat's message (desktop), a leading `@Hermes` (its id) or `@HermesAgent` (i
 - Each model is a seat of its own, named "Hermes · Opus 5.5" (the model as typed), which later `@Hermes-Opus-5.5` messages reach; `@Hermes` reaches every Hermes seat (the host now knows a custom seat by its agent id, `TableSeatState.agentId`).
 - After `@Hermes-` at a message's start, a list under the box (a listbox the box controls with `aria-activedescendant`; the box stays a textbox) shows the models what follows the dash narrows to (Up and Down, Enter or Tab, Escape). The one chosen is written back so it reads as that model (`mentionName`: `claude-opus-5.5`, or `anthropic-claude-opus-5-5` where a provider is needed).
 - The Round Table setup panel lists the same models for a Hermes seat (`TableSetup.tsx`, `customModels`; before, only the definition's `models.choices`, which Hermes' is without, so a Hermes seat offered only its default and a typed ID).
+- In a terminal channel (a Hermes terminal, or any other) a line that starts with `@Hermes`, `@Hermes-<model>`, `@Codex`, `@Claude`, `@Gemini` or another added agent's name goes to the CLI unchanged and seats no one; on Enter the tile says @names add agents only in chat channels (`terminalMentionNote`, the same @name reading as a chat's).
 - The phone sends a message as it is: it reaches seats already at the table, but seats no one (it has no @-seating for any agent).
 
 ## Terminal model
