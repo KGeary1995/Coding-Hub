@@ -276,3 +276,12 @@ A reply under way at that point is cut off, as it is today without the runner.
 - A real Claude Code or Codex chat kept through a real quit, crash or update of the installed app, on Windows and on a Mac.
 - A Mac update: a Mac's runner runs from the app bundle (section 7, step 6), so an update there still stops kept chats.
 - A long chat near the 8 MB cap, and how long the replay of a large journal takes. It runs on the main process once, when the channel is taken up.
+
+## 11. Bot routines in the runner (docs/bots.md, section 4.4)
+
+Built on branch `feat-bots`, protocol 1 still: frames `routines` (21, Trace's table of schedule routines, each with a
+sealed spawn Trace prepared) and `fired` (22, the runs made while Trace was away, then `{ forget }`), announced as
+`routines: true` in the welcome; `RUNNER_SCRIPTS` gains `routines.js` and the kit copies `shared/routine-clock.js` and
+`shared/cron.js`. The runner still builds no launch: it ticks every 30 s only while no Trace is connected, runs a due
+routine's spawn as a pipe run with its message on stdin, and keeps the output (256 KB) for Trace. It does not leave idle
+while routines are armed; a drain drops the table. `npm run test:runner` checks it with the real runner.

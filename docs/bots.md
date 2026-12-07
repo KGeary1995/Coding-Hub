@@ -45,7 +45,7 @@ or a CLI's configuration is written. At most 20 bots, 20 routines each.
 | `apps` | `{ name, url }` remote MCP servers (https only), up to 10 | GrokBot's `apps`. Claude Code bots get them in `--mcp-config` (`type: http`); other engines in this release: listed in the prompt only, not connected (section 11) |
 | `permissions` | `ask`, `edits` or `full` | the bot chat's level, as any channel's |
 | `routineLevel` | `ask`, `edits` or `full`, never above `permissions` | the level unattended routine runs start at; `ask` unless changed. The host refuses a save that would raise it above `permissions`, and lowers it when `permissions` is lowered |
-| `budgets` | `runsPerDay` (1 to 200, default 24), `minutesPerRun` (1 to 120, default 30) | a routine past `runsPerDay` on the bot's local day is recorded `skipped`; a run past `minutesPerRun` is stopped. Token and cost budgets: later (section 11) |
+| `budgets` | `runsPerDay` (1 to 200, default 24), `minutesPerRun` (1 to 120, default 30) | a routine past `runsPerDay` runs on this computer's day is recorded `skipped` (the runner counts down from what Trace counted when it last sent its table); a fresh run past `minutesPerRun` is stopped, and a chat run that has no reply by then is recorded failed and the chat left as it is. Token and cost budgets: later (section 11) |
 | `chatSessionId` | UUID | the session id of the bot's chat channel (section 3) |
 | `paused` | the bot's own switch | |
 
@@ -82,8 +82,9 @@ any chat. When Trace starts a channel whose session id is a bot's chat (`PtyMana
     theirs first, and the bot's text joins that value the same way.
   - **Custom agents:** the definition's `instructions` (`{ env }` for an ACP chat), joined with the memory context
     `customLaunch` already passes. Hermes' ready-made definition has none (checked: `shared/agent-catalog.ts`), and
-    Hermes' ACP `session/new` takes only the folder and MCP servers (hermes.md), so a Hermes bot's instructions are
-    sent at the head of each routine message instead, and the bot page says the person's own messages go without them.
+    Hermes' ACP `session/new` takes only the folder and MCP servers (hermes.md), so every custom agent bot's routine
+    message starts with the bot's prompt (for one whose definition does take instructions, that repeats them), and the
+    bot editor says the person's own messages go without them.
 - **Its apps** (Claude Code): one more file in the `--mcp-config` list.
 - **Its level:** the channel's own permission setting is the bot's `permissions`.
 
@@ -117,18 +118,21 @@ waits for Trace (its catch-up, 4.3).
 - **The bot's chat:** a `chat` run is its reply. A `fresh` run's answer is shown in the bot's chat as a notice line
   (the chat event `notice`, not sent to the agent, so it costs no turn) when the chat is open, and saved as a memory note
   under the bot's key (title `Routine "<name>" <date>`), so the bot knows of it in its next turn.
-- **A notification** when a run ends with an error, is denied, limited or missed, and (setting) when one finishes.
-- **Needs you:** approvals of a `chat` run are the chat's own. A run that failed, was denied or was stopped by a rate
-  limit is listed under Needs you as "Bot <name>: <routine> failed", until opened on the Bots page.
+- **A notification** (Settings → Desktop notifications) when a run fails, is rate limited, missed, or not sent because
+  its chat stayed busy; clicking it opens the Bots page.
+- **Needs you:** approvals of a `chat` run are the chat's own, so they are in Needs you as any chat's. A failed
+  routine run is not a Needs you entry in this release (the notification and the Bots page show it; section 11).
 
 ### 4.3 Concurrency, the hold, catch-up and rate limits
 
 - **One run per bot at a time.** Due runs queue per bot, oldest first; a routine already queued is not queued twice (a
   schedule that passes again while queued counts once).
 - **The hold:** a `chat` run never goes in while the person is writing in that chat. The window answers the host's
-  request (`bot-run`, like a scheduled job's `scheduled-run`) with `held` when the chat's message box has text, the chat
-  is mid-reply, or it waits for an approval; the run stays queued and is asked again at the next tick (30 s). After 30
-  minutes held it is recorded `held` and dropped, with a notification.
+  request (`bot-run`, like a scheduled job's `scheduled-run`, answered with `finishRemoteControl` and `held`) with
+  `held` when the chat's message box has text or a picture (`chatDrafts`), the chat is mid-reply (`chatBusy`), or it
+  waits for an approval; the run stays queued and is asked again at the next tick (30 s). After 30 minutes held it is
+  recorded `held` and dropped, with a notification. A chat that is not running is started on the bot's settings and
+  the message sent once it is ready (`sendWhenReady`, up to 2 minutes), as a scheduled job's task is.
 - **Catch-up:** as scheduled jobs (1.39.0). A routine's `checkedAt` says which runs were dealt with. At each tick the
   latest scheduled time since `checkedAt` is owed once, however many passed; it runs if it is under 12 hours old,
   otherwise it is recorded `missed`. This covers Trace closed with no runner, the runner gone, and the computer asleep or
@@ -161,17 +165,21 @@ runner that says so:
 | `routines` (21) | Trace | the whole table (replaces the last) |
 | `fired` (22) | Trace → runner → Trace | empty: answered with the records of runs started while Trace was away. `{ forget: [ids] }`: drop those ended records once Trace saved them |
 
-When Trace connects, it first collects `fired`, saves each as a run record (summary from its output), advances each
-routine's `checkedAt` to the runner's, forgets them, and only then starts its own clock; the runner fires only while no
-Trace is connected, so no run happens twice. A runner with routines armed (any not paused) does not leave after its
-60 seconds idle.
+At every tick of its own clock Trace first collects `fired`, saves each as a run record (its answer read as a fresh
+run's, section 4.2), advances each routine's `checkedAt` to the runner's, has it forget them, sends the table again,
+and only then looks at what is due itself. The runner fires only while no Trace is connected, and the table always
+carries the store's current `checkedAt` (only the spawns are sealed every 10 minutes), so no run is made twice; a
+runner that already advanced a routine keeps its own later `checkedAt`. A runner with routines armed (any not
+paused, or a run going or waiting) does not leave after its 60 seconds idle; a draining runner drops its table.
 
 **What the runner holds:** the sealed spawns are in its memory only, never on disk. Their environment is the one Trace
 gives any channel (which the runner already holds for every channel it runs), without Trace's per-run secrets: an
 unattended run gets no hooks, channel tools or shared-memory server (it gets its memory note titles in the prompt).
 
 **When the runner is not running:** Trace starts it for routines only when **Keep channels running after Trace quits**
-is on (as for channels). With it off, routines run only while Trace runs, and catch up when it opens.
+is on (as for channels: on by default in an installed Trace; a source run needs `CODING_HUB_RUNNER=1`), and only for a
+table with something to run. With it off, or with herdr-core holding channels (background-runner.md section 9),
+routines run only while Trace runs, and catch up when it opens.
 
 **A Mac update:** a Mac's runner runs from the app bundle (background-runner.md, section 7, step 6), so an update stops
 it and routines with it until the updated Trace opens; the first tick catches up (4.3). A later release moves the Mac
@@ -243,13 +251,14 @@ internet: GitHub's own webhooks cannot reach it, which is why GitHub events are 
   routines exist.
 - The body's first 8,000 characters go in the routine message as trigger details, marked untrusted.
 
-Webhooks are taken only while Trace runs (the phone server is Trace's).
+Webhooks are taken only while Trace runs and **Phone access** is on: the phone server listens only then.
 
 ## 6. The UI
 
-- **Bots** (`view: 'bots'`, in the top bar's menu): a roster of cards, each with the avatar, name and title, engine and
-  model, the last run (when and how it ended), the next run, its status (running, queued, held, paused, needs you), and
-  **Open chat**, **Run** (its first routine), **Pause**. At the top, **Pause all** (the one switch) and **New bot**.
+- **Bots** (`view: 'bots'`, a tab between Tasks and Projects; `BotsPanel.tsx`): a roster of cards, each with the
+  avatar, name and title, engine and model, the last run (when and how it ended), the next run, its state (idle,
+  queued, running, waiting for its chat, paused), and **Open chat**, **Pause**, **Settings**, **Runs** and delete; under
+  it, its routines, each with **Run now**, **Edit** and delete. At the top, **Pause all** (the one switch) and **New bot**.
 - **Bot settings:** name, title, avatar (initial and colour, or an image), engine and model, folder, permission level
   and routine level, budgets, instructions, facts, skills, apps, and delete (its chat channel and memory notes stay).
 - **Routine editor:** name, instruction, trigger (schedule with the plain-words picker and time zone, GitHub repositories
@@ -303,10 +312,41 @@ built-in "Scheduled jobs" bot.
 
 ## 11. Built, deferred, unverified
 
-See the handoff of this branch for the exact list. In short: the store, the cron and time-zone logic, the scheduler (in
-Trace and in the runner), the GitHub and webhook triggers, bot chats, the Bots page and the phone are built with tests.
-Deferred: token and cost budgets, apps for engines other than Claude Code, Needs you entries for failed runs (the Bots
-page and notifications show them), bot to bot, messaging apps, import. Unverified in the running app: everything that
-needs a real CLI turn (a bot chat's system prompt reaching Claude Code, Codex and Hermes; `claude -p` and `codex exec`
-declining approvals at Ask; rate-limit wording), a real quit with routines in the runner, and the phone screen on a
-phone.
+### Built (branch `feat-bots`)
+
+| Part | Where | Tests |
+|---|---|---|
+| Store and schema | `shared/bots.ts`, `electron/services/bots/store.ts` | `store.test.ts` |
+| Cron in a time zone, the picker | `shared/cron.ts` | `shared/cron.test.ts` (New York and London daylight-saving nights, Vixie day matching, Feb 29) |
+| The routine clock (catch-up, rate limits) | `shared/routine-clock.ts` | `shared/routine-clock.test.ts` |
+| Trace's scheduler, queue, hold, budgets, fresh runs | `electron/services/bots/service.ts`, `fresh.ts` | `service.test.ts`, `fresh.test.ts` |
+| The runner's scheduler (protocol 1, `routines`, `fired`) | `electron/services/runner/routines.ts`, `runner.ts`, `client.ts`, `background.ts`, `kit.ts` | `routines.test.ts`, `kit.test.ts`, `npm run test:runner` (the real runner from its kit runs a sealed routine while no Trace is connected) |
+| GitHub events | `electron/services/bots/github.ts` (with `gh` from `pr-watch.ts`) | `triggers.test.ts` |
+| Signed webhooks | `electron/services/bots/webhook.ts`, `/api/bot-hook/<id>` in `remote-server.ts` | `triggers.test.ts`, `service.test.ts` |
+| Bot chats (system prompt, apps, opening and the hold) | `electron/services/bots/launch.ts`, `main.ts` (`prepareLaunch`, `customLaunch`), `src/runtime/bot-run.ts` | `launch.test.ts`, `src/runtime/bot-run.test.ts` |
+| The Bots page | `src/components/BotsPanel.tsx`, `src/styles/bots.css` | `BotsPanel.test.tsx` |
+| The phone | `phone/screens.tsx` (`BotsScreen`), `phone/main.ts` (More → Bots), `/api/bots`, `/api/bot-action`, `remoteBots` | `phone.test.ts` |
+
+### Deferred
+
+- Needs you entries for failed routine runs (notifications and the Bots page show them).
+- Token and cost budgets; apps (MCP) for Codex and custom agent bots; skills limited to a bot (the CLI's installed
+  skills still load).
+- Bot to bot messages and their loop guards; messaging apps; importing GrokBot and Hermes bots.
+- A bot's memory notes on the Bots page (they are in Shared memory under its key).
+- Absorbing scheduled jobs (section 10).
+- A Mac runner outside the app bundle (background-runner.md).
+
+### Not tried in the running app
+
+- A bot chat's system prompt reaching Claude Code, Codex and Hermes on a real turn; a Claude Code bot's apps
+  (`type: http` in `--mcp-config`) connecting.
+- `claude -p` reading the message from stdin with `--output-format json`, and declining at Ask what it would have asked;
+  `codex exec -` with `-s read-only` and `developer_instructions`. The parsing follows the shapes Trace already reads
+  (`claude-stream.ts`, `suggest.ts`), but no real fresh run was made.
+- The rate-limit wording of real Claude Code and Codex errors (`rateLimited` matches 429, rate limit, usage limit and
+  too many requests).
+- A real quit with routines in an installed Trace's runner, on Windows and on a Mac; a computer asleep through a
+  scheduled time.
+- GitHub reads through a real `gh api` (the shapes are GitHub's REST API's, checked only against fakes).
+- A webhook over Tailscale `serve` from another device; the Bots page and the phone's Bots page by eye.
