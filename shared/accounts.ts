@@ -1,5 +1,5 @@
 /** Gemini is Google's Gemini CLI (`agy`), from 1.43.0. */
-/** `hermes`: Hermes Agent (Nous Research), listed when it is installed (it is a ready-made custom agent, shared/agent-catalog.ts). */
+/** `hermes`: Hermes Agent (Nous Research), a ready-made custom agent (shared/agent-catalog.ts): checked and listed only once that agent is added and turned on here. */
 export type AccountProvider = 'claude' | 'codex' | 'gemini' | 'github' | 'hermes';
 export interface ClaudeAccountProfile { id: string; name: string; createdAt: string }
 /** What a Claude sign-in is called on its channels, and which of the account colours it gets. */

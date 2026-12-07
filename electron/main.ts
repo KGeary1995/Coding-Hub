@@ -174,7 +174,7 @@ const dayUsage = new DayUsage(() => [{ engine: 'claude' as const, root: process.
   // Gemini CLI's own conversation files: its terminal channels' and Round Table seats' usage.
   () => geminiHome());
 const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse());
-const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
+const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: () => Boolean(customAgents?.looks().some((look) => look.id === 'hermes')), profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
 const modelCatalog = new ModelCatalog({ clientVersion: app.getVersion() });

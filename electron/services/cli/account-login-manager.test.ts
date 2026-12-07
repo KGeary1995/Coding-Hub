@@ -72,7 +72,7 @@ describe('account setup independent of project sessions', () => {
   });
   it('lists Gemini (agy) with the others, signs in by starting it plainly, and has no installation page to open (1.43.0)', async () => {
     const { manager, spawn, openGuide } = fixture();
-    expect(((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider)).toEqual(['claude', 'codex', 'gemini', 'github', 'hermes']);
+    expect(((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider)).toEqual(['claude', 'codex', 'gemini', 'github']);
     await manager.execute(7, { action: 'login', provider: 'gemini', cols: 80, rows: 24 }); expect(spawn.mock.calls[0][1]).toEqual([]);
     await manager.close();
     const other = fixture(); await expect(other.manager.execute(7, { action: 'install-guide', provider: 'gemini' })).rejects.toMatchObject({ code: 'NO_INSTALL_GUIDE' }); expect(other.openGuide).not.toHaveBeenCalled(); expect(openGuide).not.toHaveBeenCalled();
@@ -102,11 +102,20 @@ describe('GitHub multi-account status', () => {
 });
 
 describe('engines switched off, and Hermes Agent', () => {
-  it('neither checks nor lists an engine switched off in Settings → Agents, and lists Hermes only where it is installed', async () => {
-    const inspect = vi.fn(async (provider: AccountProvider) => discovery(provider, provider !== 'hermes'));
+  it('neither checks nor lists an engine switched off in Settings → Agents', async () => {
+    const inspect = vi.fn(async (provider: AccountProvider) => discovery(provider));
     const manager = new AccountLoginManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, inspect, spawn: vi.fn(), openGuide: async () => {}, engines: () => ({ claude: true, codex: false, gemini: false }) });
     expect(((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider)).toEqual(['claude', 'github']);
-    expect(inspect.mock.calls.map(([provider]) => provider)).toEqual(['claude', 'github', 'hermes']);
+    expect(inspect.mock.calls.map(([provider]) => provider)).toEqual(['claude', 'github']);
+    await manager.close();
+  });
+  it('runs Hermes only once its agent is added and turned on here, and lists it only where it is installed', async () => {
+    let added = false; let installed = true; const inspect = vi.fn(async (provider: AccountProvider) => discovery(provider, provider !== 'hermes' || installed));
+    const manager = new AccountLoginManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, inspect, spawn: vi.fn(), openGuide: async () => {}, hermes: () => added });
+    const listed = async () => ((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider);
+    expect(await listed()).toEqual(['claude', 'codex', 'gemini', 'github']); expect(inspect.mock.calls.some(([provider]) => provider === 'hermes')).toBe(false);
+    added = true; expect(await listed()).toEqual(['claude', 'codex', 'gemini', 'github', 'hermes']);
+    installed = false; expect(await listed()).toEqual(['claude', 'codex', 'gemini', 'github']);
     await manager.close();
   });
   it('signs in to Hermes with hermes portal', async () => {

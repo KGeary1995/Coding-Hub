@@ -19,7 +19,7 @@ export class AccountLoginManager {
   private closing = false;
   get activeProfileId() { return this.run?.login.profileId ?? this.pending?.profileId; }
   get active() { return Boolean(this.run || this.pending); }
-  constructor(private emit: (owner: number, event: AccountEvent) => void, private dependencies: { onEventError?: () => void; /** The built-in engines used on this computer (Settings → Agents). */ engines?: () => EngineUse; profiles?: ClaudeProfiles; profileInUse?: (id: string) => boolean; stopDependencies?: StopDependencies; inspect?: typeof inspectAccount; spawn?: (file: string, args: string[], options: IPtyForkOptions) => IPty; openGuide: (url: string) => Promise<void> }) {}
+  constructor(private emit: (owner: number, event: AccountEvent) => void, private dependencies: { onEventError?: () => void; /** The built-in engines used on this computer (Settings → Agents). */ engines?: () => EngineUse; /** Whether the Hermes Agent custom agent is added and turned on here. */ hermes?: () => boolean; profiles?: ClaudeProfiles; profileInUse?: (id: string) => boolean; stopDependencies?: StopDependencies; inspect?: typeof inspectAccount; spawn?: (file: string, args: string[], options: IPtyForkOptions) => IPty; openGuide: (url: string) => Promise<void> }) {}
   private send(owner: number, event: AccountEvent) { try { this.emit(owner, event); } catch { try { this.dependencies.onEventError?.(); } catch { /* Keep login cleanup reliable. */ } } }
   async execute(owner: number, input: unknown): Promise<AccountResponse> {
     const parsed = schema.safeParse(input); if (!parsed.success) throw new HubError('INVALID_ACCOUNT_REQUEST', 'Invalid account request.'); const request = parsed.data;
@@ -38,10 +38,12 @@ export class AccountLoginManager {
       if (request.action === 'profile-create') return profiles.create(request.name);
       return profiles.rename(request.profileId, request.name);
     }
-    // An engine switched off in Settings → Agents is not run or listed; Hermes is listed only where it is installed.
+    // An engine switched off in Settings → Agents is not run or listed. Hermes is run only once its agent was added and
+    // turned on here (the person confirmed its program), and listed only where it is installed.
     if (request.action === 'status') {
       let use = ALL_ENGINES_ON; try { use = this.dependencies.engines?.() ?? use; } catch { /* Unreadable preferences: every engine. */ }
-      const providers = [...BUILT_IN_ENGINES.filter((engine) => use[engine]), 'github', 'hermes'] as const;
+      let hermes = false; try { hermes = this.dependencies.hermes?.() === true; } catch { /* Not listed. */ }
+      const providers = [...BUILT_IN_ENGINES.filter((engine) => use[engine]), 'github' as const, ...(hermes ? ['hermes' as const] : [])];
       return (await Promise.all(providers.map(async (provider) => {
         const result = await inspect(provider, await profileEnvironment(provider === 'claude' ? request.profileId : undefined));
         return { ...result.connection, ...(provider === 'claude' && request.profileId ? { profileId: request.profileId } : {}) };
