@@ -17,7 +17,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, type BarSeat, ChainBar, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, seatState, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, useWorkingWord, workingText } from './ChatParts';
+import { AGENT, type BarSeat, ChainBar, followsBottom, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, seatState, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, useWorkingWord, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -79,7 +79,7 @@ export function ChatView({ session }: { session: Session }) {
   const [viewing, setViewing] = useState<string | null>(null);
   /** The seat whose own conversation the thread shows instead of the table's; the setup panel, when open. */
   const [shown, setShown] = useState<string | null>(null); const [setup, setSetup] = useState<SetupMode | null>(null);
-  const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const [away, setAway] = useState(false); const input = useRef<HTMLTextAreaElement>(null); const file = useRef<HTMLInputElement>(null);
+  const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const lastTop = useRef(0); const [away, setAway] = useState(false); const input = useRef<HTMLTextAreaElement>(null); const file = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null); const root = useRef<HTMLDivElement>(null);
   /** Words quoted from a reply join the message box below what is written (Quote.tsx); the draft keeps them as typed text. */
   const { quote, note } = useQuoteInto(input, text, setText);
@@ -248,7 +248,7 @@ export function ChatView({ session }: { session: Session }) {
     </div>}
     {shownSeat?.session && shownView && <p className="table-seated" role="note">{shownView.name}'s own conversation, with what Trace passed to it. Your messages still go to the Round Table.</p>}
     {seatedAt && <p className="table-seated" role="note">At a Round Table: this chat answers there, and you write to it in that channel.</p>}
-    <div className="chat-thread" ref={scroller} onScroll={(event) => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
+    <div className="chat-thread" ref={scroller} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
       {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{running ? <><strong>No messages yet</strong><p>Ask {agent} about this project. Paste or drop screenshots to include them.</p></> : <><strong>{agent} is not running</strong><p>Start the channel to chat with {agent} in this folder.</p></>}</div>}
       <ThreadItems entries={entries} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} />
       {busy && <p className="chat-working" aria-live="polite"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{workingText(workers, workingWord, Boolean(table))}</p>}
