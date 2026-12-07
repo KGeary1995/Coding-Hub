@@ -32,6 +32,9 @@ describe('bots on the phone', () => {
     const bot = remoteBots(data, (id) => id, () => items).bots[0];
     expect(bot.learned).toHaveLength(20); expect(bot.learned![0]).toEqual({ kind: 'lesson', status: 'saved', routine: 'Morning check', at: '2026-12-07T08:00:00.000Z', text: 'x'.repeat(600) });
     expect(remoteBots(data, (id) => id, () => []).bots[0].learned).toBeUndefined();
+    // A skill's text is instructions (an offered one's drafted from its routine's): the phone gets its kind, status and routine.
+    const skills = [{ ...items[1], kind: 'skill' as const, status: 'offered' as const, text: 'Check the board.' }, { ...items[2], kind: 'skill' as const, text: 'Check the board.' }, { ...items[3], status: 'pending' as const, text: 'Use the branch name.' }];
+    expect(remoteBots(data, (id) => id, () => skills).bots[0].learned).toEqual([{ kind: 'skill', status: 'offered', routine: 'Morning check', at: '2026-12-07T08:00:00.000Z' }, { kind: 'skill', status: 'saved', routine: 'Morning check', at: '2026-12-07T08:00:00.000Z' }, { kind: 'lesson', status: 'pending', routine: 'Morning check', at: '2026-12-07T08:00:00.000Z', text: 'Use the branch name.' }]);
   });
 
   it('lets every paired phone see bots, and only one that may start agents run or pause them', async () => {

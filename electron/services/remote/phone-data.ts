@@ -26,14 +26,15 @@ export function remoteTasks(tasks: Task[], sessionIds: string[]): RemoteTask[] {
     return { id: task.id, title: task.title, status: TO_PHONE[task.status], sessionId: task.sessionId, channel: index >= 0 ? index + 1 : null, files: task.scope, updatedAt: task.sentAt ?? task.createdAt, ...(task.outcome ? { outcome: task.outcome } : {}) }; })
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
-/** What a phone shows of a bot's learning: the newest 20, each at most 600 characters (a skill's draft included). */
+/** What a phone shows of a bot's learning: the newest 20, a lesson's text at most 600 characters. */
 export const LEARNED_ON_PHONE = 20;
 /**
  * The Bots page for a phone (docs/bots.md, section 8): no settings, instructions or secrets. `learned`: a bot's "What it
- * learned" list (section 12), read only there.
+ * learned" list (section 12), read only there; a skill's text is instructions (drafted from its routine's), so a phone
+ * gets only its kind, status and routine.
  */
 export function remoteBots(data: BotData, agentName: (id: string) => string, learned?: (botId: string) => LearnedItem[]): RemoteBots {
-  const learnedOf = (botId: string) => { const items = learned?.(botId) ?? []; return items.length ? { learned: items.slice(0, LEARNED_ON_PHONE).map((item) => ({ kind: item.kind, status: item.status, routine: item.routine, at: item.at, text: item.text.slice(0, 600) })) } : {}; };
+  const learnedOf = (botId: string) => { const items = learned?.(botId) ?? []; return items.length ? { learned: items.slice(0, LEARNED_ON_PHONE).map((item) => ({ kind: item.kind, status: item.status, routine: item.routine, at: item.at, ...(item.kind === 'lesson' ? { text: item.text.slice(0, 600) } : {}) })) } : {}; };
   const trigger = (routine: BotView['routines'][number]) => routine.trigger.kind === 'schedule' ? `${describeCron(routine.trigger.cron)} (${routine.trigger.timezone})` : routine.trigger.kind === 'github' ? `GitHub ${routine.trigger.repos.join(', ')}` : 'Signed webhook';
   return { pausedAll: data.pausedAll, bots: data.bots.map((bot): RemoteBot => ({ id: bot.id, name: bot.name, title: bot.title, avatar: bot.avatar.kind === 'image' ? { image: bot.avatar.data } : { initial: bot.name.trim().charAt(0).toUpperCase() || '?', color: bot.avatar.color },
     agent: bot.engine.engine === 'custom' ? agentName(bot.engine.agent) : bot.engine.engine === 'claude' ? 'Claude Code' : bot.engine.engine === 'gemini' ? 'Gemini CLI' : 'Codex', state: bot.state, paused: bot.paused, ...(botHasChat(bot.engine.engine) ? {} : { chat: false as const }),

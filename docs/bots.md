@@ -379,7 +379,8 @@ trigger in words, paused), and the bot chat's session id. `POST /api/bot-action`
 as starting a channel does): `run` (a routine now), `pause` / `resume` (a bot), `pause-all` / `resume-all`. The phone's
 Bots screen lists them with those buttons; **Open chat** opens the bot's chat as the phone opens any channel (when it
 runs), and is not shown for a bot whose `chat` is `false` (Gemini CLI). Webhook secrets and settings are not on the phone.
-A bot's `learned` list (section 12) is shown to read under **What <bot> learned**.
+A bot's `learned` list (section 12) is shown to read under **What <bot> learned**: each item's kind, routine, time and
+status, and a lesson's text (a waiting one too). A skill's text is instructions, so the phone gets none.
 Scheduled jobs were never on the phone, a linked computer or in device sync (checked: `remote-server.ts`,
 `device-sync.ts`, `phone/`), so no older phone or computer reads them; an older phone app is not served, as this
 Trace serves its own.
@@ -557,8 +558,8 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
 - **Undo a skill:** puts back the skill's version from before it was learned (from the ledger's `before`), or removes it
   when there was none. One changed or removed in the bot's settings since is the person's, and undo refuses it.
 - **Learn from runs:** a per-bot switch, on by default. Off: no closing instruction, nothing read, nothing offered.
-- **Phone:** `/api/bots` gives each bot's newest 20 items (each at most 600 characters) to read; approving, dismissing
-  and undoing are on the computer.
+- **Phone:** `/api/bots` gives each bot's newest 20 items to read (a lesson's text at most 600 characters; a skill's
+  text, which is instructions, not at all); approving, dismissing and undoing are on the computer.
 
 ### 12.3 Suggested skills
 

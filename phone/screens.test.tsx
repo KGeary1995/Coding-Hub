@@ -4,7 +4,7 @@ import { BotLearned, LimitNote, SettingResults, settingNumber } from './screens'
 
 describe('what a bot learned, on the phone', () => {
   it('lists it to read, with no buttons, and nothing when there is none', () => {
-    const html = renderToStaticMarkup(<BotLearned bot={{ name: 'Ops', learned: [{ kind: 'lesson', status: 'pending', routine: 'Deploy hook', at: '2026-12-07T08:00:00.000Z', text: '<i>Use the branch name.</i>' }, { kind: 'skill', status: 'saved', routine: 'Morning check', at: '2026-12-07T09:00:00.000Z', text: 'Check the board.' }] }} />);
+    const html = renderToStaticMarkup(<BotLearned bot={{ name: 'Ops', learned: [{ kind: 'lesson', status: 'pending', routine: 'Deploy hook', at: '2026-12-07T08:00:00.000Z', text: '<i>Use the branch name.</i>' }, { kind: 'skill', status: 'saved', routine: 'Morning check', at: '2026-12-07T09:00:00.000Z' }] }} />);
     expect(html).toContain('What Ops learned'); expect(html).toContain('2 items · change them on the computer');
     expect(html).toContain('Lesson · Deploy hook'); expect(html).toContain('waiting for you on the computer'); expect(html).toContain('&lt;i&gt;Use the branch name.&lt;/i&gt;');
     expect(html).toContain('Skill · Morning check'); expect(html).not.toContain('<button');
