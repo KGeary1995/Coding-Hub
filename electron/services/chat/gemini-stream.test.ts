@@ -296,7 +296,8 @@ describe('a Gemini chat that may edit (lead or driver)', () => {
     expect(lost.events.at(-1)).toMatchObject({ type: 'notice', text: expect.stringContaining('could not open this conversation again (conversation not found)') });
     const stuck = peer(); stuck.stream.start(); stuck.reply('initialize'); stuck.reply('session/new', OPENED); stuck.stream.send('Hi', []);
     stuck.push({ id: stuck.sent('session/set_mode')[0].id, error: { code: -32602, message: 'unknown mode' } });
-    expect(stuck.events.slice(-2)).toEqual([{ type: 'notice', text: 'Gemini would not switch to accept-edits mode (unknown mode).' }, { type: 'done', isError: true, error: 'Gemini would not switch to accept-edits mode (unknown mode).' }]);
+    // Said once (the waiting message's error), not also as a notice.
+    expect(stuck.events.slice(-1)).toEqual([{ type: 'done', isError: true, error: 'Gemini would not switch to accept-edits mode (unknown mode).' }]); expect(stuck.events.filter((event) => event.type === 'notice')).toEqual([]);
   });
   it('stops using a session that does not report the new mode in time', async () => {
     const { stream, events, open, reply, sent } = peer({ confirmMs: 10 }); open();

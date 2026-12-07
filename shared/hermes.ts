@@ -1,5 +1,4 @@
 import type { ChannelConfig } from './types';
-import type { AgentDefinition } from './agent-definition';
 import { baseModel, modelCore } from './model-prices';
 
 /**
@@ -25,7 +24,7 @@ export const HERMES_MODEL_ARG: readonly string[] = ['-m', '{model}'];
  * The arguments a definition's terminal takes a model with: its `models.arg`, or for the ready-made Hermes (keyed on its
  * id, like the rest of this file) HERMES_MODEL_ARG, because a copy added before its terminal took a model was saved with none (and a changed copy would need confirming again). Null: no model.
  */
-export const terminalModelArg = (definition: Pick<AgentDefinition, 'id' | 'models' | 'acp'>): readonly string[] | null => definition.models?.arg ?? (definition.id === HERMES_ID && definition.acp ? HERMES_MODEL_ARG : null);
+export const terminalModelArg = (definition: { id: string; models?: { arg?: string[] }; acp?: unknown }): readonly string[] | null => definition.models?.arg ?? (definition.id === HERMES_ID && definition.acp ? HERMES_MODEL_ARG : null);
 /**
  * What a Hermes terminal says at Ask and Allow edits (docs/hermes.md): `hermes chat` has no setting that asks before a file
  * edit (Hermes Agent 0.23.6: its approvals are for commands it finds dangerous), so its terminal edits files at every
