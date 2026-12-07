@@ -3,6 +3,7 @@ import type { PlanLimits } from '../../../shared/plan-limits';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import type { RemoteBot, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskStatus, RemoteUsage } from '../../../shared/remote';
 import { botHasChat, type BotData, type BotView } from '../../../shared/bots';
+import type { LearnedItem } from '../../../shared/bot-learning';
 import { describeCron } from '../../../shared/cron';
 import { DEFAULT_WARNING } from '../alerts';
 
@@ -25,13 +26,19 @@ export function remoteTasks(tasks: Task[], sessionIds: string[]): RemoteTask[] {
     return { id: task.id, title: task.title, status: TO_PHONE[task.status], sessionId: task.sessionId, channel: index >= 0 ? index + 1 : null, files: task.scope, updatedAt: task.sentAt ?? task.createdAt, ...(task.outcome ? { outcome: task.outcome } : {}) }; })
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
-/** The Bots page for a phone (docs/bots.md, section 8): no settings, instructions or secrets. */
-export function remoteBots(data: BotData, agentName: (id: string) => string): RemoteBots {
+/** What a phone shows of a bot's learning: the newest 20, each at most 600 characters (a skill's draft included). */
+export const LEARNED_ON_PHONE = 20;
+/**
+ * The Bots page for a phone (docs/bots.md, section 8): no settings, instructions or secrets. `learned`: a bot's "What it
+ * learned" list (section 12), read only there.
+ */
+export function remoteBots(data: BotData, agentName: (id: string) => string, learned?: (botId: string) => LearnedItem[]): RemoteBots {
+  const learnedOf = (botId: string) => { const items = learned?.(botId) ?? []; return items.length ? { learned: items.slice(0, LEARNED_ON_PHONE).map((item) => ({ kind: item.kind, status: item.status, routine: item.routine, at: item.at, text: item.text.slice(0, 600) })) } : {}; };
   const trigger = (routine: BotView['routines'][number]) => routine.trigger.kind === 'schedule' ? `${describeCron(routine.trigger.cron)} (${routine.trigger.timezone})` : routine.trigger.kind === 'github' ? `GitHub ${routine.trigger.repos.join(', ')}` : 'Signed webhook';
   return { pausedAll: data.pausedAll, bots: data.bots.map((bot): RemoteBot => ({ id: bot.id, name: bot.name, title: bot.title, avatar: bot.avatar.kind === 'image' ? { image: bot.avatar.data } : { initial: bot.name.trim().charAt(0).toUpperCase() || '?', color: bot.avatar.color },
     agent: bot.engine.engine === 'custom' ? agentName(bot.engine.agent) : bot.engine.engine === 'claude' ? 'Claude Code' : bot.engine.engine === 'gemini' ? 'Gemini CLI' : 'Codex', state: bot.state, paused: bot.paused, ...(botHasChat(bot.engine.engine) ? {} : { chat: false as const }),
     lastRun: bot.lastRun ? { at: bot.lastRun.endedAt ?? bot.lastRun.at, result: bot.lastRun.result, note: bot.lastRun.note } : null, nextAt: bot.nextAt, chatSessionId: bot.chatSessionId,
-    routines: bot.routines.map((routine) => ({ id: routine.id, name: routine.name, trigger: trigger(routine), paused: routine.paused })) })) };
+    routines: bot.routines.map((routine) => ({ id: routine.id, name: routine.name, trigger: trigger(routine), paused: routine.paused })), ...learnedOf(bot.id) })) };
 }
 export const HISTORY_LIMIT = 100;
 /** The desktop's list (already newest first) under the names the person gave conversations there. */

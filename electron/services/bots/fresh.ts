@@ -22,7 +22,11 @@ export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotL
   return ['exec', '--json', '--skip-git-repo-check', '-s', sandbox, ...(model ? ['-m', model] : []), ...(info.supportsConfig ? ['--config', `developer_instructions=${JSON.stringify(system)}`] : []), '-'];
 }
 
-export interface FreshResult { text: string | null; error: string | null; limited: boolean; usage?: { input: number; output: number; costUsd?: number } }
+/**
+ * `ending`: the answer's last 4,000 characters when it is longer (its `Lesson:` lines are at its end: docs/bots.md,
+ * section 12). `denied`: Claude Code's result listed `permission_denials` (Codex's exec never asks, so it has none).
+ */
+export interface FreshResult { text: string | null; error: string | null; limited: boolean; usage?: { input: number; output: number; costUsd?: number }; ending?: string; denied?: true }
 const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
 /**
  * What a fresh run said. Claude Code's `--output-format json` prints one `result` object (`result`, `is_error`, `usage`,
@@ -31,12 +35,13 @@ const count = (value: unknown) => typeof value === 'number' && Number.isFinite(v
  * chat/suggest.ts reads them), and `error` / `turn.failed` carry a failure.
  */
 export function readFresh(engine: 'claude' | 'codex', output: string, stderr: string, exitCode: number): FreshResult {
-  let text: string | null = null; let error: string | null = null; let usage: FreshResult['usage'];
+  let text: string | null = null; let error: string | null = null; let usage: FreshResult['usage']; let denied = false;
   for (const line of output.split(/\r?\n/)) {
     const trimmed = line.trim(); if (!trimmed.startsWith('{')) continue;
     let event: Record<string, unknown>; try { event = JSON.parse(trimmed) as Record<string, unknown>; } catch { continue; }
     if (engine === 'claude' && event.type === 'result') {
       const result = typeof event.result === 'string' ? event.result : null;
+      if (Array.isArray(event.permission_denials) && event.permission_denials.length) denied = true;
       if (event.is_error === true) error = result ?? (typeof event.subtype === 'string' ? event.subtype : 'The run ended with an error.'); else text = result;
       const u = event.usage as Record<string, unknown> | undefined;
       if (u) usage = { input: count(u.input_tokens) + count(u.cache_read_input_tokens) + count(u.cache_creation_input_tokens), output: count(u.output_tokens), ...(typeof event.total_cost_usd === 'number' ? { costUsd: count(event.total_cost_usd) } : {}) };
@@ -51,5 +56,5 @@ export function readFresh(engine: 'claude' | 'codex', output: string, stderr: st
   }
   if (!text && !error && exitCode !== 0) error = stderr.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 500) || `The CLI exited with code ${exitCode}.`;
   if (error) error = error.slice(0, 1000);
-  return { text: text?.slice(0, 4000) ?? null, error, limited: Boolean(error) && rateLimited(error ?? ''), ...(usage ? { usage } : {}) };
+  return { text: text?.slice(0, 4000) ?? null, error, limited: Boolean(error) && rateLimited(error ?? ''), ...(usage ? { usage } : {}), ...(text && text.length > 4000 ? { ending: text.slice(-4000) } : {}), ...(denied ? { denied: true as const } : {}) };
 }
