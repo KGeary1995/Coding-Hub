@@ -184,9 +184,13 @@ runner that says so:
 | `fired` (22) | Trace → runner → Trace | empty: answered with the records of runs started while Trace was away. `{ forget: [ids] }`: drop those ended records once Trace saved them |
 
 At every tick of its own clock Trace first collects `fired`, saves each as a run record (its answer read as a fresh
-run's, section 4.2), advances each routine's `checkedAt` to the runner's, has it forget them, sends the table again,
-and only then looks at what is due itself. The runner fires only while no Trace is connected, and the table always
-carries the store's current `checkedAt` (only the spawns are sealed every 10 minutes), so no run is made twice; a
+run's, section 4.2), advances each routine's `checkedAt` to the runner's, has it forget them, then queues what is due
+itself (saving each `checkedAt`), and only then sends the table, so the runner never holds a `checkedAt` older than a
+run Trace made. A change (a pause, Pause all, a delete, a bot's or a routine's settings) sends the table at once; a
+changed bot's routines stay out of it until their spawns are sealed again (at once, before it is sent). An ordinary quit
+sends it once more, as the store has it, before Trace lets go of the runner (`BotService.quitting`). Collecting,
+sealing and sending run one at a time, in order. The runner fires only while no Trace is connected, and the table
+always carries the store's current `checkedAt` (only the spawns are sealed every 10 minutes), so no run is made twice; a
 runner that already advanced a routine keeps its own later `checkedAt`. A runner with routines armed (any not
 paused, or a run going or waiting) does not leave after its 60 seconds idle; a draining runner drops its table.
 

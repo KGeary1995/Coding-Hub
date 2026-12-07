@@ -163,6 +163,31 @@ describe('BotService', () => {
     expect(delivered).toHaveLength(0); expect(runner.table![0].checkedAt).toBe('2026-12-07T13:00:10.000Z');
   });
 
+  it('sends the runner its table at once on a change, and with the checkedAt a tick just saved', async () => {
+    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    await flush(); expect(runner.table).toHaveLength(1);
+    // Paused: the runner knows before the next tick (Trace may quit before it).
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: true }); await flush(); expect(runner.table![0].paused).toBe(true);
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: false }); await flush(); expect(runner.table![0].paused).toBe(false);
+    // An edited instruction is sealed again before it is sent: the runner never holds the old one.
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh', instruction: 'Check the board twice.' }), id: routine.id } }); await flush(); await flush();
+    expect(runner.table![0].spawn.stdin).toContain('Check the board twice.');
+    await service.execute({ action: 'bot-pause-all', paused: true }); await flush(); expect(runner.table![0].paused).toBe(true);
+    await service.execute({ action: 'bot-pause-all', paused: false }); await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id }); await flush(); expect(runner.table).toEqual([]);
+  });
+
+  it('gives the runner the checkedAt of a run Trace just made, at that tick and when it quits', async () => {
+    const { service, clock, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }); await service.tick();
+    clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
+    expect(runner.table![0].checkedAt).toBe('2026-12-07T13:00:20.000Z');
+    // Quitting: the table goes once more, as the store has it.
+    runner.table = null; await service.quitting(); expect(runner.table![0].checkedAt).toBe('2026-12-07T13:00:20.000Z');
+  });
+
   it('on Stop all channels and quit, saves the runner’s runs, marks one still going as stopped, and has the runner stop', async () => {
     const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
     const stops: boolean[] = []; const real = runner.setRoutines; runner.setRoutines = async (table: RunnerRoutine[], _start?: boolean, stop?: boolean) => { stops.push(Boolean(stop)); return real(table); };

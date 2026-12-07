@@ -90,7 +90,11 @@ const sameDay = (iso: string | undefined, now: Date) => Boolean(iso) && new Date
  */
 export class BotService {
   readonly store: BotStore; private queue: Queued[] = []; private active = new Map<string, Active>();
-  private timer: ReturnType<typeof setInterval> | null = null; private ticking = false; private sealedAt = 0; private sealing: Promise<void> | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null; private ticking = false; private sealedAt = 0;
+  /** Runner work (collecting its runs, sealing, sending the table), one step at a time and in the order asked. */
+  private chain: Promise<unknown> = Promise.resolve();
+  /** Bots changed since their spawns were sealed: their routines stay out of the table until sealed again. `generation` counts changes, so a seal begun before one does not clear it. */
+  private staleBots = new Set<string>(); private generation = 0;
   /** Each runner-eligible routine's sealed spawn (prepared every 10 minutes, or after a change); the rest of its row is read from the store each time it is sent. */
   private spawns: Map<string, SpawnRequest> | null = null;
   constructor(root: string, private host: BotHost, private now = () => new Date()) {
@@ -109,6 +113,12 @@ export class BotService {
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
   /** Trace is quitting: the clock stops and a fresh run Trace started itself is stopped (the runner's go on: they are its). */
   close() { this.stop(); for (const active of this.active.values()) active.stop?.(); }
+  /**
+   * Trace is about to let go of the runner (an ordinary quit; main.ts, before it closes the connection): the clock stops
+   * and the runner gets the table as the store has it now, every checkedAt this Trace advanced included, so it never runs
+   * what Trace already ran (docs/bots.md, section 4.4). Not sealed again: a bot changed since its last seal stays out.
+   */
+  async quitting() { this.stop(); await this.serial(() => this.sendTable(false)).catch(() => {}); }
   /** Whether the runner holds routines it would run after Trace quits (the tray offers to stop them). */
   runnerArmed(): boolean { if (!this.host.runner()) return false; return (this.table() ?? []).some((routine) => !routine.paused); }
   /**
@@ -148,11 +158,11 @@ export class BotService {
     const request = botRequestSchema.parse(input);
     if (request.action === 'bot-list') return this.data();
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
-    if (request.action === 'bot-save') { this.store.saveBot(request.bot as never); this.reseal(); return this.data(); }
+    if (request.action === 'bot-save') { const saved = this.store.saveBot(request.bot as never); this.reseal(saved.id); return this.data(); }
     if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); this.store.deleteBot(request.id); this.reseal(); return this.data(); }
     if (request.action === 'bot-pause') { this.store.setPaused(request.id, request.paused); if (request.paused) this.dropQueued((item) => item.botId === request.id && !item.manual, 'Skipped: the bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
-    if (request.action === 'bot-routine-save') { const saved = this.store.saveRoutine(request.botId, request.routine as never); this.reseal(); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}) }; }
+    if (request.action === 'bot-routine-save') { const saved = this.store.saveRoutine(request.botId, request.routine as never); this.reseal(request.botId); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}) }; }
     if (request.action === 'bot-routine-delete') { this.dropQueued((item) => item.routineId === request.routineId, 'Skipped: its routine was deleted.'); this.store.deleteRoutine(request.botId, request.routineId); this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-secret') return { ...this.data(), secret: { routineId: request.routineId, secret: this.store.newSecret(request.botId, request.routineId), path: webhookPath(request.routineId) } };
     // Run now: a person's choice, so a paused routine or bot runs too; the one switch still holds everything.
@@ -207,27 +217,34 @@ export class BotService {
     try { this.store.putRun({ ...(existing ?? { id: item.id, botId: item.botId, routineId: item.routineId, trigger: item.fired.slice(0, 500), at: item.at.toISOString() }), ...change, note: change.note.slice(0, 1000) }); } catch { /* Storage unwritable: nothing more can be kept. */ }
   }
 
-  /** The clock: the runner's runs first, then what is due here. */
+  /**
+   * The clock: the runner's runs first, then what is due here, then the runner's table (with the checkedAt just saved,
+   * so the runner never holds an older one than a run Trace made), then the runs.
+   */
   async tick() {
     if (this.ticking) return; this.ticking = true;
     try {
-      await this.linkRunner();
-      if (!this.host.ready() || this.host.held()) return;
-      let data; try { data = this.store.data(); } catch { return; }
-      const now = this.now();
-      if (!data.pausedAll) for (const bot of data.bots as Bot[]) {
-        if (bot.paused) continue;
-        for (const routine of bot.routines) {
-          if (routine.trigger.kind !== 'schedule') continue;
-          const due = dueRun({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now); if (!due) continue;
-          this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: now.toISOString() }));
-          // However late (Trace, the runner or the computer was off), the latest time owed runs once (docs/bots.md, 4.3).
-          const late = now.getTime() - due.at.getTime() > 2 * ROUTINE_TICK_MS;
-          this.enqueue(bot, routine, due.at, late ? `schedule, catching up ${due.at.toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'schedule', null, false);
-        }
-      }
-      await this.pump();
+      await this.serial(() => this.collectFired());
+      const due = this.host.ready() && !this.host.held(); if (due) this.queueDue();
+      await this.serial(() => this.sendTable());
+      if (due) await this.pump();
     } finally { this.ticking = false; }
+  }
+  /** Queues each schedule routine that is due, saving its checkedAt. */
+  private queueDue() {
+    let data; try { data = this.store.data(); } catch { return; }
+    const now = this.now();
+    if (!data.pausedAll) for (const bot of data.bots as Bot[]) {
+      if (bot.paused) continue;
+      for (const routine of bot.routines) {
+        if (routine.trigger.kind !== 'schedule') continue;
+        const due = dueRun({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now); if (!due) continue;
+        this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: now.toISOString() }));
+        // However late (Trace, the runner or the computer was off), the latest time owed runs once (docs/bots.md, 4.3).
+        const late = now.getTime() - due.at.getTime() > 2 * ROUTINE_TICK_MS;
+        this.enqueue(bot, routine, due.at, late ? `schedule, catching up ${due.at.toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'schedule', null, false);
+      }
+    }
   }
 
   /** Starts the next run of each bot that has none going. */
@@ -361,16 +378,24 @@ export class BotService {
   }
 
   // ---- The background runner (docs/bots.md, section 4.4) ----
-  /** The table changed: prepared again at the next tick. */
-  private reseal() { this.sealedAt = 0; this.syncHooks(); this.host.changed(); }
-  /** Collects the runs the runner made while Trace was away, then gives it the table for the next time. */
-  private async linkRunner() {
+  /**
+   * Something changed (a pause, a delete, a level, a routine): the runner gets the table at once, not at the next tick,
+   * so a pause or a delete holds even if Trace quits before then. `botId`: that bot's spawns are sealed again first, and
+   * its routines stay out of the table until they are.
+   */
+  private reseal(botId?: string) { this.generation++; if (botId) this.staleBots.add(botId); this.syncHooks(); this.host.changed(); void this.serial(() => this.sendTable()).catch(() => {}); }
+  /** Runner work runs one step at a time, in order. */
+  private serial<T>(work: () => Promise<T>): Promise<T> { const next = this.chain.then(work, work); this.chain = next.catch(() => {}); return next; }
+  /** Collects the runs the runner made while Trace was away. */
+  private async collectFired() {
     const runner = this.host.runner(); if (!runner) return;
-    try {
-      const { runs, forget } = await runner.firedRoutines();
-      if (runs.length) { const saved = this.collect(runs); forget(saved); }
-    } catch { /* Read again at the next tick. */ }
-    if (Date.now() - this.sealedAt > SEAL_EVERY_MS) { this.sealing ??= this.seal().finally(() => { this.sealing = null; }); await this.sealing; }
+    try { const { runs, forget } = await runner.firedRoutines(); if (runs.length) { const saved = this.collect(runs); forget(saved); } }
+    catch { /* Read again at the next tick. */ }
+  }
+  /** Gives the runner the table for when Trace is away; `seal`: prepared again first when due or when a bot changed. */
+  private async sendTable(seal = true) {
+    const runner = this.host.runner(); if (!runner) return;
+    if (seal && (Date.now() - this.sealedAt > SEAL_EVERY_MS || this.staleBots.size)) await this.seal();
     const table = this.table(); if (table) await runner.setRoutines(table, table.some((routine) => !routine.paused)).catch(() => false);
   }
   /**
@@ -383,7 +408,7 @@ export class BotService {
     for (const bot of data.bots as Bot[]) {
       const used = this.store.runs(bot.id).filter((run) => sameDay(run.startedAt, today)).length;
       for (const routine of bot.routines) {
-        const spawn = this.spawns.get(routine.id); if (!spawn || routine.trigger.kind !== 'schedule') continue;
+        const spawn = this.spawns.get(routine.id); if (!spawn || routine.trigger.kind !== 'schedule' || this.staleBots.has(bot.id)) continue;
         table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || bot.paused || data.pausedAll, runsLeft: Math.max(0, bot.budgets.runsPerDay - used), runsPerDay: bot.budgets.runsPerDay, day: today.toDateString(), minutesPerRun: bot.budgets.minutesPerRun, spawn });
       }
     }
@@ -411,7 +436,7 @@ export class BotService {
   }
   /** Seals the spawn of each schedule routine of a Claude Code or Codex bot (a custom agent's, a Gemini CLI one's and a task routine wait for Trace). */
   private async seal() {
-    let data; try { data = this.store.data(); } catch { return; }
+    const generation = this.generation; let data; try { data = this.store.data(); } catch { return; }
     const spawns = new Map<string, SpawnRequest>();
     for (const bot of data.bots as Bot[]) {
       const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
@@ -422,6 +447,6 @@ export class BotService {
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }
-    this.spawns = spawns; this.sealedAt = Date.now();
+    this.spawns = spawns; this.sealedAt = Date.now(); if (generation === this.generation) this.staleBots.clear();
   }
 }

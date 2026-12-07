@@ -1924,8 +1924,8 @@ app.on('before-quit', (event) => {
   // downloaded update only without them.
   let leftBehind = false;
   // Channels in the background runner keep running (Trace takes them up when it opens), unless the tray's Stop all
-  // channels and quit was chosen. A retry finds none held (the first try let them go), so it keeps the first's answer.
-  void flushWorkspace().then(() => { if (!stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions) attempt.kept = true; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close(), stopChannelsOnQuit ? bots?.stopRunnerRoutines() : undefined]); }).catch(() => hostHealth?.record('shutdown-stop-failed'))
+  // channels and quit was chosen. Bot routines too: the runner gets the final table before it is let go of. A retry finds none held (the first try let them go), so it keeps the first's answer.
+  void flushWorkspace().then(() => { if (!stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions) attempt.kept = true; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close(), stopChannelsOnQuit ? bots?.stopRunnerRoutines() : bots?.quitting()]); }).catch(() => hostHealth?.record('shutdown-stop-failed'))
     .then(async () => {
       // Quitting would leave these running with nothing to control them; let the person decide.
       const left = [...manager.processIds(), ...accounts.processIds()];
