@@ -65,4 +65,16 @@ export function setPublishedPrices(catalog: { prices: readonly PriceRate[] } | n
  * trial is priced as its model: Google lists no price of its own for one.
  */
 const geminiModel = (base: string) => base.startsWith('gemini-') ? base.replace(/-(low|medium|high|xhigh|max)$/, '').replace(/-tiered$/, '').replace(/-trial$/, '') : base;
-export function builtInRate(model: string): PriceRate | undefined { const base = baseModel(model); return published.get(base) ?? published.get(base.replace(/-1m$/, '')) ?? published.get(geminiModel(base)); }
+/**
+ * A provider-qualified model ID reduced to the model itself. Hermes Agent (docs/hermes.md) names a model with the provider
+ * that runs it and, for some, its maker or a region: `nous:openai/gpt-5.5`, `anthropic:claude-opus-5-5`,
+ * `bedrock:us.anthropic.claude-opus-4-6-v1` are `gpt-5.5`, `claude-opus-5-5` and `claude-opus-4-6`. A routing suffix such
+ * as `:free` or `:US` stays: such a variant is not priced as the model (Nous does not bill it so). Other IDs come back as they are.
+ */
+export function modelCore(model: string): string {
+  const core = model.trim().replace(/^[a-z][a-z0-9-]*:(?=.)/i, ''); const name = core.slice(core.lastIndexOf('/') + 1);
+  return name.replace(/^(?:us|eu|apac|global|jp|au)\./i, '').replace(/^(?:anthropic|openai|amazon|meta|deepseek|mistral|cohere|google|qwen)\./i, '').replace(/-v\d+(?::\d+)?$/i, '');
+}
+const lookup = (base: string) => published.get(base) ?? published.get(base.replace(/-1m$/, '')) ?? published.get(geminiModel(base));
+/** The published price of a model, also when it is named the way Hermes names it (modelCore). */
+export function builtInRate(model: string): PriceRate | undefined { const rate = lookup(baseModel(model)); if (rate) return rate; const core = modelCore(model); return core !== model.trim() ? lookup(baseModel(core)) : undefined; }

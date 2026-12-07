@@ -57,7 +57,7 @@ export type ChatEvent =
    * turn's (the prompt response's `usage`, unstable in the spec), and `cost`, the session's so far in US dollars (a
    * `usage_update`'s `cost`). The host keeps them with the run's usage (never sent on).
    */
-  | { type: 'agent-usage'; tokens?: { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null }; cost?: number }
+  | { type: 'agent-usage'; tokens?: { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null }; cost?: number; /** The model the session reports it is on when the turn ended (its own report, not what was asked for). */ model?: string }
   /** The person's message as the agent received it (the window shows it already; it is kept in the run's history). */
   | { type: 'user'; text: string; images: number; remote?: true }
   /**

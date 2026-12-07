@@ -83,6 +83,8 @@ import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PORT } from '../shared/screen';
 import { PlanLimitsService } from './services/hub/plan-limits';
 import { DayUsage } from './services/hub/day-usage';
+import { hermesConversations, hermesHome } from './services/hub/hermes-usage';
+import { HERMES_ID } from '../shared/hermes';
 import { load, save } from './services/workbench/local-store';
 import { isNewerVersion, latestMacRelease, startMacUpdate } from './services/updates/mac-script-update';
 import { LinkedAlerts } from './services/remote/linked-alerts';
@@ -171,10 +173,13 @@ const channelAccount = (config: { engine: string; accountProfileId?: string }): 
 /** Session and weekly usage limits for the Claude accounts and Codex, read from the CLIs without model requests. */
 /** Today's usage from the CLIs' own logs: the default homes and every Claude profile's. */
 const dayUsage = new DayUsage(() => [{ engine: 'claude' as const, root: process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude') }, { engine: 'codex' as const, root: process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex') }, ...(() => { try { return claudeProfiles.list().map((profile) => ({ engine: 'claude' as const, root: claudeProfiles.directory(profile.id) })); } catch { return []; } })()], () => hub?.preferences().prices ?? [], undefined, path.join(storageRoot, 'day-usage.json'),
-  // Gemini CLI's own conversation files: its terminal channels' and Round Table seats' usage.
-  () => geminiHome());
+  // Gemini CLI's own conversation files: its terminal channels' and Round Table seats' usage. Hermes Agent's state.db
+  // (docs/hermes.md), only once its ready-made agent is added and turned on here.
+  () => geminiHome(), () => hermesInUse() ? hermesHome() : null);
+/** Whether Hermes Agent (the ready-made custom agent `hermes`) is added and turned on here: only then does Trace read its files or run it by itself. */
+function hermesInUse() { try { return Boolean(customAgents?.looks().some((look) => look.id === HERMES_ID)); } catch { return false; } }
 const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse());
-const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: () => Boolean(customAgents?.looks().some((look) => look.id === 'hermes')), profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
+const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: () => hermesInUse(), profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
 const modelCatalog = new ModelCatalog({ clientVersion: app.getVersion() });
@@ -514,7 +519,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (isSideConfig(config)) autoMemory?.seated([run.runId]);
   // A custom agent has no usage files Trace reads (docs/custom-agents.md): its run is recorded, with the tokens and cost
   // an ACP chat reports (onAgentUsage), so Sessions lists it, saying when it reported none.
-  if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
+  if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId, config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   if (!isBuiltInRun(run) || !isBuiltInAgent(config)) return;
   if (config.engine === 'gemini') { try { hub?.telemetry?.startGemini(run, config); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   try { hub?.telemetry?.start(run, config, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); }

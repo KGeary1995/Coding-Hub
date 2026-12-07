@@ -228,7 +228,7 @@ export class AcpStream implements ChatStream {
       const result = record(response.result); const stop = text(result.stopReason);
       // The turn's tokens, when the agent reports them (the prompt response's `usage`; agy's are read from its files).
       const used = record(result.usage); const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-      if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) this.emit({ type: 'agent-usage', tokens: { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) } });
+      if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) this.emit({ type: 'agent-usage', tokens: { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) }, ...(this.config.model ? { model: this.config.model } : {}) });
       if (response.error) this.emit({ type: 'done', isError: true, error: `${this.agent.name}: ${this.errorText(response)}` });
       else if (stop === 'cancelled') this.emit({ type: 'done', isError: true, error: 'Stopped.' });
       else if (stop === 'refusal') this.emit({ type: 'done', isError: true, error: `${this.agent.name} refused to answer.` });

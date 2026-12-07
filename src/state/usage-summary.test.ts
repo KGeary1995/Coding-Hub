@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { UsageRecord } from '../../shared/hub';
-import { axisMax, dailySeries, delta, inWindow, median, usageTotals, windowStart } from './usage-summary';
+import { axisMax, dailySeries, delta, inWindow, logRecords, median, usageTotals, windowStart } from './usage-summary';
 
 const now = new Date(2026, 9, 24, 15, 0);
 const at = (day: number, hour = 10) => new Date(2026, 9, day, hour).toISOString();
@@ -38,6 +38,13 @@ describe('usage summary', () => {
     // A custom agent's run is no bar of the chart (it is listed in Sessions only).
     const custom = dailySeries([record({ engine: 'custom', timestamp: at(24), input: 100, output: 50, cost: 2 })], 3, now);
     expect(custom[2]).toMatchObject({ claude: 0, codex: 0, gemini: 0, cost: null });
+  });
+  it('counts Hermes Agent as an engine of its own: its runs and its state.db days (docs/hermes.md)', () => {
+    const series = dailySeries([record({ engine: 'hermes', timestamp: at(24), input: 100, cacheWrite: 20, output: 50, cost: 0.25 })], 3, now);
+    expect(series[2]).toMatchObject({ claude: 0, hermes: 170, cost: 0.25 });
+    const logs = logRecords({ days: { '2026-10-24': { hermes: { input: 100, output: 50, cached: 900, cacheWrite: 20, cost: null } } }, complete: true });
+    expect(logs).toEqual([expect.objectContaining({ runId: 'log:2026-10-24:hermes', engine: 'hermes', input: 100, days: { '2026-10-24': { tokens: 170, cost: null } } })]);
+    expect(dailySeries(logs, 3, now)[2]).toMatchObject({ hermes: 170 });
   });
 
   it('compares windows and picks readable axis steps', () => {

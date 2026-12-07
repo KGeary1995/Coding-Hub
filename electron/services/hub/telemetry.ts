@@ -8,6 +8,7 @@ import type { BuiltInRunningSession, EngineInfo } from '../../../shared/ipc';
 import { localDay, newTokens, type UsageRecord, type PriceRate } from '../../../shared/hub';
 import { baseModel, builtInRate } from '../../../shared/model-prices';
 import { readGeminiRequests } from './gemini-usage';
+import { HERMES_ID } from '../../../shared/hermes';
 import { isCompressed, plainName, readRolloutSync } from './rollouts';
 
 type Json = Record<string, any>;
@@ -229,9 +230,13 @@ export class TelemetryService {
    * A custom agent's run started (docs/custom-agents.md). Trace reads no files of its: the run is recorded (start, end,
    * agent) so Sessions lists it, and an ACP chat's own reports count (addAgentUsage); with none, it says tokens were not reported.
    */
-  startCustom(run: { runId: string; sessionId: string; cwd: string }, model: string, agent: string) {
+  /**
+   * Hermes Agent (`agentId` hermes, docs/hermes.md) is recorded as engine `hermes`: its tokens are priced from Trace's rates
+   * by the model they name (model-prices.ts reads its provider-qualified IDs), count in the totals and are synced.
+   */
+  startCustom(run: { runId: string; sessionId: string; cwd: string }, model: string, agent: string, agentId = '') {
     if (this.closed) return;
-    this.database.prepare('INSERT OR REPLACE INTO metadata(run,value) VALUES(?,?)').run(run.runId, JSON.stringify({ runId: run.runId, sessionId: run.sessionId, engine: 'custom', model: model.slice(0, 200), agent: agent.slice(0, 200), cwd: run.cwd, timestamp: new Date().toISOString() }));
+    this.database.prepare('INSERT OR REPLACE INTO metadata(run,value) VALUES(?,?)').run(run.runId, JSON.stringify({ runId: run.runId, sessionId: run.sessionId, engine: agentId === HERMES_ID ? 'hermes' : 'custom', model: model.slice(0, 200), agent: agent.slice(0, 200), cwd: run.cwd, timestamp: new Date().toISOString() }));
     this.customs.set(run.runId, 0); this.totals.delete(run.runId); const usage = this.runUsage(run.runId); if (usage) this.publish(usage);
   }
   /**
@@ -239,12 +244,14 @@ export class TelemetryService {
    * spec's `totalTokens` sums them), or the session's cost so far (kept, not added: the agent says the whole). Nothing is
    * priced from Trace's rates: the agent's model may be anything.
    */
-  addAgentUsage(runId: string, usage: { tokens?: { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null }; cost?: number }) {
+  addAgentUsage(runId: string, usage: { tokens?: { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null }; cost?: number; model?: string }) {
     const turns = this.customs.get(runId); if (turns === undefined || this.closed) return;
     const record = this.database.prepare('SELECT value FROM metadata WHERE run=?').get(runId); if (!record) return; const meta = JSON.parse(String(record.value)) as Json;
     // The run id is in the key: usage rows' keys are shared across runs (a Claude reply counts once), so a bare turn number
     // would count only the first run to record it.
-    if (usage.tokens) { this.customs.set(runId, turns + 1); const snapshot: Snapshot = { key: `acp:${runId}:${turns + 1}`, model: String(meta.model), ...usage.tokens, context: null, day: localDay(new Date()), at: new Date().toISOString() }; this.upsert.run(runId, snapshot.key, JSON.stringify(snapshot)); }
+    // The model the session said it was on (Hermes' default when none was chosen), so the turn is priced as that model.
+    const model = usage.model && /^[\w.:/@+-]{1,200}$/.test(usage.model) ? usage.model : String(meta.model);
+    if (usage.tokens) { this.customs.set(runId, turns + 1); const snapshot: Snapshot = { key: `acp:${runId}:${turns + 1}`, model, ...usage.tokens, context: null, day: localDay(new Date()), at: new Date().toISOString() }; this.upsert.run(runId, snapshot.key, JSON.stringify(snapshot)); }
     if (usage.cost !== undefined) this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...meta, reportedCost: usage.cost }), runId);
     this.totals.delete(runId); const updated = this.runUsage(runId); if (updated) this.publish(updated);
   }
@@ -577,7 +584,7 @@ export class TelemetryService {
     const rows = this.database.prepare("SELECT snapshot FROM usage u WHERE run=? AND (event='cumulative' OR NOT EXISTS (SELECT 1 FROM usage o WHERE o.event=u.event AND o.run<>u.run AND o.rowid<u.rowid)) ORDER BY rowid").all(runId);
     const value = JSON.parse(String(meta.value)) as Json;
     // A custom agent's run is listed with no usage rows too: it may report none.
-    const totals: RunTotals | null = rows.length || value.engine === 'custom' ? { meta: value, groups: new Map(), model: null, reasoning: null, context: null, events: rows.length } : null;
+    const totals: RunTotals | null = rows.length || value.engine === 'custom' || value.engine === 'hermes' ? { meta: value, groups: new Map(), model: null, reasoning: null, context: null, events: rows.length } : null;
     if (totals) { const started = localDay(new Date(totals.meta.timestamp));
       for (const row of rows) { const snapshot = JSON.parse(String(row.snapshot)) as Snapshot;
         // A compaction: the context is what it kept (unknown when it did not say), until the next reply reports its own.
@@ -612,6 +619,8 @@ export class TelemetryService {
     const window = this.windows.get(runId); const used = this.inUse.get(runId);
     if (used !== undefined && window) usage.context = { used, limit: window };
     else if (usage.context && usage.context.limit === 0 && window) usage.context = { ...usage.context, limit: window };
+    // Hermes: priced like a built-in engine's run, from its own reports over ACP (its state.db gives the day's totals).
+    if (usage.engine === 'hermes') { const known = priced && totals.events > 0; usage.cost = known ? cost : null; usage.source = 'acp'; usage.costBasis = known ? 'configured-model-rates' : 'unpriced'; usage.eventCount = totals.events; if (totals.events) { usage.confidence = 'reported'; usage.days = days; } else usage.unreported = true; return usage; }
     if (usage.engine === 'custom') {
       // Only what the agent itself said: its cost, and tokens when it gave any. A day's tokens carry no cost then.
       const reported = typeof totals.meta.reportedCost === 'number' ? totals.meta.reportedCost as number : null; delete (usage as Json).reportedCost;

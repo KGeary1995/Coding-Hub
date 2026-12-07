@@ -56,7 +56,7 @@ export interface MemoryConflict { id: string; local: MemoryNote; remote: MemoryN
 /** `machine` names the other computer a record was synced from; it is absent for this computer's own runs. */
 /** `incomplete`: Trace could not read all of the run's usage log, so its totals may be low. */
 export interface UsageRecord { machine?: string; conversationId?: string; incomplete?: boolean; source?: 'claude-session-jsonl' | 'codex-rollout-jsonl' | 'cli-logs' | 'acp'; confidence?: 'reported'; /** `agent-reported`: a custom agent's own cost (ACP `usage_update`). */ costBasis?: 'configured-model-rates' | 'unpriced' | 'agent-reported'; eventCount?: number; runId: string; sessionId: string;
-  /** `gemini`: a Gemini CLI run (TelemetryService.startGemini, from its conversation file), or a day record made from those files (logRecords). `custom`: a custom agent's run (startCustom), this computer's only. */ engine: ChatEngine | 'gemini' | 'custom';
+  /** `gemini`: a Gemini CLI run (TelemetryService.startGemini, from its conversation file), or a day record made from those files (logRecords). `custom`: a custom agent's run (startCustom), this computer's only. `hermes`: a run of Hermes Agent, the ready-made custom agent (docs/hermes.md), counted like a built-in engine's, or a day record made from its state.db. */ engine: ChatEngine | 'gemini' | 'hermes' | 'custom';
   /** A custom agent's run: the agent's name; when the run ended; `unreported`: the agent reported no tokens (its zeros are not counts). */
   agent?: string; endedAt?: string; unreported?: true; model: string; cwd: string; timestamp: string; input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null; context: { used: number; limit: number } | null; cost: number | null;
   /** New tokens and cost by the local day they were used on (`localDay`), for runs that span midnight. */
@@ -116,10 +116,10 @@ export const freshInput = (usage: Pick<UsageRecord, 'engine' | 'input' | 'cached
 export const localDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 export const newTokens = (usage: Pick<UsageRecord, 'engine' | 'input' | 'cached' | 'output'> & { cacheWrite?: number }) => freshInput(usage) + usage.output;
 /** Today's new tokens on this computer from the CLIs' own logs, in Trace or not; `complete` is false while a long day is still being read. */
-/** `gemini`: from 1.28, read from Gemini CLI's own conversation files (absent from an older Trace). */
-export interface DayUsage { day: string; claude: number; codex: number; gemini?: number; cost: number | null; complete: boolean }
+/** `gemini`: from 1.28, read from Gemini CLI's own conversation files (absent from an older Trace). `hermes`: Hermes Agent's, from its state.db (docs/hermes.md). */
+export interface DayUsage { day: string; claude: number; codex: number; gemini?: number; hermes?: number; cost: number | null; complete: boolean }
 /** How many local days of the CLIs' logs are kept: the Usage screen's longest window and the one before it. */
 export const LOG_DAYS = 60;
 /** One engine's usage on one day from the CLIs' logs; `input` is input outside the cache. */
 export interface LogDay { input: number; output: number; cached: number; cacheWrite: number; cost: number | null }
-export interface LogUsage { days: Record<string, { claude?: LogDay; codex?: LogDay; gemini?: LogDay }>; complete: boolean }
+export interface LogUsage { days: Record<string, { claude?: LogDay; codex?: LogDay; gemini?: LogDay; hermes?: LogDay }>; complete: boolean }
