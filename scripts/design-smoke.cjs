@@ -18,6 +18,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     app = await _electron.launch({ executablePath: require('electron'), args, env });
     const page = await app.firstWindow();
     await page.waitForSelector('.tr-empty, .session-tile');
+    // The two typefaces load from the app's own files (src/fonts), not a fallback: Instrument Sans, whose one variable
+    // file covers 400–700, and IBM Plex Mono at the weights the terminals and code use.
+    const fonts = await page.evaluate(async () => { await Promise.all(['400 13px "Instrument Sans"', '600 13px "Instrument Sans"', '400 13px "IBM Plex Mono"', '600 13px "IBM Plex Mono"'].map((font) => document.fonts.load(font))); return { loaded: [...document.fonts].filter((face) => face.status === 'loaded').map((face) => `${face.family.replace(/"/g, '')} ${face.weight}`), body: getComputedStyle(document.body).fontFamily }; });
+    for (const face of ['Instrument Sans 400 700', 'IBM Plex Mono 400', 'IBM Plex Mono 600']) assert.ok(fonts.loaded.includes(face), `the font ${face} did not load from the app: ${JSON.stringify(fonts)}`);
+    assert.match(fonts.body, /^"Instrument Sans"/);
     await app.evaluate(({ dialog }) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [process.cwd()] }); });
     await page.getByRole('button', { name: 'Open project', exact: true }).click();
     for (let i = 0; i < 2; i++) {
@@ -61,7 +66,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       // any real ones set aside meanwhile): each chip is drawn and none reaches past the bar's end, at every size.
       const plans = await page.evaluate(() => {
         const footer = document.querySelector('.app-statusbar'); const real = [...footer.querySelectorAll('.tr-sb-plan')]; for (const chip of real) chip.style.display = 'none';
-        const chip = (engine, name) => `<button class="tr-sb-cell tr-sb-plan" data-smoke><svg class="tr-sb-engine tr-state ${engine}" width="12" height="12"></svg><span class="tr-sb-plan-name">${name}</span><span class="tr-sb-window ok"><small>5h</small><i class="tr-sb-meter ui-meter ${engine}"><i style="width:42%"></i></i> 42%</span><span class="tr-sb-window critical worst"><small>wk</small><i class="tr-sb-meter ui-meter danger"><i style="width:100%"></i></i> 100%</span></button>`;
+        const meter = (level, lit) => `<span class="ui-level ${level} tr-sb-meter" aria-hidden="true">${'<i class="on"></i>'.repeat(lit)}${'<i></i>'.repeat(6 - lit)}</span>`;
+        const chip = (engine, name) => `<button class="tr-sb-cell tr-sb-plan" data-smoke><svg class="tr-sb-engine tr-state ${engine}" width="12" height="12"></svg><span class="tr-sb-plan-name">${name}</span><span class="tr-sb-window ok"><small>5h</small>${meter('ok', 3)} 42%</span><span class="tr-sb-window critical worst"><small>wk</small>${meter('critical', 6)} 100%</span></button>`;
         footer.querySelector('.tr-sb-today').insertAdjacentHTML('afterend', chip('claude', 'Claude') + chip('codex', 'Codex') + chip('gemini', 'Gemini'));
         // The widest a chip gets: a named account in use near its cap after the default login's limits, and the mark of a
         // failed check (StatusBar draws both inside the chip, after its limits).

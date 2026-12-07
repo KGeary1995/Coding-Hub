@@ -1,11 +1,9 @@
 import { CircleAlert, Gauge, Info, RefreshCw } from 'lucide-react';
 import { limitLevel, refreshPlanLimits, resetText, usePlanLimits } from '../../state/plan-limits-store';
 import { PLAN_NAME } from '../../../shared/plan-limits';
+import { LevelMeter } from '../LevelMeter';
 
-/** A limit's meter colour: green with room, amber near it, red at it (plan-limits-store's levels). */
-const TONE = { ok: 'success', warning: 'warning', critical: 'danger' } as const;
-
-/** Every account's subscription limits, as meters: Claude's session and weekly limits, and Codex's. */
+/** Every account's subscription limits, as level meters (green, orange from 75%, red from 90%): Claude's session and weekly limits, and Codex's. */
 export function PlanLimitsCard() {
   const { limits, loading, stale } = usePlanLimits();
   return <section className="ui-card tr-plan-limits" aria-labelledby="plan-limits-title">
@@ -19,7 +17,7 @@ export function PlanLimitsCard() {
       {item.note && <p className="ui-banner info"><Info aria-hidden="true" /><span>{item.note}</span></p>}
       {item.error ? <p className={`ui-banner ${item.failed === true ? 'danger' : 'info'}`}>{item.failed === true ? <CircleAlert aria-hidden="true" /> : <Info aria-hidden="true" />}<span>{item.error}</span></p> : item.windows.map((window, index) => <div key={`${index}:${window.label}`} className={`tr-plan-window ${limitLevel(window.usedPercent)}`}>
         <span className="tr-plan-label">{window.label}</span>
-        <span className={`ui-meter ${TONE[limitLevel(window.usedPercent)]}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={window.usedPercent} aria-label={`${window.label} used`}><i style={{ width: `${Math.min(100, window.usedPercent)}%` }} /></span>
+        <LevelMeter percent={window.usedPercent} segments={20} label={`${window.label} used`} />
         <span className="tnum">{Math.round(window.usedPercent)}%</span>
         <span className="ui-caption">{resetText(window) ? `resets ${resetText(window)}` : ''}</span>
       </div>)}

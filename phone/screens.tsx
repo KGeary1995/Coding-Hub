@@ -5,6 +5,7 @@ import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, Remo
 import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
+import { LevelMeter } from '../src/components/LevelMeter';
 
 /**
  * The phone's other screens (Usage, Tasks, History, More's Memory and Settings), in React on the desktop's tokens. Each reads this computer's
@@ -36,11 +37,8 @@ export const iconSvg = (paths: string) => `<svg viewBox="0 0 24 24" fill="none" 
 /** `hermes`: Hermes Agent's plan limits (docs/hermes.md), with a custom agent's mark in its own colour. */
 function EngineMark({ engine }: { engine: 'claude' | 'codex' | 'gemini' | 'hermes' | 'shell' }) { return <span className={`avatar small ${engine}`} aria-hidden="true" dangerouslySetInnerHTML={{ __html: iconSvg(ENGINE_ICON[engine === 'hermes' ? 'custom' : engine]) }} />; }
 
-/** A meter: a 6 px track filled to `ratio` in `tone` (an engine), or in the limit colour from 80%. */
-function Meter({ ratio, tone, label }: { ratio: number; tone: string; label: string }) {
-  const share = Math.max(0, Math.min(1, ratio));
-  return <div className={`meter ${ratio >= 0.8 ? 'near' : tone}`} role="img" aria-label={label}><i style={{ width: `${share * 100}%` }} /></div>;
-}
+/** A level against its limit: the desktop's level meter (green, orange from 75%, red from 90%), drawn at the phone's size by phone.css. */
+function Meter({ ratio, label }: { ratio: number; label: string }) { return <LevelMeter className="meter" percent={ratio * 100} segments={20} label={label} />; }
 
 /** Why a reading has no windows: a failed check in the danger colour, a fact dim. An older Trace's reading has no mark: a fact. */
 export function LimitNote({ limit }: { limit: Pick<PlanLimits, 'error' | 'failed'> }) { return limit.error ? <p className={limit.failed === true ? 'limit-failed' : 'dim'}>{limit.error}</p> : null; }
@@ -59,14 +57,14 @@ function UsageScreen() {
     <Section title="Σ Today">
       <div className="metrics"><p className="metric">{compact(total)} <small>tok</small></p>{usage.cost !== null && <span className="metric-side">${usage.cost.toFixed(2)}</span>}</div>
       <p className="split"><span className="claude"><i />Claude {compact(usage.tokens.claude)}</span><span className="codex"><i />Codex {compact(usage.tokens.codex)}</span>{gemini > 0 && <span className="gemini"><i />Gemini {compact(gemini)}</span>}{hermes > 0 && <span className="hermes"><i />Hermes {compact(hermes)}</span>}{!usage.complete && <span className="dim">Still reading logs</span>}</p>
-      {budgetShare !== null && <div className="budget"><p className="measure"><span>Daily budget{usage.budget?.dollars ? ` of $${usage.budget.dollars}` : usage.budget?.tokens ? ` of ${compact(usage.budget.tokens)} tok` : ''}</span><b>{Math.round(budgetShare * 100)}%</b></p><Meter ratio={budgetShare} tone="accent" label={`Daily budget ${Math.round(budgetShare * 100)}% used`} /></div>}
+      {budgetShare !== null && <div className="budget"><p className="measure"><span>Daily budget{usage.budget?.dollars ? ` of $${usage.budget.dollars}` : usage.budget?.tokens ? ` of ${compact(usage.budget.tokens)} tok` : ''}</span><b>{Math.round(budgetShare * 100)}%</b></p><Meter ratio={budgetShare} label={`Daily budget ${Math.round(budgetShare * 100)}% used`} /></div>}
     </Section>
     <Section title="Plan limits">
       {!usage.limits.length && <Empty title="No plan limits yet">Shown once an agent reports them.</Empty>}
       {usage.limits.map((limit) => <div key={`${limit.engine}-${limit.account}`} className="limit">
         <p className="limit-head"><EngineMark engine={limit.engine} /><strong>{PLAN_NAME[limit.engine]}{limit.account !== 'Default' ? ` · ${limit.account}` : limit.signedInAs ? ` · ${limit.signedInAs}` : ''}</strong>{limit.plan && <span className="badge neutral">{limit.plan}</span>}</p>
         <LimitNote limit={limit} />
-        {limit.windows.map((window) => <div key={window.label}><p className="measure"><span>{window.label}</span><b>{Math.round(window.usedPercent)}%</b></p><Meter ratio={window.usedPercent / 100} tone={limit.engine} label={`${window.label} ${Math.round(window.usedPercent)}% used`} /></div>)}
+        {limit.windows.map((window) => <div key={window.label}><p className="measure"><span>{window.label}</span><b>{Math.round(window.usedPercent)}%</b></p><Meter ratio={window.usedPercent / 100} label={`${window.label} ${Math.round(window.usedPercent)}% used`} /></div>)}
       </div>)}
       <div className="card-actions"><button type="button" className="quiet" onClick={reload}>Refresh</button></div>
     </Section>

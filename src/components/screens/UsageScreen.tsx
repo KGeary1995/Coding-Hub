@@ -5,10 +5,11 @@ import { ChartColumn, ChartPie, RefreshCw, Rows3, CircleAlert } from 'lucide-rea
 import type { UsageRecord } from '../../../shared/hub';
 import { useHubStore, dollars } from '../../state/hub-store';
 import { channelNumber, useWorkspaceStore } from '../../state/workspace-store';
-import { CHANNEL_STATES, LIMIT_THRESHOLD, channelState, type ChannelState } from '../../state/channel-state';
+import { CHANNEL_STATES, channelState, type ChannelState } from '../../state/channel-state';
 import { USAGE_WINDOWS, axisMax, lastContext, dailySeries, delta, inWindow, logRecords, median, usageTotals, type UsageWindow } from '../../state/usage-summary';
 import { refreshUsageDays, useDayUsage } from '../../state/day-usage-store';
 import { compact } from '../shell/StatusBar';
+import { LevelMeter } from '../LevelMeter';
 import { useAgentStore } from '../../state/agent-store';
 import { HERMES_ID } from '../../../shared/hermes';
 import { hermesModelName } from '../../../shared/model-prices';
@@ -135,7 +136,7 @@ export function UsageScreen() {
                 <td className="tr-cell-date">{new Date(record.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                 {record.unreported ? <td className="num tr-cell-date" colSpan={3} title="This agent does not report its tokens, so none are counted.">not reported</td>
                   : <><td className="num">{compact(record.input)}</td><td className="num">{compact(record.output)}</td><td className="num">{compact(record.cached)}</td></>}
-                <td>{context === null ? <span className="tr-cell-date">—</span> : <span className="tr-peak"><span className={`ui-meter ${context >= LIMIT_THRESHOLD ? 'limit' : 'accent'}`}><i style={{ width: `${Math.min(100, context * 100)}%` }} /></span><span className="tnum">{percent(context)}</span></span>}</td>
+                <td>{context === null ? <span className="tr-cell-date">—</span> : <span className="tr-peak"><LevelMeter percent={context * 100} label="Context at the end of the run" /><span className="tnum">{percent(context)}</span></span>}</td>
                 <td className="num">{dollars(record.cost)}</td>
               </tr>;
             })}</tbody>

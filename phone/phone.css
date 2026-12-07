@@ -68,20 +68,25 @@ summary:where(:not(:has(> svg:first-child), .note > summary))::before { content:
 details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::before { transform: rotate(90deg); }
 
 /* ---------- Shared forms: card, badge, count, avatar, banner, meter, empty state ---------- */
-.phone-card, .alerts, .pair-card, .needs-you { margin: 0 0 16px; padding: 16px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
-.badge, .account, .count { --tone: var(--tr-fg-dim); flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 20px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent); border-radius: var(--tr-r-chip); background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); font: var(--tr-t-micro); white-space: nowrap; }
+/* Flat, as on the computer: a card is its fill, with no frame or shadow; a badge, a banner and a well have no frame. */
+.phone-card, .alerts, .pair-card, .needs-you { margin: 0 0 16px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
+.badge, .account, .count { --tone: var(--tr-fg-dim); flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 20px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); font: var(--tr-t-micro); white-space: nowrap; }
 .badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
-.count { min-width: 24px; padding: 0 6px; font-variant-numeric: tabular-nums; }
-.avatar { --tone: var(--tr-accent); flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent); border-radius: var(--tr-r-tile); background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); }
+.count { min-width: 24px; padding: 0 6px; border-radius: var(--tr-r-chip); font-variant-numeric: tabular-nums; }
+.avatar { --tone: var(--tr-accent); flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; border: 1px solid transparent; border-radius: var(--tr-r-tile); background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); }
 .avatar svg { width: 20px; height: 20px; }
 .avatar.small { width: 28px; height: 28px; border-radius: var(--tr-r-control); } .avatar.small svg { width: 16px; height: 16px; }
-.meter { --tone: var(--tr-accent); height: 6px; margin: 8px 0 0; border-radius: var(--tr-r-chip); background: var(--tr-raised); box-shadow: inset 0 0 0 1px var(--tr-line-faint); overflow: hidden; }
-.meter > i { display: block; height: 100%; border-radius: inherit; background: var(--tone); }
-.banner { --tone: var(--tr-accent); display: flex; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent); border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); overflow-wrap: anywhere; }
+/* A level meter (src/components/LevelMeter.tsx), as the computer's: segments that light green, orange from 75%, red from
+   90%, the unlit ones 3:1 on every surface. Here it runs the card's width, 8 px tall. */
+.ui-level { --tone: var(--tr-meter-ok); display: flex; gap: var(--tr-meter-gap); height: 8px; margin: 8px 0 0; }
+.ui-level > i { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: var(--tr-meter-off); }
+.ui-level > i.on { background: var(--tone); }
+.ui-level.warning { --tone: var(--tr-meter-warn); } .ui-level.critical { --tone: var(--tr-meter-hot); }
+.banner { --tone: var(--tr-accent); display: flex; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); overflow-wrap: anywhere; }
 /* The dot sits on the first line of text: an 8 px circle drawn in the middle of a 20 px line. */
 .banner::before { content: ""; flex: none; width: 8px; height: 20px; background: radial-gradient(circle, var(--tone) 3.5px, transparent 4px); }
 .banner[hidden] { display: none; }
-.empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 16px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); text-align: center; }
+.empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); text-align: center; }
 .empty[hidden] { display: none; }
 .list > .empty, .screen-host > .empty { margin: 0 0 16px; }
 .phone-card .empty { padding: 16px 0 8px; border: 0; background: none; box-shadow: none; }
@@ -96,7 +101,7 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 .claude { --tone: var(--tr-ch-claude); } .codex { --tone: var(--tr-ch-codex); } .gemini { --tone: var(--tr-ch-gemini); } .hermes { --tone: var(--tr-ch-hermes); } .custom { --tone: var(--tr-ch-custom); } .shell { --tone: var(--tr-ch-shell); }
 
 /* ---------- Top bar: the keycap and "Trace", or Back and the channel; the link to the computer at the right ---------- */
-.bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 16px 0; border-bottom: 1px solid var(--tr-line); background: var(--tr-panel); }
+.bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 16px 0; border-bottom: 1px solid transparent; background: var(--tr-panel); }
 .bar .icon { flex: none; width: 44px; min-width: 44px; padding: 0; border-color: transparent; background: none; color: var(--tr-fg); font: 400 28px/1 var(--tr-font-ui); }
 .bar .title { flex: 1; display: grid; gap: 4px; min-width: 72px; overflow: hidden; white-space: nowrap; font: 600 15px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
 .bar .title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -110,7 +115,7 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 .link.on { color: var(--tr-fg-muted); } .link.on::before { background: var(--tr-success); }
 .bar:has(> .icon) .link { width: 8px; overflow: hidden; gap: 16px; }
 .bar > button.quiet { min-height: 44px; padding: 0 12px; }
-.mark { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/20px var(--tr-font-display); color: var(--tr-fg-strong); }
+.mark { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/20px var(--tr-font-display); letter-spacing: -.01em; color: var(--tr-fg-strong); }
 .mark svg { flex: none; }
 .mark-face { fill: var(--tr-ch-claude); } .mark-lip { fill: color-mix(in srgb, var(--tr-ch-claude) 70%, var(--tr-on-light)); }
 .mark.big { gap: 12px; margin-bottom: 24px; font-size: 18px; } .mark.big svg { width: 32px; height: 32px; }
@@ -128,7 +133,8 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .channels { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 12px; }
 /* A channel: a card with its engine's avatar, CH number in the engine's colour, name, what it is, and its state. */
-.channel { width: 100%; min-height: 72px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 16px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); color: var(--tr-fg); font: var(--tr-t-body); text-align: left; white-space: normal; }
+/* Its state is the colour of its left edge, as a tile's on the computer (--tr-edge), and one word at its right. */
+.channel { --edge: var(--tr-edge-idle); width: 100%; min-height: 72px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: inset var(--tr-edge) 0 0 var(--edge); color: var(--tr-fg); font: var(--tr-t-body); text-align: left; white-space: normal; }
 .channel .main { display: grid; gap: 4px; min-width: 0; }
 .channel .line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .channel .line strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
@@ -136,28 +142,31 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .channel .topic, .channel .ask { grid-column: 2 / -1; min-width: 0; font: 400 13px/20px var(--tr-font-ui); }
 .channel .topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-muted); }
 .channel .ask { color: var(--tr-st-waiting); overflow-wrap: anywhere; } .channel .ask.failed { color: var(--tr-danger); }
-.channel.waiting { border-color: var(--tr-st-waiting); box-shadow: var(--tr-shadow-card), var(--tr-glow-waiting); }
-.channel.failed { border-color: var(--tr-danger); }
+.channel.running { --edge: var(--tr-ch-codex); }
+.channel.running[data-engine="claude"] { --edge: var(--tr-ch-claude); } .channel.running[data-engine="gemini"] { --edge: var(--tr-ch-gemini); }
+.channel.running[data-engine="custom"] { --edge: var(--tr-ch-custom); } .channel.running[data-engine="shell"] { --edge: var(--tr-ch-shell); }
+.channel.waiting { --edge: var(--tr-st-waiting); border-color: var(--tr-st-waiting); box-shadow: inset var(--tr-edge) 0 0 var(--edge), var(--tr-glow-waiting); }
+.channel.failed { --edge: var(--tr-danger); border-color: var(--tr-danger); }
 /* Done (the agent finished a turn nobody has looked at yet), as on the computer's tiles. */
-.channel.done { border-color: var(--tr-st-done); }
+.channel.done { --edge: var(--tr-st-done); border-color: var(--tr-st-done); }
+/* The state is a word with its dot, not a badge. */
+.channel .tag.badge { height: auto; padding: 0; background: none; color: var(--tone); font-weight: 600; }
 @media (hover: hover) { .channel:hover { border-color: var(--tr-line-control); } }
 /* CH1 in its engine's colour, as on the desktop's tiles. */
 .chip { flex: none; font: 700 13px/16px var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-dim); }
 .chip[data-engine="claude"] { color: var(--tr-ch-claude); } .chip[data-engine="codex"] { color: var(--tr-ch-codex); } .chip[data-engine="gemini"] { color: var(--tr-ch-gemini); } .chip[data-engine="shell"] { color: var(--tr-ch-shell); }
-/* Whose Claude account a channel runs on: its colour on a badge and down the channel's left edge, as on the computer's tiles. */
+/* Whose Claude account a channel runs on: its name in its colour, as on the computer's tiles (the left edge is the state's). */
 [data-account="0"] { --account: var(--tr-account-0); } [data-account="1"] { --account: var(--tr-account-1); }
 [data-account="2"] { --account: var(--tr-account-2); } [data-account="3"] { --account: var(--tr-account-3); }
-.channel[data-account] { box-shadow: inset 3px 0 0 var(--account), var(--tr-shadow-card); }
-.channel.waiting[data-account] { box-shadow: inset 3px 0 0 var(--account), var(--tr-shadow-card), var(--tr-glow-waiting); }
-/* A block, not a flex box, so a long name ends in an ellipsis; it gives way before what sits beside it. */
-.account { --tone: var(--account, var(--tr-fg-dim)); display: inline-block; flex: 0 100 auto; min-width: 48px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; line-height: 18px; }
+/* A block, not a flex box, so a long name ends in an ellipsis; it gives way before what sits beside it. A word, not a badge. */
+.account { --tone: var(--account, var(--tr-fg-dim)); display: inline-block; flex: 0 100 auto; min-width: 48px; max-width: 160px; padding: 0; overflow: hidden; text-overflow: ellipsis; line-height: 18px; background: none; color: var(--tone); font-weight: 600; }
 
 /* Needs you: approvals and flagged tasks above the channel list. */
 .needs-you { border-color: color-mix(in srgb, var(--tr-st-waiting) 40%, transparent); }
 .needs-you[hidden] { display: none; }
 .needs-you h2 { display: flex; align-items: center; gap: 8px; }
 .needs-you ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.needs-you .need { width: 100%; display: grid; justify-content: stretch; gap: 4px; padding: 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); box-shadow: inset 3px 0 0 var(--tr-line-strong); color: var(--tr-fg-strong); font: 600 14px/20px var(--tr-font-ui); text-align: left; white-space: normal; }
+.needs-you .need { width: 100%; display: grid; justify-content: stretch; gap: 4px; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); box-shadow: inset 3px 0 0 var(--tr-line-strong); color: var(--tr-fg-strong); font: 600 14px/20px var(--tr-font-ui); text-align: left; white-space: normal; }
 .needs-you .need span { color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); overflow-wrap: anywhere; }
 .needs-you .need.waiting { box-shadow: inset 3px 0 0 var(--tr-st-waiting); } .needs-you .need:is(.failed, .stopped) { box-shadow: inset 3px 0 0 var(--tr-danger); }
 
@@ -193,7 +202,7 @@ footer { padding: 0 16px 16px; text-align: center; }
 
 /* ---------- The tabs along the bottom (Channels, Usage, Tasks, History, More) ---------- */
 #app:has(> .tabbar) { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; display: flex; padding: 4px calc(8px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); border-top: 1px solid var(--tr-line); background: var(--tr-panel); }
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; display: flex; padding: 4px calc(8px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); border-top: 1px solid transparent; background: var(--tr-panel); }
 .tabbar button { flex: 1; min-width: 0; min-height: 64px; flex-direction: column; gap: 4px; padding: 0; border: 0; background: none; color: var(--tr-fg-dim); font: 500 11px/14px var(--tr-font-ui); }
 .tabbar svg { box-sizing: content-box; padding: 4px 16px; border-radius: var(--tr-r-chip); }
 @media (hover: hover) { .tabbar button:hover:not(:disabled) { background: none; color: var(--tr-fg); } }
@@ -311,7 +320,7 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .budget { margin-top: 16px; }
 .measure { display: flex; justify-content: space-between; gap: 8px; font: var(--tr-t-control); font-variant-numeric: tabular-nums; color: var(--tr-fg-muted); }
 .measure b { font-weight: 600; color: var(--tr-fg-strong); }
-.limit { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); }
+.limit { display: grid; gap: 12px; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
 .limit + .limit { margin-top: 8px; }
 .limit-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .limit-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
@@ -322,9 +331,9 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .card-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 /* Rows inside a card: a well, 8 px apart. */
 .rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.task, .history-item { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); }
+.task, .history-item { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
 /* History's rows lie on the page, not in a card, so each is a card itself, as a channel is in the list. */
-.history > .history-item { border-color: var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
+.history > .history-item { border-color: var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
 .task > div, .history-item > div { flex: 1; display: grid; gap: 4px; min-width: 0; }
 .task strong, .history-item strong { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
 .task .meta, .history-item .meta { font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }

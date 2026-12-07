@@ -11,6 +11,7 @@ import { dayTotal, refreshDayUsage, useDayUsage } from '../../state/day-usage-st
 import { NeedsYouCell } from './NeedsYou';
 import { Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useAccountStore } from '../../state/account-store';
+import { LevelMeter } from '../LevelMeter';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 import { channelProject, inActiveProject, useAllProjects, useWorktrees } from '../../state/projects';
 import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
@@ -59,8 +60,6 @@ export function jumpToChannel(id: string) {
 
 /** Nous Portal's usage windows (docs/hermes.md) include a day's: shown in the bar as Claude's 5-hour one is. */
 const SHORT: Record<string, string> = { Session: '5h', Day: 'day', Week: 'wk' };
-/** A limit's meter in the bar: the engine's colour with room, then the colours its number turns (shell.css). */
-const METER = { ok: '', warning: 'limit', critical: 'danger' } as const;
 /**
  * The limits an engine's plan cell shows, from all its accounts' readings: the default login's 5-hour and weekly limits,
  * or with neither its fullest other limit, under its own name. An empty list when that login's reading holds only an
@@ -87,8 +86,8 @@ export function accountWarnings(all: PlanLimits[], inUse: ReadonlySet<string>): 
 }
 const clock = (time: string) => new Date(time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 /**
- * Each agent's subscription limits, always in view: the 5-hour session and the week, each a small meter and its used
- * percentage, which turn amber and then red as they fill. Hover for every limit, account and reset; click for Usage.
+ * Each agent's subscription limits, always in view: the 5-hour session and the week, each a small level meter and its used
+ * percentage, which turn orange from 75% and red from 90%. The words say each limit, so the meters are not read out. Hover for every limit, account and reset; click for Usage.
  */
 function PlanLimitCells() {
   const limits = usePlanLimits((state) => state.limits); const stale = usePlanLimits((state) => state.stale); const use = useEngineUse();
@@ -118,7 +117,7 @@ function PlanLimitCells() {
     return <button key={engine} className={`tr-sb-cell tr-sb-plan ${stale ? 'stale' : ''}`} title={title} onClick={() => useWorkspaceStore.getState().setView('usage')}>
       {/* The engine's own mark, as on its tiles: a shape as well as a colour, so the chip still says whose limits these are when its name has left. */}
       <EngineIcon className={`tr-sb-engine tr-state ${engine}`} size={12} aria-hidden="true" /><span className="tr-sb-plan-name">{PLAN_NAME[engine]}</span>
-      {shown.length ? shown.map((window, index) => <span key={window.label} className={`tr-sb-window ${limitLevel(window.usedPercent)} ${index === kept ? 'worst' : ''}`}><small>{SHORT[window.label] ?? window.label}</small><i className={`tr-sb-meter ui-meter ${METER[limitLevel(window.usedPercent)] || engine}`} aria-hidden="true"><i style={{ width: `${Math.min(100, window.usedPercent)}%` }} /></i> {Math.round(window.usedPercent)}%</span>) : <span className="tr-sb-window worst">no data</span>}
+      {shown.length ? shown.map((window, index) => <span key={window.label} className={`tr-sb-window ${limitLevel(window.usedPercent)} ${index === kept ? 'worst' : ''}`}><small>{SHORT[window.label] ?? window.label}</small><LevelMeter className="tr-sb-meter" percent={window.usedPercent} segments={6} decorative /> {Math.round(window.usedPercent)}%</span>) : <span className="tr-sb-window worst">no data</span>}
       {warnings.map(({ account, window }) => <span key={account} className={`tr-sb-account ${limitLevel(window.usedPercent)}`}>{account} {Math.round(window.usedPercent)}%</span>)}
       {stale && <TriangleAlert className="tr-sb-stale" size={12} aria-label="Last check failed" />}
     </button>;
