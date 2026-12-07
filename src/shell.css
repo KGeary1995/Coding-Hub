@@ -148,8 +148,9 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar .storage-status.error svg { color: inherit; }
 /* A plan chip starts with its engine's mark (the icon its tiles carry), in the engine's colour. */
 .tr-sb-engine { flex: none; }
-/* A plan limit's meter: 24 px of the shared meter, 4 px tall. */
-.tr-sb-meter { flex: none; width: 24px; height: 4px; }
+/* A plan limit's meter: the level meter, 24 x 6 px in 6 segments 1 px apart. It clips its segments, so it can close to
+   nothing when the bar is short (below). */
+.tr-sb-meter.ui-level { width: 24px; height: 6px; gap: 1px; overflow: hidden; }
 .tr-sb-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-fg-off); }
 .tr-sb-dot.claude { background: var(--tr-ch-claude); }
 .tr-sb-dot.codex { background: var(--tr-ch-codex); }
@@ -187,7 +188,7 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-sb-account { font-weight: 600; }
 /* A check that failed leaves an earlier reading: its numbers dim and a warning mark says so (the tooltip says when). */
 .tr-sb-plan.stale .tr-sb-window:not(.warning, .critical) { color: var(--tr-fg-faint); }
-.tr-sb-plan.stale .ui-meter { opacity: .45; }
+.tr-sb-plan.stale .ui-level { opacity: .45; }
 .tr-sb-stale { flex: none; color: var(--tr-warning); }
 .needs-you-cell { color: var(--tr-st-waiting); font-weight: 600; }
 /* Read out, not drawn: the count pill stands where " · " is typed. */

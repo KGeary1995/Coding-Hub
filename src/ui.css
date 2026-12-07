@@ -268,6 +268,14 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
 .ui-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--tone); }
 progress::-webkit-progress-bar { background: none; }
 progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: var(--tone); }
+/* Level meter (LevelMeter.tsx): a level against a known limit as a row of segments. The lit ones take the level's colour,
+   green, orange from 75%, red from 90%; an unlit one is --tr-meter-off, 3:1 on every surface, so an empty meter still
+   reads as one. 56 x 6 px unless its place sizes it. */
+.ui-level { --tone: var(--tr-meter-ok); flex: none; display: inline-flex; gap: var(--tr-meter-gap); width: 56px; height: 6px; vertical-align: middle; }
+.ui-level > i { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: var(--tr-meter-off); }
+.ui-level > i.on { background: var(--tone); }
+.ui-level.warning { --tone: var(--tr-meter-warn); }
+.ui-level.critical { --tone: var(--tr-meter-hot); }
 /* Banner: an inline notice with an icon, a tinted fill with no frame. A sentence that protects the person stays as one
    of these. */
 .ui-banner { --tone: var(--tr-accent); display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); }

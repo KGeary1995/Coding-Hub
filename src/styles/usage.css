@@ -51,7 +51,7 @@
 .tr-cell-session { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
 .tr-cell-mono { font: var(--tr-t-meta); color: var(--tr-fg-muted); }
 .tr-peak { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
-.tr-peak .ui-meter { width: 80px; }
+.tr-peak .ui-level { width: 80px; }
 
 /* Plan limits on Usage: one meter per limit, green with room, amber near it, red at it. */
 .tr-plan-accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px 32px; }
@@ -68,6 +68,8 @@
 /* A long name ("Week (Claude and GPT models)") takes two lines: the 4 px above and below keep it clear of its neighbours. */
 .tr-plan-window { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 28px; padding: 4px 0; font: var(--tr-t-control); color: var(--tr-fg-muted); }
 .tr-plan-window > .tnum { text-align: right; color: var(--tr-fg-strong); }
+/* The limit's level meter takes its column: 20 segments, 8 px tall. */
+.tr-plan-window > .ui-level { width: 100%; height: 8px; }
 
 /* Session history: the page fills the window and its two panes scroll inside it, so a long output never pushes the list
    or itself off screen. Below 520 px of height the page scrolls as a whole instead. */

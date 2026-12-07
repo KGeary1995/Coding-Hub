@@ -23,3 +23,12 @@ describe('a reading without limits on Usage', () => {
     }
   });
 });
+
+describe('a reading with limits on Usage', () => {
+  it('draws each limit as a level meter of 20 segments, read out by the limit’s name and its percentage', () => {
+    const html = shown([reading({ engine: 'claude', windows: [{ label: 'Session', usedPercent: 30, resets: null }, { label: 'Week', usedPercent: 92, resets: null }] })]);
+    expect(html).toContain('<span class="ui-level ok" role="meter" aria-label="Session used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" aria-valuetext="30%">');
+    expect(html).toContain('class="ui-level critical" role="meter" aria-label="Week used"');
+    expect(html.match(/<i class="on"><\/i>/g)).toHaveLength(6 + 19);
+  });
+});
