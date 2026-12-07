@@ -103,6 +103,11 @@ export type Answer = (allow: boolean, allowEdits?: boolean, answers?: Record<str
 /** One question's answer: the options chosen (with Other's text in its place), joined as Claude Code's own does for several. */
 export const questionAnswer = (chosen: readonly string[], other: string) => chosen.map((label) => label === OTHER ? other.trim() : label).filter(Boolean).join(', ').slice(0, MAX_ANSWER_TEXT);
 const OTHER = '\u0000other';
+/** The choices an answer names (questionAnswer read back), ticked in a window that did not answer; text no option has is Other's. */
+export function answeredChoices(question: ChatQuestion, answer: string): string[] {
+  if (!answer) return []; const labels = question.options.map((option) => option.label); const parts = question.multiSelect ? answer.split(', ') : [answer];
+  const named = labels.filter((label) => parts.includes(label)); return parts.some((part) => !labels.includes(part)) ? [...named, OTHER] : named;
+}
 
 /**
  * Claude's questions (AskUserQuestion): each with its options, one or several, and Other to type an answer. Sending
@@ -116,13 +121,17 @@ export function Questions({ item, questions, agent, answer }: { item: Extract<Ch
   const answers = questions.map((_question, index) => questionAnswer(chosen[index], other[index]));
   const ready = answers.every(Boolean);
   const send = () => { if (ready) answer(true, false, Object.fromEntries(questions.map((question, index) => [question.question, answers[index]]))); };
+  // Once answered: what was chosen, as the thread has it (from any window), or this window's own picks from a Trace that does not send them.
+  const given = item.answer === 'allowed' ? questions.map((question, index) => item.answers ? item.answers[question.question] ?? '' : answers[index]) : null;
+  const ticked = (index: number) => given && !chosen[index].length ? answeredChoices(questions[index], given[index]) : chosen[index];
   return <div className={`chat-permission chat-questions ${item.answer ?? 'open'}`} role={item.answer ? undefined : 'alert'}>
     <p><strong>{agent} asks you {questions.length > 1 ? `${questions.length} questions` : 'a question'}</strong></p>
     {questions.map((question, index) => { const many = question.multiSelect; const name = `${item.id}-${index}`; return <fieldset key={index} className="chat-question" disabled={Boolean(item.answer)}>
       <legend>{question.header && <span className="chat-question-header">{question.header}</span>}{question.question}</legend>
-      {question.options.map((option) => <label key={option.label} className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={chosen[index].includes(option.label)} onChange={() => pick(index, option.label, many)} /><span><b>{option.label}</b>{option.description && <small>{option.description}</small>}</span></label>)}
-      <label className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={chosen[index].includes(OTHER)} onChange={() => pick(index, OTHER, many)} /><span><b>Other</b></span></label>
+      {question.options.map((option) => <label key={option.label} className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={ticked(index).includes(option.label)} onChange={() => pick(index, option.label, many)} /><span><b>{option.label}</b>{option.description && <small>{option.description}</small>}</span></label>)}
+      <label className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={ticked(index).includes(OTHER)} onChange={() => pick(index, OTHER, many)} /><span><b>Other</b></span></label>
       {chosen[index].includes(OTHER) && <input className="chat-question-other" aria-label={`Your answer to: ${question.question}`} placeholder="Type your answer" maxLength={MAX_ANSWER_TEXT} value={other[index]} onChange={(event) => { const value = event.target.value; setOther((current) => current.map((text, at) => at === index ? value : text)); }} onKeyDown={(event) => { if (event.key === 'Enter') send(); }} />}
+      {given?.[index] && <p className="chat-question-answer">Your answer: {given[index]}</p>}
     </fieldset>; })}
     {item.answer ? <p className="chat-permission-answer">{item.answer === 'allowed' ? 'Answered' : item.answer === 'denied' ? 'Skipped' : 'No longer waiting'}</p>
       : <div className="chat-permission-actions">
