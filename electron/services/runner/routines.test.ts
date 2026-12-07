@@ -44,10 +44,11 @@ describe('the runner’s bot routines', () => {
     ptys[0].end(0); expect(ptys).toHaveLength(3);
   });
 
-  it('records a run missed by more than 12 hours instead of running it', () => {
-    const now = { value: new Date('2026-12-06T21:00:00Z') }; const { clock, requests } = routines(now);
-    clock.set([routine()]); clock.tick();
-    expect(requests).toHaveLength(0); expect(clock.fired()).toMatchObject([{ missed: true, at: '2026-12-06T08:00:00.000Z' }]);
+  it('runs a time missed long ago once, however late, for several missed times', () => {
+    // Checked on 6 December; the computer slept until 9 December 21:00: four 08:00s passed, the latest runs once.
+    const now = { value: new Date('2026-12-09T21:00:00Z') }; const { clock, requests } = routines(now);
+    clock.set([routine()]); clock.tick(); clock.tick();
+    expect(requests).toHaveLength(1); expect(clock.fired()).toMatchObject([{ at: '2026-12-09T08:00:00.000Z', checkedAt: '2026-12-09T21:00:00.000Z' }]); expect(clock.fired()[0].missed).toBeUndefined();
   });
 
   it('pauses a routine for an hour when the run reports a rate limit, and keeps its own checkedAt over an older table', () => {

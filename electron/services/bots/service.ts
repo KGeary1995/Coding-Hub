@@ -205,8 +205,9 @@ export class BotService {
           if (routine.trigger.kind !== 'schedule') continue;
           const due = dueRun({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now); if (!due) continue;
           this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: now.toISOString() }));
-          if (due.missed) { const id = randomUUID(); this.record({ id, botId: bot.id, routineId: routine.id, at: due.at, fired: `schedule, ${due.at.toISOString()}`, details: null, manual: false }, { result: 'missed', note: 'Trace and its background runner were not running then, and it was more than 12 hours ago, so this run was skipped.' }); this.host.notify(`${bot.name} missed “${routine.name}”`, 'Trace was not running when it was due.'); this.host.changed(); continue; }
-          this.enqueue(bot, routine, due.at, 'schedule', null, false);
+          // However late (Trace, the runner or the computer was off), the latest time owed runs once (docs/bots.md, 4.3).
+          const late = now.getTime() - due.at.getTime() > 2 * ROUTINE_TICK_MS;
+          this.enqueue(bot, routine, due.at, late ? `schedule, catching up ${due.at.toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'schedule', null, false);
         }
       }
       await this.pump();
@@ -379,6 +380,7 @@ export class BotService {
       const routine = bot.routines.find((item) => item.id === fired.routineId); if (!routine) { saved.push(fired.id); continue; }
       this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: Date.parse(fired.checkedAt) > Date.parse(current.checkedAt) ? fired.checkedAt : current.checkedAt, ...(fired.pausedUntil ? { pausedUntil: fired.pausedUntil } : {}) }));
       const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false };
+      // Only from a runner of a Trace before missed runs always caught up.
       if (fired.missed) { this.record(item, { result: 'missed', where: 'runner', note: 'Missed while Trace was closed: it was more than 12 hours late.', endedAt: fired.at }); saved.push(fired.id); continue; }
       if (!fired.endedAt) { this.record(item, { result: 'running', where: 'runner', startedAt: fired.startedAt, note: 'Running in the background runner.' }); continue; }
       if (fired.output === undefined) { this.record(item, { result: 'skipped', where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt, note: fired.error ?? 'Skipped.' }); saved.push(fired.id); continue; }

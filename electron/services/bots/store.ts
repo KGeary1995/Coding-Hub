@@ -89,9 +89,15 @@ export class BotStore {
     this.dropSecrets((entry) => entry.botId === id);
     try { fs.rmSync(path.join(this.root, 'bots', 'runs', `${id}.json`), { force: true }); } catch { /* Kept: a stray record file reads as nothing once its bot is gone. */ }
   }
-  setPaused(id: string, paused: boolean) { this.bot(id); this.change(id, (item) => ({ ...item, paused })); }
-  /** The one switch (docs/bots.md, section 7). */
-  setPausedAll(paused: boolean) { this.write({ ...this.data(), pausedAll: paused }); }
+  /**
+   * A bot's switch. Runs that fell due while it was paused are not owed when it is resumed (as a paused scheduled job's
+   * were not): a missed run catches up however late (routine-clock.ts), and pausing is not missing.
+   */
+  setPaused(id: string, paused: boolean) { const was = this.bot(id).paused; this.change(id, (item) => ({ ...item, paused, ...(was && !paused ? { routines: this.resumed(item.routines) } : {}) })); }
+  /** The one switch (docs/bots.md, section 7); resumed, as a bot's own switch. */
+  setPausedAll(paused: boolean) { const data = this.data(); this.write({ ...data, pausedAll: paused, ...(data.pausedAll && !paused ? { bots: (data.bots as Bot[]).map((item) => item.paused ? item : { ...item, routines: this.resumed(item.routines) }) } : {}) }); }
+  /** Each routine's schedule continues from now. */
+  private resumed(routines: Routine[]): Routine[] { const now = this.now().toISOString(); return routines.map((item) => item.paused ? item : { ...item, checkedAt: now }); }
 
   /** Saves a routine; a new webhook routine gets its secret, given back once. */
   saveRoutine(botId: string, input: RoutineInput): { routine: Routine; secret?: string } {
@@ -100,8 +106,9 @@ export class BotStore {
     if (!previous && owner.routines.length >= MAX_ROUTINES) throw new HubError('ROUTINE_LIMIT', `Up to ${MAX_ROUTINES} routines are kept per bot.`);
     if (!routineTargets(owner.engine.engine).includes(given.target)) throw new HubError('ROUTINE_TARGET', owner.engine.engine === 'gemini' ? 'A Gemini CLI bot’s routines each open a new channel with a task: Trace has no Gemini chat.' : 'A custom agent’s routines run in its chat or as a task: Trace has no one-shot mode for it.');
     const { id: _id, ...fields } = given;
-    // Checked from now: a time already passed waits for its next turn, as a scheduled job's does.
-    const value: Routine = { ...fields, id: previous?.id ?? randomUUID(), checkedAt: previous && JSON.stringify(previous.trigger) === JSON.stringify(fields.trigger) ? previous.checkedAt : this.now().toISOString(), ...(previous?.pausedUntil ? { pausedUntil: previous.pausedUntil } : {}), ...(previous?.active ? { active: previous.active } : {}) } as Routine;
+    // Checked from now: a time already passed waits for its next turn, as a scheduled job's did; so does one resumed
+    // (what fell due while it was paused is not owed).
+    const value: Routine = { ...fields, id: previous?.id ?? randomUUID(), checkedAt: previous && !(previous.paused && !fields.paused) && JSON.stringify(previous.trigger) === JSON.stringify(fields.trigger) ? previous.checkedAt : this.now().toISOString(), ...(previous?.pausedUntil ? { pausedUntil: previous.pausedUntil } : {}), ...(previous?.active ? { active: previous.active } : {}) } as Routine;
     this.change(botId, (item) => ({ ...item, routines: previous ? item.routines.map((entry) => entry.id === value.id ? value : entry) : [...item.routines, value] }));
     if (value.trigger.kind !== 'webhook') { this.dropSecrets((_entry, routineId) => routineId === value.id); return { routine: value }; }
     if (this.secrets().routines[value.id]) return { routine: value };

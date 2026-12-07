@@ -64,12 +64,26 @@ describe('BotService', () => {
     await service.tick(); expect(delivered).toHaveLength(1);
   });
 
-  it('records a run more than 12 hours late as missed, and tells the person', async () => {
+  it('catches up a run however late, once for several missed times, and says it is catching up', async () => {
     const { service, clock, delivered, alerts } = setup('2026-12-06T12:00:00Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
-    clock.now = new Date('2026-12-08T03:00:00Z'); await service.tick();
-    expect(delivered).toHaveLength(0); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'missed' }); expect(alerts[0]).toMatch(/missed/);
+    // 6 and 7 December's 08:00 New York passed while Trace was closed; back at 22:00 on the 7th (14 hours late).
+    clock.now = new Date('2026-12-08T03:00:00Z'); await service.tick(); await service.tick();
+    expect(delivered).toHaveLength(1); expect(delivered[0].message).toMatch(/^\[Routine "Morning check" · schedule, catching up 2026-12-07 13:00 UTC\]/);
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ at: '2026-12-07T13:00:00.000Z', result: 'running' }); expect(alerts).toEqual([]);
+  });
+
+  it('does not make up the times that passed while a routine, its bot or every bot was paused', async () => {
+    const { service, clock, delivered } = setup('2026-12-06T12:00:00Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ paused: true }) }) as BotData).bots[0].routines[0];
+    clock.now = new Date('2026-12-08T03:00:00Z'); await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput(), id: routine.id } }); await service.tick();
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: true }); clock.now = new Date('2026-12-10T03:00:00Z'); await service.execute({ action: 'bot-pause', id: bot.id, paused: false }); await service.tick();
+    await service.execute({ action: 'bot-pause-all', paused: true }); clock.now = new Date('2026-12-12T03:00:00Z'); await service.execute({ action: 'bot-pause-all', paused: false }); await service.tick();
+    expect(delivered).toHaveLength(0);
+    // Its next time still runs.
+    clock.now = new Date('2026-12-12T13:00:20Z'); await service.tick(); expect(delivered).toHaveLength(1);
   });
 
   it('holds a routine while the person writes in the chat, and gives up after 30 minutes', async () => {

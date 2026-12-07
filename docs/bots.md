@@ -129,7 +129,7 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
 - **The bot's chat:** a `chat` run is its reply. A `fresh` run's answer is shown in the bot's chat as a notice line
   (the chat event `notice`, not sent to the agent, so it costs no turn) when the chat is open, and saved as a memory note
   under the bot's key (title `Routine "<name>" <date>`), so the bot knows of it in its next turn.
-- **A notification** (Settings → Desktop notifications) when a run fails, is rate limited, missed, or not sent because
+- **A notification** (Settings → Desktop notifications) when a run fails, is rate limited, or not sent because
   its chat stayed busy; clicking it opens the Bots page.
 - **Needs you:** approvals of a `chat` run are the chat's own, so they are in Needs you as any chat's. A failed
   routine run is not a Needs you entry in this release (the notification and the Bots page show it; section 11).
@@ -144,10 +144,15 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   waits for an approval; the run stays queued and is asked again at the next tick (30 s). After 30 minutes held it is
   recorded `held` and dropped, with a notification. A chat that is not running is started on the bot's settings and
   the message sent once it is ready (`sendWhenReady`, up to 2 minutes), as a scheduled job's task is.
-- **Catch-up:** as scheduled jobs (1.39.0). A routine's `checkedAt` says which runs were dealt with. At each tick the
-  latest scheduled time since `checkedAt` is owed once, however many passed; it runs if it is under 12 hours old,
-  otherwise it is recorded `missed`. This covers Trace closed with no runner, the runner gone, and the computer asleep or
-  off (nothing runs while it sleeps; the first tick after waking catches up).
+- **Catch-up:** a missed run always catches up once, however late, as Hermes does (the owner's decision of 2026-12-07;
+  it replaced a 12-hour window, past which a run was recorded `missed` and skipped). A routine's `checkedAt` says which
+  runs were dealt with. At each tick the latest scheduled time since `checkedAt` is owed once, however many passed
+  (`dueRun`, `shared/routine-clock.ts`, looking back to `checkedAt`, at most eight years): several missed times of one
+  routine make one run, at the latest of them, and its message says `catching up <time> UTC` when it is more than a
+  minute late. This covers Trace closed with no runner, the runner gone or stopped (**Stop all channels and quit**,
+  4.4), and the computer asleep or off (nothing runs while it sleeps; the first tick after waking catches up).
+  Times that pass while a routine, its bot or every bot is paused are not made up: resuming sets `checkedAt` to now,
+  as resuming a scheduled job did. `missed` stays only on records made before (and on those an older runner sends).
 - **Rate limits:** a run whose output reports a rate limit (Claude's `rate_limit` / "usage limit" result, Codex's
   `429` / "rate limit" error, case-insensitive on the run's error text only) is recorded `limited`, and the routine is
   paused for an hour (`pausedUntil`), then tried again by its schedule. A routine run by hand is not paused.
@@ -163,7 +168,7 @@ prepared (program, arguments with the message and the bot's prompt, environment,
 runner's part (`runner/routines.ts`, with `shared/cron.ts` added to the kit) only:
 
 1. ticks every 30 s **while no Trace is connected**;
-2. finds due routines with the same rule as Trace (`dueRun`, shared), one run per bot at a time;
+2. finds due routines with the same rule as Trace (`dueRun`, shared: however late, once), one run per bot at a time;
 3. spawns the sealed spawn as a pipe run (no PTY), keeps its output (at most 256 KB) and exit, stops it after
    `minutesPerRun`, and pauses the routine for an hour when the output says rate limit;
 4. keeps the records until Trace collects them.
@@ -386,7 +391,7 @@ task is on the board like any other, so they read and move it as before.
 |---|---|---|
 | Store and schema | `shared/bots.ts`, `electron/services/bots/store.ts` | `store.test.ts` |
 | Cron in a time zone, the picker | `shared/cron.ts` | `shared/cron.test.ts` (New York and London daylight-saving nights, Vixie day matching, Feb 29) |
-| The routine clock (catch-up, rate limits) | `shared/routine-clock.ts` | `shared/routine-clock.test.ts` |
+| The routine clock (catch-up once however late, rate limits) | `shared/routine-clock.ts` | `shared/routine-clock.test.ts`, `service.test.ts`, `routines.test.ts` (several missed times, a year away, Feb 29, pauses not made up) |
 | Trace's scheduler, queue, hold, budgets, fresh runs | `electron/services/bots/service.ts`, `fresh.ts` | `service.test.ts`, `fresh.test.ts` |
 | The runner's scheduler (protocol 1, `routines`, `fired`) | `electron/services/runner/routines.ts`, `runner.ts`, `client.ts`, `background.ts`, `kit.ts` | `routines.test.ts`, `kit.test.ts`, `npm run test:runner` (the real runner from its kit runs a sealed routine while no Trace is connected) |
 | Stop all channels and quit stops routines | `BotService.stopRunnerRoutines`, `RunnerRoutines.stopAll`, the tray in `main.ts` | `service.test.ts`, `routines.test.ts` (over the protocol too) |

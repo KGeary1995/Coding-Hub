@@ -15,7 +15,7 @@ export interface RunnerRoutine {
   /** Runs this bot may still make today, as Trace counted them when it sent the table. */
   runsLeft: number; minutesPerRun: number; spawn: SpawnRequest;
 }
-/** A run the runner started (or recorded missed) while Trace was away. `checkedAt`: the routine's, for Trace's records. */
+/** A run the runner started while Trace was away. `checkedAt`: the routine's, for Trace's records. `missed`: from a runner before runs always caught up. */
 export interface FiredRun {
   id: string; routineId: string; botId: string; at: string; checkedAt: string; missed?: true; startedAt?: string; endedAt?: string;
   exitCode?: number; output?: string; error?: string; timedOut?: true; limited?: true; pausedUntil?: string;
@@ -55,8 +55,7 @@ export class RunnerRoutines {
     for (const routine of this.table.values()) {
       const due = dueRun(routine, now); if (!due) continue;
       routine.checkedAt = now.toISOString();
-      if (due.missed) { const id = randomUUID(); this.records.set(id, { id, routineId: routine.id, botId: routine.botId, at: due.at.toISOString(), checkedAt: routine.checkedAt, missed: true }); continue; }
-      // A routine already waiting is owed once.
+      // However late, it runs once (routine-clock.ts); a routine already waiting is owed once.
       if (!this.queue.some((item) => item.routine.id === routine.id)) this.queue.push({ routine, at: due.at });
     }
     this.pump();
