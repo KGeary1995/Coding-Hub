@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { conversationsFrom, CustomAgents, describeDefinition, findProgram, jsonFrom, shimTarget, type AgentDialogs } from './agents';
+import { ACP_PROBE_MS, conversationsFrom, CustomAgents, describeDefinition, findProgram, jsonFrom, shimTarget, type AgentDialogs } from './agents';
 import { setBackupRoot } from '../hub/file-backups';
 import { agentDefinitionSchema, type AgentDefinition } from '../../../shared/agent-definition';
 import { READY_AGENTS, readyAgent } from '../../../shared/agent-catalog';
@@ -184,5 +184,11 @@ describe('ready-made agents (shared/agent-catalog.ts)', () => {
     expect(await agents.models('fx')).toEqual(['fx-small', 'fx-large']);
     expect(fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line).method)).toEqual(['initialize', 'session/new']);
     expect(agents.choices('fx')).toEqual(['fx-small', 'fx-large']);
+  });
+  it('gives an ACP agent a minute to list its models: Hermes takes tens of seconds to start (docs/hermes.md)', async () => {
+    const waited: (number | undefined)[] = []; const FIXTURE = path.join(__dirname, '../../../scripts/fixtures/acp-agent.cjs');
+    const { agents } = store(undefined, { acpModels: async (_executable, _args, _env, timeout) => { waited.push(timeout); return []; } });
+    await agents.save({ schema: 1, id: 'fx', name: 'FX', program: { command: FIXTURE }, models: {}, acp: { args: [] } });
+    expect(await agents.models('fx')).toEqual([]); expect(waited).toEqual([ACP_PROBE_MS]); expect(ACP_PROBE_MS).toBeGreaterThanOrEqual(60_000);
   });
 });

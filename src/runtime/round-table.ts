@@ -171,6 +171,8 @@ export async function agentsToSeatChecked(leadId: string, text: string): Promise
     try { await Promise.all(planned.needs.map(agentModels)); }
     catch (error) { return { seats: [], problem: `Trace could not ask ${lookOf(useAgentStore.getState().agents, planned.needs[0]).name} for its models: ${(error as Error).message}` }; }
     planned = plannedSeats(leadId, text, useAgentModels.getState());
+    // Still not known: the agent gave no list (it did not answer in time, or failed), which is not "offers no model called …".
+    const unread = planned.needs[0]; if (unread) return { seats: [], problem: `Trace couldn't read ${lookOf(useAgentStore.getState().agents, unread).name}'s models (it did not answer in time). Send again to ask once more.` };
   }
   return { seats: planned.seats, problem: planned.problem };
 }

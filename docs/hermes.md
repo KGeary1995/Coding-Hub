@@ -68,7 +68,7 @@ Session history lists Hermes' sessions with the others (`NativeSessions.hermes` 
 
 In a chat's message (desktop), a leading `@Hermes` (its id) or `@HermesAgent` (its name) seats Hermes at the chat's Round Table on its default model. `@Hermes-<model>` seats it on a model (`agentsToSeatChecked`, `shared/hermes.ts matchModel`):
 
-- The models are what Hermes offers over ACP (`agent-models`, asked once while Trace runs; no prompt is sent).
+- The models are what Hermes offers over ACP (`agent-models`; no prompt is sent), asked once while Trace runs and kept. Hermes gets a minute to answer (`ACP_PROBE_MS`: it starts or attaches to its gateway first). A probe that gave nothing (too slow, or failed) is not kept: the message stays in the box with "Trace couldn't read Hermes Agent's models", and the next send asks again.
 - Case and punctuation do not matter, and the words must appear in the ID whole and in order: `Opus-5.5` is `…claude-opus-5.5`, never `claude-opus-4-5-5`. A name that ends a model's own name wins (`sonnet-5` is `claude-sonnet-5`, not `claude-sonnet-5-5`).
 - The same model through several providers (Nous Portal, Anthropic, Bedrock) goes to the provider named in the words (`@Hermes-anthropic-opus-5.5`, `@Hermes-bedrock-opus-5.5`), else Nous Portal. Different models are refused with the candidates ("@Hermes-opus could be …"); an unknown name with the closest models. The message stays in the box.
 - Each model is a seat of its own, named "Hermes · Opus 5.5" (the model as typed), which later `@Hermes-Opus-5.5` messages reach; `@Hermes` reaches every Hermes seat (the host now knows a custom seat by its agent id, `TableSeatState.agentId`).
