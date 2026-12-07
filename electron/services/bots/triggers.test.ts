@@ -17,7 +17,7 @@ describe('GitHub events for routines', () => {
     const routines: WatchedRoutine[] = [{ botId: 'b', routineId: 'prs', repos: ['O/R'], events: ['pr-opened', 'pr-updated', 'checks-failed'] }, { botId: 'b', routineId: 'issues', repos: ['o/r'], events: ['issue-opened', 'issue-comment'] }];
     const asked: string[] = [];
     const watch = new GitHubWatch(temp(), {
-      api: async (route) => { asked.push(route); if (state.refuse?.test(route)) throw new Error('HTTP 403'); if (route.includes('/pulls?')) return state.pulls; if (route.includes('/issues?')) return state.issues; if (route.includes('/issues/comments?')) return state.comments; const sha = route.match(/commits\/(\w+)\/check-runs/)?.[1]; if (sha) return { check_runs: state.checks[sha] ?? [] }; throw new Error(route); },
+      api: async (route) => { asked.push(route); if (state.refuse?.test(route)) throw new Error('HTTP 403'); if (route.includes('/pulls?')) { const per = Number(route.match(/per_page=(\d+)/)?.[1] ?? 30); const page = Number(route.match(/[?&]page=(\d+)/)?.[1] ?? 1); return state.pulls.slice((page - 1) * per, page * per); } if (route.includes('/issues?')) return state.issues; if (route.includes('/issues/comments?')) return state.comments; const sha = route.match(/commits\/(\w+)\/check-runs/)?.[1]; if (sha) return { check_runs: state.checks[sha] ?? [] }; throw new Error(route); },
       routines: () => routines, fire: (_bot, routineId, firedText, details) => { fired.push({ routineId, fired: firedText, details }); }, held: () => false,
     });
     return { state, fired, watch, asked };
@@ -49,6 +49,20 @@ describe('GitHub events for routines', () => {
     state.pulls[0] = { ...state.pulls[0], head: { sha: 'a3' } }; state.checks.a3 = [{ name: 'build', status: 'completed', conclusion: 'success' }];
     await watch.look(); const before = asked.filter((route) => route.includes('a3')).length; await watch.look();
     expect(asked.filter((route) => route.includes('a3')).length).toBe(before);
+  });
+
+  it('reads every open pull request, and does not take one seen late (past the pages read) for a new one', async () => {
+    const { state, fired, watch } = world();
+    const pull = (number: number, sha = `s${number}`) => ({ number, title: `PR ${number}`, html_url: `https://github.com/o/r/pull/${number}`, user: { login: 'kim' }, body: '', head: { sha } });
+    // 150 open, the most recently updated first.
+    state.pulls = Array.from({ length: 150 }, (_, index) => pull(150 - index)); await watch.look();
+    // #20 (the 131st listed) gets new commits and moves to the top; #151 is opened.
+    state.pulls = [pull(151), pull(20, 'new'), ...state.pulls.filter((item) => item.number !== 20)]; await watch.look();
+    expect(fired.map((item) => item.fired).sort()).toEqual(['GitHub: new commits on pull request #20 in o/r', 'GitHub: pull request #151 opened in o/r']);
+    // 350 open: the 50 least recently updated are past the pages read. One of them, updated, is not new.
+    const many = world(); many.state.pulls = Array.from({ length: 350 }, (_, index) => pull(350 - index)); await many.watch.look();
+    many.state.pulls = [pull(3, 'moved'), ...many.state.pulls.filter((item) => item.number !== 3)]; await many.watch.look();
+    expect(many.fired).toEqual([]);
   });
 
   it('loses nothing when a read fails part of the way: the events are found again at the next look', async () => {

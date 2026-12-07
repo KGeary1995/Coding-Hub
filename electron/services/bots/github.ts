@@ -10,7 +10,7 @@ import { load, save } from '../workbench/local-store';
  */
 export const GITHUB_INTERVAL = 120_000;
 const FILE = 'bots-github.json'; const KEEP = 500;
-const seenSchema = z.object({ prs: z.record(z.string().max(12), z.string().max(64)), checked: z.array(z.string().max(64)).max(KEEP), issues: z.array(z.number().int()).max(KEEP), comments: z.array(z.number().int()).max(KEEP) }).strict();
+const seenSchema = z.object({ prs: z.record(z.string().max(12), z.string().max(64)), top: z.number().int().nonnegative().optional(), checked: z.array(z.string().max(64)).max(KEEP), issues: z.array(z.number().int()).max(KEEP), comments: z.array(z.number().int()).max(KEEP) }).strict();
 type Seen = z.infer<typeof seenSchema>;
 export interface WatchedRoutine { botId: string; routineId: string; repos: string[]; events: GitHubEvent[] }
 export interface GitHubWatchDeps {
@@ -28,6 +28,8 @@ const checksSchema = z.object({ check_runs: z.array(z.object({ name: z.string(),
 const FAILED = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
 const text = (value: string | null | undefined, limit = 2000) => (value ?? '').trim().slice(0, limit);
 const keep = <T>(list: T[]) => list.slice(-KEEP);
+/** Open pull requests are read 100 at a time, at most this many pages (GitHub's most recently updated first). */
+const PULL_PAGES = 3; const PER_PAGE = 100;
 
 export class GitHubWatch {
   private looking = false; private timer: ReturnType<typeof setInterval> | null = null;
@@ -58,7 +60,14 @@ export class GitHubWatch {
     finally { this.looking = false; }
   }
   private async read(repo: string, seen: Seen, first: boolean, events: { kind: GitHubEvent; fired: string; details: string }[]) {
-    const pulls = pullSchema.parse(await this.deps.api(`repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=30`));
+    const pulls: z.infer<typeof pullSchema> = []; let capped = false;
+    for (let page = 1; page <= PULL_PAGES; page++) {
+      const read = pullSchema.parse(await this.deps.api(`repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=${PER_PAGE}&page=${page}`));
+      pulls.push(...read); if (read.length < PER_PAGE) break; capped = page === PULL_PAGES;
+    }
+    // GitHub numbers pull requests and issues in one rising sequence, so one opened since the last look is numbered above
+    // every pull request seen before; one not seen only because it was past the pages read is not new.
+    const top = seen.top ?? Math.max(0, ...Object.keys(seen.prs).map(Number));
     // Check runs can be refused where the rest is read (a token without the checks scope: 403): that look skips them for
     // the repository, the commits stay unchecked for the next, and its pull requests, issues and comments are still told.
     let checks = true;
@@ -66,7 +75,7 @@ export class GitHubWatch {
       const key = String(pull.number); const before = seen.prs[key]; seen.prs[key] = pull.head.sha;
       const about = `Pull request #${pull.number} "${pull.title}" by ${pull.user?.login ?? 'someone'} in ${repo}\n${pull.html_url}`;
       if (first) { seen.checked = keep([...seen.checked, pull.head.sha]); continue; }
-      if (before === undefined) events.push({ kind: 'pr-opened', fired: `GitHub: pull request #${pull.number} opened in ${repo}`, details: `${about}\n\n${text(pull.body)}` });
+      if (before === undefined) { if (pull.number > top) events.push({ kind: 'pr-opened', fired: `GitHub: pull request #${pull.number} opened in ${repo}`, details: `${about}\n\n${text(pull.body)}` }); }
       else if (before !== pull.head.sha) events.push({ kind: 'pr-updated', fired: `GitHub: new commits on pull request #${pull.number} in ${repo}`, details: about });
       if (!checks || seen.checked.includes(pull.head.sha)) continue;
       // Once per commit, when a check failed; a commit whose checks all passed is not looked at again.
@@ -75,8 +84,9 @@ export class GitHubWatch {
       if (failed.length) { seen.checked = keep([...seen.checked, pull.head.sha]); events.push({ kind: 'checks-failed', fired: `GitHub: checks failed on pull request #${pull.number} in ${repo}`, details: `${about}\nFailed: ${failed.map((run) => run.name).slice(0, 10).join(', ')}` }); }
       else if (runs.length && runs.every((run) => run.status === 'completed')) seen.checked = keep([...seen.checked, pull.head.sha]);
     }
-    // Closed pull requests leave the record, so it stays small.
-    for (const key of Object.keys(seen.prs)) if (!pulls.some((pull) => String(pull.number) === key)) delete seen.prs[key];
+    seen.top = Math.max(top, ...pulls.map((pull) => pull.number));
+    // Closed pull requests leave the record, so it stays small; past the pages read, one not listed may still be open.
+    if (!capped) for (const key of Object.keys(seen.prs)) if (!pulls.some((pull) => String(pull.number) === key)) delete seen.prs[key];
     const issues = issueSchema.parse(await this.deps.api(`repos/${repo}/issues?state=open&sort=created&direction=desc&per_page=30`)).filter((issue) => !issue.pull_request);
     for (const issue of issues) {
       if (seen.issues.includes(issue.number)) continue; seen.issues = keep([...seen.issues, issue.number]);

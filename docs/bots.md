@@ -248,15 +248,17 @@ Reuses the PR watch's `gh` (pr-watch.ts: found with `findGitHub`, fixed argument
 `GH_PROMPT_DISABLED`, 60 s timeout). Every 2 minutes, for the repositories the bot's GitHub routines name
 (`owner/repo`, at most 10 per routine), one `gh api` read each:
 
-- `repos/<repo>/pulls?state=open&sort=updated` → **pr-opened** (a number not seen before), **pr-updated** (its head
-  commit changed);
+- `repos/<repo>/pulls?state=open&sort=updated`, 100 a page, at most 3 pages → **pr-opened** (a number above every pull
+  request seen before: GitHub numbers pull requests and issues in one rising sequence, so one first seen only because it
+  was past the pages read is recorded, not told), **pr-updated** (its head commit changed); with all 3 pages full, pull
+  requests not listed are kept as they were instead of being taken for closed;
 - `repos/<repo>/commits/<head>/check-runs` for the open pull requests whose head changed since last look →
   **checks-failed** (once per head commit, when a check run's conclusion is `failure`, `timed_out` or `cancelled`);
 - `repos/<repo>/issues?state=open&sort=updated&since=<last look>` (pull requests left out) → **issue-opened**;
 - `repos/<repo>/issues/comments?sort=updated&since=<last look>` → **issue-comment** (new comment ids).
 
-What was seen is kept in `bots-github.json` (per repository: pull request heads, issue and comment ids, the time of the
-last look, newest 500 each). The first look at a repository only records what is there: nothing fires for the past.
+What was seen is kept in `bots-github.json` (per repository: pull request heads, the highest pull request number seen,
+issue and comment ids, the time of the last look, newest 500 each). The first look at a repository only records what is there: nothing fires for the past.
 A look works on a copy of what was seen and keeps it only when every read of the repository succeeded, so a read that
 fails part of the way loses nothing: its events are found again at the next look. Check runs refused (a token without
 the checks scope) are skipped for that look, and the commits are checked at a later one; the other events are still told.
