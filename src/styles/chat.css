@@ -135,7 +135,7 @@
 /* A suggested next message (1.60): one quiet line above the box, the text greyed as the box's own hint is. */
 .chat-suggestion { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; border: 1px dashed var(--tr-line); border-radius: var(--tr-r-control); background: transparent; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); text-align: left; cursor: pointer; }
 .chat-suggestion:hover, .chat-suggestion:focus-visible { border-color: var(--tr-accent); color: var(--tr-fg); }
-.chat-suggestion-label { flex-shrink: 0; font: 500 11px/18px var(--tr-font-ui); text-transform: uppercase; letter-spacing: .04em; }
+.chat-suggestion-label { flex-shrink: 0; font: 500 11px/18px var(--tr-font-ui); }
 .chat-suggestion-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
 .chat-suggestion kbd { flex-shrink: 0; padding: 0 4px; border: 1px solid var(--tr-line); border-radius: 4px; font: 400 11px/16px var(--tr-font-ui); }
 /* No Tab key on a touch screen: tapping it is the way. */

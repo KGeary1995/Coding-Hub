@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { MAX_ROUTINES, type Bot, type BotEngine, type BotRun, type Routine } from '../../../shared/bots';
+import { BOT_COLORS, MAX_ROUTINES, type Bot, type BotEngine, type BotRun, type Routine } from '../../../shared/bots';
 import { validZone } from '../../../shared/cron';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import { keepBackup } from '../hub/file-backups';
@@ -48,7 +48,6 @@ function stableId(text: string): string {
   const value = hex.join(''); return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
 }
 const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', custom: 'custom agent' } as const;
-const COLORS = ['#4f8cff', '#7c5cff', '#2bb673', '#e0a526', '#e05a4f', '#d4a64a', '#3aa7c9'];
 /** A job's last run as a run record: started is done (its channel opened and took its task). */
 function runOf(botId: string, item: OldJob): BotRun | null {
   const last = item.lastRun; if (!last) return null;
@@ -83,7 +82,7 @@ export function migrateScheduledJobs(root: string, store: BotStore, zone = local
     const name = (folders.get(folder)! > 1 ? `${folder} (${first.engine === 'custom' ? first.agent : ENGINE_NAMES[first.engine]})` : folder).slice(0, 80);
     const routines: Routine[] = list.map((item) => ({ id: item.id, name: item.name.slice(0, 80), instruction: item.prompt, trigger: { kind: 'schedule', cron: jobCron(item.schedule), timezone }, target: 'task', paused: item.paused, checkedAt: item.checkedAt, ...(item.active ? { active: item.active } : {}) }));
     const runs = list.reduce((sum, item) => sum + perDay(item.schedule), 0);
-    bots.push({ id, name, title: 'Scheduled jobs', avatar: { kind: 'initial', color: COLORS[color++ % COLORS.length] }, engine, folder: { kind: 'project', directory: first.directory }, instructions: '', facts: [], skills: [], apps: [],
+    bots.push({ id, name, title: 'Scheduled jobs', avatar: { kind: 'initial', color: BOT_COLORS[color++ % BOT_COLORS.length] }, engine, folder: { kind: 'project', directory: first.directory }, instructions: '', facts: [], skills: [], apps: [],
       permissions: JOB_LEVEL, routineLevel: JOB_LEVEL, budgets: { runsPerDay: Math.min(200, Math.max(24, runs)), minutesPerRun: 30 }, chatSessionId: kept?.chatSessionId ?? randomUUID(), paused: false, routines, createdAt: kept?.createdAt ?? list.map((item) => item.createdAt).sort()[0] ?? now().toISOString() });
   }
   try {

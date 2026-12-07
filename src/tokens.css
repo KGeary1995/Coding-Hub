@@ -35,6 +35,7 @@
   --tr-fg-off: #3a4d73;        /* marks that are not text: idle trace, drag handle */
   --tr-on-light: #06101f;      /* text on a light or engine-coloured fill */
   --tr-on-accent: #ffffff;     /* text on --tr-accent-solid */
+  --tr-picture-bg: #ffffff;    /* behind a transparent picture shown at full size (the phone's preview) */
 
   /* accent: the interface's own colour (active, primary, focus). Codex cyan never means "active". */
   --tr-accent: #4c9aff;        /* accent text, icons, active borders, focus ring */
