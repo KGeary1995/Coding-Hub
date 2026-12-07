@@ -3,16 +3,8 @@ import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { startWindowHealth } from './runtime/window-health';
-// Fonts ship with the app so it renders the same offline.
-import '@fontsource/inter/400.css';
-import '@fontsource/inter/500.css';
-import '@fontsource/inter/600.css';
-import '@fontsource/inter/700.css';
-import '@fontsource/plus-jakarta-sans/700.css';
-import '@fontsource/plus-jakarta-sans/800.css';
-import '@fontsource/ibm-plex-mono/400.css';
-import '@fontsource/ibm-plex-mono/500.css';
-import '@fontsource/ibm-plex-mono/600.css';
+// Fonts ship with the app so it renders the same offline (src/fonts).
+import './fonts/fonts.css';
 import './tokens.css';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';

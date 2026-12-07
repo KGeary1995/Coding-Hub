@@ -18,6 +18,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     app = await _electron.launch({ executablePath: require('electron'), args, env });
     const page = await app.firstWindow();
     await page.waitForSelector('.tr-empty, .session-tile');
+    // The two typefaces load from the app's own files (src/fonts), not a fallback: Instrument Sans, whose one variable
+    // file covers 400–700, and IBM Plex Mono at the weights the terminals and code use.
+    const fonts = await page.evaluate(async () => { await Promise.all(['400 13px "Instrument Sans"', '600 13px "Instrument Sans"', '400 13px "IBM Plex Mono"', '600 13px "IBM Plex Mono"'].map((font) => document.fonts.load(font))); return { loaded: [...document.fonts].filter((face) => face.status === 'loaded').map((face) => `${face.family.replace(/"/g, '')} ${face.weight}`), body: getComputedStyle(document.body).fontFamily }; });
+    for (const face of ['Instrument Sans 400 700', 'IBM Plex Mono 400', 'IBM Plex Mono 600']) assert.ok(fonts.loaded.includes(face), `the font ${face} did not load from the app: ${JSON.stringify(fonts)}`);
+    assert.match(fonts.body, /^"Instrument Sans"/);
     await app.evaluate(({ dialog }) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [process.cwd()] }); });
     await page.getByRole('button', { name: 'Open project', exact: true }).click();
     for (let i = 0; i < 2; i++) {
