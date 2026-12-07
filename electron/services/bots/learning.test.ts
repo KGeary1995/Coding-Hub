@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { liveTitles, type BotLearningView } from '../../../shared/bot-learning';
 import type { BotData, BotInput, RoutineInput } from '../../../shared/bots';
 import type { EngineInfo } from '../../../shared/ipc';
@@ -91,6 +91,22 @@ describe('bots learning from runs', () => {
     await service.execute({ action: 'bot-learning-dismiss', botId: bot.id, id: second.id });
     await run('Deployed again.\nLesson: Paste the token into the hook.');
     expect((await learning(bot.id)).items.some((item) => item.status === 'pending')).toBe(false); expect(notes).toHaveLength(1);
+  });
+
+  it('approved again after its record failed, a lesson keeps the one note it wrote', async () => {
+    const { service, notes, add, learning } = setup();
+    const { bot, routine } = await add({}, { trigger: { kind: 'webhook' } });
+    service.fire(bot.id, routine.id, 'webhook', 'event'); await flush(); service.chatEvent(bot.chatSessionId, 'assistant', false, 'Done.\nLesson: Wait for CI.'); service.chatEvent(bot.chatSessionId, 'done', false); await flush();
+    const pending = (await learning(bot.id)).items[0];
+    // The ledger's write fails after the note is written (the first write keeps the note's id on the lesson).
+    const store = service.learning as unknown as { write: (...args: unknown[]) => void }; const write = store.write.bind(store); let writes = 0;
+    const spy = vi.spyOn(store, 'write').mockImplementation((...args: unknown[]) => { if (++writes === 2) throw new Error('disk full'); write(...args); });
+    await expect(service.execute({ action: 'bot-learning-approve', botId: bot.id, id: pending.id })).rejects.toThrow();
+    spy.mockRestore(); expect(notes).toHaveLength(1);
+    const list = await service.execute({ action: 'bot-learning-approve', botId: bot.id, id: pending.id }) as BotLearningView;
+    expect(notes).toHaveLength(1); expect(list.items).toEqual([expect.objectContaining({ status: 'saved', text: 'Wait for CI.' })]);
+    const ledger = JSON.parse(fs.readFileSync(path.join(setupRoot(service), 'bots', 'learning', `${bot.id}.json`), 'utf8'));
+    expect(ledger.entries.at(-1)).toMatchObject({ action: 'saved', after: { noteId: notes[0].id } }); expect(ledger.proposals).toEqual([]);
   });
 
   it('keeps at most 10 lessons waiting per bot', async () => {

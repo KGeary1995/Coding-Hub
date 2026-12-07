@@ -22,7 +22,7 @@ const lessonState = z.object({ noteId: z.uuid().optional(), lessons: z.array(les
 const state = z.union([botSkillSchema, lessonState]).nullable();
 const entrySchema = z.object({ id: z.uuid(), at: z.iso.datetime(), kind: z.enum(['lesson', 'skill']), action: z.enum(['saved', 'undone', 'dismissed', 'blocked', 'dropped']), routineId: z.uuid(), routine: z.string().max(80), run: runRef.optional(),
   before: state.optional(), after: state.optional(), undoes: z.uuid().optional(), approved: z.boolean().optional(), reason: z.string().max(300).optional(), instruction: z.string().max(64).optional() }).strict();
-const proposalSchema = z.object({ id: z.uuid(), at: z.iso.datetime(), routineId: z.uuid(), routine: z.string().max(80), run: runRef, lessons: z.array(lesson).min(1).max(3), hash: z.string().max(64) }).strict();
+const proposalSchema = z.object({ id: z.uuid(), at: z.iso.datetime(), routineId: z.uuid(), routine: z.string().max(80), run: runRef, lessons: z.array(lesson).min(1).max(3), hash: z.string().max(64), noteId: z.uuid().optional() }).strict();
 const outcomeSchema = z.object({ runId: z.uuid(), routineId: z.uuid(), at: z.iso.datetime(), clean: z.boolean(), instruction: z.string().max(64) }).strict();
 const fileSchema = z.object({ on: z.boolean(), entries: z.array(entrySchema).max(MAX_ENTRIES), proposals: z.array(proposalSchema).max(MAX_PENDING), dismissed: z.array(z.string().max(120)).max(MAX_DISMISSED), outcomes: z.array(outcomeSchema).max(MAX_OUTCOMES) }).strict();
 type Entry = z.infer<typeof entrySchema>; type LearningFile = z.infer<typeof fileSchema>;
@@ -132,8 +132,10 @@ export class BotLearning {
     if (!proposal) throw new HubError('LEARNING_MISSING', 'This lesson is no longer waiting. Refresh the list.');
     const lessons = proposal.lessons.flatMap((each) => { const screened = screenLearned(each); return 'blocked' in screened ? [] : [screened.text]; });
     const routine = { id: proposal.routineId, name: proposal.routine };
-    const noteId = lessons.length ? this.saveNote(bot, routine, proposal.run, lessons) : null;
+    const noteId = proposal.noteId ?? (lessons.length ? this.saveNote(bot, routine, proposal.run, lessons) : null);
     if (lessons.length && !noteId) throw new HubError('LEARNING_MEMORY', 'Trace’s memory could not be written. Check Shared memory in Settings, then try again.');
+    // Kept on the lesson at once: if the ledger below is not written, approving again uses this note (notes are immutable), not a second one.
+    if (noteId && !proposal.noteId) this.write(bot.id, { ...data, proposals: data.proposals.map((item) => item.id === id ? { ...item, noteId } : item) });
     const entry = noteId ? this.entry(routine, { kind: 'lesson', action: 'saved', run: proposal.run, approved: true, before: null, after: { noteId, lessons } }) : this.entry(routine, { kind: 'lesson', action: 'blocked', run: proposal.run, reason: 'Dropped by the safety check.' });
     this.write(bot.id, { ...data, proposals: data.proposals.filter((item) => item.id !== id), entries: [...data.entries, entry] });
   }

@@ -528,7 +528,9 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
   newest notes' text in its launch context through automatic shared memory, as it did for routine reports.
 - **Outside input:** a run whose message carried an event's text, or whose routine is fired by GitHub or a webhook (a
   Run now of one included: what it reads there is outside text too), saves nothing: its lessons wait in the list as a
-  proposal until the person approves (then they are saved as above) or dismisses them. At most 10 wait per bot; more are
+  proposal until the person approves (then they are saved as above; the note's id is kept on the proposal before the
+  ledger is written, so approving again after a failed write uses that note, not a second) or dismisses them. This holds
+  for a task routine's run too. At most 10 wait per bot; more are
   dropped and the ledger says so. A dismissed set's hash is kept, so the same lessons are never offered again.
 - **Screening** (`electron/services/bots/threats.ts`): every lesson is checked against a TypeScript port of Hermes'
   threat patterns at their strict scope (prompt injection, role hijack, command-and-control wording, exfiltration,
