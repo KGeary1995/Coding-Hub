@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { Session } from '../../../shared/types';
 import { arrangeTiles, createSession, useWorkspaceStore } from '../../state/workspace-store';
 import { useHubStore } from '../../state/hub-store';
+import { useAgentModels, useAgentStore } from '../../state/agent-store';
 import type { SetupMode } from './table-setup-model';
 
 // Chat channels draw no terminal; the real module needs a DOM.
@@ -10,6 +11,7 @@ vi.mock('../../runtime/terminals', () => ({ focusTerminal: () => {}, routeTermin
 // Server rendering reads a store's initial state, so these hooks read the store as it is now.
 vi.mock('../../state/workspace-store', async (importOriginal) => { const actual = await importOriginal<typeof import('../../state/workspace-store')>(); return { ...actual, useWorkspaceStore: Object.assign((select: (state: ReturnType<typeof actual.useWorkspaceStore.getState>) => unknown) => select(actual.useWorkspaceStore.getState()), actual.useWorkspaceStore) }; });
 vi.mock('../../state/hub-store', async (importOriginal) => { const actual = await importOriginal<typeof import('../../state/hub-store')>(); return { ...actual, useHubStore: Object.assign((select: (state: ReturnType<typeof actual.useHubStore.getState>) => unknown) => select(actual.useHubStore.getState()), actual.useHubStore) }; });
+vi.mock('../../state/agent-store', async (importOriginal) => { const actual = await importOriginal<typeof import('../../state/agent-store')>(); const now = <S,>(store: { getState: () => S }) => Object.assign((select: (state: S) => unknown) => select(store.getState()), store); return { ...actual, useAgentStore: now(actual.useAgentStore), useAgentModels: now(actual.useAgentModels) }; });
 const { TableSetup } = await import('./TableSetup');
 
 afterEach(() => { useWorkspaceStore.setState({ sessions: [], tiles: [] }); });
@@ -72,5 +74,15 @@ describe('the Round Table setup panel', () => {
     expect(html).toMatch(/aria-label="Seat 2 agent" disabled=""/); expect(html).toMatch(/aria-label="Seat 2 name" placeholder="Codex" maxLength="40" value="Skeptic"/); expect(html).toContain('>Check it.</textarea>');
     expect(html.match(/type="radio"/g)).toHaveLength(2); expect(html).toMatch(/<input type="radio" name="[^"]*" checked=""\/>Edits files/); expect(html).toMatch(/<option value="3" selected="">3<\/option>/);
     expect(html).toContain('Remove Seat 2'); expect(html).not.toContain('Remove Seat 1');
+  });
+  it('lists a custom seat’s models as its agent offers them (Hermes’ ACP list), not only its definition’s choices', () => {
+    const hermes = { id: 'hermes', look: { id: 'hermes', name: 'Hermes Agent', color: '#d4a64a', initials: 'HA', chat: true }, active: true, definition: { acp: { args: ['acp'] }, models: {} } };
+    const lead = { ...createSession('claude'), config: { engine: 'custom', agentId: 'hermes', chat: true, model: '' } } as Session; put([lead]);
+    useAgentStore.setState({ agents: [hermes] as never, loaded: true, error: '' });
+    try {
+      expect(draw({ type: 'chat', leadId: lead.id }).match(/<select aria-label="Seat 1 model"[^>]*>.*?<\/select>/)![0]).not.toContain('nous:');
+      useAgentModels.setState({ hermes: ['nous:openai/gpt-5.5', 'anthropic:claude-opus-5-5'] });
+      expect(draw({ type: 'chat', leadId: lead.id }).match(/<select aria-label="Seat 1 model"[^>]*>.*?<\/select>/)![0]).toContain('<option value="" selected="">CLI default</option><option value="nous:openai/gpt-5.5">nous:openai/gpt-5.5</option><option value="anthropic:claude-opus-5-5">anthropic:claude-opus-5-5</option><option value="other">');
+    } finally { useAgentStore.setState({ agents: [], loaded: false, error: '' }); useAgentModels.setState({}, true); }
   });
 });
