@@ -1,0 +1,70 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { BotInput, RoutineInput } from '../../../shared/bots';
+import { avatarImage, BotStore } from './store';
+
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+const store = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-')); roots.push(root); return new BotStore(root, () => new Date('2026-12-07T10:00:00Z')); };
+export const botInput = (change: Partial<BotInput> = {}): BotInput => ({ name: 'Ops', title: 'Release manager', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: 'Keep releases moving.', facts: ['Lives in London'], skills: [], apps: [], permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, ...change });
+export const scheduled = (change: Partial<RoutineInput> = {}): RoutineInput => ({ name: 'Morning check', instruction: 'Check the release board.', trigger: { kind: 'schedule', cron: '0 8 * * 1-5', timezone: 'Europe/London' }, target: 'chat', paused: false, ...change });
+
+describe('BotStore', () => {
+  it('saves a bot with its own chat id and folder, and keeps both across edits', () => {
+    const bots = store(); const made = bots.saveBot(botInput());
+    expect(made.chatSessionId).toMatch(/^[0-9a-f-]{36}$/); expect(made.paused).toBe(false);
+    const edited = bots.saveBot({ ...botInput({ name: 'Ops 2' }), id: made.id });
+    expect(edited.chatSessionId).toBe(made.chatSessionId); expect(bots.bots()).toHaveLength(1);
+    expect(fs.statSync(bots.folderOf(made)).isDirectory()).toBe(true);
+  });
+
+  it('refuses routines with more permission than the bot, and bad fields', () => {
+    const bots = store();
+    expect(() => bots.saveBot(botInput({ permissions: 'ask', routineLevel: 'full' }))).toThrow(/more permission/);
+    expect(() => bots.saveBot(botInput({ avatar: { kind: 'initial', color: 'red' } }))).toThrow();
+    expect(() => bots.saveBot(botInput({ apps: [{ name: 'Linear', url: 'http://mcp.example.com' }] }))).toThrow();
+    expect(() => bots.saveBot(botInput({ folder: { kind: 'project', directory: 'relative/folder' } }))).toThrow(/absolute/);
+    const made = bots.saveBot(botInput());
+    expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'schedule', cron: '0 8 * *', timezone: 'Europe/London' } }))).toThrow();
+    expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'Nowhere/Here' } }))).toThrow();
+    expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'github', repos: ['not a repo'], events: ['pr-opened'] } }))).toThrow();
+  });
+
+  it('checks an avatar picture by its bytes', () => {
+    const png = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]).toString('base64')}`;
+    expect(avatarImage(png)).toBe(true);
+    expect(avatarImage(`data:image/png;base64,${Buffer.from('<svg onload=alert(1)>').toString('base64')}`)).toBe(false);
+    expect(avatarImage('data:image/svg+xml;base64,PHN2Zz4=')).toBe(false);
+    expect(avatarImage(`data:image/jpeg;base64,${Buffer.alloc(97 * 1024, 0xff).toString('base64')}`)).toBe(false);
+  });
+
+  it('gives a webhook routine a secret once, keeps it out of bots.json, and drops it with the routine', () => {
+    const bots = store(); const made = bots.saveBot(botInput());
+    const saved = bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'webhook' } }));
+    expect(saved.secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(bots.secretOf(saved.routine.id)).toEqual({ botId: made.id, secret: saved.secret });
+    expect(fs.readFileSync(path.join((bots as unknown as { root: string }).root, 'bots.json'), 'utf8')).not.toContain(saved.secret!);
+    // Saved again: no new secret is shown.
+    expect(bots.saveRoutine(made.id, { ...scheduled({ trigger: { kind: 'webhook' }, name: 'Renamed' }), id: saved.routine.id }).secret).toBeUndefined();
+    const again = bots.newSecret(made.id, saved.routine.id); expect(again).not.toBe(saved.secret);
+    bots.deleteRoutine(made.id, saved.routine.id); expect(bots.secretOf(saved.routine.id)).toBeNull();
+  });
+
+  it('keeps a routine’s checkedAt across edits that leave its trigger, and starts it again from now when the trigger changes', () => {
+    let now = new Date('2026-12-07T10:00:00Z'); const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-')); roots.push(root);
+    const bots = new BotStore(root, () => now); const made = bots.saveBot(botInput());
+    const first = bots.saveRoutine(made.id, scheduled()).routine; now = new Date('2026-12-08T10:00:00Z');
+    expect(bots.saveRoutine(made.id, { ...scheduled({ instruction: 'Changed.' }), id: first.id }).routine.checkedAt).toBe(first.checkedAt);
+    expect(bots.saveRoutine(made.id, { ...scheduled({ trigger: { kind: 'schedule', cron: '0 9 * * *', timezone: 'UTC' } }), id: first.id }).routine.checkedAt).toBe(now.toISOString());
+  });
+
+  it('keeps the newest 200 runs per bot, and none once the bot is deleted', () => {
+    const bots = store(); const made = bots.saveBot(botInput()); const routineId = bots.saveRoutine(made.id, scheduled()).routine.id;
+    for (let i = 0; i < 205; i++) bots.putRun({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, botId: made.id, routineId, trigger: 'schedule', at: new Date(Date.UTC(2026, 11, 7, 0, i)).toISOString(), result: 'done', note: `run ${i}` });
+    const runs = bots.runs(made.id); expect(runs).toHaveLength(200); expect(runs[0].note).toBe('run 5');
+    bots.putRun({ ...runs[0], result: 'failed' }); expect(bots.runs(made.id)[0].result).toBe('failed');
+    bots.deleteBot(made.id); expect(bots.runs(made.id)).toEqual([]);
+  });
+});
