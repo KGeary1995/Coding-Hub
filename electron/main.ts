@@ -4,6 +4,8 @@ import { Delivery } from './services/workbench/delivery';
 import { TaskPullRequests } from './services/workbench/task-pr';
 import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
 import { BotService, type SealedSpawn } from './services/bots/service';
+import { LocalHookServer } from './services/bots/local-hook';
+import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { remoteBots } from './services/remote/phone-data';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
@@ -570,6 +572,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
 let customAgents: CustomAgents | null = null;
 /** Bots (docs/bots.md): built once storage is known, below. */
 let bots: BotService | null = null;
+/** Bot webhooks on this computer, 127.0.0.1 only (docs/bots.md, section 5.3); the phone server takes them over Tailscale too. */
+const localHooks = new LocalHookServer((routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 }, BOT_HOOK_PORT);
 /** The bots' CLIs as last found (prepare, below). */
 const botEngines = new Map<'claude' | 'codex', { at: number; found: Awaited<ReturnType<typeof discoverEngine>> }>();
 /**
@@ -1301,6 +1305,7 @@ else app.whenReady().then(() => {
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
     notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
     changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); updateTray(); },
+    hooks: { want: (on) => { void localHooks.want(on).then(() => sendToRenderer(IPC_CHANNELS.botsChanged, null), () => hostHealth?.record('bot-hooks-unavailable')); }, address: () => ({ url: localHooks.url, error: localHooks.error }) },
     // Task routines (scheduled jobs until they became routines): the clock is here, so runs happen while the window is
     // hidden; the window opens each run's channel.
     tasks: {
@@ -1931,7 +1936,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); bots?.close(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); bots?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       const reopening = reopenAfterQuit && !relaunching && !updateRestart && !scriptUpdate;
       // A downloaded update installs now (Install when Trace quits), unless something was left running, Trace opens

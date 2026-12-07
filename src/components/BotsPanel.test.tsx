@@ -25,6 +25,12 @@ describe('the Bots page', () => {
     expect(renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), pick: null, cron: '0 8 * *' }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('Use a five-field cron');
   });
 
+  it('shows a webhook routine’s address on this computer, and why it is not taken there', () => {
+    const form = { ...NEW_ROUTINE(), id: '44444444-4444-4444-8444-444444444444', kind: 'webhook' as const };
+    expect(renderToStaticMarkup(<RoutineEditor form={form} engine="claude" hook={{ url: 'http://127.0.0.1:47824', error: null }} setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('<code>http://127.0.0.1:47824/api/bot-hook/44444444-4444-4444-8444-444444444444</code>');
+    expect(renderToStaticMarkup(<RoutineEditor form={form} engine="claude" hook={{ url: null, error: 'Port 47824 on this computer is in use by another program.' }} setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('in use by another program');
+  });
+
   it('never offers routines more permission than the bot', () => {
     const html = renderToStaticMarkup(<BotEditor form={{ ...NEW_BOT(), permissions: 'edits' }} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
     const routines = html.match(/aria-label="Routine permission"[\s\S]*?<\/select>/)![0];

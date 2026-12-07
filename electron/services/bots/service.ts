@@ -37,6 +37,8 @@ export interface BotHost {
   notice(sessionId: string, text: string): void;
   /** The bots or their runs changed: the window reads them again. */
   changed(): void;
+  /** Webhooks on this computer (local-hook.ts): listened for while some routine takes them. */
+  hooks?: { want(on: boolean): void; address(): { url: string | null; error: string | null } };
   /** Task routines: a new channel and a task on the Tasks board per run, as scheduled jobs (1.39.0) ran (docs/bots.md, section 4.1). */
   tasks: TaskHost;
 }
@@ -92,7 +94,9 @@ export class BotService {
   /** Task routines whose run's channel is being opened. */
   private opening = new Set<string>();
 
-  start() { if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } }
+  start() { if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); }
+  /** The local webhook listener runs while some routine takes webhooks (paused ones too: they answer 401, as on the phone server). */
+  private syncHooks() { let on = false; try { on = this.store.bots().some((bot) => bot.routines.some((routine) => routine.trigger.kind === 'webhook')); } catch { /* Unreadable: as it was. */ return; } this.host.hooks?.want(on); }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
   /** Trace is quitting: the clock stops and a fresh run Trace started itself is stopped (the runner's go on: they are its). */
   close() { this.stop(); for (const active of this.active.values()) active.stop?.(); }
@@ -125,7 +129,7 @@ export class BotService {
     let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
     return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext };
   }
-  data(): BotData { const saved = this.store.data(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()) }; }
+  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), ...(webhook ? { webhook } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
   botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
   /** A bot chat's system prompt, with its latest memory note titles. */
@@ -345,7 +349,7 @@ export class BotService {
 
   // ---- The background runner (docs/bots.md, section 4.4) ----
   /** The table changed: prepared again at the next tick. */
-  private reseal() { this.sealedAt = 0; this.host.changed(); }
+  private reseal() { this.sealedAt = 0; this.syncHooks(); this.host.changed(); }
   /** Collects the runs the runner made while Trace was away, then gives it the table for the next time. */
   private async linkRunner() {
     const runner = this.host.runner(); if (!runner) return;

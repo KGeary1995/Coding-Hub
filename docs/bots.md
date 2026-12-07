@@ -259,10 +259,25 @@ person's sign-in are Trace's); the runner does not poll.
 
 ### 5.3 Signed webhook
 
-`POST /api/bot-hook/<routine id>` on the phone server (`RemoteServer`, 127.0.0.1:47821), so a local program can call
-it, and so can another device on the tailnet once **Phone access** publishes the server with Tailscale `serve`. Funnel
-is refused, as for every phone request (`tailscale-funnel-request`), so a webhook is never reachable from the public
-internet: GitHub's own webhooks cannot reach it, which is why GitHub events are polled (5.2).
+`POST /api/bot-hook/<routine id>`, in two places:
+
+- **On this computer, always** (the owner's decision of 2026-12-07): `http://127.0.0.1:47824/api/bot-hook/<id>`
+  (`LocalHookServer`, `electron/services/bots/local-hook.ts`), whether **Phone access** is on or off. It listens while
+  some routine takes webhooks (`BotService.syncHooks`, at start and on every change) and on 127.0.0.1 only; a
+  connection from any other address is cut before a byte is read (`loopback`), a `Host` other than `127.0.0.1` or
+  `localhost` is refused (421, against DNS rebinding), and so is a request with an `Origin` (403: a webhook comes from a
+  program, not a page) or `tailscale-funnel-request` (403). It serves this one path and nothing else, and `tailscale
+  serve` never points at it. **The port:** fixed at 47824 (`BOT_HOOK_PORT`, `shared/bots.ts`), so a local program's
+  address stays put; Trace's other fixed ports are 47821 (the phone server), 47822 (the screen service), 47823 (the
+  old input relay, before 1.46.0) and 47831 to 47836 (smoke tests), and its hook, channel-tool and plugin servers take
+  free ports. If another program holds 47824, the routine editor says so and webhooks come only through Phone access.
+  The routine editor shows a saved webhook routine's local address.
+- **Over Tailscale, with Phone access on** (as before): the same path on the phone server (`RemoteServer`), which
+  **Phone access** publishes on the tailnet with `serve`; locally that server also answers at 127.0.0.1:47821.
+
+Both use the same check (`BotService.webhook`, one `WebhookGate`), so the rate limits and the duplicate check are shared.
+Funnel is refused on both (`tailscale-funnel-request`), so a webhook is never reachable from the public internet:
+GitHub's own webhooks cannot reach it, which is why GitHub events are polled (5.2).
 
 - **Secret:** 32 random bytes per webhook routine, made when it is saved and shown **once** (with **Make a new
   secret**, which replaces it). Kept in `bot-secrets.json` (0600), never sent to the window again, never in backups or
@@ -277,7 +292,8 @@ internet: GitHub's own webhooks cannot reach it, which is why GitHub events are 
   routines exist.
 - The body's first 8,000 characters go in the routine message as trigger details, marked untrusted.
 
-Webhooks are taken only while Trace runs and **Phone access** is on: the phone server listens only then.
+Webhooks are taken only while Trace runs (the runner does not listen): on this computer always, from the tailnet with
+**Phone access** on.
 
 ## 6. The UI
 
@@ -396,7 +412,7 @@ task is on the board like any other, so they read and move it as before.
 | The runner's scheduler (protocol 1, `routines`, `fired`) | `electron/services/runner/routines.ts`, `runner.ts`, `client.ts`, `background.ts`, `kit.ts` | `routines.test.ts`, `kit.test.ts`, `npm run test:runner` (the real runner from its kit runs a sealed routine while no Trace is connected) |
 | Stop all channels and quit stops routines | `BotService.stopRunnerRoutines`, `RunnerRoutines.stopAll`, the tray in `main.ts` | `service.test.ts`, `routines.test.ts` (over the protocol too) |
 | GitHub events | `electron/services/bots/github.ts` (with `gh` from `pr-watch.ts`) | `triggers.test.ts` |
-| Signed webhooks | `electron/services/bots/webhook.ts`, `/api/bot-hook/<id>` in `remote-server.ts` | `triggers.test.ts`, `service.test.ts` |
+| Signed webhooks | `electron/services/bots/webhook.ts`, `/api/bot-hook/<id>` in `remote-server.ts` and on 127.0.0.1:47824 (`local-hook.ts`) | `triggers.test.ts`, `service.test.ts`, `local-hook.test.ts` (a real listener: signature, duplicate, rate limit, Host, Origin, Funnel, size, port taken) |
 | Bot chats (system prompt, apps, opening and the hold) | `electron/services/bots/launch.ts`, `main.ts` (`prepareLaunch`, `customLaunch`), `src/runtime/bot-run.ts` | `launch.test.ts`, `src/runtime/bot-run.test.ts` |
 | The Bots page | `src/components/BotsPanel.tsx`, `src/styles/bots.css` | `BotsPanel.test.tsx` |
 | The phone | `phone/screens.tsx` (`BotsScreen`), `phone/main.ts` (More → Bots), `/api/bots`, `/api/bot-action`, `remoteBots` | `phone.test.ts` |
@@ -424,6 +440,7 @@ task is on the board like any other, so they read and move it as before.
 - A real quit with routines in an installed Trace's runner, on Windows and on a Mac, including **Stop all channels and
   quit** from the tray with a routine run going; a computer asleep through a scheduled time.
 - GitHub reads through a real `gh api` (the shapes are GitHub's REST API's, checked only against fakes).
-- A webhook over Tailscale `serve` from another device; the Bots page and the phone's Bots page by eye.
+- A webhook over Tailscale `serve` from another device, and to 127.0.0.1:47824 from a program while the running app
+  listens; the Bots page and the phone's Bots page by eye.
 - The move of real scheduled jobs on a computer that has them (the tests use files shaped as 1.39.0 to 1.61.0 wrote
   them; this computer had none), and a task routine's channel opening in the running app.

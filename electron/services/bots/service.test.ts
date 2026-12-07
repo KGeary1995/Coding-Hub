@@ -175,6 +175,15 @@ describe('BotService', () => {
     expect(service.store.bot(bot.id).routines[0]).toMatchObject({ paused: false });
   });
 
+  it('listens for webhooks on this computer while some routine takes them, and says where', async () => {
+    const { service } = setup('2026-12-07T13:00:20Z'); const wanted: boolean[] = [];
+    (service as unknown as { host: BotHost }).host.hooks = { want: (on) => { wanted.push(on); }, address: () => ({ url: wanted.at(-1) ? 'http://127.0.0.1:47824' : null, error: null }) };
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; expect(wanted.at(-1)).toBe(false);
+    const saved = await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ trigger: { kind: 'webhook' } }) }) as BotSaved;
+    expect(wanted.at(-1)).toBe(true); expect(service.data().webhook).toEqual({ url: 'http://127.0.0.1:47824', error: null });
+    await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: saved.secret!.routineId }); expect(wanted.at(-1)).toBe(false);
+  });
+
   it('fires a webhook routine on a good signature only, with the body fenced as untrusted, and not while paused', async () => {
     const { service, clock, delivered } = setup('2026-12-07T13:00:20Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

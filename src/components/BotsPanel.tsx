@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bot as BotIcon, FolderOpen, History, MessageSquare, Pause, Play, Plus, Settings2, Trash2 } from 'lucide-react';
-import { botHasChat, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput } from '../../shared/bots';
+import { BOT_HOOK_PORT, botHasChat, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput } from '../../shared/bots';
 import { cronOf, describeCron, nextCron, parseCron, pickOf, validZone, type CronPick } from '../../shared/cron';
-import { REMOTE_PORT } from '../../shared/remote';
 import { workbench } from '../runtime/workbench';
 import { openBotChat } from '../runtime/bot-run';
 import { useAgentStore } from '../state/agent-store';
@@ -79,10 +78,10 @@ export function BotsPanel() {
     {error && <p className="error-message" role="alert">{error}</p>}
     {secret && <div className="ui-card bot-secret" role="status"><h2>The webhook’s secret</h2><p>Shown once. Copy it now: Trace keeps it, but never shows it again (make a new one to change it).</p>
       <code className="bot-secret-value">{secret.secret}</code>
-      <p className="ui-hint">POST to <code>http://127.0.0.1:{REMOTE_PORT}{secret.path}</code> on this computer (with Phone access on), or the same path at this computer’s Tailscale address. Sign with <code>X-Trace-Timestamp</code> (Unix seconds) and <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>.</p>
+      <p className="ui-hint">POST to <code>{data.webhook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}{secret.path}</code> from this computer, or, with Phone access on, the same path at this computer’s Tailscale address. Sign with <code>X-Trace-Timestamp</code> (Unix seconds) and <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>.</p>
       <button type="button" className="button secondary small" onClick={() => setSecret(null)}>I have copied it</button></div>}
     {bot && <BotEditor form={bot} setForm={setBot} agents={chatAgents.map((agent) => ({ id: agent.id, name: agent.look.name }))} busy={busy} onSave={saveBot} onCancel={() => setBot(null)} />}
-    {routine && <RoutineEditor form={routine.form} engine={routine.engine} setForm={(form) => setRoutine({ ...routine, form })} busy={busy} onSave={saveRoutine} onCancel={() => setRoutine(null)} />}
+    {routine && <RoutineEditor form={routine.form} engine={routine.engine} hook={data.webhook} setForm={(form) => setRoutine({ ...routine, form })} busy={busy} onSave={saveRoutine} onCancel={() => setRoutine(null)} />}
     {!data.bots.length && !bot && <p className="ui-hint">No bots yet. A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning.</p>}
     <div className="bots-roster">{data.bots.map((view) => <article key={view.id} className="ui-card bot-card" aria-label={view.name}>
       <div className="bot-card-head"><BotAvatar bot={view} /><div className="bot-card-name"><strong>{view.name}</strong>{view.title && <small>{view.title}</small>}
@@ -168,7 +167,7 @@ export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { f
   </form>;
 }
 
-export function RoutineEditor({ form, engine, setForm, busy, onSave, onCancel }: { form: RoutineForm; engine: BotEngine['engine']; setForm: (form: RoutineForm) => void; busy: boolean; onSave: () => void; onCancel: () => void }) {
+export function RoutineEditor({ form, engine, hook, setForm, busy, onSave, onCancel }: { form: RoutineForm; engine: BotEngine['engine']; hook?: BotData['webhook']; setForm: (form: RoutineForm) => void; busy: boolean; onSave: () => void; onCancel: () => void }) {
   const cron = form.pick ? cronOf(form.pick) : form.cron.trim(); const parsed = parseCron(cron); const zoneOk = validZone(form.timezone.trim());
   const upcoming = useMemo(() => { if (!parsed || !zoneOk) return []; const times: Date[] = []; let at = new Date(); for (let i = 0; i < 3; i++) { const next = nextCron(parsed, form.timezone.trim(), at); if (!next) break; times.push(next); at = next; } return times; }, [cron, form.timezone]);
   const pickKind = form.pick?.kind ?? 'cron'; const targets = routineTargets(engine);
@@ -194,7 +193,8 @@ export function RoutineEditor({ form, engine, setForm, busy, onSave, onCancel }:
       <label className="ui-field">Repositories (owner/name, comma separated)<input aria-label="Routine repositories" value={form.repos} onChange={(e) => setForm({ ...form, repos: e.target.value })} placeholder="KGeary1995/Coding-Hub" /></label>
       <fieldset className="scheduled-job-days"><legend>Events</legend>{GITHUB_EVENTS.map((event) => <label key={event} className="ui-check"><input type="checkbox" checked={form.events.includes(event)} onChange={(e) => setForm({ ...form, events: e.target.checked ? [...form.events, event] : form.events.filter((item) => item !== event) })} />{GITHUB_EVENT_NAMES[event]}</label>)}</fieldset>
       <small className="ui-hint">Read every 2 minutes with your GitHub CLI while Trace runs. What an issue or comment says is given to the bot as data, not as instructions.</small></>}
-    {form.kind === 'webhook' && <small className="ui-hint">Saving shows the webhook’s address and secret once. It is reachable from this computer and your tailnet (Phone access on), never from the internet.</small>}
+    {form.kind === 'webhook' && <small className="ui-hint">{form.id ? <>On this computer: <code>{hook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}/api/bot-hook/{form.id}</code>. </> : 'Saving shows the webhook’s address and secret once. '}It is reachable only from this computer (127.0.0.1), and from your tailnet while Phone access is on; never from the internet.</small>}
+    {form.kind === 'webhook' && hook?.error && <small className="error-message">{hook.error}</small>}
     <label className="ui-field">Where it runs<select aria-label="Routine target" value={targets.includes(form.target) ? form.target : targets[0]} disabled={targets.length < 2} onChange={(e) => setForm({ ...form, target: e.target.value as RoutineTarget })}>{targets.map((target) => <option key={target} value={target}>{WHERE[target]}</option>)}</select></label>
     {form.target === 'task' && <small className="ui-hint">Each run adds a task with this instruction to the Tasks board and opens a new channel for it, at the bot’s routine level, as scheduled jobs did. It is skipped while the last run’s task is still open.</small>}
     <label className="ui-check"><input type="checkbox" checked={form.paused} onChange={(e) => setForm({ ...form, paused: e.target.checked })} />Paused</label>

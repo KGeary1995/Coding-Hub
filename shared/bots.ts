@@ -2,6 +2,12 @@
 /** A bot's levels: Ask, Allow edits, Full access (Claude's auto mode is not offered for unattended runs). */
 export type BotLevel = 'ask' | 'edits' | 'full';
 export const MAX_BOTS = 20; export const MAX_ROUTINES = 20; export const MAX_RUNS = 200;
+/**
+ * The port webhooks listen on at 127.0.0.1 (electron/services/bots/local-hook.ts). Fixed, so a local program's address
+ * stays; beside Trace's others: the phone server 47821 (REMOTE_PORT), the screen service 47822, the old input relay 47823,
+ * the smoke tests' 47831 to 47836; hooks, channel tools and the plugin API take free ports.
+ */
+export const BOT_HOOK_PORT = 47824;
 export type BotAvatar = { kind: 'initial'; color: string } | { kind: 'image'; data: string };
 /** Gemini CLI runs only `task` routines: Trace has no Gemini chat channel (its channel is a terminal). */
 export type BotEngine = { engine: 'claude' | 'codex' | 'gemini'; model: string } | { engine: 'custom'; agent: string; model: string };
@@ -51,7 +57,9 @@ export interface BotRun {
 }
 /** A bot as the Bots page and the phone see it: the next run and the state, never a webhook's secret. */
 export interface BotView extends Bot { memoryKey: string; /** The folder its chat and runs work in. */ directory: string; nextAt: string | null; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; lastRun: BotRun | null; routineNext: Record<string, string | null> }
-export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean }
+export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
+  /** Where webhooks are taken on this computer (`url`, while some routine has one), or why not. */
+  webhook?: { url: string | null; error: string | null } }
 /** What a save of a webhook routine answers once: its secret (docs/bots.md, section 5.3). */
 export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string } }
 
