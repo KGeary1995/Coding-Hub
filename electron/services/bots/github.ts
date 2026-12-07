@@ -46,7 +46,9 @@ export class GitHubWatch {
       if (!repos.length) return;
       const saved = this.records(); const next: Record<string, Seen> = {};
       for (const repo of repos) {
-        const known = saved[repo]; const seen: Seen = known ?? { prs: {}, checked: [], issues: [], comments: [] };
+        // Read into a copy, kept only once every read of the repository succeeded: a failed read mid-way leaves what was
+        // seen as it was, so the events it found are found again next time instead of being recorded and never told.
+        const known = saved[repo]; const seen: Seen = known ? structuredClone(known) : { prs: {}, checked: [], issues: [], comments: [] };
         const events: { kind: GitHubEvent; fired: string; details: string }[] = [];
         try { await this.read(repo, seen, !known, events); next[repo] = seen; } catch { if (known) next[repo] = known; continue; }
         for (const event of events) for (const routine of routines) if (routine.events.includes(event.kind) && routine.repos.some((item) => item.toLowerCase() === repo)) this.deps.fire(routine.botId, routine.routineId, event.fired, event.details);
@@ -57,15 +59,18 @@ export class GitHubWatch {
   }
   private async read(repo: string, seen: Seen, first: boolean, events: { kind: GitHubEvent; fired: string; details: string }[]) {
     const pulls = pullSchema.parse(await this.deps.api(`repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=30`));
+    // Check runs can be refused where the rest is read (a token without the checks scope: 403): that look skips them for
+    // the repository, the commits stay unchecked for the next, and its pull requests, issues and comments are still told.
+    let checks = true;
     for (const pull of pulls) {
       const key = String(pull.number); const before = seen.prs[key]; seen.prs[key] = pull.head.sha;
       const about = `Pull request #${pull.number} "${pull.title}" by ${pull.user?.login ?? 'someone'} in ${repo}\n${pull.html_url}`;
       if (first) { seen.checked = keep([...seen.checked, pull.head.sha]); continue; }
       if (before === undefined) events.push({ kind: 'pr-opened', fired: `GitHub: pull request #${pull.number} opened in ${repo}`, details: `${about}\n\n${text(pull.body)}` });
       else if (before !== pull.head.sha) events.push({ kind: 'pr-updated', fired: `GitHub: new commits on pull request #${pull.number} in ${repo}`, details: about });
-      if (seen.checked.includes(pull.head.sha)) continue;
+      if (!checks || seen.checked.includes(pull.head.sha)) continue;
       // Once per commit, when a check failed; a commit whose checks all passed is not looked at again.
-      const runs = checksSchema.parse(await this.deps.api(`repos/${repo}/commits/${pull.head.sha}/check-runs?per_page=50`)).check_runs;
+      let runs; try { runs = checksSchema.parse(await this.deps.api(`repos/${repo}/commits/${pull.head.sha}/check-runs?per_page=50`)).check_runs; } catch { checks = false; continue; }
       const failed = runs.filter((run) => run.conclusion && FAILED.has(run.conclusion));
       if (failed.length) { seen.checked = keep([...seen.checked, pull.head.sha]); events.push({ kind: 'checks-failed', fired: `GitHub: checks failed on pull request #${pull.number} in ${repo}`, details: `${about}\nFailed: ${failed.map((run) => run.name).slice(0, 10).join(', ')}` }); }
       else if (runs.length && runs.every((run) => run.status === 'completed')) seen.checked = keep([...seen.checked, pull.head.sha]);

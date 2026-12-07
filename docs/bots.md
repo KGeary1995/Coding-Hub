@@ -257,6 +257,9 @@ Reuses the PR watch's `gh` (pr-watch.ts: found with `findGitHub`, fixed argument
 
 What was seen is kept in `bots-github.json` (per repository: pull request heads, issue and comment ids, the time of the
 last look, newest 500 each). The first look at a repository only records what is there: nothing fires for the past.
+A look works on a copy of what was seen and keeps it only when every read of the repository succeeded, so a read that
+fails part of the way loses nothing: its events are found again at the next look. Check runs refused (a token without
+the checks scope) are skipped for that look, and the commits are checked at a later one; the other events are still told.
 Each event fires each routine that names its repository and kind once, with its title, link, author and (for comments)
 the first 2,000 characters of the body as trigger details. The text of an issue or comment is the outside world's:
 the routine message marks it as untrusted (section 7). GitHub events are read only while Trace runs (gh and the

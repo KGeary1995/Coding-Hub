@@ -12,12 +12,12 @@ const temp = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-tri
 
 describe('GitHub events for routines', () => {
   function world() {
-    const state = { pulls: [{ number: 1, title: 'Old', html_url: 'https://github.com/o/r/pull/1', user: { login: 'kim' }, body: 'old', head: { sha: 'a1' } }], issues: [{ number: 5, title: 'Old bug', html_url: 'https://github.com/o/r/issues/5', user: { login: 'lee' }, body: '' }] as unknown[], comments: [] as unknown[], checks: {} as Record<string, unknown[]> };
+    const state = { pulls: [{ number: 1, title: 'Old', html_url: 'https://github.com/o/r/pull/1', user: { login: 'kim' }, body: 'old', head: { sha: 'a1' } }], issues: [{ number: 5, title: 'Old bug', html_url: 'https://github.com/o/r/issues/5', user: { login: 'lee' }, body: '' }] as unknown[], comments: [] as unknown[], checks: {} as Record<string, unknown[]>, refuse: null as RegExp | null };
     const fired: { routineId: string; fired: string; details: string }[] = [];
     const routines: WatchedRoutine[] = [{ botId: 'b', routineId: 'prs', repos: ['O/R'], events: ['pr-opened', 'pr-updated', 'checks-failed'] }, { botId: 'b', routineId: 'issues', repos: ['o/r'], events: ['issue-opened', 'issue-comment'] }];
     const asked: string[] = [];
     const watch = new GitHubWatch(temp(), {
-      api: async (route) => { asked.push(route); if (route.includes('/pulls?')) return state.pulls; if (route.includes('/issues?')) return state.issues; if (route.includes('/issues/comments?')) return state.comments; const sha = route.match(/commits\/(\w+)\/check-runs/)?.[1]; if (sha) return { check_runs: state.checks[sha] ?? [] }; throw new Error(route); },
+      api: async (route) => { asked.push(route); if (state.refuse?.test(route)) throw new Error('HTTP 403'); if (route.includes('/pulls?')) return state.pulls; if (route.includes('/issues?')) return state.issues; if (route.includes('/issues/comments?')) return state.comments; const sha = route.match(/commits\/(\w+)\/check-runs/)?.[1]; if (sha) return { check_runs: state.checks[sha] ?? [] }; throw new Error(route); },
       routines: () => routines, fire: (_bot, routineId, firedText, details) => { fired.push({ routineId, fired: firedText, details }); }, held: () => false,
     });
     return { state, fired, watch, asked };
@@ -49,6 +49,28 @@ describe('GitHub events for routines', () => {
     state.pulls[0] = { ...state.pulls[0], head: { sha: 'a3' } }; state.checks.a3 = [{ name: 'build', status: 'completed', conclusion: 'success' }];
     await watch.look(); const before = asked.filter((route) => route.includes('a3')).length; await watch.look();
     expect(asked.filter((route) => route.includes('a3')).length).toBe(before);
+  });
+
+  it('loses nothing when a read fails part of the way: the events are found again at the next look', async () => {
+    const { state, fired, watch } = world();
+    await watch.look();
+    state.pulls.push({ number: 2, title: 'New feature', html_url: 'https://github.com/o/r/pull/2', user: { login: 'kim' }, body: '', head: { sha: 'b1' } });
+    state.issues.push({ number: 6, title: 'Crash', html_url: 'https://github.com/o/r/issues/6', user: { login: 'sam' }, body: '' });
+    // Pull requests and issues read, then the comments fail: nothing is told, and nothing is recorded as seen.
+    state.refuse = /issues\/comments/; await watch.look(); expect(fired).toEqual([]);
+    state.refuse = null; await watch.look();
+    expect(fired.map((item) => item.fired).sort()).toEqual(['GitHub: issue #6 opened in o/r', 'GitHub: pull request #2 opened in o/r']);
+  });
+
+  it('still tells a repository’s other events when its check runs are refused, and checks the commit later', async () => {
+    const { state, fired, watch } = world();
+    await watch.look();
+    state.pulls.push({ number: 2, title: 'New feature', html_url: 'https://github.com/o/r/pull/2', user: { login: 'kim' }, body: '', head: { sha: 'b1' } });
+    state.issues.push({ number: 6, title: 'Crash', html_url: 'https://github.com/o/r/issues/6', user: { login: 'sam' }, body: '' }); state.checks.b1 = [{ name: 'build', status: 'completed', conclusion: 'failure' }];
+    state.refuse = /check-runs/; await watch.look();
+    expect(fired.map((item) => item.fired).sort()).toEqual(['GitHub: issue #6 opened in o/r', 'GitHub: pull request #2 opened in o/r']);
+    state.refuse = null; await watch.look();
+    expect(fired.map((item) => item.fired)).toContain('GitHub: checks failed on pull request #2 in o/r'); expect(fired).toHaveLength(3);
   });
 });
 
