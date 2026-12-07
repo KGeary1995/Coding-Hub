@@ -227,4 +227,13 @@ describe('a custom agent’s usage over ACP', () => {
     stream.send('Again', []); push({ id: 4, result: { stopReason: 'end_turn' } });
     expect(usage()).toEqual([{ type: 'agent-usage', tokens: { input: 14212, output: 1396, cached: 15149, cacheWrite: 0, reasoning: 871 } }, { type: 'agent-usage', cost: 0.042 }]);
   });
+  it('says when a turn is under way in which session, and when its answer came (Hermes: a turn Trace may have to stop in its gateway)', () => {
+    const turns: [string, boolean][] = [];
+    const stream = new AcpStream(() => {}, () => {}, { cwd: '/p', onTurn: (session, running) => turns.push([session, running]) }, { ...AGENT, modes: {} });
+    const push = (message: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+    stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: {} } }); push({ id: 2, result: { sessionId: 'local-1' } });
+    stream.send('Hi', []); expect(turns).toEqual([['local-1', true]]);
+    stream.interrupt(); expect(turns).toEqual([['local-1', true]]);
+    push({ id: 3, result: { stopReason: 'cancelled' } }); expect(turns).toEqual([['local-1', true], ['local-1', false]]);
+  });
 });

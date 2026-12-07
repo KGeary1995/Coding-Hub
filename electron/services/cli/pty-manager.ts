@@ -57,6 +57,10 @@ export function isWithinDirectory(directory: string, candidate: string): boolean
  */
 /** How much of a run's raw output is kept for its exit diagnostic. */
 const OUTPUT_TAIL = 8192;
+/** How long Stop waits for a custom agent's cancelled chat turn to end before ending its program (terminate). */
+export const CANCEL_WAIT_MS = 5000;
+/** How long Stop gives a Hermes terminal after its Ctrl+C before ending it (its gateway's turn ended in 0.27 s). */
+export const TERMINAL_INTERRUPT_MS = 1500;
 /**
  * A run's last output as the text of its exit diagnostic, at most 2,000 characters. The Windows console repaints by
  * moving the cursor, not with newlines, so those moves become line breaks to keep repainted lines apart. Both cuts (the
@@ -196,6 +200,10 @@ interface ManagedRun {
   chat?: ChatStream;
   /** A chat run was sent a message and has not ended that turn yet (its `done` has not come). */
   turnOpen?: boolean;
+  /** Called once with that turn's `done` (Stop waits for it: terminate). */
+  turnEnded?: () => void;
+  /** A Hermes chat's session, once a turn went out in it: what Hermes' gateway is asked to stop (hermes-gateway.ts). */
+  hermesSession?: string;
   /** The person pressed Stop during that turn: a reply they stopped is never continued after a restart. */
   stopped?: boolean;
   /** Its terminal is in the background runner: quitting Trace leaves it running (docs/background-runner.md). */
@@ -270,6 +278,12 @@ export class PtyManager {
       onAgentUsage?: (runId: string, usage: Extract<ChatEvent, { type: 'agent-usage' }>) => void;
       /** Starts a suggestion run (tests replace it). */
       suggest?: typeof suggest;
+      /** A Hermes chat's turn went out in its session (`running`), or its answer came: main keeps the list on disk (HermesTurnLedger). */
+      hermesTurn?: (sessionId: string, running: boolean) => void;
+      /** Stops these Hermes sessions' turns in its gateway (cancelHermesTurns); not waited for. */
+      cancelHermes?: (sessionIds: string[]) => void;
+      /** How long Stop waits for a custom agent's cancelled turn to end (CANCEL_WAIT_MS; tests shorten it). */
+      turnEndMilliseconds?: number;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
       chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
@@ -671,14 +685,15 @@ export class PtyManager {
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.
       if (event.type === 'permission') this.notifyAttention(runId, askMessage(event));
       if (event.type === 'permission-done' && !run.finished) this.send(run.owner, { type: 'answered', sessionId, runId, at: new Date().toISOString() });
-      if (event.type === 'done') { run.turnOpen = false; run.stopped = false; }
+      // A Hermes turn's end is its prompt's answer (hermesTurn): a `done` also ends each message only waiting behind it.
+      if (event.type === 'done') { run.turnOpen = false; run.stopped = false; if (!run.hermesSession) { run.turnEnded?.(); run.turnEnded = undefined; } }
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); }
       // After the window has it, so a reply that ends a round reaches the window before the next round starts.
       if (event.type !== 'permission') { try { this.tables.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } try { this.chains.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } }
       if (event.type === 'done' && !event.isError) this.suggestFor(run);
     };
     const ids = kept ? seededIds(kept.seed) : undefined;
-    const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), ...(protocol.acp.forkOf ? { forkOf: protocol.acp.forkOf } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers);
+    const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), ...(protocol.acp.forkOf ? { forkOf: protocol.acp.forkOf } : {}), ...(run.agentId === HERMES_ID ? { onTurn: (id: string, running: boolean) => this.hermesTurn(run, id, running) } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers);
     const stream = tape ? tape.wrap(inner) : inner;
     run.chat = stream;
     const listen = () => {
@@ -1057,6 +1072,9 @@ export class PtyManager {
       if (!printed && conversationId && run.gemini.known.has(conversationId.toLowerCase())) conversationId = null;
       if (conversationId) this.send(run.owner, { type: 'conversation', sessionId: run.session.sessionId, runId: run.session.runId, conversationId: conversationId.toLowerCase() });
     }
+    // A Hermes chat's program ended by itself mid-turn (`hermes acp` crashed or was ended outside Trace): its turn goes on in
+    // the gateway, which is asked to stop it.
+    if (run.chat && run.turnOpen && !run.stopping && run.hermesSession) this.cancelHermes(run.hermesSession);
     run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close(); run.suggesting?.cancel(); run.suggesting = undefined;
     // A run being stopped lets go of its job once Stop has ended it (terminate), not before.
     if (run.job && !run.stopping) void this.dependencies.jobs?.drop(run.pty.pid);
@@ -1072,6 +1090,16 @@ export class PtyManager {
     run.resolveExit();
   }
 
+  /** Whether `ended` came within `ms` (false when the program exited or the time passed first). */
+  private async within(run: ManagedRun, ended: Promise<boolean>, ms: number) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([ended, run.exit.then(() => false), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); })]); } finally { clearTimeout(timer); }
+  }
+  /** Asks Hermes' gateway to stop this session's turn (not waited for). */
+  private cancelHermes(sessionId: string) { try { this.dependencies.cancelHermes?.([sessionId]); } catch { this.dependencies.onEventError?.(); } }
+  /** A Hermes chat's turn went out (`running`) or its answer came: main keeps the list of turns under way. */
+  private hermesTurn(run: ManagedRun, sessionId: string, running: boolean) { run.hermesSession = sessionId; if (!running) { run.turnEnded?.(); run.turnEnded = undefined; } try { this.dependencies.hermesTurn?.(sessionId, running); } catch { this.dependencies.onEventError?.(); } }
+
   private async terminate(run: ManagedRun): Promise<void> {
     const jobs = run.job ? this.dependencies.jobs : undefined;
     // A held terminal whose process id its holder could not say (herdr-core reports none for some): no id is signalled
@@ -1084,8 +1112,22 @@ export class PtyManager {
       return;
     }
     // A custom agent's chat turn may outlive its program: Hermes Agent runs ACP turns in its gateway process, and one went on
-    // for minutes after `hermes acp` was stopped (checked 2026-12-06; docs/hermes.md). Its turn is cancelled first.
-    if (run.chat && run.session.engine === 'custom' && !run.finished) { try { run.chat.interrupt(); } catch { /* Stopped below anyway. */ } await new Promise((resolve) => setTimeout(resolve, 300)); }
+    // for minutes after `hermes acp` was stopped (checked 2026-12-06; docs/hermes.md). Its turn is cancelled first, and its
+    // end (the prompt's answer, `done`) waited for, up to CANCEL_WAIT_MS: Hermes' took 0.86 s, past the 300 ms Trace used to
+    // wait (checked 2026-12-06). Not ended by then: Hermes' gateway is asked to stop it too. Each run waits on its own, so
+    // quitting with several channels waits that bound once, not once per channel (stopOwner, dispose).
+    if (run.chat && run.session.engine === 'custom' && !run.finished) {
+      const ended = run.turnOpen ? new Promise<boolean>((resolve) => { run.turnEnded = () => resolve(true); }) : null;
+      try { run.chat.interrupt(); } catch { /* Stopped below anyway. */ }
+      if (ended && !await this.within(run, ended, this.dependencies.turnEndMilliseconds ?? CANCEL_WAIT_MS) && run.hermesSession) this.cancelHermes(run.hermesSession);
+    }
+    // A Hermes terminal mid-turn: its turn runs in the gateway too, and Ctrl+C is how its prompt stops one (prompt_toolkit's
+    // c-c binding, hermes_cli/cli_tui_mixin.py; a draft in its box takes the first press). Checked live 2026-12-06: the
+    // gateway's turn ended 0.27 s after it.
+    else if (!run.chat && run.agentId === HERMES_ID && this.midTurn(run.session.sessionId)) {
+      try { run.pty.write('\x03'); } catch { /* Stopped below anyway. */ }
+      await this.within(run, new Promise<boolean>(() => {}), this.dependencies.turnEndMilliseconds ?? TERMINAL_INTERRUPT_MS);
+    }
     try { if (await stopProcess(run.pty, run.exit, jobs ? { ...this.dependencies.stopDependencies, endJob: (pid) => jobs.kill(pid) } : this.dependencies.stopDependencies)) this.finish(run, 130); }
     catch (error) { run.stopping = null; throw error; }
     finally { if (jobs && run.finished) void jobs.drop(run.pty.pid); }

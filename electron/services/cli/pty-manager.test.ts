@@ -1228,3 +1228,46 @@ describe('suggested replies (1.60)', () => {
     for (const exit of exits) exit({ exitCode: 0 });
   });
 });
+
+describe('stopping Hermes Agent, whose turns run in its gateway (docs/hermes.md)', () => {
+  function hermes(turnEndMilliseconds = 5000) {
+    const processes: FakePty[] = []; const terminals: FakePty[] = []; const turns: [string, boolean][] = []; const cancelled: string[][] = [];
+    const agent = { name: 'Hermes Agent', prefix: 'acp', modes: { ask: 'default' }, mcpServers: [] };
+    const customLaunch = vi.fn(async (_agent: unknown, config: { chat?: boolean }) => ({ file: '/bin/hermes', args: config.chat ? ['acp'] : ['chat', '--cli'], env: { PATH: '/bin' }, status: { osc: true }, name: 'Hermes Agent', ...(config.chat ? { chat: agent } : {}), level: 'ask' as const }));
+    const manager = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch, environment: () => ({ PATH: '/bin' }), turnEndMilliseconds,
+      hermesTurn: (id, running) => turns.push([id, running]), cancelHermes: (ids) => cancelled.push(ids),
+      spawn: () => { const pty = new FakePty(); terminals.push(pty); return pty as unknown as IPty; },
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const chat = async (sessionId: string) => {
+      const session = await manager.start(1, { sessionId, cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'hermes', model: '', chat: true }, cols: 80, rows: 24 });
+      const pty = processes.at(-1)!; const written = () => pty.write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id?: number; method?: string });
+      const answer = (method: string, result: Record<string, unknown>) => { const asked = written().filter((line) => line.method === method).at(-1)!; pty.data(JSON.stringify({ jsonrpc: '2.0', id: asked.id, result }) + '\n'); };
+      answer('initialize', { protocolVersion: 1, agentCapabilities: {} }); answer('session/new', { sessionId: 'local-abc', modes: { currentModeId: 'default', availableModes: [] } });
+      manager.chat(1, { action: 'send', sessionId, runId: session.runId, text: 'count', images: [] });
+      return { session, pty, written, answer };
+    };
+    return { manager, turns, cancelled, chat, terminals };
+  }
+  it('waits for the cancelled turn’s answer, past the 300 ms Trace used to wait, before ending hermes acp', async () => {
+    const { manager, turns, cancelled, chat } = hermes(); const { session, pty, written, answer } = await chat('h1');
+    expect(turns).toEqual([['local-abc', true]]);
+    const stopping = manager.stop(1, { sessionId: 'h1', runId: session.runId }); await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(written().at(-1)).toMatchObject({ method: 'session/cancel' }); expect(pty.kill).not.toHaveBeenCalled();
+    answer('session/prompt', { stopReason: 'cancelled' }); await stopping;
+    expect(pty.kill).toHaveBeenCalled(); expect(turns.at(-1)).toEqual(['local-abc', false]); expect(cancelled).toEqual([]);
+  });
+  it('asks the gateway to stop a turn that did not end in time, and one whose hermes acp died mid-turn', async () => {
+    const { manager, cancelled, chat } = hermes(50); const first = await chat('h2');
+    await manager.stop(1, { sessionId: 'h2', runId: first.session.runId }); expect(cancelled).toEqual([['local-abc']]); expect(first.pty.kill).toHaveBeenCalled();
+    const second = await chat('h3'); second.pty.exit({ exitCode: 1 }); expect(cancelled).toEqual([['local-abc'], ['local-abc']]);
+  });
+  it('sends a Hermes terminal mid-turn Ctrl+C before ending it, and one at rest nothing', async () => {
+    const { manager, terminals } = hermes(50); const ESC = String.fromCharCode(27); const BEL = String.fromCharCode(7);
+    const start = (sessionId: string) => manager.start(1, { sessionId, cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'hermes', model: '' }, cols: 80, rows: 24 });
+    const busy = await start('t1'); terminals[0].data(`${ESC}]7501;state=working:app=hermes${BEL}`);
+    await manager.stop(1, { sessionId: 't1', runId: busy.runId }); expect(terminals[0].write).toHaveBeenCalledWith('\x03'); expect(terminals[0].kill).toHaveBeenCalled();
+    const idle = await start('t2'); terminals[1].data(`${ESC}]7501;state=idle:app=hermes${BEL}`);
+    await manager.stop(1, { sessionId: 't2', runId: idle.runId }); expect(terminals[1].write).not.toHaveBeenCalledWith('\x03');
+  });
+});

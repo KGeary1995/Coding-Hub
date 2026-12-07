@@ -39,6 +39,7 @@ import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { chatHistory, chatText, resumedHistory, taskHistory } from './services/chat/transcript';
 import { thumbnails } from './services/chat/thumbnails';
+import { cancelHermesTurns, HermesTurnLedger } from './services/chat/hermes-gateway';
 import { forWindow } from './services/remote/chat-replay';
 import { isSideChat, isSideConfig } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
@@ -184,6 +185,12 @@ const dayUsage = new DayUsage(() => [{ engine: 'claude' as const, root: process.
 function hermesInUse() { try { return Boolean(customAgents?.looks().some((look) => look.id === HERMES_ID)); } catch { return false; } }
 /** Hermes Agent's program as the person confirmed it, or null when it is not in use here: plan limits and Accounts run this one, not whichever hermes PATH finds. */
 const hermesProgram = async (env: Record<string, string>) => hermesInUse() && customAgents ? (await customAgents.launchable(HERMES_ID, env)).executable : null;
+/** Hermes chat turns under way, kept on disk so a turn Trace could not stop is stopped in Hermes' gateway when it next starts (chat/hermes-gateway.ts). */
+const hermesTurns = new HermesTurnLedger(path.join(storageRoot, 'hermes-turns.json'));
+/** Stops these Hermes sessions' turns in its gateway with the confirmed program; once the gateway could be asked, they leave the list. */
+function cancelHermes(ids: string[]) {
+  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program) return; if (await cancelHermesTurns(program, env, ids)) hermesTurns.ended(ids); })().catch(() => hostHealth?.record('hermes-cancel-failed'));
+}
 const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram);
 const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: hermesProgram, profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
@@ -448,6 +455,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
   suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true, engines: enginesInUse(saved) }), { claude: true, others: false, engines: ALL_ENGINES_ON }),
   onAgentUsage: (runId, usage) => { try { hub?.telemetry?.addAgentUsage(runId, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
+  hermesTurn: (id, running) => { if (running) hermesTurns.started(id); else hermesTurns.ended([id]); }, cancelHermes,
   // Hermes' suggestions are in its state.db, which the day's totals read (DayUsage.readHermes): not told twice.
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { if (engine !== 'hermes') dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
@@ -1278,6 +1286,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     confirmRun: async (run) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run', 'Cancel'], defaultId: 1, cancelId: 1, title: run.title, message: run.message, detail: run.detail })).response === 0,
   // "From a list" fetches from local repositories in smoke tests, as plugins do; never set in use.
   }, process.env.CODING_HUB_TEST_PLUGIN_GIT ? { github: { url: (owner, name) => path.join(process.env.CODING_HUB_TEST_PLUGIN_GIT!, owner, name) } } : {});
+  // Hermes turns a Trace that crashed or was ended could not stop: stopped in Hermes' gateway now (docs/hermes.md, Stop).
+  { const left = hermesTurns.list(); if (left.length) cancelHermes(left); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
   const longJobs = () => autoChecks.running || turnSnapshots.running || scheduledJobs.running || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);

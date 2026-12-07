@@ -52,7 +52,7 @@ export interface AcpMcpServer { name: string; command: string; args: string[]; e
  */
 export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
-export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string }
+export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string; /** A turn went out in this session (`running`), or its answer came (Hermes runs turns in its gateway, which outlive the program: hermes-gateway.ts). */ onTurn?: (sessionId: string, running: boolean) => void }
 
 /**
  * A chat run over the Agent Client Protocol: JSON-RPC over the program's stdin and stdout, one message per line. Gemini
@@ -221,8 +221,9 @@ export class AcpStream implements ChatStream {
     if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return; } }
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0 }; this.said = { id: '', text: '' }; this.drifts = 0;
-    const count = this.turn.count;
-    this.request('session/prompt', { sessionId: this.sessionId, prompt }, (response) => {
+    const count = this.turn.count; const sessionId = this.sessionId!;
+    this.request('session/prompt', { sessionId, prompt }, (response) => {
+      this.options.onTurn?.(sessionId, false);
       if (count !== this.turn.count) return;
       this.flush(); this.turn.busy = false;
       // Approvals the turn left open no longer belong to anything: withdrawn (cancelled), so the person is not asked about a turn that is over.
@@ -240,6 +241,7 @@ export class AcpStream implements ChatStream {
       // The next message sent during the turn goes now (one at a time: the rest wait behind it).
       this.after.shift()?.();
     });
+    this.options.onTurn?.(sessionId, true);
   }
   /**
    * Compacts the conversation as a turn of its own (from 1.47, for a Round Table seat's handoff): agy runs a prompt of
