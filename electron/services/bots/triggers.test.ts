@@ -12,12 +12,12 @@ const temp = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-tri
 
 describe('GitHub events for routines', () => {
   function world() {
-    const state = { pulls: [{ number: 1, title: 'Old', html_url: 'https://github.com/o/r/pull/1', user: { login: 'kim' }, body: 'old', head: { sha: 'a1' } }], issues: [{ number: 5, title: 'Old bug', html_url: 'https://github.com/o/r/issues/5', user: { login: 'lee' }, body: '' }] as unknown[], comments: [] as unknown[], checks: {} as Record<string, unknown[]> };
+    const state = { pulls: [{ number: 1, title: 'Old', html_url: 'https://github.com/o/r/pull/1', user: { login: 'kim' }, body: 'old', head: { sha: 'a1' } }], issues: [{ number: 5, title: 'Old bug', html_url: 'https://github.com/o/r/issues/5', user: { login: 'lee' }, body: '' }] as unknown[], comments: [] as unknown[], checks: {} as Record<string, unknown[]>, refuse: null as RegExp | null };
     const fired: { routineId: string; fired: string; details: string }[] = [];
     const routines: WatchedRoutine[] = [{ botId: 'b', routineId: 'prs', repos: ['O/R'], events: ['pr-opened', 'pr-updated', 'checks-failed'] }, { botId: 'b', routineId: 'issues', repos: ['o/r'], events: ['issue-opened', 'issue-comment'] }];
     const asked: string[] = [];
     const watch = new GitHubWatch(temp(), {
-      api: async (route) => { asked.push(route); if (route.includes('/pulls?')) return state.pulls; if (route.includes('/issues?')) return state.issues; if (route.includes('/issues/comments?')) return state.comments; const sha = route.match(/commits\/(\w+)\/check-runs/)?.[1]; if (sha) return { check_runs: state.checks[sha] ?? [] }; throw new Error(route); },
+      api: async (route) => { asked.push(route); if (state.refuse?.test(route)) throw new Error('HTTP 403'); if (route.includes('/pulls?')) { const per = Number(route.match(/per_page=(\d+)/)?.[1] ?? 30); const page = Number(route.match(/[?&]page=(\d+)/)?.[1] ?? 1); return state.pulls.slice((page - 1) * per, page * per); } if (route.includes('/issues?')) return state.issues; if (route.includes('/issues/comments?')) return state.comments; const sha = route.match(/commits\/(\w+)\/check-runs/)?.[1]; if (sha) return { check_runs: state.checks[sha] ?? [] }; throw new Error(route); },
       routines: () => routines, fire: (_bot, routineId, firedText, details) => { fired.push({ routineId, fired: firedText, details }); }, held: () => false,
     });
     return { state, fired, watch, asked };
@@ -50,6 +50,47 @@ describe('GitHub events for routines', () => {
     await watch.look(); const before = asked.filter((route) => route.includes('a3')).length; await watch.look();
     expect(asked.filter((route) => route.includes('a3')).length).toBe(before);
   });
+
+  it('reads every open pull request, and does not take one seen late (past the pages read) for a new one', async () => {
+    const { state, fired, watch } = world();
+    const pull = (number: number, sha = `s${number}`) => ({ number, title: `PR ${number}`, html_url: `https://github.com/o/r/pull/${number}`, user: { login: 'kim' }, body: '', head: { sha } });
+    // 150 open, the most recently updated first.
+    state.pulls = Array.from({ length: 150 }, (_, index) => pull(150 - index)); await watch.look();
+    // #20 (the 131st listed) gets new commits and moves to the top; #151 is opened.
+    state.pulls = [pull(151), pull(20, 'new'), ...state.pulls.filter((item) => item.number !== 20)]; await watch.look();
+    expect(fired.map((item) => item.fired).sort()).toEqual(['GitHub: new commits on pull request #20 in o/r', 'GitHub: pull request #151 opened in o/r']);
+    // 350 open: the 50 least recently updated are past the pages read. One of them, updated, is not new.
+    const many = world(); many.state.pulls = Array.from({ length: 350 }, (_, index) => pull(350 - index)); await many.watch.look();
+    many.state.pulls = [pull(3, 'moved'), ...many.state.pulls.filter((item) => item.number !== 3)]; await many.watch.look();
+    expect(many.fired).toEqual([]);
+  });
+
+  it('skips a saved repository name GitHub would not have (one saved before names were checked)', async () => {
+    const { asked, watch } = world(); (watch as unknown as { deps: { routines: () => WatchedRoutine[] } }).deps.routines = () => [{ botId: 'b', routineId: 'x', repos: ['o/..', '../..', 'o/r'], events: ['pr-opened'] }];
+    await watch.look(); expect(asked.length).toBeGreaterThan(0); expect(asked.every((route) => route.startsWith('repos/o/r/'))).toBe(true);
+  });
+
+  it('loses nothing when a read fails part of the way: the events are found again at the next look', async () => {
+    const { state, fired, watch } = world();
+    await watch.look();
+    state.pulls.push({ number: 2, title: 'New feature', html_url: 'https://github.com/o/r/pull/2', user: { login: 'kim' }, body: '', head: { sha: 'b1' } });
+    state.issues.push({ number: 6, title: 'Crash', html_url: 'https://github.com/o/r/issues/6', user: { login: 'sam' }, body: '' });
+    // Pull requests and issues read, then the comments fail: nothing is told, and nothing is recorded as seen.
+    state.refuse = /issues\/comments/; await watch.look(); expect(fired).toEqual([]);
+    state.refuse = null; await watch.look();
+    expect(fired.map((item) => item.fired).sort()).toEqual(['GitHub: issue #6 opened in o/r', 'GitHub: pull request #2 opened in o/r']);
+  });
+
+  it('still tells a repository’s other events when its check runs are refused, and checks the commit later', async () => {
+    const { state, fired, watch } = world();
+    await watch.look();
+    state.pulls.push({ number: 2, title: 'New feature', html_url: 'https://github.com/o/r/pull/2', user: { login: 'kim' }, body: '', head: { sha: 'b1' } });
+    state.issues.push({ number: 6, title: 'Crash', html_url: 'https://github.com/o/r/issues/6', user: { login: 'sam' }, body: '' }); state.checks.b1 = [{ name: 'build', status: 'completed', conclusion: 'failure' }];
+    state.refuse = /check-runs/; await watch.look();
+    expect(fired.map((item) => item.fired).sort()).toEqual(['GitHub: issue #6 opened in o/r', 'GitHub: pull request #2 opened in o/r']);
+    state.refuse = null; await watch.look();
+    expect(fired.map((item) => item.fired)).toContain('GitHub: checks failed on pull request #2 in o/r'); expect(fired).toHaveLength(3);
+  });
 });
 
 describe('signed webhooks', () => {
@@ -63,10 +104,27 @@ describe('signed webhooks', () => {
     now += 6 * 60_000; expect(gate.check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 401 });
   });
 
-  it('limits each routine to 30 a minute', () => {
-    const gate = new WebhookGate(() => 1_765_000_000_000); const body = Buffer.from('x');
-    for (let i = 0; i < 30; i++) gate.check('r', null, '1', 'x', body);
-    expect(gate.check('r', null, '1', 'x', body)).toEqual({ status: 429 }); expect(gate.check('other', null, '1', 'x', body)).toEqual({ status: 401 });
+  it('limits each routine to 30 signed requests a minute; unsigned ones do not use them up', () => {
+    const now = 1_765_000_000_000; const gate = new WebhookGate(() => now); const ts = String(now / 1000);
+    for (let i = 0; i < 100; i++) expect(gate.check('r', 'secret', ts, 'sha256=bad', Buffer.from(String(i)))).toEqual({ status: 401 });
+    for (let i = 0; i < 30; i++) { const body = Buffer.from(`ok ${i}`); expect(gate.check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 200, duplicate: false }); }
+    const body = Buffer.from('one more'); expect(gate.check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 429 });
+    expect(gate.check('other', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 200, duplicate: false });
+  });
+
+  it('admits 600 requests a minute of any kind before anything is read', () => {
+    let now = 1_765_000_000_000; const gate = new WebhookGate(() => now);
+    for (let i = 0; i < 600; i++) expect(gate.admit()).toBe(true);
+    expect(gate.admit()).toBe(false); now += 61_000; expect(gate.admit()).toBe(true);
+  });
+
+  it('remembers a signature across a restart, for its 10 minutes', () => {
+    let now = 1_765_000_000_000; let kept: Record<string, number> = {}; const store = { load: () => kept, save: (seen: Record<string, number>) => { kept = { ...seen }; } };
+    const body = Buffer.from('{"deploy":"done"}'); const ts = String(now / 1000);
+    expect(new WebhookGate(() => now, store).check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 200, duplicate: false });
+    // Trace started again two minutes later: the same request is a duplicate.
+    now += 2 * 60_000; expect(new WebhookGate(() => now, store).check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 200, duplicate: true });
+    now += 9 * 60_000; expect(new WebhookGate(() => now, store).check('r', 'secret', String(now / 1000), sign('secret', String(now / 1000), body), body)).toEqual({ status: 200, duplicate: false });
   });
 
   it('is served by the phone server before any device key, with the raw body, and refuses Funnel', async () => {

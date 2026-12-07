@@ -45,7 +45,7 @@ or a CLI's configuration is written. At most 20 bots, 20 routines each.
 | `apps` | `{ name, url }` remote MCP servers (https only), up to 10 | GrokBot's `apps`. Claude Code bots get them in `--mcp-config` (`type: http`); other engines in this release: listed in the prompt only, not connected (section 11) |
 | `permissions` | `ask`, `edits` or `full` | the bot chat's level, as any channel's |
 | `routineLevel` | `ask`, `edits` or `full`, never above `permissions` | the level unattended routine runs start at; `ask` unless changed. The host refuses a save that would raise it above `permissions`, and lowers it when `permissions` is lowered |
-| `budgets` | `runsPerDay` (1 to 200, default 24), `minutesPerRun` (1 to 120, default 30) | a routine past `runsPerDay` runs on this computer's day is recorded `skipped` (the runner counts down from what Trace counted when it last sent its table); a fresh run past `minutesPerRun` is stopped, and a chat run that has no reply by then is recorded failed and the chat left as it is. Token and cost budgets: later (section 11) |
+| `budgets` | `runsPerDay` (1 to 200, default 24), `minutesPerRun` (1 to 120, default 30) | a routine past `runsPerDay` runs on this computer's day is recorded `skipped`, not caught up later (the runner counts down from what Trace counted when it last sent its table, and starts again from `runsPerDay` on each later day of this computer's, `RunnerRoutine.day`); a fresh run past `minutesPerRun` is stopped, and a chat run that has no reply by then is recorded failed and the chat left as it is. Token and cost budgets: later (section 11) |
 | `chatSessionId` | UUID | the session id of the bot's chat channel (section 3) |
 | `paused` | the bot's own switch | |
 
@@ -54,7 +54,8 @@ or a CLI's configuration is written. At most 20 bots, 20 routines each.
 Run records are kept apart, `bots/runs/<bot id>.json`, newest 200 per bot: `id`, `routineId`, `trigger` (what fired it,
 in words, at most 500 characters), `at` (the time it was due or the event came), `startedAt`, `endedAt`, `where`
 (`chat`, `fresh`, `runner`), `result` (`running`, `done`, `failed`, `skipped`, `missed`, `held`, `limited`), `note`,
-`summary` (the reply's text, at most 4,000 characters) and `usage` (tokens and cost when the CLI reported them).
+`summary` (the reply's text, at most 4,000 characters), `usage` (tokens and cost when the CLI reported them) and, only
+while the run waits, `details` (an event's details, at most 8,000 characters, for a catch-up after a quit: 4.3).
 
 Webhook secrets are in `bot-secrets.json` (mode 0600), not in `bots.json`, so the Bots page and the phone never read
 them: see section 5.3.
@@ -86,7 +87,8 @@ any chat. When Trace starts a channel whose session id is a bot's chat (`PtyMana
     message starts with the bot's prompt (for one whose definition does take instructions, that repeats them), and the
     bot editor says the person's own messages go without them.
 - **Its apps** (Claude Code): one more file in the `--mcp-config` list.
-- **Its level:** the channel's own permission setting is the bot's `permissions`.
+- **Its level:** the channel's own permission setting is the bot's `permissions`. A routine's turn in it runs at no more
+  than `routineLevel` (section 7).
 
 The window creates the channel when it is first needed (**Open chat** on the Bots page, or a routine), with the bot's
 name as its title, and the bot keeps the same session id for good. Closing the tile does not delete the bot: it opens
@@ -102,8 +104,8 @@ the bot's agent, that does not fit):
 
 - **`chat` (default):** the routine's message goes into the bot's chat as a message: `[Routine "<name>" · <what fired
   it>]`, the instruction, and the trigger's details (an event's fields, at most 8,000 characters). The reply is the
-  bot's, in its own conversation, with its memory of earlier turns. Approvals show in the chat and in **Needs you**,
-  as for any chat.
+  bot's, in its own conversation, with its memory of earlier turns. That turn runs at `routineLevel` at most, whatever
+  the chat's own level (section 7). Approvals show in the chat and in **Needs you**, as for any chat.
 - **`fresh`:** a one-shot run in the bot's folder, at `routineLevel`, with the bot's system prompt and no
   conversation: Claude Code as `claude -p <message> --output-format json --append-system-prompt <prompt>
   [--permission-mode acceptEdits|bypassPermissions] [--model]`, Codex as `codex exec --json --skip-git-repo-check -s
@@ -153,6 +155,12 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   4.4), and the computer asleep or off (nothing runs while it sleeps; the first tick after waking catches up).
   Times that pass while a routine, its bot or every bot is paused are not made up: resuming sets `checkedAt` to now,
   as resuming a scheduled job did. `missed` stays only on records made before (and on those an older runner sends).
+- **A quit with runs waiting or going:** a routine's `checkedAt` moves when its run is queued, so the clock would not
+  run it again. The queue is kept in the run records (`queued`, with an event's `details`), and when the next Trace's
+  clock first starts (`reconcile`), each run an earlier Trace left `queued` or `running` (not the runner's) is recorded
+  as interrupted (`skipped` if it had not started, `failed` if it had) and queued once more: a schedule's once per
+  routine, an event's each with its details; not for a bot or routine paused since. A chat run whose chat the runner
+  kept may have finished its turn meanwhile; it is sent again all the same.
 - **Rate limits:** a run whose output reports a rate limit (Claude's `rate_limit` / "usage limit" result, Codex's
   `429` / "rate limit" error, case-insensitive on the run's error text only) is recorded `limited`, and the routine is
   paused for an hour (`pausedUntil`), then tried again by its schedule. A routine run by hand is not paused.
@@ -164,11 +172,17 @@ The runner (background-runner.md) is byte-only by design: no agent logic, no set
 runner never builds a launch. While Trace is connected **Trace** owns the clock (`BotScheduler` in Trace, `tick` every
 30 s). Trace gives the runner, on every change and when it connects, a table of the routines it may run while Trace is
 away (`RunnerRoutine`): the cron and time zone, `checkedAt`, the bot id, `minutesPerRun`, and a **sealed spawn** Trace
-prepared (program, arguments with the message and the bot's prompt, environment, folder) for the `fresh` run. The
+prepared (program, arguments with the message and the bot's prompt, environment, folder) for the `fresh` run, and the
+bot's runs left today with its runs a day and the day they were counted for. The
 runner's part (`runner/routines.ts`, with `shared/cron.ts` added to the kit) only:
 
 1. ticks every 30 s **while no Trace is connected**;
 2. finds due routines with the same rule as Trace (`dueRun`, shared: however late, once), one run per bot at a time;
+   a run that waits for its bot's last one is kept by routine id and read from the table as it is when it starts (its
+   spawn, its pauses: paused meanwhile, it is recorded skipped). Nothing that waits starts while a Trace is connected,
+   and when one connects what waits is dropped (`handOver`): no record of it reached Trace, so Trace's own clock, from its
+   store's `checkedAt`, runs it. Trace in turn holds a bot's next run while the runner's run of that bot is still going
+   (collected as `running`, within its minutes and one more), so a bot runs once at a time across both;
 3. spawns the sealed spawn as a pipe run (no PTY), keeps its output (at most 256 KB) and exit, stops it after
    `minutesPerRun`, and pauses the routine for an hour when the output says rate limit;
 4. keeps the records until Trace collects them.
@@ -179,12 +193,16 @@ runner that says so:
 | Kind | From | Meaning |
 |---|---|---|
 | `routines` (21) | Trace | the whole table (replaces the last) |
-| `fired` (22) | Trace → runner → Trace | empty: answered with the records of runs started while Trace was away. `{ forget: [ids] }`: drop those ended records once Trace saved them |
+| `fired` (22) | Trace → runner → Trace | empty: answered with the records of runs started while Trace was away, oldest first, at most 4 MB of JSON at a time (`FIRED_PAGE_BYTES`; all at once passed a frame's 16 MB with many large outputs, and the connection was cut). `{ forget: [ids] }`: drop those ended records once Trace saved them; the next answer has the next page. A record Trace already saved (a forget that did not arrive) is only forgotten again, not told twice |
 
 At every tick of its own clock Trace first collects `fired`, saves each as a run record (its answer read as a fresh
-run's, section 4.2), advances each routine's `checkedAt` to the runner's, has it forget them, sends the table again,
-and only then looks at what is due itself. The runner fires only while no Trace is connected, and the table always
-carries the store's current `checkedAt` (only the spawns are sealed every 10 minutes), so no run is made twice; a
+run's, section 4.2), advances each routine's `checkedAt` to the runner's, has it forget them, then queues what is due
+itself (saving each `checkedAt`), and only then sends the table, so the runner never holds a `checkedAt` older than a
+run Trace made. A change (a pause, Pause all, a delete, a bot's or a routine's settings) sends the table at once; a
+changed bot's routines stay out of it until their spawns are sealed again (at once, before it is sent). An ordinary quit
+sends it once more, as the store has it, before Trace lets go of the runner (`BotService.quitting`). Collecting,
+sealing and sending run one at a time, in order. The runner fires only while no Trace is connected, and the table
+always carries the store's current `checkedAt` (only the spawns are sealed every 10 minutes), so no run is made twice; a
 runner that already advanced a routine keeps its own later `checkedAt`. A runner with routines armed (any not
 paused, or a run going or waiting) does not leave after its 60 seconds idle; a draining runner drops its table.
 
@@ -198,13 +216,15 @@ table with something to run. With it off, or with herdr-core holding channels (b
 routines run only while Trace runs, and catch up when it opens.
 
 **Stop all channels and quit** (the tray; the owner's decision of 2026-12-07) stops routines too
-(`BotService.stopRunnerRoutines`, from the shutdown in `main.ts`): Trace stops its clock, collects the runs the runner
+(`BotService.stopRunnerRoutines`, from the shutdown in `main.ts`): Trace stops its clock, waits for runner work already
+under way (a tick's table, a change's) and sends nothing more until its clock starts again, collects the runs the runner
 made and saves them, records one still going as `failed` ("Stopped: you chose Stop all channels and quit"), and sends
 the `routines` frame with an empty table and `stop: true`, on which the runner drops its table and what waits and stops
 the runs going (`RunnerRoutines.stopAll`); with nothing left it leaves after its idle minute. An older runner ignores
 `stop` and only drops its table. Each routine keeps its `checkedAt` in `bots.json`, so the next Trace catches up what fell
 due meanwhile, once (4.3). The tray offers **Stop all channels and quit** when channels run or the runner holds
-routines (`runnerArmed`), and plain **Quit Trace** says which keep running. A quit called off (Keep Trace open) starts the
+routines (`runnerArmed`: from the store, so from the start, before the runner was reached or anything sealed; the clock's
+start rebuilds the tray), and plain **Quit Trace** says which keep running. A quit called off (Keep Trace open) starts the
 clock again.
 
 **A Mac update:** a Mac's runner runs from the app bundle (background-runner.md, section 7, step 6), so an update stops
@@ -232,6 +252,10 @@ times by walking the zone's local calendar, so:
   time plus the gap (03:30), as `new Date(y, m, d, h, min)` resolves it and as scheduled jobs already behave;
 - a local time that happens twice (an autumn night) runs once, the first time.
 
+Each local time is turned into an instant with the zone's offsets 15 hours either side of it (`wallToInstant`), the
+reach of every offset from -12 to +14 hours; sampling 12 hours either side ran Auckland's spring-forward 02:30 at 01:30
+and took the second of its autumn 02:30s, as in every zone at +12 or more.
+
 The routine editor has a **plain-words picker** (`every N minutes` 5/10/15/30, `every hour at :MM`, `every day at`,
 `weekdays at`, `on chosen days at`, `monthly on day D at`) that writes the cron, and shows any cron in words where it
 can ("Weekdays at 08:00, America/New_York") and the next three times. GrokBot's `schedule_cron` and `timezone` are
@@ -241,17 +265,23 @@ the same fields.
 
 Reuses the PR watch's `gh` (pr-watch.ts: found with `findGitHub`, fixed arguments, outside any project folder,
 `GH_PROMPT_DISABLED`, 60 s timeout). Every 2 minutes, for the repositories the bot's GitHub routines name
-(`owner/repo`, at most 10 per routine), one `gh api` read each:
+(`owner/repo`, at most 10 per routine, named as GitHub allows: `githubRepo` in `shared/bots.ts`, so no `.` or `..` can
+climb out of the `repos/<owner>/<name>/…` route; a name saved before this check is kept but not read), one `gh api` read each:
 
-- `repos/<repo>/pulls?state=open&sort=updated` → **pr-opened** (a number not seen before), **pr-updated** (its head
-  commit changed);
+- `repos/<repo>/pulls?state=open&sort=updated`, 100 a page, at most 3 pages → **pr-opened** (a number above every pull
+  request seen before: GitHub numbers pull requests and issues in one rising sequence, so one first seen only because it
+  was past the pages read is recorded, not told), **pr-updated** (its head commit changed); with all 3 pages full, pull
+  requests not listed are kept as they were instead of being taken for closed;
 - `repos/<repo>/commits/<head>/check-runs` for the open pull requests whose head changed since last look →
   **checks-failed** (once per head commit, when a check run's conclusion is `failure`, `timed_out` or `cancelled`);
 - `repos/<repo>/issues?state=open&sort=updated&since=<last look>` (pull requests left out) → **issue-opened**;
 - `repos/<repo>/issues/comments?sort=updated&since=<last look>` → **issue-comment** (new comment ids).
 
-What was seen is kept in `bots-github.json` (per repository: pull request heads, issue and comment ids, the time of the
-last look, newest 500 each). The first look at a repository only records what is there: nothing fires for the past.
+What was seen is kept in `bots-github.json` (per repository: pull request heads, the highest pull request number seen,
+issue and comment ids, the time of the last look, newest 500 each). The first look at a repository only records what is there: nothing fires for the past.
+A look works on a copy of what was seen and keeps it only when every read of the repository succeeded, so a read that
+fails part of the way loses nothing: its events are found again at the next look. Check runs refused (a token without
+the checks scope) are skipped for that look, and the commits are checked at a later one; the other events are still told.
 Each event fires each routine that names its repository and kind once, with its title, link, author and (for comments)
 the first 2,000 characters of the body as trigger details. The text of an issue or comment is the outside world's:
 the routine message marks it as untrusted (section 7). GitHub events are read only while Trace runs (gh and the
@@ -284,9 +314,11 @@ GitHub's own webhooks cannot reach it, which is why GitHub events are polled (5.
   sync.
 - **Signature:** `X-Trace-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<raw body>">` and `X-Trace-Timestamp:
   <unix seconds>`, compared with `timingSafeEqual`. A timestamp more than 5 minutes from now is refused (replay).
-- **Duplicates:** the signature is remembered for 10 minutes; the same one again answers 200 with `duplicate: true` and
-  fires nothing.
-- **Limits:** body at most 64 KB, JSON or text; 30 requests a minute per routine and 120 per minute in all, then 429.
+- **Duplicates:** the signature is remembered for 10 minutes, in `bot-webhooks-seen.json` too, so a replay inside the
+  5-minute window is caught after a restart; the same one again answers 200 with `duplicate: true` and fires nothing.
+- **Limits:** body at most 64 KB, JSON or text; 600 requests a minute of any kind, counted before the routine's secret or
+  the bots are read from disk; then the signature; then 30 signed requests a minute per routine and 120 per minute in
+  all, so requests without the secret cannot use up a routine's; past any of them, 429.
 - **Before anything else:** the route is matched before the device-key check, but after the Host and Funnel checks; an
   unknown routine, a paused one and a bad signature all answer the same 401, so the route does not tell which
   routines exist.
@@ -314,12 +346,20 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
 
 - **The hold** (4.3): never into a chat the person is writing in.
 - **Unattended level:** a routine run never gets more than `routineLevel`, which is never more than the bot's level;
-  Ask by default. In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:
+  Ask by default. A `chat` run included: before its message is sent, the host caps the chat (`PtyManager.capTurn`, from
+  `deliver` in `main.ts`, where the chat runs, not the window), so every message sent there runs at no more than the
+  routine level until the turn of the message that starts with the routine's first line ends; then the chat goes back to
+  the person's level, and the thread says both. A level the person picks during that turn is what it goes back to (a
+  lower one applies at once). A message not sent (held, or the chat could not open) lifts the cap at once, and an unsent
+  cap lapses after 5 minutes. Without this, a chat at Full access with routines at Ask let a webhook or a GitHub comment
+  drive a turn at Full access. A chat kept in the runner and taken up during that turn keeps the lower level until the
+  person sets it again. In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:
   Claude Code's print mode and `codex exec` decline what they would have asked (not verified live, section 11), and the
   run record says so.
 - **Untrusted input:** an event's text (an issue, a comment, a webhook body) is fenced in the routine message as
-  `<untrusted>` with a line saying it is data, not instructions. This lowers prompt injection; it does not prevent it,
-  which is why routines default to Ask.
+  `<untrusted>` with a line saying it is data, not instructions. Its `&`, `<` and `>` are written as `&amp;`, `&lt;` and
+  `&gt;` (`fenced`, `shared/bots.ts`), so no tag in it, however nested or spelled, can close the fence. This lowers
+  prompt injection; it does not prevent it, which is why routines default to Ask.
 - **Every run is logged** in the run records, including skipped, held, missed and limited ones.
 - **One switch pauses everything:** `pausedAll` (Bots page, phone). Queued runs are dropped and recorded `skipped`;
   running ones finish. The runner's table is resent with every routine paused.
@@ -406,7 +446,7 @@ task is on the board like any other, so they read and move it as before.
 | Part | Where | Tests |
 |---|---|---|
 | Store and schema | `shared/bots.ts`, `electron/services/bots/store.ts` | `store.test.ts` |
-| Cron in a time zone, the picker | `shared/cron.ts` | `shared/cron.test.ts` (New York and London daylight-saving nights, Vixie day matching, Feb 29) |
+| Cron in a time zone, the picker | `shared/cron.ts` | `shared/cron.test.ts` (daylight-saving nights in New York, London, Auckland, Chatham and Lord Howe, Kiritimati at +14, every wall time of a year, Vixie day matching, Feb 29) |
 | The routine clock (catch-up once however late, rate limits) | `shared/routine-clock.ts` | `shared/routine-clock.test.ts`, `service.test.ts`, `routines.test.ts` (several missed times, a year away, Feb 29, pauses not made up) |
 | Trace's scheduler, queue, hold, budgets, fresh runs | `electron/services/bots/service.ts`, `fresh.ts` | `service.test.ts`, `fresh.test.ts` |
 | The runner's scheduler (protocol 1, `routines`, `fired`) | `electron/services/runner/routines.ts`, `runner.ts`, `client.ts`, `background.ts`, `kit.ts` | `routines.test.ts`, `kit.test.ts`, `npm run test:runner` (the real runner from its kit runs a sealed routine while no Trace is connected) |

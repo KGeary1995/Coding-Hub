@@ -14,6 +14,12 @@ export interface RunnerRoutine {
   id: string; botId: string; cron: string; timezone: string; checkedAt: string; paused?: boolean; pausedUntil?: string;
   /** Runs this bot may still make today, as Trace counted them when it sent the table. */
   runsLeft: number; minutesPerRun: number; spawn: SpawnRequest;
+  /**
+   * The bot's runs a day, and the day `runsLeft` was counted for (this computer's, as `Date.toDateString` says it, as
+   * Trace counts it): on a later day the runner starts again from `runsPerDay`. A table from a Trace before them has
+   * neither, and its count is kept as it was.
+   */
+  runsPerDay?: number; day?: string;
 }
 /** A run the runner started while Trace was away. `checkedAt`: the routine's, for Trace's records. `missed`: from a runner before runs always caught up. */
 export interface FiredRun {
@@ -21,6 +27,12 @@ export interface FiredRun {
   exitCode?: number; output?: string; error?: string; timedOut?: true; limited?: true; pausedUntil?: string;
 }
 export const OUTPUT_BYTES = 256 * 1024; const ERROR_BYTES = 16 * 1024;
+/**
+ * At most this much JSON in one `fired` answer (at least one record): far below a frame's 16 MB, which all records in one
+ * answer passed, so the connection was cut and nothing was collected. A record is at most 256 KB of output and 16 KB of
+ * error (in characters; escaped, under 2 MB). Trace forgets what it saved and asks again at its next tick.
+ */
+export const FIRED_PAGE_BYTES = 4 * 1024 * 1024;
 /** `ended`: a routine run ended (the runner may now be idle). */
 export interface RoutineDependencies { spawn(request: SpawnRequest): RunnerPty; stop(pty: RunnerPty, exited: Promise<void>): Promise<unknown>; now?: () => Date; ended?: () => void }
 
@@ -29,8 +41,9 @@ const keep = (text: string, add: string, limit: number) => { const all = text + 
 export class RunnerRoutines {
   private table = new Map<string, RunnerRoutine>(); private records = new Map<string, FiredRun>();
   /** Bots with a run going, and the due runs waiting for it (one run per bot at a time). */
-  private running = new Map<string, { pty: RunnerPty; exited: Promise<void> }>(); private queue: { routine: RunnerRoutine; at: Date }[] = [];
-  private timer: ReturnType<typeof setInterval> | null = null;
+  /** What waits is kept by routine id: when it starts, the routine is read from the table as it is then (its spawn, its pauses). */
+  private running = new Map<string, { pty: RunnerPty; exited: Promise<void> }>(); private queue: { id: string; at: Date }[] = [];
+  private timer: ReturnType<typeof setInterval> | null = null; private connected: () => boolean = () => false;
   constructor(private deps: RoutineDependencies) {}
   private now() { return this.deps.now?.() ?? new Date(); }
 
@@ -41,12 +54,12 @@ export class RunnerRoutines {
       const before = previous.get(routine.id);
       this.table.set(routine.id, before && Date.parse(before.checkedAt) > Date.parse(routine.checkedAt) ? { ...routine, checkedAt: before.checkedAt, ...(before.pausedUntil ? { pausedUntil: before.pausedUntil } : {}) } : routine);
     }
-    this.queue = this.queue.filter((item) => this.table.has(item.routine.id));
+    this.queue = this.queue.filter((item) => this.table.has(item.id));
   }
   /** Something to run later or now: the runner stays while this is so, even with no Trace and no terminal. */
   armed() { return this.running.size > 0 || this.queue.length > 0 || [...this.table.values()].some((routine) => !routine.paused); }
   busy() { return this.running.size > 0; }
-  start(connected: () => boolean) { if (!this.timer) { this.timer = setInterval(() => { if (!connected()) this.tick(); }, ROUTINE_TICK_MS); this.timer.unref?.(); } }
+  start(connected: () => boolean) { this.connected = connected; if (!this.timer) { this.timer = setInterval(() => { if (!connected()) this.tick(); }, ROUTINE_TICK_MS); this.timer.unref?.(); } }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
   /** One look at the table (only while no Trace is connected; the caller checks). */
@@ -56,23 +69,35 @@ export class RunnerRoutines {
       const due = dueRun(routine, now); if (!due) continue;
       routine.checkedAt = now.toISOString();
       // However late, it runs once (routine-clock.ts); a routine already waiting is owed once.
-      if (!this.queue.some((item) => item.routine.id === routine.id)) this.queue.push({ routine, at: due.at });
+      if (!this.queue.some((item) => item.id === routine.id)) this.queue.push({ id: routine.id, at: due.at });
     }
     this.pump();
   }
+  /**
+   * A Trace connected: what waits here is dropped, never started beside Trace's runs. No record of it reached Trace, so
+   * its store's checkedAt is still before that time, and Trace's own clock runs it (once: one run per bot, one clock).
+   */
+  handOver() { this.queue = []; }
 
+  /** Starts what waits, one run per bot, only while no Trace is connected; a routine paused or removed since it was queued does not run. */
   private pump() {
+    if (this.connected()) return;
     for (const item of [...this.queue]) {
-      if (this.running.has(item.routine.botId)) continue;
-      this.queue.splice(this.queue.indexOf(item), 1); this.run(item.routine, item.at);
+      const routine = this.table.get(item.id); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); continue; }
+      if (this.running.has(routine.botId)) continue;
+      this.queue.splice(this.queue.indexOf(item), 1);
+      if (routine.paused || (routine.pausedUntil && Date.parse(routine.pausedUntil) > this.now().getTime())) { const id = randomUUID(); this.records.set(id, { id, routineId: routine.id, botId: routine.botId, at: item.at.toISOString(), checkedAt: routine.checkedAt, endedAt: this.now().toISOString(), error: 'Skipped: the routine was paused while it waited.' }); continue; }
+      this.run(routine, item.at);
     }
   }
 
   private run(routine: RunnerRoutine, at: Date) {
     const id = randomUUID(); const record: FiredRun = { id, routineId: routine.id, botId: routine.botId, at: at.toISOString(), checkedAt: routine.checkedAt, startedAt: this.now().toISOString() };
     this.records.set(id, record);
-    // The bot's budget for the day, as Trace counted it; the runner's own runs come off it.
-    if (routine.runsLeft <= 0) { record.endedAt = record.startedAt; record.error = 'Skipped: the bot had used its runs for the day.'; return; }
+    // The bot's budget for the day, as Trace counted it; the runner's own runs come off it, and a new day starts it again.
+    this.newDay(routine.botId);
+    // Skipped, not caught up later: its time was dealt with, as Trace records a run past the budget (docs/bots.md, section 2).
+    if (routine.runsLeft <= 0) { delete record.startedAt; record.endedAt = this.now().toISOString(); record.error = 'Skipped: the bot had used its runs for the day.'; return; }
     for (const other of this.table.values()) if (other.botId === routine.botId) other.runsLeft--;
     let pty: RunnerPty;
     try { pty = this.deps.spawn({ ...routine.spawn, id, pipe: true }); } catch (error) { record.endedAt = this.now().toISOString(); record.error = `Did not start: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500); return; }
@@ -95,8 +120,18 @@ export class RunnerRoutines {
     });
   }
 
-  /** The runs made while Trace was away; running ones are listed too, and again until they end and are forgotten. */
-  fired(): FiredRun[] { return [...this.records.values()]; }
+  /** On a day after the one Trace counted for, each of the bot's routines starts again from the bot's runs a day. */
+  private newDay(botId: string) {
+    const day = this.now().toDateString();
+    for (const routine of this.table.values()) if (routine.botId === botId && routine.runsPerDay !== undefined && routine.day !== undefined && routine.day !== day) { routine.runsLeft = routine.runsPerDay; routine.day = day; }
+  }
+
+  /** The runs made while Trace was away, oldest first, up to `max` bytes of JSON; running ones are listed too, and again until they end and are forgotten. */
+  fired(max = FIRED_PAGE_BYTES): FiredRun[] {
+    const page: FiredRun[] = []; let bytes = 2;
+    for (const record of this.records.values()) { const size = Buffer.byteLength(JSON.stringify(record)) + 1; if (page.length && bytes + size > max) break; page.push(record); bytes += size; }
+    return page;
+  }
   /** Trace saved these: ended ones leave the list. */
   forget(ids: string[]) { for (const id of ids) { const record = this.records.get(id); if (record && (record.missed || record.endedAt)) this.records.delete(id); } }
   /**

@@ -1023,7 +1023,8 @@ function updateTray() {
   const words = running ? `${running} ${running === 1 ? 'channel' : 'channels'} running` : 'No channels running';
   tray.setToolTip(`Trace · ${words}`);
   // Bot routines the runner would keep running after a quit count as running work too (docs/bots.md, section 4.4).
-  let routines = false; try { routines = Boolean(background && bots?.runnerArmed()); } catch { /* Shown without them. */ }
+  // Asked of the bots, not of whether the runner was reached yet: armed from the start (BotService.start rebuilds this menu).
+  let routines = false; try { routines = Boolean(bots?.runnerArmed()); } catch { /* Shown without them. */ }
   const kept = background && running ? (routines ? 'channels and bot routines' : 'channels') : routines ? 'bot routines' : null;
   tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Show Trace', click: showWindow }, { label: words, enabled: false }, { type: 'separator' }, ...(kept ? [{ label: 'Stop all channels and quit', click: () => void quitFromTrace(true) }] : []), { label: kept ? `Quit Trace (${kept} keep running)` : 'Quit Trace', click: () => void quitFromTrace() }]));
 }
@@ -1288,7 +1289,13 @@ else app.whenReady().then(() => {
   bots = new BotService(storageRoot, {
     ready: () => workspaceLoaded && Boolean(window && !window.isDestroyed()),
     held: () => updateRestart || scriptUpdate ? 'Trace is installing an update.' : backups?.busy ? 'A backup or restore is running.' : null,
-    deliver: async (request) => await askWindowFor(request, IPC_CHANNELS.botRun) === 'held' ? 'held' : 'sent',
+    // The routine's turn is capped at the routine level here, where the chat runs (docs/bots.md, section 7): the window
+    // only sends the message. A message not sent (held, or the chat could not open) lifts the cap at once.
+    deliver: async (request, turn) => {
+      manager.capTurn(request.sessionId, turn.level, turn.marker);
+      let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId); throw error; }
+      if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
+    },
     prepare: async (bot, args, stdin) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.
       const engine = bot.engine.engine as 'claude' | 'codex'; const env = await freshHostEnvironment(); const known = botEngines.get(engine);
@@ -1918,8 +1925,8 @@ app.on('before-quit', (event) => {
   // downloaded update only without them.
   let leftBehind = false;
   // Channels in the background runner keep running (Trace takes them up when it opens), unless the tray's Stop all
-  // channels and quit was chosen. A retry finds none held (the first try let them go), so it keeps the first's answer.
-  void flushWorkspace().then(() => { if (!stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions) attempt.kept = true; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close(), stopChannelsOnQuit ? bots?.stopRunnerRoutines() : undefined]); }).catch(() => hostHealth?.record('shutdown-stop-failed'))
+  // channels and quit was chosen. Bot routines too: the runner gets the final table before it is let go of. A retry finds none held (the first try let them go), so it keeps the first's answer.
+  void flushWorkspace().then(() => { if (!stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions) attempt.kept = true; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close(), stopChannelsOnQuit ? bots?.stopRunnerRoutines() : bots?.quitting()]); }).catch(() => hostHealth?.record('shutdown-stop-failed'))
     .then(async () => {
       // Quitting would leave these running with nothing to control them; let the person decide.
       const left = [...manager.processIds(), ...accounts.processIds()];

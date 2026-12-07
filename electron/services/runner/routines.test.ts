@@ -3,9 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { encode, FrameReader, Kind, RUNNER_PROTOCOL, type Frame, type SpawnRequest } from './protocol';
+import { encode, FrameReader, Kind, MAX_FRAME_BYTES, RUNNER_PROTOCOL, type Frame, type SpawnRequest } from './protocol';
 import { Runner, type RunnerPty } from './runner';
-import { RunnerRoutines, type FiredRun, type RunnerRoutine } from './routines';
+import { FIRED_PAGE_BYTES, OUTPUT_BYTES, RunnerRoutines, type FiredRun, type RunnerRoutine } from './routines';
 
 class FakePty implements RunnerPty {
   pid = 7; killed = false;
@@ -66,6 +66,20 @@ describe('the runner’s bot routines', () => {
     expect(ptys).toHaveLength(0); expect(clock.fired()[0].error).toMatch(/runs for the day/);
   });
 
+  it('starts the bot’s runs for the day again on the next day, for every routine of the bot', () => {
+    // Trace counted 6 December (this computer's day): one run left, shared by the bot's two routines.
+    const now = { value: new Date(2026, 11, 6, 8, 0, 20) }; const { clock, ptys, requests } = routines(now);
+    const day = now.value.toDateString(); const daily = (id: string) => routine({ id, cron: '0 8 * * *', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, runsLeft: 1, runsPerDay: 2, day, checkedAt: new Date(2026, 11, 6, 7).toISOString() });
+    clock.set([daily('r1'), daily('r2')]); clock.tick(); ptys[0].end(0);
+    expect(requests).toHaveLength(1); expect(clock.fired()[1]).toMatchObject({ routineId: 'r2', error: 'Skipped: the bot had used its runs for the day.' }); expect(clock.fired()[1].startedAt).toBeUndefined();
+    // The next morning, with no new table from Trace: both run again (two runs a day).
+    now.value = new Date(2026, 11, 7, 8, 0, 20); clock.tick(); ptys[1].end(0);
+    expect(requests).toHaveLength(3); expect(clock.fired().slice(2).map((run) => run.error)).toEqual([undefined, undefined]);
+    // A table from an older Trace (no runsPerDay) keeps its count as it was.
+    clock.set([routine({ id: 'r3', botId: 'b9', runsLeft: 0, checkedAt: new Date(2026, 11, 7, 7).toISOString(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })]); now.value = new Date(2026, 11, 8, 8, 0, 20); clock.tick();
+    expect(requests).toHaveLength(3);
+  });
+
   it('stops everything on Stop all channels and quit: the table, what waits and the runs going', async () => {
     const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now);
     clock.set([routine(), routine({ id: 'r2' })]); clock.tick(); expect(ptys).toHaveLength(1);
@@ -73,6 +87,39 @@ describe('the runner’s bot routines', () => {
     expect(ptys[0].killed).toBe(true); expect(clock.armed()).toBe(false); expect(clock.fired()[0]).toMatchObject({ routineId: 'r1', exitCode: 143 });
     // The one that waited does not start, and nothing falls due over the empty table.
     now.value = new Date('2026-12-07T08:00:20Z'); clock.tick(); expect(requests).toHaveLength(1);
+  });
+
+  it('answers fired a page at a time, so many large outputs never make a frame past 16 MB', () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys } = routines(now);
+    // 70 bots' runs, each ending with 256 KB of output: 17.5 MB in all.
+    clock.set(Array.from({ length: 70 }, (_, index) => routine({ id: `r${index}`, botId: `b${index}` }))); clock.tick();
+    for (const pty of ptys) { pty.emit('x'.repeat(OUTPUT_BYTES)); pty.end(0); }
+    const seen = new Set<string>(); let pages = 0;
+    for (let page = clock.fired(); page.length; page = clock.fired()) {
+      pages++; expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(FIRED_PAGE_BYTES); expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(MAX_FRAME_BYTES);
+      for (const record of page) { expect(seen.has(record.id)).toBe(false); seen.add(record.id); }
+      clock.forget(page.map((record) => record.id));
+    }
+    expect(seen.size).toBe(70); expect(pages).toBeGreaterThan(4);
+  });
+
+  it('starts a waiting run from the table as it is then: its new spawn, and not once paused', () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now);
+    clock.set([routine(), routine({ id: 'r2' }), routine({ id: 'r3' })]); clock.tick(); expect(requests).toHaveLength(1);
+    // While r1 runs, Trace (connected for a moment) sends a table: r2 changed its prompt, r3 was paused.
+    clock.set([routine(), routine({ id: 'r2', spawn: { ...spawn, args: ['-p', 'new prompt'] } }), routine({ id: 'r3', paused: true })]);
+    ptys[0].end(0); expect(requests.map((request) => request.args)).toEqual([['-p', 'hello'], ['-p', 'new prompt']]);
+    ptys[1].end(0); expect(requests).toHaveLength(2);
+    expect(clock.fired().find((record) => record.routineId === 'r3')).toMatchObject({ error: 'Skipped: the routine was paused while it waited.' });
+  });
+
+  it('starts nothing that waits while Trace is connected, and hands what waits over to Trace when it connects', () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now); let connected = false;
+    clock.start(() => connected); clock.stop();
+    clock.set([routine(), routine({ id: 'r2' })]); clock.tick(); expect(requests).toHaveLength(1);
+    // Trace connects while r1 runs: r2 is Trace's to run now (its store's checkedAt never passed it).
+    connected = true; ptys[0].end(0); expect(requests).toHaveLength(1);
+    clock.handOver(); connected = false; ptys.length = 0; clock.tick(); expect(requests).toHaveLength(1); expect(clock.armed()).toBe(true);
   });
 
   it('stays armed while a routine may run, and not once all are paused', () => {

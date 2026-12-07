@@ -45,14 +45,19 @@ export function zoneOffset(instant: number, zone: string): number {
   return wall - Math.floor(instant / MINUTE) * MINUTE;
 }
 
+/** Offsets run from -12 to +14 hours: the instants a wall time can be lie within this of it, on either side. */
+const OFFSET_REACH = 15 * 3_600_000;
 /**
  * The instant a local wall time (given as if it were UTC) happens in the zone: the first of two in an autumn overlap;
- * in a spring gap, the wall time plus the gap.
+ * in a spring gap, the wall time plus the gap. The candidate offsets are the zone's at both ends of every instant the
+ * wall time could be (15 hours either side), so a zone at +12 or more (Auckland's summer, Chatham, Kiritimati) is
+ * sampled across its own change; sampling 12 hours either side missed it there.
  */
 export function wallToInstant(wall: number, zone: string): number {
-  const before = zoneOffset(wall - DAY / 2, zone); const after = zoneOffset(wall + DAY / 2, zone);
+  const before = zoneOffset(wall - OFFSET_REACH, zone); const after = zoneOffset(wall + OFFSET_REACH, zone);
   const valid = [...new Set([before, after])].map((offset) => wall - offset).filter((instant) => zoneOffset(instant, zone) === wall - instant).sort((a, b) => a - b);
-  return valid.length ? valid[0] : wall - before;
+  // A gap only opens when the offset grows: the instant at the earlier (smaller) offset reads as the wall time plus the gap.
+  return valid.length ? valid[0] : wall - Math.min(before, after);
 }
 
 function dayMatches(cron: Cron, year: number, month: number, day: number) {

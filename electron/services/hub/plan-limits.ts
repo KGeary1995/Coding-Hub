@@ -71,9 +71,12 @@ export function readHermesLimits(executable: Executable, env: Record<string, str
  * with none running (no Hermes open), null, and Usage says when it shows.
  */
 export async function readNousLimits(executable: Executable, env: Record<string, string>, session: string | null, dependencies: HermesGatewayDependencies = {}): Promise<NousReading | null> {
-  let connection: { close(): void } | null = null; let timer: ReturnType<typeof setTimeout> | undefined;
+  let connection: { close(): void } | null = null; let timer: ReturnType<typeof setTimeout> | undefined; let over = false;
   const work = async () => {
-    const opened = await openGateway(executable, env, dependencies); if (!opened || opened === 'absent') return null; connection = opened.connection;
+    const opened = await openGateway(executable, env, dependencies); if (!opened || opened === 'absent') return null;
+    // Opened after the time ran out: nobody reads it, and the finally below has already run, so it is closed here.
+    if (over) { opened.connection.close(); return null; }
+    connection = opened.connection;
     const billing = await opened.connection.rpc('billing.state', {}).catch(() => null);
     // An older gateway without `billing.state`: the credit bars alone (`usage.bars`, which says whether Nous is signed in by `available`).
     const bars = billing && billing.ok !== false ? null : await opened.connection.rpc('usage.bars', {}).catch(() => ({} as Record<string, unknown>));
@@ -82,7 +85,7 @@ export async function readNousLimits(executable: Executable, env: Record<string,
     return parseNousBilling(state, account ?? undefined);
   };
   try { return await Promise.race([work().catch(() => null), new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), dependencies.timeoutMs ?? 30_000); })]); }
-  finally { clearTimeout(timer); (connection as { close(): void } | null)?.close(); }
+  finally { over = true; clearTimeout(timer); (connection as { close(): void } | null)?.close(); }
 }
 
 /** Codex's app server: `account/rateLimits/read` after the initialize handshake; no model request. */

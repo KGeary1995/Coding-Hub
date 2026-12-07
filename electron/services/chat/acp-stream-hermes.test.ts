@@ -8,7 +8,7 @@ import { ACP_TURN_ONE, ACP_TURN_TWO, SESSION_USAGE, SUBAGENT } from './fixtures/
  * A Hermes Agent chat (docs/hermes.md) driven in memory: Trace's ACP requests are answered as `hermes acp` 0.23.6 answers
  * them, and the gateway's events for its session come through `gatewayEvent`, as watchHermesSession delivers them.
  */
-function hermes() {
+function hermes(resumeId?: string) {
   const events: ChatEvent[] = []; const prompts: number[] = [];
   let stream!: AcpStream;
   const reply = (id: number, result: unknown) => queueMicrotask(() => stream.push(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n'));
@@ -16,8 +16,9 @@ function hermes() {
     const message = JSON.parse(line) as { id?: number; method?: string };
     if (message.method === 'initialize') reply(message.id!, { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { fork: {} } } });
     else if (message.method === 'session/new') reply(message.id!, { sessionId: 'local-6a975b4d', modes: { currentModeId: 'default' }, models: { currentModelId: 'nous:upstage/solar-mini-4-5:free', availableModels: [] } });
+    else if (message.method === 'session/load') reply(message.id!, { modes: { currentModeId: 'default' }, models: { currentModelId: 'nous:upstage/solar-mini-4-5:free', availableModels: [] } });
     else if (message.method === 'session/prompt') prompts.push(message.id!);
-  }, (event) => events.push(event), { cwd: '/project', permissions: 'ask' }, { name: 'Hermes Agent', prefix: 'acp', modes: {}, cumulativeUsage: true });
+  }, (event) => events.push(event), { cwd: '/project', permissions: 'ask', ...(resumeId ? { resumeId } : {}) }, { name: 'Hermes Agent', prefix: 'acp', modes: {}, cumulativeUsage: true });
   stream.start();
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const answer = async (result: unknown) => { reply(prompts.at(-1)!, result); await settle(); };
@@ -42,10 +43,31 @@ describe('a Hermes chat’s usage and its gateway events', () => {
     expect(turnGain({ input: 1000, output: 95, cached: 50, cacheWrite: 0, reasoning: 3 }, before)).toEqual({ input: 100, output: 5, cached: 0, cacheWrite: 0, reasoning: 3 });
   });
   it('starts from the session’s counters the gateway reports before the first turn (a conversation taken up again)', async () => {
-    const chat = hermes(); await chat.settle();
+    const chat = hermes('local-6a975b4d'); await chat.settle();
     chat.stream.gatewayEvent('trace.stats', { input_tokens: 10000, output_tokens: 2, cache_read_tokens: 0, reasoning_tokens: 1 });
     chat.stream.send('Go on', []); await chat.answer(ACP_TURN_ONE);
     expect(chat.usage()[0].tokens).toEqual({ input: 1700, output: 10, cached: 0, cacheWrite: 0, reasoning: 8 });
+  });
+  it('does not count a taken-up conversation’s first turn when it ends before the gateway said its counters', async () => {
+    const chat = hermes('local-6a975b4d'); await chat.settle();
+    // The gateway's session.stats comes about 2 s after the viewer attaches: this turn ended first, and its counters hold every earlier turn.
+    chat.stream.send('Go on', []); await chat.answer(ACP_TURN_ONE);
+    chat.stream.gatewayEvent('trace.stats', { input_tokens: 0, output_tokens: 0 });
+    chat.stream.send('Count to 600', []); await chat.answer(ACP_TURN_TWO);
+    expect(chat.usage().map((event) => event.tokens)).toEqual([{ input: 16790 - 11700, output: 3332 - 12, cached: 0, cacheWrite: 0, reasoning: 40 - 9 }]);
+  });
+  it('takes no counters from a session.stats that failed (an empty answer)', async () => {
+    const chat = hermes('local-6a975b4d'); await chat.settle();
+    chat.stream.gatewayEvent('trace.stats', {});
+    chat.stream.send('Go on', []); await chat.answer(ACP_TURN_ONE);
+    expect(chat.usage()).toEqual([]);
+  });
+  it('counts all of a turn’s counters again when Hermes built its agent again, though they went up (its model calls started anew)', async () => {
+    const chat = hermes(); await chat.settle();
+    chat.stream.send('One', []); chat.stream.gatewayEvent('session.usage', { ...SESSION_USAGE, api_calls: 3 }); await chat.answer(ACP_TURN_ONE);
+    // A new agent: its calls counted from 1, its counters already past the old ones.
+    chat.stream.send('Two', []); chat.stream.gatewayEvent('session.usage', { ...SESSION_USAGE, api_calls: 1 }); await chat.answer(ACP_TURN_TWO);
+    expect(chat.usage()[1].tokens).toEqual({ input: 16790, output: 3332, cached: 0, cacheWrite: 0, reasoning: 40 });
   });
   it('counts a turn as the model that answered, and says once when Hermes fell back to another', async () => {
     const chat = hermes(); await chat.settle();

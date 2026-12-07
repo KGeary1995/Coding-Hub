@@ -22,7 +22,7 @@ const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: tr
 function setup(start = '2026-12-07T12:00:00Z') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-service-')); roots.push(root);
   const clock = { now: new Date(start) };
-  const delivered: BotChatRequest[] = []; const notices: string[] = []; const alerts: string[] = []; const notes: { key: string; title: string }[] = [];
+  const delivered: BotChatRequest[] = []; const turns: { level: string; marker: string }[] = []; const notices: string[] = []; const alerts: string[] = []; const notes: { key: string; title: string }[] = [];
   let answer: 'sent' | 'held' = 'sent'; let output = { exitCode: 0, output: '{"type":"result","result":"Board is green.","is_error":false,"usage":{"input_tokens":10,"output_tokens":5},"total_cost_usd":0.01}', stderr: '', timedOut: false };
   const runner = { table: null as RunnerRoutine[] | null, fired: [] as FiredRun[], forgotten: [] as string[],
     setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: runner.fired.splice(0), forget: (ids: string[]) => { runner.forgotten.push(...ids); } }) };
@@ -31,7 +31,7 @@ function setup(start = '2026-12-07T12:00:00Z') {
   const board = { tasks: [] as Task[], opened: [] as Omit<ScheduledRunRequest, 'requestId'>[], running: new Set<string>(), full: false, refuse: '' };
   const host: BotHost = {
     ready: () => true, held: () => null,
-    deliver: async (request) => { delivered.push(request); return answer; },
+    deliver: async (request, turn) => { delivered.push(request); turns.push(turn); return answer; },
     prepare: async (bot, args, stdin) => ({ file: 'claude', args: args(info), cwd: '/bots/home', env: { PATH: '/bin' }, stdin }),
     run: () => ({ done: Promise.resolve(output), stop: () => {} }),
     runner: () => useRunner ? runner : null,
@@ -45,19 +45,21 @@ function setup(start = '2026-12-07T12:00:00Z') {
     },
   };
   const service = new BotService(root, host, () => clock.now);
-  return { service, clock, delivered, notices, alerts, notes, runner, board, held: (value: 'sent' | 'held') => { answer = value; }, output: (value: typeof output) => { output = value; }, runnerOn: () => { useRunner = true; } };
+  return { service, clock, delivered, turns, notices, alerts, notes, runner, board, held: (value: 'sent' | 'held') => { answer = value; }, output: (value: typeof output) => { output = value; }, runnerOn: () => { useRunner = true; } };
 }
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('BotService', () => {
   it('sends a due schedule routine to the bot’s chat, in its zone, and closes the run when the reply ends', async () => {
-    const { service, clock, delivered } = setup('2026-12-07T12:00:00Z');
+    const { service, clock, delivered, turns } = setup('2026-12-07T12:00:00Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
     await service.tick(); expect(delivered).toHaveLength(0);
     clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
     expect(delivered).toHaveLength(1); expect(delivered[0]).toMatchObject({ sessionId: bot.chatSessionId, title: 'Ops', permissions: 'edits', memoryKey: bot.memoryKey });
     expect(delivered[0].message).toMatch(/^\[Routine "Morning check" · schedule\]\n\nCheck the board\./);
+    // The chat opens at its own level (Allow edits); the routine's turn is capped at the routine level (Ask).
+    expect(turns[0]).toEqual({ level: 'ask', marker: '[Routine "Morning check" · schedule]' }); expect(delivered[0].message.startsWith(turns[0].marker)).toBe(true);
     expect(service.data().bots[0].state).toBe('running');
     service.chatEvent(bot.chatSessionId, 'done', false); await flush();
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', where: 'chat' });
@@ -150,7 +152,7 @@ describe('BotService', () => {
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
     await service.tick();
-    expect(runner.table).toHaveLength(1); expect(runner.table![0]).toMatchObject({ id: routine.id, cron: '0 8 * * *', timezone: 'America/New_York', runsLeft: 24, spawn: { file: 'claude', pipe: true } });
+    expect(runner.table).toHaveLength(1); expect(runner.table![0]).toMatchObject({ id: routine.id, cron: '0 8 * * *', timezone: 'America/New_York', runsLeft: 24, runsPerDay: 24, day: clock.now.toDateString(), spawn: { file: 'claude', pipe: true } });
     expect(runner.table![0].spawn.args).toEqual(expect.arrayContaining(['-p', '--output-format', 'json', '--append-system-prompt']));
     expect(runner.table![0].spawn.stdin).toMatch(/while Trace was closed/);
     // Trace was away at 08:00 New York; the runner ran it.
@@ -159,6 +161,54 @@ describe('BotService', () => {
     expect(runner.forgotten).toEqual(['11111111-1111-4111-8111-111111111111']);
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', where: 'runner', summary: 'Done while away.' });
     expect(delivered).toHaveLength(0); expect(runner.table![0].checkedAt).toBe('2026-12-07T13:00:10.000Z');
+  });
+
+  it('sends the runner its table at once on a change, and with the checkedAt a tick just saved', async () => {
+    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    await flush(); expect(runner.table).toHaveLength(1);
+    // Paused: the runner knows before the next tick (Trace may quit before it).
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: true }); await flush(); expect(runner.table![0].paused).toBe(true);
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: false }); await flush(); expect(runner.table![0].paused).toBe(false);
+    // An edited instruction is sealed again before it is sent: the runner never holds the old one.
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh', instruction: 'Check the board twice.' }), id: routine.id } }); await flush(); await flush();
+    expect(runner.table![0].spawn.stdin).toContain('Check the board twice.');
+    await service.execute({ action: 'bot-pause-all', paused: true }); await flush(); expect(runner.table![0].paused).toBe(true);
+    await service.execute({ action: 'bot-pause-all', paused: false }); await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id }); await flush(); expect(runner.table).toEqual([]);
+  });
+
+  it('gives the runner the checkedAt of a run Trace just made, at that tick and when it quits', async () => {
+    const { service, clock, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }); await service.tick();
+    clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
+    expect(runner.table![0].checkedAt).toBe('2026-12-07T13:00:20.000Z');
+    // Quitting: the table goes once more, as the store has it.
+    runner.table = null; await service.quitting(); expect(runner.table![0].checkedAt).toBe('2026-12-07T13:00:20.000Z');
+  });
+
+  it('saves a run the runner sends again only once: no second note, notice or memory', async () => {
+    const { service, runner, runnerOn, notices, notes } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    const fired: FiredRun = { id: '11111111-1111-4111-8111-111111111111', routineId: routine.id, botId: bot.id, at: '2026-12-07T13:00:00.000Z', checkedAt: '2026-12-07T13:00:10.000Z', startedAt: '2026-12-07T13:00:10.000Z', endedAt: '2026-12-07T13:01:00.000Z', exitCode: 0, output: '{"type":"result","result":"Done while away.","is_error":false}' };
+    // The forget was lost (the connection dropped): the runner sends it again at the next tick.
+    runner.fired.push(fired); await service.tick(); runner.fired.push({ ...fired }); await service.tick();
+    expect(runner.forgotten).toEqual([fired.id, fired.id]); expect(notices).toHaveLength(1); expect(notes).toHaveLength(1);
+    expect(service.store.runs(bot.id).filter((run) => run.id === fired.id)).toHaveLength(1);
+  });
+
+  it('waits for a run the runner still makes for the same bot: one run per bot across Trace and the runner', async () => {
+    const { service, clock, runner, runnerOn, delivered } = setup('2026-12-07T13:00:20Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const fresh = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    const chat = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Chat', trigger: { kind: 'webhook' } }) }) as BotData).bots[0].routines[1];
+    const going: FiredRun = { id: '11111111-1111-4111-8111-111111111111', routineId: fresh.id, botId: bot.id, at: '2026-12-07T13:00:00.000Z', checkedAt: '2026-12-07T13:00:10.000Z', startedAt: '2026-12-07T13:00:10.000Z' };
+    runner.fired.push(going); await service.tick();
+    service.fire(bot.id, chat.id, 'webhook', 'x'); await flush(); expect(delivered).toHaveLength(0); expect(service.data().bots[0].state).toBe('queued');
+    runner.fired.push({ ...going, endedAt: '2026-12-07T13:02:00.000Z', exitCode: 0, output: '{"type":"result","result":"Done.","is_error":false}' });
+    clock.now = new Date('2026-12-07T13:02:10Z'); await service.tick(); await flush(); await flush(); expect(delivered).toHaveLength(1);
   });
 
   it('on Stop all channels and quit, saves the runner’s runs, marks one still going as stopped, and has the runner stop', async () => {
@@ -173,6 +223,56 @@ describe('BotService', () => {
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', where: 'runner', note: 'Stopped: you chose Stop all channels and quit.' });
     // The routine keeps its schedule: the next Trace finds it as it was.
     expect(service.store.bot(bot.id).routines[0]).toMatchObject({ paused: false });
+  });
+
+  it('says the runner holds routines from the start, before any seal, and has the tray rebuilt when the clock starts', async () => {
+    const { service, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn(); let changes = 0;
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'task' }) }) as BotData).bots[0].routines[0];
+    // A Trace started again: nothing sealed yet. A task routine waits for Trace, so nothing is armed.
+    const again = new BotService((service as unknown as { store: { root: string } }).store.root, { ...(service as unknown as { host: BotHost }).host, changed: () => { changes++; } });
+    expect(again.runnerArmed()).toBe(false);
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh' }), id: routine.id } });
+    expect(again.runnerArmed()).toBe(true); again.start(); again.stop(); expect(changes).toBe(1);
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: true }); expect(again.runnerArmed()).toBe(false);
+  });
+
+  it('records runs a quit left waiting or going as interrupted, and runs each once more when Trace starts again', async () => {
+    const { service, clock, delivered, held } = setup('2026-12-07T12:00:00Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const hook = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Deploys', trigger: { kind: 'webhook' } }) }) as BotData).bots[0].routines[0];
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
+    // 08:00 New York is due and a webhook comes, while the person writes in the chat; then Trace quits.
+    held('held'); clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick(); service.fire(bot.id, hook.id, 'webhook', '{"deploy":"failed"}'); await flush();
+    expect(service.store.runs(bot.id).filter((run) => run.result === 'queued')).toHaveLength(2); service.close();
+    // The next Trace: the schedule's checkedAt is past 08:00, so only this brings the two runs back.
+    held('sent'); delivered.length = 0;
+    const again = new BotService((service as unknown as { store: { root: string } }).store.root, (service as unknown as { host: BotHost }).host, () => clock.now);
+    again.start(); again.stop(); await flush(); await flush();
+    expect(service.store.runs(bot.id).filter((run) => /^Interrupted: Trace quit before it ran\. It runs once more\.$/.test(run.note))).toHaveLength(2);
+    expect(delivered).toHaveLength(1); expect(delivered[0].message).toContain('again after Trace quit');
+    again.chatEvent(bot.chatSessionId, 'done'); await flush(); await flush();
+    expect(delivered).toHaveLength(2); expect(delivered.map((item) => item.message).join('\n')).toContain('{"deploy":"failed"}');
+    // Started again later (a quit called off): nothing more.
+    again.start(); again.stop(); await flush(); expect(delivered).toHaveLength(2);
+    expect(service.store.runs(bot.id).every((run) => run.result === 'queued' || run.details === undefined)).toBe(true);
+  });
+
+  it('keeps Stop all channels and quit when a tick was already talking to the runner', async () => {
+    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const sent: { size: number; stop: boolean }[] = []; const real = runner.setRoutines;
+    runner.setRoutines = async (table: RunnerRoutine[], _start?: boolean, stop?: boolean) => { sent.push({ size: table.length, stop: Boolean(stop) }); return real(table); };
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }); await service.tick();
+    // A tick waits on the runner's records when the person chooses Stop all channels and quit.
+    let release!: () => void; const slow = new Promise<void>((resolve) => { release = resolve; }); const fired = runner.firedRoutines;
+    runner.firedRoutines = async () => { await slow; return fired(); };
+    const ticking = service.tick(); await flush(); const stopping = service.stopRunnerRoutines();
+    release(); await Promise.all([ticking, stopping]); await flush();
+    expect(sent.at(-1)).toEqual({ size: 0, stop: true }); expect(runner.table).toEqual([]);
+    // Nothing goes after it, a change included, until the clock starts again (a quit called off).
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: false }); await flush(); expect(sent.at(-1)).toEqual({ size: 0, stop: true });
+    service.start(); service.stop(); await service.tick(); expect(sent.at(-1)!.size).toBe(1);
   });
 
   it('listens for webhooks on this computer while some routine takes them, and says where', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cronOf, describeCron, type CronPick, nextCron, parseCron, pickOf, previousCron, validZone, wallToInstant } from './cron';
+import { cronOf, describeCron, type CronPick, nextCron, parseCron, pickOf, previousCron, validZone, wallToInstant, zoneOffset } from './cron';
 
 const next = (text: string, zone: string, after: string) => nextCron(parseCron(text)!, zone, new Date(after))?.toISOString();
 const previous = (text: string, zone: string, at: string) => previousCron(parseCron(text)!, zone, new Date(at))?.toISOString();
@@ -41,6 +41,40 @@ describe('cron', () => {
     const cron = parseCron('*/30 * * * *')!; const seen: string[] = []; let at = new Date('2026-03-08T06:00:00Z');
     for (let i = 0; i < 4; i++) { at = nextCron(cron, 'America/New_York', at)!; seen.push(at.toISOString()); }
     expect(seen).toEqual(['2026-03-08T06:30:00.000Z', '2026-03-08T07:00:00.000Z', '2026-03-08T07:30:00.000Z', '2026-03-08T08:00:00.000Z']);
+  });
+
+  it.each([
+    // [zone, cron, after, spring-forward run (the wall time plus the gap), autumn after, autumn run (the first of the two)]
+    // Auckland 2026-09-27 02:00 NZST → 03:00 NZDT (14:00Z); 2026-04-05 03:00 NZDT → 02:00 NZST (14:00Z).
+    ['Pacific/Auckland', '30 2 * * *', '2026-09-26T12:00:00Z', '2026-09-26T14:30:00.000Z', '2026-04-04T12:00:00Z', '2026-04-04T13:30:00.000Z'],
+    // Chatham (+12:45 / +13:45) 02:45 → 03:45, and back: 03:00 runs at 04:00 CHADT, then at the first 03:00.
+    ['Pacific/Chatham', '0 3 * * *', '2026-09-26T12:00:00Z', '2026-09-26T14:15:00.000Z', '2026-04-04T12:00:00Z', '2026-04-04T13:15:00.000Z'],
+    // Lord Howe's half-hour: 02:00 → 02:30 (15:30Z) and 02:00 → 01:30 (15:00Z).
+    ['Australia/Lord_Howe', '15 2 * * *', '2026-10-03T12:00:00Z', '2026-10-03T15:45:00.000Z', '2026-04-04T12:00:00Z', null],
+    ['Australia/Lord_Howe', '45 1 * * *', '2026-10-03T12:00:00Z', '2026-10-03T15:15:00.000Z', '2026-04-04T12:00:00Z', '2026-04-04T14:45:00.000Z'],
+    // New York and London as above, through the same table.
+    ['America/New_York', '30 2 * * *', '2026-03-07T12:00:00Z', '2026-03-08T07:30:00.000Z', '2026-10-31T12:00:00Z', '2026-11-01T07:30:00.000Z'],
+    ['Europe/London', '30 1 * * *', '2026-03-28T12:00:00Z', '2026-03-29T01:30:00.000Z', '2026-10-24T12:00:00Z', '2026-10-25T00:30:00.000Z'],
+  ])('finds daylight-saving nights in %s (%s), whatever the offset', (zone, cron, springAfter, springRun, autumnAfter, autumnRun) => {
+    expect(next(cron, zone, springAfter)).toBe(springRun);
+    if (autumnRun) { expect(next(cron, zone, autumnAfter)).toBe(autumnRun); expect(previous(cron, zone, autumnRun)).toBe(autumnRun); }
+  });
+
+  it('gives every wall time of a year the earliest instant that reads so (Auckland, Chatham, Lord Howe, New York)', () => {
+    for (const zone of ['Pacific/Auckland', 'Pacific/Chatham', 'Australia/Lord_Howe', 'America/New_York']) {
+      for (let instant = Date.UTC(2026, 0, 1); instant < Date.UTC(2027, 0, 1); instant += 15 * 60_000) {
+        const wall = instant + zoneOffset(instant, zone); const found = wallToInstant(wall, zone);
+        // The instant found reads as that wall time, and none earlier does (it is this one, or the first of an overlap).
+        expect(found + zoneOffset(found, zone)).toBe(wall); expect(found).toBeLessThanOrEqual(instant);
+        if (found < instant) expect(instant - found).toBeLessThanOrEqual(60 * 60_000);
+      }
+    }
+  });
+
+  it('finds times in a zone fourteen hours ahead (Kiritimati, no daylight saving)', () => {
+    expect(next('0 0 * * *', 'Pacific/Kiritimati', '2026-06-01T00:00:00Z')).toBe('2026-06-01T10:00:00.000Z');
+    expect(next('30 23 * * *', 'Pacific/Kiritimati', '2026-06-01T10:00:00Z')).toBe('2026-06-02T09:30:00.000Z');
+    expect(previous('0 0 * * *', 'Pacific/Kiritimati', '2026-06-01T09:59:00Z')).toBe('2026-05-31T10:00:00.000Z');
   });
 
   it('knows IANA zones', () => { expect(validZone('America/New_York')).toBe(true); expect(validZone('Mars/Base')).toBe(false); expect(validZone('')).toBe(false); });
