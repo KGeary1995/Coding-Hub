@@ -5,6 +5,7 @@ import type { HeldMeta, HeldRun, HeldTerminals, NotedChat } from '../cli/pty-man
 import { RunnerClient } from './client';
 import { ensureKit, removeOldKits, RUNNER_EXECUTABLE, runnerPlace, runnerSecret, startRunner, type RunnerPlace } from './kit';
 import type { RunnerTerminal, SpawnRequest } from './protocol';
+import type { FiredRun, RunnerRoutine } from './routines';
 
 /**
  * Trace's side of the background runner (docs/background-runner.md): PtyManager's terminal runs start in it, and the
@@ -77,6 +78,19 @@ export class BackgroundRunner implements HeldTerminals {
     try { const kit = ensureKit(this.place, this.appPath, this.execPath, platform); this.made.add(kit.folder); return kit.program; } catch { return null; }
   }
 
+  /**
+   * Bot routines (docs/bots.md, section 4.4): gives the runner the table it may run while Trace is away, starting it when
+   * `start` (a table with something to run). False when the runner does not run routines (an earlier one) or is not there.
+   */
+  async setRoutines(table: RunnerRoutine[], start: boolean): Promise<boolean> {
+    let client: RunnerClient; try { client = await this.connect(start); } catch { return false; }
+    return client.setRoutines(table);
+  }
+  /** The routine runs the runner made while Trace was away, from a runner already running; [] when none. */
+  async firedRoutines(): Promise<{ runs: FiredRun[]; forget: (ids: string[]) => void }> {
+    let client: RunnerClient; try { client = await this.connect(false); } catch { return { runs: [], forget: () => {} }; }
+    return { runs: await client.fired() ?? [], forget: (ids) => client.forgetFired(ids) };
+  }
   /** Lets go of the runner, which keeps every terminal running. */
   close() { this.client?.close(); this.client = null; }
 

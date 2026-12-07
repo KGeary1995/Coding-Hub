@@ -11,7 +11,7 @@ export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 export const Kind = {
   /** Trace → runner: `{ version, secret }`. The newest connection that says hello takes over; the older is closed. */
   hello: 1,
-  /** Runner → Trace: `{ version, pid, draining, home?, pipes?, notes? }`, the answer to hello. `pipes`: it runs chats too (pipe runs,
+  /** Runner → Trace: `{ version, pid, draining, home?, pipes?, notes?, routines? }`, the answer to hello. `routines`: it runs bot routines while Trace is away (Kind.routines). `pipes`: it runs chats too (pipe runs,
    * 1.47.0). `notes`: it keeps Trace's notes in a chat's journal (Kind.note), so a chat can be taken up again (docs/background-runner.md, section 10). */
   welcome: 2,
   /** Trace → runner: `{ id, file, args, cwd, env, cols, rows }`. The runner answers spawned or failed. */
@@ -51,6 +51,12 @@ export const Kind = {
    * to it (Trace's own record of what its chat did, chat-tape.ts; the runner does not read it). Added without a new
    * protocol: a runner that has it says `notes` in its welcome. */
   note: 20,
+  /** Trace → runner: `{ routines: RunnerRoutine[] }`, the bot routines it may run while no Trace is connected (routines.ts,
+   * docs/bots.md section 4.4); replaces the last table. Added without a new protocol: a runner that has it says `routines`. */
+  routines: 21,
+  /** Trace → runner: empty, answered with `FiredRun[]` (the routine runs made while Trace was away); or `{ forget: ids }`
+   * once Trace saved them. */
+  fired: 22,
 } as const;
 export type FrameKind = typeof Kind[keyof typeof Kind];
 
@@ -59,7 +65,8 @@ export interface Frame { kind: number; term: number; payload: Buffer }
  * Trace that opens again knows which channel each terminal is. */
 export interface RunnerTerminal { term: number; id: string; pid: number; cols: number; rows: number; exitCode?: number; meta?: unknown; pipe?: true }
 /** `pipe`: a chat run, a child with plain pipes instead of a terminal; the runner keeps its journal, and its tail is the stderr. */
-export interface SpawnRequest { id: string; file: string; args: string[]; cwd: string; env: Record<string, string>; cols: number; rows: number; meta?: unknown; pipe?: boolean }
+/** `stdin`: written to a pipe run once it starts, then closed (a bot routine's one-shot run, routines.ts). */
+export interface SpawnRequest { id: string; file: string; args: string[]; cwd: string; env: Record<string, string>; cols: number; rows: number; meta?: unknown; pipe?: boolean; stdin?: string }
 
 export function encode(kind: FrameKind, term: number, payload: Buffer | string | object = Buffer.alloc(0)): Buffer {
   const body = Buffer.isBuffer(payload) ? payload : Buffer.from(typeof payload === 'string' ? payload : JSON.stringify(payload));
