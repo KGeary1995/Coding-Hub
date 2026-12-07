@@ -1,0 +1,115 @@
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { afterEach, describe, expect, it } from 'vitest';
+import { encode, FrameReader, Kind, RUNNER_PROTOCOL, type Frame, type SpawnRequest } from './protocol';
+import { Runner, type RunnerPty } from './runner';
+import { RunnerRoutines, type FiredRun, type RunnerRoutine } from './routines';
+
+class FakePty implements RunnerPty {
+  pid = 7; killed = false;
+  private data: ((data: string) => void)[] = []; private errors: ((data: string) => void)[] = []; private exit: ((event: { exitCode: number }) => void)[] = [];
+  onData(listener: (data: string) => void) { this.data.push(listener); }
+  onStderr(listener: (data: string) => void) { this.errors.push(listener); }
+  onExit(listener: (event: { exitCode: number }) => void) { this.exit.push(listener); }
+  write() {} resize() {}
+  kill() { this.killed = true; this.end(143); }
+  emit(text: string) { for (const listener of this.data) listener(text); }
+  fail(text: string) { for (const listener of this.errors) listener(text); }
+  end(exitCode: number) { for (const listener of this.exit) listener({ exitCode }); }
+}
+const spawn: SpawnRequest = { id: 'x', file: 'claude', args: ['-p', 'hello'], cwd: '/bot', env: { PATH: '/bin' }, cols: 80, rows: 24 };
+const routine = (change: Partial<RunnerRoutine> = {}): RunnerRoutine => ({ id: 'r1', botId: 'b1', cron: '0 8 * * *', timezone: 'UTC', checkedAt: '2026-12-06T00:00:00.000Z', runsLeft: 10, minutesPerRun: 30, spawn, ...change });
+function routines(now: { value: Date }) {
+  const ptys: FakePty[] = []; const requests: SpawnRequest[] = [];
+  const clock = new RunnerRoutines({ spawn: (request) => { requests.push(request); const pty = new FakePty(); ptys.push(pty); return pty; }, stop: async (pty) => { pty.kill(); }, now: () => now.value });
+  return { clock, ptys, requests };
+}
+
+describe('the runner’s bot routines', () => {
+  it('runs a due routine once as a pipe run, keeps its output, and gives the record until Trace forgets it', () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now);
+    clock.set([routine()]); clock.tick(); clock.tick();
+    expect(requests).toHaveLength(1); expect(requests[0]).toMatchObject({ file: 'claude', args: ['-p', 'hello'], cwd: '/bot', pipe: true });
+    ptys[0].emit('{"type":"result","result":"All green."}'); ptys[0].end(0);
+    const [record] = clock.fired(); expect(record).toMatchObject({ routineId: 'r1', botId: 'b1', at: '2026-12-06T08:00:00.000Z', exitCode: 0, output: '{"type":"result","result":"All green."}' });
+    clock.forget([record.id]); expect(clock.fired()).toEqual([]);
+  });
+
+  it('runs one routine per bot at a time, queueing the next', () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys } = routines(now);
+    clock.set([routine(), routine({ id: 'r2' }), routine({ id: 'r3', botId: 'b2' })]); clock.tick();
+    expect(ptys).toHaveLength(2);
+    ptys[0].end(0); expect(ptys).toHaveLength(3);
+  });
+
+  it('runs a time missed long ago once, however late, for several missed times', () => {
+    // Checked on 6 December; the computer slept until 9 December 21:00: four 08:00s passed, the latest runs once.
+    const now = { value: new Date('2026-12-09T21:00:00Z') }; const { clock, requests } = routines(now);
+    clock.set([routine()]); clock.tick(); clock.tick();
+    expect(requests).toHaveLength(1); expect(clock.fired()).toMatchObject([{ at: '2026-12-09T08:00:00.000Z', checkedAt: '2026-12-09T21:00:00.000Z' }]); expect(clock.fired()[0].missed).toBeUndefined();
+  });
+
+  it('pauses a routine for an hour when the run reports a rate limit, and keeps its own checkedAt over an older table', () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now);
+    clock.set([routine({ cron: '*/5 * * * *' })]); clock.tick(); ptys[0].fail('API Error: 429 rate_limit_error'); ptys[0].end(1);
+    expect(clock.fired()[0]).toMatchObject({ limited: true, pausedUntil: '2026-12-06T09:00:20.000Z' });
+    // Trace sends its table again with the old checkedAt: the runner keeps its later one and the pause.
+    clock.set([routine({ cron: '*/5 * * * *' })]); now.value = new Date('2026-12-06T08:30:00Z'); clock.tick(); expect(requests).toHaveLength(1);
+    now.value = new Date('2026-12-06T09:05:10Z'); clock.tick(); expect(requests).toHaveLength(2);
+  });
+
+  it('keeps to the bot’s runs for the day and stops a run past its minutes', async () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys } = routines(now);
+    clock.set([routine({ runsLeft: 0 })]); clock.tick();
+    expect(ptys).toHaveLength(0); expect(clock.fired()[0].error).toMatch(/runs for the day/);
+  });
+
+  it('stops everything on Stop all channels and quit: the table, what waits and the runs going', async () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now);
+    clock.set([routine(), routine({ id: 'r2' })]); clock.tick(); expect(ptys).toHaveLength(1);
+    await clock.stopAll();
+    expect(ptys[0].killed).toBe(true); expect(clock.armed()).toBe(false); expect(clock.fired()[0]).toMatchObject({ routineId: 'r1', exitCode: 143 });
+    // The one that waited does not start, and nothing falls due over the empty table.
+    now.value = new Date('2026-12-07T08:00:20Z'); clock.tick(); expect(requests).toHaveLength(1);
+  });
+
+  it('stays armed while a routine may run, and not once all are paused', () => {
+    const { clock } = routines({ value: new Date() });
+    expect(clock.armed()).toBe(false); clock.set([routine()]); expect(clock.armed()).toBe(true); clock.set([routine({ paused: true })]); expect(clock.armed()).toBe(false);
+  });
+});
+
+describe('routines over the runner protocol', () => {
+  const servers: net.Server[] = []; const sockets: net.Socket[] = [];
+  afterEach(() => { for (const socket of sockets.splice(0)) socket.destroy(); for (const server of servers.splice(0)) server.close(); });
+  it('says routines in its welcome, takes a table, stays while it is armed, and answers fired', async () => {
+    let exits = 0; const runner = new Runner('s3cret', { spawn: () => new FakePty(), exit: () => { exits++; }, idleMs: 30 });
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-routines-test-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-routines-${randomBytes(6).toString('hex')}.sock`);
+    const server = net.createServer((socket) => runner.connect(socket)); servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    const socket = net.connect(address); sockets.push(socket); await new Promise((resolve) => socket.once('connect', resolve));
+    const reader = new FrameReader(); const frames: Frame[] = []; socket.on('data', (chunk: Buffer) => frames.push(...reader.push(chunk)));
+    const next = async (kind: number) => { for (let i = 0; i < 100; i++) { const index = frames.findIndex((frame) => frame.kind === kind); if (index >= 0) return frames.splice(index, 1)[0]; await new Promise((resolve) => setTimeout(resolve, 20)); } throw new Error(`no frame ${kind}`); };
+    socket.write(encode(Kind.hello, 0, { version: RUNNER_PROTOCOL, secret: 's3cret' }));
+    expect(JSON.parse((await next(Kind.welcome)).payload.toString())).toMatchObject({ routines: true });
+    socket.write(encode(Kind.routines, 0, { routines: [routine(), { id: 'bad' }] }));
+    socket.write(encode(Kind.fired, 0)); expect(JSON.parse((await next(Kind.fired)).payload.toString()) as FiredRun[]).toEqual([]);
+    expect(runner.routines.armed()).toBe(true);
+    // Trace leaves: an armed runner does not leave after its idle time.
+    socket.destroy(); await new Promise((resolve) => setTimeout(resolve, 120)); expect(exits).toBe(0);
+  });
+
+  it('drops its table on stop, and leaves once Trace is gone and nothing else runs', async () => {
+    let exits = 0; const runner = new Runner('s3cret', { spawn: () => new FakePty(), exit: () => { exits++; }, idleMs: 30 });
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-routines-stop-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-routines-stop-${randomBytes(6).toString('hex')}.sock`);
+    const server = net.createServer((socket) => runner.connect(socket)); servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    const socket = net.connect(address); sockets.push(socket); await new Promise((resolve) => socket.once('connect', resolve));
+    socket.write(encode(Kind.hello, 0, { version: RUNNER_PROTOCOL, secret: 's3cret' }));
+    socket.write(encode(Kind.routines, 0, { routines: [routine()] }));
+    for (let i = 0; i < 50 && !runner.routines.armed(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(runner.routines.armed()).toBe(true);
+    socket.write(encode(Kind.routines, 0, { routines: [], stop: true }));
+    for (let i = 0; i < 50 && runner.routines.armed(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(runner.routines.armed()).toBe(false);
+    socket.destroy(); await new Promise((resolve) => setTimeout(resolve, 150)); expect(exits).toBe(1);
+  });
+});

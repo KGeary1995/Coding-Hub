@@ -3,6 +3,7 @@ import type { Socket } from 'node:net';
 import { encode, FrameReader, json, Kind, RUNNER_PROTOCOL, type Frame, type RunnerTerminal, type SpawnRequest } from './protocol';
 import { Tail } from './tail';
 import { Journal } from './journal';
+import { RunnerRoutines, type RunnerRoutine } from './routines';
 
 /** What the runner needs of a terminal: node-pty's IPty, or a stand-in in tests. */
 export interface RunnerPty {
@@ -39,7 +40,12 @@ interface Terminal { term: number; id: string; pty: RunnerPty; tail: Tail; journ
 export class Runner {
   private terminals = new Map<number, Terminal>(); private next = 1; private client: Socket | null = null; private draining = false;
   private idleTimer: ReturnType<typeof setTimeout> | null = null; private ended = false;
-  constructor(private secret: string, private dependencies: RunnerDependencies) { this.idle(); }
+  /** Bot routines run while no Trace is connected (docs/bots.md, section 4.4). */
+  readonly routines: RunnerRoutines;
+  constructor(private secret: string, private dependencies: RunnerDependencies) {
+    this.routines = new RunnerRoutines({ spawn: (request) => this.dependencies.spawn(request), stop: (pty, exited) => this.dependencies.stop ? this.dependencies.stop(pty, exited) : Promise.resolve(pty.kill()), ended: () => this.idle() });
+    this.routines.start(() => Boolean(this.client)); this.idle();
+  }
 
   connect(socket: Socket) {
     const reader = new FrameReader(); let greeted = false; let current = true;
@@ -62,7 +68,7 @@ export class Runner {
           greeted = true; clearTimeout(helloTimer); current = hello.version === RUNNER_PROTOCOL;
           // A Trace on another protocol may only drain this runner (an update): it runs its own runner beside this one.
           if (current) { const previous = this.client; this.client = socket; previous?.destroy(); this.busy(); }
-          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}) }));
+          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}) }));
           continue;
         }
         if (!current) { if (frame.kind === Kind.drain) this.drain(); else this.send(socket, encode(Kind.error, 0, { message: `This runner speaks protocol ${RUNNER_PROTOCOL}.` })); continue; }
@@ -80,6 +86,18 @@ export class Runner {
     if (frame.kind === Kind.spawn) { this.spawn(socket, frame); return; }
     if (frame.kind === Kind.list) { this.send(socket, encode(Kind.list, 0, this.list())); return; }
     if (frame.kind === Kind.drain) { this.drain(); return; }
+    if (frame.kind === Kind.routines) {
+      // `stop`: the tray's Stop all channels and quit (docs/bots.md, section 4.4): the table goes and the runs going end too.
+      const given = safeJson<{ routines?: unknown; stop?: unknown }>(frame); const table = given?.routines;
+      if (given?.stop === true) void this.routines.stopAll().finally(() => this.idle());
+      else if (Array.isArray(table) && !this.draining) this.routines.set(table.filter(routineShape));
+      this.idle(); return;
+    }
+    if (frame.kind === Kind.fired) {
+      const forget = frame.payload.length ? safeJson<{ forget?: unknown }>(frame)?.forget : undefined;
+      if (Array.isArray(forget)) { this.routines.forget(forget.filter((id): id is string => typeof id === 'string')); this.idle(); } else this.send(socket, encode(Kind.fired, 0, this.routines.fired()));
+      return;
+    }
     const terminal = this.terminals.get(frame.term);
     if (!terminal) { this.send(socket, encode(Kind.error, frame.term, { message: `No terminal ${frame.term}.` })); return; }
     const running = terminal.exitCode === undefined;
@@ -147,18 +165,25 @@ export class Runner {
     terminal.paused = paused; try { if (paused) terminal.pty.pause?.(); else if (!terminal.held) terminal.pty.resume?.(); } catch { /* It ended. */ }
   }
 
-  private drain() { this.draining = true; this.finishDrain(); }
+  private drain() { this.draining = true; this.routines.set([]); this.finishDrain(); }
   private finishDrain() { if (!this.live()) this.end(); }
   private live() { return [...this.terminals.values()].some((terminal) => terminal.exitCode === undefined); }
   private busy() { if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; } }
   /** No Trace and nothing running: the runner leaves after a while, so it never lingers on its own. */
   private idle() {
-    if (this.client || this.live() || this.idleTimer || this.ended) return;
-    this.idleTimer = setTimeout(() => { this.idleTimer = null; if (!this.client && !this.live()) this.end(); }, this.dependencies.idleMs ?? 60_000);
+    if (this.client || this.live() || this.routines.armed() || this.idleTimer || this.ended) return;
+    this.idleTimer = setTimeout(() => { this.idleTimer = null; if (!this.client && !this.live() && !this.routines.armed()) this.end(); }, this.dependencies.idleMs ?? 60_000);
     this.idleTimer.unref?.();
   }
-  private end() { if (this.ended) return; this.ended = true; this.busy(); this.client?.end(); this.dependencies.exit(); }
+  private end() { if (this.ended) return; this.ended = true; this.busy(); this.routines.stop(); this.client?.end(); this.dependencies.exit(); }
 }
 
+/** A table entry Trace sent: checked for the fields the runner reads, since a bad one must not stop the others. */
+function routineShape(value: unknown): value is RunnerRoutine {
+  if (!value || typeof value !== 'object') return false; const item = value as RunnerRoutine; const spawn = item.spawn as RunnerRoutine['spawn'] | undefined;
+  if (!spawn || typeof spawn !== 'object') return false;
+  return typeof item.id === 'string' && typeof item.botId === 'string' && typeof item.cron === 'string' && typeof item.timezone === 'string' && typeof item.checkedAt === 'string' && Number.isFinite(item.runsLeft) && Number.isFinite(item.minutesPerRun) && item.minutesPerRun > 0
+    && typeof spawn.file === 'string' && Array.isArray(spawn.args) && spawn.args.every((arg) => typeof arg === 'string') && typeof spawn.cwd === 'string' && Boolean(spawn.env) && typeof spawn.env === 'object' && (spawn.stdin === undefined || typeof spawn.stdin === 'string');
+}
 function safeJson<T>(frame: Frame): T | null { try { const value = json<T>(frame); return value && typeof value === 'object' ? value : null; } catch { return null; } }
 function sameSecret(given: string, expected: string) { const a = Buffer.from(given); const b = Buffer.from(expected); return a.length === b.length && timingSafeEqual(a, b); }

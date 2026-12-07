@@ -4,6 +4,7 @@ import type { AccountEvent } from '../shared/accounts';
 import type { UpdateStatus } from '../shared/updates';
 import type { UsageRecord } from '../shared/hub';
 import type { LinkedChatEvent, LinkedComputerEvent, RemoteControlRequest, RemoteResumeRequest, ScheduledRunRequest } from '../shared/remote';
+import type { BotRunRequest } from '../shared/bots';
 import type { ChatEnvelope } from '../shared/chat';
 import type { ScreenEvent } from '../shared/screen';
 import type { LiveTip } from '../shared/coaching';
@@ -159,6 +160,16 @@ const host: CodingHubHost = {
     const receive = (_event: Electron.IpcRendererEvent, value: ScheduledRunRequest) => listener(value);
     ipcRenderer.on('coding-hub:scheduled-run', receive);
     return () => ipcRenderer.removeListener('coding-hub:scheduled-run', receive);
+  },
+  onBotRun: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, value: BotRunRequest) => listener(value);
+    ipcRenderer.on('coding-hub:bot-run', receive);
+    return () => ipcRenderer.removeListener('coding-hub:bot-run', receive);
+  },
+  onBotsChanged: (listener) => {
+    const receive = () => listener();
+    ipcRenderer.on('coding-hub:bots-changed', receive);
+    return () => ipcRenderer.removeListener('coding-hub:bots-changed', receive);
   },
   finishRemoteControl: (result) => ipcRenderer.invoke('coding-hub:finish-remote-control', result),
   chat: (request) => ipcRenderer.invoke('coding-hub:chat', request),

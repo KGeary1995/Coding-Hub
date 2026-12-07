@@ -1,4 +1,5 @@
 import type { LinkedChatEvent, LinkedComputerEvent, RemoteControlRequest, RemoteResumeRequest, ScheduledRunRequest } from './remote';
+import type { BotRunRequest } from './bots';
 import type { ChatEnvelope, ChatRequest } from './chat';
 import type { WorkbenchRequest, WorkbenchResponse } from './workbench';
 import type { ScreenEvent, ScreenRequest, ScreenResponse } from './screen';
@@ -124,7 +125,7 @@ export interface CodingHubHost {
   startSession(request: StartSessionRequest): Promise<HostResult<RunningSession>>;
   writeSession(request: RunReference & { data: string }): Promise<HostResult<null>>;
   /**
-   * Trace's own request typed into a terminal and sent (a task, a scheduled job's, the handoff request): 'held' while the
+   * Trace's own request typed into a terminal and sent (a task, a bot task routine's, the handoff request): 'held' while the
    * person has a half-typed line there, typed once they send or clear it (electron/services/cli/drafts.ts). `bracketed`:
    * the window's terminal says its program asked for bracketed paste.
    */
@@ -170,9 +171,16 @@ export interface CodingHubHost {
   onRemoteControl(listener: (request: RemoteControlRequest) => void): () => void;
   /** A phone allowed to start agents resumes a CLI conversation here in a new channel; answer with finishRemoteControl. */
   onRemoteResume(listener: (request: RemoteResumeRequest) => void): () => void;
-  /** A scheduled job's run is due: open and start its channel here, answer with finishRemoteControl, then send its task. */
+  /** A bot task routine's run is due (scheduled jobs' until they became routines): open and start its channel here, answer with finishRemoteControl, then send its task. */
   onScheduledRun(listener: (request: ScheduledRunRequest) => void): () => void;
-  finishRemoteControl(result: { requestId: string; error?: string }): Promise<HostResult<null>>;
+  /**
+   * A bot routine's message for the bot's chat (docs/bots.md, section 4): open the chat if it must, then send it, or
+   * answer `held` while the person writes there, it replies or it waits on an approval; answer with finishRemoteControl.
+   */
+  onBotRun(listener: (request: BotRunRequest) => void): () => void;
+  /** Bots or their runs changed on the host: the Bots page reads them again. */
+  onBotsChanged(listener: () => void): () => void;
+  finishRemoteControl(result: { requestId: string; error?: string; held?: true }): Promise<HostResult<null>>;
   /** The local path of a file dropped on the page, or '' when it has none. */
   pathForFile(file: File): string;
 }
@@ -191,7 +199,7 @@ export function clipboardPreviewType(type: string, bytes: number): 'image/png' |
   return (name === 'image/png' || name === 'image/jpeg') && bytes > 0 && bytes <= CLIPBOARD_PREVIEW_LIMIT ? name : null;
 }
 /** What a desktop notification opens: a channel here, another computer's tab, or Usage. */
-export type AlertTarget = { sessionId: string } | { computerId: string } | { view: 'usage' | 'settings' | 'skills' | 'tasks' };
+export type AlertTarget = { sessionId: string } | { computerId: string } | { view: 'usage' | 'settings' | 'skills' | 'tasks' | 'bots' };
 /** What the window reports about itself (windowHealthSchema): `ms` is how long a task or stall took, `detail` a short label. */
 export interface WindowHealthReport { kind: 'long-task' | 'stall' | 'context-lost' | 'context-restored'; ms?: number; detail?: string }
 export const IPC_CHANNELS = {
@@ -257,4 +265,6 @@ export const IPC_CHANNELS = {
   finishRemoteControl: 'coding-hub:finish-remote-control',
   remoteResume: 'coding-hub:remote-resume',
   scheduledRun: 'coding-hub:scheduled-run',
+  botRun: 'coding-hub:bot-run',
+  botsChanged: 'coding-hub:bots-changed',
 } as const;

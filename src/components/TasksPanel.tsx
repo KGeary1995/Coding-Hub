@@ -14,7 +14,6 @@ import { channelNameNow } from '../state/channel-names';
 import { loadTasks, OUTCOME_TEXT, refreshTaskWatch, removeTask, saveTask, sendTask, setTaskStatus, TASK_COLUMNS, useTaskStore } from '../state/task-store';
 import { isAgentConfig } from '../../shared/types';
 import { ConfirmStep } from './ConfirmStep';
-import { ScheduledJobsCard } from './ScheduledJobsCard';
 import { useDraft } from '../state/drafts';
 import { channelDirectory } from '../state/channel-names';
 import { BUILT_IN_ENGINES } from '../../shared/engine-use';
@@ -100,7 +99,8 @@ export function TasksPanel() {
       {!open && <div className="ui-page-actions"><button className="button primary" onClick={() => { setForm({ ...EMPTY_FORM, directory: rootDirectory ?? '' }); setOpen(true); }}><Plus />New task</button></div>}</header>
     {error && <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}{note && <p className="ui-banner success" role="status"><CircleCheck aria-hidden="true" /><span>{note}</span></p>}{settingUp && <p className="ui-banner info" role="status"><GitBranch aria-hidden="true" /><span>Setting up {settingUp.branch} (its dependencies, and this project’s own setup if it has one) before the agent starts.</span><button type="button" className="quiet-button small" onClick={() => stopWorktreeSetup(settingUp.id)}>Stop</button></p>}{setupFailed && <div className="ui-banner warning" role="status"><CircleAlert aria-hidden="true" /><span>{setupFailed.text}{setupFailed.output && <details><summary>Output</summary><pre className="task-notes">{setupFailed.output}</pre></details>}</span></div>}
     <details className="task-howto"><summary>How this works</summary><ol><li><strong>Write a task</strong> and pick the channel to do it, or press <strong>Task</strong> on a channel.</li><li><strong>Send it.</strong> Trace types it into that agent, with its files and a request to say what it changed, and moves it along as the agent works.</li><li><strong>Check the result.</strong> When the agent finishes, the task moves to Ready for review with the files it changed. Look them over and mark it done.</li></ol><p>Trace warns you when an agent changes files outside its task or the same files as another task.</p></details>
-    <ScheduledJobsCard />
+    {/* Scheduled jobs became bot routines (docs/bots.md, section 10): a routine that runs as a task lands on this board. */}
+    <p className="ui-hint">To have an agent do a task on a schedule, give a bot a routine that runs as a task. <button type="button" className="quiet-button small" onClick={() => useWorkspaceStore.getState().setView('bots')}>Open Bots</button></p>
     {open && <form className="ui-card task-form" onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
       <div className="ui-card-head"><ClipboardList aria-hidden="true" /><h2>{form.id ? 'Edit task' : 'New task'}</h2></div>
       <label className="ui-field">What should the agent do?<input aria-label="Task title" required maxLength={150} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="For example: Add a dark mode switch to Settings" /></label>

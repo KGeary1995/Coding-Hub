@@ -13,7 +13,7 @@ The built-in three stay as they are. They are deeper than a definition can descr
 - An entry in **+ Channel** (desktop and phone), with its name, colour and initials, and its own settings: a model drop-down when the definition lists models, and the three permission levels when it maps them.
 - A terminal channel running its program in the channel's folder.
 - **Needs you** and **Done**, desktop alerts, and the phone's alerts, from the status signals the definition names (below).
-- Automatic checks, Undo last turn, Start in order (first request), Scheduled jobs, Tasks (outcome read from its screen, as for a Gemini terminal), app preview, VS Code, Search (recorded terminal output), Session history runs, and the getting-started guide's agent step. These features all run on turn ends, the screen, Git or the PTY, none of them on a CLI's private files.
+- Automatic checks, Undo last turn, Start in order (first request), bot routines that run as a task (scheduled jobs before they became routines), Tasks (outcome read from its screen, as for a Gemini terminal), app preview, VS Code, Search (recorded terminal output), Session history runs, and the getting-started guide's agent step. These features all run on turn ends, the screen, Git or the PTY, none of them on a CLI's private files.
 - **Shared memory and the channel/task tools**, when the definition says how the CLI takes MCP servers (a flag with a config file in Claude's or Codex's format) and, optionally, extra instructions (a flag or an environment variable). Otherwise none, and the channel's settings say so.
 - **Resume**, when the definition gives the resume arguments. The conversation ID is the one the person enters, or one the definition's `resume.listArgs` prints.
 - **Not in phase 1:** a chat view, Round Table seats, and usage or cost. Phase 2 adds a chat channel and Round Table seats (and leads) for agents that speak ACP (`acp`), through `acp-stream.ts`, the generic part of what was `gemini-stream.ts`. Usage and cost were not counted until 1.60, which records the runs and counts what an ACP chat reports (see **Usage** below).
@@ -129,7 +129,7 @@ Everything above is built, with these differences. Each was chosen to keep the p
   - The prompt goes to `claude -p --output-format text` on stdin, with up to 40,000 characters of help.
   - `--tools ""`, `--no-session-persistence` and `--strict-mcp-config` are added when that Claude Code advertises them.
   - The answer may be at most 256 KB. The draft's `program.command` is always the one the person typed.
-- **Not in backups.** Definitions are not in backups, like scheduled jobs.
+- **Not in backups.** Definitions are not in backups, like bots and the scheduled jobs before them.
 - **Images.** Pasting an image into a custom channel is refused, as for Gemini.
 - **Linked computers.** Another computer's **+ Channel** (its tab here) did not offer its custom agents in phase 1; the phone did. Phase 2 adds them (below).
 
@@ -168,7 +168,7 @@ Many agents speak the [Agent Client Protocol](https://agentclientprotocol.com): 
 
 - Usage and cost from a custom agent's own files or output. From 1.60 its runs are recorded (agent, start, end) and listed in **Usage → Sessions**; an ACP chat's tokens count when the prompt response carries `usage` (ACP's unstable `Usage`), and its cost when a `usage_update` carries `cost` in USD. Nothing else is counted, and a run that reports nothing says "not reported" (see reference.md, **Usage and prices**).
 - Linked computers: another computer's tab offers its custom agents' terminals, but does not show or add a custom chat as a chat yet (its channel list does not know engine `custom`).
-- Tasks from Tasks and scheduled jobs still open a custom agent as a terminal; a custom chat takes a task sent to it, read from its thread like other chats.
+- Tasks from Tasks and bot routines that run as a task (scheduled jobs before) still open a custom agent as a terminal; a custom chat takes a task sent to it, read from its thread like other chats.
 
 ## Phase 2 as built: from a list and sync between computers
 

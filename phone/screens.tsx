@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PLAN_NAME, type PlanLimits } from '../shared/plan-limits';
-import type { RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
+import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
 import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
@@ -179,10 +179,36 @@ function SettingsScreen({ canRun }: { canRun: boolean }) {
   </>;
 }
 
-export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'settings';
-/** Shows one of the phone's screens in `container`; returns the function that removes it. */
-export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean) {
+const RUN_WORDS: Record<string, string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped', missed: 'Missed', held: 'Not sent (chat busy)', limited: 'Rate limited' };
+const BOT_STATE: Record<RemoteBots['bots'][number]['state'], string> = { idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
+/** Bots (docs/bots.md, section 8): see them, run a routine now, pause one or all, and open a bot's chat. */
+export function BotsScreen({ canRun, openChannel }: { canRun: boolean; openChannel: (sessionId: string) => void }) {
+  const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState('');
+  const act = async (action: RemoteBotAction, done: string) => { setNote(''); try { await post('/api/bot-action', action); setNote(done); reload(); } catch (e) { setNote((e as Error).message); } };
+  if (error) return <p className="error" role="alert">{error}</p>;
+  if (!data) return <p className="dim">Loading…</p>;
+  return <>
+    {note && <p className="dim" role="status">{note}</p>}
+    {!canRun && <p className="dim setting-locked">Running and pausing bots needs Can start and stop agents (Settings → Phone access on the computer).</p>}
+    {canRun && data.bots.length > 0 && <div className="row"><button type="button" className="small" onClick={() => void act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}>{data.pausedAll ? 'Resume all' : 'Pause all'}</button></div>}
+    {!data.bots.length && <Empty title="No bots">Make a bot on the computer (Bots).</Empty>}
+    <div className="rows">{data.bots.map((bot) => <article key={bot.id} className="task bot"><div>
+      <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className="bot-avatar" style={{ background: bot.avatar.color }} aria-hidden="true">{bot.avatar.initial}</span>}
+        <strong>{bot.name}</strong><span className="dim">{BOT_STATE[bot.state]}</span></div>
+      <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun ? ` · Last run ${when(bot.lastRun.at)}: ${RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}` : ''}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
+      <div className="row">{bot.chat !== false && <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button>}
+        {canRun && <button type="button" className="small" onClick={() => void act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
+      {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused ? ' · paused' : ''}</span>
+        {canRun && <button type="button" className="small" disabled={data.pausedAll} onClick={() => void act({ action: 'run', botId: bot.id, routineId: routine.id }, `${routine.name} is running. Its answer goes to ${bot.name}’s chat.`)}>Run now</button>}</p>)}
+    </div></article>)}</div>
+    <p className="dim">A bot’s chat opens here once it is running on the computer. Bots are made and changed on the computer.</p>
+  </>;
+}
+
+export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'bots' | 'settings';
+/** Shows one of the phone's screens in `container`; returns the function that removes it. `openChannel`: a bot's chat. */
+export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}) {
   const root = createRoot(container);
-  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : <MemoryScreen />);
+  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} /> : <MemoryScreen />);
   return () => root.unmount();
 }

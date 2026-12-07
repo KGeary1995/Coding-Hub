@@ -229,7 +229,7 @@ function sendSize(id: string, entry: TerminalEntry, cols: number, rows: number) 
 }
 
 /**
- * Trace's own request (a task, a scheduled job's, the handoff request, review comments) typed into an agent's terminal
+ * Trace's own request (a task, a bot task routine's, the handoff request, review comments) typed into an agent's terminal
  * and sent. The host types it (the text, then its Enter: PtyManager.submitRemote) and holds it while the person has a
  * half-typed line there (electron/services/cli/drafts.ts), so it is not mixed into their line. True once sent or held.
  */

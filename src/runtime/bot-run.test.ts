@@ -1,0 +1,42 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BotRunRequest } from '../../shared/bots';
+import { arrangeTiles, createSession, useWorkspaceStore } from '../state/workspace-store';
+import { chatDrafts, chatSent, useChatStore } from '../state/chat-store';
+import { botRun, chatOccupied } from './bot-run';
+
+vi.mock('./terminals', () => ({ focusTerminal: () => {}, routeTerminalEvent: () => {}, terminalDimensions: () => ({ cols: 100, rows: 24 }), releaseRemovedTerminals: () => {}, watchOutput: () => () => {}, writeTerminal: async () => true, submitTerminal: async () => true }));
+afterEach(() => { vi.unstubAllGlobals(); chatDrafts.clear(); useChatStore.setState({ threads: {} }); });
+
+const CHAT = '55555555-5555-4555-8555-555555555555';
+const find = (id: string) => useWorkspaceStore.getState().sessions.find((session) => session.id === id);
+const request = (change: Partial<BotRunRequest> = {}): BotRunRequest => ({ requestId: 'r1', botId: '66666666-6666-4666-8666-666666666666', sessionId: CHAT, title: 'Ops', engine: { engine: 'claude', model: 'sonnet' }, directory: '/storage/bots/b/home', permissions: 'edits', memoryKey: 'bot-66666666', message: '[Routine "Morning check" · schedule]\n\nCheck the board.', ...change });
+function host() {
+  const chats: { action: string; text?: string }[] = [];
+  const codingHub = {
+    startSession: vi.fn(async ({ sessionId, cwd }: { sessionId: string; cwd: string }) => ({ ok: true, value: { sessionId, runId: '77777777-7777-4777-8777-777777777777', pid: 10, cwd, engine: find(sessionId)!.config.engine } })),
+    chat: vi.fn(async (value: { action: string; text?: string }) => { chats.push(value); return { ok: true, value: null }; }),
+  };
+  vi.stubGlobal('window', { codingHub }); vi.stubGlobal('document', { querySelector: () => null }); vi.stubGlobal('requestAnimationFrame', (callback: () => void) => callback());
+  const first = createSession('shell'); useWorkspaceStore.setState({ persistenceReady: true, rootDirectory: '/project', sessions: [first], tiles: arrangeTiles([first], 'grid'), layoutMode: 'grid' });
+  return { codingHub, chats };
+}
+
+describe('a bot routine in the window', () => {
+  it('opens the bot’s chat with its id, folder, model, level and memory key, and starts it', async () => {
+    const { codingHub } = host();
+    expect(await botRun(request())).toEqual({});
+    const chat = find(CHAT)!;
+    expect(chat).toMatchObject({ title: 'Ops', binding: { mode: 'independent', cwd: '/storage/bots/b/home' }, config: { engine: 'claude', chat: true, model: 'sonnet', permissions: 'edits', memoryKey: 'bot-66666666' } });
+    expect(codingHub.startSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends into a running chat, and holds while the person writes there, it replies, or an approval waits', async () => {
+    const { chats } = host();
+    const chat = { ...createSession('claude', { mode: 'independent', cwd: '/storage/bots/b/home' }), id: CHAT, status: 'running' as const, runId: '77777777-7777-4777-8777-777777777777' }; chat.config = { ...chat.config, chat: true } as typeof chat.config;
+    useWorkspaceStore.setState((state) => ({ sessions: [...state.sessions, chat] }));
+    chatDrafts.set(CHAT, { text: 'half a thought', images: [] }); expect(await botRun(request())).toEqual({ held: true }); expect(chats).toEqual([]);
+    chatDrafts.delete(CHAT); expect(chatOccupied(CHAT)).toBe(false);
+    expect(await botRun(request())).toEqual({}); expect(chats[0]).toMatchObject({ action: 'send', text: expect.stringContaining('[Routine "Morning check"') });
+    chatSent(CHAT, 'another', []); expect(await botRun(request())).toEqual({ held: true });
+  });
+});

@@ -24,7 +24,7 @@ import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
 import { useEngineUse } from '../../state/engine-use';
 
 /** Daily views sit in the tab row; the rest are one menu away, grouped by how often they are used. */
-export const PRIMARY_VIEWS: { view: NavigationView; label: string }[] = [{ view: 'workspace', label: 'Workspace' }, { view: 'diff', label: 'Changes' }, { view: 'tasks', label: 'Tasks' }, { view: 'projects', label: 'Projects' }];
+export const PRIMARY_VIEWS: { view: NavigationView; label: string }[] = [{ view: 'workspace', label: 'Workspace' }, { view: 'diff', label: 'Changes' }, { view: 'tasks', label: 'Tasks' }, { view: 'bots', label: 'Bots' }, { view: 'projects', label: 'Projects' }];
 /** `icon` is the view's own: its menu entry shows it, and its page heading should show the same one. */
 export const INSIGHT_VIEWS: { view: NavigationView; label: string; icon: LucideIcon }[] = [
   { view: 'usage', label: 'Usage', icon: ChartColumn }, { view: 'history', label: 'Session history', icon: History }, { view: 'files', label: 'Files', icon: Files }, { view: 'search', label: 'Search', icon: Search },

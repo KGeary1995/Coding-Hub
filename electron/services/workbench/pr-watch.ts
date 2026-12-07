@@ -162,7 +162,7 @@ export function failureExcerpt(log: string) {
 }
 const PR_URL = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/\d+$/;
 /** Reads a pull request with gh (findGitHub), with fixed arguments, outside any project folder; what gh printed, even when it exits non-zero. */
-async function gh(args: string[], maxBuffer = 1024 * 1024): Promise<{ stdout: string; stderr: string; code: number }> {
+export async function gh(args: string[], maxBuffer = 1024 * 1024): Promise<{ stdout: string; stderr: string; code: number }> {
   const env = await freshHostEnvironment(); const executable = await findGitHub(env);
   try { const output = await execFileTree(executable.file, [...executable.prefixArgs, ...args], { cwd: os.homedir(), env: { ...env, ...executable.extraEnv, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GIT_TERMINAL_PROMPT: '0' }, windowsHide: true, timeout: 60_000, maxBuffer }); return { stdout: output.stdout.toString('utf8'), stderr: output.stderr.toString('utf8'), code: 0 }; }
   catch (error) { const failed = error as TreeError; if (failed.killed || typeof failed.code !== 'number') throw new HubError('PR_WATCH_GH', 'GitHub CLI did not answer.'); return { stdout: failed.stdout.toString('utf8'), stderr: failed.stderr.toString('utf8'), code: failed.code }; }

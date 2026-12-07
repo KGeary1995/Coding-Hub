@@ -36,6 +36,10 @@ describe('a scheduled run in the window', () => {
     expect(find(CHANNEL)).toMatchObject({ title: 'Review the code for bugs', status: 'running', binding: { mode: 'independent', cwd: '/repos/app' }, config: { engine: 'codex', chat: true } });
     expect(useWorkspaceStore.getState().tiles.some((tile) => tile.sessionId === CHANNEL)).toBe(true);
   });
+  it('starts a bot task routine’s channel at its routine level and model', async () => {
+    host(); expect(await scheduledRun({ ...request('claude'), permissions: 'ask', model: 'claude-opus-5-5' })).toBeUndefined();
+    expect(find(CHANNEL)?.config).toMatchObject({ engine: 'claude', chat: true, permissions: 'ask', model: 'claude-opus-5-5' });
+  });
   it('opens Gemini in a terminal, and types its task once the agent has gone quiet', async () => {
     vi.useFakeTimers(); const { requests, task } = host();
     expect(await scheduledRun(request('gemini'))).toBeUndefined();
@@ -151,12 +155,3 @@ describe('a scheduled run in the window', () => {
   });
 });
 
-describe('a schedule in words', () => {
-  it('says each kind plainly', async () => {
-    const { describeSchedule } = await import('../components/ScheduledJobsCard');
-    expect(describeSchedule({ kind: 'daily', time: '08:00' })).toBe('Every day at 08:00');
-    expect(describeSchedule({ kind: 'weekdays', time: '09:30', days: [5, 1, 3] })).toBe('Mon, Wed and Fri at 09:30');
-    expect(describeSchedule({ kind: 'hours', every: 6, time: '08:15' })).toBe('Every 6 hours (02:15, 08:15, 14:15, 20:15)');
-    expect(describeSchedule({ kind: 'hours', every: 1, time: '00:30' })).toBe('Every hour at :30');
-  });
-});

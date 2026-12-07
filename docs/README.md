@@ -13,6 +13,7 @@ Keep these accurate when you change the behaviour they describe.
 | [windows-releases.md](windows-releases.md) | Packaging (Windows and Mac), signing, publishing to `trace-releases`, update behaviour, installer tests |
 | [troubleshooting.md](troubleshooting.md) | Symptoms, causes and fixes, both for users and for development and CI |
 | [hermes.md](hermes.md) | Hermes Agent in Trace: why it is a custom agent with an engine's depth, its usage from its state.db, cost, plan limits, chats, @Hermes-<model>, permissions, and the parity table with Claude Code and Codex |
+| [bots.md](bots.md) | Bots: named bots with a permanent chat, routines on a schedule, GitHub events and signed webhooks, and how they keep running in the background runner (design and first build) |
 | [reference.md](reference.md) | What each feature does, from the user's side, plus local storage. The top sections are older release notes (v1.2–v1.7) |
 | [RELEASE_NOTES.md](RELEASE_NOTES.md) | Notes for the current or next release. The Release workflow publishes this file as the release description |
 | [design/midnight/](design/midnight/README.md) | **Midnight**, the visual design specification: tokens, shared parts, the frame, the channel tile, pages, words and the rules for changing a screen. `src/tokens.css` and `src/ui.css` implement it |

@@ -25,7 +25,7 @@ export const LOST_REQUEST_MS = 15_000;
 /**
  * Sends an agent its first request once it is ready: a chat at once, a terminal once its output has gone quiet with
  * nothing waiting for the person (a trust prompt is answered first). Still not ready in time, or not taken: the request
- * is offered on its tile instead, sent with one press. `send` types it another way (a scheduled job sends its task). Whether it was sent.
+ * is offered on its tile instead, sent with one press. `send` types it another way (a bot task routine sends its task). Whether it was sent.
  * `label`: the offer's button (a failed worktree setup's note has its own).
  */
 export async function sendWhenReady(id: string, prompt: string, send: (session: Session) => Promise<boolean> = (session) => sendToChannel(session, prompt), taskId?: string, label = 'Send first request'): Promise<boolean> {
