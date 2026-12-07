@@ -138,4 +138,11 @@ describe('Hermes Agent’s plan limits (docs/hermes.md)', () => {
     const older = await readNousLimits(fake(''), {}, null, { attach: async () => JSON.stringify(ATTACH), open: async () => ({ rpc: async (method: string) => { if (method === 'billing.state') throw new Error('Method not found'); return method === 'usage.bars' ? { ok: true, available: false } : DESCRIBE; }, close: () => {} }) });
     expect(older).toBeNull();
   });
+  it('closes a gateway socket that opens after the time ran out', async () => {
+    let closed = 0; let opened!: () => void; const late = new Promise<void>((resolve) => { opened = resolve; });
+    const open = async () => { await late; return { rpc: async (method: string) => method === 'runtime.describe' ? DESCRIBE : {}, close: () => { closed++; } }; };
+    expect(await readNousLimits(fake(''), {}, null, { attach: async () => JSON.stringify(ATTACH), open, timeoutMs: 10 })).toBeNull();
+    opened(); await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(closed).toBe(1);
+  });
 });
