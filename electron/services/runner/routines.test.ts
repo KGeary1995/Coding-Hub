@@ -3,9 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { encode, FrameReader, Kind, RUNNER_PROTOCOL, type Frame, type SpawnRequest } from './protocol';
+import { encode, FrameReader, Kind, MAX_FRAME_BYTES, RUNNER_PROTOCOL, type Frame, type SpawnRequest } from './protocol';
 import { Runner, type RunnerPty } from './runner';
-import { RunnerRoutines, type FiredRun, type RunnerRoutine } from './routines';
+import { FIRED_PAGE_BYTES, OUTPUT_BYTES, RunnerRoutines, type FiredRun, type RunnerRoutine } from './routines';
 
 class FakePty implements RunnerPty {
   pid = 7; killed = false;
@@ -87,6 +87,20 @@ describe('the runner’s bot routines', () => {
     expect(ptys[0].killed).toBe(true); expect(clock.armed()).toBe(false); expect(clock.fired()[0]).toMatchObject({ routineId: 'r1', exitCode: 143 });
     // The one that waited does not start, and nothing falls due over the empty table.
     now.value = new Date('2026-12-07T08:00:20Z'); clock.tick(); expect(requests).toHaveLength(1);
+  });
+
+  it('answers fired a page at a time, so many large outputs never make a frame past 16 MB', () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys } = routines(now);
+    // 70 bots' runs, each ending with 256 KB of output: 17.5 MB in all.
+    clock.set(Array.from({ length: 70 }, (_, index) => routine({ id: `r${index}`, botId: `b${index}` }))); clock.tick();
+    for (const pty of ptys) { pty.emit('x'.repeat(OUTPUT_BYTES)); pty.end(0); }
+    const seen = new Set<string>(); let pages = 0;
+    for (let page = clock.fired(); page.length; page = clock.fired()) {
+      pages++; expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(FIRED_PAGE_BYTES); expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(MAX_FRAME_BYTES);
+      for (const record of page) { expect(seen.has(record.id)).toBe(false); seen.add(record.id); }
+      clock.forget(page.map((record) => record.id));
+    }
+    expect(seen.size).toBe(70); expect(pages).toBeGreaterThan(4);
   });
 
   it('stays armed while a routine may run, and not once all are paused', () => {

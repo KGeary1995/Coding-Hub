@@ -27,6 +27,12 @@ export interface FiredRun {
   exitCode?: number; output?: string; error?: string; timedOut?: true; limited?: true; pausedUntil?: string;
 }
 export const OUTPUT_BYTES = 256 * 1024; const ERROR_BYTES = 16 * 1024;
+/**
+ * At most this much JSON in one `fired` answer (at least one record): far below a frame's 16 MB, which all records in one
+ * answer passed, so the connection was cut and nothing was collected. A record is at most 256 KB of output and 16 KB of
+ * error (in characters; escaped, under 2 MB). Trace forgets what it saved and asks again at its next tick.
+ */
+export const FIRED_PAGE_BYTES = 4 * 1024 * 1024;
 /** `ended`: a routine run ended (the runner may now be idle). */
 export interface RoutineDependencies { spawn(request: SpawnRequest): RunnerPty; stop(pty: RunnerPty, exited: Promise<void>): Promise<unknown>; now?: () => Date; ended?: () => void }
 
@@ -109,8 +115,12 @@ export class RunnerRoutines {
     for (const routine of this.table.values()) if (routine.botId === botId && routine.runsPerDay !== undefined && routine.day !== undefined && routine.day !== day) { routine.runsLeft = routine.runsPerDay; routine.day = day; }
   }
 
-  /** The runs made while Trace was away; running ones are listed too, and again until they end and are forgotten. */
-  fired(): FiredRun[] { return [...this.records.values()]; }
+  /** The runs made while Trace was away, oldest first, up to `max` bytes of JSON; running ones are listed too, and again until they end and are forgotten. */
+  fired(max = FIRED_PAGE_BYTES): FiredRun[] {
+    const page: FiredRun[] = []; let bytes = 2;
+    for (const record of this.records.values()) { const size = Buffer.byteLength(JSON.stringify(record)) + 1; if (page.length && bytes + size > max) break; page.push(record); bytes += size; }
+    return page;
+  }
   /** Trace saved these: ended ones leave the list. */
   forget(ids: string[]) { for (const id of ids) { const record = this.records.get(id); if (record && (record.missed || record.endedAt)) this.records.delete(id); } }
   /**

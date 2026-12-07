@@ -188,7 +188,7 @@ runner that says so:
 | Kind | From | Meaning |
 |---|---|---|
 | `routines` (21) | Trace | the whole table (replaces the last) |
-| `fired` (22) | Trace → runner → Trace | empty: answered with the records of runs started while Trace was away. `{ forget: [ids] }`: drop those ended records once Trace saved them |
+| `fired` (22) | Trace → runner → Trace | empty: answered with the records of runs started while Trace was away, oldest first, at most 4 MB of JSON at a time (`FIRED_PAGE_BYTES`; all at once passed a frame's 16 MB with many large outputs, and the connection was cut). `{ forget: [ids] }`: drop those ended records once Trace saved them; the next answer has the next page. A record Trace already saved (a forget that did not arrive) is only forgotten again, not told twice |
 
 At every tick of its own clock Trace first collects `fired`, saves each as a run record (its answer read as a fresh
 run's, section 4.2), advances each routine's `checkedAt` to the runner's, has it forget them, then queues what is due

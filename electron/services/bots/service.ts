@@ -166,7 +166,9 @@ export class BotService {
     this.stop(); this.halted = true; const runner = this.host.runner(); if (!runner) return;
     await this.serial(async () => {
       try {
-        const { runs, forget } = await runner.firedRoutines(); const saved = this.collect(runs); forget(saved);
+        // A page at a time (FIRED_PAGE_BYTES): until a page brings nothing more to save.
+        let runs: FiredRun[] = []; let saved: string[] = [];
+        for (let page = 0; page < 50; page++) { const read = await runner.firedRoutines(); runs = read.runs; saved = this.collect(runs); read.forget(saved); if (!saved.length) break; }
         for (const fired of runs.filter((item) => !saved.includes(item.id))) this.record({ id: fired.id, botId: fired.botId, routineId: fired.routineId, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false }, { result: 'failed', where: 'runner', note: 'Stopped: you chose Stop all channels and quit.', endedAt: this.now().toISOString() });
       } catch { /* The runner's records are read again when Trace next opens. */ }
       await runner.setRoutines([], false, true).catch(() => false);
@@ -461,6 +463,8 @@ export class BotService {
     for (const fired of runs) {
       let bot: Bot; try { bot = this.store.bot(fired.botId); } catch { saved.push(fired.id); continue; }
       const routine = bot.routines.find((item) => item.id === fired.routineId); if (!routine) { saved.push(fired.id); continue; }
+      // Saved already (the runner did not hear the forget, or sent it again): not told twice, only forgotten again.
+      const known = this.store.runs(bot.id).find((run) => run.id === fired.id); if (known?.endedAt && known.where === 'runner' && known.result !== 'running') { saved.push(fired.id); continue; }
       this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: Date.parse(fired.checkedAt) > Date.parse(current.checkedAt) ? fired.checkedAt : current.checkedAt, ...(fired.pausedUntil ? { pausedUntil: fired.pausedUntil } : {}) }));
       const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false };
       // Only from a runner of a Trace before missed runs always caught up.

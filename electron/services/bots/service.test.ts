@@ -188,6 +188,17 @@ describe('BotService', () => {
     runner.table = null; await service.quitting(); expect(runner.table![0].checkedAt).toBe('2026-12-07T13:00:20.000Z');
   });
 
+  it('saves a run the runner sends again only once: no second note, notice or memory', async () => {
+    const { service, runner, runnerOn, notices, notes } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    const fired: FiredRun = { id: '11111111-1111-4111-8111-111111111111', routineId: routine.id, botId: bot.id, at: '2026-12-07T13:00:00.000Z', checkedAt: '2026-12-07T13:00:10.000Z', startedAt: '2026-12-07T13:00:10.000Z', endedAt: '2026-12-07T13:01:00.000Z', exitCode: 0, output: '{"type":"result","result":"Done while away.","is_error":false}' };
+    // The forget was lost (the connection dropped): the runner sends it again at the next tick.
+    runner.fired.push(fired); await service.tick(); runner.fired.push({ ...fired }); await service.tick();
+    expect(runner.forgotten).toEqual([fired.id, fired.id]); expect(notices).toHaveLength(1); expect(notes).toHaveLength(1);
+    expect(service.store.runs(bot.id).filter((run) => run.id === fired.id)).toHaveLength(1);
+  });
+
   it('on Stop all channels and quit, saves the runner’s runs, marks one still going as stopped, and has the runner stop', async () => {
     const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
     const stops: boolean[] = []; const real = runner.setRoutines; runner.setRoutines = async (table: RunnerRoutine[], _start?: boolean, stop?: boolean) => { stops.push(Boolean(stop)); return real(table); };
