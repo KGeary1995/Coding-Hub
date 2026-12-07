@@ -110,11 +110,14 @@ describe('engines switched off, and Hermes Agent', () => {
     await manager.close();
   });
   it('runs Hermes only once its agent is added and turned on here, and lists it only where it is installed', async () => {
-    let added = false; let installed = true; const inspect = vi.fn(async (provider: AccountProvider) => discovery(provider, provider !== 'hermes' || installed));
-    const manager = new AccountLoginManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, inspect, spawn: vi.fn(), openGuide: async () => {}, hermes: () => added });
+    let added = false; let installed = true; const inspect = vi.fn(async (provider: AccountProvider, _env?: Record<string, string>, _program?: unknown) => discovery(provider, provider !== 'hermes' || installed));
+    // The program the person confirmed for the agent (as plan limits use), not whichever hermes PATH finds first.
+    const confirmed = { file: '/opt/hermes/bin/hermes', prefixArgs: [], extraEnv: {}, displayPath: '/opt/hermes/bin/hermes' };
+    const manager = new AccountLoginManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, inspect, spawn: vi.fn(), openGuide: async () => {}, hermes: async () => added ? confirmed : null });
     const listed = async () => ((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider);
     expect(await listed()).toEqual(['claude', 'codex', 'gemini', 'github']); expect(inspect.mock.calls.some(([provider]) => provider === 'hermes')).toBe(false);
     added = true; expect(await listed()).toEqual(['claude', 'codex', 'gemini', 'github', 'hermes']);
+    expect(inspect.mock.calls.find(([provider]) => provider === 'hermes')?.[2]).toBe(confirmed);
     installed = false; expect(await listed()).toEqual(['claude', 'codex', 'gemini', 'github']);
     await manager.close();
   });
