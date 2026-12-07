@@ -51,6 +51,15 @@ export async function openProjectFolder() {
   if (selected) openProject(selected);
 }
 
+/** The project menu's projects (from otherProjects), led by All projects; under it each says what picking it does. */
+export function projectMenuItems(withChannels: { folder: string; channels: number }[], rootDirectory: string | null, allProjects: boolean): MenuItem[] {
+  return [
+    ...(withChannels.length || allProjects ? [{ label: 'All projects', detail: allProjects && rootDirectory ? `On · pick to show only ${folderName(rootDirectory)}’s channels` : 'Show every project’s channels at once', icon: <Folder size={16} aria-hidden="true" />, current: allProjects, onSelect: () => setAllProjects(!allProjects) }] : []),
+    ...withChannels.map(({ folder, channels }) => { const open = allProjects && folder === rootDirectory;
+      return { label: folderName(folder), detail: `${!allProjects ? '' : open ? 'New channels start here · ' : 'Start new channels here · '}${channels ? `${channels} ${channels === 1 ? 'channel' : 'channels'}` : 'No channels'} · ${folder}`, icon: <Folder size={16} aria-hidden="true" />, current: open, onSelect: () => openProject(folder) }; }),
+  ];
+}
+
 /** The keycap and the name; it leads back to the workspace. */
 function Wordmark() {
   return <a className="tr-wordmark" href="#workspace" aria-label="Trace home" onClick={(event) => { event.preventDefault(); useWorkspaceStore.getState().setView('workspace'); }}>
@@ -74,14 +83,11 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   const allProjects = useAllProjects((state) => state.on); const project = projectLabel(rootDirectory, allProjects);
   // The project menu lists only the other projects with open channels (the owner's choice of 2026-12-07; the grid shows only
   // the active project's). Recent and other computers' projects are on Projects. Under All projects the open one is listed
-  // too: the button names none, and picking it shows only its channels again.
+  // too, as the one new channels start in (the button names none). Picking a project then only moves new channels there,
+  // and All projects itself turns it off (the owner's choice of 2026-12-07; until 1.62.0 picking a project did).
   const worktrees = useWorktrees((state) => state.list);
   const withChannels = otherProjects(channelsOf(sessions), rootDirectory, worktrees, allProjects);
-  const pickProject = openProject;
-  const recentItems: MenuItem[] = [
-    ...(withChannels.length || allProjects ? [{ label: 'All projects', detail: allProjects ? 'Every project’s channels are shown' : 'Show every project’s channels at once', icon: <Folder size={16} aria-hidden="true" />, current: allProjects, onSelect: () => setAllProjects(!allProjects) }] : []),
-    ...withChannels.map(({ folder, channels }) => ({ label: folderName(folder), detail: `${channels ? `${channels} ${channels === 1 ? 'channel' : 'channels'}` : 'No channels'} · ${folder}`, icon: <Folder size={16} aria-hidden="true" />, onSelect: () => pickProject(folder) })),
-  ];
+  const recentItems = projectMenuItems(withChannels, rootDirectory, allProjects);
   const toItems = (views: { view: NavigationView; label: string; icon: LucideIcon }[]): MenuItem[] => views.map(({ view, label, icon: Icon }) => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => setView(view) }));
   const advanced = useAdvanced();
   const insight = INSIGHT_VIEWS.find((item) => item.view === activeView);

@@ -3,7 +3,7 @@ import type { PlanLimits } from '../../../shared/plan-limits';
 import type { Session } from '../../../shared/types';
 import { useAllProjects, useWorktrees } from '../../state/projects';
 import { useWorkspaceStore } from '../../state/workspace-store';
-import { accountWarnings, jumpToChannel, planReading, scrollToTile } from './StatusBar';
+import { accountWarnings, jumpToChannel, planReading, scrollToTile, statusProject } from './StatusBar';
 
 const reading = (extra: Partial<PlanLimits> = {}): PlanLimits => ({ engine: 'claude', account: 'Default', windows: [], plan: null, checkedAt: '2026-11-18T10:00:00.000Z', error: null, ...extra });
 const window = (label: string, usedPercent: number) => ({ label, usedPercent, resets: null });
@@ -56,6 +56,14 @@ describe('how far a grid scrolls to show the channel a person jumps to', () => {
     expect(scrollToTile({ top: 772, bottom: 1672 }, view)).toBe(720);
     expect(scrollToTile({ top: 300, bottom: 1200 }, view)).toBe(248);
     expect(scrollToTile({ top: -100, bottom: 800 }, view)).toBe(-152);
+  });
+});
+
+describe('the project in the status bar', () => {
+  it('is the open project’s folder, and under All projects says it is where new channels start', () => {
+    expect(statusProject(null, false)).toBe('No project'); expect(statusProject(null, true)).toBe('No project');
+    expect(statusProject('C:\\Code\\SteelSeries-Claude-App', false)).toBe('SteelSeries-Claude-App');
+    expect(statusProject('/code/alpha/', true)).toBe('New channels: alpha');
   });
 });
 
