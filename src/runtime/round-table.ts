@@ -1,11 +1,12 @@
 import { MAX_CHANNELS } from '../../shared/schemas';
 import type { ChatImage, RoundTableState } from '../../shared/chat';
 import type { SeatEngine, Session } from '../../shared/types';
-import { BUILT_IN_PRESETS, checkSeats, leadingMentions, MAX_SEATS, mentionedEngine, mentionedSeats, mentionKey, savedSeats, seatNames, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
+import { BUILT_IN_PRESETS, checkSeats, leadingMentions, MAX_SEATS, mentionedEngine, mentionedSeats, savedSeats, seatNames, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
 import { createSession, fitTiles, hiddenSeats, seatsOf, useWorkspaceStore } from '../state/workspace-store';
 import { tableOpenFailed } from '../state/hierarchy-state';
-import { agentModels, choosesModels, lookOf, useAgentModels, useAgentStore } from '../state/agent-store';
-import type { AgentEntry } from '../../shared/agents';
+import { agentModels, lookOf, mentionedAgent, useAgentModels, useAgentStore } from '../state/agent-store';
+/** Kept in agent-store so the terminal's @name note (state/terminal-mentions.ts) reads it without loading this module. */
+export { mentionedAgent } from '../state/agent-store';
 import { matchModel, modelMatchProblem, modelSeatName } from '../../shared/hermes';
 export { hierarchyDetached, tableDetached } from '../state/hierarchy-state';
 import { checkPreset, leadIndex } from '../state/table-presets';
@@ -114,21 +115,6 @@ export const openRoundTable = (leadId: string): Promise<string | null> => {
   return openTable(leadId, { ...builtIn('discussion'), seats: [{ engine, model: '' }, { engine: engine === 'claude' ? 'codex' : 'claude', model: '' }] });
 };
 
-/**
- * The added agent a leading @name calls, and the model written after a dash (docs/hermes.md): "Hermes" or "HermesAgent"
- * is Hermes Agent on its default model, "Hermes-Opus-5.5" Hermes on the model "Opus-5.5" names. `agent` is the name as
- * typed (the seat is called "Hermes · Opus 5.5"). Only an agent that is turned on and chats; a model only for one whose
- * chat takes models. Null when the @name calls no such agent.
- */
-export function mentionedAgent(token: string, agents: readonly AgentEntry[]): { entry: AgentEntry; agent: string; model: string } | null {
-  const usable = agents.filter((agent) => agent.active && agent.look.chat); const named = (key: string) => usable.find((agent) => mentionKey(agent.look.name) === key || mentionKey(agent.id) === key);
-  const whole = named(mentionKey(token)); if (whole) return { entry: whole, agent: token, model: '' };
-  for (let at = token.indexOf('-'); at > 0; at = token.indexOf('-', at + 1)) {
-    const entry = named(mentionKey(token.slice(0, at))); const model = token.slice(at + 1).replace(/^-+/, '');
-    if (entry && model && choosesModels(entry)) return { entry, agent: token.slice(0, at), model };
-  }
-  return null;
-}
 /**
  * What a message's leading @names call: the seats to add, the first reason one cannot be (a model the agent does not
  * offer, or one that could be several), and the agents whose model lists are needed and not yet known (`needs`).

@@ -18,6 +18,7 @@ import { fetchDefinition } from './from-github';
 import { offeredModels } from '../chat/acp-stream';
 import { stopTree } from '../repository/process-tree';
 import { readyAgent, type ReadyAgent } from '../../../shared/agent-catalog';
+import { terminalModelArg } from '../../../shared/hermes';
 
 /**
  * Custom agents' store (docs/custom-agents.md): `agents/<id>.json` in Trace's storage, one definition per file, written
@@ -192,7 +193,7 @@ export function describeDefinition(definition: AgentDefinition, program: string)
   const lines = [`Program: ${program}`, `Always with: ${definition.program.args?.length ? commandLine(definition.program.args) : '(no arguments)'}`];
   if (definition.permissions) for (const level of ['ask', 'edits', 'full'] as const) lines.push(`${PERMISSION_NAMES[level]}: ${definition.permissions[level].length ? commandLine(definition.permissions[level]) : '(no arguments)'}`);
   else lines.push('Permissions: the program’s own settings (no arguments)');
-  if (definition.models?.arg) lines.push(`Model: ${commandLine(definition.models.arg)}`);
+  const modelArg = terminalModelArg(definition); if (modelArg) lines.push(`Model: ${commandLine([...modelArg])}`);
   if (definition.resume) lines.push(`Resume: ${commandLine(definition.resume.args)}`);
   if (definition.mcp && definition.mcp.format !== 'none') lines.push(`Shared memory and channel tools: ${definition.mcp.format === 'claude-json' ? commandLine(definition.mcp.args ?? []) : 'Codex-style --config mcp_servers.* arguments'}`);
   if (definition.instructions) lines.push(`Instructions: ${'args' in definition.instructions ? commandLine(definition.instructions.args) : `in ${definition.instructions.env}`}`);
@@ -267,7 +268,7 @@ export class CustomAgents implements SyncedAgents {
   choices(id: string): string[] { try { return [...new Set([...this.read(id)?.definition?.models?.choices ?? [], ...this.listed.get(id) ?? []])]; } catch { return []; } }
   /** What a phone's channel settings may offer for this agent: whether it takes a model and maps permission levels. */
   /** What a channel's settings offer: a chat (over ACP) always has the levels, and a model when the definition lists models; a terminal only what its arguments take. */
-  settings(id: string, chat = false): { models: boolean; permissions: boolean } { try { const definition = this.read(id)?.definition; return { models: Boolean(chat ? definition?.models && definition.acp : definition?.models?.arg), permissions: chat ? Boolean(definition?.acp) : Boolean(definition?.permissions) }; } catch { return { models: false, permissions: false }; } }
+  settings(id: string, chat = false): { models: boolean; permissions: boolean } { try { const definition = this.read(id)?.definition; return { models: Boolean(chat ? definition?.models && definition.acp : definition && terminalModelArg(definition)), permissions: chat ? Boolean(definition?.acp) : Boolean(definition?.permissions) }; } catch { return { models: false, permissions: false }; } }
   /** A saved agent's status signals, whether or not it is on (a run the background runner kept is read with them). */
   status(id: string): AgentDefinition['status'] | null { try { return this.read(id)?.definition?.status ?? null; } catch { return null; } }
   /** What a channel start needs: the confirmed definition and its program on this computer. */

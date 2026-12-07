@@ -3,7 +3,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import { DUTY_LABEL, isBuiltInPreset, MAX_PRESET_NAME, MAX_SEAT_INSTRUCTIONS, MAX_SEAT_NAME, MAX_SEATS, SEAT_DUTIES, type TableKind } from '../../../shared/table-seats';
 import { MAX_CHANNELS, MAX_MODEL_LENGTH } from '../../../shared/schemas';
 import { isAgentConfig, isChatRun, seatEngineOf, type SeatEngine } from '../../../shared/types';
-import { lookOf, refreshAgents, useAgentStore } from '../../state/agent-store';
+import { agentModels, choosesModels, lookOf, refreshAgents, useAgentModels, useAgentStore } from '../../state/agent-store';
 import type { CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
 import { openTable, seatRoom, changeSeats, startTable, tableSeats } from '../../runtime/round-table';
 import { workbench } from '../../runtime/workbench';
@@ -88,6 +88,10 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const directory = lead ? channelDirectory(lead, rootDirectory) : rootDirectory;
   const claudeIds = useHubStore((state) => state.catalog.claudeModels); const claudeSeatModels = useMemo<NamedModel[]>(() => claudeIds.map((id) => ({ id, name: modelLabel(id) })), [claudeIds]);
   const codexModels = useCodexModels(draft.seats.some((seat) => seat.engine === 'codex'), directory); const geminiModels = useGeminiModels(draft.seats.some((seat) => seat.engine === 'gemini'));
+  // A custom seat lists what its agent offers (`agent-models`: its own list, or its ACP models, as Hermes'), asked once per agent as @mentions ask; its definition's choices meanwhile.
+  const offered = useAgentModels((state) => state); const seatAgents = [...new Set(draft.seats.flatMap((seat) => seat.engine === 'custom' && seat.agent ? [seat.agent] : []))].join(' ');
+  useEffect(() => { for (const agent of agents) if (seatAgents.split(' ').includes(agent.id) && choosesModels(agent)) void agentModels(agent.id).catch(() => {}); }, [seatAgents, agents]);
+  const customModels = (agentId = ''): NamedModel[] => (offered[agentId] ?? agents.find((agent) => agent.id === agentId)?.definition?.models?.choices ?? []).map((model) => ({ id: model, name: model }));
   useEffect(() => {
     // Modal: focus moves in (the first field), Escape closes, and focus goes back to what opened it.
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null; dialog.current?.showModal();
@@ -138,7 +142,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
         {mode.type === 'chat' && <p className="ui-hint">This chat leads the table with its own agent and model{hierarchy ? ', as the builder' : ''}.</p>}
 
         <ol className="table-setup-seats" aria-label="Seats">
-          {draft.seats.map((seat, index) => { const base = `${id}-${seat.key}`; const label = `Seat ${index + 1}`; const why = modelProblem(seat.model); const list = seat.engine === 'codex' ? codexModels : seat.engine === 'gemini' ? geminiModels : seat.engine === 'custom' ? (agents.find((agent) => agent.id === seat.agent)?.definition?.models?.choices ?? []).map((model) => ({ id: model, name: model })) : claudeSeatModels;
+          {draft.seats.map((seat, index) => { const base = `${id}-${seat.key}`; const label = `Seat ${index + 1}`; const why = modelProblem(seat.model); const list = seat.engine === 'codex' ? codexModels : seat.engine === 'gemini' ? geminiModels : seat.engine === 'custom' ? customModels(seat.agent) : claudeSeatModels;
             return <li key={seat.key}><fieldset>
               <legend>{label}{seat.lead ? ' · leads the table' : ''}{seat.status && seat.status !== 'running' ? ` · ${seat.status}` : ''}</legend>
               <div className="table-setup-row">

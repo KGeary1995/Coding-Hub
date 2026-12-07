@@ -13,7 +13,7 @@ import { Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from '
 import { useAccountStore } from '../../state/account-store';
 import { LevelMeter } from '../LevelMeter';
 import { ENGINE_ICONS } from '../tile/engine-icons';
-import { channelProject, inActiveProject, useAllProjects, useWorktrees } from '../../state/projects';
+import { channelProject, folderName, inActiveProject, useAllProjects, useWorktrees } from '../../state/projects';
 import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
 import { useEngineUse } from '../../state/engine-use';
 
@@ -57,6 +57,12 @@ export function jumpToChannel(id: string) {
     if (tile && grid) grid.scrollTop += scrollToTile(tile.getBoundingClientRect(), grid.getBoundingClientRect());
   });
 }
+
+/**
+ * The status bar's project. Under All projects the project button names none, so this says it is where new channels
+ * start (the owner's choice of 2026-12-07: a folder name alone read as the project every channel was in).
+ */
+export const statusProject = (rootDirectory: string | null, all: boolean) => !rootDirectory ? 'No project' : all ? `New channels: ${folderName(rootDirectory)}` : folderName(rootDirectory);
 
 /** Nous Portal's usage windows (docs/hermes.md) include a day's: shown in the bar as Claude's 5-hour one is. */
 const SHORT: Record<string, string> = { Session: '5h', Day: 'day', Week: 'wk' };
@@ -153,7 +159,7 @@ export function StatusBar() {
   // The CLIs' logs are read every 15 s, and soon after Trace's own channels report usage.
   useEffect(() => { void refreshDayUsage(); const timer = setInterval(() => void refreshDayUsage(), 15000); return () => clearInterval(timer); }, []);
   useEffect(() => { const timer = setTimeout(() => void refreshDayUsage(), 2000); return () => clearTimeout(timer); }, [usage]);
-  const project = rootDirectory?.split(/[\\/]/).filter(Boolean).at(-1) ?? 'No project';
+  const allProjects = useAllProjects((state) => state.on); const project = statusProject(rootDirectory, allProjects);
   const channels = channelsOf(sessions);
   const jump = jumpToChannel;
   // shell.css counts the room the bar needs from the number of channels. An item with tr-sb-drop leaves whole when the bar

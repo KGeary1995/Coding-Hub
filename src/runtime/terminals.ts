@@ -17,6 +17,7 @@ import { clearTerminalTitle, setTerminalTitle } from '../state/channel-names';
 import { forgetChatsExcept } from '../state/chat-store';
 import { osc52Text, unwrapCopied, type CopiedRow } from './copy-text';
 import { inputPieces } from '../../shared/input-pieces';
+import { forgetTerminalInput, noteTerminalInput } from '../state/terminal-mentions';
 
 const MAC = /Mac/.test(navigator.userAgent);
 const WINDOWS = /Windows/.test(navigator.userAgent);
@@ -184,6 +185,8 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   terminal.onData((data) => {
     // Enter on its own is the person sending their message, and with it any images they attached.
     if (data === '\r') markPastedImagesSent(session.id);
+    // A line starting with @Hermes or @Codex seats an agent only in a chat: here the tile says so, and the line still goes to the CLI.
+    noteTerminalInput(session.id, data);
     void writeTerminal(session.id, data);
   });
   // The CLI's terminal title says what it is working on (Claude Code's task summary).
@@ -345,6 +348,6 @@ export function focusTerminal(id: string) {
 }
 export function releaseRemovedTerminals(ids: string[]) {
   const retained = new Set(ids);
-  for (const [id, entry] of terminals) if (!retained.has(id)) { setWebGL(entry, false); entry.terminal.dispose(); terminals.delete(id); forgetActivity(id); clearPastedImages(id); clearTerminalTitle(id); }
+  for (const [id, entry] of terminals) if (!retained.has(id)) { setWebGL(entry, false); entry.terminal.dispose(); terminals.delete(id); forgetActivity(id); clearPastedImages(id); clearTerminalTitle(id); forgetTerminalInput(id); }
   forgetChatsExcept(retained);
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildAcpLaunch, buildCustomLaunch, customLevel, firstRequestFits, takesTools } from './launch';
 import type { AgentDefinition } from '../../../shared/agent-definition';
+import { readyAgent } from '../../../shared/agent-catalog';
 import type { CustomChannelConfig } from '../../../shared/types';
 
 const aider: AgentDefinition = { schema: 1, id: 'aider', name: 'Aider', program: { command: 'aider', args: ['--no-auto-commits'] }, models: { arg: ['--model', '{model}'] }, permissions: { ask: [], edits: ['--yes-always'], full: ['--yes-always', '--no-git'] }, resume: { args: ['--chat', '{id}'] }, mcp: { format: 'claude-json', args: ['--mcp-config', '{file}'] }, instructions: { args: ['--append', '{text}'] }, env: { AIDER_CHECK_UPDATE: 'false' } };
@@ -57,5 +58,15 @@ describe('custom agent launch', () => {
     expect(() => buildCustomLaunch({ definition: { ...bare, models: { listArgs: ['models'] }, acp: { args: ['acp'] } }, config: config({ model: 'x' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/takes no model setting in its terminal/);
     expect(() => buildCustomLaunch({ definition: bare, config: config({ resumeId: 'c' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/can’t continue/);
     expect(() => buildCustomLaunch({ definition: aider, config: config({ model: '--yes' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/can’t be used/);
+  });
+  it('starts a Hermes terminal on the chosen ACP id with -m, from the catalog or a copy saved without models.arg', () => {
+    const saved = { ...readyAgent('hermes')!.definition, models: {} }; const hermes = (change: Partial<CustomChannelConfig>) => config({ agentId: 'hermes', ...change });
+    for (const definition of [readyAgent('hermes')!.definition, saved]) {
+      expect(buildCustomLaunch({ definition, config: hermes({ model: 'nous:openai/gpt-5.5', permissions: 'full', resumeId: 's-1' }), servers: {}, instructions: null, mcpFile: 'f' }).args).toEqual(['chat', '--cli', '--yolo', '-m', 'nous:openai/gpt-5.5', '--resume', 's-1']);
+      expect(buildCustomLaunch({ definition, config: hermes({}), servers: {}, instructions: null, mcpFile: 'f' }).args).toEqual(['chat', '--cli']);
+      expect(() => buildCustomLaunch({ definition, config: hermes({ model: '-z' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/can’t be used/);
+    }
+    // Another agent's copy with the same shape but another id gets no model argument.
+    expect(() => buildCustomLaunch({ definition: { ...saved, id: 'hermes-2' }, config: hermes({ model: 'nous:openai/gpt-5.5' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/takes no model/);
   });
 });

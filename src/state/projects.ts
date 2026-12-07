@@ -11,7 +11,10 @@ import { arrangeTiles, channelsOf, standArranged, useWorkspaceStore, type Layout
  * Trace reading a synced template would refuse a field it does not know): it is worked out from its binding.
  */
 export const useWorktrees = create<{ list: ManagedWorktree[]; loaded: boolean }>(() => ({ list: [], loaded: false }));
-/** All projects in the grid at once (the project menu's All projects; the owner's choice of 2026-11-25), until a project is picked. */
+/**
+ * All projects in the grid at once (the project menu's All projects; the owner's choice of 2026-11-25), until that item turns
+ * it off. Picking a project meanwhile keeps it on and only sets where new channels start (the owner's choice of 2026-12-07).
+ */
 export const useAllProjects = create<{ on: boolean }>(() => ({ on: false }));
 /**
  * Turns All projects on or off; every tile is laid out again, so the grid fits however many channels it then shows. Off,
@@ -27,8 +30,14 @@ function unfocusHidden() {
 }
 // Once the worktrees are known, which channels show is known: a channel restored maximised but hidden is not kept so.
 useWorktrees.subscribe((state, previous) => { if (state.loaded && !previous.loaded) unfocusHidden(); });
-/** Opens a project, ending All projects even when it is the one open (setRootDirectory's own change ends it otherwise). */
-export function openProject(directory: string) { if (useAllProjects.getState().on) setAllProjects(false); useWorkspaceStore.getState().setRootDirectory(directory); }
+/**
+ * Opens a project. Under All projects every channel still shows, so only where new channels start changes: the grid's
+ * layout and a maximised channel stay (opening a project lays the grid out afresh otherwise, as the channels shown change).
+ */
+export function openProject(directory: string) {
+  const state = useWorkspaceStore.getState(); const kept = useAllProjects.getState().on ? { tiles: state.tiles, focusedSessionId: state.focusedSessionId } : null;
+  state.setRootDirectory(directory); if (kept) useWorkspaceStore.setState(kept);
+}
 /** A folder's last part: the name a project goes by in the project menu. */
 export const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolean).at(-1) ?? directory;
 /** What the project button says: All projects while every project's channels show (it named the open one, 1.48.0). */
@@ -63,8 +72,9 @@ export function otherProjects(channels: Session[], rootDirectory: string | null,
  * another project settles it again (`settled` null: worked out from the rule above).
  */
 export const useShownChannels = create<{ settled: { known: string[]; shown: string[] } | null }>(() => ({ settled: null }));
-// A project opened any way (the menu, Change project, Projects, a clone) also ends All projects.
-useWorkspaceStore.subscribe((state, previous) => { if (state.rootDirectory !== previous.rootDirectory) { useShownChannels.setState({ settled: null }); useAllProjects.setState({ on: false }); } });
+// A project opened any way (the menu, Change project, Projects, a clone) settles it again; All projects stays as it is (until
+// 1.62.0 it ended), and while it is on nothing settles: turning it off settles it for the project open then.
+useWorkspaceStore.subscribe((state, previous) => { if (state.rootDirectory !== previous.rootDirectory) useShownChannels.setState({ settled: null }); });
 /** The channels shown: by the rule once, then as settled (new channels shown). Settles it when it is not. */
 export function shownChannels(channels: Session[], rootDirectory: string | null, worktrees: readonly ManagedWorktree[]): Session[] {
   const settled = useShownChannels.getState().settled;
