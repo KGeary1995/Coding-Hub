@@ -17,8 +17,9 @@
 .view-failed strong { font: var(--tr-t-heading); color: var(--tr-danger); }
 
 /* ---------- Top bar ---------- */
-/* No line under it: the bar's fill sets it off (Higher contrast draws the line, below). */
-.tr-topbar { height: var(--tr-topbar-h); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid transparent; background: var(--tr-panel); }
+/* No line under it: the bar's fill sets it off. Higher contrast draws the line as an inset shadow (below), not a border:
+   a 1 px border left the tabs' box 43 px tall for 44 px tabs, so it clipped the chosen tab's 2 px line to 1 px. */
+.tr-topbar { height: var(--tr-topbar-h); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--tr-panel); }
 /* Controls keep their size. When the bar runs out of room (linked computers add tabs), the command field gives way
    first, then the project name; only after both do the tabs, which then scroll sideways instead of being cut off. */
 .tr-topbar > * { flex: none; }
@@ -341,7 +342,9 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4); }
 /* A linked computer's tab needs the room of those labels sooner. */
 @container shell (max-width: 1440px) { .tr-topbar:has(.tr-computer-tab) .tr-wide-label { display: none; } }
 /* Higher contrast (Settings > Display): the bars' edges and their quietest words come up. */
-[data-contrast="high"] :is(.tr-topbar, .tr-statusbar, .tr-toast) { border-color: var(--tr-line-strong); }
+[data-contrast="high"] :is(.tr-statusbar, .tr-toast) { border-color: var(--tr-line-strong); }
+/* The chosen tab's line is drawn over this one, so it keeps its 2 px along the bar's foot. */
+[data-contrast="high"] .tr-topbar { box-shadow: inset 0 -1px 0 var(--tr-line-strong); }
 [data-contrast="high"] :is(.tr-statusbar, .tr-sb-tokens, .tr-sb-window small, .tr-statusbar .storage-status, .tr-sb-inner > svg, .command-trigger) { color: var(--tr-fg); }
 [data-contrast="high"] button.tr-sb-cell:not(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limit)), :is(.warning, .critical) > .tr-sb-today-button) { border-color: var(--tr-line-strong); }
 [data-contrast="high"] :is(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button)) { color: var(--tr-fg-strong); }
