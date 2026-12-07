@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { IPty } from 'node-pty';
 import type { AccountEvent, AccountProvider } from '../../../shared/accounts';
 import { AccountLoginManager } from './account-login-manager';
-import { githubAuthentication, hermesSignIn, LOGIN_ARGUMENTS } from './account-connections';
+import { githubAuthentication, hermesProvider, hermesSignIn, hermesWarning, LOGIN_ARGUMENTS } from './account-connections';
 class FakePty {
   pid = 99999999; data = (_value: string) => {}; exit = (_value: { exitCode: number }) => {};
   write = vi.fn(); resize = vi.fn(); kill = vi.fn(() => queueMicrotask(() => this.exit({ exitCode: 1 })));
@@ -128,5 +128,13 @@ describe('engines switched off, and Hermes Agent', () => {
     const status = '┌──┐\n│  ☤ Hermes Agent Status  │\n└──┘\n\n  Model:        anthropic/claude-opus-4.6\n  Provider:     AWS Bedrock\n  Providers:    Nous Portal, AWS Bedrock, Anthropic\n  Gateway:      ✓ running\n  Platforms:    none configured\n  Jobs:         0\n';
     expect(hermesSignIn(status)).toEqual({ state: 'authenticated', message: 'Hermes is signed in to Nous Portal, AWS Bedrock, Anthropic. It uses anthropic/claude-opus-4.6 through AWS Bedrock; change it with hermes model.' });
     expect(hermesSignIn('  Model:        (not set)\n  Platforms:    none configured\n')).toMatchObject({ state: 'unknown', message: expect.stringContaining('hermes portal') });
+  });
+  it('says what hermes status --full reports wrong with the sign-in: Nous Portal credits, and a model run through Bedrock', () => {
+    // The entitlement line as Hermes Agent 0.23.6 words it (nous_account.py), under its Nous Tool Gateway section.
+    const full = '◆ Environment\n  Model:        anthropic/claude-opus-4.6\n  Provider:     AWS Bedrock\n\n◆ Nous Tool Gateway\n  Your Nous Portal account has no usable paid credits, so managed web, image, TTS, STT, browser, and Modal tools is unavailable. Add credits or update billing at https://portal.nousresearch.com/billing.\n';
+    const warning = hermesWarning(full)!;
+    expect(warning).toMatch(/^Hermes says: Your Nous Portal account has no usable paid credits, so managed web/); expect(warning).toMatch(/runs through AWS Bedrock\. If its chats fail asking for pip install "botocore\[crt\]"/);
+    expect(hermesProvider(full)).toBe('AWS Bedrock');
+    expect(hermesWarning('  Provider:     Nous Portal\n  Nous Portal   ✓ managed tools available\n')).toBeNull();
   });
 });

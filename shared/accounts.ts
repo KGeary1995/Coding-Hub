@@ -19,6 +19,8 @@ export interface AccountConnection {
   message: string;
   canLogin: boolean;
   checkedAt: string;
+  /** A problem the CLI reports with a working sign-in (Hermes: Nous Portal credits used up, or a provider it cannot reach), shown under the account. */
+  warning?: string;
 }
 export type AccountRequest = { action: 'status'; profileId?: string } | { action: 'profile-list' } | { action: 'labels' } | { action: 'profile-create'; name: string } | { action: 'profile-rename'; profileId: string; name: string } | { action: 'login'; provider: AccountProvider; profileId?: string; cols: number; rows: number } | { action: 'stop'; runId?: string } | { action: 'write'; runId: string; data: string } | { action: 'resize'; runId: string; cols: number; rows: number } | { action: 'install-guide'; provider: AccountProvider };
 export interface AccountLogin { profileId?: string; runId: string; provider: AccountProvider }

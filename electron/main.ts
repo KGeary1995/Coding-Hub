@@ -178,7 +178,7 @@ const dayUsage = new DayUsage(() => [{ engine: 'claude' as const, root: process.
   () => geminiHome(), () => hermesInUse() ? hermesHome() : null);
 /** Whether Hermes Agent (the ready-made custom agent `hermes`) is added and turned on here: only then does Trace read its files or run it by itself. */
 function hermesInUse() { try { return Boolean(customAgents?.looks().some((look) => look.id === HERMES_ID)); } catch { return false; } }
-const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse());
+const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), async (env) => hermesInUse() && customAgents ? (await customAgents.launchable(HERMES_ID, env)).executable : null);
 const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: () => hermesInUse(), profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);

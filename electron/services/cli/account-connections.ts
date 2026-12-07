@@ -26,6 +26,20 @@ export function hermesSignIn(output: string): Pick<AccountConnection, 'state' | 
   if (providers && !/^none\b/i.test(providers)) return { state: 'authenticated', message: `Hermes is signed in to ${providers}.${model ? ` It uses ${model}${provider ? ` through ${provider}` : ''}; change it with hermes model.` : ''}` };
   return { state: 'unknown', message: 'Hermes did not say it is signed in to a provider. Connect runs hermes portal to sign in to Nous Portal (or run hermes setup in a terminal).' };
 }
+/**
+ * A problem `hermes status --full` reports with the sign-in (Hermes Agent 0.23.6): Nous Portal's entitlement lines
+ * (nous_account.py: no usable paid credits, credits exhausted, paused, a plan without paid access, no subscription), as
+ * Hermes words them, and, when its model runs through AWS Bedrock, what a failing Bedrock chat asks for. Null when none.
+ */
+export function hermesWarning(full: string, provider = hermesProvider(full)): string | null {
+  const lines = full.split(/\r?\n/).map((line) => line.trim());
+  const nous = lines.find((line) => /Nous Portal (account has no|credits are exhausted|access is paused|plan does not include)|current Nous Portal plan does not include|no active subscription or usable credits/i.test(line));
+  const said = nous ? `Hermes says: ${nous.slice(0, 400)}` : '';
+  const bedrock = /bedrock/i.test(provider) ? `Hermes' model runs through AWS Bedrock. If its chats fail asking for pip install "botocore[crt]", that is Hermes' own Python missing a package: run hermes model to pick another provider (Nous Portal), or install it into Hermes.` : '';
+  return [said, bedrock].filter(Boolean).join(' ') || null;
+}
+/** The provider line of `hermes status` ("Provider:     AWS Bedrock"), or empty. */
+export const hermesProvider = (status: string) => /^\s*Provider:[ \t]*(.+)$/m.exec(status)?.[1]?.trim().slice(0, 100) ?? '';
 export function githubAuthentication(stdout: string, stderr: string, exitCode: number | null): AccountConnection['state'] {
   // gh lists every stored account; judge only the active one so a stale secondary token does not mask a working login.
   const all = stdout + '\n' + stderr; const blocks = all.split(/\n(?=\s*[✓X!]\s)/); const active = blocks.find((block) => /active account:\s*true/i.test(block));
@@ -58,8 +72,9 @@ export async function inspectAccount(provider: AccountProvider, environment?: Re
       connection.message = connection.state === 'authenticated' ? 'GitHub CLI reports a configured login for github.com.' : connection.state === 'not-authenticated' ? 'Sign in to GitHub using its browser login flow.' : 'GitHub authentication could not be verified. Check connectivity or sign in again.';
       connection.canLogin = /^\s*auth\b/m.test(helpText);
     } else if (provider === 'hermes') {
-      const result = await probeCLI(executable, ['status'], env);
+      const [result, full] = await Promise.all([probeCLI(executable, ['status'], env), probeCLI(executable, ['status', '--full'], env)]);
       Object.assign(connection, result.timedOut ? { state: 'unknown', message: 'Hermes did not answer hermes status in time. Refresh to try again.' } : hermesSignIn(result.stdout));
+      const warning = result.timedOut ? null : hermesWarning(full.stdout, hermesProvider(result.stdout)); if (warning) connection.warning = warning;
       connection.canLogin = /^\s*portal\b/m.test(helpText);
     } else {
       // The version decides whether agy can answer /usage itself (discovery's GEMINI_USAGE_COMMAND); without it Gemini stayed unknown.
