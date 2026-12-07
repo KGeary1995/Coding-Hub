@@ -104,10 +104,27 @@ describe('signed webhooks', () => {
     now += 6 * 60_000; expect(gate.check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 401 });
   });
 
-  it('limits each routine to 30 a minute', () => {
-    const gate = new WebhookGate(() => 1_765_000_000_000); const body = Buffer.from('x');
-    for (let i = 0; i < 30; i++) gate.check('r', null, '1', 'x', body);
-    expect(gate.check('r', null, '1', 'x', body)).toEqual({ status: 429 }); expect(gate.check('other', null, '1', 'x', body)).toEqual({ status: 401 });
+  it('limits each routine to 30 signed requests a minute; unsigned ones do not use them up', () => {
+    const now = 1_765_000_000_000; const gate = new WebhookGate(() => now); const ts = String(now / 1000);
+    for (let i = 0; i < 100; i++) expect(gate.check('r', 'secret', ts, 'sha256=bad', Buffer.from(String(i)))).toEqual({ status: 401 });
+    for (let i = 0; i < 30; i++) { const body = Buffer.from(`ok ${i}`); expect(gate.check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 200, duplicate: false }); }
+    const body = Buffer.from('one more'); expect(gate.check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 429 });
+    expect(gate.check('other', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 200, duplicate: false });
+  });
+
+  it('admits 600 requests a minute of any kind before anything is read', () => {
+    let now = 1_765_000_000_000; const gate = new WebhookGate(() => now);
+    for (let i = 0; i < 600; i++) expect(gate.admit()).toBe(true);
+    expect(gate.admit()).toBe(false); now += 61_000; expect(gate.admit()).toBe(true);
+  });
+
+  it('remembers a signature across a restart, for its 10 minutes', () => {
+    let now = 1_765_000_000_000; let kept: Record<string, number> = {}; const store = { load: () => kept, save: (seen: Record<string, number>) => { kept = { ...seen }; } };
+    const body = Buffer.from('{"deploy":"done"}'); const ts = String(now / 1000);
+    expect(new WebhookGate(() => now, store).check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 200, duplicate: false });
+    // Trace started again two minutes later: the same request is a duplicate.
+    now += 2 * 60_000; expect(new WebhookGate(() => now, store).check('r', 'secret', ts, sign('secret', ts, body), body)).toEqual({ status: 200, duplicate: true });
+    now += 9 * 60_000; expect(new WebhookGate(() => now, store).check('r', 'secret', String(now / 1000), sign('secret', String(now / 1000), body), body)).toEqual({ status: 200, duplicate: false });
   });
 
   it('is served by the phone server before any device key, with the raw body, and refuses Funnel', async () => {

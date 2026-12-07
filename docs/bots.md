@@ -295,9 +295,11 @@ GitHub's own webhooks cannot reach it, which is why GitHub events are polled (5.
   sync.
 - **Signature:** `X-Trace-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<raw body>">` and `X-Trace-Timestamp:
   <unix seconds>`, compared with `timingSafeEqual`. A timestamp more than 5 minutes from now is refused (replay).
-- **Duplicates:** the signature is remembered for 10 minutes; the same one again answers 200 with `duplicate: true` and
-  fires nothing.
-- **Limits:** body at most 64 KB, JSON or text; 30 requests a minute per routine and 120 per minute in all, then 429.
+- **Duplicates:** the signature is remembered for 10 minutes, in `bot-webhooks-seen.json` too, so a replay inside the
+  5-minute window is caught after a restart; the same one again answers 200 with `duplicate: true` and fires nothing.
+- **Limits:** body at most 64 KB, JSON or text; 600 requests a minute of any kind, counted before the routine's secret or
+  the bots are read from disk; then the signature; then 30 signed requests a minute per routine and 120 per minute in
+  all, so requests without the secret cannot use up a routine's; past any of them, 429.
 - **Before anything else:** the route is matched before the device-key check, but after the Host and Funnel checks; an
   unknown routine, a paused one and a bad signature all answer the same 401, so the route does not tell which
   routines exist.

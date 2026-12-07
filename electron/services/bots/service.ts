@@ -13,6 +13,7 @@ import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { freshArgs, readFresh, type FreshResult } from './fresh';
 import { botInputSchema, BotStore, routineInputSchema } from './store';
 import { WebhookGate, type WebhookVerdict } from './webhook';
+import { load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
 
 export interface SealedSpawn { file: string; args: string[]; cwd: string; env: Record<string, string>; stdin: string }
@@ -72,6 +73,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-runs'), botId: z.uuid() }).strict(),
 ]);
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
+const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string().max(200), z.number());
 
 interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number }
 interface Active { runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void }
@@ -87,7 +89,10 @@ export class BotService {
   private timer: ReturnType<typeof setInterval> | null = null; private ticking = false; private sealedAt = 0; private sealing: Promise<void> | null = null;
   /** Each runner-eligible routine's sealed spawn (prepared every 10 minutes, or after a change); the rest of its row is read from the store each time it is sent. */
   private spawns: Map<string, SpawnRequest> | null = null;
-  constructor(root: string, private host: BotHost, private now = () => new Date()) { this.store = new BotStore(root, now); }
+  constructor(root: string, private host: BotHost, private now = () => new Date()) {
+    this.store = new BotStore(root, now);
+    this.gate = new WebhookGate(() => this.now().getTime(), { load: () => load(root, SEEN_FILE, seenSchema, {}), save: (seen) => save(root, SEEN_FILE, seen) });
+  }
   /** A run is being delivered or a fresh run goes on in Trace: updates and backups wait (AGENTS.md rule 9). */
   get running() { return [...this.active.values()].some((item) => item.where === 'fresh') || this.delivering > 0 || this.opening.size > 0; }
   private delivering = 0; private starting = new Set<string>();
@@ -156,12 +161,15 @@ export class BotService {
   }
 
   // ---- Firing ----
-  private gate = new WebhookGate(() => this.now().getTime());
+  /** Signatures seen are kept beside bots.json for their 10 minutes, so a replay inside the 5-minute window is a duplicate after a restart too. */
+  private gate: WebhookGate;
   /**
    * A signed webhook for a routine (docs/bots.md, section 5.3). An unknown, paused or badly signed one answers 401 alike;
    * a good one fires its routine with the body as untrusted details.
    */
   webhook(routineId: string, timestamp: string | undefined, signature: string | undefined, body: Buffer): WebhookVerdict {
+    // A flood is turned away before the routine's secret and the bots are read from disk.
+    if (!this.gate.admit()) return { status: 429 };
     const owner = this.store.secretOf(routineId); let live = false;
     if (owner) try { const data = this.store.data(); const bot = (data.bots as Bot[]).find((item) => item.id === owner.botId); const routine = bot?.routines.find((item) => item.id === routineId); live = Boolean(bot && routine && routine.trigger.kind === 'webhook' && !routine.paused && !bot.paused && !data.pausedAll); } catch { live = false; }
     const verdict = this.gate.check(routineId, live && owner ? owner.secret : null, timestamp, signature, body);
