@@ -66,8 +66,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       // any real ones set aside meanwhile): each chip is drawn and none reaches past the bar's end, at every size.
       const plans = await page.evaluate(() => {
         const footer = document.querySelector('.app-statusbar'); const real = [...footer.querySelectorAll('.tr-sb-plan')]; for (const chip of real) chip.style.display = 'none';
-        const meter = (level, lit) => `<span class="ui-level ${level} tr-sb-meter" aria-hidden="true">${'<i class="on"></i>'.repeat(lit)}${'<i></i>'.repeat(6 - lit)}</span>`;
-        const chip = (engine, name) => `<button class="tr-sb-cell tr-sb-plan" data-smoke><svg class="tr-sb-engine tr-state ${engine}" width="12" height="12"></svg><span class="tr-sb-plan-name">${name}</span><span class="tr-sb-window ok"><small>5h</small>${meter('ok', 3)} 42%</span><span class="tr-sb-window critical worst"><small>wk</small>${meter('critical', 6)} 100%</span></button>`;
+        const meter = (level, lit) => `<span class="ui-level ${level} tr-sb-meter" aria-hidden="true">${'<i class="on"></i>'.repeat(lit)}${'<i></i>'.repeat(5 - lit)}</span>`;
+        const chip = (engine, name) => `<button class="tr-sb-cell tr-sb-plan" data-smoke><svg class="tr-sb-engine tr-state ${engine}" width="12" height="12"></svg><span class="tr-sb-plan-name">${name}</span><span class="tr-sb-window ok"><small>5h</small>${meter('ok', 3)} 42%</span><span class="tr-sb-window critical worst"><small>wk</small>${meter('critical', 5)} 100%</span></button>`;
         footer.querySelector('.tr-sb-today').insertAdjacentHTML('afterend', chip('claude', 'Claude') + chip('codex', 'Codex') + chip('gemini', 'Gemini'));
         // The widest a chip gets: a named account in use near its cap after the default login's limits, and the mark of a
         // failed check (StatusBar draws both inside the chip, after its limits).
@@ -84,6 +84,19 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       assert.ok(bounds.tiles.every((tile) => tile.width > 200 && tile.height >= 220 && tile.share >= 0.45), `tiles at ${width}px / ${scale}%: ${JSON.stringify(bounds.tiles)}`);
       if (process.env.CODING_HUB_DESIGN_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CODING_HUB_DESIGN_SCREENSHOTS, `hub-${width}-${scale}.png`) });
     }
+    // The view in the top bar is marked by a 2 px accent line along the bar's foot, whole, and the tabs do not scroll
+    // up and down: a 1 px border under the bar once left their box a pixel short and clipped the line to 1 px. In Higher
+    // contrast that line is the only mark of the view, so it is checked there too.
+    const tabLine = await page.evaluate(() => {
+      const root = document.documentElement; const before = root.dataset.contrast; const read = () => {
+        const bar = document.querySelector('.tr-topbar').getBoundingClientRect(); const tabs = document.querySelector('.tr-tabs'); const tab = tabs.querySelector('button.active');
+        const box = tab.getBoundingClientRect(); const shown = tabs.getBoundingClientRect();
+        return { line: getComputedStyle(tab).boxShadow, tabBottom: box.bottom, shownBottom: shown.bottom, barBottom: bar.bottom, scrolls: tabs.scrollHeight > tabs.clientHeight };
+      };
+      root.dataset.contrast = 'normal'; const normal = read(); root.dataset.contrast = 'high'; const high = read(); root.dataset.contrast = before ?? 'normal';
+      return { normal, high };
+    });
+    for (const [mode, tab] of Object.entries(tabLine)) assert.ok(/0px -2px 0px 0px inset/.test(tab.line) && !tab.scrolls && Math.abs(tab.tabBottom - tab.barBottom) < 0.5 && Math.abs(tab.shownBottom - tab.barBottom) < 0.5, `the chosen tab's 2 px line along the bar's foot (${mode} contrast): ${JSON.stringify(tab)}`);
     await page.getByRole('button', { name: 'Show explorer', exact: true }).click();
     await page.waitForSelector('.workspace-explorer');
     await page.getByRole('button', { name: 'Hide explorer', exact: true }).click();

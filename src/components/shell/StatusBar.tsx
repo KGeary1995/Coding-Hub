@@ -117,7 +117,7 @@ function PlanLimitCells() {
     return <button key={engine} className={`tr-sb-cell tr-sb-plan ${stale ? 'stale' : ''}`} title={title} onClick={() => useWorkspaceStore.getState().setView('usage')}>
       {/* The engine's own mark, as on its tiles: a shape as well as a colour, so the chip still says whose limits these are when its name has left. */}
       <EngineIcon className={`tr-sb-engine tr-state ${engine}`} size={12} aria-hidden="true" /><span className="tr-sb-plan-name">{PLAN_NAME[engine]}</span>
-      {shown.length ? shown.map((window, index) => <span key={window.label} className={`tr-sb-window ${limitLevel(window.usedPercent)} ${index === kept ? 'worst' : ''}`}><small>{SHORT[window.label] ?? window.label}</small><LevelMeter className="tr-sb-meter" percent={window.usedPercent} segments={6} decorative /> {Math.round(window.usedPercent)}%</span>) : <span className="tr-sb-window worst">no data</span>}
+      {shown.length ? shown.map((window, index) => <span key={window.label} className={`tr-sb-window ${limitLevel(window.usedPercent)} ${index === kept ? 'worst' : ''}`}><small>{SHORT[window.label] ?? window.label}</small><LevelMeter className="tr-sb-meter" percent={window.usedPercent} segments={5} decorative /> {Math.round(window.usedPercent)}%</span>) : <span className="tr-sb-window worst">no data</span>}
       {warnings.map(({ account, window }) => <span key={account} className={`tr-sb-account ${limitLevel(window.usedPercent)}`}>{account} {Math.round(window.usedPercent)}%</span>)}
       {stale && <TriangleAlert className="tr-sb-stale" size={12} aria-label="Last check failed" />}
     </button>;

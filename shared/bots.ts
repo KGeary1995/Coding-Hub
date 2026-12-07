@@ -9,6 +9,14 @@ export const MAX_BOTS = 20; export const MAX_ROUTINES = 20; export const MAX_RUN
  */
 export const BOT_HOOK_PORT = 47824;
 export type BotAvatar = { kind: 'initial'; color: string } | { kind: 'image'; data: string };
+/**
+ * The colours a bot's initial can take, as saved (`avatar.color`). They are identifiers: each is drawn by its token,
+ * `--tr-avatar-<index>` in src/tokens.css, whose value may differ (the violet is lighter there, so the dark initial on
+ * it reaches 4.5:1). electron/services/bots/jobs-migration.ts repeats the list. A colour not in it is drawn as the first.
+ */
+export const BOT_COLORS: readonly string[] = ['#4f8cff', '#7c5cff', '#2bb673', '#e0a526', '#e05a4f', '#d4a64a', '#3aa7c9'];
+/** The class that draws a saved colour (`bot-tone-0` to `-6`, in src/styles/bots.css and phone/phone.css). */
+export const botTone = (color: string) => `bot-tone-${Math.max(0, BOT_COLORS.indexOf(color.toLowerCase()))}`;
 /** Gemini CLI runs only `task` routines: Trace has no Gemini chat channel (its channel is a terminal). */
 export type BotEngine = { engine: 'claude' | 'codex' | 'gemini'; model: string } | { engine: 'custom'; agent: string; model: string };
 export type BotFolder = { kind: 'project'; directory: string } | { kind: 'own' };

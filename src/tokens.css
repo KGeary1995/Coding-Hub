@@ -23,6 +23,8 @@
   --tr-line-strong: #6584c8;   /* overlay borders, hovered control: 3:1 against --tr-raised */
   --tr-tile-border: transparent; /* a channel tile's frame: none, the card's fill sets it off (#314c80 until December 2026) */
   --tr-card-line: transparent; /* a card's frame: none. Higher contrast draws both frames (below) */
+  --tr-well-line: var(--tr-line); /* a well that stands on the window, not in a card (a linked computer's screen, the phone's
+                                     terminal and shared screen): --tr-term is 1.01:1 on --tr-bg, so this edge (2.1:1) is its outline */
 
   /* text */
   --tr-fg-strong: #f4f7ff;     /* titles, values */
@@ -60,11 +62,14 @@
   --tr-edge-idle: #61708f;
 
   /* level meters: segments that light in the colour of the level, green, orange from 75%, red from 90%. An unlit segment
-     is 3:1 against every surface up to --tr-raised, so an empty meter still reads as a meter. */
+     is dark with a 1 px outline: the outline is 3:1 against every surface up to --tr-raised, so an empty meter still reads
+     as a meter, and the dark inside is 7.2:1 or more under every lit colour, so the level does not rest on hue alone (an
+     unlit fill of #66758f was 1.68:1 against red). */
   --tr-meter-ok: var(--tr-success);
   --tr-meter-warn: var(--tr-st-limit);
   --tr-meter-hot: var(--tr-danger);
-  --tr-meter-off: #66758f;
+  --tr-meter-off: var(--tr-term);
+  --tr-meter-off-line: #66758f;
   --tr-meter-gap: 2px;
 
   /* engines (channel colours) and the person, in a Round Table */
@@ -83,6 +88,17 @@
   --tr-account-2: oklch(0.74 0.12 255);
   --tr-account-3: oklch(0.78 0.12 10);
 
+  /* a bot's colour (BOT_COLORS in shared/bots.ts, saved as the identifiers there): a light fill under a dark initial,
+     4.5:1 or more on each (the white initial was 2.2:1 to 4.4:1) */
+  --tr-avatar-0: #4f8cff;
+  --tr-avatar-1: #8a6dff;      /* saved as #7c5cff, which is 4.4:1 under the dark initial */
+  --tr-avatar-2: #2bb673;
+  --tr-avatar-3: #e0a526;
+  --tr-avatar-4: #e05a4f;
+  --tr-avatar-5: #d4a64a;
+  --tr-avatar-6: #3aa7c9;
+  --tr-avatar-ink: var(--tr-on-light);
+
   /* diff: added and removed lines, on --tr-term */
   --tr-add: #7fe89c;
   --tr-del: #ff8c8c;
@@ -93,7 +109,10 @@
   /* type: Instrument Sans for the interface, titles and headline numbers; IBM Plex Mono for terminals, diffs, paths,
      commands, IDs and key hints. Both ship with the app (src/fonts). Numbers in the interface are Instrument Sans with
      tabular figures, not mono. Size and weight carry the hierarchy the borders used to. */
-  --tr-font-ui: "Instrument Sans", system-ui, sans-serif;
+  /* Instrument Sans is Latin only (343 code points, no Cyrillic or Greek): a letter it lacks is drawn by the next family
+     that has it. "Segoe UI" (every Windows, Cyrillic and Greek) comes first so Windows draws them alike in every locale,
+     where system-ui may be a CJK interface font; elsewhere system-ui (San Francisco, Roboto) has both. */
+  --tr-font-ui: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
   --tr-font-display: var(--tr-font-ui);  /* titles: the interface font at 600 and 700 (was Plus Jakarta Sans) */
   --tr-font-mono: "IBM Plex Mono", ui-monospace, monospace;
   /* The only sizes: 11, 12, 13, 14, 15, 18, 22, 28, 32. Titles of 22 px and more take letter-spacing: -0.01em. */
@@ -153,7 +172,7 @@
 /* Higher contrast (Settings > Display): tokens, not single rules, since later stylesheets draw the borders from them.
    Control outlines go from 3.4:1 to 7.3:1 on a card, the frames a flat card and tile go without come back at 5.4:1 on
    the window, and the dimmest marks (idle trace, drag handle, offline computer) become readable text. */
-:root[data-contrast="high"] { --tr-line-control: var(--tr-fg-dim); --tr-tile-border: var(--tr-line-strong); --tr-card-line: var(--tr-line-strong); --tr-fg-off: var(--tr-fg-faint); }
+:root[data-contrast="high"] { --tr-line-control: var(--tr-fg-dim); --tr-tile-border: var(--tr-line-strong); --tr-card-line: var(--tr-line-strong); --tr-well-line: var(--tr-line-strong); --tr-fg-off: var(--tr-fg-faint); }
 
 body { background: var(--tr-window); color: var(--tr-fg); font: var(--tr-t-body); -webkit-font-smoothing: antialiased; }
 :focus-visible { outline: var(--tr-focus); outline-offset: 2px; }

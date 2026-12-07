@@ -33,5 +33,6 @@ Snapshots from earlier versions. They are useful for the reasoning behind decisi
 | [audit-v1.7.1.md](audit-v1.7.1.md) | Code audit at 1.7.1 |
 | [models-stability-v1.7.2.md](models-stability-v1.7.2.md) | Codex model catalog and crash-recovery work in 1.7.2 |
 | [workflows-v1.6.md](workflows-v1.6.md), [workflows-v1.7.md](workflows-v1.7.md) | Workflow guides for 1.6 and 1.7 |
+| [design/proposals-2026-12/](design/proposals-2026-12/index.html) | The three directions for the December 2026 refinement, as mocks with screenshots: C (Midnight refined) with A's level meters was chosen on 2026-12-06 |
 | [design/trace/README.md](design/trace/README.md), [design/trace/design/](design/trace/design/) | The October 2026 Trace design hand-off and its prototypes: fonts, colours and look replaced by Midnight |
 | [design/trace/CLAUDE_CODE_PROMPT.md](design/trace/CLAUDE_CODE_PROMPT.md) | The prompt used to implement the redesign |

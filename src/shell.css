@@ -17,8 +17,9 @@
 .view-failed strong { font: var(--tr-t-heading); color: var(--tr-danger); }
 
 /* ---------- Top bar ---------- */
-/* No line under it: the bar's fill sets it off (Higher contrast draws the line, below). */
-.tr-topbar { height: var(--tr-topbar-h); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid transparent; background: var(--tr-panel); }
+/* No line under it: the bar's fill sets it off. Higher contrast draws the line as an inset shadow (below), not a border:
+   a 1 px border left the tabs' box 43 px tall for 44 px tabs, so it clipped the chosen tab's 2 px line to 1 px. */
+.tr-topbar { height: var(--tr-topbar-h); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--tr-panel); }
 /* Controls keep their size. When the bar runs out of room (linked computers add tabs), the command field gives way
    first, then the project name; only after both do the tabs, which then scroll sideways instead of being cut off. */
 .tr-topbar > * { flex: none; }
@@ -27,7 +28,7 @@
 /* The tabs take the bar's whole height, so the chosen one's line lies along its foot. The side padding leaves room for a
    tab's focus ring inside the box that scrolls; the ring is drawn inside a tab's edge (below), where this box clips. */
 .tr-topbar > .tr-tabs { flex: 0 1 auto; align-self: stretch; min-width: 0; margin: 0 -4px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; }
-.tr-wordmark { display: flex; align-items: center; gap: 8px; margin-right: 4px; border-radius: var(--tr-r-small); color: var(--tr-fg-strong); font: 700 15px/20px var(--tr-font-display); letter-spacing: -.01em; }
+.tr-wordmark { display: flex; align-items: center; gap: 8px; margin-right: 4px; border-radius: var(--tr-r-small); color: var(--tr-fg-strong); font: 700 15px/20px var(--tr-font-display); }
 .tr-wordmark:hover { text-decoration: none; }
 /* The keycap: Claude amber on a darker lip, as in the app icon. */
 .tr-keycap { flex: none; }
@@ -153,8 +154,9 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar .storage-status.error svg { color: inherit; }
 /* A plan chip starts with its engine's mark (the icon its tiles carry), in the engine's colour. */
 .tr-sb-engine { flex: none; }
-/* A plan limit's meter: the level meter, 24 x 6 px in 6 segments 1 px apart. It clips its segments, so it can close to
-   nothing when the bar is short (below). */
+/* A plan limit's meter: the level meter, 24 x 6 px in 5 segments 1 px apart, each 4 px wide: an unlit one's 1 px outline
+   then leaves it a dark inside (at 6 segments, 3.2 px, it was nearly all outline). It clips its segments, so it can close
+   to nothing when the bar is short (below). */
 .tr-sb-meter.ui-level { width: 24px; height: 6px; gap: 1px; overflow: hidden; }
 .tr-sb-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-fg-off); }
 .tr-sb-dot.claude { background: var(--tr-ch-claude); }
@@ -341,7 +343,9 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4); }
 /* A linked computer's tab needs the room of those labels sooner. */
 @container shell (max-width: 1440px) { .tr-topbar:has(.tr-computer-tab) .tr-wide-label { display: none; } }
 /* Higher contrast (Settings > Display): the bars' edges and their quietest words come up. */
-[data-contrast="high"] :is(.tr-topbar, .tr-statusbar, .tr-toast) { border-color: var(--tr-line-strong); }
+[data-contrast="high"] :is(.tr-statusbar, .tr-toast) { border-color: var(--tr-line-strong); }
+/* The chosen tab's line is drawn over this one, so it keeps its 2 px along the bar's foot. */
+[data-contrast="high"] .tr-topbar { box-shadow: inset 0 -1px 0 var(--tr-line-strong); }
 [data-contrast="high"] :is(.tr-statusbar, .tr-sb-tokens, .tr-sb-window small, .tr-statusbar .storage-status, .tr-sb-inner > svg, .command-trigger) { color: var(--tr-fg); }
 [data-contrast="high"] button.tr-sb-cell:not(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limit)), :is(.warning, .critical) > .tr-sb-today-button) { border-color: var(--tr-line-strong); }
 [data-contrast="high"] :is(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button)) { color: var(--tr-fg-strong); }

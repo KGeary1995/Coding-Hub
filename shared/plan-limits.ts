@@ -64,12 +64,12 @@ export function codexWindows(windows: unknown[]): LimitWindow[] {
   return named.sort((a, b) => (a.label.startsWith('Session') ? -1 : 0) - (b.label.startsWith('Session') ? -1 : 0));
 }
 
-/** Each engine's name on a plan's limits (status bar, Usage, alerts, the phone). */
 /**
  * How close a level is to its limit, for colour: under 75%, nearing it, or nearly out. The plan limits' numbers and every
  * level meter (src/components/LevelMeter.tsx, on the desktop and the phone) turn by it.
  */
 export const limitLevel = (percent: number) => percent >= 90 ? 'critical' : percent >= 75 ? 'warning' : 'ok';
+/** Each engine's name on a plan's limits (status bar, Usage, alerts, the phone). */
 export const PLAN_NAME: Record<PlanLimits['engine'], string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes' };
 
 /**

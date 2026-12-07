@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trace: three directions for a new look (December 2026)</title>
+<!-- Mock only: fonts load from Google Fonts here. The real app must bundle them (Trace runs offline and its renderer
+     must not reach out to a font server). Every face below is under the SIL Open Font License 1.1. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=JetBrains+Mono:wght@400;600&family=Schibsted+Grotesk:wght@400..900&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400..700&display=block">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="a-mixing-desk.css">
+<link rel="stylesheet" href="b-transit.css">
+<link rel="stylesheet" href="c-midnight-refined.css">
+</head>
+<body>
+
+<!-- Icons: one sprite, drawn with the text colour. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" class="keep">
+  <symbol id="keycap" viewBox="34 33 188 188">
+    <path fill="#b4833b" transform="translate(0 16)" fill-rule="evenodd" d="M101 35H155c19.570 0 29.354 0 37.073 3.197a42 42 0 0 1 22.730 22.730c3.197 7.718 3.197 17.503 3.197 37.073V140.000c0 19.570 0 29.354 -3.197 37.073a42 42 0 0 1 -22.730 22.730c-7.718 3.197 -17.503 3.197 -37.073 3.197H101c-19.570 0 -29.354 0 -37.073 -3.197a42 42 0 0 1 -22.730 -22.730c-3.197 -7.718 -3.197 -17.503 -3.197 -37.073V98.000c0 -19.570 0 -29.354 3.197 -37.073a42 42 0 0 1 22.730 -22.730c7.718 -3.197 17.503 -3.197 37.073 -3.197ZM76 50H180A8 8 0 0 1 188 58V78A8 8 0 0 1 180 86H154A6 6 0 0 0 148 92V150A8 8 0 0 1 140 158H116A8 8 0 0 1 108 150V92A6 6 0 0 0 102 86H76A8 8 0 0 1 68 78V58A8 8 0 0 1 76 50Z"/>
+    <path fill="#ffb547" fill-rule="evenodd" d="M101 35H155c19.570 0 29.354 0 37.073 3.197a42 42 0 0 1 22.730 22.730c3.197 7.718 3.197 17.503 3.197 37.073V140.000c0 19.570 0 29.354 -3.197 37.073a42 42 0 0 1 -22.730 22.730c-7.718 3.197 -17.503 3.197 -37.073 3.197H101c-19.570 0 -29.354 0 -37.073 -3.197a42 42 0 0 1 -22.730 -22.730c-3.197 -7.718 -3.197 -17.503 -3.197 -37.073V98.000c0 -19.570 0 -29.354 3.197 -37.073a42 42 0 0 1 22.730 -22.730c7.718 -3.197 17.503 -3.197 37.073 -3.197ZM76 66H180A8 8 0 0 1 188 74V94A8 8 0 0 1 180 102H154A6 6 0 0 0 148 108V166A8 8 0 0 1 140 174H116A8 8 0 0 1 108 166V108A6 6 0 0 0 102 102H76A8 8 0 0 1 68 94V74A8 8 0 0 1 76 66Z"/>
+  </symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-4 5-10 6"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="M4 17l6-5-6-5M12 19h8"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="i-task" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></symbol>
+  <symbol id="i-spin" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
+  <symbol id="e-claude" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" stroke-width="2.4"/></symbol>
+  <symbol id="e-codex" viewBox="0 0 24 24"><path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><path d="M9 10l2.5 2L9 14M13 14.5h3"/></symbol>
+  <symbol id="e-gemini" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2c.6 5.4 4.6 9.4 10 10-5.4.6-9.4 4.6-10 10-.6-5.4-4.6-9.4-10-10 5.4-.6 9.4-4.6 10-10z"/></symbol>
+</svg>
+
+<!-- The same content in every direction: filled in by the script at the end. -->
+<template id="t-ch1"><pre><span class="t-prompt">&gt;</span> Add the slit-lamp quiz to the module
+
+<span class="t-bul">●</span> Read(src/anterior/SlitLampQuiz.tsx)
+  <span class="t-dim">⎿  Read 142 lines</span>
+<span class="t-bul">●</span> Update(src/anterior/SlitLampQuiz.tsx)
+  <span class="t-dim">⎿  18 additions, 4 removals</span>
+<span class="t-bul">●</span> Bash(npm test -- slit-lamp)
+  <span class="t-dim">⎿  </span><span class="t-ok">✓ 12 passed</span><span class="t-dim"> (1.8s)</span>
+<span class="t-bul">●</span> Update(src/progress/tracker.ts)
+  <span class="t-dim">⎿  6 additions</span>
+<span class="t-bul">●</span> Read(src/progress/ModuleCard.tsx)
+  <span class="t-dim">⎿  Read 88 lines</span>
+
+<span class="t-eng">✻ Wiring the score into the tracker…</span>
+  <span class="t-dim">(2m 14s · ↓ 8.1k tokens)</span></pre></template>
+
+<template id="t-ch3"><pre><span class="t-prompt">&gt;</span> Write the 1.60.0 release notes
+
+<span class="t-eng">✦</span> I read the notes and the 14 merged PRs.
+  I'll run the tests first, so the notes
+  don't promise anything that is failing.
+</pre><div class="approve"><b>?  Shell</b>  npm test
+Allow running npm test?
+
+<span class="sel">● 1. Allow once</span>
+  2. Allow for this session
+  3. No, suggest changes (esc)</div></template>
+
+<template id="t-ch2"><div class="conv">
+  <div class="msg user">Why do the plan meters leave the status bar first on a narrow window?</div>
+  <div class="msg agent"><p>Because they repeat what the percentage beside them already says. In <code>StatusBar.tsx</code> the meters are first in the order of what gives way, so at 1100 px you still see every channel, today's total and Needs you.</p><p>Nothing is lost: the numbers stay, only the bars go.</p></div>
+</div>
+<div class="suggest"><span>Suggested:</span> Run the tests</div>
+<div class="composer"><span class="ph">Message Codex</span><button data-btn><svg class="i"><use href="#i-send"/></svg>Send</button></div></template>
+
+<template id="t-ch4"><div class="conv">
+  <div class="msg user">Tidy up the routing in app.ts and add a proper 404 page.</div>
+  <div class="msg agent"><p>I'll read how the routes are declared first, then gather them into one table so the 404 page can sit at the end of it.</p></div>
+  <div class="sub"><svg class="i"><use href="#i-right"/></svg><b>Subagent</b> · Reading <code>src/app.ts</code></div>
+  <div class="typing" aria-label="Writing"></div>
+</div>
+<div class="composer"><span class="ph">Message Claude</span><button data-btn>Stop</button></div></template>
+
+<main class="doc">
+  <h1>Trace: three directions for a new look</h1>
+  <p><b>Chosen on 2026-12-06:</b> direction C, Midnight refined, with A's segmented level meters for context and plan limits. It shipped as "Midnight refined"; <code>docs/design/midnight/README.md</code> is the source of truth for the look, and this page is kept as the record of the choice.</p>
+  <p>The same screen drawn three ways: the workspace at 1920 × 1080 with four channels, and one card from the Projects page under it. The content is identical in all three so they can be compared side by side. Nothing in the app has changed; this page is a mock.</p>
+  <p>Screenshots of each screen are in <code>screens/</code>. To make them again: <code>node_modules\electron\dist\electron.exe docs\design\proposals-2026-12\capture.cjs</code> from the repository's folder.</p>
+  <table>
+    <tr><th>Direction</th><th>In one line</th></tr>
+    <tr><td><a href="#A">A. Mixing desk</a></td><td>Channels as strips on a sound desk: lit name strips, lamps, and level meters that clip red near a limit.</td></tr>
+    <tr><td><a href="#B">B. Transit signage</a></td><td>A light, daylight frame. Each channel is a numbered line badge on a solid band of its engine's colour.</td></tr>
+    <tr><td><a href="#C">C. Midnight, refined</a></td><td>Today's look, tidied: flat navy, fewer lines, and each channel's state carried on its edge.</td></tr>
+  </table>
+  <p><b>Fonts.</b> Loaded from Google Fonts for this mock only; the app must bundle the files it uses. All are under the SIL Open Font License 1.1: Archivo (Omnibus-Type), JetBrains Mono (JetBrains), Schibsted Grotesk (Schibsted), IBM Plex Mono (IBM) and Instrument Sans (Instrument).</p>
+</main>
+
+<!-- ======================================================================= A -->
+<section class="dir" id="A">
+  <div class="dir-note">
+    <h2>A. Mixing desk</h2>
+    <p class="lede">Trace already talks like a sound engineer (channels, levels, near limit), so the screen becomes a desk: each channel is a strip, and how full it is shows as a meter you read at a glance.</p>
+    <ul class="swatches">
+      <li><i style="background:#1b1c1e"></i>Graphite <code>#1b1c1e</code></li>
+      <li><i style="background:#2d2e32"></i>Strip face <code>#2d2e32</code></li>
+      <li><i style="background:#8b8e94"></i>Brushed metal <code>#8b8e94</code></li>
+      <li><i style="background:#ece9e3"></i>Panel white <code>#ece9e3</code></li>
+      <li><i style="background:#8fe3a8"></i>Signal green <code>#8fe3a8</code></li>
+      <li><i style="background:#ff4d4d"></i>Clip red <code>#ff4d4d</code></li>
+    </ul>
+    <p class="type"><b>Type:</b> Archivo for everything in the interface: narrow widths (62–80%) for strip names, channel numbers and meter readings, normal width for body text and buttons. JetBrains Mono for terminals and code only. <b>Engines:</b> Claude amber <code>#ffb547</code>, Codex cyan <code>#5fe1ff</code>, Gemini periwinkle <code>#8c9cff</code>. <b>Lamps:</b> green working, magenta waiting, orange limit, red failed.</p>
+  </div>
+  <div class="stage-wrap"><div class="stage">
+  <div class="screen a" id="A-screen">
+    <header class="a-top">
+      <div class="a-brand"><svg width="24" height="24"><use href="#keycap"/></svg>Trace</div>
+      <button class="a-proj"><svg class="i"><use href="#i-folder"/></svg>Coding-Hub<svg class="i"><use href="#i-chev"/></svg></button>
+      <nav class="a-tabs"><span class="a-tab on">Workspace</span><span class="a-tab">Changes</span><span class="a-tab">Tasks</span><span class="a-tab">Projects</span></nav>
+      <span class="a-sp"></span>
+      <button class="a-needs"><span class="lamp wait"></span>Needs you · 1</button>
+      <button class="a-btn lit"><svg class="i"><use href="#i-plus"/></svg>Channel</button>
+    </header>
+
+    <div class="a-desk">
+      <article class="a-strip claude">
+        <div class="a-scribble"><span class="a-chno">CH1</span><span class="a-name">OphthalmicAcademy</span><span class="a-eng"><svg class="i"><use href="#e-claude"/></svg>Claude Code</span></div>
+        <div class="a-state"><span class="lamp work"></span><span class="word">Working</span><span class="lamp limit"></span><span class="word limit">Near limit</span><span class="meta"><span class="a-acct"><i></i>Personal</span></span></div>
+        <div class="a-body"><div class="a-well" data-tpl="t-ch1"></div>
+          <div class="a-meter"><div class="a-meter-track"><div class="a-scale"><span>100</span><span>75</span><span>50</span><span>25</span><span>0</span></div><div class="vu v" data-v="81" data-n="40"></div></div>
+            <div class="a-read"><b class="limit">81%</b><span>Context</span></div></div></div>
+        <div class="a-foot"><span class="a-tok"><b>19.0m</b>tok today</span><span class="a-sp"></span><button class="a-btn">Interrupt</button><button class="a-btn">Stop</button></div>
+      </article>
+
+      <article class="a-strip codex">
+        <div class="a-scribble"><span class="a-chno">CH2</span><span class="a-name">Coding-Hub</span><span class="a-eng"><svg class="i"><use href="#e-codex"/></svg>Codex</span></div>
+        <div class="a-state"><span class="lamp off"></span><span class="word">Idle</span><span class="meta">Chat</span></div>
+        <div class="a-body"><div class="a-well chat" data-tpl="t-ch2" data-btn="a-btn"></div>
+          <div class="a-meter"><div class="a-meter-track"><div class="a-scale"><span>100</span><span>75</span><span>50</span><span>25</span><span>0</span></div><div class="vu v" data-v="24" data-n="40"></div></div>
+            <div class="a-read"><b>24%</b><span>Context</span></div></div></div>
+        <div class="a-foot"><span class="a-tok"><b>1.4m</b>tok today</span><span class="a-sp"></span><button class="a-btn">New chat</button></div>
+      </article>
+
+      <article class="a-strip gemini waiting">
+        <div class="a-scribble"><span class="a-chno">CH3</span><span class="a-name">Trace-Releases</span><span class="a-eng"><svg class="i"><use href="#e-gemini"/></svg>Gemini CLI</span></div>
+        <div class="a-state"><span class="lamp wait"></span><span class="word wait">Needs you</span></div>
+        <div class="a-ask"><span class="q">Allow running npm test?</span><button class="a-btn answer">Answer</button></div>
+        <div class="a-body" style="margin-top:8px"><div class="a-well" data-tpl="t-ch3"></div>
+          <div class="a-meter"><div class="a-meter-track"><div class="a-scale"><span>100</span><span>75</span><span>50</span><span>25</span><span>0</span></div><div class="vu v empty" data-v="0" data-n="40"></div></div>
+            <div class="a-read"><b>—</b><span>No window</span></div></div></div>
+        <div class="a-foot"><span class="a-tok"><b>0.6m</b>tok today</span><span class="a-sp"></span><button class="a-btn">Stop</button></div>
+      </article>
+
+      <article class="a-strip claude">
+        <div class="a-scribble"><span class="a-chno">CH4</span><span class="a-name">ClinicBookings</span><span class="a-eng"><svg class="i"><use href="#e-claude"/></svg>Claude</span></div>
+        <div class="a-state"><span class="lamp work"></span><span class="word">Working</span><span class="meta">Chat</span></div>
+        <div class="a-body"><div class="a-well chat" data-tpl="t-ch4" data-btn="a-btn"></div>
+          <div class="a-meter"><div class="a-meter-track"><div class="a-scale"><span>100</span><span>75</span><span>50</span><span>25</span><span>0</span></div><div class="vu v" data-v="38" data-n="40"></div></div>
+            <div class="a-read"><b>38%</b><span>Context</span></div></div></div>
+        <div class="a-foot"><span class="a-tok"><b>1.2m</b>tok today</span></div>
+      </article>
+    </div>
+
+    <footer class="a-master">
+      <span class="a-chip claude"><span class="lamp work"></span><span class="n">CH1</span><span class="st">Working</span><span class="lamp limit"></span></span>
+      <span class="a-chip codex"><span class="lamp off"></span><span class="n">CH2</span><span class="st">Idle</span></span>
+      <span class="a-chip gemini waiting"><span class="lamp wait"></span><span class="n">CH3</span><span class="st">Needs you</span></span>
+      <span class="a-chip claude"><span class="lamp work"></span><span class="n">CH4</span><span class="st">Working</span></span>
+      <span class="a-sp"></span>
+      <span class="a-today">Today <b>22.2m</b> tok · <b>$285.88</b></span>
+      <span class="a-sep"></span>
+      <span class="a-plan claude"><span class="eng"><svg class="i"><use href="#e-claude"/></svg>Claude</span><span class="w">wk</span><span class="vu h" data-v="31" data-n="20"></span><span class="pct">31%</span></span>
+      <span class="a-plan codex"><span class="eng"><svg class="i"><use href="#e-codex"/></svg>Codex</span><span class="w">5h</span><span class="vu h" data-v="2" data-n="20"></span><span class="pct">2%</span><span class="w">wk</span><span class="vu h" data-v="15" data-n="20"></span><span class="pct">15%</span></span>
+      <span class="a-plan gemini"><span class="eng"><svg class="i"><use href="#e-gemini"/></svg>Gemini</span><span class="vu h" data-v="0" data-n="20"></span><span class="pct">0%</span></span>
+    </footer>
+  </div>
+  </div></div>
+  <div class="card-wrap"><p class="card-label">Projects page, one card</p>
+    <div class="a a-card" id="A-card">
+      <div class="a-scribble"><span class="a-name">Coding-Hub</span><span class="path">~\Claude\Projects\Coding-Hub</span></div>
+      <div class="rows">
+        <div class="cell"><div class="k">Branch</div><div class="v"><svg class="i"><use href="#i-branch"/></svg>main</div><div class="s">3 changed</div></div>
+        <div class="cell"><div class="k">Channels</div><div class="v"><span class="lamp work"></span><span class="lamp work"></span>2</div><div class="s">running</div></div>
+        <div class="cell"><div class="k">Tasks</div><div class="v">1</div><div class="s">ready for review</div></div>
+        <div class="cell"><div class="k">This week</div><div class="v">41.6m</div><div class="s">tok · $612.40</div></div>
+      </div>
+      <div class="acts"><button class="a-btn lit">Open</button><button class="a-btn">New channel here</button><button class="a-btn">Show folder</button><span class="last">Last opened today, 09:42</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================================= B -->
+<section class="dir" id="B">
+  <div class="dir-note">
+    <h2>B. Transit signage</h2>
+    <p class="lede">A light screen for long sessions, built like station wayfinding: every channel is a numbered line on a solid band of its engine's colour, readable from across the room.</p>
+    <ul class="swatches">
+      <li><i style="background:#e6e9ed"></i>Platform grey <code>#e6e9ed</code></li>
+      <li><i style="background:#ffffff"></i>Sign white <code>#ffffff</code></li>
+      <li><i style="background:#11151b"></i>Sign ink <code>#11151b</code></li>
+      <li><i style="background:#49515d"></i>Second ink <code>#49515d</code></li>
+      <li><i style="background:#141a22"></i>Terminal well <code>#141a22</code></li>
+      <li><i style="background:#b0127f"></i>Needs you <code>#b0127f</code></li>
+    </ul>
+    <p class="type"><b>Type:</b> Schibsted Grotesk for the whole interface: 800 for channel numbers, names and figures, 500–700 for labels and pills, 400 for reading. IBM Plex Mono for terminals and code only. <b>Engines:</b> the same amber, cyan and periwinkle as today, used as solid bands with ink text on them. <b>State pills:</b> Working <code>#0b6b3c</code>, Needs you <code>#b0127f</code>, Near limit <code>#a34400</code>, Idle white, all with plain words.</p>
+  </div>
+  <div class="stage-wrap"><div class="stage">
+  <div class="screen b" id="B-screen">
+    <header class="b-top">
+      <div class="b-brand"><svg width="28" height="28"><use href="#keycap"/></svg>Trace</div>
+      <button class="b-proj"><svg class="i"><use href="#i-folder"/></svg>Coding-Hub<svg class="i"><use href="#i-chev"/></svg></button>
+      <nav class="b-tabs"><span class="b-tab on">Workspace</span><span class="b-tab">Changes</span><span class="b-tab">Tasks</span><span class="b-tab">Projects</span></nav>
+      <span class="b-sp"></span>
+      <button class="b-needs">Needs you<span class="n">1</span></button>
+      <button class="b-btn solid"><svg class="i"><use href="#i-plus"/></svg>Channel</button>
+    </header>
+
+    <div class="b-grid">
+      <article class="b-tile claude">
+        <div class="b-band"><span class="b-num">1</span><div class="b-title"><div class="name">OphthalmicAcademy</div><div class="kind"><svg class="i"><use href="#e-claude"/></svg>Claude Code · Terminal</div></div><span class="b-pill working">Working</span><span class="b-pill limit">Near limit</span></div>
+        <div class="b-body"><div class="b-well" data-tpl="t-ch1"></div></div>
+        <div class="b-foot"><span class="lbl">Context</span><span class="b-bar limit"><i style="width:81%"></i></span><span class="val limit">81%</span><span class="dim">near limit</span><span class="sp"></span><span><b>19.0m</b> <span class="dim">tok today</span></span><span class="b-acct">Personal</span></div>
+      </article>
+
+      <article class="b-tile codex">
+        <div class="b-band"><span class="b-num">2</span><div class="b-title"><div class="name">Coding-Hub</div><div class="kind"><svg class="i"><use href="#e-codex"/></svg>Codex · Chat</div></div><span class="b-pill idle">Idle</span></div>
+        <div class="b-body"><div class="b-chat" data-tpl="t-ch2" data-btn="b-btn solid sm"></div></div>
+        <div class="b-foot"><span class="lbl">Context</span><span class="b-bar"><i style="width:24%"></i></span><span class="val">24%</span><span class="sp"></span><span><b>1.4m</b> <span class="dim">tok today</span></span></div>
+      </article>
+
+      <article class="b-tile gemini waiting">
+        <div class="b-band"><span class="b-num">3</span><div class="b-title"><div class="name">Trace-Releases</div><div class="kind"><svg class="i"><use href="#e-gemini"/></svg>Gemini CLI · Terminal</div></div><span class="b-pill waiting">Needs you</span></div>
+        <div class="b-ask"><span class="q">Allow running npm test?</span><button class="b-btn">Answer</button></div>
+        <div class="b-body"><div class="b-well" data-tpl="t-ch3"></div></div>
+        <div class="b-foot"><span class="lbl">Context</span><span class="dim">not reported by Gemini CLI</span><span class="sp"></span><span><b>0.6m</b> <span class="dim">tok today</span></span></div>
+      </article>
+
+      <article class="b-tile claude">
+        <div class="b-band"><span class="b-num">4</span><div class="b-title"><div class="name">ClinicBookings</div><div class="kind"><svg class="i"><use href="#e-claude"/></svg>Claude · Chat</div></div><span class="b-pill working">Working</span></div>
+        <div class="b-body"><div class="b-chat" data-tpl="t-ch4" data-btn="b-btn sm"></div></div>
+        <div class="b-foot"><span class="lbl">Context</span><span class="b-bar"><i style="width:38%"></i></span><span class="val">38%</span><span class="sp"></span><span><b>1.2m</b> <span class="dim">tok today</span></span></div>
+      </article>
+    </div>
+
+    <footer class="b-status">
+      <span class="b-chip claude limit"><span class="num">1</span>Working<span class="st">· Near limit</span></span>
+      <span class="b-chip codex"><span class="num">2</span>Idle</span>
+      <span class="b-chip gemini waiting"><span class="num">3</span>Needs you</span>
+      <span class="b-chip claude"><span class="num">4</span>Working</span>
+      <span class="b-gap"></span>
+      <span class="b-today">Today <b>22.2m</b> tok · <b>$285.88</b></span>
+      <span class="b-plan claude"><span class="eng">Claude</span><span class="w">wk</span><span class="b-bar"><i style="width:31%"></i></span><span class="pct">31%</span></span>
+      <span class="b-plan codex"><span class="eng">Codex</span><span class="w">5h</span><span class="b-bar"><i style="width:2%"></i></span><span class="pct">2%</span><span class="w">wk</span><span class="b-bar"><i style="width:15%"></i></span><span class="pct">15%</span></span>
+      <span class="b-plan gemini"><span class="eng">Gemini</span><span class="b-bar"><i style="width:0"></i></span><span class="pct">0%</span></span>
+    </footer>
+  </div>
+  </div></div>
+  <div class="card-wrap"><p class="card-label">Projects page, one card</p>
+    <div class="b b-card" id="B-card">
+      <div class="head"><span class="name">Coding-Hub</span><span class="path">~\Claude\Projects\Coding-Hub</span></div>
+      <div class="facts">
+        <div class="fact"><div class="big"><svg class="i"><use href="#i-branch"/></svg>main</div><div class="lab">3 changed</div></div>
+        <div class="fact"><div class="big">2</div><div class="lab">channels running</div></div>
+        <div class="fact"><div class="big">1</div><div class="lab">task ready for review</div></div>
+        <div class="fact"><div class="big">41.6m</div><div class="lab">tok this week · $612.40</div></div>
+      </div>
+      <div class="acts"><button class="b-btn solid">Open</button><button class="b-btn">New channel here</button><button class="b-btn">Show folder</button><span class="last">Last opened today, 09:42</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================================= C -->
+<section class="dir" id="C">
+  <div class="dir-note">
+    <h2>C. Midnight, refined</h2>
+    <p class="lede">The conservative option: today's navy and blue, with the gradients, most borders and most badges taken away, so names and numbers lead and each channel's state is the colour of its left edge.</p>
+    <ul class="swatches">
+      <li><i style="background:#070b15"></i>Night <code>#070b15</code></li>
+      <li><i style="background:#0e1627"></i>Card navy <code>#0e1627</code></li>
+      <li><i style="background:#060a13"></i>Well <code>#060a13</code></li>
+      <li><i style="background:#f2f5fc"></i>Title white <code>#f2f5fc</code></li>
+      <li><i style="background:#97a6c3"></i>Label blue-grey <code>#97a6c3</code></li>
+      <li><i style="background:#4c9aff"></i>Accent blue <code>#4c9aff</code></li>
+    </ul>
+    <p class="type"><b>Type:</b> Instrument Sans for the interface, replacing Inter and Plus Jakarta Sans: 600 at 16–22 px for names and titles, 400–500 at 12–14 px for everything else, so size and weight do the work borders did. IBM Plex Mono for terminals and code, as today. <b>States:</b> unchanged (engine colour working, magenta waiting, orange limit, red failed), drawn as the tile's edge and one coloured word.</p>
+  </div>
+  <div class="stage-wrap"><div class="stage">
+  <div class="screen c" id="C-screen">
+    <header class="c-top">
+      <div class="c-brand"><svg width="20" height="20"><use href="#keycap"/></svg>Trace</div>
+      <button class="c-proj"><svg class="i"><use href="#i-folder"/></svg>Coding-Hub<svg class="i"><use href="#i-chev"/></svg></button>
+      <nav class="c-tabs"><span class="c-tab on">Workspace</span><span class="c-tab">Changes</span><span class="c-tab">Tasks</span><span class="c-tab">Projects</span></nav>
+      <span class="c-sp"></span>
+      <button class="c-needs"><i></i>Needs you · 1</button>
+      <button class="c-btn primary"><svg class="i"><use href="#i-plus"/></svg>Channel</button>
+    </header>
+
+    <div class="c-grid">
+      <article class="c-tile claude working">
+        <div class="c-head"><span class="c-av"><svg class="i"><use href="#e-claude"/></svg></span><span class="c-ch">CH1</span><span class="c-name">OphthalmicAcademy</span><span class="c-meta">Claude Code · Wiring the quiz score into the progress tracker</span><span class="c-acct">Personal</span><span class="c-state"><i></i>Working</span></div>
+        <div class="c-well" data-tpl="t-ch1"></div>
+        <div class="c-foot"><span class="ctx">Context <span class="c-meter limit"><i style="width:81%"></i></span><b class="limit">81%</b><span class="limit">Near limit</span></span><span><b>19.0m</b> tok today</span></div>
+      </article>
+
+      <article class="c-tile codex idle">
+        <div class="c-head"><span class="c-av"><svg class="i"><use href="#e-codex"/></svg></span><span class="c-ch">CH2</span><span class="c-name">Coding-Hub</span><span class="c-meta">Codex · Chat</span><span class="c-state idle"><i></i>Idle</span></div>
+        <div class="c-chat" data-tpl="t-ch2" data-btn="c-btn primary"></div>
+        <div class="c-foot"><span class="ctx">Context <span class="c-meter"><i style="width:24%"></i></span><b>24%</b></span><span><b>1.4m</b> tok today</span></div>
+      </article>
+
+      <article class="c-tile gemini waiting">
+        <div class="c-head"><span class="c-av"><svg class="i"><use href="#e-gemini"/></svg></span><span class="c-ch">CH3</span><span class="c-name">Trace-Releases</span><span class="c-meta">Gemini CLI</span><span class="c-state"><i></i>Needs you</span></div>
+        <div class="c-ask"><span class="q">Allow running npm test?</span><button class="c-btn answer">Answer</button></div>
+        <div class="c-well" data-tpl="t-ch3"></div>
+        <div class="c-foot"><span><b>0.6m</b> tok today</span></div>
+      </article>
+
+      <article class="c-tile claude working">
+        <div class="c-head"><span class="c-av"><svg class="i"><use href="#e-claude"/></svg></span><span class="c-ch">CH4</span><span class="c-name">ClinicBookings</span><span class="c-meta">Claude · Chat</span><span class="c-state"><i></i>Working</span></div>
+        <div class="c-chat" data-tpl="t-ch4" data-btn="c-btn"></div>
+        <div class="c-foot"><span class="ctx">Context <span class="c-meter"><i style="width:38%"></i></span><b>38%</b></span><span><b>1.2m</b> tok today</span></div>
+      </article>
+    </div>
+
+    <footer class="c-status">
+      <span class="c-chip" style="--st:#ffb547"><i></i><b>CH1</b>Working</span>
+      <span class="c-chip"><i></i><b>CH2</b>Idle</span>
+      <span class="c-chip waiting" style="--st:#ff6ad5"><i></i><b>CH3</b>Needs you</span>
+      <span class="c-chip" style="--st:#ffb547"><i></i><b>CH4</b>Working</span>
+      <span class="c-gap"></span>
+      <span class="c-today">Today <b>22.2m</b> tok · <b>$285.88</b></span>
+      <span class="c-plan claude"><span class="eng"><svg class="i"><use href="#e-claude"/></svg>Claude</span>wk <span class="c-meter"><i style="width:31%"></i></span><b>31%</b></span>
+      <span class="c-plan codex"><span class="eng"><svg class="i"><use href="#e-codex"/></svg>Codex</span>5h <span class="c-meter"><i style="width:2%"></i></span><b>2%</b> wk <span class="c-meter"><i style="width:15%"></i></span><b>15%</b></span>
+      <span class="c-plan gemini"><span class="eng"><svg class="i"><use href="#e-gemini"/></svg>Gemini</span><span class="c-meter"><i style="width:0"></i></span><b>0%</b></span>
+    </footer>
+  </div>
+  </div></div>
+  <div class="card-wrap"><p class="card-label">Projects page, one card</p>
+    <div class="c c-card" id="C-card">
+      <div class="top"><span class="name">Coding-Hub</span><span class="path">~\Claude\Projects\Coding-Hub</span></div>
+      <div class="facts">
+        <div><div class="k">Branch</div><div class="v"><svg class="i"><use href="#i-branch"/></svg>main</div><div class="s">3 changed</div></div>
+        <div><div class="k">Channels</div><div class="v"><span class="dot"></span>2 running</div><div class="s">CH1, CH4</div></div>
+        <div><div class="k">Tasks</div><div class="v">1 ready for review</div><div class="s">Slit-lamp quiz</div></div>
+        <div><div class="k">This week</div><div class="v">41.6m tok</div><div class="s">$612.40</div></div>
+      </div>
+      <div class="acts"><button class="c-btn primary">Open</button><button class="c-btn">New channel here</button><button class="c-btn">Show folder</button><span class="last">Last opened today, 09:42</span></div>
+    </div>
+  </div>
+</section>
+
+<script>
+/* Fill each channel's well from its template, so the three directions show the same words. */
+for (const el of document.querySelectorAll('[data-tpl]')) {
+  el.append(document.getElementById(el.dataset.tpl).content.cloneNode(true));
+  if (el.dataset.btn) for (const b of el.querySelectorAll('[data-btn]')) b.className = el.dataset.btn;
+}
+/* Segmented meters (direction A): orange from 75%, red ("clip") from 90%; unlit segments keep a dark trace of their zone. */
+for (const vu of document.querySelectorAll('.vu')) {
+  const n = +vu.dataset.n, v = +vu.dataset.v;
+  for (let i = 0; i < n; i++) {
+    const at = (i + 1) / n * 100, s = document.createElement('span');
+    s.className = 'seg' + (at > 90 ? ' clip' : at > 75 ? ' warn' : '') + (v > 0 && at <= Math.ceil(v / (100 / n)) * (100 / n) ? ' on' : '');
+    vu.append(s);
+  }
+}
+/* Screenshot mode, or scale each 1920 x 1080 screen to the page's width. */
+const shot = new URLSearchParams(location.search).get('shot');
+if (shot) {
+  const el = document.getElementById(shot); el.classList.add('keep'); document.body.classList.add('shot');
+  document.body.prepend(el); document.body.prepend(document.querySelector('svg.keep'));
+} else {
+  const fit = () => { for (const wrap of document.querySelectorAll('.stage-wrap')) {
+    const k = Math.min(1, (document.documentElement.clientWidth - 48) / 1920);
+    wrap.style.width = 1920 * k + 'px'; wrap.style.height = 1080 * k + 'px'; wrap.firstElementChild.style.transform = `scale(${k})`;
+  } };
+  fit(); addEventListener('resize', fit);
+}
+</script>
+</body>
+</html>

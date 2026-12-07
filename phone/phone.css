@@ -77,10 +77,10 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 .avatar svg { width: 20px; height: 20px; }
 .avatar.small { width: 28px; height: 28px; border-radius: var(--tr-r-control); } .avatar.small svg { width: 16px; height: 16px; }
 /* A level meter (src/components/LevelMeter.tsx), as the computer's: segments that light green, orange from 75%, red from
-   90%, the unlit ones 3:1 on every surface. Here it runs the card's width, 8 px tall. */
+   90%, the unlit ones dark inside an outline 3:1 on every surface. Here it runs the card's width, 8 px tall. */
 .ui-level { --tone: var(--tr-meter-ok); display: flex; gap: var(--tr-meter-gap); height: 8px; margin: 8px 0 0; }
-.ui-level > i { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: var(--tr-meter-off); }
-.ui-level > i.on { background: var(--tone); }
+.ui-level > i { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: var(--tr-meter-off); box-shadow: inset 0 0 0 1px var(--tr-meter-off-line); }
+.ui-level > i.on { background: var(--tone); box-shadow: none; }
 .ui-level.warning { --tone: var(--tr-meter-warn); } .ui-level.critical { --tone: var(--tr-meter-hot); }
 .banner { --tone: var(--tr-accent); display: flex; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); overflow-wrap: anywhere; }
 /* The dot sits on the first line of text: an 8 px circle drawn in the middle of a 20 px line. */
@@ -115,7 +115,7 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 .link.on { color: var(--tr-fg-muted); } .link.on::before { background: var(--tr-success); }
 .bar:has(> .icon) .link { width: 8px; overflow: hidden; gap: 16px; }
 .bar > button.quiet { min-height: 44px; padding: 0 12px; }
-.mark { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/20px var(--tr-font-display); letter-spacing: -.01em; color: var(--tr-fg-strong); }
+.mark { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/20px var(--tr-font-display); color: var(--tr-fg-strong); }
 .mark svg { flex: none; }
 .mark-face { fill: var(--tr-ch-claude); } .mark-lip { fill: color-mix(in srgb, var(--tr-ch-claude) 70%, var(--tr-on-light)); }
 .mark.big { gap: 12px; margin-bottom: 24px; font-size: 18px; } .mark.big svg { width: 32px; height: 32px; }
@@ -212,7 +212,7 @@ footer { padding: 0 16px 16px; text-align: center; }
 .channel-view { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 8px; padding: 12px 16px 16px; }
 .channel-view .banner { margin: 0; }
 /* The well, not xterm's own element inside it (xterm names that "terminal" too, which drew a second frame in the first). */
-.terminal:not(.xterm) { flex: 1; min-height: 160px; overflow: auto; padding: 4px; border: 1px solid var(--tr-tile-border); border-radius: var(--tr-r-tile); background: var(--tr-term); }
+.terminal:not(.xterm) { flex: 1; min-height: 160px; overflow: auto; padding: 4px; border: 1px solid var(--tr-well-line); border-radius: var(--tr-r-tile); background: var(--tr-term); }
 .terminal .xterm-viewport { background: var(--tr-term) !important; }
 .terminal .xterm-screen { -webkit-touch-callout: none; }
 /* The channel's tools, then every key in view: rows whose keys share the width, rather than one row that scrolls sideways.
@@ -274,7 +274,7 @@ body.offline .terminal, body.offline .keys, body.offline .compose { opacity: 0.4
 
 /* ---------- A computer's screen: the picture at the phone's width, a field for the keyboard, and keys it lacks ---------- */
 main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; }
-.screen-view { flex: 1; min-height: 200px; border: 1px solid var(--tr-tile-border); border-radius: var(--tr-r-tile); background: var(--tr-term); overflow: hidden; touch-action: none; }
+.screen-view { flex: 1; min-height: 200px; border: 1px solid var(--tr-well-line); border-radius: var(--tr-r-tile); background: var(--tr-term); overflow: hidden; touch-action: none; }
 .screen-signin[hidden] { display: none; }
 .screen-signin input { flex: 1; min-width: 0; }
 .screen-typing { width: 100%; }
@@ -340,7 +340,10 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .history-item .meta .mono { font-size: 12px; }
 .task .row { display: flex; gap: 8px; margin-top: 4px; }
 /* Bots (docs/bots.md, section 8): the avatar, and each routine with its Run now. */
-.bot .bot-avatar { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; color: #fff; font: 600 13px/1 var(--tr-font-ui); }
+.bot .bot-avatar { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; color: var(--tr-avatar-ink); font: 600 13px/1 var(--tr-font-ui); }
+/* A bot's colour (botTone in shared/bots.ts), as on the computer. */
+.bot-tone-0 { background: var(--tr-avatar-0); } .bot-tone-1 { background: var(--tr-avatar-1); } .bot-tone-2 { background: var(--tr-avatar-2); } .bot-tone-3 { background: var(--tr-avatar-3); }
+.bot-tone-4 { background: var(--tr-avatar-4); } .bot-tone-5 { background: var(--tr-avatar-5); } .bot-tone-6 { background: var(--tr-avatar-6); }
 .bot .row { align-items: center; }
 .bot-routine { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .note { padding: 0; }

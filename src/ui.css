@@ -269,11 +269,12 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
 progress::-webkit-progress-bar { background: none; }
 progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: var(--tone); }
 /* Level meter (LevelMeter.tsx): a level against a known limit as a row of segments. The lit ones take the level's colour,
-   green, orange from 75%, red from 90%; an unlit one is --tr-meter-off, 3:1 on every surface, so an empty meter still
-   reads as one. 56 x 6 px unless its place sizes it. */
+   green, orange from 75%, red from 90%; an unlit one is dark (--tr-meter-off) inside a 1 px outline 3:1 on every surface
+   (--tr-meter-off-line), so an empty meter still reads as one and lit stands from unlit by lightness, not hue alone.
+   56 x 6 px unless its place sizes it. */
 .ui-level { --tone: var(--tr-meter-ok); flex: none; display: inline-flex; gap: var(--tr-meter-gap); width: 56px; height: 6px; vertical-align: middle; }
-.ui-level > i { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: var(--tr-meter-off); }
-.ui-level > i.on { background: var(--tone); }
+.ui-level > i { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: var(--tr-meter-off); box-shadow: inset 0 0 0 1px var(--tr-meter-off-line); }
+.ui-level > i.on { background: var(--tone); box-shadow: none; }
 .ui-level.warning { --tone: var(--tr-meter-warn); }
 .ui-level.critical { --tone: var(--tr-meter-hot); }
 /* Banner: an inline notice with an icon, a tinted fill with no frame. A sentence that protects the person stays as one

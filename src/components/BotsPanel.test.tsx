@@ -11,6 +11,9 @@ describe('the Bots page', () => {
 
   it('draws an initial on its colour, or the picture, never markup from the name', () => {
     expect(renderToStaticMarkup(<BotAvatar bot={{ name: '<b>ops', avatar: { kind: 'initial', color: '#4f8cff' } }} />)).toContain('&lt;');
+    // Its colour is a token's class, not a colour written in the markup (docs/design/midnight/README.md, section 8).
+    const violet = renderToStaticMarkup(<BotAvatar bot={{ name: 'Ops', avatar: { kind: 'initial', color: '#7c5cff' } }} />);
+    expect(violet).toContain('class="bot-avatar bot-tone-1"'); expect(violet).not.toContain('background');
     expect(renderToStaticMarkup(<BotAvatar bot={{ name: 'Ops', avatar: { kind: 'image', data: 'data:image/png;base64,iVBORw0KGgo=' } }} />)).toMatch(/<img[^>]*src="data:image\/png;base64,iVBORw0KGgo="/);
   });
 
