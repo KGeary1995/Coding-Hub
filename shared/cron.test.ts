@@ -69,7 +69,8 @@ describe('cron', () => {
         if (found < instant) expect(instant - found).toBeLessThanOrEqual(60 * 60_000);
       }
     }
-  });
+    // About 140,000 conversions: 3 s alone, over the 5 s default beside the full suite on a busy computer.
+  }, 60_000);
 
   it('finds times in a zone fourteen hours ahead (Kiritimati, no daylight saving)', () => {
     expect(next('0 0 * * *', 'Pacific/Kiritimati', '2026-06-01T00:00:00Z')).toBe('2026-06-01T10:00:00.000Z');
