@@ -3,7 +3,7 @@ import type { SessionEvent } from '../../shared/ipc';
 import type { ChatEngineConfig, CustomChannelConfig, Session } from '../../shared/types';
 import { isHermesChat } from '../../shared/hermes';
 import { lookOf, useAgentStore } from '../state/agent-store';
-import { chatEnded, chatFailed, chatSent, chatStarted, forgetChat } from '../state/chat-store';
+import { chatBusy, chatEnded, chatFailed, chatSent, chatStarted, forgetChat, useChatStore } from '../state/chat-store';
 import { useHubStore } from '../state/hub-store';
 import { leadOfSide, setSide, sideOf, updateSide, useSideChats } from '../state/side-chats';
 import { useWorkspaceStore } from '../state/workspace-store';
@@ -61,7 +61,10 @@ export async function askAside(leadId: string, question = ''): Promise<string | 
   const conversation = conversationOf(lead); if (!conversation) return `Ask a side question once ${sideAgent(lead.config)} has replied: it starts from the conversation so far.`;
   if (open) await closeAside(leadId);
   const id = `${SIDE_CHAT_PREFIX}${crypto.randomUUID()}`;
-  setSide(leadId, { id, engine: lead.config.engine, ...(lead.config.engine === 'custom' ? { agent: sideAgent(lead.config) } : {}), runId: null, status: 'starting', leadRunId: lead.runId, error: null });
+  // Hermes' gateway copies a session only when no turn runs or waits there (docs/hermes.md "Side questions"): asked while the chat answers, the copy waits for that reply to end.
+  const waiting = isHermesChat(lead.config) && chatBusy(leadId);
+  setSide(leadId, { id, engine: lead.config.engine, ...(lead.config.engine === 'custom' ? { agent: sideAgent(lead.config) } : {}), runId: null, status: 'starting', leadRunId: lead.runId, error: null, ...(waiting ? { waiting } : {}) });
+  if (waiting) { await settled(leadId, id); if (sideOf(leadId)?.id !== id) return question.trim() ? NOT_ASKED : null; updateSide(leadId, { waiting: false }); }
   const result = await window.codingHub.startSession({ sessionId: id, cwd: lead.runningCwd, config: sideConfig(lead.config, conversation), cols: 80, rows: 24 }).catch(() => null);
   // Closed while it started: a question for it was not asked, and saying so lets the box keep it (it was cleared as sent).
   if (sideOf(leadId)?.id !== id) { if (result?.ok) void window.codingHub.stopSession({ sessionId: id, runId: result.value.runId }).catch(() => {}); return question.trim() ? NOT_ASKED : null; }
@@ -69,6 +72,14 @@ export async function askAside(leadId: string, question = ''): Promise<string | 
   // The started event usually comes first; if not, the run is taken up here.
   if (sideOf(leadId)?.status === 'starting') sideEvent({ type: 'started', ...result.value });
   return question ? sendAside(leadId, question) : null;
+}
+/** Once the chat is not answering, or its side chat `id` was closed or replaced (its channel stopped: watchSideChats). */
+function settled(leadId: string, id: string): Promise<void> {
+  return new Promise((resolve) => {
+    const stops: (() => void)[] = [];
+    const check = () => { if (chatBusy(leadId) && sideOf(leadId)?.id === id) return; stops.splice(0).forEach((stop) => stop()); resolve(); };
+    stops.push(useChatStore.subscribe(check), useSideChats.subscribe(check)); check();
+  });
 }
 /** Why a question was not asked: its side chat closed (or stopped) first. */
 const NOT_ASKED = 'The side chat closed before the question was asked. Ask it again.';

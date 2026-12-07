@@ -27,4 +27,8 @@ describe('the side question panel', () => {
     const html = renderToStaticMarkup(<SidePanel leadId="lead" side={{ id: 'side-1', engine: 'custom', agent: 'Hermes Agent', runId: 'r', status: 'running', leadRunId: 'l', error: null }} thread={thread(false)} onAdd={() => {}} />);
     expect(html).not.toContain('does not edit files'); expect(html).toContain('Hermes Agent reads this conversation and the project. Trace declines every edit and command it asks about, but it still runs, without asking, the shell commands it does not find dangerous.');
   });
+  it('says a Hermes copy waits for the chat’s reply, as Hermes copies only between turns', () => {
+    const html = renderToStaticMarkup(<SidePanel leadId="lead" side={{ id: 'side-1', engine: 'custom', agent: 'Hermes Agent', runId: null, status: 'starting', leadRunId: 'l', error: null, waiting: true }} thread={{ ...thread(false), items: [] }} onAdd={() => {}} />);
+    expect(html).toContain('Waiting for Hermes Agent to finish its reply in the chat: it copies the conversation only between turns.'); expect(html).not.toContain('Copying the conversation');
+  });
 });

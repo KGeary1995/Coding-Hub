@@ -13,7 +13,7 @@
 //   (current_mode_update), as an agent may between turns or after a resume.
 // - session/cancel ends the open turn as cancelled.
 // - session/fork (offered as `sessionCapabilities.fork`, as Hermes Agent does) opens a copy of a session, whose answers
-//   say `(fork of <id>)`; each new, loaded or forked session lists one command, `compress`, as Hermes does.
+//   say `(fork of <id>)` (one of a `busy…` session is refused as Hermes refuses one mid-turn); each new, loaded or forked session lists one command, `compress`, as Hermes does.
 // ACP_FIXTURE_LOG names a file that gets one JSON line per message received, for the tests.
 if (process.argv.includes('--version')) { console.log('fixture-acp 1.0'); process.exit(0); }
 const fs = require('node:fs');
@@ -44,6 +44,8 @@ function handle(message) {
     case 'session/fork': {
       // A session another run of this agent opened is copied too (Hermes keeps them in its state.db); `missing…` is one it does not have.
       if (String(params.sessionId).startsWith('missing')) return send({ id: message.id, result: { sessionId: '' } });
+      // `busy…` is one with a turn under way: Hermes 0.23.6's gateway refuses to branch it, and its ACP adapter answers as acp's connection.py does for an uncaught error.
+      if (String(params.sessionId).startsWith('busy')) return send({ id: message.id, error: { code: -32603, message: 'Internal error', data: { details: 'session_busy' } } });
       const result = opened(`fx-fork-${nextId++}`, params.cwd, params.mcpServers); sessions.get(result.sessionId).forkOf = params.sessionId; send({ id: message.id, result }); return commands(result.sessionId);
     }
     case 'session/load': {
