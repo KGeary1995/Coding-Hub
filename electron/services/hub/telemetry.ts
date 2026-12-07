@@ -135,7 +135,9 @@ export function usageCost(usage: UsageRecord, rates: PriceRate[]): number | null
  * the run's model's. A model with no rate leaves it unpriced.
  */
 export function repriced(usage: UsageRecord, rates: PriceRate[]): UsageRecord {
-  const parts = usage.models?.length ? usage.models.map((part) => usageCost({ ...usage, ...part }, rates)) : [usageCost(usage, rates)];
+  // A Hermes run's `:free` model other than its own is its suggested replies' (runUsage prices them so): nothing.
+  const free = (model: string) => usage.engine === 'hermes' && model !== usage.model && /:free$/i.test(model);
+  const parts = usage.models?.length ? usage.models.map((part) => free(part.model) ? 0 : usageCost({ ...usage, ...part }, rates)) : [usageCost(usage, rates)];
   const cost = parts.some((part) => part === null) ? null : parts.reduce<number>((sum, part) => sum + part!, 0);
   return { ...usage, cost, costBasis: cost === null ? 'unpriced' : 'configured-model-rates' };
 }
@@ -159,7 +161,7 @@ interface Watcher { requiresThread: boolean; baseline: Snapshot | null; claudeHo
   /** A resumed Codex rollout that was compressed: the `.jsonl` it would be written back to, looked for first. */
   resumed?: string }
 /** Totals of a run's recorded usage, kept between reads: `list()` runs every 30 s and grows with a year of history. */
-interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; lastReply?: string; events: number }
+interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number; /** Only suggested replies' tokens (addSuggestion). */ extra?: boolean }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; lastReply?: string; events: number }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * A Gemini CLI run. It writes no log of its own: its requests are rows of its conversation's file (gemini-usage.ts), so
@@ -595,7 +597,7 @@ export class TelemetryService {
         // Codex's total over midnight: each earlier day gets what the total grew by that day, the latest day the rest.
         let before: Pick<DayEnd, 'input' | 'output' | 'cached' | 'cacheWrite'> = { input: 0, output: 0, cached: 0, cacheWrite: 0 };
         for (const part of [...(snapshot.earlier ?? []), { ...snapshot, day: snapshot.day ?? started }]) {
-          const key = `${part.model}\n${part.day}`; const group = totals.groups.get(key) ?? { model: part.model, day: part.day, input: 0, output: 0, cached: 0, cacheWrite: 0 }; totals.groups.set(key, group);
+          const key = `${part.model}\n${part.day}`; const group = totals.groups.get(key) ?? { model: part.model, day: part.day, input: 0, output: 0, cached: 0, cacheWrite: 0, extra: true }; totals.groups.set(key, group); if (!snapshot.extra) group.extra = false;
           for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += Math.max(0, part[name] - before[name]); before = part;
         }
         // The run's model is its own conversation's: not a suggestion's nor a subagent's (a Claude subagent's reply recorded
@@ -609,7 +611,9 @@ export class TelemetryService {
     const usage: UsageRecord = { ...totals.meta, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: totals.reasoning, context: totals.context && { ...totals.context }, cost: null } as UsageRecord; if (totals.model !== null) usage.model = totals.model; if (totals.lastReply) usage.lastReply = totals.lastReply;
     let cost = 0; let priced = true; const days: NonNullable<UsageRecord['days']> = {}; const models = new Map<string, NonNullable<UsageRecord['models']>[number]>();
     for (const group of totals.groups.values()) {
-      const event = { ...usage, ...group }; const eventCost = usageCost(event, rates); if (eventCost === null) priced = false; else cost += eventCost;
+      // A suggested reply on a model its provider gives free (`:free`; Hermes' is on one, HERMES_SUGGEST_MODEL) costs nothing:
+      // one such unpriced group made the whole run's cost unknown. A turn's own `:free` model stays unpriced (docs/hermes.md).
+      const event = { ...usage, ...group }; const eventCost = group.extra && /:free$/i.test(group.model) ? 0 : usageCost(event, rates); if (eventCost === null) priced = false; else cost += eventCost;
       const day = days[group.day] ??= { tokens: 0, cost: 0 }; day.tokens += newTokens(event); day.cost = eventCost === null || day.cost === null ? null : day.cost + eventCost;
       const model = models.get(group.model) ?? { model: group.model, input: 0, output: 0, cached: 0, cacheWrite: 0 }; models.set(group.model, model);
       for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) { usage[key] += group[key]; model[key] += group[key]; } }
