@@ -11,8 +11,11 @@ import { HubError } from '../cli/engine-adapter';
 import type { SpawnRequest } from '../runner/protocol';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { freshArgs, readFresh, type FreshResult } from './fresh';
-import { botInputSchema, BotStore, routineInputSchema } from './store';
+import { botInputSchema, botSkillSchema, BotStore, routineInputSchema } from './store';
 import { WebhookGate, type WebhookVerdict } from './webhook';
+import { BotLearning } from './learning';
+import type { BotLearningView } from '../../../shared/bot-learning';
+import { taskSignal } from '../../../shared/task-signal';
 import { load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
 
@@ -36,7 +39,8 @@ export interface BotHost {
   /** The background runner, when it is on. */
   runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }> } | null;
   memoryTitles(key: string): string[];
-  writeMemory(key: string, title: string, content: string): void;
+  /** A new memory note (immutable: rule 6); `supersedes`: the note it replaces. Its id, when it was written. */
+  writeMemory(key: string, title: string, content: string, supersedes?: string): string | void;
   notify(title: string, body: string): void;
   /** A line in the bot's chat thread, not sent to the agent (the chat event `notice`), when its chat runs. */
   notice(sessionId: string, text: string): void;
@@ -75,14 +79,34 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-routine-secret'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-run-now'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-runs'), botId: z.uuid() }).strict(),
+  // What a bot learned (docs/bots.md, section 12).
+  z.object({ action: z.literal('bot-learning'), botId: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-learning-switch'), botId: z.uuid(), on: z.boolean() }).strict(),
+  z.object({ action: z.literal('bot-learning-approve'), botId: z.uuid(), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-learning-dismiss'), botId: z.uuid(), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-learning-undo'), botId: z.uuid(), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-skill-save'), botId: z.uuid(), routineId: z.uuid(), skill: botSkillSchema }).strict(),
+  z.object({ action: z.literal('bot-skill-dismiss'), botId: z.uuid(), routineId: z.uuid() }).strict(),
 ]);
+type LearningRequest = Extract<z.infer<typeof botRequestSchema>, { action: `bot-learning${string}` | `bot-skill-${string}` }>;
+const learningRequest = (request: z.infer<typeof botRequestSchema>): request is LearningRequest => request.action.startsWith('bot-learning') || request.action.startsWith('bot-skill-');
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
 const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string().max(200), z.number());
 
 /** Whether the runner may run a routine while Trace is away: a schedule routine of a Claude Code or Codex bot, not a task routine (its channel opens in the window, so it waits for Trace). */
 const runnerEligible = (bot: Bot, routine: Routine) => (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') && routine.trigger.kind === 'schedule' && routine.target !== 'task';
 interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number }
-interface Active { runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void }
+/** `untrusted`: the run carried outside input (its lessons wait for the person); `reply` and `denied`: a chat run's last answer and whether an approval was declined in it. */
+interface Active { runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void; untrusted?: boolean; reply?: string; denied?: boolean }
+/** A task routine's run in a chat channel, until its first reply ends (its lessons and outcome are read from it). */
+interface TaskReply { botId: string; routineId: string; runId: string; at: string; reply?: string; denied?: boolean }
+/**
+ * Whether a run's lessons wait for the person (docs/bots.md, section 12): it carried an event's text, or its routine is
+ * fired by GitHub or a webhook (a Run now of one included: what it reads there is outside text too).
+ */
+const untrustedRun = (routine: Routine, details: string | null | undefined) => Boolean(details) || routine.trigger.kind !== 'schedule';
+/** A task's details hold 2,000 characters (workbench/tasks.ts); the lesson instruction joins them only when it fits. */
+const TASK_DETAILS = 2000;
 const sameDay = (iso: string | undefined, now: Date) => Boolean(iso) && new Date(iso!).toDateString() === now.toDateString();
 
 /**
@@ -101,8 +125,12 @@ export class BotService {
   private halted = false;
   /** Each runner-eligible routine's sealed spawn (prepared every 10 minutes, or after a change); the rest of its row is read from the store each time it is sent. */
   private spawns: Map<string, SpawnRequest> | null = null;
+  /** What each bot learned (learning.ts). */
+  readonly learning: BotLearning;
+  private taskReplies = new Map<string, TaskReply>();
   constructor(root: string, private host: BotHost, private now = () => new Date()) {
     this.store = new BotStore(root, now);
+    this.learning = new BotLearning(root, this.store, { write: (key, title, content, supersedes) => this.host.writeMemory(key, title, content, supersedes) }, now);
     this.gate = new WebhookGate(() => this.now().getTime(), { load: () => load(root, SEEN_FILE, seenSchema, {}), save: (seen) => save(root, SEEN_FILE, seen) });
   }
   /** A run is being delivered or a fresh run goes on in Trace: updates and backups wait (AGENTS.md rule 9). */
@@ -186,7 +214,7 @@ export class BotService {
     for (const routine of bot.routines) routineNext[routine.id] = routine.trigger.kind === 'schedule' && !routine.paused && !bot.paused ? nextRunOf({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now)?.toISOString() ?? null : null;
     const next = Object.values(routineNext).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
     let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
-    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext };
+    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, learning: this.learning.summary(bot) };
   }
   data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), ...(webhook ? { webhook } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
@@ -194,12 +222,13 @@ export class BotService {
   /** A bot chat's system prompt, with its latest memory note titles. */
   promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return botPrompt(bot, { key, titles }); }
 
-  async execute(input: unknown): Promise<BotData | BotSaved | BotRun[]> {
+  async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView> {
     const request = botRequestSchema.parse(input);
     if (request.action === 'bot-list') return this.data();
+    if (learningRequest(request)) return this.learn(request);
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
     if (request.action === 'bot-save') { const saved = this.store.saveBot(request.bot as never); this.reseal(saved.id); return this.data(); }
-    if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); this.store.deleteBot(request.id); this.reseal(); return this.data(); }
+    if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); this.store.deleteBot(request.id); this.learning.remove(request.id); this.reseal(); return this.data(); }
     if (request.action === 'bot-pause') { this.store.setPaused(request.id, request.paused); if (request.paused) this.dropQueued((item) => item.botId === request.id && !item.manual, 'Skipped: the bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-save') { const saved = this.store.saveRoutine(request.botId, request.routine as never); this.reseal(request.botId); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}) }; }
@@ -212,6 +241,23 @@ export class BotService {
     if (this.queue.some((item) => item.routineId === routine.id)) throw new HubError('ROUTINE_QUEUED', 'This routine is already waiting to run.');
     if (this.whereOf(bot, routine) === 'task' && this.taskBusy(routine)) throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going. Wait for it to finish, or stop its channel first.');
     this.enqueue(bot, routine, this.now(), 'run by hand', null, true); await this.pump(); return this.data();
+  }
+
+  /**
+   * The "What it learned" list and the person's choices on it (docs/bots.md, section 12). A learned skill changes only the
+   * bot's skills; its levels, folder, apps and routines never change here.
+   */
+  private learn(request: LearningRequest): BotLearningView {
+    const bot = this.store.bot(request.botId);
+    const routineOf = (id: string) => { const found = bot.routines.find((item) => item.id === id); if (!found) throw new HubError('ROUTINE_MISSING', 'This routine is no longer here.'); return found; };
+    // The switch and a skill change what the runner's sealed messages and prompts say: they are sealed again.
+    if (request.action === 'bot-learning-switch') { this.learning.setOn(bot, request.on); this.reseal(bot.id); }
+    else if (request.action === 'bot-learning-approve') this.learning.approve(bot, request.id);
+    else if (request.action === 'bot-learning-dismiss') this.learning.dismiss(bot, request.id);
+    else if (request.action === 'bot-learning-undo') { this.learning.undo(bot, request.id); this.reseal(bot.id); }
+    else if (request.action === 'bot-skill-save') { this.learning.saveSkill(bot, routineOf(request.routineId), request.skill as never); this.reseal(bot.id); }
+    else if (request.action === 'bot-skill-dismiss') this.learning.dismissSkill(bot, routineOf(request.routineId));
+    this.host.changed(); return this.learning.view(this.store.bot(bot.id));
   }
 
   // ---- Firing ----
@@ -311,7 +357,8 @@ export class BotService {
     if (today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
     const where = this.whereOf(bot, routine);
     if (where === 'task') { this.queue.splice(this.queue.indexOf(item), 1); await this.taskRun(bot, routine, item); return; }
-    const message = routineMessage(routine, item.fired, item.details, bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined);
+    const message = routineMessage(routine, item.fired, item.details, bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined, this.learning.closing(bot.id));
+    const untrusted = untrustedRun(routine, item.details);
     if (where === 'chat') {
       this.delivering++;
       let answer: 'sent' | 'held';
@@ -326,7 +373,7 @@ export class BotService {
       }
       this.queue.splice(this.queue.indexOf(item), 1);
       const timer = setTimeout(() => { if (this.active.get(bot.id)?.runId === item.id) this.finish(item, { result: 'failed', note: `No reply within ${bot.budgets.minutesPerRun} minutes. The chat was left as it is.` }); }, bot.budgets.minutesPerRun * 60_000); timer.unref?.();
-      this.active.set(bot.id, { runId: item.id, where, sessionId: bot.chatSessionId, timer });
+      this.active.set(bot.id, { runId: item.id, where, sessionId: bot.chatSessionId, timer, untrusted });
       this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Sent to the bot’s chat.' }); this.host.changed(); return;
     }
     this.queue.splice(this.queue.indexOf(item), 1);
@@ -370,7 +417,11 @@ export class BotService {
     if (this.taskBusy(routine)) { this.finish(item, { result: 'skipped', where: 'task', note: 'Skipped: the last run was still going.' }); return; }
     const previous = routine.active && tasks.task(routine.active.taskId);
     const replace = routine.active && (!previous || previous.status === 'review' || previous.status === 'done' || !tasks.channelRunning(routine.active.sessionId)) ? routine.active.sessionId : undefined;
-    const base = { title: routine.name, details: routine.instruction, directory: this.store.folderOf(bot) };
+    // Claude Code and Codex task runs are chats, whose reply Trace reads (chatEvent): they are asked for lessons too,
+    // before the task's signal line. A Gemini or custom agent task runs in a terminal, which Trace does not read for them.
+    const readable = bot.engine.engine === 'claude' || bot.engine.engine === 'codex'; const closing = readable ? this.learning.closing(bot.id, true) : undefined;
+    const details = closing && routine.instruction.length + closing.length + 2 <= TASK_DETAILS ? `${routine.instruction}\n\n${closing}` : routine.instruction;
+    const base = { title: routine.name, details, directory: this.store.folderOf(bot) };
     this.opening.add(routine.id);
     try {
       if (tasks.channelsFull(replace)) {
@@ -394,6 +445,8 @@ export class BotService {
         try { tasks.note(task.id, `It did not start: ${why}`); } catch { /* The record says it. */ }
         this.finish(item, { result: 'failed', where: 'task', note: `Did not start: ${why}`.slice(0, 1000), taskId: task.id }); tasks.changed(); return;
       }
+      // Followed until its first reply ends; a channel closed before then is forgotten after 20 more task runs.
+      if (readable) { this.taskReplies.set(sessionId, { botId: bot.id, routineId: routine.id, runId: item.id, at: item.at.toISOString() }); for (const old of [...this.taskReplies.keys()].slice(0, -20)) this.taskReplies.delete(old); }
       this.finish(item, { result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.', taskId: task.id, sessionId }); tasks.changed();
     } finally { this.opening.delete(routine.id); }
   }
@@ -405,6 +458,8 @@ export class BotService {
     const failed = timedOut || Boolean(result.error) || !result.text;
     const note = timedOut ? `Stopped after ${bot.budgets.minutesPerRun} minutes.` : result.limited ? `Rate limited: ${result.error}. The routine waits an hour.` : result.error ? `Failed: ${result.error}` : result.text ? 'Done.' : 'It ended without an answer.';
     this.finish(queued, { result: result.limited ? 'limited' : failed ? 'failed' : 'done', note, ...(result.text ? { summary: result.text } : {}), ...(result.usage ? { usage: result.usage } : {}) });
+    // Its lessons (docs/bots.md, section 12): from the answer's end, which `text` may have cut; clean when done with no declined approval.
+    if (!failed && !result.limited) this.learned(bot, routine, { id: item.id, at: item.at.toISOString() }, result.ending ?? result.text, !result.denied, untrustedRun(routine, queued.details));
     if (result.text) {
       this.host.notice(bot.chatSessionId, `Routine “${routine.name}” ran on its own:\n\n${result.text}`);
       try { this.host.writeMemory(botMemoryKey(bot.id), `Routine "${routine.name}" ${this.now().toISOString().slice(0, 16).replace('T', ' ')}`, result.text); } catch { /* The run record keeps it. */ }
@@ -415,18 +470,50 @@ export class BotService {
   private finish(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>) {
     const active = this.active.get(item.botId); if (active?.runId === item.id) { if (active.timer) clearTimeout(active.timer); this.active.delete(item.botId); }
     this.record(item, { ...change, endedAt: this.now().toISOString() }); this.host.changed();
+    // A run that failed, was rate limited or was not sent breaks the routine's run of clean runs (the skill offer).
+    if (change.result === 'failed' || change.result === 'limited' || change.result === 'held') this.outcome(item.botId, item.routineId, item.id, false);
     // On its own turn: a run that failed to start ends inside the pump that started it, which still holds its bot.
     setTimeout(() => void this.pump().catch(() => {}), 0);
   }
 
-  /** A chat event of a bot's chat: its reply's end closes the routine run sent there. */
+  /**
+   * A chat event of a bot's chat, or of a task routine's run channel: `assistant` (its text) keeps the reply so far; the
+   * reply's end (`done`) closes the routine run sent there, and its lessons are read from that reply.
+   */
   chatEvent(sessionId: string, type: string, isError?: boolean, text?: string) {
+    if (type === 'assistant') {
+      if (!text?.trim()) return;
+      for (const active of this.active.values()) if (active.where === 'chat' && active.sessionId === sessionId) active.reply = text.slice(-16_000);
+      const task = this.taskReplies.get(sessionId); if (task) task.reply = text.slice(-16_000);
+      return;
+    }
     if (type !== 'done') return;
     for (const [botId, active] of this.active) {
       if (active.where !== 'chat' || active.sessionId !== sessionId) continue;
       const run = this.store.runs(botId).find((entry) => entry.id === active.runId); if (!run) { this.active.delete(botId); continue; }
-      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: isError ? 'failed' : 'done', note: isError ? 'The bot’s reply ended with an error.' : 'Replied in the bot’s chat.', ...(text ? { summary: text.slice(0, 4000) } : {}) });
+      const reply = text ?? active.reply;
+      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: isError ? 'failed' : 'done', note: isError ? 'The bot’s reply ended with an error.' : 'Replied in the bot’s chat.', ...(reply ? { summary: reply.slice(0, 4000) } : {}) });
+      if (!isError) this.learnedFor(botId, run.routineId, { id: run.id, at: run.at }, reply ?? null, !active.denied, Boolean(active.untrusted));
     }
+    // A task run's first reply: clean when it ended with TASK COMPLETE, no error and no declined approval.
+    const task = this.taskReplies.get(sessionId); if (!task) return; this.taskReplies.delete(sessionId);
+    if (isError) { this.outcome(task.botId, task.routineId, task.runId, false); return; }
+    this.learnedFor(task.botId, task.routineId, { id: task.runId, at: task.at }, task.reply ?? null, !task.denied && taskSignal(task.reply ?? '')?.kind === 'complete', false);
+  }
+  /** The person declined an approval in a bot's chat or a task run's channel: that run is not clean (no skill is offered from it). */
+  chatDenied(sessionId: string) {
+    for (const active of this.active.values()) if (active.where === 'chat' && active.sessionId === sessionId) active.denied = true;
+    const task = this.taskReplies.get(sessionId); if (task) task.denied = true;
+  }
+  /** A run's end for learning: its outcome, then its lessons (learning.ts). Never throws: learning must not fail a run. */
+  private learned(bot: Bot, routine: Routine, run: { id: string; at: string }, reply: string | null, clean: boolean, untrusted: boolean) {
+    try { this.learning.outcome(bot.id, routine, run.id, clean); this.learning.fromRun(bot, routine, run, reply, untrusted); this.host.changed(); } catch { /* Not learned. */ }
+  }
+  private learnedFor(botId: string, routineId: string, run: { id: string; at: string }, reply: string | null, clean: boolean, untrusted: boolean) {
+    let bot: Bot; try { bot = this.store.bot(botId); } catch { return; } const routine = bot.routines.find((item) => item.id === routineId); if (routine) this.learned(bot, routine, run, reply, clean, untrusted);
+  }
+  private outcome(botId: string, routineId: string, runId: string, clean: boolean) {
+    try { const routine = this.store.bot(botId).routines.find((item) => item.id === routineId); if (routine) this.learning.outcome(botId, routine, runId, clean); } catch { /* Not counted. */ }
   }
 
   // ---- The background runner (docs/bots.md, section 4.4) ----
@@ -496,7 +583,7 @@ export class BotService {
       const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
       for (const routine of bot.routines) {
         if (!runnerEligible(bot, routine)) continue;
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info), routineMessage(routine, 'schedule, while Trace was closed', null)); } catch { continue; }
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.learning.closing(bot.id))); } catch { continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }

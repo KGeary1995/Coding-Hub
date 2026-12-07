@@ -283,7 +283,7 @@ export class PtyManager {
       /** A launch that was prepared but did not start: what prepareLaunch set up for it is released. */
       abandonLaunch?: (session: AgentRunningSession) => void;
       /** Runs just seated at a Round Table without a tile of their own (partner, reviewer, planner). */
-      onSeated?: (runIds: string[]) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
+      onSeated?: (runIds: string[]) => void; /** The person declined an approval in a chat (a bot routine's run is then not clean: docs/bots.md, section 12). */ onDenied?: (sessionId: string) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
       /** Whether chats suggest the person's next message: Claude Code's own, and (`others`) one Trace asks for in Codex and Gemini chats. */
       /** `engines`: those used on this computer (Settings → Agents); a channel of one switched off asks for no suggestion. */
       suggestions?: () => { claude: boolean; others: boolean; engines?: Partial<Record<string, boolean>> };
@@ -906,6 +906,7 @@ export class PtyManager {
     else if (request.action === 'answer') {
       const reason = request.allow ? undefined : request.reason;
       if (!run.chat.answer(request.requestId, request.allow, request.allowEdits, request.answers, reason)) throw new HubError('ANSWERED', 'That request was already answered.');
+      if (!request.allow) try { this.dependencies.onDenied?.(request.sessionId); } catch { this.dependencies.onEventError?.(); }
       // What was written instead of answering is part of the conversation, as a message is (the phone shows it from this).
       if (reason) this.said(owner, request, reason, [], remote);
     }

@@ -1,0 +1,83 @@
+import type { BotSkill } from './bots';
+import type { MemoryNote } from './hub';
+import { taskSignal } from './task-signal';
+
+/**
+ * What bots learn from their runs (docs/bots.md, section 12): up to 3 `Lesson:` lines at the end of a run's reply, saved
+ * as one memory note per run, and a skill offered after 3 clean runs of a routine. Modelled on Hermes Agent's background
+ * review (agent/background_review.py), without its extra model call: the run itself is asked for its lessons.
+ */
+export const LESSON_PREFIX = 'Lesson:'; export const MAX_LESSONS = 3; export const MAX_LESSON_CHARS = 300;
+/** Lessons from runs with outside input wait for the person, at most this many per bot. */
+export const MAX_PENDING = 10;
+/** Clean runs in a row of one routine before its skill is offered. */
+export const SKILL_STREAK = 3;
+export const RETIRED_LESSON_PREFIX = 'Retired lesson: ';
+
+/**
+ * The closing instruction a routine's message ends with. Hermes' "do not capture" list, adapted: what turns into a rule
+ * the agent cites against itself after the cause is gone (environment failures, "X is broken", one-off stories, failed
+ * attempts dressed up as a method). `task`: a task's reply must end with its signal line, so the lessons go before it.
+ */
+export function lessonInstruction(task = false): string {
+  return `${task ? 'Just before the last line of your reply (TASK COMPLETE or TASK BLOCKED), you may add' : 'You may end your reply with'} at most ${MAX_LESSONS} lines that start with "${LESSON_PREFIX}", each under ${MAX_LESSON_CHARS} characters: something this run showed that will help the next run of this routine (a result you checked, a correction, a step that worked). Each must rest on something that happened in this run. Never a missing tool, a setup or sign-in problem, or an error that went away; never "this tool is broken"; never the story of this one run; never attempts that failed, written up as a method. No lesson is better than a guess.`;
+}
+
+const LESSON_LINE = /^(?:[-*•]\s+)?(?:\*\*|__)?lesson:(?:\*\*|__)?\s*(.*?)(?:\*\*|__)?\s*$/i;
+/**
+ * The lessons at the end of a reply: the run of `Lesson:` lines that ends it (a task's signal line and blank lines after
+ * them are passed over), so one quoted mid-reply never counts. At most 3, in order; a line over 300 characters, or empty,
+ * is dropped rather than cut, and repeats count once.
+ */
+export function parseLessons(reply: string | null | undefined): string[] {
+  if (!reply) return [];
+  const lines = reply.split(/\r?\n/); let at = lines.length - 1;
+  const blank = () => { while (at >= 0 && !lines[at].trim()) at--; };
+  blank(); if (at >= 0 && taskSignal(lines[at])) { at--; blank(); }
+  const found: string[] = [];
+  for (; at >= 0; at--) { const match = LESSON_LINE.exec(lines[at].trim()); if (!match) break; found.unshift(match[1].replace(/\s+/g, ' ').trim()); }
+  const kept: string[] = [];
+  for (const lesson of found) if (lesson && lesson.length < MAX_LESSON_CHARS && !kept.includes(lesson)) kept.push(lesson);
+  return kept.slice(0, MAX_LESSONS);
+}
+
+/** A lesson note's title: `Lesson: <routine> <date>` (the date as the run's, YYYY-MM-DD). */
+export const lessonTitle = (routine: string, at: string) => `Lesson: ${routine.replace(/\s+/g, ' ').trim()} ${at.slice(0, 10)}`.slice(0, 200);
+export const lessonContent = (lessons: string[], routine: string, runId: string) => `${lessons.map((lesson) => `- ${lesson}`).join('\n')}\n\nLearned from a run of the routine “${routine}” (run ${runId}).`;
+/** The note that retires a lesson (it supersedes it): memory notes are immutable, so an undo is a new note. */
+export const retiredLessonTitle = (title: string) => (RETIRED_LESSON_PREFIX + title).slice(0, 200);
+
+/**
+ * The titles that still count, newest first: a note another note supersedes (a revision, a retired lesson) and the
+ * retiring notes themselves are left out, so an undone lesson no longer reaches the bot's prompt.
+ */
+export function liveTitles(notes: Pick<MemoryNote, 'id' | 'title' | 'createdAt' | 'supersedes'>[]): string[] {
+  const replaced = new Set(notes.flatMap((note) => note.supersedes ? [note.supersedes] : []));
+  return notes.filter((note) => !replaced.has(note.id) && !note.title.startsWith(RETIRED_LESSON_PREFIX)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((note) => note.title);
+}
+
+/** A skill drafted from a routine (no model call): its instruction, then what its runs taught, for the person to edit. */
+export function skillDraft(bot: { name: string }, routine: { name: string; instruction: string }, lessons: string[]): BotSkill {
+  const taught = lessons.length ? `\n\nWhat earlier runs taught:\n${lessons.map((lesson) => `- ${lesson}`).join('\n')}` : '';
+  return { name: routine.name.slice(0, 80), description: `How ${bot.name} does “${routine.name}”.`.slice(0, 500), instructions: `${routine.instruction.trim()}${taught}`.slice(0, 20_000) };
+}
+
+export type LearnedKind = 'lesson' | 'skill';
+/**
+ * One line of a bot's "What it learned" list. saved: a lesson note or a skill in effect (Undo); pending: lessons from a
+ * run with outside input, waiting for the person (Approve, Dismiss); offered: a skill drafted after clean runs (Save,
+ * Dismiss); undone: taken back (kept in the list, as the ledger keeps it).
+ */
+export interface LearnedItem { id: string; kind: LearnedKind; status: 'saved' | 'pending' | 'offered' | 'undone'; routineId: string; routine: string; run: { id: string; at: string } | null; at: string; text: string; skill?: BotSkill }
+export interface SkillOffer { routineId: string; routine: string; skill: BotSkill }
+export interface BotLearningView { on: boolean; items: LearnedItem[] }
+/** What a bot's card shows of its learning: whether it learns, the lessons waiting, and skills offered. */
+export interface BotLearningSummary { on: boolean; pending: number; offers: SkillOffer[] }
+export type BotLearningRequest =
+  | { action: 'bot-learning'; botId: string }
+  | { action: 'bot-learning-switch'; botId: string; on: boolean }
+  | { action: 'bot-learning-approve'; botId: string; id: string }
+  | { action: 'bot-learning-dismiss'; botId: string; id: string }
+  | { action: 'bot-learning-undo'; botId: string; id: string }
+  | { action: 'bot-skill-save'; botId: string; routineId: string; skill: BotSkill }
+  | { action: 'bot-skill-dismiss'; botId: string; routineId: string };

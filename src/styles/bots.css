@@ -25,3 +25,7 @@
 .bot-secret-value { display: block; padding: 8px; overflow-wrap: anywhere; user-select: all; }
 .bot-runs { margin-top: 16px; }
 .bot-run-summary { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
+/* What a bot learned (docs/bots.md, section 12): the list under its settings, and the note on its card. */
+.bot-learned { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.bot-learned .ui-row { align-items: flex-start; flex-wrap: wrap; }
+.bot-learned-note p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
