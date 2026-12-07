@@ -464,6 +464,33 @@ describe('Chat channels', () => {
     expect(() => manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: 'gone', allow: false, reason: '  ' })).toThrow(/Invalid chat request/);
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('runs a bot routine’s turn at the routine level at most, and puts the chat back at its own level when that turn ends', async () => {
+    const chats: ChatEnvelope[] = []; const written: string[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: (file, args, options) => { const child = spawnChatProcess(file, args, options); const write = child.write.bind(child); child.write = (data: string) => { written.push(data); write(data); }; return child; } });
+    managers.push(manager);
+    const base = chatRequest('chat-routine'); const session = await manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } });
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    const modes = () => written.flatMap((line) => line.split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { type: string; request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : line.type === 'user' ? ['message'] : []);
+    const before = modes().length;
+    // A webhook's routine: the chat is at Full access, its routines may Ask.
+    manager.capTurn(session.sessionId, 'ask', '[Routine "Check" · webhook]');
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '[Routine "Check" · webhook]\n\nCheck the build.', images: [] });
+    expect(modes().slice(before)).toEqual(['default', 'message']);
+    expect(chats.some((chat) => chat.event.type === 'notice' && /runs at Ask.*goes back to Full access/.test(chat.event.text))).toBe(true);
+    await until(() => chats.some((chat) => chat.event.type === 'done'));
+    expect(modes().slice(before)).toEqual(['default', 'message', 'bypassPermissions']);
+    // The person's own next message runs at their level, untouched.
+    chats.length = 0; manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'thanks', images: [] });
+    expect(modes().slice(before)).toEqual(['default', 'message', 'bypassPermissions', 'message']);
+    await until(() => chats.some((chat) => chat.event.type === 'done'));
+    // A routine held (the person was writing): nothing changes.
+    manager.capTurn(session.sessionId, 'ask', '[Routine "Check" · webhook]'); manager.uncapTurn(session.sessionId);
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'more', images: [] });
+    expect(modes().slice(before).filter((mode) => mode !== 'message')).toEqual(['default', 'bypassPermissions']);
+    await until(() => chats.some((chat) => chat.event.type === 'done'));
+    await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+  });
   it('starts a side chat on a copy of the conversation, in plan mode, declining edits, and never lists it to go on after a restart', async () => {
     const chats: ChatEnvelope[] = []; let launched: string[] = []; const written: string[] = [];
     const forking = () => { const engine = chatEngine(); engine.info = { ...engine.info, supportsResume: true, supportsFork: true, supportsSessionId: true }; return engine; };

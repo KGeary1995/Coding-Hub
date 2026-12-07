@@ -1288,7 +1288,13 @@ else app.whenReady().then(() => {
   bots = new BotService(storageRoot, {
     ready: () => workspaceLoaded && Boolean(window && !window.isDestroyed()),
     held: () => updateRestart || scriptUpdate ? 'Trace is installing an update.' : backups?.busy ? 'A backup or restore is running.' : null,
-    deliver: async (request) => await askWindowFor(request, IPC_CHANNELS.botRun) === 'held' ? 'held' : 'sent',
+    // The routine's turn is capped at the routine level here, where the chat runs (docs/bots.md, section 7): the window
+    // only sends the message. A message not sent (held, or the chat could not open) lifts the cap at once.
+    deliver: async (request, turn) => {
+      manager.capTurn(request.sessionId, turn.level, turn.marker);
+      let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId); throw error; }
+      if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
+    },
     prepare: async (bot, args, stdin) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.
       const engine = bot.engine.engine as 'claude' | 'codex'; const env = await freshHostEnvironment(); const known = botEngines.get(engine);

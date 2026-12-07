@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { botMemoryKey, botPrompt, routineMessage, type Bot, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotView, type Routine } from '../../../shared/bots';
+import { botMemoryKey, botPrompt, routineHead, routineMessage, type Bot, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotView, type Routine } from '../../../shared/bots';
 export type { BotChatRequest } from '../../../shared/bots';
 import { dueRun, nextRunOf, RATE_LIMIT_PAUSE_MS, ROUTINE_TICK_MS } from '../../../shared/routine-clock';
 import type { EngineInfo } from '../../../shared/ipc';
@@ -23,8 +23,12 @@ export interface BotHost {
   ready(): boolean;
   /** Why no run may start now (an update installing, a backup), or null; a held run waits for the next tick. */
   held(): string | null;
-  /** The routine's message into the bot's chat: 'held' while the person writes there, the chat replies, or it waits on an approval. Throws HubError why not. */
-  deliver(request: BotChatRequest): Promise<'sent' | 'held'>;
+  /**
+   * The routine's message into the bot's chat: 'held' while the person writes there, the chat replies, or it waits on an
+   * approval. Throws HubError why not. `turn`: that message's turn runs at no more than `level` (the routine level),
+   * whatever the chat's own; `marker` is the message's first line (docs/bots.md, section 7).
+   */
+  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string }): Promise<'sent' | 'held'>;
   /** Finds the bot's CLI and seals a fresh run's spawn (program, arguments, environment, folder). */
   prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string): Promise<SealedSpawn>;
   /** Runs a sealed spawn in Trace; `done` has its output. */
@@ -251,7 +255,8 @@ export class BotService {
     if (where === 'chat') {
       this.delivering++;
       let answer: 'sent' | 'held';
-      try { answer = await this.host.deliver({ botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.store.folderOf(bot), permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), message }); }
+      // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
+      try { answer = await this.host.deliver({ botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.store.folderOf(bot), permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), message }, { level: bot.routineLevel, marker: routineHead(routine.name, item.fired) }); }
       finally { this.delivering--; }
       if (answer === 'held') {
         item.heldSince ??= this.now().getTime();

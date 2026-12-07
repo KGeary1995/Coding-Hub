@@ -22,7 +22,7 @@ const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: tr
 function setup(start = '2026-12-07T12:00:00Z') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-service-')); roots.push(root);
   const clock = { now: new Date(start) };
-  const delivered: BotChatRequest[] = []; const notices: string[] = []; const alerts: string[] = []; const notes: { key: string; title: string }[] = [];
+  const delivered: BotChatRequest[] = []; const turns: { level: string; marker: string }[] = []; const notices: string[] = []; const alerts: string[] = []; const notes: { key: string; title: string }[] = [];
   let answer: 'sent' | 'held' = 'sent'; let output = { exitCode: 0, output: '{"type":"result","result":"Board is green.","is_error":false,"usage":{"input_tokens":10,"output_tokens":5},"total_cost_usd":0.01}', stderr: '', timedOut: false };
   const runner = { table: null as RunnerRoutine[] | null, fired: [] as FiredRun[], forgotten: [] as string[],
     setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: runner.fired.splice(0), forget: (ids: string[]) => { runner.forgotten.push(...ids); } }) };
@@ -31,7 +31,7 @@ function setup(start = '2026-12-07T12:00:00Z') {
   const board = { tasks: [] as Task[], opened: [] as Omit<ScheduledRunRequest, 'requestId'>[], running: new Set<string>(), full: false, refuse: '' };
   const host: BotHost = {
     ready: () => true, held: () => null,
-    deliver: async (request) => { delivered.push(request); return answer; },
+    deliver: async (request, turn) => { delivered.push(request); turns.push(turn); return answer; },
     prepare: async (bot, args, stdin) => ({ file: 'claude', args: args(info), cwd: '/bots/home', env: { PATH: '/bin' }, stdin }),
     run: () => ({ done: Promise.resolve(output), stop: () => {} }),
     runner: () => useRunner ? runner : null,
@@ -45,19 +45,21 @@ function setup(start = '2026-12-07T12:00:00Z') {
     },
   };
   const service = new BotService(root, host, () => clock.now);
-  return { service, clock, delivered, notices, alerts, notes, runner, board, held: (value: 'sent' | 'held') => { answer = value; }, output: (value: typeof output) => { output = value; }, runnerOn: () => { useRunner = true; } };
+  return { service, clock, delivered, turns, notices, alerts, notes, runner, board, held: (value: 'sent' | 'held') => { answer = value; }, output: (value: typeof output) => { output = value; }, runnerOn: () => { useRunner = true; } };
 }
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('BotService', () => {
   it('sends a due schedule routine to the bot’s chat, in its zone, and closes the run when the reply ends', async () => {
-    const { service, clock, delivered } = setup('2026-12-07T12:00:00Z');
+    const { service, clock, delivered, turns } = setup('2026-12-07T12:00:00Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
     await service.tick(); expect(delivered).toHaveLength(0);
     clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
     expect(delivered).toHaveLength(1); expect(delivered[0]).toMatchObject({ sessionId: bot.chatSessionId, title: 'Ops', permissions: 'edits', memoryKey: bot.memoryKey });
     expect(delivered[0].message).toMatch(/^\[Routine "Morning check" · schedule\]\n\nCheck the board\./);
+    // The chat opens at its own level (Allow edits); the routine's turn is capped at the routine level (Ask).
+    expect(turns[0]).toEqual({ level: 'ask', marker: '[Routine "Morning check" · schedule]' }); expect(delivered[0].message.startsWith(turns[0].marker)).toBe(true);
     expect(service.data().bots[0].state).toBe('running');
     service.chatEvent(bot.chatSessionId, 'done', false); await flush();
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', where: 'chat' });

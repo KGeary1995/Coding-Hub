@@ -86,7 +86,8 @@ any chat. When Trace starts a channel whose session id is a bot's chat (`PtyMana
     message starts with the bot's prompt (for one whose definition does take instructions, that repeats them), and the
     bot editor says the person's own messages go without them.
 - **Its apps** (Claude Code): one more file in the `--mcp-config` list.
-- **Its level:** the channel's own permission setting is the bot's `permissions`.
+- **Its level:** the channel's own permission setting is the bot's `permissions`. A routine's turn in it runs at no more
+  than `routineLevel` (section 7).
 
 The window creates the channel when it is first needed (**Open chat** on the Bots page, or a routine), with the bot's
 name as its title, and the bot keeps the same session id for good. Closing the tile does not delete the bot: it opens
@@ -102,8 +103,8 @@ the bot's agent, that does not fit):
 
 - **`chat` (default):** the routine's message goes into the bot's chat as a message: `[Routine "<name>" · <what fired
   it>]`, the instruction, and the trigger's details (an event's fields, at most 8,000 characters). The reply is the
-  bot's, in its own conversation, with its memory of earlier turns. Approvals show in the chat and in **Needs you**,
-  as for any chat.
+  bot's, in its own conversation, with its memory of earlier turns. That turn runs at `routineLevel` at most, whatever
+  the chat's own level (section 7). Approvals show in the chat and in **Needs you**, as for any chat.
 - **`fresh`:** a one-shot run in the bot's folder, at `routineLevel`, with the bot's system prompt and no
   conversation: Claude Code as `claude -p <message> --output-format json --append-system-prompt <prompt>
   [--permission-mode acceptEdits|bypassPermissions] [--model]`, Codex as `codex exec --json --skip-git-repo-check -s
@@ -327,7 +328,14 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
 
 - **The hold** (4.3): never into a chat the person is writing in.
 - **Unattended level:** a routine run never gets more than `routineLevel`, which is never more than the bot's level;
-  Ask by default. In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:
+  Ask by default. A `chat` run included: before its message is sent, the host caps the chat (`PtyManager.capTurn`, from
+  `deliver` in `main.ts`, where the chat runs, not the window), so every message sent there runs at no more than the
+  routine level until the turn of the message that starts with the routine's first line ends; then the chat goes back to
+  the person's level, and the thread says both. A level the person picks during that turn is what it goes back to (a
+  lower one applies at once). A message not sent (held, or the chat could not open) lifts the cap at once, and an unsent
+  cap lapses after 5 minutes. Without this, a chat at Full access with routines at Ask let a webhook or a GitHub comment
+  drive a turn at Full access. A chat kept in the runner and taken up during that turn keeps the lower level until the
+  person sets it again. In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:
   Claude Code's print mode and `codex exec` decline what they would have asked (not verified live, section 11), and the
   run record says so.
 - **Untrusted input:** an event's text (an issue, a comment, a webhook body) is fenced in the routine message as
