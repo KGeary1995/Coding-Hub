@@ -59,6 +59,8 @@ describe('launch context', () => {
     const decided = randomUUID(); const withDecision = memoryContext('app-1', [item(decided, 'Decision: Barrett only'), ...notes.slice(0, 2)]);
     expect(withDecision.indexOf(`## Decisions (pinned until retired)\n- ${decided} · Barrett only`)).toBeGreaterThan(0); expect(withDecision.indexOf('Decisions')).toBeLessThan(withDecision.indexOf('Note 0'));
     expect(memoryContext('app-1', [item(decided, 'Decision: Barrett only'), item(randomUUID(), 'Retired decision: Barrett only', decided)])).not.toContain('Barrett only');
+    // A bot's undone lesson: neither the lesson nor the note that retires it (docs/bots.md, section 12).
+    const lesson = randomUUID(); expect(memoryContext('bot-1', [item(lesson, 'Lesson: Morning check 2026-12-07'), item(randomUUID(), 'Retired lesson: Lesson: Morning check 2026-12-07', lesson)])).not.toContain('Morning check');
     expect(withItems).toContain(`## Open items (id · item)\n- ${open} · Delete the exported CSV`); expect(withItems).not.toContain('Deploy the web app'); expect(withItems.indexOf('Open items')).toBeLessThan(withItems.indexOf('Note 0'));
   });
   it('lists curated notes before automatic session summaries, and at most two summaries', () => {

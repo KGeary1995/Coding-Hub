@@ -27,6 +27,13 @@ describe('bots on the phone', () => {
     expect(gemini).toMatchObject({ agent: 'Gemini CLI', chat: false });
   });
 
+  it('shows what a bot learned to read, the newest 20, each at most 600 characters', () => {
+    const items = Array.from({ length: 25 }, (_, index) => ({ id: `${index}`, kind: 'lesson' as const, status: 'saved' as const, routineId: 'r', routine: 'Morning check', run: null, at: '2026-12-07T08:00:00.000Z', text: index === 0 ? 'x'.repeat(700) : `Lesson ${index}` }));
+    const bot = remoteBots(data, (id) => id, () => items).bots[0];
+    expect(bot.learned).toHaveLength(20); expect(bot.learned![0]).toEqual({ kind: 'lesson', status: 'saved', routine: 'Morning check', at: '2026-12-07T08:00:00.000Z', text: 'x'.repeat(600) });
+    expect(remoteBots(data, (id) => id, () => []).bots[0].learned).toBeUndefined();
+  });
+
   it('lets every paired phone see bots, and only one that may start agents run or pause them', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-phone-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
     const actions: RemoteBotAction[] = [];

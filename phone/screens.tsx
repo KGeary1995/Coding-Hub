@@ -180,6 +180,13 @@ function SettingsScreen({ canRun }: { canRun: boolean }) {
 
 const RUN_WORDS: Record<string, string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped', missed: 'Missed', held: 'Not sent (chat busy)', limited: 'Rate limited' };
 const BOT_STATE: Record<RemoteBots['bots'][number]['state'], string> = { idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
+const LEARNED_STATUS: Record<NonNullable<RemoteBots['bots'][number]['learned']>[number]['status'], string> = { saved: 'in effect', pending: 'waiting for you on the computer', offered: 'offered as a skill', undone: 'undone' };
+/** What a bot learned (docs/bots.md, section 12), to read: approving, dismissing and undoing are on the computer. */
+export function BotLearned({ bot }: { bot: Pick<RemoteBots['bots'][number], 'name' | 'learned'> }) {
+  if (!bot.learned?.length) return null;
+  return <details className="note bot-learned"><summary><strong>What {bot.name} learned</strong><span className="meta">{bot.learned.length} {bot.learned.length === 1 ? 'item' : 'items'} · change them on the computer</span></summary>
+    {bot.learned.map((item, index) => <div key={index} className="note-body"><p className="meta">{item.kind === 'skill' ? 'Skill' : 'Lesson'} · {item.routine} · {when(item.at)} · {LEARNED_STATUS[item.status]}</p>{item.text}</div>)}</details>;
+}
 /** Bots (docs/bots.md, section 8): see them, run a routine now, pause one or all, and open a bot's chat. */
 export function BotsScreen({ canRun, openChannel }: { canRun: boolean; openChannel: (sessionId: string) => void }) {
   const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState('');
@@ -199,6 +206,7 @@ export function BotsScreen({ canRun, openChannel }: { canRun: boolean; openChann
         {canRun && <button type="button" className="small" onClick={() => void act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
       {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused ? ' · paused' : ''}</span>
         {canRun && <button type="button" className="small" disabled={data.pausedAll} onClick={() => void act({ action: 'run', botId: bot.id, routineId: routine.id }, `${routine.name} is running. Its answer goes to ${bot.name}’s chat.`)}>Run now</button>}</p>)}
+      <BotLearned bot={bot} />
     </div></article>)}</div>
     <p className="dim">A bot’s chat opens here once it is running on the computer. Bots are made and changed on the computer.</p>
   </>;
