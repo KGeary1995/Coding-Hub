@@ -6,6 +6,8 @@ import type { BotData, BotInput, RoutineInput } from '../../../shared/bots';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { BotService, type BotChatRequest, type BotHost } from './service';
+import type { BotSaved } from '../../../shared/bots';
+import { sign } from './webhook';
 
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -131,5 +133,18 @@ describe('BotService', () => {
     expect(runner.forgotten).toEqual(['11111111-1111-4111-8111-111111111111']);
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', where: 'runner', summary: 'Done while away.' });
     expect(delivered).toHaveLength(0); expect(runner.table![0].checkedAt).toBe('2026-12-07T13:00:10.000Z');
+  });
+
+  it('fires a webhook routine on a good signature only, with the body fenced as untrusted, and not while paused', async () => {
+    const { service, clock, delivered } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const saved = await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ trigger: { kind: 'webhook' } }) }) as BotSaved;
+    expect(saved.secret!.path).toBe(`/api/bot-hook/${saved.secret!.routineId}`);
+    const body = Buffer.from('{"build":"failed"}'); const ts = String(Math.floor(clock.now.getTime() / 1000));
+    expect(service.webhook(saved.secret!.routineId, ts, sign('wrong', ts, body), body)).toEqual({ status: 401 });
+    expect(service.webhook(saved.secret!.routineId, ts, sign(saved.secret!.secret, ts, body), body)).toEqual({ status: 200, duplicate: false }); await flush();
+    expect(delivered[0].message).toContain(['<untrusted>', '{"build":"failed"}', '</untrusted>'].join('\n'));
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: true });
+    const again = Buffer.from('second'); expect(service.webhook(saved.secret!.routineId, ts, sign(saved.secret!.secret, ts, again), again)).toEqual({ status: 401 });
   });
 });

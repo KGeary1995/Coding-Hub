@@ -8,6 +8,8 @@ import type { SpawnRequest } from '../runner/protocol';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { freshArgs, readFresh, type FreshResult } from './fresh';
 import { botInputSchema, BotStore, routineInputSchema } from './store';
+import { WebhookGate, type WebhookVerdict } from './webhook';
+import type { WatchedRoutine } from './github';
 
 /** A routine message for the bot's chat, delivered by the window (src/runtime/bot-run.ts), which opens the chat if it must. */
 export interface BotChatRequest { botId: string; sessionId: string; title: string; engine: BotEngine; directory: string; permissions: BotLevel; memoryKey?: string; message: string }
@@ -111,6 +113,23 @@ export class BotService {
   }
 
   // ---- Firing ----
+  private gate = new WebhookGate(() => this.now().getTime());
+  /**
+   * A signed webhook for a routine (docs/bots.md, section 5.3). An unknown, paused or badly signed one answers 401 alike;
+   * a good one fires its routine with the body as untrusted details.
+   */
+  webhook(routineId: string, timestamp: string | undefined, signature: string | undefined, body: Buffer): WebhookVerdict {
+    const owner = this.store.secretOf(routineId); let live = false;
+    if (owner) try { const data = this.store.data(); const bot = (data.bots as Bot[]).find((item) => item.id === owner.botId); const routine = bot?.routines.find((item) => item.id === routineId); live = Boolean(bot && routine && routine.trigger.kind === 'webhook' && !routine.paused && !bot.paused && !data.pausedAll); } catch { live = false; }
+    const verdict = this.gate.check(routineId, live && owner ? owner.secret : null, timestamp, signature, body);
+    if (verdict.status === 200 && !verdict.duplicate && owner) this.fire(owner.botId, routineId, 'webhook', body.toString('utf8'));
+    return verdict;
+  }
+  /** The GitHub routines the watch reads for (github.ts): not paused, of bots not paused. */
+  githubRoutines(): WatchedRoutine[] {
+    let data; try { data = this.store.data(); } catch { return []; } if (data.pausedAll) return [];
+    return (data.bots as Bot[]).filter((bot) => !bot.paused).flatMap((bot) => bot.routines.flatMap((routine) => routine.trigger.kind === 'github' && !routine.paused ? [{ botId: bot.id, routineId: routine.id, repos: routine.trigger.repos, events: routine.trigger.events }] : []));
+  }
   /** An event for a routine (GitHub, a webhook): queued unless the bot, the routine or every bot is paused. False when it was not taken. */
   fire(botId: string, routineId: string, fired: string, details: string | null): boolean {
     let bot: Bot; try { bot = this.store.bot(botId); } catch { return false; }
