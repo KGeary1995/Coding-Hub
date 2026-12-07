@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PLAN_NAME, type PlanLimits } from '../shared/plan-limits';
+import { botTone } from '../shared/bots';
 import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
 import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
@@ -191,7 +192,7 @@ export function BotsScreen({ canRun, openChannel }: { canRun: boolean; openChann
     {canRun && data.bots.length > 0 && <div className="row"><button type="button" className="small" onClick={() => void act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}>{data.pausedAll ? 'Resume all' : 'Pause all'}</button></div>}
     {!data.bots.length && <Empty title="No bots">Make a bot on the computer (Bots).</Empty>}
     <div className="rows">{data.bots.map((bot) => <article key={bot.id} className="task bot"><div>
-      <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className="bot-avatar" style={{ background: bot.avatar.color }} aria-hidden="true">{bot.avatar.initial}</span>}
+      <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className={`bot-avatar ${botTone(bot.avatar.color)}`} aria-hidden="true">{bot.avatar.initial}</span>}
         <strong>{bot.name}</strong><span className="dim">{BOT_STATE[bot.state]}</span></div>
       <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun ? ` · Last run ${when(bot.lastRun.at)}: ${RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}` : ''}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
       <div className="row">{bot.chat !== false && <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button>}

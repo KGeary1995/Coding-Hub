@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { BOT_COLORS, botTone } from '../shared/bots';
 
 /** The Midnight tokens' contrast (docs/design/midnight/README.md, section 2), measured from src/tokens.css itself. */
 const read = (file: string) => readFileSync(resolve(__dirname, file), 'utf8');
@@ -22,6 +23,22 @@ describe('a well that stands on the window', () => {
     expect(read('styles/linked.css')).toMatch(/\.linked-screen-view \{[^}]*border: 1px solid var\(--tr-well-line\)/);
     const phone = read('../phone/phone.css');
     expect(phone).toMatch(/\.terminal:not\(\.xterm\) \{[^}]*border: 1px solid var\(--tr-well-line\)/); expect(phone).toMatch(/\.screen-view \{[^}]*border: 1px solid var\(--tr-well-line\)/);
+  });
+});
+
+describe('a bot\'s avatar', () => {
+  it('has a token for each saved colour, under an initial 4.5:1 or more on it', () => {
+    BOT_COLORS.forEach((_, index) => expect(`${index} ${ratio(`--tr-avatar-${index}`, '--tr-avatar-ink') >= 4.5}`).toBe(`${index} true`));
+    expect(defined.has(`--tr-avatar-${BOT_COLORS.length}`)).toBe(false);
+  });
+  it('maps a saved colour to its token\'s class, and one not in the list to the first', () => {
+    expect(BOT_COLORS.map(botTone)).toEqual(BOT_COLORS.map((_, index) => `bot-tone-${index}`)); expect(botTone('#4F8CFF')).toBe('bot-tone-0'); expect(botTone('#123456')).toBe('bot-tone-0');
+  });
+  it('draws its initial and colours from those tokens, on the computer and the phone', () => {
+    for (const css of [read('styles/bots.css'), read('../phone/phone.css')]) {
+      expect(css).toMatch(/\.bot-avatar \{[^}]*color: var\(--tr-avatar-ink\)/); expect(css).not.toMatch(/\.bot-avatar \{[^}]*#fff/);
+      BOT_COLORS.forEach((_, index) => expect(css).toContain(`.bot-tone-${index} { background: var(--tr-avatar-${index}); }`));
+    }
   });
 });
 

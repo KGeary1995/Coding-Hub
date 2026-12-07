@@ -88,6 +88,17 @@
   --tr-account-2: oklch(0.74 0.12 255);
   --tr-account-3: oklch(0.78 0.12 10);
 
+  /* a bot's colour (BOT_COLORS in shared/bots.ts, saved as the identifiers there): a light fill under a dark initial,
+     4.5:1 or more on each (the white initial was 2.2:1 to 4.4:1) */
+  --tr-avatar-0: #4f8cff;
+  --tr-avatar-1: #8a6dff;      /* saved as #7c5cff, which is 4.4:1 under the dark initial */
+  --tr-avatar-2: #2bb673;
+  --tr-avatar-3: #e0a526;
+  --tr-avatar-4: #e05a4f;
+  --tr-avatar-5: #d4a64a;
+  --tr-avatar-6: #3aa7c9;
+  --tr-avatar-ink: var(--tr-on-light);
+
   /* diff: added and removed lines, on --tr-term */
   --tr-add: #7fe89c;
   --tr-del: #ff8c8c;
