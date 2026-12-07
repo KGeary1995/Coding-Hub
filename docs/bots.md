@@ -232,6 +232,10 @@ times by walking the zone's local calendar, so:
   time plus the gap (03:30), as `new Date(y, m, d, h, min)` resolves it and as scheduled jobs already behave;
 - a local time that happens twice (an autumn night) runs once, the first time.
 
+Each local time is turned into an instant with the zone's offsets 15 hours either side of it (`wallToInstant`), the
+reach of every offset from -12 to +14 hours; sampling 12 hours either side ran Auckland's spring-forward 02:30 at 01:30
+and took the second of its autumn 02:30s, as in every zone at +12 or more.
+
 The routine editor has a **plain-words picker** (`every N minutes` 5/10/15/30, `every hour at :MM`, `every day at`,
 `weekdays at`, `on chosen days at`, `monthly on day D at`) that writes the cron, and shows any cron in words where it
 can ("Weekdays at 08:00, America/New_York") and the next three times. GrokBot's `schedule_cron` and `timezone` are
@@ -407,7 +411,7 @@ task is on the board like any other, so they read and move it as before.
 | Part | Where | Tests |
 |---|---|---|
 | Store and schema | `shared/bots.ts`, `electron/services/bots/store.ts` | `store.test.ts` |
-| Cron in a time zone, the picker | `shared/cron.ts` | `shared/cron.test.ts` (New York and London daylight-saving nights, Vixie day matching, Feb 29) |
+| Cron in a time zone, the picker | `shared/cron.ts` | `shared/cron.test.ts` (daylight-saving nights in New York, London, Auckland, Chatham and Lord Howe, Kiritimati at +14, every wall time of a year, Vixie day matching, Feb 29) |
 | The routine clock (catch-up once however late, rate limits) | `shared/routine-clock.ts` | `shared/routine-clock.test.ts`, `service.test.ts`, `routines.test.ts` (several missed times, a year away, Feb 29, pauses not made up) |
 | Trace's scheduler, queue, hold, budgets, fresh runs | `electron/services/bots/service.ts`, `fresh.ts` | `service.test.ts`, `fresh.test.ts` |
 | The runner's scheduler (protocol 1, `routines`, `fired`) | `electron/services/runner/routines.ts`, `runner.ts`, `client.ts`, `background.ts`, `kit.ts` | `routines.test.ts`, `kit.test.ts`, `npm run test:runner` (the real runner from its kit runs a sealed routine while no Trace is connected) |
