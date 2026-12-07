@@ -32,7 +32,7 @@ import { legacySeats, ReviewChains } from '../chat/review-chain';
 import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
 import { suggest, suggestionPrompt, type SuggestEngine, type SuggestionUsage } from '../chat/suggest';
 import type { Executable } from './discovery';
-import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type RoundTableState } from '../../../shared/chat';
+import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState } from '../../../shared/chat';
 import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
 import type { JournalEntry } from '../runner/journal';
@@ -251,6 +251,8 @@ export class PtyManager {
       suggest?: typeof suggest;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
       chatHistory?: (config: CLIEngineConfig) => Extract<ChatEvent, { type: 'history' }> | null;
+      /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
+      thumbnails?: (images: ChatImage[]) => string[];
       /** The Gemini CLI conversation a run in `cwd` started at `since` (ms) wrote to, when agy did not print it. */
       geminiConversation?: (cwd: string, since: number, known: ReadonlySet<string>) => string | null;
       /** The IDs of the conversations agy already had when a run started: none of them is that run's (tests replace it). */
@@ -780,6 +782,15 @@ export class PtyManager {
   private seated(runIds: string[]) { try { this.dependencies.onSeated?.(runIds); } catch { this.dependencies.onEventError?.(); } }
   /** A run sits at one table at a time: refused if any of these already sits at a table of the other kind (each kind checks its own). */
   private notSeated(runIds: string[], other: { isSeated(runId: string): boolean }) { if (runIds.some((runId) => other.isSeated(runId))) throw new HubError('TABLE_TAKEN', 'One of these chats is already at a Round Table.'); }
+  /**
+   * The person's message as the agent got it, with a small copy of each image (thumbnails.ts) for the threads that did not
+   * send it: without them when none could be made, so those threads say how many there were. The images themselves are
+   * not kept. `remote`: from a phone or linked computer, so the window adds the message (it did not send it).
+   */
+  private said(owner: number, reference: { sessionId: string; runId: string }, text: string, images: ChatImage[], remote: boolean) {
+    let thumbnails: string[] = []; if (images.length) try { thumbnails = this.dependencies.thumbnails?.(images) ?? []; } catch { thumbnails = []; }
+    try { this.dependencies.onChat?.(owner, { sessionId: reference.sessionId, runId: reference.runId, event: { type: 'user', text, images: images.length, ...(thumbnails.length ? { thumbnails } : {}), ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
+  }
   /** `remote`: from a phone or linked computer, so the person's message is marked for the window to add (it did not send it). */
   private chatRequest(payload: unknown, remote: boolean, find: (reference: { sessionId: string; runId: string }) => ManagedRun) {
     const parsed = chatRequestSchema.safeParse(payload);
@@ -797,7 +808,7 @@ export class PtyManager {
       // A suggestion still being asked for is no longer wanted; this message and its reply are what the next one starts from.
       run.suggesting?.cancel(); run.suggesting = undefined; run.lastAsk = request.text; run.lastReply = '';
       run.turnOpen = true; run.stopped = false; run.chat.send(request.text, request.images);
-      try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: request.text, images: request.images.length, ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
+      this.said(owner, request, request.text, request.images, remote);
     }
     else if (request.action === 'compact') {
       if (!run.chat.compact) throw new HubError('COMPACT_UNAVAILABLE', 'This agent cannot compact its conversation from Trace.');
@@ -810,7 +821,7 @@ export class PtyManager {
       const reason = request.allow ? undefined : request.reason;
       if (!run.chat.answer(request.requestId, request.allow, request.allowEdits, request.answers, reason)) throw new HubError('ANSWERED', 'That request was already answered.');
       // What was written instead of answering is part of the conversation, as a message is (the phone shows it from this).
-      if (reason) try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: reason, images: 0, ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
+      if (reason) this.said(owner, request, reason, [], remote);
     }
     else if (request.action === 'interrupt') { run.stopped = true; run.chat.interrupt(); }
     else if (request.action === 'permissions') {
@@ -848,7 +859,7 @@ export class PtyManager {
     else if (request.action === 'table-send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
       if (this.chains.has(request.runId)) this.chains.send(request.runId, request.text, request.images); else this.tables.send(request.runId, request.text, request.images);
-      try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: request.text, images: request.images.length, ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
+      this.said(owner, request, request.text, request.images, remote);
     }
     else if (request.action === 'table-handoff' || request.action === 'table-compact') {
       // A seat's automatic handoff: only at a discussion table (a hierarchy's steps keep every seat's turns their own).

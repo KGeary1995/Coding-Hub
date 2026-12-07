@@ -10,8 +10,31 @@ export type ChatBlock =
   | { type: 'text'; text: string }
   | { type: 'thinking'; text: string }
   | { type: 'tool'; id: string; name: string; input: Record<string, unknown> };
-/** A message from a resumed conversation's history, read from the CLI's own transcript. */
-export type ChatHistoryMessage = { role: 'user'; text: string; images: number } | { role: 'assistant'; messageId: string; blocks: ChatBlock[] };
+/**
+ * A message from a resumed conversation's history, read from the CLI's own transcript. `thumbnails`: small copies of
+ * the images of the newest messages with images (KEPT_THUMBNAIL_MESSAGES), when they could be made.
+ */
+export type ChatHistoryMessage = { role: 'user'; text: string; images: number; thumbnails?: string[] } | { role: 'assistant'; messageId: string; blocks: ChatBlock[] };
+/**
+ * The person's images as every device's thread shows them (after 1.60.0): the host makes a small JPEG data URL of each
+ * (electron/services/chat/thumbnails.ts), at most THUMBNAIL_SIDE px on its long side and THUMBNAIL_BYTES, MAX_THUMBNAILS a
+ * message. The full images go to the agent only. A phone or computer opening a chat later gets those of its newest
+ * KEPT_THUMBNAIL_MESSAGES messages with images, KEPT_THUMBNAIL_DATA characters in all (chat-replay.ts, transcript.ts);
+ * older ones say how many images there were.
+ */
+export const THUMBNAIL_SIDE = 640; export const THUMBNAIL_QUALITY = 80; export const THUMBNAIL_BYTES = 150 * 1024; export const MAX_THUMBNAILS = 10;
+export const KEPT_THUMBNAIL_MESSAGES = 6; export const KEPT_THUMBNAIL_DATA = 2 * 1024 * 1024;
+const THUMBNAIL_PREFIX = 'data:image/jpeg;base64,'; const THUMBNAIL_URL = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const THUMBNAIL_URL_LENGTH = THUMBNAIL_PREFIX.length + Math.ceil(THUMBNAIL_BYTES / 3) * 4;
+/** A thumbnail as the host makes it; anything else (from a linked computer on another version) is not shown. */
+export const isThumbnail = (value: unknown): value is string => typeof value === 'string' && value.length <= THUMBNAIL_URL_LENGTH && THUMBNAIL_URL.test(value);
+/** The thumbnails of a message that can be shown, at most MAX_THUMBNAILS: none when `value` is not a list of them. */
+export const thumbnailsOf = (value: unknown): string[] => Array.isArray(value) ? value.filter(isThumbnail).slice(0, MAX_THUMBNAILS) : [];
+/** A message's text with how many of its images are not shown ("[2 images]", or "[1 more image]" after those that are). */
+export function withImageCount(text: string, images: unknown, shown = 0): string {
+  const missing = (typeof images === 'number' && Number.isFinite(images) ? Math.floor(images) : 0) - shown; if (missing <= 0) return text;
+  return `${text}${text ? '\n' : ''}[${shown ? `${missing} more` : missing} image${missing === 1 ? '' : 's'}]`;
+}
 export type ChatEvent =
   /** The conversation (Claude's session id, kept for resuming) and the model answering. */
   | { type: 'ready'; conversationId: string; model: string | null }
@@ -58,8 +81,11 @@ export type ChatEvent =
    * `usage_update`'s `cost`). The host keeps them with the run's usage (never sent on).
    */
   | { type: 'agent-usage'; tokens?: { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null }; cost?: number }
-  /** The person's message as the agent received it (the window shows it already; it is kept in the run's history). */
-  | { type: 'user'; text: string; images: number; remote?: true }
+  /**
+   * The person's message as the agent received it (the window shows it already; it is kept in the run's history).
+   * `thumbnails`: small copies of its images (after 1.60.0), for a thread that did not send it; missing when none could be made.
+   */
+  | { type: 'user'; text: string; images: number; thumbnails?: string[]; remote?: true }
   /**
    * A resumed conversation's earlier messages and tool results, sent once as it starts. `working`: a chat the background
    * runner kept while Trace was closed, taken up in the middle of a reply that goes on (docs/background-runner.md, section 10).

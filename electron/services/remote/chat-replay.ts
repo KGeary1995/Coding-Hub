@@ -1,4 +1,4 @@
-import { SUBAGENT_REPLAY_STEPS, type ChatEnvelope, type ChatEvent } from '../../../shared/chat';
+import { KEPT_THUMBNAIL_DATA, KEPT_THUMBNAIL_MESSAGES, SUBAGENT_REPLAY_STEPS, thumbnailsOf, type ChatEnvelope, type ChatEvent, type ChatHistoryMessage } from '../../../shared/chat';
 import type { ChatReplay } from '../../../shared/remote';
 
 /** Per chat channel: its current run's last events, at most this many and this much JSON. */
@@ -8,11 +8,16 @@ const HISTORY_BYTES = 1024 * 1024;
 const CHANNELS = 32;
 /** The most subagent steps a channel's replay keeps, of all its subagents together. */
 const SUBAGENT_REPLAY_ALL = CHAT_REPLAY_EVENTS / 3;
+/** `size`: its JSON's length without thumbnails, which have their own budget (fitThumbnails). */
 interface Kept { event: ChatEvent; size: number }
+/** An event's JSON length without the thumbnails of the person's images. */
+const plainSize = (value: unknown) => JSON.stringify(value, (key, item) => key === 'thumbnails' ? undefined : item).length;
 
 /**
  * Recent chat events per channel, so a phone or another computer opening a chat sees its thread without re-reading the
- * CLI's transcript. Chat events carry no image data (a `user` event counts its images; a table's go through forFollowers first), so nothing large is kept.
+ * CLI's transcript. Chat events carry no full images (a table's go through forFollowers first): only the thumbnails of the
+ * person's images, kept for the newest KEPT_THUMBNAIL_MESSAGES messages with images and KEPT_THUMBNAIL_DATA in all, outside
+ * the byte budget (so a few images do not push the conversation out); older messages keep how many images they had.
  * Streamed text is folded: consecutive pieces of one message join, and the finished message replaces them.
  */
 export class ChatReplayBuffer {
@@ -41,7 +46,8 @@ export class ChatReplayBuffer {
       if (oldest.size) this.remove(entry, (kept) => oldest.has(kept));
     }
     const kept = event.type === 'history' ? fitHistory(event) : event;
-    const size = JSON.stringify(kept).length; entry.events.push({ event: kept, size }); entry.bytes += size; this.trim(entry);
+    const size = plainSize(kept); entry.events.push({ event: kept, size }); entry.bytes += size; this.trim(entry);
+    if ((event.type === 'user' && event.thumbnails !== undefined) || event.type === 'history') fitThumbnails(entry.events);
   }
   take(sessionId: string): ChatReplay {
     const entry = this.sessions.get(sessionId);
@@ -73,13 +79,54 @@ export function forFollowers(envelope: ChatEnvelope): ChatEnvelope {
   return { ...envelope, event: { ...event, table: { ...table, ...(kept ? { chain: kept } : {}), ...(waitingImages?.length ? { waitingImageCount: waitingImages.length } : {}) } } };
 }
 
-/** Drops a resumed chat's oldest earlier messages until its history fits HISTORY_BYTES. */
+/** Drops a resumed chat's oldest earlier messages until its history fits HISTORY_BYTES (thumbnails aside: fitThumbnails). */
 function fitHistory(event: Extract<ChatEvent, { type: 'history' }>): ChatEvent {
-  if (JSON.stringify(event).length <= HISTORY_BYTES) return event;
-  const messages = [...event.messages]; let size = JSON.stringify(event).length;
-  while (messages.length && size > HISTORY_BYTES) size -= JSON.stringify(messages.shift()).length + 1;
+  if (plainSize(event) <= HISTORY_BYTES) return event;
+  const messages = [...event.messages]; let size = plainSize(event);
+  while (messages.length && size > HISTORY_BYTES) size -= plainSize(messages.shift()) + 1;
   // Tool results for messages no longer kept go too.
   const ids = new Set(messages.flatMap((message) => message.role === 'assistant' ? message.blocks.flatMap((block) => block.type === 'tool' ? [block.id] : []) : []));
   const results = Object.fromEntries(Object.entries(event.results).filter(([id]) => ids.has(id)));
   return { type: 'history', messages, results, ...(event.working ? { working: true as const } : {}) };
+}
+
+/**
+ * Keeps the thumbnails of the newest KEPT_THUMBNAIL_MESSAGES messages with images, in `user` events and a resumed
+ * chat's history, up to KEPT_THUMBNAIL_DATA characters in all; older ones lose theirs and keep their count. Thumbnails
+ * that are not the host's (a linked computer on another version) are dropped. Events are replaced, never changed.
+ */
+function fitThumbnails(events: Kept[]) {
+  let messages = 0; let data = 0;
+  /** The thumbnails to keep of the next message, newest first; undefined for none. */
+  const fit = (value: unknown): string[] | undefined => {
+    const valid = thumbnailsOf(value); const size = valid.reduce((sum, url) => sum + url.length, 0);
+    if (!valid.length || messages >= KEPT_THUMBNAIL_MESSAGES || data + size > KEPT_THUMBNAIL_DATA) { if (valid.length) messages = KEPT_THUMBNAIL_MESSAGES; return undefined; }
+    messages++; data += size; return valid;
+  };
+  /** Whether `next` (a subset of `value` from fit) differs from what the message has. */
+  const changed = (value: unknown, next: string[] | undefined) => next ? !Array.isArray(value) || value.length !== next.length : value !== undefined;
+  for (let index = events.length - 1; index >= 0; index--) {
+    const kept = events[index]; const event = kept.event;
+    if (event.type === 'user' && event.thumbnails !== undefined) {
+      const next = fit(event.thumbnails); if (!changed(event.thumbnails, next)) continue;
+      const { thumbnails: _dropped, ...rest } = event; events[index] = { ...kept, event: next ? { ...rest, thumbnails: next } : rest };
+    } else if (event.type === 'history' && Array.isArray(event.messages)) {
+      let messagesChanged = false; const list: ChatHistoryMessage[] = [...event.messages];
+      for (let at = list.length - 1; at >= 0; at--) {
+        const message = list[at]; if (message?.role !== 'user' || message.thumbnails === undefined) continue;
+        const next = fit(message.thumbnails); if (!changed(message.thumbnails, next)) continue;
+        const { thumbnails: _dropped, ...rest } = message; list[at] = next ? { ...rest, thumbnails: next } : rest; messagesChanged = true;
+      }
+      if (messagesChanged) events[index] = { ...kept, event: { ...event, messages: list } };
+    }
+  }
+}
+
+/**
+ * A chat event as the owning window gets it: a message it sent itself (not `remote`) without thumbnails, as the window
+ * shows that message with its own images and never reads them.
+ */
+export function forWindow(envelope: ChatEnvelope): ChatEnvelope {
+  const { event } = envelope; if (event.type !== 'user' || event.remote || event.thumbnails === undefined) return envelope;
+  const { thumbnails: _dropped, ...rest } = event; return { ...envelope, event: rest };
 }

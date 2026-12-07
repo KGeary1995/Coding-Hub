@@ -71,3 +71,13 @@ describe('a Round Table with several seats on the phone and other computers', ()
     expect(tableSeatIds(discussion, 'lead')).toEqual(['b', 'c', 'd']); expect(tableSeatIds({ ...discussion, seats: undefined }, 'lead')).toEqual(['b']);
   });
 });
+
+describe('images on the phone and other computers', () => {
+  it('shows the thumbnails of a message sent from any device, each opening the image viewer, and the count of those it has none of', () => {
+    const url = 'data:image/jpeg;base64,QQ==';
+    threads = { lead: { runId: 'l', items: [{ kind: 'user', id: 'u1', order: 1, text: 'from the phone', images: [url, url], at: '' }, { kind: 'user', id: 'u2', order: 2, text: 'older\n[1 image]', images: [], at: '' }], results: {}, busy: false, model: null } };
+    const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} />);
+    expect(html.match(new RegExp(`<img src="${url}"`, 'g'))).toHaveLength(2);
+    expect(html).toContain('aria-label="Enlarge image 1"'); expect(html).toContain('aria-label="Enlarge image 2"'); expect(html).toContain('[1 image]');
+  });
+});
