@@ -66,7 +66,7 @@ export function ChatView({ session }: { session: Session }) {
   /** This chat sits at another channel's table: it is written to from there. */
   const seatedAt = useChatStore((state) => Object.entries(state.threads).find(([, thread]) => thread.table?.partner.sessionId === session.id || thread.table?.planner?.sessionId === session.id || thread.table?.seats?.some((seat, index) => index > 0 && seat.sessionId === session.id))?.[0] ?? null);
   const channels = useWorkspaceStore((state) => state.sessions.length);
-  const engine = seatEngineOf(session.config);
+  const engine = seatEngineOf(session.config); const agentId = session.config.engine === 'custom' ? session.config.agentId : undefined;
   const permissions: PermissionLevel = isAgentConfig(session.config) ? permissionLevel(session.config) : 'ask';
   // A custom agent by its own name (custom agents, phase 2).
   const look = useAgentLook(session.config.engine === 'custom' ? session.config.agentId : ''); const agents = useAgentStore((state) => state.agents);
@@ -126,8 +126,8 @@ export function ChatView({ session }: { session: Session }) {
   const declining = !table && declinesWithMessage(engine) && running ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
   const send = async () => {
     // At a table a message may be written while the agents work: it goes to all of them once they finish their turn.
-    // Claude and Codex take one during their reply too (joinsReply); another agent's waits until its reply ends.
-    if (!running || seatedAt || (chat.busy && !table && !joinsReply(engine)) || (!text.trim() && !images.length) || !window.codingHub) return;
+    // Claude, Codex and Hermes take one during their reply too (joinsReply); another agent's waits until its reply ends.
+    if (!running || seatedAt || (chat.busy && !table && !joinsReply(engine, agentId)) || (!text.trim() && !images.length) || !window.codingHub) return;
     // A hierarchy channel whose table is not open would send to the builder alone: the message stays in the box.
     const detachedWhy = hierarchyDetached(session.id); if (detachedWhy) { setError(detachedWhy); return; }
     const message = text.trim(); const attached = images;
@@ -229,7 +229,7 @@ export function ChatView({ session }: { session: Session }) {
    * The message box's hint, then shorter forms for a narrow tile (useHint). The last of each fits the box of the
    * smallest four-tile grid: about 110 px beside the Round Table button, 158 px at a table.
    */
-  const hints = !running ? ['Start the channel to chat', 'Start to chat'] : seatedAt ? ['This chat is at a Round Table: write in the Round Table channel', 'Write in the Round Table channel', 'At a Round Table'] : table && hierarchy ? (table.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : (table.chain?.step === 'stopped' || table.chain?.step === 'needs-you') && table.chain.task ? ['Reply to go on with this task (a new task starts once it is done)', 'Reply to go on with this task', 'Reply to go on'] : ['Give the Round Table a task (Enter to send)', 'Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one (Enter to send)`, `Message ${everyone} (Enter to send)`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? [`${agent} is waiting for your answer above. Or write here to decline it and say why.`, 'Write here to decline and say why', 'Or decline and say why'] : chat.busy ? (joinsReply(engine) ? [`${agent} is working. Send to add to its reply.`, 'Send to add to its reply', 'Add to its reply'] : [`${agent} is working. You can write your next message.`, 'Write your next message', 'Next message']) : [`Message ${agent} (Enter to send, Shift+Enter for a new line)`, `Message ${agent} (Enter to send)`, `Message ${agent}`, 'Message'];
+  const hints = !running ? ['Start the channel to chat', 'Start to chat'] : seatedAt ? ['This chat is at a Round Table: write in the Round Table channel', 'Write in the Round Table channel', 'At a Round Table'] : table && hierarchy ? (table.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : (table.chain?.step === 'stopped' || table.chain?.step === 'needs-you') && table.chain.task ? ['Reply to go on with this task (a new task starts once it is done)', 'Reply to go on with this task', 'Reply to go on'] : ['Give the Round Table a task (Enter to send)', 'Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one (Enter to send)`, `Message ${everyone} (Enter to send)`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? [`${agent} is waiting for your answer above. Or write here to decline it and say why.`, 'Write here to decline and say why', 'Or decline and say why'] : chat.busy ? (joinsReply(engine, agentId) ? [`${agent} is working. Send to add to its reply.`, 'Send to add to its reply', 'Add to its reply'] : [`${agent} is working. You can write your next message.`, 'Write your next message', 'Next message']) : [`Message ${agent} (Enter to send, Shift+Enter for a new line)`, `Message ${agent} (Enter to send)`, `Message ${agent}`, 'Message'];
   const placeholder = useHint(input, hints);
   /** A saved table's stub, drawn by the hierarchy bar with no host behind it: its seats as saved (a table before 1.26 as its partner and planner). */
   const savedTable = !table && hierarchy && record ? { kind: 'hierarchy' as const, partner: { sessionId: record.partner, runId: '', engine: 'codex' as const }, driver: 'claude' as const, rounds: record.rounds, round: 0, phase: 'idle' as const, agreed: false,
@@ -284,7 +284,7 @@ export function ChatView({ session }: { session: Session }) {
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {busy && <button className="chat-icon stop" aria-label={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents` : `Stop ${agent}'s reply`} title={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents and the discussion` : `Stop the reply (${agent} keeps what it has done)`} onClick={interrupt}><Square size={14} /></button>}
-        {(!busy || text.trim() || images.length > 0) && <button className="chat-icon send" aria-label="Send" disabled={!running || Boolean(seatedAt) || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine))} onClick={() => void send()}><Send size={16} /></button>}
+        {(!busy || text.trim() || images.length > 0) && <button className="chat-icon send" aria-label="Send" disabled={!running || Boolean(seatedAt) || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))} onClick={() => void send()}><Send size={16} /></button>}
       </div>
     </div>
     <dialog ref={dialog} className="pasted-viewer" onClose={() => setViewing(null)} onClick={(event) => { if (event.target === event.currentTarget) setViewing(null); }}>

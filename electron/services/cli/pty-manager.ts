@@ -886,9 +886,9 @@ export class PtyManager {
     const request = parsed.data;
     if (request.action === 'send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
-      // Gemini and custom agents answer one message at a time (ChatParts joinsReply): one sent during a reply (from Tasks,
-      // a review comment) is refused, so the run's turn and its reply stay one.
-      if (run.turnOpen && run.session.engine !== 'claude' && run.session.engine !== 'codex') throw new HubError('CHAT_BUSY', `${run.agentName ?? 'Gemini'} answers one message at a time. Send this once its reply has finished.`);
+      // Gemini and other custom agents answer one message at a time (ChatParts joinsReply): one sent during a reply (from Tasks,
+      // a review comment) is refused, so the run's turn and its reply stay one. Hermes takes it into the reply (AcpStream.joining).
+      if (run.turnOpen && run.session.engine !== 'claude' && run.session.engine !== 'codex' && run.agentId !== HERMES_ID) throw new HubError('CHAT_BUSY', `${run.agentName ?? 'Gemini'} answers one message at a time. Send this once its reply has finished.`);
       // Before the send: a stream that fails at once emits `done` during send(), which must leave the run not busy.
       // A suggestion still being asked for is no longer wanted; this message and its reply are what the next one starts from.
       run.suggesting?.cancel(); run.suggesting = undefined; run.lastAsk = request.text; run.lastReply = '';

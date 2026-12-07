@@ -35,8 +35,8 @@ export function receiveReplay(replay: ChatReplay, keyOf: (sessionId: string) => 
 export const linkedChatKey = (computerId: string) => (sessionId: string) => `${computerId}:${sessionId}`;
 
 export interface RemoteChatProps {
-  /** `gemini`: a Gemini chat that leads a Round Table (from 1.39); `custom`: a custom agent's ACP chat (phase 2), named by `agentName`. */
-  sessionId: string; runId: string | null; engine: SeatEngine; running: boolean; agentName?: string;
+  /** `gemini`: a Gemini chat that leads a Round Table (from 1.39); `custom`: a custom agent's ACP chat (phase 2), named by `agentName`; `agentId`: its agent (Hermes takes a message during its reply). */
+  sessionId: string; runId: string | null; engine: SeatEngine; running: boolean; agentName?: string; agentId?: string;
   send: (request: ChatRequest) => Promise<void>;
   /** Follows another channel's chat events (every other seat of a Round Table) until the returned function is called; none when they all arrive anyway. */
   follow?: (sessionId: string) => () => void;
@@ -49,7 +49,7 @@ export interface RemoteChatProps {
 }
 
 const same = (id: string) => id;
-export function RemoteChat({ sessionId, runId, engine, running, agentName, send, follow, keyOf = same, className = '', openTable, dictation = false }: RemoteChatProps) {
+export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false }: RemoteChatProps) {
   const agent = (engine === 'custom' && agentName) || AGENT[engine];
   const [opening, setOpening] = useState(false);
   const chat = useChatStore((state) => state.threads[keyOf(sessionId)] ?? EMPTY);
@@ -82,7 +82,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
   /** Requests Claude is waiting on here (not at a table): a message written now declines them, saying why, as on the computer. */
   const declining = !table && declinesWithMessage(engine) && live ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
   const submit = async () => {
-    const message = text.trim(); if (!live || sending || (!message && !images.length) || (chat.busy && !table && !joinsReply(engine))) return;
+    const message = text.trim(); if (!live || sending || (!message && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))) return;
     setSending(true); pinned.current = true;
     if (declining.length && !images.length) {
       let sent = false; for (const requestId of declining) if (await act({ action: 'answer', sessionId, runId: runId!, requestId, allow: false, reason: message })) { sent = true; chatAnswered(keyOf(sessionId), requestId, false); }
@@ -138,7 +138,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, send,
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {busy && <button type="button" className="chat-icon stop" aria-label={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents` : `Stop ${agent}'s reply`} onClick={stop}><Square size={16} /></button>}
-        {(!busy || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!live || sending || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine))}><Send size={18} /></button>}
+        {(!busy || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!live || sending || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))}><Send size={18} /></button>}
       </div>
     </form>
     <QuoteButton root={root} onQuote={quote} disabled={!live} />

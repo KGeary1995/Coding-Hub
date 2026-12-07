@@ -30,6 +30,12 @@ export const HERMES_COMMANDS_NOTE = 'Hermes runs shell commands it does not find
 /** Its ACP command that compacts the conversation (listed in `available_commands_update`; answered by Hermes itself, with a model request of its own). */
 export const HERMES_COMPACT = 'compress';
 /**
+ * A message written during a Hermes reply joins it (docs/hermes.md, Writing while Hermes works): a prompt of `/steer <text>`,
+ * which Hermes Agent 0.23.6's ACP adapter answers with its gateway's `session.steer` on the running turn, and with this
+ * line once taken (acp_adapter/gateway_commands.py `_steer`), or else submits as the next turn.
+ */
+export const HERMES_STEER = { command: 'steer', taken: '⏩ Steer queued for the active turn: ' };
+/**
  * The model Trace asks for a suggested reply (chat/suggest.ts): free on Nous Portal (`:free`), so a suggestion costs no
  * credits. A sign-in that does not offer it gets no suggestion; Trace never picks a paid model by itself.
  */

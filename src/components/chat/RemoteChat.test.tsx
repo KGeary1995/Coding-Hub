@@ -6,6 +6,7 @@ let threads: Record<string, unknown> = {};
 vi.mock('../../state/chat-store', async (actual) => ({ EMPTY_THREAD: null, useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads }), chatAnswered: () => {}, chatSuggestionUsed: () => {}, chatWorking: (await actual<typeof import('../../state/chat-store')>()).chatWorking }));
 const { RemoteChat } = await import('./RemoteChat');
 const { tableSeatIds } = await import('./seat-view');
+const { joinsReply } = await import('./ChatParts');
 
 const table: RoundTableState = { kind: 'hierarchy', partner: { sessionId: 'rev', runId: 'r', engine: 'codex' }, planner: { sessionId: 'plan', runId: 'p', engine: 'claude' }, driver: 'claude', rounds: 2, round: 1, phase: 'answering', agreed: false,
   chain: { step: 'reviewing', task: 'Add a footer', plan: '1. Edit', report: '', reviewRound: 1, finalRound: 0, verdict: null, note: '' } };
@@ -79,5 +80,12 @@ describe('images on the phone and other computers', () => {
     const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} />);
     expect(html.match(new RegExp(`<img src="${url}"`, 'g'))).toHaveLength(2);
     expect(html).toContain('aria-label="Enlarge image 1"'); expect(html).toContain('aria-label="Enlarge image 2"'); expect(html).toContain('[1 image]');
+  });
+});
+
+describe('writing while the agent works', () => {
+  it('keeps Send on during the reply of Claude, Codex and Hermes Agent, not of Gemini or another custom agent', () => {
+    expect([joinsReply('claude'), joinsReply('codex'), joinsReply('custom', 'hermes')]).toEqual([true, true, true]);
+    expect([joinsReply('gemini'), joinsReply('custom', 'fake-acp'), joinsReply('custom')]).toEqual([false, false, false]);
   });
 });

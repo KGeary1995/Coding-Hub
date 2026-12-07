@@ -5,6 +5,7 @@ import type { ChatEnvelope } from '../../../shared/chat';
 import { SUBMIT_DELAY_MS, submitDelay, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
+import { HERMES_STEER } from '../../../shared/hermes';
 import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, sideDeclined, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
 import type { IPtyForkOptions } from 'node-pty';
 import type { ChatProcess } from '../chat/chat-process';
@@ -1053,6 +1054,26 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     // A terminal-only definition can't be a chat.
     const plain = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch: async () => ({ file: '/bin/agent', args: [], env: {}, status: undefined, name: 'Aider' }), environment: () => ({ PATH: '/bin' }) }); managers.push(plain);
     await expect(plain.start(1, { sessionId: 'acp2', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'aider', model: '', chat: true }, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'AGENT_NO_CHAT' });
+  });
+  it('takes a message during a Hermes chat’s reply, which its stream adds to the turn (docs/hermes.md)', async () => {
+    const processes: FakePty[] = []; const chats: ChatEnvelope[] = [];
+    const agent = { name: 'Hermes Agent', prefix: 'acp', modes: {}, allowEdits: true, mcpServers: [], steer: HERMES_STEER };
+    const customLaunch = vi.fn(async () => ({ file: '/bin/hermes', args: ['acp'], env: { PATH: '/bin' }, status: undefined, name: 'Hermes Agent', chat: agent, level: 'ask' as const }));
+    const manager = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch, environment: () => ({ PATH: '/bin' }), onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const session = await manager.start(1, { sessionId: 'h1', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'hermes', model: '', chat: true }, cols: 80, rows: 24 });
+    const written = () => processes[0].write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id?: number; method?: string; params?: { prompt?: { text?: string }[] } });
+    const reply = (method: string, result: Record<string, unknown>) => processes[0].data(JSON.stringify({ jsonrpc: '2.0', id: written().filter((line) => line.method === method).at(-1)!.id, result }) + '\n');
+    const update = (value: Record<string, unknown>) => processes[0].data(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S1', update: value } }) + '\n');
+    reply('initialize', { protocolVersion: 1, agentCapabilities: {} }); reply('session/new', { sessionId: 'S1', modes: { currentModeId: 'default', availableModes: [] } });
+    update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'steer', description: 'steer' }] });
+    const send = (text: string) => manager.chat(1, { action: 'send', sessionId: 'h1', runId: session.runId, text, images: [] });
+    send('first'); update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working' } });
+    expect(() => send('second')).not.toThrow();
+    expect(written().filter((line) => line.method === 'session/prompt').map((line) => line.params?.prompt?.[0]?.text)).toEqual(['first', '/steer second']);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(chats.map((envelope) => envelope.event).filter((event) => event.type === 'user').map((event) => (event as { text: string }).text)).toEqual(['first', 'second']);
   });
 });
 
