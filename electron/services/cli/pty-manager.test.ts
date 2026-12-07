@@ -536,6 +536,29 @@ describe('Chat channels', () => {
     expect(() => manager.chatRemote({ action: 'permissions', sessionId: session.sessionId, runId: session.runId, level: 'full' })).toThrow(/computer it runs on/);
     expect(() => manager.chat(3, { action: 'permissions', sessionId: session.sessionId, runId: session.runId, level: 'edits' })).not.toThrow();
   });
+  it('gives the person’s message its images’ thumbnails, from any device, and only their count when none could be made', async () => {
+    const chats: ChatEnvelope[] = []; let failing = false; const made: number[] = [];
+    const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+      spawnChat: () => Object.assign(new FakePty(), { onStderr: () => {} }) as unknown as IPty, onChat: (_owner, envelope) => chats.push(envelope),
+      thumbnails: (images) => { made.push(images.length); if (failing) throw new Error('no decoder'); return images.map((_, index) => `data:image/jpeg;base64,T${index}`); } });
+    managers.push(manager);
+    const session = await manager.start(1, { sessionId: 'pictures', cwd: process.cwd(), config: { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 });
+    const images = [{ mediaType: 'image/png' as const, data: 'AAAA' }, { mediaType: 'image/jpeg' as const, data: 'BBBB' }];
+    const users = () => chats.filter((envelope) => envelope.event.type === 'user').map((envelope) => envelope.event);
+    manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'from the phone', images });
+    // The window that sent a message has its images; a phone, a linked computer and the replay have these.
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'from here', images: images.slice(0, 1) });
+    failing = true; manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'unreadable', images });
+    manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'no pictures', images: [] });
+    expect(users()).toEqual([
+      { type: 'user', text: 'from the phone', images: 2, thumbnails: ['data:image/jpeg;base64,T0', 'data:image/jpeg;base64,T1'], remote: true },
+      { type: 'user', text: 'from here', images: 1, thumbnails: ['data:image/jpeg;base64,T0'] },
+      { type: 'user', text: 'unreadable', images: 2, remote: true },
+      { type: 'user', text: 'no pictures', images: 0, remote: true },
+    ]);
+    // Nothing is drawn for a message without images.
+    expect(made).toEqual([2, 1, 2]);
+  });
   it('cuts a chat approval’s alert text to one short line, however long the command it asks about', async () => {
     const processes: FakePty[] = []; const events: SessionEvent[] = [];
     const manager = new PtyManager((_owner, event) => events.push(event), { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },

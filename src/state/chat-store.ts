@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { isSideChat, SUBAGENT_STEPS, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
+import { isSideChat, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
@@ -156,6 +156,13 @@ export function chatNotice(sessionId: string, text: string) { update(sessionId, 
  */
 export function chatFailed(sessionId: string, text: string, settle = true) { update(sessionId, (current) => ({ ...current, busy: settle ? false : current.busy, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text, error: true }] })); }
 
+/**
+ * The person's message as another device or the agent's transcript has it: the host's thumbnails of its images (only
+ * valid ones: a linked computer may run another version), and how many images there were beyond them.
+ */
+function saidElsewhere(text: string, images: unknown, thumbnails: unknown, at: string): ChatItem {
+  const shown = thumbnailsOf(thumbnails); return { kind: 'user', order: ++counter, id: nextId(), text: withImageCount(text, images, shown.length), images: shown, at };
+}
 /** Claude's side of the conversation, from the host. */
 export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
   if (thread(sessionId).runId !== runId) return;
@@ -200,17 +207,18 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       case 'permission': return { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null }] };
       case 'permission-done': return { ...current, items: items.map((item) => item.kind === 'permission' && item.id === event.requestId && !item.answer ? { ...item, answer: 'closed' } : item) };
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
-      // The window adds the person's message itself when it is sent; one sent from a phone or another computer is added here.
+      // The window adds the person's message itself when it is sent; one sent from a phone or another computer is added here,
+      // with the host's thumbnails of its images, or how many there were when it has none.
       // At a hierarchy table it goes to the planner first, so this chat (the builder) is not busy yet, as when sent here (ChatView).
       // At a discussion table one for other seats only ("@Codex …") leaves this chat idle: no reply of its own would end it.
-      case 'user': return event.remote ? { ...current, suggestion: null, busy: current.busy || (current.table?.kind !== 'hierarchy' && (!current.table?.seats?.length || leadAddressed(event.text, current.table.seats))), items: [...items, { kind: 'user', order: ++counter, id: nextId(), text: event.text, images: [], at: new Date().toISOString() }] } : current;
+      case 'user': return event.remote ? { ...current, suggestion: null, busy: current.busy || (current.table?.kind !== 'hierarchy' && (!current.table?.seats?.length || leadAddressed(event.text, current.table.seats))), items: [...items, saidElsewhere(event.text, event.images, event.thumbnails, new Date().toISOString())] } : current;
       case 'history': {
         // A resumed conversation's earlier messages, unless this window still shows the conversation itself. A chat taken up
         // in the middle of a reply is working either way (its Stop and working line), until that reply's `done`.
         const busy = current.busy || event.working === true;
         if (items.some((item) => item.kind === 'user' || item.kind === 'assistant') || !event.messages.length) return busy === current.busy ? current : { ...current, busy };
         const earlier: ChatItem[] = event.messages.map((message) => message.role === 'user'
-          ? { kind: 'user', order: ++counter, id: nextId(), text: message.images ? `${message.text}${message.text ? '\n' : ''}[${message.images} image${message.images === 1 ? '' : 's'}]` : message.text, images: [], at: '' }
+          ? saidElsewhere(message.text, message.images, message.thumbnails, '')
           : { kind: 'assistant', order: ++counter, id: nextId(), blocks: message.blocks, streaming: '' });
         return { ...current, busy, results: { ...event.results, ...current.results }, items: [...earlier, { kind: 'notice', order: ++counter, id: nextId(), text: 'Resumed. The messages above are from the saved conversation.', error: false }] };
       }
