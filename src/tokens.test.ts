@@ -26,6 +26,12 @@ describe('a well that stands on the window', () => {
   });
 });
 
+describe('the interface font', () => {
+  it('names Segoe UI, then the system\'s font, for the Cyrillic and Greek that Instrument Sans lacks', () => {
+    expect(defined.get('--tr-font-ui')).toBe('"Instrument Sans", "Segoe UI", system-ui, sans-serif');
+  });
+});
+
 describe('a bot\'s avatar', () => {
   it('has a token for each saved colour, under an initial 4.5:1 or more on it', () => {
     BOT_COLORS.forEach((_, index) => expect(`${index} ${ratio(`--tr-avatar-${index}`, '--tr-avatar-ink') >= 4.5}`).toBe(`${index} true`));
