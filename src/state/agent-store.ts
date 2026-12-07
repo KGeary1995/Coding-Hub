@@ -19,3 +19,17 @@ export const lookOf = (agents: AgentEntry[], id: string): AgentLook => agents.fi
 /** The look is made outside the selector: a selector must return what the store holds, or zustand renders again and again. */
 export const useAgentLook = (id: string): AgentLook => { const entry = useAgentStore((state) => state.agents.find((agent) => agent.id === id)); return entry?.look ?? agentLook({ id, name: id }); };
 export const useAgent = (id: string) => useAgentStore((state) => state.agents.find((agent) => agent.id === id) ?? null);
+/**
+ * Each chat agent's models as it offers them (`agent-models`: its list, or what its ACP server offers a new session, no
+ * prompt sent), asked once per agent while Trace runs: @Agent-<model> mentions and their autocomplete (docs/hermes.md).
+ */
+export const useAgentModels = create<Record<string, string[]>>(() => ({}));
+const asking = new Map<string, Promise<string[]>>();
+export function agentModels(id: string): Promise<string[]> {
+  const known = useAgentModels.getState()[id]; if (known) return Promise.resolve(known);
+  let pending = asking.get(id);
+  if (!pending) { pending = workbench<string[]>({ action: 'agent-models', id }).then((models) => { useAgentModels.setState({ [id]: models }); return models; }).finally(() => asking.delete(id)); asking.set(id, pending); }
+  return pending;
+}
+/** Whether a turned-on agent takes a model in its chat (its definition has `acp` and `models`): only those take @Agent-<model>. */
+export const choosesModels = (agent: AgentEntry) => agent.active && Boolean(agent.look.chat && agent.definition?.acp && agent.definition.models);

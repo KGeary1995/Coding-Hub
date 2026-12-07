@@ -48,6 +48,8 @@ export function matchModel(name: string, offered: readonly string[], preferred: 
     const score = (model: string) => { const have = new Set(words(model)); return wanted.filter((word) => have.has(word)).length; };
     return { unknown: offered.map((model) => ({ model, score: score(model) })).filter((item) => item.score > 0).sort((a, b) => b.score - a.score || a.model.length - b.model.length).slice(0, 5).map((item) => item.model) };
   }
+  // A provider named in the words ("anthropic-opus-5.5", "bedrock-…") picks that provider's: "anthropic" is also in Nous Portal's `nous:anthropic/…`.
+  const byProvider = found.filter((model) => wanted.includes(modelProvider(model))); if (byProvider.length) found = byProvider;
   const ending = found.filter((model) => { const core = words(modelCore(model)); return core.length >= wanted.length && core.slice(-wanted.length).join('-') === wanted.join('-'); });
   if (ending.length) found = ending;
   const cores = new Set(found.map((model) => baseModel(modelCore(model))));
@@ -56,6 +58,28 @@ export function matchModel(name: string, offered: readonly string[], preferred: 
     if (found.length === 1) return { model: found[0] };
   }
   return { ambiguous: found.slice(0, 8) };
+}
+
+/**
+ * The @name being typed at the start of a message, up to the caret: its text after @ and where that starts. Only a
+ * leading @name (as leadingMentions reads them), so an address later in the text never opens the model list.
+ */
+export function typedMention(before: string): { token: string; start: number } | null {
+  const match = /^\s*(?:@[\p{L}\p{N}_.-]+(?:\s+and\s+|[\s,;:&]+))*@([\p{L}\p{N}_.-]*)$/u.exec(before); if (!match) return null;
+  return { token: match[1], start: before.length - match[1].length };
+}
+/** The models to offer for what was typed after `@Hermes-` ("op", "opus-5"): those whose ID has its words in order, the first `limit`; all of them for nothing typed. */
+export function modelOptions(typed: string, offered: readonly string[], limit = 8): string[] {
+  const wanted = words(typed); return offered.filter((model) => !wanted.length || inOrder(wanted, words(model)) || baseModel(model).includes(wanted.join('-'))).slice(0, limit);
+}
+/**
+ * How a model is written after `@Hermes-` so it can be read again (an @name holds no `:` or `/`): its own name when that
+ * finds it ("claude-opus-5.5" for Nous Portal's), else with its provider, else its whole ID with dashes.
+ */
+export function mentionName(model: string, offered: readonly string[]): string {
+  const dashed = (value: string) => value.replace(/[:/]+/g, '-'); const core = dashed(modelCore(model)); const provider = modelProvider(model);
+  for (const name of [core, provider ? `${provider}-${core}` : '', dashed(model)]) { if (!name) continue; const found = matchModel(name, offered); if ('model' in found && found.model === model) return name; }
+  return dashed(model);
 }
 
 /** A seat's name for `@Hermes-Opus-5.5`: "Hermes · Opus 5.5", which `@Hermes-Opus-5.5` then addresses (mentionKey ignores the dot and spaces). */
