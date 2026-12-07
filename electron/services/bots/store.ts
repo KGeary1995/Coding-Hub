@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { GITHUB_EVENTS, LEVEL_ORDER, MAX_BOTS, MAX_ROUTINES, MAX_RUNS, type Bot, type BotInput, type BotLevel, type BotRun, type Routine, type RoutineInput } from '../../../shared/bots';
+import { GITHUB_EVENTS, LEVEL_ORDER, MAX_BOTS, MAX_ROUTINES, MAX_RUNS, routineTargets, type Bot, type BotInput, type BotLevel, type BotRun, type Routine, type RoutineInput } from '../../../shared/bots';
 import { parseCron, validZone } from '../../../shared/cron';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import { HubError } from '../cli/engine-adapter';
@@ -25,7 +25,7 @@ const avatar = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('image'), data: z.string().max(Math.ceil(MAX_AVATAR_BYTES / 3) * 4 + 40).refine(avatarImage, 'Use a PNG, JPEG or WebP picture of at most 96 KB.') }).strict(),
 ]);
 const engine = z.discriminatedUnion('engine', [
-  z.object({ engine: z.enum(['claude', 'codex']), model: text(120) }).strict(),
+  z.object({ engine: z.enum(['claude', 'codex', 'gemini']), model: text(120) }).strict(),
   z.object({ engine: z.literal('custom'), agent: z.string().regex(AGENT_ID), model: text(200) }).strict(),
 ]);
 const folder = z.discriminatedUnion('kind', [z.object({ kind: z.literal('project'), directory: z.string().min(1).max(4096) }).strict(), z.object({ kind: z.literal('own') }).strict()]);
@@ -38,12 +38,12 @@ const trigger = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('github'), repos: z.array(repo).min(1, 'Name at least one repository.').max(10), events: z.array(z.enum(GITHUB_EVENTS)).min(1, 'Choose at least one event.').max(GITHUB_EVENTS.length) }).strict(),
   z.object({ kind: z.literal('webhook') }).strict(),
 ]);
-const routineFields = { name, instruction: z.string().trim().min(1).max(4000), trigger, target: z.enum(['chat', 'fresh']), paused: z.boolean() };
-const routine = z.object({ id: z.uuid(), ...routineFields, checkedAt: z.iso.datetime(), pausedUntil: z.iso.datetime().optional() }).strict();
+const routineFields = { name, instruction: z.string().trim().min(1).max(4000), trigger, target: z.enum(['chat', 'fresh', 'task']), paused: z.boolean() };
+const routine = z.object({ id: z.uuid(), ...routineFields, checkedAt: z.iso.datetime(), pausedUntil: z.iso.datetime().optional(), active: z.object({ taskId: z.uuid(), sessionId: z.uuid() }).strict().optional() }).strict();
 const botFields = { name, title: text(120), avatar, engine, folder, instructions: text(20_000), facts: z.array(z.string().trim().min(1).max(500)).max(50), skills: z.array(skill).max(20), apps: z.array(app).max(10), permissions: level, routineLevel: level, budgets };
 const bot = z.object({ id: z.uuid(), ...botFields, chatSessionId: z.uuid(), paused: z.boolean(), routines: z.array(routine).max(MAX_ROUTINES), createdAt: z.iso.datetime() }).strict();
 const dataSchema = z.object({ pausedAll: z.boolean(), bots: z.array(bot).max(MAX_BOTS) }).strict();
-const run = z.object({ id: z.uuid(), botId: z.uuid(), routineId: z.uuid(), trigger: text(500), at: z.iso.datetime(), startedAt: z.iso.datetime().optional(), endedAt: z.iso.datetime().optional(), where: z.enum(['chat', 'fresh', 'runner']).optional(), result: z.enum(['queued', 'running', 'done', 'failed', 'skipped', 'missed', 'held', 'limited']), note: text(1000), summary: text(4000).optional(), usage: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), costUsd: z.number().nonnegative().optional() }).strict().optional() }).strict();
+const run = z.object({ id: z.uuid(), botId: z.uuid(), routineId: z.uuid(), trigger: text(500), at: z.iso.datetime(), startedAt: z.iso.datetime().optional(), endedAt: z.iso.datetime().optional(), where: z.enum(['chat', 'fresh', 'runner', 'task']).optional(), taskId: z.uuid().optional(), sessionId: z.uuid().optional(), result: z.enum(['queued', 'running', 'done', 'failed', 'skipped', 'missed', 'held', 'limited']), note: text(1000), summary: text(4000).optional(), usage: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), costUsd: z.number().nonnegative().optional() }).strict().optional() }).strict();
 const runsSchema = z.object({ runs: z.array(run).max(MAX_RUNS) }).strict();
 const secretsSchema = z.object({ routines: z.record(z.uuid(), z.object({ botId: z.uuid(), secret: z.string().min(32).max(128) }).strict()) }).strict();
 export const botInputSchema = z.object({ id: z.uuid().optional(), ...botFields }).strict();
@@ -77,6 +77,8 @@ export class BotStore {
     if (!previous && data.bots.length >= MAX_BOTS) throw new HubError('BOT_LIMIT', `Up to ${MAX_BOTS} bots are kept. Delete one to add another.`);
     // Unattended runs never get more than the bot itself (docs/bots.md, section 2).
     if (LEVEL_ORDER[given.routineLevel as BotLevel] > LEVEL_ORDER[given.permissions as BotLevel]) throw new HubError('BOT_LEVEL', 'Routines cannot run with more permission than the bot has. Lower the routines’ level, or raise the bot’s.');
+    // A new agent may not take every routine where it runs now (Gemini CLI has no chat, a custom agent no one-shot mode).
+    if (previous?.routines.some((item) => !routineTargets(given.engine.engine).includes(item.target))) throw new HubError('ROUTINE_TARGET', 'This agent cannot run some of the bot’s routines where they run now. Change where they run first.');
     const { id: _id, ...fields } = given;
     const value: Bot = { ...(previous as Bot | undefined ?? { routines: [], paused: false, chatSessionId: randomUUID(), createdAt: this.now().toISOString() }), ...fields, folder: fields.folder.kind === 'project' ? { kind: 'project', directory: directory(fields.folder.directory) } : fields.folder, id: previous?.id ?? randomUUID() } as Bot;
     this.write({ ...data, bots: previous ? data.bots.map((item) => item.id === value.id ? value : item) : [...data.bots, value] }); return value;
@@ -96,10 +98,10 @@ export class BotStore {
     const given = routineInputSchema.parse(input); const owner = this.bot(botId); const previous = given.id ? owner.routines.find((item) => item.id === given.id) : undefined;
     if (given.id && !previous) throw new HubError('ROUTINE_MISSING', 'This routine is no longer here.');
     if (!previous && owner.routines.length >= MAX_ROUTINES) throw new HubError('ROUTINE_LIMIT', `Up to ${MAX_ROUTINES} routines are kept per bot.`);
-    if (given.target === 'fresh' && owner.engine.engine === 'custom') throw new HubError('ROUTINE_TARGET', 'A custom agent’s routines run in its chat: Trace has no one-shot mode for it.');
+    if (!routineTargets(owner.engine.engine).includes(given.target)) throw new HubError('ROUTINE_TARGET', owner.engine.engine === 'gemini' ? 'A Gemini CLI bot’s routines each open a new channel with a task: Trace has no Gemini chat.' : 'A custom agent’s routines run in its chat or as a task: Trace has no one-shot mode for it.');
     const { id: _id, ...fields } = given;
     // Checked from now: a time already passed waits for its next turn, as a scheduled job's does.
-    const value: Routine = { ...fields, id: previous?.id ?? randomUUID(), checkedAt: previous && JSON.stringify(previous.trigger) === JSON.stringify(fields.trigger) ? previous.checkedAt : this.now().toISOString(), ...(previous?.pausedUntil ? { pausedUntil: previous.pausedUntil } : {}) } as Routine;
+    const value: Routine = { ...fields, id: previous?.id ?? randomUUID(), checkedAt: previous && JSON.stringify(previous.trigger) === JSON.stringify(fields.trigger) ? previous.checkedAt : this.now().toISOString(), ...(previous?.pausedUntil ? { pausedUntil: previous.pausedUntil } : {}), ...(previous?.active ? { active: previous.active } : {}) } as Routine;
     this.change(botId, (item) => ({ ...item, routines: previous ? item.routines.map((entry) => entry.id === value.id ? value : entry) : [...item.routines, value] }));
     if (value.trigger.kind !== 'webhook') { this.dropSecrets((_entry, routineId) => routineId === value.id); return { routine: value }; }
     if (this.secrets().routines[value.id]) return { routine: value };
@@ -107,6 +109,22 @@ export class BotStore {
   }
   deleteRoutine(botId: string, routineId: string) { this.bot(botId); this.change(botId, (item) => ({ ...item, routines: item.routines.filter((entry) => entry.id !== routineId) })); this.dropSecrets((_entry, id) => id === routineId); }
   changeRoutine(botId: string, routineId: string, edit: (item: Routine) => Routine) { this.change(botId, (item) => ({ ...item, routines: item.routines.map((entry) => entry.id === routineId ? edit(entry) : entry) })); }
+
+  /**
+   * Adds bots made elsewhere (the scheduled jobs' move, jobs-migration.ts), or routines to bots already here, in one write.
+   * Checked against the same schema and limits; throws, writing nothing, when they do not fit.
+   */
+  importBots(bots: Bot[]) {
+    const data = this.data(); const byId = new Map((data.bots as Bot[]).map((item) => [item.id, item]));
+    for (const item of bots) { const kept = byId.get(item.id); byId.set(item.id, kept ? { ...kept, routines: [...kept.routines, ...item.routines.filter((routine) => !kept.routines.some((entry) => entry.id === routine.id))] } : item); }
+    if (byId.size > MAX_BOTS) throw new HubError('BOT_LIMIT', `Up to ${MAX_BOTS} bots are kept.`);
+    this.write(dataSchema.parse({ ...data, bots: [...byId.values()] }) as BotData);
+  }
+  /** Adds run records for a bot that may not be saved yet (the jobs' move writes them first, so a crash keeps none half-done). */
+  importRuns(botId: string, records: BotRun[]) {
+    const runs = this.runs(botId); const kept = [...runs.filter((item) => !records.some((entry) => entry.id === item.id)), ...records.map((item) => run.parse(item) as BotRun)].sort((a, b) => a.at.localeCompare(b.at));
+    fs.mkdirSync(this.runsRoot(), { recursive: true, mode: 0o700 }); save(this.runsRoot(), `${botId}.json`, { runs: kept.slice(-MAX_RUNS) });
+  }
 
   private secrets() { return load(this.root, SECRETS, secretsSchema, { routines: {} }); }
   private dropSecrets(match: (entry: { botId: string }, routineId: string) => boolean) { const all = this.secrets(); const kept = Object.fromEntries(Object.entries(all.routines).filter(([id, entry]) => !match(entry, id))); if (Object.keys(kept).length !== Object.keys(all.routines).length) save(this.root, SECRETS, { routines: kept }); }

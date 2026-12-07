@@ -22,6 +22,9 @@ describe('bots on the phone', () => {
     const bots = remoteBots(data, (id) => id === 'hermes' ? 'Hermes Agent' : id);
     expect(bots).toEqual({ pausedAll: false, bots: [{ id: data.bots[0].id, name: 'ops', title: 'Release manager', avatar: { initial: 'O', color: '#4f8cff' }, agent: 'Hermes Agent', state: 'idle', paused: false, lastRun: { at: '2026-12-07T08:01:00.000Z', result: 'done', note: 'Replied in the bot’s chat.' }, nextAt: '2026-12-08T08:00:00.000Z', chatSessionId: data.bots[0].chatSessionId, routines: [{ id: data.bots[0].routines[0].id, name: 'Morning check', trigger: 'Weekdays at 08:00 (Europe/London)', paused: false }] }] });
     expect(JSON.stringify(bots)).not.toMatch(/Private|secret-project|linear/);
+    // A Gemini CLI bot (a scheduled job moved to Bots) has no chat to open.
+    const gemini = remoteBots({ ...data, bots: [{ ...data.bots[0], engine: { engine: 'gemini', model: '' } }] }, (id) => id).bots[0];
+    expect(gemini).toMatchObject({ agent: 'Gemini CLI', chat: false });
   });
 
   it('lets every paired phone see bots, and only one that may start agents run or pause them', async () => {

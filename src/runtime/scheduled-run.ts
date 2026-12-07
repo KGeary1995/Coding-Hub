@@ -13,8 +13,8 @@ import { useAgentStore } from '../state/agent-store';
 const sessionOf = (id: string) => useWorkspaceStore.getState().sessions.find((item) => item.id === id);
 
 /**
- * A scheduled job's run (1.39.0, electron/services/workbench/scheduled-jobs.ts): closes the job's previous channel when
- * the host says it is done with, adds a channel with the run's id for the agent in the job's folder, and starts it.
+ * A bot task routine's run (docs/bots.md section 4.1; scheduled jobs' from 1.39.0 until they became routines,
+ * electron/services/bots/service.ts taskRun): closes the routine's previous channel when the host says it is done with, adds a channel with the run's id for the agent in the job's folder, and starts it.
  * Claude Code and Codex get a chat channel, which takes the task at once (as Start in worktree does); Gemini and a custom
  * agent a terminal.
  * A custom agent whose definition takes its first request as arguments (`firstRequest`) is started with the task.
@@ -27,9 +27,12 @@ export async function scheduledRun(request: ScheduledRunRequest): Promise<string
   const state = useWorkspaceStore.getState();
   const full = channelsFullNote(state.sessions); if (full) return full;
   const session = createSession(request.engine, { mode: 'independent', cwd: request.directory }, request.engine === 'custom' && request.agent ? { id: request.agent, name: request.title } : undefined);
-  if (request.engine === 'custom' && !request.agent) return 'The job names no agent.';
+  if (request.engine === 'custom' && !request.agent) return 'The routine names no agent.';
   session.id = request.sessionId; session.title = request.title;
   if (isChatEngineConfig(session.config)) session.config = { ...session.config, chat: true };
+  // A bot's task routine: its routine level and model (a job before 1.62 started at the default level, Allow edits).
+  if (request.permissions && session.config.engine !== 'shell') session.config = { ...session.config, permissions: request.permissions };
+  if (request.model && session.config.engine !== 'shell') session.config = { ...session.config, model: request.model };
   // In the layout the desktop already uses: the person may be elsewhere.
   const sessions = [...state.sessions, session];
   useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, state.layoutMode) });

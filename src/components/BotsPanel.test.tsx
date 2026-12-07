@@ -14,10 +14,15 @@ describe('the Bots page', () => {
     expect(renderToStaticMarkup(<BotAvatar bot={{ name: 'Ops', avatar: { kind: 'image', data: 'data:image/png;base64,iVBORw0KGgo=' } }} />)).toMatch(/<img[^>]*src="data:image\/png;base64,iVBORw0KGgo="/);
   });
 
-  it('shows the schedule in words with its next times, and keeps a custom agent’s routines in its chat', () => {
-    const html = renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), timezone: 'UTC' }} custom setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
-    expect(html).toContain('Weekdays at 08:00, UTC. Next:'); expect(html).toMatch(/<select[^>]*aria-label="Routine target"[^>]*disabled=""/);
-    expect(renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), pick: null, cron: '0 8 * *' }} custom={false} setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('Use a five-field cron');
+  it('shows the schedule in words with its next times, and offers each agent only the places its routines can run', () => {
+    const targets = (html: string) => html.match(/aria-label="Routine target"[\s\S]*?<\/select>/)![0];
+    const custom = renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), timezone: 'UTC' }} engine="custom" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    expect(custom).toContain('Weekdays at 08:00, UTC. Next:'); expect(targets(custom)).toContain('As a task'); expect(targets(custom)).not.toContain('On its own');
+    // Gemini CLI has no chat in Trace: its routines can only be tasks, so there is nothing to choose.
+    const gemini = renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), target: 'task' }} engine="gemini" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    expect(gemini).toMatch(/<select[^>]*aria-label="Routine target"[^>]*disabled=""/); expect(gemini).toContain('on the Tasks board');
+    expect(targets(renderToStaticMarkup(<RoutineEditor form={NEW_ROUTINE()} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).match(/<option/g)).toHaveLength(3);
+    expect(renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), pick: null, cron: '0 8 * *' }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('Use a five-field cron');
   });
 
   it('never offers routines more permission than the bot', () => {

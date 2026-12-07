@@ -4,6 +4,9 @@ import { botMemoryKey, botPrompt, routineMessage, type Bot, type BotChatRequest,
 export type { BotChatRequest } from '../../../shared/bots';
 import { dueRun, nextRunOf, RATE_LIMIT_PAUSE_MS, ROUTINE_TICK_MS } from '../../../shared/routine-clock';
 import type { EngineInfo } from '../../../shared/ipc';
+import type { ScheduledRunRequest } from '../../../shared/remote';
+import { MAX_CHANNELS } from '../../../shared/schemas';
+import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import type { SpawnRequest } from '../runner/protocol';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
@@ -33,6 +36,22 @@ export interface BotHost {
   /** A line in the bot's chat thread, not sent to the agent (the chat event `notice`), when its chat runs. */
   notice(sessionId: string, text: string): void;
   /** The bots or their runs changed: the window reads them again. */
+  changed(): void;
+  /** Task routines: a new channel and a task on the Tasks board per run, as scheduled jobs (1.39.0) ran (docs/bots.md, section 4.1). */
+  tasks: TaskHost;
+}
+/** What a task routine needs of Trace: the Tasks board and the window that opens the run's channel. */
+export interface TaskHost {
+  /** Whether every channel is taken, counting `replace` (a channel the run closes first) as free. */
+  channelsFull(replace?: string): boolean;
+  channelRunning(sessionId: string): boolean;
+  task(id: string): Task | undefined;
+  add(fields: { title: string; details: string; directory: string; sessionId: string | null; notes: string }): Promise<Task>;
+  /** Adds a line to a task's notes. */
+  note(id: string, note: string): void;
+  /** Asks the window to open and start the run's channel (`scheduled-run`); rejects with why it could not. */
+  open(request: Omit<ScheduledRunRequest, 'requestId'>): Promise<void>;
+  /** The Tasks board changed. */
   changed(): void;
 }
 export const HOLD_LIMIT_MS = 30 * 60_000;
@@ -68,8 +87,10 @@ export class BotService {
   private spawns: Map<string, SpawnRequest> | null = null;
   constructor(root: string, private host: BotHost, private now = () => new Date()) { this.store = new BotStore(root, now); }
   /** A run is being delivered or a fresh run goes on in Trace: updates and backups wait (AGENTS.md rule 9). */
-  get running() { return [...this.active.values()].some((item) => item.where === 'fresh') || this.delivering > 0; }
+  get running() { return [...this.active.values()].some((item) => item.where === 'fresh') || this.delivering > 0 || this.opening.size > 0; }
   private delivering = 0; private starting = new Set<string>();
+  /** Task routines whose run's channel is being opened. */
+  private opening = new Set<string>();
 
   start() { if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
@@ -111,6 +132,7 @@ export class BotService {
     const bot = this.store.bot(request.botId); const routine = bot.routines.find((item) => item.id === request.routineId);
     if (!routine) throw new HubError('ROUTINE_MISSING', 'This routine is no longer here.');
     if (this.queue.some((item) => item.routineId === routine.id)) throw new HubError('ROUTINE_QUEUED', 'This routine is already waiting to run.');
+    if (this.whereOf(bot, routine) === 'task' && this.taskBusy(routine)) throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going. Wait for it to finish, or stop its channel first.');
     this.enqueue(bot, routine, this.now(), 'run by hand', null, true); await this.pump(); return this.data();
   }
 
@@ -195,8 +217,9 @@ export class BotService {
     // The bot's runs for this computer's day (docs/bots.md, section 2).
     const today = this.store.runs(bot.id).filter((run) => run.id !== item.id && run.startedAt && sameDay(run.startedAt, this.now())).length;
     if (today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
+    const where = this.whereOf(bot, routine);
+    if (where === 'task') { this.queue.splice(this.queue.indexOf(item), 1); await this.taskRun(bot, routine, item); return; }
     const message = routineMessage(routine, item.fired, item.details, bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined);
-    const where: 'chat' | 'fresh' = bot.engine.engine === 'custom' ? 'chat' : routine.target;
     if (where === 'chat') {
       this.delivering++;
       let answer: 'sent' | 'held';
@@ -220,6 +243,57 @@ export class BotService {
     this.active.set(bot.id, { runId: item.id, where, stop: run.stop });
     this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Running on its own.' }); this.host.changed();
     void run.done.then(({ exitCode, output, stderr, timedOut }) => this.fresh(bot, routine, item, readFresh(engine, output, stderr, exitCode), timedOut), () => this.finish(item, { result: 'failed', note: 'The run could not be read.' }));
+  }
+
+  /** Where a routine runs: as it says, unless its agent cannot (routineTargets); a run never goes where its agent has no way. */
+  private whereOf(bot: Bot, routine: Routine): 'chat' | 'fresh' | 'task' {
+    if (routine.target === 'task' || bot.engine.engine === 'gemini') return 'task';
+    return bot.engine.engine === 'custom' ? 'chat' : routine.target;
+  }
+  /** A task routine's last run is still going: opening, or its channel runs and its task is not sent yet, being worked on, or waiting for the person. */
+  taskBusy(routine: Routine): boolean {
+    if (this.opening.has(routine.id)) return true;
+    if (!routine.active || !this.host.tasks.channelRunning(routine.active.sessionId)) return false;
+    const task = this.host.tasks.task(routine.active.taskId);
+    return Boolean(task && (task.status === 'queued' || task.status === 'active' && (!task.outcome || task.outcome === 'blocked')));
+  }
+  /**
+   * A task routine's run, as a scheduled job's was: a task on the board with the instruction, in a new channel for the
+   * bot's agent in its folder at the routine level, sent once the agent is ready (src/runtime/scheduled-run.ts). Skipped
+   * while the routine's last run still goes, and when all channels are taken (a task says so). The last run's channel
+   * makes way once its task is finished.
+   */
+  private async taskRun(bot: Bot, routine: Routine, item: Queued) {
+    const tasks = this.host.tasks; const at = item.at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    if (this.taskBusy(routine)) { this.finish(item, { result: 'skipped', where: 'task', note: 'Skipped: the last run was still going.' }); return; }
+    const previous = routine.active && tasks.task(routine.active.taskId);
+    const replace = routine.active && (!previous || previous.status === 'review' || previous.status === 'done' || !tasks.channelRunning(routine.active.sessionId)) ? routine.active.sessionId : undefined;
+    const base = { title: routine.name, details: routine.instruction, directory: this.store.folderOf(bot) };
+    this.opening.add(routine.id);
+    try {
+      if (tasks.channelsFull(replace)) {
+        // The task that says so may not be saved (the board is full): the run's record still says it was skipped.
+        let task: Task | null = null;
+        try { task = await tasks.add({ ...base, sessionId: null, notes: `Run of “${routine.name}” (${bot.name}) at ${at} skipped: all ${MAX_CHANNELS} channels were in use. Close a channel, then press Run now under Bots.` }); } catch { /* Said in the record. */ }
+        this.finish(item, { result: 'skipped', where: 'task', note: `Skipped: all ${MAX_CHANNELS} channels were in use.`, ...(task ? { taskId: task.id } : {}) }); tasks.changed(); return;
+      }
+      const sessionId = randomUUID(); let task: Task;
+      const screen = bot.engine.engine === 'gemini' || bot.engine.engine === 'custom' ? ' Trace reads the agent’s screen for TASK COMPLETE; if it does not say so, read its channel, then move this task on.' : '';
+      try { task = await tasks.add({ ...base, sessionId, notes: `Run of “${routine.name}” (${bot.name}), ${at}.${screen}` }); }
+      catch (error) { this.finish(item, { result: 'failed', where: 'task', note: `Did not start: ${error instanceof HubError ? error.message : 'its task could not be saved.'}` }); return; }
+      // Deleted while its task was being saved: its channel does not open.
+      let kept = true; try { kept = this.store.bot(bot.id).routines.some((entry) => entry.id === routine.id); } catch { kept = false; }
+      if (!kept) { try { tasks.note(task.id, 'It did not start: its routine was deleted.'); } catch { /* Removed too. */ } this.finish(item, { result: 'failed', where: 'task', note: 'Did not start: its routine was deleted.', taskId: task.id }); tasks.changed(); return; }
+      this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, active: { taskId: task.id, sessionId } }));
+      this.record(item, { result: 'running', where: 'task', startedAt: this.now().toISOString(), note: 'Opening its channel.', taskId: task.id, sessionId }); this.host.changed();
+      try { await tasks.open({ taskId: task.id, sessionId, engine: bot.engine.engine, ...(bot.engine.engine === 'custom' ? { agent: bot.engine.agent } : {}), directory: task.directory, title: routine.name, permissions: bot.routineLevel, ...(bot.engine.model ? { model: bot.engine.model } : {}), ...(replace ? { replace } : {}) }); }
+      catch (error) {
+        const why = error instanceof HubError ? error.message : 'the channel could not be opened.';
+        try { tasks.note(task.id, `It did not start: ${why}`); } catch { /* The record says it. */ }
+        this.finish(item, { result: 'failed', where: 'task', note: `Did not start: ${why}`.slice(0, 1000), taskId: task.id }); tasks.changed(); return;
+      }
+      this.finish(item, { result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.', taskId: task.id, sessionId }); tasks.changed();
+    } finally { this.opening.delete(routine.id); }
   }
 
   /** A fresh run's answer: its record, a line in the bot's chat, a memory note, and a notification on failure. */
@@ -301,14 +375,15 @@ export class BotService {
     if (runs.length) this.host.changed();
     return saved;
   }
-  /** Seals the spawn of each schedule routine of a Claude Code or Codex bot (a custom agent's waits for Trace). */
+  /** Seals the spawn of each schedule routine of a Claude Code or Codex bot (a custom agent's, a Gemini CLI one's and a task routine wait for Trace). */
   private async seal() {
     let data; try { data = this.store.data(); } catch { return; }
     const spawns = new Map<string, SpawnRequest>();
     for (const bot of data.bots as Bot[]) {
-      const engine = bot.engine.engine; if (engine === 'custom') continue;
+      const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
       for (const routine of bot.routines) {
-        if (routine.trigger.kind !== 'schedule') continue;
+        // A task routine opens a channel in the window: it waits for Trace.
+        if (routine.trigger.kind !== 'schedule' || routine.target === 'task') continue;
         let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info), routineMessage(routine, 'schedule, while Trace was closed', null)); } catch { continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }

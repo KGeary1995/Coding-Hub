@@ -125,7 +125,7 @@ export interface CodingHubHost {
   startSession(request: StartSessionRequest): Promise<HostResult<RunningSession>>;
   writeSession(request: RunReference & { data: string }): Promise<HostResult<null>>;
   /**
-   * Trace's own request typed into a terminal and sent (a task, a scheduled job's, the handoff request): 'held' while the
+   * Trace's own request typed into a terminal and sent (a task, a bot task routine's, the handoff request): 'held' while the
    * person has a half-typed line there, typed once they send or clear it (electron/services/cli/drafts.ts). `bracketed`:
    * the window's terminal says its program asked for bracketed paste.
    */
@@ -171,7 +171,7 @@ export interface CodingHubHost {
   onRemoteControl(listener: (request: RemoteControlRequest) => void): () => void;
   /** A phone allowed to start agents resumes a CLI conversation here in a new channel; answer with finishRemoteControl. */
   onRemoteResume(listener: (request: RemoteResumeRequest) => void): () => void;
-  /** A scheduled job's run is due: open and start its channel here, answer with finishRemoteControl, then send its task. */
+  /** A bot task routine's run is due (scheduled jobs' until they became routines): open and start its channel here, answer with finishRemoteControl, then send its task. */
   onScheduledRun(listener: (request: ScheduledRunRequest) => void): () => void;
   /**
    * A bot routine's message for the bot's chat (docs/bots.md, section 4): open the chat if it must, then send it, or

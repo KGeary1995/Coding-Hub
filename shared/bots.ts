@@ -3,7 +3,8 @@
 export type BotLevel = 'ask' | 'edits' | 'full';
 export const MAX_BOTS = 20; export const MAX_ROUTINES = 20; export const MAX_RUNS = 200;
 export type BotAvatar = { kind: 'initial'; color: string } | { kind: 'image'; data: string };
-export type BotEngine = { engine: 'claude' | 'codex'; model: string } | { engine: 'custom'; agent: string; model: string };
+/** Gemini CLI runs only `task` routines: Trace has no Gemini chat channel (its channel is a terminal). */
+export type BotEngine = { engine: 'claude' | 'codex' | 'gemini'; model: string } | { engine: 'custom'; agent: string; model: string };
 export type BotFolder = { kind: 'project'; directory: string } | { kind: 'own' };
 export interface BotSkill { name: string; description: string; instructions: string }
 export interface BotApp { name: string; url: string }
@@ -15,14 +16,24 @@ export type RoutineTrigger =
   | { kind: 'schedule'; cron: string; timezone: string }
   | { kind: 'github'; repos: string[]; events: GitHubEvent[] }
   | { kind: 'webhook' };
+/**
+ * Where a routine runs (docs/bots.md, section 4.1). chat: a message in the bot's chat; fresh: a one-shot run with no
+ * conversation; task: a new channel and a task on the Tasks board for each run, as scheduled jobs (1.39.0) ran.
+ */
+export type RoutineTarget = 'chat' | 'fresh' | 'task';
+/** The targets an engine's routines may have: a custom agent has no one-shot mode Trace knows, Gemini CLI no chat. */
+export function routineTargets(engine: BotEngine['engine']): RoutineTarget[] { return engine === 'gemini' ? ['task'] : engine === 'custom' ? ['chat', 'task'] : ['chat', 'fresh', 'task']; }
+/** Whether the bot has a chat to open (every engine but Gemini CLI). */
+export const botHasChat = (engine: BotEngine['engine']) => engine !== 'gemini';
 export interface Routine {
   id: string; name: string; instruction: string; trigger: RoutineTrigger;
-  /** chat: a message in the bot's chat; fresh: a one-shot run with no conversation (docs/bots.md, section 4.1). */
-  target: 'chat' | 'fresh'; paused: boolean;
+  target: RoutineTarget; paused: boolean;
   /** Scheduled runs up to then were dealt with (routine-clock.ts). */
   checkedAt: string;
   /** Waiting out a rate limit until then. */
   pausedUntil?: string;
+  /** A task routine's last started run (its task and channel), to tell whether it is still going. */
+  active?: { taskId: string; sessionId: string };
 }
 export interface Bot {
   id: string; name: string; title: string; avatar: BotAvatar; engine: BotEngine; folder: BotFolder;
@@ -33,7 +44,9 @@ export interface Bot {
 export type BotRunResult = 'queued' | 'running' | 'done' | 'failed' | 'skipped' | 'missed' | 'held' | 'limited';
 export interface BotRun {
   id: string; botId: string; routineId: string; trigger: string; at: string; startedAt?: string; endedAt?: string;
-  where?: 'chat' | 'fresh' | 'runner'; result: BotRunResult; note: string; summary?: string;
+  where?: 'chat' | 'fresh' | 'runner' | 'task'; result: BotRunResult; note: string; summary?: string;
+  /** A task run's task and channel. */
+  taskId?: string; sessionId?: string;
   usage?: { input: number; output: number; costUsd?: number };
 }
 /** A bot as the Bots page and the phone see it: the next run and the state, never a webhook's secret. */
@@ -54,7 +67,7 @@ export type BotRequest =
   | { action: 'bot-run-now'; botId: string; routineId: string }
   | { action: 'bot-runs'; botId: string };
 export type BotInput = Omit<Bot, 'id' | 'routines' | 'createdAt' | 'chatSessionId' | 'paused'> & { id?: string };
-export type RoutineInput = Omit<Routine, 'id' | 'checkedAt' | 'pausedUntil'> & { id?: string };
+export type RoutineInput = Omit<Routine, 'id' | 'checkedAt' | 'pausedUntil' | 'active'> & { id?: string };
 
 /** A routine's message for the bot's chat: the host asks the window (`bot-run`), which opens the chat if it must. */
 export interface BotChatRequest { botId: string; sessionId: string; title: string; engine: BotEngine; directory: string; permissions: BotLevel; memoryKey?: string; message: string }

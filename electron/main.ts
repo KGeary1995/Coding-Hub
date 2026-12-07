@@ -19,7 +19,7 @@ import { Backups, resolveStorageRoot } from './services/workbench/backups';
 import { HUB_READS, workbenchWrite } from './services/workbench/backup-gate';
 import { Verification } from './services/workbench/verification';
 import { Tasks } from './services/workbench/tasks';
-import { ScheduledJobs } from './services/workbench/scheduled-jobs';
+import { migrateScheduledJobs } from './services/bots/jobs-migration';
 import { Experiments } from './services/workbench/experiments';
 import { z } from 'zod';
 import { CoachingService } from './services/coaching/service';
@@ -1267,20 +1267,6 @@ else app.whenReady().then(() => {
     add: async (fields) => { refuseDataWrite(); return await tasks.execute({ action: 'task-save', ...fields, sessionId: null, scope: ['**'], status: 'queued', verificationId: null }) as Task; },
     status: async (id, status) => await setTaskStatus({ action: 'task-status', id, status }) as Task,
   };
-  /** Scheduled jobs (1.39.0): the clock is here, so runs happen while the window is hidden; the window opens each run's channel. */
-  const scheduledJobs = new ScheduledJobs(storageRoot, {
-    ready: () => workspaceLoaded && Boolean(window && !window.isDestroyed()),
-    held: () => updateRestart || scriptUpdate ? 'Trace is installing an update. Try again once it has restarted.' : backups?.busy ? 'A backup or restore is running. Try again once it is done.' : null,
-    // As the window counts them (channelsFullNote): every saved channel, a Round Table's hidden seats too.
-    channelsFull: (replace) => (storage?.load()?.sessions ?? []).filter((session) => session.id !== replace).length >= MAX_CHANNELS,
-    channelRunning: (sessionId) => manager.running().some((run) => run.sessionId === sessionId),
-    task: (id) => tasks.list().find((task) => task.id === id),
-    addTask: async (fields) => await tasks.execute({ action: 'task-save', ...fields, scope: ['**'], status: 'queued', verificationId: null }) as Task,
-    noteTask: (id, note) => { const task = tasks.list().find((item) => item.id === id); if (task) tasks.setNotes(id, [task.notes, note].filter(Boolean).join('\n').slice(-2000)); },
-    open: (request) => askWindow(request, IPC_CHANNELS.scheduledRun),
-    changed: tasksChanged,
-  });
-  scheduledJobs.start();
   /** Bots (docs/bots.md): their clock and queue here, the runner's table for when Trace is away, GitHub events and webhooks. */
   bots = new BotService(storageRoot, {
     ready: () => workspaceLoaded && Boolean(window && !window.isDestroyed()),
@@ -1310,7 +1296,25 @@ else app.whenReady().then(() => {
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
     notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
     changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); },
+    // Task routines (scheduled jobs until they became routines): the clock is here, so runs happen while the window is
+    // hidden; the window opens each run's channel.
+    tasks: {
+      // As the window counts them (channelsFullNote): every saved channel, a Round Table's hidden seats too.
+      channelsFull: (replace) => (storage?.load()?.sessions ?? []).filter((session) => session.id !== replace).length >= MAX_CHANNELS,
+      channelRunning: (sessionId) => manager.running().some((run) => run.sessionId === sessionId),
+      task: (id) => tasks.list().find((task) => task.id === id),
+      add: async (fields) => await tasks.execute({ action: 'task-save', ...fields, scope: ['**'], status: 'queued', verificationId: null }) as Task,
+      note: (id, note) => { const task = tasks.list().find((item) => item.id === id); if (task) tasks.setNotes(id, [task.notes, note].filter(Boolean).join('\n').slice(-2000)); },
+      open: (request) => askWindow(request, IPC_CHANNELS.scheduledRun),
+      changed: tasksChanged,
+    },
   });
+  // Scheduled jobs become bot routines, once (docs/bots.md, section 10): before the clock starts, so none is run twice.
+  try {
+    const moved = migrateScheduledJobs(storageRoot, bots.store);
+    if (moved && 'error' in moved) { hostHealth?.record('jobs-migration-failed'); desktopAlert({ title: 'Scheduled jobs were not moved to Bots', body: moved.error, target: { view: 'bots' } }, true); }
+    else if (moved) hostHealth?.record('jobs-migrated', `${moved.moved} jobs into ${moved.bots} bots`);
+  } catch { hostHealth?.record('jobs-migration-failed'); }
   bots.start();
   // GitHub events for routines: the PR watch's gh, read only, every 2 minutes; it waits out updates and backups.
   new GitHubWatch(storageRoot, { api: async (route) => { const read = await gh(['api', '-H', 'Accept: application/vnd.github+json', route]); if (read.code !== 0) throw new HubError('BOTS_GH', 'GitHub CLI could not read it.'); return JSON.parse(read.stdout) as unknown; },
@@ -1351,7 +1355,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   { const left = hermesTurns.list(); if (left.length) cancelHermes(left); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
-  const longJobs = () => autoChecks.running || turnSnapshots.running || scheduledJobs.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);
+  const longJobs = () => autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);
   const readyForBackup = async () => { if (manager.hasSessions || longJobs()) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
   backups = new Backups(storageBase, storageRoot, profileRoot, app.getVersion(), { ready: readyForBackup,
     exportFile: async () => (await dialog.showSaveDialog(window!, { title: 'Export local backup', defaultPath: `Trace-${app.getVersion()}.hub-backup.gz`, filters: [{ name: 'Trace backup', extensions: ['gz'] }] })).filePath ?? null,
@@ -1615,7 +1619,6 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // A task the agent says is done: plugins hear it (task.ready-for-review).
     if (action === 'task-status') { const result = await setTaskStatus(payload); const value = result as { status?: string; id?: string; title?: string } | null; if (value?.status === 'review') plugins?.fire('task.ready-for-review', value.id ?? '', { project: storage?.load()?.rootDirectory ?? null, message: value.title ?? '' }); return result; }
     if (action.startsWith('task-')) return tasks.execute(payload);
-    if (action.startsWith('job-')) return scheduledJobs.execute(payload);
     if (action.startsWith('bot-')) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable: Trace’s storage could not be opened.'); return bots.execute(payload); }
     if (action.startsWith('experiment-') || action.startsWith('trial-')) return experiments.execute(payload);
     if (action.startsWith('backup-')) return backups!.execute(payload);
@@ -1829,7 +1832,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     return null;
   });
   /**
-   * Trace's own request from the window (a task, a scheduled job's, the handoff request, review comments): held while the
+   * Trace's own request from the window (a task, a bot task routine's, the handoff request, review comments): held while the
    * person has a half-typed line there, as an agent's message is (drafts.ts). Already counted as sent there, so if the
    * channel stops first the person is told.
    */

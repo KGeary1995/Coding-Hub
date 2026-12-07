@@ -192,7 +192,7 @@ export function useNativeHost() {
     const unsubscribeAlerts = host.onAlertClick((target) => { if ('sessionId' in target) jumpToChannel(target.sessionId); else if ('computerId' in target) useWorkspaceStore.setState({ computerId: target.computerId, activeView: 'computer' }); else useWorkspaceStore.getState().setView(target.view); });
     // A phone resumed a conversation from its History: a channel for it here, as Session history's Resume makes.
     const unsubscribeResume = host.onRemoteResume((request) => { const error = remoteResume(request); host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) }); });
-    // A scheduled job's run is due (1.39.0): its channel opens here, and its task is sent once the agent is ready.
+    // A bot task routine's run is due (docs/bots.md; scheduled jobs' from 1.39.0): its channel opens here, and its task is sent once the agent is ready.
     // A bot routine's message for the bot's chat (docs/bots.md): its chat opens here if it must; `held` while the person writes there.
     const unsubscribeBots = host.onBotRun((request) => { void botRun(request).catch(() => ({ error: 'The bot’s chat could not be opened.' })).then((result) => host.finishRemoteControl({ requestId: request.requestId, ...result })).catch(() => {}); });
     const unsubscribeScheduled = host.onScheduledRun((request) => { void scheduledRun(request).catch(() => 'The channel could not be opened.').then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {}); });

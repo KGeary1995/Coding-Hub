@@ -7,7 +7,7 @@ import type { MessageDelivery } from '../../../shared/ipc';
  * to a terminal channel is typed in as keys, so if the person has half-written a line there, the message would be mixed
  * into it and their Enter would send both. While the person has a draft, such messages wait here, in order, and go in once
  * the draft is sent or cleared, or 60 s after the person's last key. A channel that stops drops them, and each sender is told.
- * Trace's own requests from the window (a task, a scheduled job's, the handoff request, review comments) wait here too
+ * Trace's own requests from the window (a task, a bot task routine's, the handoff request, review comments) wait here too
  * (main.ts submitSession); the person's own keys, and so their answers to prompts, never do.
  *
  * A draft is printable text typed (or pasted) since the last Enter, or Ctrl+C where it clears the line (Claude Code and

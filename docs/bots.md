@@ -27,7 +27,7 @@ Section 11 says what is built, what is not, and what has not been tried in the r
 ## 2. A bot
 
 Stored in `bots.json` in Trace's storage folder (`electron/services/bots/store.ts`), through the same atomic
-`load`/`save` as scheduled jobs (`workbench/local-store.ts`: temp file and rename, links refused, 4 MB cap). This is
+`load`/`save` as scheduled jobs had (`workbench/local-store.ts`: temp file and rename, links refused, 4 MB cap). This is
 Trace's own data, not a person's configuration file, so `updateConfig` (rule 3) does not apply; nothing in a project
 or a CLI's configuration is written. At most 20 bots, 20 routines each.
 
@@ -36,7 +36,7 @@ or a CLI's configuration is written. At most 20 bots, 20 routines each.
 | `id` | UUID | |
 | `name`, `title` | "Ops", "Release manager" | GrokBot's `name` and `title` |
 | `avatar` | `{ kind: 'initial', color }` or `{ kind: 'image', data }` | The initial is the name's first letter. An image is a PNG, JPEG or WebP data URL of at most 96 KB, checked by its header bytes, drawn only as an `<img>` (the window's CSP allows `data:` images) |
-| `engine` | `{ engine: 'claude' \| 'codex', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists |
+| `engine` | `{ engine: 'claude' \| 'codex' \| 'gemini', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists. Gemini CLI has no chat channel in Trace: a Gemini bot has no chat and runs only `task` routines (4.1), for the scheduled jobs that ran Gemini (section 10) |
 | `folder` | `{ kind: 'project', directory }` or `{ kind: 'own' }` | The bot's own folder is `<storage>/bots/<id>/home`, made on first use |
 | `instructions` | its role and lasting rules, up to 20,000 characters | given through the engine's system-prompt mechanism (section 3) |
 | `facts` | facts about the person, up to 50 lines | GrokBot's `user_facts`; part of the system prompt |
@@ -96,7 +96,9 @@ again on the same conversation (`resumeId`, as 1.32.0 restarts channels).
 
 ### 4.1 Where
 
-Each routine has a `target`:
+Each routine has a `target` (`routineTargets` in `shared/bots.ts` says which an agent may have: all three for Claude Code
+and Codex, `chat` and `task` for a custom agent, `task` only for Gemini CLI; the host refuses a routine, or a change of
+the bot's agent, that does not fit):
 
 - **`chat` (default):** the routine's message goes into the bot's chat as a message: `[Routine "<name>" · <what fired
   it>]`, the instruction, and the trigger's details (an event's fields, at most 8,000 characters). The reply is the
@@ -107,10 +109,19 @@ Each routine has a `target`:
   [--permission-mode acceptEdits|bypassPermissions] [--model]`, Codex as `codex exec --json --skip-git-repo-check -s
   read-only|workspace-write|danger-full-access [-m] --config developer_instructions=… <message>`. Its answer is the
   `result` of Claude's JSON, or the last `agent_message` of Codex's (parsed as `chat/suggest.ts` parses it). Custom
-  agents have no one-shot mode Trace knows, so their routines always go to the chat.
+  agents have no one-shot mode Trace knows, so their routines go to the chat or run as a task.
+- **`task`:** a scheduled job's run (section 10): a task on the Tasks board with the routine's name as its title and its
+  instruction as the details, in a new channel for the bot's agent in the bot's folder, started at `routineLevel` with
+  the bot's model, and sent once the agent is ready (the window's `scheduled-run`, `src/runtime/scheduled-run.ts`: a
+  Claude Code or Codex chat, a Gemini or custom agent terminal whose task is read from its screen). It has no bot prompt:
+  the channel is an ordinary one. A run is `skipped` while the routine's last run is still going (its channel runs and
+  its task is not finished: `active` on the routine), and when all 8 channels are taken (a task says so); the last run's
+  channel is closed for the new one once its task is in review or done. The run record ends `done` once the channel is
+  open and keeps its task and channel ids; the work itself is followed on the Tasks board, as a job's was.
 
-Trace closed: every due routine of a Claude Code or Codex bot runs `fresh` in the runner (4.4). A custom agent's routine
-waits for Trace (its catch-up, 4.3).
+Trace closed: every due `chat` or `fresh` routine of a Claude Code or Codex bot runs `fresh` in the runner (4.4). A
+custom agent's routine, a Gemini CLI bot's and every `task` routine open a channel in the window, so they wait for Trace
+(its catch-up, 4.3).
 
 ### 4.2 Results
 
@@ -189,8 +200,8 @@ runner out of the bundle. On Windows the runner runs from its kit and keeps goin
 
 ### 4.5 Long jobs (rule 9)
 
-A routine run that is starting or running in Trace (a `fresh` run as a child of Trace, or a `chat` run being delivered)
-counts in `longJobs` (so `busyJobs` and `readyForBackup`). A bot chat is a channel and already counts as one. A `fresh`
+A routine run that is starting or running in Trace (a `fresh` run as a child of Trace, a `chat` run being delivered, or
+a `task` run's channel being opened) counts in `longJobs` (so `busyJobs` and `readyForBackup`). A bot chat is a channel and already counts as one. A `fresh`
 run in the runner does not hold an update on Windows (the runner keeps it), as channels in the runner do not.
 
 ## 5. Triggers in this release
@@ -262,9 +273,11 @@ Webhooks are taken only while Trace runs and **Phone access** is on: the phone s
 - **Bot settings:** name, title, avatar (initial and colour, or an image), engine and model, folder, permission level
   and routine level, budgets, instructions, facts, skills, apps, and delete (its chat channel and memory notes stay).
 - **Routine editor:** name, instruction, trigger (schedule with the plain-words picker and time zone, GitHub repositories
-  and events, or webhook with its address and the secret shown once), target (chat or fresh), paused, **Run now**.
+  and events, or webhook with its address and the secret shown once), target (chat, fresh or task, as the agent allows),
+  paused, **Run now**.
 - **Run history:** per bot, newest first, with the summary and a link to the chat.
-- The bot's chat opens as a channel tile.
+- The bot's chat opens as a channel tile (a Gemini CLI bot has none, so no **Open chat**).
+- **Tasks** says, where the Scheduled jobs card was, that a bot's routine can run as a task, with **Open Bots**.
 
 ## 7. Safety
 
@@ -289,7 +302,10 @@ Webhooks are taken only while Trace runs and **Phone access** is on: the phone s
 trigger in words, paused), and the bot chat's session id. `POST /api/bot-action` (needs **Can start and stop agents**,
 as starting a channel does): `run` (a routine now), `pause` / `resume` (a bot), `pause-all` / `resume-all`. The phone's
 Bots screen lists them with those buttons; **Open chat** opens the bot's chat as the phone opens any channel (when it
-runs). Webhook secrets and settings are not on the phone.
+runs), and is not shown for a bot whose `chat` is `false` (Gemini CLI). Webhook secrets and settings are not on the phone.
+Scheduled jobs were never on the phone, a linked computer or in device sync (checked: `remote-server.ts`,
+`device-sync.ts`, `phone/`), so no older phone or computer reads them; an older phone app is not served, as this
+Trace serves its own.
 
 ## 9. Later, and how it fits
 
@@ -301,14 +317,56 @@ runs). Webhook secrets and settings are not on the phone.
   pagerduty, email, other) import as paused routines with `trigger: other`.
 - **Token and cost budgets** per bot, from the run records' usage.
 
-## 10. Scheduled jobs and bots
+## 10. Scheduled jobs became routines
 
-Scheduled jobs (1.39.0) stay as they are for now. A job is a task on the board in a new channel per run, for project
-work that a person reviews; a bot is a persona with one long conversation. They share code rather than duplicate it:
-the catch-up rule and 12-hour limit (`dueRun`), the window-asks pattern (`askWindow`, `scheduled-run` / `bot-run`), the
-long-job accounting, `gh` from the PR watch, memory notes and chat channels. **Open decision for the owner:** later,
-absorb scheduled jobs as a bot routine whose target is "a new channel and a task", and move existing jobs into a
-built-in "Scheduled jobs" bot.
+The owner decided (2026-12-07) that scheduled jobs (1.39.0) merge into Bots and the Scheduled jobs page goes. A job was
+a request sent by itself at set times, each run a task on the Tasks board in a new channel; a routine with the `task`
+target (4.1) is exactly that, so each job becomes one, and nothing about how it runs changes.
+
+**Which bot.** One bot per agent and folder (`engine`, `agent`, `directory`), named after the folder (`Coding-Hub`), with
+the agent's name added when one folder has jobs for several agents (`Coding-Hub (Codex)`), titled *Scheduled jobs*. The
+choice:
+
+- a bot has one agent and one folder (section 2), and a job had one of each, so jobs of different agents or folders
+  cannot share a bot;
+- one bot per folder and agent keeps a project's jobs together, as the person thinks of them, and a bot named after
+  the folder is easy to find; one bot per job would make up to 20 bots with one routine each, and one "Scheduled jobs"
+  bot per project would still need splitting by agent;
+- its levels are Allow edits for the chat and for routines (`permissions`, `routineLevel`): the level a job's channel
+  started at (`DEFAULT_PERMISSIONS`), so a task run starts as before; its budgets allow the jobs' runs a day (24 to 200);
+  its model is the agent's default, as a job's was. A job of a Gemini CLI run becomes a Gemini CLI bot (section 2).
+
+**What a routine keeps.** Its id (the job's), name (the first 80 characters), request (as the instruction), schedule
+(as a cron, `jobCron`: daily `M H * * *`, chosen weekdays `M H * * d,d`, every N hours from a time `M h1,h2,… * * *`, in
+this computer's IANA time zone when the move is made, since a job ran on the computer's local clock; daylight-saving
+nights run as before, checked in the tests against the old scheduler), paused state, `checkedAt` (so nothing it already
+dealt with runs again, and a run due while Trace was closed catches up as any routine's, 4.3), and its last started run
+(`active`, so the skip-while-going rule holds across the move). Its last run becomes the routine's first run record
+(`started` is `done`; `skipped`, `missed` and `failed` stay; `where: 'task'`, with its task and channel).
+
+**How it moves** (`migrateScheduledJobs`, `electron/services/bots/jobs-migration.ts`, in `main.ts` before the bots'
+clock starts):
+
+1. No `scheduled-jobs.json`: nothing to do.
+2. The file is read with the old schema. Unreadable (not JSON, a link, a job that does not fit): left as it is, a
+   notification says so, and the move is tried again at the next start.
+3. A job whose id is already a routine is not moved again, so the move is idempotent: a second start, or one after an
+   older Trace (run in between) saved jobs again, moves only what is new. A bot's id is made from its agent and folder,
+   so a move cut short and made again adds to the same bot.
+4. The file's text is kept with `keepBackup` (`config-backups/`, as `updateConfig` keeps every file it replaces); no
+   other write is made without that copy.
+5. The run records are written, then `bots.json` in one write (`importBots`, the same schema and limits: 20 bots, 20
+   routines each; past them nothing is written and a notification says so), then the jobs file is removed.
+
+**Older Traces, phones and linked computers.** Jobs were never synced, sent to a phone or offered to a linked computer
+(section 8), so nothing else reads them. An older Trace started on this computer after the move finds no jobs file and
+shows no jobs; bots are not in backups, and neither were jobs.
+
+**Removed:** `electron/services/workbench/scheduled-jobs.ts`, `src/components/ScheduledJobsCard.tsx`, the `job-*`
+requests and their types. **Kept:** the window's side of a run (`scheduled-run`, `scheduledRun`, `sendPreparedTask`;
+the IPC name stays, rule 5), now asked for by task routines. The agents' task tools (`add_task`, `list_tasks`,
+`update_task`) and plugins' `tasks` API never touched jobs (checked: `channel-tools.ts`, `plugin-api.ts`); a task run's
+task is on the board like any other, so they read and move it as before.
 
 ## 11. Built, deferred, unverified
 
@@ -326,6 +384,8 @@ built-in "Scheduled jobs" bot.
 | Bot chats (system prompt, apps, opening and the hold) | `electron/services/bots/launch.ts`, `main.ts` (`prepareLaunch`, `customLaunch`), `src/runtime/bot-run.ts` | `launch.test.ts`, `src/runtime/bot-run.test.ts` |
 | The Bots page | `src/components/BotsPanel.tsx`, `src/styles/bots.css` | `BotsPanel.test.tsx` |
 | The phone | `phone/screens.tsx` (`BotsScreen`), `phone/main.ts` (More → Bots), `/api/bots`, `/api/bot-action`, `remoteBots` | `phone.test.ts` |
+| Task routines (scheduled jobs' runs) | `electron/services/bots/service.ts` (`taskRun`), `src/runtime/scheduled-run.ts` | `service.test.ts`, `src/runtime/scheduled-run.test.ts` |
+| Scheduled jobs moved into routines | `electron/services/bots/jobs-migration.ts` | `jobs-migration.test.ts` (one of each schedule kind and agent, the old scheduler's times across both daylight-saving nights, idempotence, an unreadable file) |
 
 ### Deferred
 
@@ -334,7 +394,6 @@ built-in "Scheduled jobs" bot.
   skills still load).
 - Bot to bot messages and their loop guards; messaging apps; importing GrokBot and Hermes bots.
 - A bot's memory notes on the Bots page (they are in Shared memory under its key).
-- Absorbing scheduled jobs (section 10).
 - A Mac runner outside the app bundle (background-runner.md).
 
 ### Not tried in the running app
@@ -350,3 +409,5 @@ built-in "Scheduled jobs" bot.
   scheduled time.
 - GitHub reads through a real `gh api` (the shapes are GitHub's REST API's, checked only against fakes).
 - A webhook over Tailscale `serve` from another device; the Bots page and the phone's Bots page by eye.
+- The move of real scheduled jobs on a computer that has them (the tests use files shaped as 1.39.0 to 1.61.0 wrote
+  them; this computer had none), and a task routine's channel opening in the running app.

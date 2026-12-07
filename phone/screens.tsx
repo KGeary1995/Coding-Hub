@@ -196,7 +196,7 @@ export function BotsScreen({ canRun, openChannel }: { canRun: boolean; openChann
       <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className="bot-avatar" style={{ background: bot.avatar.color }} aria-hidden="true">{bot.avatar.initial}</span>}
         <strong>{bot.name}</strong><span className="dim">{BOT_STATE[bot.state]}</span></div>
       <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun ? ` · Last run ${when(bot.lastRun.at)}: ${RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}` : ''}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
-      <div className="row"><button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button>
+      <div className="row">{bot.chat !== false && <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button>}
         {canRun && <button type="button" className="small" onClick={() => void act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
       {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused ? ' · paused' : ''}</span>
         {canRun && <button type="button" className="small" disabled={data.pausedAll} onClick={() => void act({ action: 'run', botId: bot.id, routineId: routine.id }, `${routine.name} is running. Its answer goes to ${bot.name}’s chat.`)}>Run now</button>}</p>)}

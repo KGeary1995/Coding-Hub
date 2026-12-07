@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,8 @@ import { BotService, type BotChatRequest, type BotHost } from './service';
 import type { BotSaved } from '../../../shared/bots';
 import { sign } from './webhook';
 import { HubError } from '../cli/engine-adapter';
+import type { Task } from '../../../shared/workbench';
+import type { ScheduledRunRequest } from '../../../shared/remote';
 
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -24,6 +27,8 @@ function setup(start = '2026-12-07T12:00:00Z') {
   const runner = { table: null as RunnerRoutine[] | null, fired: [] as FiredRun[], forgotten: [] as string[],
     setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: runner.fired.splice(0), forget: (ids: string[]) => { runner.forgotten.push(...ids); } }) };
   let useRunner = false;
+  // The Tasks board and the window, for task routines: a channel opened runs until the test stops it.
+  const board = { tasks: [] as Task[], opened: [] as Omit<ScheduledRunRequest, 'requestId'>[], running: new Set<string>(), full: false, refuse: '' };
   const host: BotHost = {
     ready: () => true, held: () => null,
     deliver: async (request) => { delivered.push(request); return answer; },
@@ -32,9 +37,15 @@ function setup(start = '2026-12-07T12:00:00Z') {
     runner: () => useRunner ? runner : null,
     memoryTitles: () => ['Shipped 1.61.0'], writeMemory: (key, title) => { notes.push({ key, title }); },
     notify: (title, body) => { alerts.push(`${title}: ${body}`); }, notice: (_session, text) => { notices.push(text); }, changed: () => {},
+    tasks: {
+      channelsFull: (replace) => board.full && !replace, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id),
+      add: async (fields) => { const task: Task = { id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }; board.tasks.push(task); return task; },
+      note: (id, note) => { const task = board.tasks.find((item) => item.id === id); if (task) task.notes += `\n${note}`; },
+      open: async (request) => { if (board.refuse) throw new HubError('REMOTE_CONTROL', board.refuse); board.opened.push(request); if (request.replace) board.running.delete(request.replace); board.running.add(request.sessionId); }, changed: () => {},
+    },
   };
   const service = new BotService(root, host, () => clock.now);
-  return { service, clock, delivered, notices, alerts, notes, runner, held: (value: 'sent' | 'held') => { answer = value; }, output: (value: typeof output) => { output = value; }, runnerOn: () => { useRunner = true; } };
+  return { service, clock, delivered, notices, alerts, notes, runner, board, held: (value: 'sent' | 'held') => { answer = value; }, output: (value: typeof output) => { output = value; }, runnerOn: () => { useRunner = true; } };
 }
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -157,6 +168,45 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); await service.tick(); await service.tick();
     expect(delivered).toHaveLength(1); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: All 8 channels are in use.' });
     expect(service.data().bots[0].state).toBe('idle');
+  });
+
+  it('runs a task routine as a scheduled job ran: a task and a new channel at the routine level, skipped while the last is open', async () => {
+    const { service, clock, board, delivered } = setup('2026-12-07T12:00:00Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput({ engine: { engine: 'codex', model: 'gpt-5.5' }, folder: { kind: 'project', directory: os.tmpdir() } }) }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Update dependencies', instruction: 'Update dependencies and run the tests.', target: 'task' }) }) as BotData).bots[0].routines[0];
+    clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
+    expect(delivered).toHaveLength(0); expect(board.tasks).toHaveLength(1);
+    expect(board.tasks[0]).toMatchObject({ title: 'Update dependencies', details: 'Update dependencies and run the tests.', directory: fs.realpathSync(os.tmpdir()) });
+    expect(board.opened[0]).toMatchObject({ taskId: board.tasks[0].id, engine: 'codex', title: 'Update dependencies', permissions: 'ask', model: 'gpt-5.5' }); expect(board.opened[0].replace).toBeUndefined();
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', where: 'task', taskId: board.tasks[0].id, sessionId: board.opened[0].sessionId });
+    expect(service.store.bot(bot.id).routines[0].active).toEqual({ taskId: board.tasks[0].id, sessionId: board.opened[0].sessionId });
+    // Its task is still open in a running channel: the next day's run is skipped, and Run now says why.
+    clock.now = new Date('2026-12-08T13:00:20Z'); await service.tick();
+    expect(board.opened).toHaveLength(1); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: the last run was still going.' });
+    await expect(service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id })).rejects.toThrow(/still going/);
+    // Finished: the next run's channel takes the last one's place.
+    board.tasks[0].status = 'review'; clock.now = new Date('2026-12-09T13:00:20Z'); await service.tick();
+    expect(board.opened).toHaveLength(2); expect(board.opened[1].replace).toBe(board.opened[0].sessionId);
+  });
+
+  it('records a task run skipped when every channel is taken, with a task that says so, and one the window refused as failed', async () => {
+    const { service, board } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'task' }) }) as BotData).bots[0].routines[0];
+    board.full = true; await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: all 8 channels were in use.' }); expect(board.tasks[0].sessionId).toBeNull(); expect(board.opened).toHaveLength(0);
+    board.full = false; board.refuse = 'The agent is turned off.'; await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: The agent is turned off.' }); expect(board.tasks[1].notes).toContain('It did not start');
+  });
+
+  it('keeps task routines and Gemini CLI bots out of the runner’s table: their channels open in Trace', async () => {
+    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const claude = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    await service.execute({ action: 'bot-routine-save', botId: claude.id, routine: routineInput({ target: 'task' }) });
+    const gemini = (await service.execute({ action: 'bot-save', bot: botInput({ name: 'Gem', engine: { engine: 'gemini', model: '' } }) }) as BotData).bots.at(-1)!;
+    await expect(service.execute({ action: 'bot-routine-save', botId: gemini.id, routine: routineInput() })).rejects.toThrow(/Gemini/);
+    await service.execute({ action: 'bot-routine-save', botId: gemini.id, routine: routineInput({ target: 'task' }) });
+    await service.tick(); expect(runner.table).toEqual([]);
   });
 
   it('starts a bot’s run once when two events come while its chat is still opening', async () => {
