@@ -537,10 +537,10 @@ describe('Chat channels', () => {
     expect(() => manager.chat(3, { action: 'permissions', sessionId: session.sessionId, runId: session.runId, level: 'edits' })).not.toThrow();
   });
   it('gives the person’s message its images’ thumbnails, from any device, and only their count when none could be made', async () => {
-    const chats: ChatEnvelope[] = []; let failing = false; const made: number[] = [];
+    const chats: ChatEnvelope[] = []; const made: number[] = [];
     const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },
       spawnChat: () => Object.assign(new FakePty(), { onStderr: () => {} }) as unknown as IPty, onChat: (_owner, envelope) => chats.push(envelope),
-      thumbnails: (images) => { made.push(images.length); if (failing) throw new Error('no decoder'); return images.map((_, index) => `data:image/jpeg;base64,T${index}`); } });
+      thumbnails: async (images) => { made.push(images.length); const fails = made.length === 3; for (const _ of images) await new Promise((resolve) => setImmediate(resolve)); if (fails) throw new Error('no decoder'); return images.map((_, index) => `data:image/jpeg;base64,T${index}`); } });
     managers.push(manager);
     const session = await manager.start(1, { sessionId: 'pictures', cwd: process.cwd(), config: { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 });
     const images = [{ mediaType: 'image/png' as const, data: 'AAAA' }, { mediaType: 'image/jpeg' as const, data: 'BBBB' }];
@@ -548,8 +548,10 @@ describe('Chat channels', () => {
     manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'from the phone', images });
     // The window that sent a message has its images; a phone, a linked computer and the replay have these.
     manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'from here', images: images.slice(0, 1) });
-    failing = true; manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'unreadable', images });
+    manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'unreadable', images });
     manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'no pictures', images: [] });
+    // Drawn one image per turn of the event loop, in the order sent (a message without images waits its turn).
+    await vi.waitFor(() => expect(users()).toHaveLength(4));
     expect(users()).toEqual([
       { type: 'user', text: 'from the phone', images: 2, thumbnails: ['data:image/jpeg;base64,T0', 'data:image/jpeg;base64,T1'], remote: true },
       { type: 'user', text: 'from here', images: 1, thumbnails: ['data:image/jpeg;base64,T0'] },
@@ -558,6 +560,19 @@ describe('Chat channels', () => {
     ]);
     // Nothing is drawn for a message without images.
     expect(made).toEqual([2, 1, 2]);
+  });
+  it('keeps the agent’s reply after the message it answers while that message’s thumbnails are drawn', async () => {
+    const chats: ChatEnvelope[] = []; const processes: FakePty[] = []; let release!: () => void;
+    const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; }, onChat: (_owner, envelope) => chats.push(envelope),
+      thumbnails: () => new Promise<string[]>((resolve) => { release = () => resolve(['data:image/jpeg;base64,T0']); }) });
+    managers.push(manager);
+    const session = await manager.start(1, { sessionId: 'ordered', cwd: process.cwd(), config: { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 });
+    manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'look', images: [{ mediaType: 'image/png' as const, data: 'AAAA' }] });
+    processes[0].data(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'I see it.' }] } }) + '\n');
+    expect(chats.some((envelope) => envelope.event.type === 'assistant')).toBe(false);
+    await vi.waitFor(() => expect(release).toBeTypeOf('function')); release(); await vi.waitFor(() => expect(chats.some((envelope) => envelope.event.type === 'assistant')).toBe(true));
+    const kinds = chats.map((envelope) => envelope.event.type).filter((type) => type === 'user' || type === 'assistant'); expect(kinds).toEqual(['user', 'assistant']);
   });
   it('cuts a chat approval’s alert text to one short line, however long the command it asks about', async () => {
     const processes: FakePty[] = []; const events: SessionEvent[] = [];

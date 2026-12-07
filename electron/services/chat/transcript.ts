@@ -28,8 +28,8 @@ function tail(file: string): string[] {
   } finally { fs.closeSync(fd); }
 }
 const parse = (line: string): Json | null => { try { return record(JSON.parse(line)); } catch { return null; } };
-/** Makes the thumbnails of a message's images (thumbnails.ts; main.ts passes it). */
-export type Thumbnailer = (images: ChatImage[]) => string[];
+/** Makes the thumbnails of a message's images (thumbnails.ts; main.ts passes it), one image per turn of the event loop. */
+export type Thumbnailer = (images: ChatImage[]) => Promise<string[]>;
 const MEDIA_TYPES = new Set<unknown>(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 /** An image as Claude's transcript keeps it: `{ type: 'image', source: { type: 'base64', media_type, data } }`. */
 function claudeImage(block: Json): ChatImage | null {
@@ -47,9 +47,26 @@ function codexImage(part: Json): ChatImage | null {
  * and what the agent replied and ran, with the results of its tools. Context the CLI adds itself is left out. Gemini's
  * conversation is a database (geminiHistory), read without its tools' results.
  */
-export function chatHistory(engine: 'claude' | 'codex' | 'gemini', file: string, thumbnails?: Thumbnailer): Extract<ChatEvent, { type: 'history' }> {
+export function chatHistory(engine: 'claude' | 'codex' | 'gemini', file: string): Extract<ChatEvent, { type: 'history' }> {
   if (engine === 'gemini') return { type: 'history', messages: (geminiHistory(file) ?? []).slice(-MESSAGES), results: {} };
-  const history = historyOf(engine, tail(file), thumbnails); return { ...history, messages: history.messages.slice(-MESSAGES) };
+  const history = historyOf(engine, tail(file)); return { ...history, messages: history.messages.slice(-MESSAGES) };
+}
+/**
+ * chatHistory with the person's images of its newest messages drawn small (KEPT_THUMBNAIL_MESSAGES, KEPT_THUMBNAIL_DATA in
+ * all; the rest are counted), for a resumed chat. They are drawn once the transcript is read, newest first, each image on
+ * a turn of its own (thumbnails.ts): up to 60 of them, which held the main process for seconds when drawn at once.
+ */
+export async function resumedHistory(engine: 'claude' | 'codex' | 'gemini', file: string, thumbnails: Thumbnailer): Promise<Extract<ChatEvent, { type: 'history' }>> {
+  if (engine === 'gemini') return chatHistory(engine, file);
+  const { history, pictured } = readHistory(engine, tail(file), true);
+  // Newest first, within KEPT_THUMBNAIL_DATA; a message whose images could not be drawn keeps its count.
+  let data = 0;
+  for (const { message, images } of pictured.reverse()) {
+    let made: string[] = []; try { made = await thumbnails(images); } catch { made = []; }
+    const size = made.reduce((sum, url) => sum + url.length, 0); if (data + size > KEPT_THUMBNAIL_DATA) break;
+    data += size; if (made.length) message.thumbnails = made;
+  }
+  return { ...history, messages: history.messages.slice(-MESSAGES) };
 }
 
 /** agy's kinds of step that hold what was said (geminiHistory): the person's input and the agent's turn. */
@@ -166,10 +183,11 @@ export async function taskHistory(engine: 'claude' | 'codex', file: string, mark
 }
 
 /**
- * Also what a search inside past conversations reads (native-search.ts). With `thumbnails`, the person's images in the
- * newest KEPT_THUMBNAIL_MESSAGES messages that have them get thumbnails, KEPT_THUMBNAIL_DATA in all; the rest are counted.
+ * Also what a search inside past conversations reads (native-search.ts).
  */
-export function historyOf(engine: 'claude' | 'codex', lines: string[], thumbnails?: Thumbnailer): Extract<ChatEvent, { type: 'history' }> {
+export function historyOf(engine: 'claude' | 'codex', lines: string[]): Extract<ChatEvent, { type: 'history' }> { return readHistory(engine, lines, false).history; }
+/** `thumbnails`: the newest KEPT_THUMBNAIL_MESSAGES messages with images are kept with their images (`pictured`), to draw. */
+function readHistory(engine: 'claude' | 'codex', lines: string[], thumbnails: boolean) {
   const messages: ChatHistoryMessage[] = []; const results: Extract<ChatEvent, { type: 'history' }>['results'] = {};
   /** The newest messages with images, and their images: only these are drawn small, once every line is read. */
   const pictured: { message: Extract<ChatHistoryMessage, { role: 'user' }>; images: ChatImage[] }[] = [];
@@ -220,14 +238,7 @@ export function historyOf(engine: 'claude' | 'codex', lines: string[], thumbnail
       }
     }
   }
-  // Newest first, within KEPT_THUMBNAIL_DATA; a message whose images could not be drawn keeps its count.
-  let data = 0;
-  for (const { message, images } of pictured.reverse()) {
-    let made: string[] = []; try { made = thumbnails!(images); } catch { made = []; }
-    const size = made.reduce((sum, url) => sum + url.length, 0); if (data + size > KEPT_THUMBNAIL_DATA) break;
-    data += size; if (made.length) message.thumbnails = made;
-  }
-  return { type: 'history', messages, results };
+  return { history: { type: 'history' as const, messages, results } satisfies Extract<ChatEvent, { type: 'history' }>, pictured };
 }
 
 /** A chat event as plain text for the run's saved output, so chats can be searched and exported like terminals. */

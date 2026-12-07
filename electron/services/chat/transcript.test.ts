@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { KEPT_THUMBNAIL_DATA, KEPT_THUMBNAIL_MESSAGES } from '../../../shared/chat';
-import { chatHistory, chatText, geminiHistory, taskHistory } from './transcript';
+import { chatHistory, chatText, geminiHistory, resumedHistory, taskHistory } from './transcript';
 import { field, writeGeminiConversation } from './gemini-conversation.fixture';
 
 /** transcript.ts READ_LIMIT: the most read after a task's prompt. */
@@ -46,13 +46,13 @@ describe('chat transcripts', () => {
     ]);
     expect(history.results.c1).toMatchObject({ text: 'a.txt' });
   });
-  it('gives the images of a resumed conversation’s newest messages thumbnails, counting the rest and those it could not draw', () => {
+  it('gives the images of a resumed conversation’s newest messages thumbnails, counting the rest and those it could not draw', async () => {
     const drawn: string[][] = [];
-    const draw = (images: { mediaType: string; data: string }[]) => { drawn.push(images.map((image) => `${image.mediaType} ${image.data}`)); return images.flatMap((image) => image.data === 'BAD' ? [] : [`data:image/jpeg;base64,${image.data}`]); };
+    const draw = async (images: { mediaType: string; data: string }[]) => { drawn.push(images.map((image) => `${image.mediaType} ${image.data}`)); return images.flatMap((image) => image.data === 'BAD' ? [] : [`data:image/jpeg;base64,${image.data}`]); };
     const claudeImage = (data: string) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } });
     const asked = (index: number, ...images: unknown[]) => ({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: `m${index}` }, ...images] } });
     const lines = [...Array.from({ length: KEPT_THUMBNAIL_MESSAGES + 1 }, (_, index) => asked(index, claudeImage(`I${index}`))), asked(90, claudeImage('BAD'), claudeImage('OK')), asked(91, { type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } })];
-    const history = chatHistory('claude', file(lines), draw);
+    const history = await resumedHistory('claude', file(lines), draw);
     const users = history.messages.filter((message) => message.role === 'user');
     // The newest KEPT_THUMBNAIL_MESSAGES messages with images that could be read; an image kept by address is only counted.
     expect(drawn).toHaveLength(KEPT_THUMBNAIL_MESSAGES); expect(drawn[0]).toEqual(['image/png BAD', 'image/png OK']);
@@ -61,15 +61,15 @@ describe('chat transcripts', () => {
     expect(users[0]).toEqual({ role: 'user', text: 'm0', images: 1 }); expect(users[1]).toEqual({ role: 'user', text: 'm1', images: 1 });
     expect(users[2]).toEqual({ role: 'user', text: 'm2', images: 1, thumbnails: ['data:image/jpeg;base64,I2'] });
     // A Codex rollout keeps its images as data URLs.
-    const codex = chatHistory('codex', file([{ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: 'data:image/jpeg;base64,QUJD' }, { type: 'input_image', image_url: 'data:' }, { type: 'input_text', text: 'Fix it' }] } }]), draw);
+    const codex = await resumedHistory('codex', file([{ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: 'data:image/jpeg;base64,QUJD' }, { type: 'input_image', image_url: 'data:' }, { type: 'input_text', text: 'Fix it' }] } }]), draw);
     expect(codex.messages).toEqual([{ role: 'user', text: 'Fix it', images: 2, thumbnails: ['data:image/jpeg;base64,QUJD'] }]); expect(drawn.at(-1)).toEqual(['image/jpeg QUJD']);
     // Without a drawer (a search through past conversations), nothing is drawn.
     expect(chatHistory('claude', file(lines)).messages.some((message) => message.role === 'user' && message.thumbnails)).toBe(false);
   });
-  it('keeps a resumed conversation’s thumbnails within KEPT_THUMBNAIL_DATA, newest first', () => {
+  it('keeps a resumed conversation’s thumbnails within KEPT_THUMBNAIL_DATA, newest first', async () => {
     const big = 'A'.repeat(Math.ceil(KEPT_THUMBNAIL_DATA / 2.5));
     const lines = [0, 1, 2].map((index) => ({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: `m${index}` }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'x' } }] } }));
-    const history = chatHistory('claude', file(lines), () => [`data:image/jpeg;base64,${big}`]);
+    const history = await resumedHistory('claude', file(lines), async () => [`data:image/jpeg;base64,${big}`]);
     expect(history.messages.map((message) => message.role === 'user' && message.thumbnails ? message.thumbnails.length : 0)).toEqual([0, 1, 1]);
   });
   it('reads a long task from its own prompt, past the window a resumed chat shows, across pieces and multi-byte text', async () => {

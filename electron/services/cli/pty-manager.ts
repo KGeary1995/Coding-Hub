@@ -213,6 +213,16 @@ function askMessage(event: Extract<ChatEvent, { type: 'permission' }>) { const a
 
 export class PtyManager {
   private runs = new Map<string, ManagedRun>();
+  /**
+   * Chats' output held while thumbnails are drawn (said, a resumed history), which yields between images: what the agents
+   * say meanwhile goes out after the message or history it answers, in the order it came.
+   */
+  private queued = 0; private drawn: Promise<void> = Promise.resolve();
+  /** Runs `step` at once, or (`draws`, or while earlier steps wait) after the steps before it, one at a time. */
+  private inOrder(step: () => void | Promise<void>, draws = false): Promise<void> {
+    if (!draws && !this.queued) { step(); return Promise.resolve(); }
+    this.queued++; return this.drawn = this.drawn.then(step).catch(() => { this.dependencies.onEventError?.(); }).finally(() => { this.queued--; });
+  }
   private pending = new Map<string, { owner: number; cancelled: boolean; cwd: string; nativeKey?: string; profileId?: string }>();
   private closing = false;
   private spawn: Spawn;
@@ -252,9 +262,9 @@ export class PtyManager {
       /** Starts a suggestion run (tests replace it). */
       suggest?: typeof suggest;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
-      chatHistory?: (config: CLIEngineConfig) => Extract<ChatEvent, { type: 'history' }> | null;
+      chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
-      thumbnails?: (images: ChatImage[]) => string[];
+      thumbnails?: (images: ChatImage[]) => Promise<string[]>;
       /** The Gemini CLI conversation a run in `cwd` started at `since` (ms) wrote to, when agy did not print it. */
       geminiConversation?: (cwd: string, since: number, known: ReadonlySet<string>) => string | null;
       /** The IDs of the conversations agy already had when a run started: none of them is that run's (tests replace it). */
@@ -538,10 +548,11 @@ export class PtyManager {
       pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));
       if (isAgentConfig(request.config)) this.dependencies.onStarted?.(session as AgentRunningSession, request.config, owner);
       this.send(owner, { type: 'started', ...session });
-      if (chat && isBuiltInAgent(request.config) && request.config.resumeId) {
-        let history: Extract<ChatEvent, { type: 'history' }> | null = null; try { history = this.dependencies.chatHistory?.(request.config) ?? null; } catch { /* Shown without its earlier messages. */ }
+      const config = request.config;
+      if (chat && isBuiltInAgent(config) && config.resumeId) await this.inOrder(async () => {
+        let history: Extract<ChatEvent, { type: 'history' }> | null = null; try { history = await this.dependencies.chatHistory?.(config) ?? null; } catch { /* Shown without its earlier messages. */ }
         if (history) try { this.dependencies.onChat?.(owner, { sessionId: session.sessionId, runId: session.runId, event: history }); } catch { this.dependencies.onEventError?.(); }
-      }
+      }, true);
       if (notice) try { this.dependencies.onChat?.(owner, { sessionId: session.sessionId, runId: session.runId, event: { type: 'notice', text: notice } }); } catch { this.dependencies.onEventError?.(); }
       return session;
     } catch (error) {
@@ -662,7 +673,7 @@ export class PtyManager {
     const stream = tape ? tape.wrap(inner) : inner;
     run.chat = stream;
     const listen = () => {
-      child.onData((data) => { if (!run.finished) stream.push(data); });
+      child.onData((data) => { void this.inOrder(() => { if (!run.finished) stream.push(data); }); });
       // Claude's own error messages explain a failed start, as a terminal's last lines do.
       child.onStderr((data) => { run.outputTail = (run.outputTail + data).slice(-OUTPUT_TAIL); });
     };
@@ -714,7 +725,8 @@ export class PtyManager {
     // The conversation as the CLI saved it (with what it did while Trace was closed), and a reply still under way.
     const conversation = replayed.ready?.type === 'ready' ? replayed.ready.conversationId : '';
     let history: Extract<ChatEvent, { type: 'history' }> | null = null;
-    if (conversation && isBuiltInAgent(config)) try { history = this.dependencies.chatHistory?.({ ...config, resumeId: conversation }) ?? null; } catch { /* Shown without its earlier messages. */ }
+    // Its output waits for replayed.live below, so the history goes first however long its thumbnails take.
+    if (conversation && isBuiltInAgent(config)) try { history = await this.dependencies.chatHistory?.({ ...config, resumeId: conversation }) ?? null; } catch { /* Shown without its earlier messages. */ }
     if (history || run.turnOpen) said({ ...(history ?? { type: 'history', messages: [], results: {} }), ...(run.turnOpen ? { working: true as const } : {}) });
     if (replayed.ready) said(replayed.ready);
     if (replayed.permissions) said(replayed.permissions);
@@ -792,8 +804,9 @@ export class PtyManager {
    * not kept. `remote`: from a phone or linked computer, so the window adds the message (it did not send it).
    */
   private said(owner: number, reference: { sessionId: string; runId: string }, text: string, images: ChatImage[], remote: boolean) {
-    let thumbnails: string[] = []; if (images.length) try { thumbnails = this.dependencies.thumbnails?.(images) ?? []; } catch { thumbnails = []; }
-    try { this.dependencies.onChat?.(owner, { sessionId: reference.sessionId, runId: reference.runId, event: { type: 'user', text, images: images.length, ...(thumbnails.length ? { thumbnails } : {}), ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); }
+    const tell = (thumbnails: string[]) => { try { this.dependencies.onChat?.(owner, { sessionId: reference.sessionId, runId: reference.runId, event: { type: 'user', text, images: images.length, ...(thumbnails.length ? { thumbnails } : {}), ...(remote ? { remote: true as const } : {}) } }); } catch { this.dependencies.onEventError?.(); } };
+    const draw = this.dependencies.thumbnails; if (!images.length || !draw) { void this.inOrder(() => tell([])); return; }
+    void this.inOrder(async () => { let thumbnails: string[] = []; try { thumbnails = await draw(images); } catch { thumbnails = []; } tell(thumbnails); }, true);
   }
   /** `remote`: from a phone or linked computer, so the person's message is marked for the window to add (it did not send it). */
   private chatRequest(payload: unknown, remote: boolean, find: (reference: { sessionId: string; runId: string }) => ManagedRun) {

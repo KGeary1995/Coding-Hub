@@ -44,15 +44,20 @@ describe('thumbnails of the person’s images', () => {
     const { decode } = pictures(1_000_000);
     expect(thumbnail(decode, image(2000, 1000))).toBeNull();
   });
-  it('makes none of a corrupt image, or one the decoder throws on, and leaves those out of a message’s thumbnails', () => {
+  it('makes none of a corrupt image, or one the decoder throws on, and leaves those out of a message’s thumbnails', async () => {
     const { decode } = pictures();
     expect(thumbnail(decode, Buffer.from('not an image').toString('base64'))).toBeNull();
     expect(thumbnail(() => { throw new Error('bad PNG'); }, image(10, 10))).toBeNull();
     expect(thumbnail(decode, image(0, 5))).toBeNull();
-    expect(thumbnails(decode, [{ data: image(100, 100) }, { data: 'garbage' }, { data: image(50, 80) }])).toHaveLength(2);
+    expect(await thumbnails(decode, [{ data: image(100, 100) }, { data: 'garbage' }, { data: image(50, 80) }])).toHaveLength(2);
   });
-  it('draws at most MAX_THUMBNAILS a message', () => {
+  it('draws at most MAX_THUMBNAILS a message', async () => {
     const { decode } = pictures();
-    expect(thumbnails(decode, Array.from({ length: MAX_THUMBNAILS + 3 }, () => ({ data: image(20, 20) })))).toHaveLength(MAX_THUMBNAILS);
+    expect(await thumbnails(decode, Array.from({ length: MAX_THUMBNAILS + 3 }, () => ({ data: image(20, 20) })))).toHaveLength(MAX_THUMBNAILS);
+  });
+  it('lets the main process do other work between images (a 4000×3000 photo takes about 90 ms to draw)', async () => {
+    const { asked, decode } = pictures(); const seen: number[] = [];
+    const made = await thumbnails(decode, [{ data: image(4000, 3000) }, { data: image(4000, 3000) }, { data: image(4000, 3000) }], async () => { seen.push(asked.resized.length); });
+    expect(made).toHaveLength(3); expect(seen).toEqual([0, 1, 2]);
   });
 });

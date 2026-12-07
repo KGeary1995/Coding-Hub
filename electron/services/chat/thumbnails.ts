@@ -25,7 +25,15 @@ export function thumbnail(decode: DecodePicture, data: string): string | null {
   } catch { return null; }
 }
 
-/** The thumbnails of a message's images, at most MAX_THUMBNAILS; those that could not be made are left out (the thread counts them). */
-export function thumbnails(decode: DecodePicture, images: readonly Pick<ChatImage, 'data'>[]): string[] {
-  return images.slice(0, MAX_THUMBNAILS).flatMap((image) => { const url = thumbnail(decode, image.data); return url ? [url] : []; });
+/** The next turn of the event loop. */
+export const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+/**
+ * The thumbnails of a message's images, at most MAX_THUMBNAILS; those that could not be made are left out (the thread
+ * counts them). One image per turn of the event loop (`pause` before each): drawing one runs on the main process, about
+ * 90 ms for a 4000×3000 photo (measured 2026-12-06), so ten would hold every window, channel and the phone for a second.
+ */
+export async function thumbnails(decode: DecodePicture, images: readonly Pick<ChatImage, 'data'>[], pause: () => Promise<void> = nextTurn): Promise<string[]> {
+  const made: string[] = [];
+  for (const image of images.slice(0, MAX_THUMBNAILS)) { await pause(); const url = thumbnail(decode, image.data); if (url) made.push(url); }
+  return made;
 }
