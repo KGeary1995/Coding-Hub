@@ -158,4 +158,16 @@ describe('BotService', () => {
     expect(delivered).toHaveLength(1); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: All 8 channels are in use.' });
     expect(service.data().bots[0].state).toBe('idle');
   });
+
+  it('starts a bot’s run once when two events come while its chat is still opening', async () => {
+    const { service, delivered } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ trigger: { kind: 'github', repos: ['o/r'], events: ['pr-opened'] } }) }) as BotData).bots[0].routines[0];
+    (service as unknown as { host: BotHost }).host.deliver = async (request) => { delivered.push(request); await new Promise((resolve) => setTimeout(resolve, 20)); return 'sent'; };
+    service.fire(bot.id, routine.id, 'GitHub: one', 'first'); service.fire(bot.id, routine.id, 'GitHub: two', 'second');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(delivered).toHaveLength(1); expect(service.data().bots[0].state).toBe('running');
+    service.chatEvent(bot.chatSessionId, 'done'); await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(delivered.map((item) => item.message.includes('second'))).toEqual([false, true]);
+  });
 });

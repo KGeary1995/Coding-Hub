@@ -69,7 +69,7 @@ export class BotService {
   constructor(root: string, private host: BotHost, private now = () => new Date()) { this.store = new BotStore(root, now); }
   /** A run is being delivered or a fresh run goes on in Trace: updates and backups wait (AGENTS.md rule 9). */
   get running() { return [...this.active.values()].some((item) => item.where === 'fresh') || this.delivering > 0; }
-  private delivering = 0;
+  private delivering = 0; private starting = new Set<string>();
 
   start() { if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
@@ -180,9 +180,12 @@ export class BotService {
   private async pump() {
     if (!this.host.ready()) return;
     for (const item of [...this.queue]) {
-      if (this.active.has(item.botId) || !this.queue.includes(item)) continue;
+      // A bot whose run is being started (another pump awaits its chat or its CLI) is not started twice.
+      if (this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item)) continue;
       if (this.host.held()) return;
-      await this.begin(item).catch((error: unknown) => { const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1); this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }); });
+      this.starting.add(item.botId);
+      try { await this.begin(item).catch((error: unknown) => { const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1); this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }); }); }
+      finally { this.starting.delete(item.botId); }
     }
   }
 
@@ -236,7 +239,8 @@ export class BotService {
   private finish(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>) {
     const active = this.active.get(item.botId); if (active?.runId === item.id) { if (active.timer) clearTimeout(active.timer); this.active.delete(item.botId); }
     this.record(item, { ...change, endedAt: this.now().toISOString() }); this.host.changed();
-    void this.pump().catch(() => {});
+    // On its own turn: a run that failed to start ends inside the pump that started it, which still holds its bot.
+    setTimeout(() => void this.pump().catch(() => {}), 0);
   }
 
   /** A chat event of a bot's chat: its reply's end closes the routine run sent there. */
