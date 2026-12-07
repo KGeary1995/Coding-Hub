@@ -613,9 +613,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await restored.getByRole('button', { name: 'Add project', exact: true }).click();
     await restored.getByLabel('Existing folder path', { exact: true }).fill(projects[0]);
     await restored.getByRole('button', { name: 'Add this path', exact: true }).click();
-    // Adding a project lists it and opens nothing (2026-12-07), so All projects stays on; its own menu item turns it off,
+    // Adding a project (here the open one) lists it and opens nothing (2026-12-07), so All projects stays on; its own menu item turns it off,
     // and the channel in the second repository is hidden again.
-    await restored.getByRole('status').filter({ hasText: `Added ${path.basename(projects[0])} to your projects.` }).waitFor();
+    await restored.getByRole('status').filter({ hasText: `${path.basename(projects[0])} is the open project, and on your list.` }).waitFor();
     assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), 'Project All projects');
     await restored.getByRole('button', { name: /^Project /, exact: false }).first().click(); await restored.getByRole('menuitem', { name: /^All projects/ }).click();
     await restored.getByRole('button', { name: 'Workspace', exact: true }).click();
