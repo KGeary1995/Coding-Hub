@@ -11,7 +11,9 @@ function pictures(bytesPerPixel = 0.1) {
   const make = (width: number, height: number): Picture => ({
     isEmpty: () => width === 0, getSize: () => ({ width, height }),
     resize: ({ width: w, height: h }) => { asked.resized.push({ width: w, height: h }); return make(w, h); },
-    toJPEG: (quality) => { asked.encoded.push({ width, quality }); return Buffer.alloc(Math.ceil(width * height * bytesPerPixel * quality / 100), 7); },
+    // Never more than twice the limit: only "over or under" matters, and a picture that never fits once asked for 160 GB
+    // here, which macOS tried to give it (Windows refused at once), so the test process was killed.
+    toJPEG: (quality) => { asked.encoded.push({ width, quality }); return Buffer.alloc(Math.min(Math.ceil(width * height * bytesPerPixel * quality / 100), THUMBNAIL_BYTES * 2), 7); },
   });
   /** Decodes "WIDTHxHEIGHT" (as base64 of that text); anything else is not a picture. */
   const decode: DecodePicture = (bytes) => { const match = /^(\d+)x(\d+)$/.exec(bytes.toString('utf8')); return match ? make(Number(match[1]), Number(match[2])) : make(0, 0); };
