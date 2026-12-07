@@ -99,7 +99,7 @@ interface Queued { id: string; botId: string; routineId: string; at: Date; fired
 /** `untrusted`: the run carried outside input (its lessons wait for the person); `reply` and `denied`: a chat run's last answer and whether an approval was declined in it. */
 interface Active { runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void; untrusted?: boolean; reply?: string; denied?: boolean }
 /** A task routine's run in a chat channel, until its first reply ends (its lessons and outcome are read from it). */
-interface TaskReply { botId: string; routineId: string; runId: string; at: string; reply?: string; denied?: boolean }
+interface TaskReply { botId: string; routineId: string; runId: string; at: string; reply?: string; denied?: boolean; untrusted?: boolean }
 /**
  * Whether a run's lessons wait for the person (docs/bots.md, section 12): it carried an event's text, or its routine is
  * fired by GitHub or a webhook (a Run now of one included: what it reads there is outside text too).
@@ -257,7 +257,8 @@ export class BotService {
     else if (request.action === 'bot-learning-undo') { this.learning.undo(bot, request.id); this.reseal(bot.id); }
     else if (request.action === 'bot-skill-save') { this.learning.saveSkill(bot, routineOf(request.routineId), request.skill as never); this.reseal(bot.id); }
     else if (request.action === 'bot-skill-dismiss') this.learning.dismissSkill(bot, routineOf(request.routineId));
-    this.host.changed(); return this.learning.view(this.store.bot(bot.id));
+    // Viewing the list changes nothing: only the person's choices tell the windows.
+    if (request.action !== 'bot-learning') this.host.changed(); return this.learning.view(this.store.bot(bot.id));
   }
 
   // ---- Firing ----
@@ -446,7 +447,7 @@ export class BotService {
         this.finish(item, { result: 'failed', where: 'task', note: `Did not start: ${why}`.slice(0, 1000), taskId: task.id }); tasks.changed(); return;
       }
       // Followed until its first reply ends; a channel closed before then is forgotten after 20 more task runs.
-      if (readable) { this.taskReplies.set(sessionId, { botId: bot.id, routineId: routine.id, runId: item.id, at: item.at.toISOString() }); for (const old of [...this.taskReplies.keys()].slice(0, -20)) this.taskReplies.delete(old); }
+      if (readable) { this.taskReplies.set(sessionId, { botId: bot.id, routineId: routine.id, runId: item.id, at: item.at.toISOString(), untrusted: untrustedRun(routine, item.details) }); for (const old of [...this.taskReplies.keys()].slice(0, -20)) this.taskReplies.delete(old); }
       this.finish(item, { result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.', taskId: task.id, sessionId }); tasks.changed();
     } finally { this.opening.delete(routine.id); }
   }
@@ -498,7 +499,7 @@ export class BotService {
     // A task run's first reply: clean when it ended with TASK COMPLETE, no error and no declined approval.
     const task = this.taskReplies.get(sessionId); if (!task) return; this.taskReplies.delete(sessionId);
     if (isError) { this.outcome(task.botId, task.routineId, task.runId, false); return; }
-    this.learnedFor(task.botId, task.routineId, { id: task.runId, at: task.at }, task.reply ?? null, !task.denied && taskSignal(task.reply ?? '')?.kind === 'complete', false);
+    this.learnedFor(task.botId, task.routineId, { id: task.runId, at: task.at }, task.reply ?? null, !task.denied && taskSignal(task.reply ?? '')?.kind === 'complete', Boolean(task.untrusted));
   }
   /** The person declined an approval in a bot's chat or a task run's channel: that run is not clean (no skill is offered from it). */
   chatDenied(sessionId: string) {

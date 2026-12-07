@@ -22,7 +22,7 @@ function setup() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-learning-')); roots.push(root);
   const clock = { now: new Date('2026-12-07T12:00:00Z') };
   const delivered: BotChatRequest[] = []; const notes: Note[] = []; const opened: string[] = []; const tasks: Task[] = [];
-  let fresh = { exitCode: 0, output: '', stderr: '', timedOut: false }; let table: RunnerRoutine[] | null = null;
+  let fresh = { exitCode: 0, output: '', stderr: '', timedOut: false }; let table: RunnerRoutine[] | null = null; let changes = 0;
   const host: BotHost = {
     ready: () => true, held: () => null,
     deliver: async (request) => { delivered.push(request); return 'sent'; },
@@ -31,7 +31,7 @@ function setup() {
     runner: () => ({ setRoutines: async (value: RunnerRoutine[]) => { table = value; return true; }, firedRoutines: async () => ({ runs: [], forget: () => {} }) }),
     memoryTitles: (key) => liveTitles(notes.filter((note) => note.key === key)),
     writeMemory: (key, title, content, supersedes) => { const id = randomUUID(); notes.push({ id, key, title, content, createdAt: clock.now.toISOString(), ...(supersedes ? { supersedes } : {}) }); clock.now = new Date(clock.now.getTime() + 1000); return id; },
-    notify: () => {}, notice: () => {}, changed: () => {},
+    notify: () => {}, notice: () => {}, changed: () => { changes++; },
     tasks: { channelsFull: () => false, channelRunning: () => true, task: (id) => tasks.find((task) => task.id === id), add: async (fields) => { const task: Task = { id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }; tasks.push(task); return task; }, note: () => {}, open: async (request) => { opened.push(request.sessionId); }, changed: () => {} },
   };
   const service = new BotService(root, host, () => clock.now);
@@ -47,7 +47,7 @@ function setup() {
     service.chatEvent(bot.chatSessionId, 'done', false); await flush();
   };
   const learning = async (botId: string) => await service.execute({ action: 'bot-learning', botId }) as BotLearningView;
-  return { service, clock, delivered, notes, opened, tasks, add, chatRun, learning, root, fresh: (text: string, extra: Record<string, unknown> = {}) => { fresh = { exitCode: 0, output: JSON.stringify({ type: 'result', result: text, is_error: false, ...extra }), stderr: '', timedOut: false }; }, table: () => table };
+  return { service, clock, delivered, notes, opened, tasks, add, chatRun, learning, root, changes: () => changes, fresh: (text: string, extra: Record<string, unknown> = {}) => { fresh = { exitCode: 0, output: JSON.stringify({ type: 'result', result: text, is_error: false, ...extra }), stderr: '', timedOut: false }; }, table: () => table };
 }
 
 describe('bots learning from runs', () => {
@@ -201,6 +201,22 @@ describe('bots learning from runs', () => {
     clock.now = new Date('2026-12-07T12:30:00Z');
     service.chatEvent(opened[0], 'assistant', false, 'Updated two packages.\nLesson: npm ci needs Node 22.18.\nTASK COMPLETE'); service.chatEvent(opened[0], 'done', false);
     expect(notes[0]).toMatchObject({ title: 'Lesson: Morning check 2026-12-07', content: expect.stringMatching(/^- npm ci needs Node 22\.18\./) });
+  });
+
+  it('holds a webhook-fired task run’s lessons for the person, as a chat or fresh run’s', async () => {
+    const { service, notes, opened, add, learning } = setup();
+    const { bot, routine } = await add({ engine: { engine: 'codex', model: '' } }, { target: 'task', trigger: { kind: 'webhook' } });
+    expect(service.fire(bot.id, routine.id, 'webhook', '{"ref":"main"}')).toBe(true); await flush(); await flush();
+    service.chatEvent(opened[0], 'assistant', false, 'Deployed.\nLesson: The deploy hook wants the branch name.\nTASK COMPLETE'); service.chatEvent(opened[0], 'done', false);
+    expect(notes).toEqual([]);
+    expect((await learning(bot.id)).items).toEqual([expect.objectContaining({ kind: 'lesson', status: 'pending', text: 'The deploy hook wants the branch name.' })]);
+  });
+
+  it('tells the windows of a choice on the list, not of a look at it', async () => {
+    const { service, add, learning, changes } = setup();
+    const { bot } = await add(); const before = changes();
+    await learning(bot.id); expect(changes()).toBe(before);
+    await service.execute({ action: 'bot-learning-switch', botId: bot.id, on: false }); expect(changes()).toBeGreaterThan(before);
   });
 
   it('asks the runner’s sealed runs for lessons too, while the bot learns', async () => {
