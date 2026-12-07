@@ -1,0 +1,45 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { BotData } from '../../../shared/bots';
+import type { RemoteBotAction, RemoteBots } from '../../../shared/remote';
+import { RemoteServer } from '../remote/remote-server';
+import { remoteBots } from '../remote/phone-data';
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); });
+const data: BotData = { pausedAll: false, runnerRoutines: true, bots: [{
+  id: '11111111-1111-4111-8111-111111111111', name: 'ops', title: 'Release manager', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'custom', agent: 'hermes', model: '' }, folder: { kind: 'project', directory: 'C:\\Users\\me\\secret-project' },
+  instructions: 'Private instructions', facts: ['Private fact'], skills: [], apps: [{ name: 'Linear', url: 'https://mcp.linear.app/mcp' }], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 },
+  chatSessionId: '22222222-2222-4222-8222-222222222222', paused: false, createdAt: '2026-12-07T00:00:00.000Z', memoryKey: 'bot-11111111', directory: 'C:\\Users\\me\\secret-project', nextAt: '2026-12-08T08:00:00.000Z', state: 'idle', routineNext: {},
+  lastRun: { id: '33333333-3333-4333-8333-333333333333', botId: '11111111-1111-4111-8111-111111111111', routineId: '44444444-4444-4444-8444-444444444444', trigger: 'schedule', at: '2026-12-07T08:00:00.000Z', endedAt: '2026-12-07T08:01:00.000Z', result: 'done', note: 'Replied in the bot’s chat.' },
+  routines: [{ id: '44444444-4444-4444-8444-444444444444', name: 'Morning check', instruction: 'Private routine text', trigger: { kind: 'schedule', cron: '0 8 * * 1-5', timezone: 'Europe/London' }, target: 'chat', paused: false, checkedAt: '2026-12-07T00:00:00.000Z' }],
+}] };
+
+describe('bots on the phone', () => {
+  it('shows what the Bots page shows, without settings, instructions, folders or apps', () => {
+    const bots = remoteBots(data, (id) => id === 'hermes' ? 'Hermes Agent' : id);
+    expect(bots).toEqual({ pausedAll: false, bots: [{ id: data.bots[0].id, name: 'ops', title: 'Release manager', avatar: { initial: 'O', color: '#4f8cff' }, agent: 'Hermes Agent', state: 'idle', paused: false, lastRun: { at: '2026-12-07T08:01:00.000Z', result: 'done', note: 'Replied in the bot’s chat.' }, nextAt: '2026-12-08T08:00:00.000Z', chatSessionId: data.bots[0].chatSessionId, routines: [{ id: data.bots[0].routines[0].id, name: 'Morning check', trigger: 'Weekdays at 08:00 (Europe/London)', paused: false }] }] });
+    expect(JSON.stringify(bots)).not.toMatch(/Private|secret-project|linear/);
+  });
+
+  it('lets every paired phone see bots, and only one that may start agents run or pause them', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-phone-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const actions: RemoteBotAction[] = [];
+    const server = new RemoteServer(root, { sessions: () => [], running: () => [], write: () => {}, bots: () => remoteBots(data, (id) => id), botAction: async (action) => { actions.push(action); } }, 0, '', async () => 'sent');
+    cleanup.push(() => server.stop()); await server.setEnabled(true);
+    const base = `http://127.0.0.1:${server.address}`; const code = server.pair().pairing!.code;
+    const { token } = await (await fetch(`${base}/api/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Phone' }) })).json() as { token: string };
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    expect((await (await fetch(`${base}/api/bots`, { headers })).json() as RemoteBots).bots[0].name).toBe('ops');
+    const run = { action: 'run', botId: data.bots[0].id, routineId: data.bots[0].routines[0].id };
+    expect((await fetch(`${base}/api/bot-action`, { method: 'POST', headers, body: JSON.stringify(run) })).status).toBe(403);
+    server.setCanRun(server.status().devices[0].id, true);
+    expect((await fetch(`${base}/api/bot-action`, { method: 'POST', headers, body: JSON.stringify(run) })).status).toBe(200);
+    expect((await fetch(`${base}/api/bot-action`, { method: 'POST', headers, body: JSON.stringify({ action: 'pause-all' }) })).status).toBe(200);
+    expect((await fetch(`${base}/api/bot-action`, { method: 'POST', headers, body: JSON.stringify({ action: 'delete', botId: data.bots[0].id }) })).status).toBe(400);
+    expect(actions).toEqual([run, { action: 'pause-all' }]);
+    expect((await fetch(`${base}/api/bots`)).status).toBe(401);
+  });
+});

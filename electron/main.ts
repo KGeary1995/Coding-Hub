@@ -5,6 +5,7 @@ import { TaskPullRequests } from './services/workbench/task-pr';
 import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
 import { BotService, type SealedSpawn } from './services/bots/service';
 import { GitHubWatch } from './services/bots/github';
+import { remoteBots } from './services/remote/phone-data';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { spawnChatProcess } from './services/chat/chat-process';
 import { stopProcess } from './services/cli/stop-process';
@@ -1418,6 +1419,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       await dayUsage.settled(); return { today: dayUsage.totals(), limits: planLimits.current(), budget };
     },
     tasks: () => tasks.list(),
+    bots: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBots(bots.data(), (id) => customAgents?.look(id)?.name ?? id); },
+    botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
+      await bots.execute(request.action === 'run' ? { action: 'bot-run-now', botId: request.botId, routineId: request.routineId } : request.action === 'pause' || request.action === 'resume' ? { action: 'bot-pause', id: request.botId, paused: request.action === 'pause' } : { action: 'bot-pause-all', paused: request.action === 'pause-all' }); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },
     history: async () => { const labels = workflows?.labels() ?? []; return (await nativeSessions.list()).map((item) => { const label = labels.find((entry) => entry.key === item.key)?.name; return label ? { ...item, label } : item; }); },

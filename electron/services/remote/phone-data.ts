@@ -1,7 +1,9 @@
 import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import type { NativeConversation, Task } from '../../../shared/workbench';
-import type { RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskStatus, RemoteUsage } from '../../../shared/remote';
+import type { RemoteBot, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskStatus, RemoteUsage } from '../../../shared/remote';
+import type { BotData, BotView } from '../../../shared/bots';
+import { describeCron } from '../../../shared/cron';
 import { DEFAULT_WARNING } from '../alerts';
 
 /** What phones see of Usage, tasks, CLI history and memory: shaped here so no full path ever leaves this computer. */
@@ -22,6 +24,14 @@ export function remoteTasks(tasks: Task[], sessionIds: string[]): RemoteTask[] {
   return tasks.map((task): RemoteTask => { const index = task.sessionId ? sessionIds.indexOf(task.sessionId) : -1;
     return { id: task.id, title: task.title, status: TO_PHONE[task.status], sessionId: task.sessionId, channel: index >= 0 ? index + 1 : null, files: task.scope, updatedAt: task.sentAt ?? task.createdAt, ...(task.outcome ? { outcome: task.outcome } : {}) }; })
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+/** The Bots page for a phone (docs/bots.md, section 8): no settings, instructions or secrets. */
+export function remoteBots(data: BotData, agentName: (id: string) => string): RemoteBots {
+  const trigger = (routine: BotView['routines'][number]) => routine.trigger.kind === 'schedule' ? `${describeCron(routine.trigger.cron)} (${routine.trigger.timezone})` : routine.trigger.kind === 'github' ? `GitHub ${routine.trigger.repos.join(', ')}` : 'Signed webhook';
+  return { pausedAll: data.pausedAll, bots: data.bots.map((bot): RemoteBot => ({ id: bot.id, name: bot.name, title: bot.title, avatar: bot.avatar.kind === 'image' ? { image: bot.avatar.data } : { initial: bot.name.trim().charAt(0).toUpperCase() || '?', color: bot.avatar.color },
+    agent: bot.engine.engine === 'custom' ? agentName(bot.engine.agent) : bot.engine.engine === 'claude' ? 'Claude Code' : 'Codex', state: bot.state, paused: bot.paused,
+    lastRun: bot.lastRun ? { at: bot.lastRun.endedAt ?? bot.lastRun.at, result: bot.lastRun.result, note: bot.lastRun.note } : null, nextAt: bot.nextAt, chatSessionId: bot.chatSessionId,
+    routines: bot.routines.map((routine) => ({ id: routine.id, name: routine.name, trigger: trigger(routine), paused: routine.paused })) })) };
 }
 export const HISTORY_LIMIT = 100;
 /** The desktop's list (already newest first) under the names the person gave conversations there. */

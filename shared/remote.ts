@@ -131,6 +131,17 @@ export interface RemoteUsage { day: string; tokens: { claude: number; codex: num
 export interface RemoteTask { id: string; title: string; status: RemoteTaskStatus; sessionId: string | null; channel: number | null; files: string[]; updatedAt: string; /** Why Trace flagged it (from 1.17): stopped, failed or quiet tasks need the person. */ outcome?: import('./workbench').TaskOutcome }
 export type RemoteTaskStatus = 'todo' | 'working' | 'review' | 'done';
 /**
+ * A bot on this computer (GET /api/bots, docs/bots.md section 8): what the Bots page shows, never its settings or a
+ * webhook's secret. `chatSessionId` is its chat channel's, to open it as any channel. `trigger` is in words.
+ */
+export interface RemoteBot {
+  id: string; name: string; title: string; avatar: { initial: string; color: string } | { image: string }; agent: string; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; paused: boolean;
+  lastRun: { at: string; result: string; note: string } | null; nextAt: string | null; chatSessionId: string; routines: { id: string; name: string; trigger: string; paused: boolean }[];
+}
+export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean }
+/** POST /api/bot-action: needs Can start and stop agents. */
+export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' };
+/**
  * A Claude Code or Codex conversation on this computer (GET /api/history), newest first. `folder` is only the last part
  * of its project folder's path ('' when the CLI did not record one); `key` is what POST /api/history-resume takes.
  */
