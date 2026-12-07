@@ -14,11 +14,15 @@ describe('Claude chat protocol', () => {
     stream.compact(); expect(JSON.stringify(written.at(-1))).toContain('"text":"/compact"');
   });
   it('answers Claude’s questions (AskUserQuestion) in the input it gets back, and a plain Allow leaves the input as it was', () => {
-    const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {});
+    const events: ChatEvent[] = []; const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event));
     const input = { questions: [{ question: 'Which colour?', header: 'Colour', options: [{ label: 'Red', description: '' }, { label: 'Blue', description: '' }], multiSelect: false }] };
     stream.push(JSON.stringify({ type: 'control_request', request_id: 'q1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input, requires_user_interaction: true } }) + '\n');
     expect(stream.answer('q1', true, false, { 'Which colour?': 'Blue' })).toBe(true);
     expect(written.at(-1)).toEqual({ type: 'control_response', response: { subtype: 'success', request_id: 'q1', response: { behavior: 'allow', updatedInput: { ...input, answers: { 'Which colour?': 'Blue' } } } } });
+    // The thread carries the answers, so every window shows what was chosen; a Skip carries none.
+    expect(events.at(-1)).toEqual({ type: 'permission-done', requestId: 'q1', answers: { 'Which colour?': 'Blue' } });
+    stream.push(JSON.stringify({ type: 'control_request', request_id: 'q2', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input, requires_user_interaction: true } }) + '\n');
+    stream.answer('q2', false, false, { 'Which colour?': 'Blue' }); expect(events.at(-1)).toEqual({ type: 'permission-done', requestId: 'q2' });
     stream.push(JSON.stringify({ type: 'control_request', request_id: 'b1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } }) + '\n');
     stream.answer('b1', true); expect(written.at(-1)).toMatchObject({ response: { response: { behavior: 'allow', updatedInput: { command: 'ls' } } } });
   });

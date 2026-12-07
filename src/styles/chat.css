@@ -115,6 +115,7 @@
 .chat-question-option small { color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); }
 .chat-question-other { width: 100%; margin: 4px 0 0; }
 .chat-question:disabled .chat-question-option { cursor: default; }
+.chat-question-answer { margin: 4px 0 0; color: var(--tr-fg-strong); font: 500 13px/20px var(--tr-font-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-notice { margin: 0; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); text-align: center; }
 .chat-notice.error { color: var(--tr-danger); }
 .chat-idle-compact { align-items: center; }

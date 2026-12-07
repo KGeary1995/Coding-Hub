@@ -54,8 +54,11 @@ export type ChatEvent =
   | { type: 'permission'; requestId: string; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean;
     /** The tool's own name when the name shown (Claude's display name) differs: a Round Table declines edits by either. */
     tool?: string }
-  /** The approval was answered (here, from another window, or by the run ending). */
-  | { type: 'permission-done'; requestId: string }
+  /**
+   * The approval was answered (here, from another window, or by the run ending). `answers`: a Claude question's answers
+   * (question text to answer, answersOf) when they were sent (after 1.62.0), so every window shows what was chosen.
+   */
+  | { type: 'permission-done'; requestId: string; answers?: Record<string, string> }
   /** The reply finished: whether it ended in an error, and Claude's own error text then. */
   /** `open`: requests the agent still waits on after the reply (a background subagent's approval): their cards stay answerable. */
   | { type: 'done'; isError: boolean; error: string | null; open?: string[] }
@@ -299,6 +302,12 @@ export function askedQuestions(toolName: string, input: unknown): ChatQuestion[]
   const text = (value: unknown) => typeof value === 'string' ? value : '';
   const questions = raw.slice(0, MAX_QUESTIONS).map((item) => { const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>; return { question: text(entry.question).slice(0, MAX_QUESTION_TEXT), header: text(entry.header), multiSelect: entry.multiSelect === true, options: (Array.isArray(entry.options) ? entry.options : []).map((option) => { const value = (option && typeof option === 'object' ? option : {}) as Record<string, unknown>; return { label: text(value.label), description: text(value.description) }; }).filter((option) => option.label) }; });
   return questions.every((item) => item.question) ? questions : null;
+}
+/** A question's answers as a thread keeps them: text only, MAX_QUESTIONS of them within the limits (another computer may run another version); undefined for none. */
+export function answersOf(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const kept = Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[0].length > 0 && entry[0].length <= MAX_QUESTION_TEXT).slice(0, MAX_QUESTIONS);
+  return kept.length ? Object.fromEntries(kept.map(([question, answer]) => [question, answer.slice(0, MAX_ANSWER_TEXT)])) : undefined;
 }
 
 
