@@ -1,4 +1,5 @@
 import type { ChannelConfig } from './types';
+import type { AgentDefinition } from './agent-definition';
 import { baseModel, modelCore } from './model-prices';
 
 /**
@@ -14,6 +15,17 @@ export const HERMES_NAME = 'Hermes';
 /** A channel of Hermes Agent: a custom agent channel whose agent is the ready-made `hermes`. */
 export const isHermesConfig = (config: ChannelConfig | null | undefined): boolean => config?.engine === 'custom' && config.agentId === HERMES_ID;
 export const isHermesChat = (config: ChannelConfig | null | undefined): boolean => isHermesConfig(config) && config?.engine === 'custom' && config.chat === true;
+/**
+ * How a Hermes terminal takes a model (docs/hermes.md): its ACP id whole, `-m nous:openai/gpt-5.5`, without `--provider`.
+ * Hermes Agent 0.23.6 reads `-m provider:model` with the same parser its ACP server reads a picked id with
+ * (`parse_model_input`, through `resolve_startup_model_route`), so `custom:<name>:<model>` ids reach the same provider too.
+ */
+export const HERMES_MODEL_ARG: readonly string[] = ['-m', '{model}'];
+/**
+ * The arguments a definition's terminal takes a model with: its `models.arg`, or for the ready-made Hermes (keyed on its
+ * id, like the rest of this file) HERMES_MODEL_ARG, because a copy added before its terminal took a model was saved with none (and a changed copy would need confirming again). Null: no model.
+ */
+export const terminalModelArg = (definition: Pick<AgentDefinition, 'id' | 'models' | 'acp'>): readonly string[] | null => definition.models?.arg ?? (definition.id === HERMES_ID && definition.acp ? HERMES_MODEL_ARG : null);
 /**
  * What a Hermes terminal says at Ask and Allow edits (docs/hermes.md): `hermes chat` has no setting that asks before a file
  * edit (Hermes Agent 0.23.6: its approvals are for commands it finds dangerous), so its terminal edits files at every

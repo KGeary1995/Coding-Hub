@@ -34,6 +34,7 @@ The agent id is the catalog's: a definition saved under another id is an ordinar
 | Ask before edits | Built | Chat only | Its terminal has no such option; the tile says so. |
 | Ask before commands | Built | Partial | Hermes runs commands it does not find dangerous without asking; it has no stricter setting. |
 | Accounts | Built | Built | `hermes status` and `--full`: sign-in, model, provider, and the problems they report. |
+| Model in a terminal | Built | Built | The chat's ACP list, started with `-m <id>` (Terminal model, below). |
 
 ## Gateway viewer
 
@@ -109,6 +110,14 @@ In a chat's message (desktop), a leading `@Hermes` (its id) or `@HermesAgent` (i
 - Each model is a seat of its own, named "Hermes · Opus 5.5" (the model as typed), which later `@Hermes-Opus-5.5` messages reach; `@Hermes` reaches every Hermes seat (the host now knows a custom seat by its agent id, `TableSeatState.agentId`).
 - After `@Hermes-` at a message's start, a list under the box (a listbox the box controls with `aria-activedescendant`; the box stays a textbox) shows the models what follows the dash narrows to (Up and Down, Enter or Tab, Escape). The one chosen is written back so it reads as that model (`mentionName`: `claude-opus-5.5`, or `anthropic-claude-opus-5-5` where a provider is needed).
 - The phone sends a message as it is: it reaches seats already at the table, but seats no one (it has no @-seating for any agent).
+
+## Terminal model
+
+A Hermes terminal channel's settings list the models its chat lists (`agent-models`: what Hermes offers over ACP, no prompt sent), with "Hermes Agent's default" (blank) first, and the terminal starts with `-m <id>`, the ACP id whole (`hermes chat --cli -m nous:openai/gpt-5.5`), after the permission level's `--yolo` and before `--resume`. Blank passes nothing, so Hermes uses its own model (`hermes model`).
+
+Why `-m` with the whole id and no `--provider`, from Hermes Agent 0.23.6's source (read 2026-12-07; no model request): its ACP model list is `provider:model` (`acp_adapter/model_catalog.py`, `encode_model_choice`), and a picked id is split by `parse_model_input(id, '')` (`acp_adapter/gateway_server.py`, `set_session_model`; `hermes_cli/models.py`). `hermes chat` given `-m` without `--provider` passes it through `resolve_startup_model_route` (`hermes_cli/model_switch.py`), which splits it with the same `parse_model_input` ("`custom:<name>:<model>` / `<provider>:<model>` — the same qualified form `/model` accepts"). So the terminal reaches the provider and model the chat would, including a named endpoint's `custom:<name>:<model>`, which splitting at the first colon would get wrong. `--provider nous -m upstage/solar-mini-4-5:free`, as suggested replies use, is the same for a one-colon provider. Given `-m`, Hermes' own check of expensive models (`_confirm_startup_expensive_model_override`) may ask in the terminal before the first request. Not checked live: a terminal started this way (that needs a model request).
+
+The id is checked as any custom model is (`AGENT_MODEL`: never starting with `-`). The ready-made definition now has `models.arg: ["-m", "{model}"]`, but a Hermes added before has none, and its saved copy is what runs (changing it would need the person's confirmation again), so the argument is keyed on the agent id `hermes` like the rest of this page (`terminalModelArg`, `shared/hermes.ts`): its launch, its settings and the phone's. A definition saved under another id gets no model argument unless it names one.
 
 ## Permissions
 
