@@ -65,7 +65,7 @@ const chatEngineOptions = [
 ] as const;
 export const engineConfigSchema = z.discriminatedUnion('engine', [...chatEngineOptions, geminiConfigSchema]);
 /** A custom agent's channel (docs/custom-agents.md): it names its definition, never a program. */
-const customConfigSchema = z.object({ engine: z.literal('custom'), agentId: z.string().regex(AGENT_ID), model: z.string().max(120).refine((value) => value === '' || AGENT_MODEL.test(value), 'Use a model name, or leave blank for the programâ€™s default.'), permissions, resumeId: z.string().regex(AGENT_RESUME_ID).optional(), chat: z.boolean().optional() }).strict();
+const customConfigSchema = z.object({ engine: z.literal('custom'), agentId: z.string().regex(AGENT_ID), model: z.string().max(120).refine((value) => value === '' || AGENT_MODEL.test(value), 'Use a model name, or leave blank for the programâ€™s default.'), permissions, resumeId: z.string().regex(AGENT_RESUME_ID).optional(), forkOf: z.string().regex(AGENT_RESUME_ID).optional(), chat: z.boolean().optional() }).strict();
 // A plugin tile names its plugin and tile by the manifest's own id rules (electron/services/plugins/manifest.ts).
 const shellConfigSchema = z.object({ engine: z.literal('shell'), plugin: z.object({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/), tile: z.string().regex(/^[A-Za-z0-9:_-]{1,64}$/) }).strict().optional() }).strict();
 /** Every channel type: the agents, and a plain terminal, which takes no settings. */

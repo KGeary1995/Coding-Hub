@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { HERMES_COMMANDS_NOTE, hermesTerminalNote, isHermesConfig } from '../../../shared/hermes';
 import type { AgentConfig, CustomChannelConfig, PermissionLevel } from '../../../shared/types';
 import { validModel, validResumeId } from '../../../shared/agent-definition';
 import { permissionLevel } from '../../../shared/schemas';
@@ -15,8 +16,9 @@ import type { AgentConversation } from '../../../shared/agents';
 export function CustomAgentControls({ config, directory = null, onChange }: { config: CustomChannelConfig; directory?: string | null; onChange: (config: AgentConfig) => void }) {
   const agent = useAgent(config.agentId); const definition = agent?.definition ?? null;
   const [models, setModels] = useState<string[]>(definition?.models?.choices ?? []); const [other, setOther] = useState(false); const [typed, setTyped] = useState(config.model);
-  // The program's own list (models.listArgs) is asked for once the settings open; its choices show meanwhile.
-  useEffect(() => { setModels(definition?.models?.choices ?? []); if (definition?.models?.listArgs && agent?.active) void workbench<string[]>({ action: 'agent-models', id: config.agentId }).then(setModels).catch(() => {}); }, [config.agentId, agent?.active, definition]);
+  // The program's own list (models.listArgs), or for a chat with no list what it offers over ACP, is asked for once the settings open; its choices show meanwhile.
+  const asks = Boolean(definition?.models?.listArgs || (config.chat === true && definition?.acp && definition.models));
+  useEffect(() => { setModels(definition?.models?.choices ?? []); if (asks && agent?.active) void workbench<string[]>({ action: 'agent-models', id: config.agentId }).then(setModels).catch(() => {}); }, [config.agentId, agent?.active, definition, asks]);
   const [conversation, setConversation] = useState(config.resumeId ?? '');
   // Its list runs a program, so only when asked; null until then. Typing stays for an ID it does not list.
   const [listed, setListed] = useState<AgentConversation[] | null>(null); const [listing, setListing] = useState(false); const [listError, setListError] = useState('');
@@ -36,7 +38,7 @@ export function CustomAgentControls({ config, directory = null, onChange }: { co
       <select aria-label={`${agent.look.name} permissions`} value={permissionLevel(config)} onChange={(event) => onChange({ ...config, permissions: event.target.value as PermissionLevel })}>
         {levelsFor('custom').map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
       </select>
-      <small className="ui-hint">{chat ? permissionHelp('custom', permissionLevel(config), true, agent.look.name) : `Starts ${agent.look.name} with the arguments its definition gives this level. Applies when the channel starts.`}</small>
+      <small className="ui-hint">{chat ? permissionHelp('custom', permissionLevel(config), true, agent.look.name) : `Starts ${agent.look.name} with the arguments its definition gives this level. Applies when the channel starts.`}{isHermesConfig(config) ? ` ${chat ? HERMES_COMMANDS_NOTE : hermesTerminalNote(permissionLevel(config)) ?? ''}` : ''}</small>
     </label>}
     {definition && !definition.permissions && !chat && <p className="control-note">This agent has no permission levels in Trace. It asks, or not, as its own settings say.</p>}
     {definition?.models && (chat ? definition.acp : definition.models.arg) && <label className="model-control ui-field">Model

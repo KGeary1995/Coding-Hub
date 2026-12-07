@@ -35,3 +35,17 @@ describe('Codex conversations Codex compressed (.jsonl.zst)', () => {
     expect(chatHistory('codex', file).messages.map((message) => message.role)).toEqual(['user', 'assistant']);
   });
 });
+
+describe('Hermes Agent’s sessions (docs/hermes.md)', () => {
+  it('are listed by their last change among the others, with Hermes’ own title, resumed by key, and never searched', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-native-')); roots.push(root); vi.stubEnv('CODEX_HOME', path.join(root, 'codex'));
+    const sessions = new NativeSessions({ list: () => [], directory: () => '' } as unknown as ClaudeProfiles, [], path.join(root, 'claude'), { list: () => [], file: () => undefined });
+    expect(await sessions.list()).toEqual([]); fs.mkdirSync(path.join(root, 'project'));
+    sessions.hermes = () => [{ id: 'local-0123456789abcdef', title: 'Fix the build', cwd: path.join(root, 'project'), source: 'acp', modified: Date.parse('2026-12-06T15:00:00Z') }, { id: 'local-ffff', title: '', cwd: 'relative', source: 'cli', modified: 0 }];
+    expect(await sessions.list()).toEqual([
+      { key: 'hermes:default:local-0123456789abcdef', id: 'local-0123456789abcdef', engine: 'hermes', directory: path.join(root, 'project'), title: 'Hermes · Fix the build · 01234567', modifiedAt: '2026-12-06T15:00:00.000Z' },
+      { key: 'hermes:default:local-ffff', id: 'local-ffff', engine: 'hermes', directory: null, title: 'Hermes · Conversation · ffff', modifiedAt: '1970-01-01T00:00:00.000Z' }]);
+    expect(await sessions.execute({ action: 'native-resume', key: 'hermes:default:local-0123456789abcdef' })).toMatchObject({ conversation: { engine: 'hermes', id: 'local-0123456789abcdef' } });
+    expect((await sessions.search('build')).results).toEqual([]);
+  });
+});

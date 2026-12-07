@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
-import { TOOL_RESULT_LIMIT, type ChatBlock, type ChatEvent, type ChatHistoryMessage } from '../../../shared/chat';
+import { KEPT_THUMBNAIL_DATA, KEPT_THUMBNAIL_MESSAGES, TOOL_RESULT_LIMIT, type ChatBlock, type ChatEvent, type ChatHistoryMessage, type ChatImage } from '../../../shared/chat';
 import { nextTaskPrompt, SIGNAL_INSTRUCTION } from '../../../shared/task-signal';
 import { openGeminiDatabase } from '../cli/gemini-conversations';
 import { fields, text as protobufText } from '../hub/gemini-usage';
@@ -28,6 +28,19 @@ function tail(file: string): string[] {
   } finally { fs.closeSync(fd); }
 }
 const parse = (line: string): Json | null => { try { return record(JSON.parse(line)); } catch { return null; } };
+/** Makes the thumbnails of a message's images (thumbnails.ts; main.ts passes it), one image per turn of the event loop. */
+export type Thumbnailer = (images: ChatImage[]) => Promise<string[]>;
+const MEDIA_TYPES = new Set<unknown>(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+/** An image as Claude's transcript keeps it: `{ type: 'image', source: { type: 'base64', media_type, data } }`. */
+function claudeImage(block: Json): ChatImage | null {
+  const source = record(block.source);
+  return source.type === 'base64' && MEDIA_TYPES.has(source.media_type) && typeof source.data === 'string' && source.data ? { mediaType: source.media_type as ChatImage['mediaType'], data: source.data } : null;
+}
+/** An image as a Codex rollout keeps it: `{ type: 'input_image', image_url: 'data:image/png;base64,…' }` (seen in rollouts of 2026-10). */
+function codexImage(part: Json): ChatImage | null {
+  const url = typeof part.image_url === 'string' ? part.image_url : ''; const match = /^data:(image\/[a-z]+);base64,/.exec(url.slice(0, 40));
+  return match && MEDIA_TYPES.has(match[1]) && url.length > match[0].length ? { mediaType: match[1] as ChatImage['mediaType'], data: url.slice(match[0].length) } : null;
+}
 
 /**
  * A resumed conversation's earlier messages, from the CLI's own transcript: what the person wrote (with how many images)
@@ -37,6 +50,23 @@ const parse = (line: string): Json | null => { try { return record(JSON.parse(li
 export function chatHistory(engine: 'claude' | 'codex' | 'gemini', file: string): Extract<ChatEvent, { type: 'history' }> {
   if (engine === 'gemini') return { type: 'history', messages: (geminiHistory(file) ?? []).slice(-MESSAGES), results: {} };
   const history = historyOf(engine, tail(file)); return { ...history, messages: history.messages.slice(-MESSAGES) };
+}
+/**
+ * chatHistory with the person's images of its newest messages drawn small (KEPT_THUMBNAIL_MESSAGES, KEPT_THUMBNAIL_DATA in
+ * all; the rest are counted), for a resumed chat. They are drawn once the transcript is read, newest first, each image on
+ * a turn of its own (thumbnails.ts): up to 60 of them, which held the main process for seconds when drawn at once.
+ */
+export async function resumedHistory(engine: 'claude' | 'codex' | 'gemini', file: string, thumbnails: Thumbnailer): Promise<Extract<ChatEvent, { type: 'history' }>> {
+  if (engine === 'gemini') return chatHistory(engine, file);
+  const { history, pictured } = readHistory(engine, tail(file), true);
+  // Newest first, within KEPT_THUMBNAIL_DATA; a message whose images could not be drawn keeps its count.
+  let data = 0;
+  for (const { message, images } of pictured.reverse()) {
+    let made: string[] = []; try { made = await thumbnails(images); } catch { made = []; }
+    const size = made.reduce((sum, url) => sum + url.length, 0); if (data + size > KEPT_THUMBNAIL_DATA) break;
+    data += size; if (made.length) message.thumbnails = made;
+  }
+  return { ...history, messages: history.messages.slice(-MESSAGES) };
 }
 
 /** agy's kinds of step that hold what was said (geminiHistory): the person's input and the agent's turn. */
@@ -152,25 +182,35 @@ export async function taskHistory(engine: 'claude' | 'codex', file: string, mark
   }
 }
 
-/** Also what a search inside past conversations reads (native-search.ts). */
-export function historyOf(engine: 'claude' | 'codex', lines: string[]): Extract<ChatEvent, { type: 'history' }> {
+/**
+ * Also what a search inside past conversations reads (native-search.ts).
+ */
+export function historyOf(engine: 'claude' | 'codex', lines: string[]): Extract<ChatEvent, { type: 'history' }> { return readHistory(engine, lines, false).history; }
+/** `thumbnails`: the newest KEPT_THUMBNAIL_MESSAGES messages with images are kept with their images (`pictured`), to draw. */
+function readHistory(engine: 'claude' | 'codex', lines: string[], thumbnails: boolean) {
   const messages: ChatHistoryMessage[] = []; const results: Extract<ChatEvent, { type: 'history' }>['results'] = {};
+  /** The newest messages with images, and their images: only these are drawn small, once every line is read. */
+  const pictured: { message: Extract<ChatHistoryMessage, { role: 'user' }>; images: ChatImage[] }[] = [];
+  const said = (message: Extract<ChatHistoryMessage, { role: 'user' }>, images: ChatImage[]) => {
+    messages.push(message); if (!thumbnails || !images.length) return;
+    pictured.push({ message, images }); if (pictured.length > KEPT_THUMBNAIL_MESSAGES) pictured.shift();
+  };
   if (engine === 'claude') {
     for (const line of lines) {
       const event = parse(line); if (!event || event.isSidechain || event.isMeta) continue;
       const message = record(event.message); const content = message.content;
       if (event.type === 'user') {
         if (typeof content === 'string') { if (!content.startsWith('<')) messages.push({ role: 'user', text: text(content), images: 0 }); continue; }
-        const blocks = list(content); let images = 0; const words: string[] = [];
+        const blocks = list(content); let images = 0; const words: string[] = []; const pictures: ChatImage[] = [];
         for (const block of blocks) {
           if (block.type === 'text' && !text(block.text).startsWith('<')) words.push(text(block.text));
-          else if (block.type === 'image') images++;
+          else if (block.type === 'image') { images++; const image = thumbnails && claudeImage(block); if (image) pictures.push(image); }
           else if (block.type === 'tool_result') {
             const output = typeof block.content === 'string' ? block.content : list(block.content).filter((part) => part.type === 'text').map((part) => text(part.text)).join('\n');
             results[text(block.tool_use_id)] = { text: output.slice(0, TOOL_RESULT_LIMIT), isError: block.is_error === true, image: list(block.content).some((part) => part.type === 'image') };
           }
         }
-        if (words.length || images) messages.push({ role: 'user', text: words.join('\n'), images });
+        if (words.length || images) said({ role: 'user', text: words.join('\n'), images }, pictures);
       } else if (event.type === 'assistant') {
         const blocks: ChatBlock[] = list(content).flatMap((block): ChatBlock[] => block.type === 'text' && text(block.text) ? [{ type: 'text', text: text(block.text) }]
           : block.type === 'thinking' && text(block.thinking) ? [{ type: 'thinking', text: text(block.thinking) }]
@@ -187,8 +227,8 @@ export function historyOf(engine: 'claude' | 'codex', lines: string[]): Extract<
       const item = record(event.payload);
       if (item.type === 'message' && (item.role === 'user' || item.role === 'assistant')) {
         const parts = list(item.content); const words = parts.filter((part) => part.type === 'input_text' || part.type === 'output_text').map((part) => text(part.text)).filter((value) => value && !value.startsWith('<'));
-        const images = parts.filter((part) => part.type === 'input_image').length;
-        if (item.role === 'user') { if (words.length || images) messages.push({ role: 'user', text: words.join('\n'), images }); }
+        const images = parts.filter((part) => part.type === 'input_image');
+        if (item.role === 'user') { if (words.length || images.length) said({ role: 'user', text: words.join('\n'), images: images.length }, thumbnails ? images.flatMap((part) => codexImage(part) ?? []) : []); }
         else if (words.length) messages.push({ role: 'assistant', messageId: text(item.id), blocks: words.map((value) => ({ type: 'text', text: value })) });
       } else if (item.type === 'function_call' || item.type === 'custom_tool_call') {
         let input: Json = {}; try { input = record(JSON.parse(text(item.arguments ?? item.input))); } catch { input = { input: text(item.input ?? item.arguments) }; }
@@ -198,7 +238,7 @@ export function historyOf(engine: 'claude' | 'codex', lines: string[]): Extract<
       }
     }
   }
-  return { type: 'history', messages, results };
+  return { history: { type: 'history' as const, messages, results } satisfies Extract<ChatEvent, { type: 'history' }>, pictured };
 }
 
 /** A chat event as plain text for the run's saved output, so chats can be searched and exported like terminals. */

@@ -225,6 +225,18 @@ export function useSeatAnswers(answer: SeatAnswer) {
 export function ThreadItems({ entries, table, answerFor, view }: { entries: ThreadEntry[]; table: boolean; answerFor: (seatId: string) => ItemProps['answer']; view: (url: string) => void }) {
   return <>{entries.map(({ item, seat, thread }) => <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agents={thread.agents} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} role={table ? seat.role : undefined} answer={answerFor(seat.id)} view={view} />)}</>;
 }
+/**
+ * Whether a chat should keep following new content after a scroll: not once the person scrolled up, however little
+ * (a wheel's first step during a fast reply is often under the 40 px that counts as the bottom, and new text pulled
+ * them back down); again once they are back within 40 px of the bottom. Following only ever scrolls down. A drop that
+ * leaves the box at its very bottom is the thread shrinking (the working row goes when a turn ends, and the browser
+ * clamps scrollTop down), not the person: a scroll up leaves at least its own step below.
+ */
+export function followsBottom(element: HTMLElement, lastTop: { current: number }) {
+  const below = element.scrollHeight - element.scrollTop - element.clientHeight;
+  const up = element.scrollTop < lastTop.current - 1 && below > 1; lastTop.current = element.scrollTop;
+  return !up && below < 40;
+}
 /** Playful words for the working line, one for each reply, the way Claude Code's own spinner does it (Trace's own list). */
 export const WORKING_WORDS = ['Razzle-dazzling', 'Pondering', 'Noodling', 'Tinkering', 'Mulling', 'Percolating', 'Brewing', 'Conjuring', 'Puzzling', 'Whittling', 'Untangling', 'Simmering', 'Scheming', 'Rummaging', 'Sleuthing', 'Cogitating', 'Finagling', 'Concocting', 'Wrangling', 'Musing', 'Spelunking', 'Hatching', 'Fiddling', 'Juggling', 'Kneading', 'Marinating', 'Ruminating', 'Sculpting', 'Stitching', 'Whisking', 'Wizarding', 'Galumphing', 'Pottering', 'Crunching', 'Calibrating', 'Tumbling', 'Unfurling', 'Jiggering', 'Moseying', 'Hullabalooing'] as const;
 /** A new word each time the chat starts working, kept while it works, so it does not flicker on every render. */

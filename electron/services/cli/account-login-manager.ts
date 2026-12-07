@@ -5,11 +5,12 @@ import { z } from 'zod';
 import type { IPty, IPtyForkOptions } from 'node-pty';
 import type { AccountEvent, AccountLogin, AccountResponse } from '../../../shared/accounts';
 import { LOGIN_ARGUMENTS, INSTALL_GUIDES, inspectAccount } from './account-connections';
-import { freshHostEnvironment } from './discovery';
+import { freshHostEnvironment, type Executable } from './discovery';
 import type { ClaudeProfiles } from './claude-profiles';
 import { HubError } from './engine-adapter';
 import { nodePty } from './native-pty';
-const provider = z.enum(['claude', 'codex', 'gemini', 'github']); const cols = z.number().int().min(2).max(500); const rows = z.number().int().min(1).max(300);
+import { ALL_ENGINES_ON, BUILT_IN_ENGINES, type EngineUse } from '../../../shared/engine-use';
+const provider = z.enum(['claude', 'codex', 'gemini', 'github', 'hermes']); const cols = z.number().int().min(2).max(500); const rows = z.number().int().min(1).max(300);
 const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('status'), profileId: z.uuid().optional() }).strict(), z.object({ action: z.literal('profile-list') }).strict(), z.object({ action: z.literal('labels') }).strict(), z.object({ action: z.literal('profile-create'), name: z.string().trim().min(1).max(60) }).strict(), z.object({ action: z.literal('profile-rename'), profileId: z.uuid(), name: z.string().trim().min(1).max(60) }).strict(), z.object({ action: z.literal('login'), provider, profileId: z.uuid().optional(), cols, rows }).strict(), z.object({ action: z.literal('stop'), runId: z.uuid().optional() }).strict(), z.object({ action: z.literal('write'), runId: z.uuid(), data: z.string().max(16384) }).strict(), z.object({ action: z.literal('resize'), runId: z.uuid(), cols, rows }).strict(), z.object({ action: z.literal('install-guide'), provider }).strict()]);
 interface Run { owner: number; login: AccountLogin; pty: IPty; exited: Promise<void>; resolve: () => void; finished: boolean }
 export class AccountLoginManager {
@@ -18,7 +19,9 @@ export class AccountLoginManager {
   private closing = false;
   get activeProfileId() { return this.run?.login.profileId ?? this.pending?.profileId; }
   get active() { return Boolean(this.run || this.pending); }
-  constructor(private emit: (owner: number, event: AccountEvent) => void, private dependencies: { onEventError?: () => void; profiles?: ClaudeProfiles; profileInUse?: (id: string) => boolean; stopDependencies?: StopDependencies; inspect?: typeof inspectAccount; spawn?: (file: string, args: string[], options: IPtyForkOptions) => IPty; openGuide: (url: string) => Promise<void> }) {}
+  constructor(private emit: (owner: number, event: AccountEvent) => void, private dependencies: { onEventError?: () => void; /** The built-in engines used on this computer (Settings → Agents). */ engines?: () => EngineUse; /** The program of the Hermes Agent custom agent as the person confirmed it, or null when it is not added and turned on here (as plan limits run it). */ hermes?: (env: Record<string, string>) => Promise<Executable | null>; profiles?: ClaudeProfiles; profileInUse?: (id: string) => boolean; stopDependencies?: StopDependencies; inspect?: typeof inspectAccount; spawn?: (file: string, args: string[], options: IPtyForkOptions) => IPty; openGuide: (url: string) => Promise<void> }) {}
+  /** Hermes' confirmed program, or null (not added, turned off, or its program cannot be found). */
+  private async hermesProgram(env?: Record<string, string>): Promise<Executable | null> { try { return await this.dependencies.hermes?.(env ?? await freshHostEnvironment()) ?? null; } catch { return null; } }
   private send(owner: number, event: AccountEvent) { try { this.emit(owner, event); } catch { try { this.dependencies.onEventError?.(); } catch { /* Keep login cleanup reliable. */ } } }
   async execute(owner: number, input: unknown): Promise<AccountResponse> {
     const parsed = schema.safeParse(input); if (!parsed.success) throw new HubError('INVALID_ACCOUNT_REQUEST', 'Invalid account request.'); const request = parsed.data;
@@ -37,10 +40,17 @@ export class AccountLoginManager {
       if (request.action === 'profile-create') return profiles.create(request.name);
       return profiles.rename(request.profileId, request.name);
     }
-    if (request.action === 'status') return (await Promise.all((['claude', 'codex', 'gemini', 'github'] as const).map(async (provider) => {
-      const result = await inspect(provider, await profileEnvironment(provider === 'claude' ? request.profileId : undefined));
-      return { ...result.connection, ...(provider === 'claude' && request.profileId ? { profileId: request.profileId } : {}) };
-    })));
+    // An engine switched off in Settings → Agents is not run or listed. Hermes is run only once its agent was added and
+    // turned on here (the person confirmed its program), and listed only where it is installed.
+    if (request.action === 'status') {
+      let use = ALL_ENGINES_ON; try { use = this.dependencies.engines?.() ?? use; } catch { /* Unreadable preferences: every engine. */ }
+      const hermes = await this.hermesProgram();
+      const providers = [...BUILT_IN_ENGINES.filter((engine) => use[engine]), 'github' as const, ...(hermes ? ['hermes' as const] : [])];
+      return (await Promise.all(providers.map(async (provider) => {
+        const result = await inspect(provider, await profileEnvironment(provider === 'claude' ? request.profileId : undefined), provider === 'hermes' ? hermes ?? undefined : undefined);
+        return { ...result.connection, ...(provider === 'claude' && request.profileId ? { profileId: request.profileId } : {}) };
+      }))).filter((connection) => connection.provider !== 'hermes' || connection.installed);
+    }
 
     if (request.action === 'install-guide') { const guide = INSTALL_GUIDES[request.provider]; if (!guide) throw new HubError('NO_INSTALL_GUIDE', 'Trace has no installation page for this CLI. Install it from its maker, then refresh.'); await this.dependencies.openGuide(guide); return null; }
     if (request.action === 'stop') { await this.stopOwner(owner, request.runId); return null; }
@@ -57,7 +67,9 @@ export class AccountLoginManager {
     const reservation = { owner, cancelled: false, profileId: request.profileId }; this.pending = reservation;
     try {
       const env = await profileEnvironment(request.profileId);
-      const discovered = await inspect(request.provider, env);
+      const hermes = request.provider === 'hermes' && this.dependencies.hermes ? await this.hermesProgram(env) : undefined;
+      if (hermes === null) throw new HubError('LOGIN_UNAVAILABLE', 'Add Hermes Agent and turn it on in Agent setup → Agents first.');
+      const discovered = await inspect(request.provider, env, hermes);
       if (!discovered.executable || !discovered.connection.canLogin) throw new HubError('LOGIN_UNAVAILABLE', discovered.connection.message);
       if (reservation.cancelled || this.closing) throw new HubError('LOGIN_CANCELLED', 'Login was cancelled.');
       const login: AccountLogin = { runId: randomUUID(), provider: request.provider, ...(request.profileId ? { profileId: request.profileId } : {}) };

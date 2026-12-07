@@ -6,7 +6,11 @@ import type { NativeConversation, NativeResume, NativeSearch, NativeSnippet } fr
 import { workbench } from '../runtime/workbench';
 import { createSession, arrangeTiles, resumeConfig, RESUMED_TITLE, useWorkspaceStore } from '../state/workspace-store';
 import { MAX_CHANNELS } from '../../shared/schemas';
-const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' } as const;
+import { HERMES_ID } from '../../shared/hermes';
+import { lookOf, useAgentStore } from '../state/agent-store';
+const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes' } as const;
+/** The mark of a conversation's agent: Hermes Agent's is a custom agent's (docs/hermes.md). */
+const iconOf = (engine: NativeConversation['engine']) => ENGINE_ICONS[engine === 'hermes' ? 'custom' : engine];
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 /** What a search inside conversations found, in words, saying plainly when it stopped early or left files out. */
 export function searchSummary({ query, results, partial, skipped }: NativeSearch): string {
@@ -31,9 +35,10 @@ export function NativeHistory({ onBack }: { onBack: () => void }) {
       if (useWorkspaceStore.getState().sessions.length >= MAX_CHANNELS) throw new Error('Close an idle channel to make room for a resumed conversation.');
       const directory = chooseDirectory ? await window.codingHub?.pickDirectory() : undefined; if (chooseDirectory && !directory) return;
       const prepared = await workbench<NativeResume>({ action: 'native-resume', key: item.key, ...(directory ? { directory } : {}) });
-      const session = createSession(item.engine, { mode: 'independent', cwd: prepared.directory });
-      session.config = resumeConfig(item.engine, item.id, item.profileId);
-      session.title = labels.find((label) => label.key === item.key)?.name || RESUMED_TITLE[item.engine];
+      // A Hermes session goes on in a Hermes chat (session/load), on the model it was on.
+      const session = item.engine === 'hermes' ? createSession('custom', { mode: 'independent', cwd: prepared.directory }, { id: HERMES_ID, name: lookOf(useAgentStore.getState().agents, HERMES_ID).name }) : createSession(item.engine, { mode: 'independent', cwd: prepared.directory });
+      session.config = item.engine === 'hermes' ? { engine: 'custom', agentId: HERMES_ID, chat: true, model: '', resumeId: item.id } : resumeConfig(item.engine, item.id, item.profileId);
+      session.title = labels.find((label) => label.key === item.key)?.name || (item.engine === 'hermes' ? 'Hermes · resumed' : RESUMED_TITLE[item.engine]);
       const state = useWorkspaceStore.getState(); if (state.sessions.length >= MAX_CHANNELS) throw new Error('The workspace is now full. Close an idle channel.'); const sessions = [...state.sessions, session]; useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), activeView: 'workspace', layoutMode: 'grid', focusedSessionId: null });
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
@@ -48,7 +53,7 @@ export function NativeHistory({ onBack }: { onBack: () => void }) {
     {found && <p role="status" className={`ui-banner ${found.partial || found.skipped ? 'warning' : 'info'} native-history-found`}>{found.partial || found.skipped ? <TriangleAlert aria-hidden="true" /> : <Info aria-hidden="true" />}<span>{searchSummary(found)}</span><button className="quiet-button" onClick={() => setFound(null)}>Show all conversations</button></p>}
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
     <div className="ui-stack">{shown.map((item) => <article className="ui-card" key={item.key}>
-      <div className="ui-card-head"><span className={`ui-avatar small ${item.engine}`} aria-hidden="true">{createElement(ENGINE_ICONS[item.engine])}</span><h2>{labels.find((label) => label.key === item.key)?.pinned ? '★ ' : ''}{labels.find((label) => label.key === item.key)?.name ?? item.title}</h2><span className="ui-card-actions native-history-date">{new Date(item.modifiedAt).toLocaleString()}</span></div>
+      <div className="ui-card-head"><span className={`ui-avatar small ${item.engine}`} aria-hidden="true">{createElement(iconOf(item.engine))}</span><h2>{labels.find((label) => label.key === item.key)?.pinned ? '★ ' : ''}{labels.find((label) => label.key === item.key)?.name ?? item.title}</h2><span className="ui-card-actions native-history-date">{new Date(item.modifiedAt).toLocaleString()}</span></div>
       <code className="native-history-path">{item.directory ?? 'Folder not found in metadata'}</code><p className="native-history-meta">{item.profileId ? 'Named Claude profile' : 'Default local CLI account'} · Conversation {item.id}{item.matches !== undefined ? ` · ${item.matches} match${item.matches === 1 ? '' : 'es'}` : ''}</p>
       {item.snippets && <SearchSnippets engine={item.engine} snippets={item.snippets} />}
       <div className="ui-actions"><button className="button primary" disabled={busy} onClick={() => void resume(item, false)}>Resume in new channel</button><button className="button secondary" disabled={busy} onClick={() => void resume(item, true)}>Choose folder and resume</button></div>

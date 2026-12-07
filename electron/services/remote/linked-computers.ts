@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem } from '../../../shared/remote';
-import type { ChatEnvelope, ChatEvent, ChatRequest } from '../../../shared/chat';
+import { isThumbnail, MAX_THUMBNAILS, type ChatEnvelope, type ChatEvent, type ChatRequest } from '../../../shared/chat';
 import { ChatReplayBuffer, CHAT_REPLAY_EVENTS } from './chat-replay';
 import type { ChannelEngine } from '../../../shared/types';
 import { dimensions, permissionLevelSchema } from '../../../shared/schemas';
@@ -55,8 +55,11 @@ export const STREAM_EVENT_LIMIT = 32 * 1024 * 1024;
 export const INPUT_TIMEOUT = 8000;
 /** A terminal size within what a channel's terminal can have (as its PTY is sized): anything else from another computer is ignored, never allocated. */
 const sized = (size: { cols?: unknown; rows?: unknown }): size is { cols: number; rows: number } => dimensions.cols.safeParse(size.cols).success && dimensions.rows.safeParse(size.rows).success;
-/** A chat event from a linked computer: its shape is that computer's (it may be newer), only the envelope is checked. */
-const chatEventSchema = z.object({ type: z.string().min(1).max(40) }).passthrough();
+/**
+ * A chat event from a linked computer: its shape is that computer's (it may be newer), only the envelope is checked, and
+ * a `user` event's thumbnails, which go on to this computer's window and phones: any that are not the host's are dropped.
+ */
+const chatEventSchema = z.object({ type: z.string().min(1).max(40), thumbnails: z.array(z.string().refine(isThumbnail)).max(MAX_THUMBNAILS).optional().catch(undefined) }).passthrough();
 const chatEnvelopeSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), event: chatEventSchema }).strict();
 const chatReplaySchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), events: z.array(chatEventSchema).max(CHAT_REPLAY_EVENTS + 100) }).strict();
 

@@ -43,6 +43,12 @@ describe('what a channel near its limit shows about its handoff', () => {
     expect(handoffShown(lead, all, full, {}, undefined, false)).toBe('manual'); expect(handoffShown(codex, table, full, {}, 'saved', false)).toBe('manual');
     const plain = session(); expect(handoffShown(plain, [plain], full, {}, undefined, false)).toBe('at-turn-end');
   });
+  it('handles Hermes Agent’s chat like Claude’s and Codex’s, not its terminal nor another custom agent (docs/hermes.md)', () => {
+    const full = usage(170_000, 200_000);
+    const hermes = session({ config: { engine: 'custom', agentId: 'hermes', chat: true, model: '' } });
+    expect(handoffShown(hermes, [hermes], full, {})).toBe('at-turn-end');
+    for (const other of [session({ config: { engine: 'custom', agentId: 'hermes', model: '' } }), session({ config: { engine: 'custom', agentId: 'aider', chat: true, model: '' } })]) expect(handoffShown(other, [other], full, {})).toBe('manual');
+  });
   it('keeps a phase for the run it belongs to: a restarted channel starts again', () => {
     setHandoffPhase('s1', 'r1', 'compacted');
     expect(handoffPhase(useHandoffStore.getState().bySession, { id: 's1', runId: 'r1' })).toBe('compacted');

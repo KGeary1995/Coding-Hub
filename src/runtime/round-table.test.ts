@@ -5,8 +5,8 @@ import { savedWorkspaceSchema } from '../../shared/schemas';
 import { arrangeTiles, channelNumber, channelsFullNote, channelsOf, createSession, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
 import { channelAlerts } from '../state/channel-state';
 import { useChatStore } from '../state/chat-store';
-import { agentsToSeat, changeSeats, forgetTable, hierarchyDetached, leadAnswers, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatAgents, seatRoom, startTable, tableClosedFor, tableDetached, tableSeats } from './round-table';
-import { useAgentStore } from '../state/agent-store';
+import { agentsToSeat, agentsToSeatChecked, changeSeats, forgetTable, hierarchyDetached, leadAnswers, openHierarchy, openRoundTable, openTable, rememberTable, restoreTables, seatAgents, seatRoom, startTable, tableClosedFor, tableDetached, tableSeats } from './round-table';
+import { useAgentModels, useAgentStore } from '../state/agent-store';
 import type { TablePreset } from '../../shared/table-seats';
 import { closeChannel, remoteControl, startSession, stopSession } from './use-native-host';
 import { useTaskStore } from '../state/task-store';
@@ -498,6 +498,42 @@ describe('agents an @name calls into a chat (from 1.59.1)', () => {
     expect(agentsToSeat(lead.id, '@Aider look')).toEqual([{ engine: 'custom', agent: 'aider', model: '' }]);
     // Its own agent, an agent turned off or without a chat, a name nobody has, or no @name at the start: nothing to seat.
     for (const text of ['@Claude go on', '@ClaudeCode go on', '@Goose hi', '@Plain hi', '@everyone hi', 'ask @Codex later']) expect(agentsToSeat(lead.id, text)).toEqual([]);
+  });
+  it('seats Hermes on the model an @Hermes-<model> names, each model a seat of its own, and refuses a model it does not offer (docs/hermes.md)', async () => {
+    const lead = claudeChat(); useWorkspaceStore.setState({ sessions: [lead], tiles: arrangeTiles([lead], 'columns') });
+    const hermes = { id: 'hermes', look: { id: 'hermes', name: 'Hermes Agent', color: '#d4a64a', initials: 'HA', chat: true as const }, active: true, definition: { acp: { args: ['acp'] }, models: {} } };
+    useAgentStore.setState({ agents: [hermes] as never, loaded: true, error: '' });
+    const offered = ['auto:anthropic/claude-opus-4.6', 'nous:anthropic/claude-opus-5.5', 'nous:openai/gpt-5.5', 'nous:openai/gpt-5.5-pro', 'anthropic:claude-opus-5-5', 'anthropic:claude-sonnet-5'];
+    const ask = vi.fn(async () => ({ ok: true, value: offered })); vi.stubGlobal('window', { codingHub: { workbench: ask } });
+    useAgentModels.setState({}, true);
+    // @Hermes: Hermes on its own default model, by its id as well as its name.
+    expect(agentsToSeat(lead.id, '@Hermes look')).toEqual([{ engine: 'custom', agent: 'hermes', model: '' }]);
+    expect(agentsToSeat(lead.id, '@HermesAgent look')).toEqual([{ engine: 'custom', agent: 'hermes', model: '' }]);
+    // With a model, its models are asked for first (once), and each model is a seat named after it.
+    expect(await agentsToSeatChecked(lead.id, '@Hermes-Opus-5.5 @Hermes-gpt-5.5 @hermes-OPUS-5.5 compare')).toEqual({ problem: null, seats: [
+      { engine: 'custom', agent: 'hermes', model: 'nous:anthropic/claude-opus-5.5', name: 'Hermes · Opus 5.5' }, { engine: 'custom', agent: 'hermes', model: 'nous:openai/gpt-5.5', name: 'Hermes · gpt 5.5' }] });
+    expect(ask).toHaveBeenCalledTimes(1); expect(ask.mock.calls[0]).toEqual([{ action: 'agent-models', id: 'hermes' }]);
+    expect(await agentsToSeatChecked(lead.id, '@Hermes-anthropic-opus-5.5 hi')).toMatchObject({ seats: [{ model: 'anthropic:claude-opus-5-5', name: 'Hermes · anthropic opus 5.5' }] });
+    // A model it does not offer, or a name that could be several, seats nobody and says which it could be.
+    expect(await agentsToSeatChecked(lead.id, '@Hermes-Opus-9 hi')).toEqual({ seats: [], problem: expect.stringMatching(/^Hermes offers no model called Opus-9\. The closest: .*opus/) });
+    expect(await agentsToSeatChecked(lead.id, '@Hermes-opus hi')).toEqual({ seats: [], problem: expect.stringMatching(/^@Hermes-opus could be /) });
+    // A seat already named for the model is at the chat: nothing more to seat.
+    useChatStore.setState({ threads: { [lead.id]: { runId: RUN_A, items: [], results: {}, busy: false, model: null, table: { partner: { sessionId: 'x', runId: RUN_B, engine: 'custom' }, driver: 'claude', rounds: 2, round: 0, phase: 'idle', agreed: false, seats: [{ sessionId: lead.id, runId: RUN_A, engine: 'claude' }, { sessionId: 'x', runId: RUN_B, engine: 'custom', agentName: 'Hermes Agent', agentId: 'hermes', name: 'Hermes · Opus 5.5' }] } as never } } });
+    expect(await agentsToSeatChecked(lead.id, '@Hermes-Opus-5.5 again')).toEqual({ seats: [], problem: null });
+    expect(agentsToSeat(lead.id, '@Hermes again')).toEqual([]);
+    expect((await agentsToSeatChecked(lead.id, '@Hermes-gpt-5.5 too')).seats).toEqual([{ engine: 'custom', agent: 'hermes', model: 'nous:openai/gpt-5.5', name: 'Hermes · gpt 5.5' }]);
+    useAgentModels.setState({}, true);
+  });
+  it('says it could not read Hermes’ models when the probe gave none, and asks again next time (docs/hermes.md)', async () => {
+    const lead = claudeChat(); useWorkspaceStore.setState({ sessions: [lead], tiles: arrangeTiles([lead], 'columns') });
+    const hermes = { id: 'hermes', look: { id: 'hermes', name: 'Hermes Agent', color: '#d4a64a', initials: 'HA', chat: true as const }, active: true, definition: { acp: { args: ['acp'] }, models: {} } };
+    useAgentStore.setState({ agents: [hermes] as never, loaded: true, error: '' }); useAgentModels.setState({}, true);
+    // The host's probe timed out (an empty list): not "offers no model", and not kept.
+    const ask = vi.fn(async () => ({ ok: true, value: [] as string[] })); vi.stubGlobal('window', { codingHub: { workbench: ask } });
+    expect(await agentsToSeatChecked(lead.id, '@Hermes-gpt-5.5 hi')).toEqual({ seats: [], problem: expect.stringMatching(/^Trace couldn't read Hermes Agent's models/) });
+    ask.mockImplementation(async () => ({ ok: true, value: ['nous:openai/gpt-5.5'] }));
+    expect((await agentsToSeatChecked(lead.id, '@Hermes-gpt-5.5 hi')).seats).toEqual([{ engine: 'custom', agent: 'hermes', model: 'nous:openai/gpt-5.5', name: 'Hermes · gpt 5.5' }]);
+    expect(ask).toHaveBeenCalledTimes(2); useAgentModels.setState({}, true);
   });
   it('names only the agents not yet at the chat’s table', () => {
     const { lead, partner } = seated();

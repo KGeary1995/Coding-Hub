@@ -27,6 +27,7 @@
 .tr-chart-stack i.claude { background: var(--tr-ch-claude); }
 .tr-chart-stack i.codex { background: var(--tr-ch-codex); }
 .tr-chart-stack i.gemini { background: var(--tr-ch-gemini); }
+.tr-chart-stack i.hermes { background: var(--tr-ch-hermes); }
 .tr-chart-x { position: absolute; left: 0; right: 0; bottom: -20px; text-align: center; font: 400 11px/14px var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-faint); }
 .tr-usage-side { display: flex; flex-direction: column; gap: 12px; }
 .tr-usage-side .ui-card-head { margin-bottom: 0; }
@@ -37,6 +38,7 @@
 .tr-split > i.claude { background: var(--tr-ch-claude); }
 .tr-split > i.codex { background: var(--tr-ch-codex); }
 .tr-split > i.gemini { background: var(--tr-ch-gemini); }
+.tr-split > i.hermes { background: var(--tr-ch-hermes); }
 .tr-split i + i { border-left: 2px solid var(--tr-well); }
 /* Each figure is a row (a well inside the card): the rows take the card down to its hint, level with the chart's, so the
    card beside the taller chart holds no gap. */

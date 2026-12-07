@@ -227,6 +227,18 @@ describe('device sync', () => {
     usage.splice(1); a.sync.sync(true); b.sync.sync();
     expect(b.sync.otherUsage().map((item) => item.runId)).toEqual(['run-a']);
   });
+  it('shares Hermes Agent’s runs in their own file too (docs/hermes.md)', () => {
+    const drive = temporary(); const hermes = { ...record('run-h'), engine: 'hermes' as const, source: 'acp' as const, agent: 'Hermes Agent', model: 'nous:openai/gpt-5.5', models: [{ model: 'nous:openai/gpt-5.5', input: 1, output: 2, cached: 0, cacheWrite: 0 }] };
+    const custom = { ...record('run-c'), engine: 'custom' as const, source: 'acp' as const };
+    const a = computer(drive, 'desk', [record('run-a'), hermes, custom]); const b = computer(drive, 'laptop');
+    a.sync.sync(); b.sync.sync();
+    expect(b.sync.otherUsage().map((item) => [item.runId, item.engine, item.machine]).sort()).toEqual([['run-a', 'claude', 'desk'], ['run-h', 'hermes', 'desk']]);
+    expect(b.sync.otherUsage().find((item) => item.runId === 'run-h')!.models).toEqual(hermes.models);
+    const id = JSON.parse(fs.readFileSync(path.join(a.root, 'machine.json'), 'utf8')).id as string;
+    expect(fs.readdirSync(path.join(drive, SYNC_FOLDER, 'usage')).filter((name) => name.startsWith(id)).sort()).toEqual([`${id}.hermes.json`, `${id}.json`]);
+    const main = JSON.parse(fs.readFileSync(path.join(drive, SYNC_FOLDER, 'usage', id + '.json'), 'utf8')) as { value: { engine: string }[] };
+    expect(main.value.map((item) => item.engine)).toEqual(['claude']);
+  });
   it('gathers and publishes this computer’s usage every few minutes, not on every tick, and at once for Sync now', () => {
     const drive = temporary(); const usage = [record('run-a')]; let gathered = 0;
     const root = temporary(); fs.writeFileSync(path.join(root, 'machine.json'), JSON.stringify({ id: randomUUID(), name: 'desk' }));

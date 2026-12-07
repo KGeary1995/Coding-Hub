@@ -11,7 +11,8 @@ export interface LimitWindow {
   resets: string | null;
 }
 export interface PlanLimits {
-  engine: 'claude' | 'codex' | 'gemini';
+  /** `hermes`: Hermes Agent's provider account (`hermes usage --json`; docs/hermes.md), only while its agent is turned on here. */
+  engine: 'claude' | 'codex' | 'gemini' | 'hermes';
   /** "Default" for the CLI's own login, or a Claude account profile's name. */
   account: string;
   /** Who the default login is (its email, or the profile signed in to the same account), so the wrong account shows. */
@@ -57,7 +58,25 @@ export function codexWindows(windows: unknown[]): LimitWindow[] {
 }
 
 /** Each engine's name on a plan's limits (status bar, Usage, alerts, the phone). */
-export const PLAN_NAME: Record<PlanLimits['engine'], string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+export const PLAN_NAME: Record<PlanLimits['engine'], string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes' };
+
+/**
+ * `hermes usage --json` (Hermes Agent 0.23.6; its keys are documented as stable): the account limits of the provider Hermes
+ * uses, `{ provider, plan, windows: [{ label, used_percent, resets_at, detail }], unavailable_reason }`. Checked, not
+ * trusted: a window without a share is left out. Null when it is not that document.
+ */
+export function parseHermesUsage(text: string): { provider: string; plan: string | null; windows: LimitWindow[]; reason: string | null } | null {
+  let value: Record<string, unknown>; try { value = JSON.parse(text); } catch { return null; }
+  if (!value || typeof value !== 'object' || !Array.isArray(value.windows)) return null;
+  const words = (field: unknown, limit = 80) => typeof field === 'string' && field.trim() ? field.trim().slice(0, limit) : null;
+  const windows = value.windows.flatMap((item: unknown) => {
+    const window = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>; const used = window.used_percent;
+    if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 1000) return [];
+    const at = typeof window.resets_at === 'string' ? Date.parse(window.resets_at) : NaN;
+    return [{ label: words(window.label, 40) ?? 'Limit', usedPercent: used, resets: Number.isFinite(at) ? new Date(at).toISOString() : null }];
+  });
+  return { provider: words(value.provider, 40) ?? '', plan: words(value.plan), windows, reason: words(value.unavailable_reason, 200) };
+}
 
 /**
  * Gemini CLI's `/usage` (agy -p "/usage" --output-format json, seen with agy 1.5.12): model groups, each with a weekly

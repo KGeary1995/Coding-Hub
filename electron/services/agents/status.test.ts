@@ -40,6 +40,23 @@ describe('custom agent status', () => {
     // A progress bar (OSC 9;4) is not a notification.
     made.input('more\r'); made.push('\x1b]9;4;1;50\x07'); expect(changes).toHaveLength(3);
   });
+  it('OSC 7501 program status: done ends a turn, blocked is Needs you until another state, the start screen’s idle is nothing', async () => {
+    const { changes, made } = reader({ osc: true });
+    const status = (body: string) => made.push(`\x1b]7501;${body}\x1b\\`);
+    // As Hermes Agent 0.23.6 sent them in a PTY (2026-12-06): idle at start, then working and done around a turn.
+    status('state=idle:app=hermes'); await sleep(60); expect(changes).toEqual([]);
+    made.input('do it\r'); status('state=working:app=hermes'); made.push('Writing hello.txt'); status('state=done:app=hermes');
+    expect(changes).toEqual([{ kind: 'turn-ended' }]);
+    // An approval: its message (base64) is the question, held though the screen shows no waiting pattern.
+    made.input('next\r'); status('state=working:app=hermes'); status(`state=blocked:app=hermes:kind=permission:msg=${Buffer.from('rm -rf build').toString('base64')}`);
+    made.push('…'); await sleep(80); expect(changes.slice(1)).toEqual([{ kind: 'waiting', message: 'rm -rf build' }]);
+    status('state=working:app=hermes'); expect(changes.at(-1)).toEqual({ kind: 'resolved' });
+    status('state=blocked:app=hermes:kind=question'); expect(changes.at(-1)).toEqual({ kind: 'waiting', message: 'Waiting for your answer' });
+    status('state=done:app=hermes'); expect(changes.slice(-2)).toEqual([{ kind: 'resolved' }, { kind: 'turn-ended' }]);
+    // A sequence cut between chunks is still read; working with no turn open opens one.
+    made.push('\x1b]7501;state=work'); made.push('ing:app=hermes\x1b\\'); expect(made.turnOpen).toBe(true);
+    status('state=error:app=hermes'); expect(changes.at(-1)).toEqual({ kind: 'turn-ended' });
+  });
   it('a run started with its first request as arguments has a turn under way without an Enter', async () => {
     const { changes, made } = reader({ turnEnd: ['^> $'] });
     made.begin(); await sleep(300); made.push('Working on it…\r\nDone.\r\n> '); await sleep(120);

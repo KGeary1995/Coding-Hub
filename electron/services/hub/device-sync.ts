@@ -45,6 +45,8 @@ const usageSchema = z.object({
  * whole read of it (its schema takes Claude and Codex only), losing all of this computer's usage there.
  */
 const geminiUsageSchema = usageSchema.extend({ engine: z.literal('gemini'), source: z.literal('cli-logs').optional() });
+/** Hermes Agent's runs (docs/hermes.md), in their own file (`<id>.hermes.json`) for the same reason. */
+const hermesUsageSchema = usageSchema.extend({ engine: z.literal('hermes'), source: z.literal('acp').optional(), agent: z.string().max(200).optional(), unreported: z.literal(true).optional() });
 /** This computer's usage is gathered (a full rebuild of every run's totals) and published at most this often. */
 const USAGE_EVERY = 5 * 60_000;
 const hashes = z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(LINEAGE);
@@ -65,7 +67,10 @@ const projectsDocument = documentSchema(z.array(projectSchema).max(50));
 /** How long a recent project without a GitHub origin waits before its origin is read again. */
 const REMOTE_AGAIN = 10 * 60_000;
 export function githubRepository(remote: string): string | null { const match = /github\.com[:/]([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(remote.trim()); return match ? `${match[1]}/${match[2]}` : null; }
-const settingsDocument = versionedSchema(settingsSchema); const rulesDocument = versionedSchema(rulesSchema); const usageDocument = documentSchema(z.array(usageSchema).max(2000)); const geminiUsageDocument = documentSchema(z.array(geminiUsageSchema).max(2000));
+const settingsDocument = versionedSchema(settingsSchema); const rulesDocument = versionedSchema(rulesSchema); const usageDocument = documentSchema(z.array(usageSchema).max(2000)); const geminiUsageDocument = documentSchema(z.array(geminiUsageSchema).max(2000)); const hermesUsageDocument = documentSchema(z.array(hermesUsageSchema).max(2000));
+/** The usage files of engines an older Trace does not read, each beside `<id>.json`: an older one ignores their names. */
+type SideDocument = z.ZodType<{ version: 1; machine: z.infer<typeof machineSchema>; updatedAt: string; value: object[] }>;
+const SIDE_USAGE: Record<'gemini' | 'hermes', { schema: z.ZodType<object>; document: SideDocument }> = { gemini: { schema: geminiUsageSchema, document: geminiUsageDocument }, hermes: { schema: hermesUsageSchema, document: hermesUsageDocument } };
 type Machine = z.infer<typeof machineSchema>;
 type SyncedValue = { settings: z.infer<typeof settingsSchema>; rules: z.infer<typeof rulesSchema> };
 type Held = z.infer<typeof settingsDocument> | z.infer<typeof rulesDocument>;
@@ -312,10 +317,12 @@ export class DeviceSync {
     if (all) {
       const local = all.filter((record) => !record.machine).slice(0, 2000);
       const records = local.flatMap(({ days: _days, ...record }) => { const parsed = usageSchema.safeParse(record); return parsed.success ? [parsed.data] : []; });
-      const gemini = local.flatMap(({ days: _days, ...record }) => { const parsed = geminiUsageSchema.safeParse(record); return parsed.success ? [parsed.data] : []; });
-      const geminiFile = path.join(folder, 'usage', this.machine.id + '.gemini.json');
-      if (gemini.length || fs.existsSync(geminiFile)) { let current: unknown = null; try { current = readJson(geminiFile, geminiUsageDocument)?.value ?? null; } catch { /* Rewritten below. */ }
-        if (digest(current) !== digest(gemini)) writeJson(geminiFile, { version: 1, machine: this.machine, updatedAt: new Date().toISOString(), value: gemini }); }
+      for (const [suffix, side] of Object.entries(SIDE_USAGE)) {
+        const kept = local.flatMap(({ days: _days, ...record }) => { const parsed = side.schema.safeParse(record); return parsed.success ? [parsed.data] : []; });
+        const file = path.join(folder, 'usage', `${this.machine.id}.${suffix}.json`);
+        if (kept.length || fs.existsSync(file)) { let current: unknown = null; try { current = readJson(file, side.document)?.value ?? null; } catch { /* Rewritten below. */ }
+          if (digest(current) !== digest(kept)) writeJson(file, { version: 1, machine: this.machine, updatedAt: new Date().toISOString(), value: kept }); }
+      }
       // The cache names the folder too, so a new Drive folder (or a deleted usage file) gets this computer's history again.
       const hash = digest([folder, records]);
       // With no record of the last publish (a lost device-sync.json), a file that already holds these records is kept.
@@ -325,11 +332,11 @@ export class DeviceSync {
     }
     const directory = path.join(folder, 'usage'); const present = new Set<string>();
     for (const name of fs.readdirSync(directory)) {
-      const match = /^([0-9a-f-]{36})(\.gemini)?\.json$/.exec(name); if (!match || match[1] === this.machine.id) continue;
+      const match = /^([0-9a-f-]{36})(?:\.(gemini|hermes))?\.json$/.exec(name); if (!match || match[1] === this.machine.id) continue;
       present.add(name); const file = path.join(directory, name);
       try {
         const mtime = fs.statSync(file).mtimeMs; if (this.remoteUsage.get(name)?.mtime === mtime) continue;
-        const document = match[2] ? readJson(file, geminiUsageDocument) : readJson(file, usageDocument); if (!document || document.machine.id !== match[1]) continue;
+        const document = match[2] ? readJson(file, SIDE_USAGE[match[2] as keyof typeof SIDE_USAGE].document) : readJson(file, usageDocument); if (!document || document.machine.id !== match[1]) continue;
         this.seen(document.machine, document.updatedAt);
         this.remoteUsage.set(name, { mtime, records: (document.value as UsageRecord[]).map((record) => ({ ...record, machine: document.machine.name })) });
       } catch { /* Another computer's unreadable usage file is skipped until it is rewritten. */ }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../shared/types';
 import type { MemoryNote, UsageRecord } from '../../shared/hub';
 import type { RoundTableState } from '../../shared/chat';
-import { askForHandoff, handoffDue, handoffRequest, handoffSaved } from './auto-handoff';
+import { askForHandoff, handoffDue, handoffRequest, handoffSaved, handoffTag } from './auto-handoff';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { useHubStore } from '../state/hub-store';
 import { useChatStore } from '../state/chat-store';
@@ -38,10 +38,17 @@ describe('asking an agent for a handoff near its context limit', () => {
     const codex = session({ config: { engine: 'codex', model: '', reasoningEffort: null } }); expect(handoffDue(codex, [codex], full, {})).toBe(true);
   });
   it('counts a handoff as saved only when that agent wrote a note after it was asked', () => {
-    const asked = Date.parse('2026-11-22T14:00:00Z'); const note = (author: 'claude' | 'codex' | 'human', at: string) => ({ author, createdAt: at });
+    const asked = Date.parse('2026-11-22T14:00:00Z'); const note = (author: 'claude' | 'codex' | 'human', at: string, title = 'Handoff') => ({ author, createdAt: at, title });
     expect(handoffSaved([note('claude', '2026-11-22T14:01:10Z')], 'claude', asked)).toBe(true);
     expect(handoffSaved([note('claude', '2026-11-22T13:20:00Z'), note('codex', '2026-11-22T14:01:10Z'), note('human', '2026-11-22T14:02:00Z')], 'claude', asked)).toBe(false);
     expect(handoffSaved([], 'codex', asked)).toBe(false);
+    // Hermes Agent writes through Trace's memory server as an author it picks: only a note whose title starts with the tag
+    // its request named counts, so another channel's handoff in the same project does not compact it.
+    const tag = handoffTag('1a2b3c4d-0000-4000-8000-000000000000');
+    expect(handoffSaved([note('codex', '2026-11-22T14:01:10Z')], { tag }, asked)).toBe(false);
+    expect(handoffSaved([note('codex', '2026-11-22T14:01:10Z', `${tag} Auth refactor`)], { tag }, asked)).toBe(true);
+    expect(handoffSaved([note('codex', '2026-11-22T13:01:10Z', `${tag} Auth refactor`)], { tag }, asked)).toBe(false);
+    expect(handoffRequest(84, undefined, false, tag)).toContain(`title with ${tag}`); expect(handoffRequest(84)).not.toContain('title with');
   });
   it('asks in one line, naming the tool and how full the context is', () => {
     const text = handoffRequest(84); expect(text).toContain('84%'); expect(text).toContain('write_handoff'); expect(text).not.toContain('\n');

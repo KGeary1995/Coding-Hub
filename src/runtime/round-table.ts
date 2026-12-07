@@ -4,7 +4,9 @@ import type { SeatEngine, Session } from '../../shared/types';
 import { BUILT_IN_PRESETS, checkSeats, leadingMentions, MAX_SEATS, mentionedEngine, mentionedSeats, mentionKey, savedSeats, seatNames, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
 import { createSession, fitTiles, hiddenSeats, seatsOf, useWorkspaceStore } from '../state/workspace-store';
 import { tableOpenFailed } from '../state/hierarchy-state';
-import { lookOf, useAgentStore } from '../state/agent-store';
+import { agentModels, choosesModels, lookOf, useAgentModels, useAgentStore } from '../state/agent-store';
+import type { AgentEntry } from '../../shared/agents';
+import { matchModel, modelMatchProblem, modelSeatName } from '../../shared/hermes';
 export { hierarchyDetached, tableDetached } from '../state/hierarchy-state';
 import { checkPreset, leadIndex } from '../state/table-presets';
 import { useChatStore } from '../state/chat-store';
@@ -113,23 +115,66 @@ export const openRoundTable = (leadId: string): Promise<string | null> => {
 };
 
 /**
- * The agents a message's leading @names call that are not at this chat yet (from 1.59.1): Claude Code, Codex or Gemini by
- * name, or an added agent that is turned on and can chat, by its name or id. A name that is already at the chat (its own
- * agent, or a seat of its table) adds nothing; one that is neither stays for the table to refuse.
+ * The added agent a leading @name calls, and the model written after a dash (docs/hermes.md): "Hermes" or "HermesAgent"
+ * is Hermes Agent on its default model, "Hermes-Opus-5.5" Hermes on the model "Opus-5.5" names. `agent` is the name as
+ * typed (the seat is called "Hermes · Opus 5.5"). Only an agent that is turned on and chats; a model only for one whose
+ * chat takes models. Null when the @name calls no such agent.
  */
-export function agentsToSeat(leadId: string, text: string): TablePresetSeat[] {
-  const tokens = leadingMentions(text); if (!tokens.length) return [];
-  const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId); if (!lead || !isAgentConfig(lead.config)) return [];
+export function mentionedAgent(token: string, agents: readonly AgentEntry[]): { entry: AgentEntry; agent: string; model: string } | null {
+  const usable = agents.filter((agent) => agent.active && agent.look.chat); const named = (key: string) => usable.find((agent) => mentionKey(agent.look.name) === key || mentionKey(agent.id) === key);
+  const whole = named(mentionKey(token)); if (whole) return { entry: whole, agent: token, model: '' };
+  for (let at = token.indexOf('-'); at > 0; at = token.indexOf('-', at + 1)) {
+    const entry = named(mentionKey(token.slice(0, at))); const model = token.slice(at + 1).replace(/^-+/, '');
+    if (entry && model && choosesModels(entry)) return { entry, agent: token.slice(0, at), model };
+  }
+  return null;
+}
+/**
+ * What a message's leading @names call: the seats to add, the first reason one cannot be (a model the agent does not
+ * offer, or one that could be several), and the agents whose model lists are needed and not yet known (`needs`).
+ * `called`: how many @names call an agent not at the chat, seated or not.
+ */
+function plannedSeats(leadId: string, text: string, models: Record<string, string[]>): { seats: TablePresetSeat[]; problem: string | null; needs: string[]; called: number } {
+  const none = { seats: [], problem: null, needs: [], called: 0 };
+  const tokens = leadingMentions(text); if (!tokens.length) return none;
+  const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId); if (!lead || !isAgentConfig(lead.config)) return none;
   const agents = useAgentStore.getState().agents;
-  const seated = presentSeats(lead); const names = seatNames(seated, 'discussion'); const wanted: TablePresetSeat[] = [];
+  const seated = presentSeats(lead); const names = seatNames(seated, 'discussion'); const wanted: TablePresetSeat[] = []; const needs = new Set<string>(); let problem: string | null = null; let called = 0;
   for (const token of tokens) {
     const found = mentionedSeats(`@${token}`, seated, names); if (found && 'seats' in found) continue;
-    const engine = mentionedEngine(token);
-    const custom = engine ? undefined : agents.find((agent) => agent.active && agent.look.chat && (mentionKey(agent.look.name) === mentionKey(token) || mentionKey(agent.id) === mentionKey(token)));
-    const seat: TablePresetSeat | null = engine ? { engine, model: '' } : custom ? { engine: 'custom', agent: custom.id, model: '' } : null;
-    if (seat && !wanted.some((each) => each.engine === seat.engine && each.agent === seat.agent)) wanted.push(seat);
+    const engine = mentionedEngine(token); const custom = engine ? null : mentionedAgent(token, agents); if (!engine && !custom) continue;
+    called++; let seat: TablePresetSeat;
+    if (engine) seat = { engine, model: '' };
+    else if (!custom!.model) seat = { engine: 'custom', agent: custom!.entry.id, model: '' };
+    else {
+      // @Hermes-Opus-5.5: the model its name means among those the agent offers, the seat named after it ("Hermes · Opus 5.5"), which later @Hermes-Opus-5.5 messages reach.
+      const offered = models[custom!.entry.id]; if (!offered) { needs.add(custom!.entry.id); continue; }
+      const match = matchModel(custom!.model, offered);
+      if (!('model' in match)) { problem ??= modelMatchProblem(custom!.agent, custom!.model, match); continue; }
+      seat = { engine: 'custom', agent: custom!.entry.id, model: match.model, name: modelSeatName(custom!.agent, custom!.model) };
+    }
+    if (!wanted.some((each) => each.engine === seat.engine && each.agent === seat.agent && each.model === seat.model)) wanted.push(seat);
   }
-  return wanted;
+  return { seats: wanted, problem, needs: [...needs], called };
+}
+/**
+ * The agents a message's leading @names call that are not at this chat yet (from 1.59.1): Claude Code, Codex or Gemini by
+ * name, or an added agent that is turned on and can chat, by its name or id, and from 1.61 on a model ("@Hermes-Opus-5.5",
+ * once its models are known: agentsToSeatChecked asks for them). A name that is already at the chat (its own agent, or a
+ * seat of its table) adds nothing; one that is neither stays for the table to refuse.
+ */
+export function agentsToSeat(leadId: string, text: string): TablePresetSeat[] { return plannedSeats(leadId, text, useAgentModels.getState()).seats; }
+/** agentsToSeat once the models of every agent an @name gives a model are known (asked for here), or why it cannot seat them. */
+export async function agentsToSeatChecked(leadId: string, text: string): Promise<{ seats: TablePresetSeat[]; problem: string | null }> {
+  let planned = plannedSeats(leadId, text, useAgentModels.getState());
+  if (planned.needs.length) {
+    try { await Promise.all(planned.needs.map(agentModels)); }
+    catch (error) { return { seats: [], problem: `Trace could not ask ${lookOf(useAgentStore.getState().agents, planned.needs[0]).name} for its models: ${(error as Error).message}` }; }
+    planned = plannedSeats(leadId, text, useAgentModels.getState());
+    // Still not known: the agent gave no list (it did not answer in time, or failed), which is not "offers no model called …".
+    const unread = planned.needs[0]; if (unread) return { seats: [], problem: `Trace couldn't read ${lookOf(useAgentStore.getState().agents, unread).name}'s models (it did not answer in time). Send again to ask once more.` };
+  }
+  return { seats: planned.seats, problem: planned.problem };
 }
 const REOPEN_FIRST = 'Reopen the Round Table first: it is not open while one of its agents is stopped, so a message to another agent cannot reach it. Without an @name, a message goes to this agent alone.';
 /**
@@ -141,7 +186,7 @@ export function tableClosedFor(leadId: string, text: string): string | null {
   const tokens = leadingMentions(text); if (!lead?.roundTable || lead.roundTable.kind === 'hierarchy' || tableOf(leadId) || !tokens.length) return null;
   const seats = presentSeats(lead); const names = seatNames(seats, 'discussion');
   const others = tokens.some((token) => { const found = mentionedSeats(`@${token}`, seats, names); return found !== null && 'seats' in found && found.seats.some((index) => index > 0); });
-  return others || agentsToSeat(leadId, text).length ? REOPEN_FIRST : null;
+  return others || plannedSeats(leadId, text, useAgentModels.getState()).called ? REOPEN_FIRST : null;
 }
 /**
  * Seats the agents a message called (agentsToSeat) at this chat: a table opened from it, the chat's own agent driving, or

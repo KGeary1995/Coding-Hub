@@ -23,4 +23,8 @@ describe('the side question panel', () => {
     expect(panel()).toContain('Claude reads this conversation');
     const html = panel(true, 'codex'); expect(html).toContain('Codex reads this conversation and the project, and does not edit files.'); expect(html).toContain('Codex is answering'); expect(html).not.toContain('Claude');
   });
+  it('says what a Hermes copy can still run: it has no read-only mode an ACP session can choose (docs/hermes.md)', () => {
+    const html = renderToStaticMarkup(<SidePanel leadId="lead" side={{ id: 'side-1', engine: 'custom', agent: 'Hermes Agent', runId: 'r', status: 'running', leadRunId: 'l', error: null }} thread={thread(false)} onAdd={() => {}} />);
+    expect(html).not.toContain('does not edit files'); expect(html).toContain('Hermes Agent reads this conversation and the project. Trace declines every edit and command it asks about, but it still runs, without asking, the shell commands it does not find dangerous.');
+  });
 });

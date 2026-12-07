@@ -7,7 +7,8 @@ export interface CodexModelCatalog { models: CodexModel[]; checkedAt: string; so
 export interface GeminiModelCatalog { models: { model: string; displayName: string }[]; checkedAt: string; source: 'agy-models' }
 /** `stalls` (StallRecord in host-health.ts) is optional so an older host's report still matches. */
 export interface HostHealthReport { previousShutdown: 'clean' | 'unclean' | 'unknown'; events: { time: string; event: string; reason: string | null; exitCode: number | null }[]; stalls?: { time: string; side: 'main' | 'window' | 'gpu'; kind: string; ms: number | null; job: string | null }[] }
-export interface NativeConversation { key: string; id: string; engine: 'claude' | 'codex' | 'gemini'; profileId?: string; directory: string | null; title: string; modifiedAt: string }
+/** `hermes`: one of Hermes Agent's sessions (its state.db, docs/hermes.md), resumed as its chat; listed while its agent is turned on here. */
+export interface NativeConversation { key: string; id: string; engine: 'claude' | 'codex' | 'gemini' | 'hermes'; profileId?: string; directory: string | null; title: string; modifiedAt: string }
 export interface NativeResume { conversation: NativeConversation; directory: string }
 /** Where a search inside past conversations found its words: the text on each side of the hit, on one line. */
 export interface NativeSnippet { role: 'user' | 'assistant'; before: string; match: string; after: string }

@@ -8,6 +8,8 @@ import { lookOf, useAgentStore } from '../state/agent-store';
 import type { AgentEntry } from '../../shared/agents';
 import { ConfirmStep } from './ConfirmStep';
 import { HowThisWorks } from './HowThisWorks';
+import { engineOffered } from '../../shared/engine-use';
+import { useEngineUse } from '../state/engine-use';
 
 type Engine = ScheduledJob['engine'];
 export const JOB_AGENTS: Record<Exclude<Engine, 'custom'>, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
@@ -41,7 +43,7 @@ const EMPTY = { id: '', name: '', engine: 'claude' as Engine, agent: '', directo
  * (electron/services/workbench/scheduled-jobs.ts); each run opens a channel here and shows on the board as a task.
  */
 export function ScheduledJobsCard() {
-  const rootDirectory = useWorkspaceStore((state) => state.rootDirectory); const agents = useAgentStore((state) => state.agents);
+  const rootDirectory = useWorkspaceStore((state) => state.rootDirectory); const agents = useAgentStore((state) => state.agents); const use = useEngineUse();
   const [data, setData] = useState<ScheduledJobData>({ jobs: [] }); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(EMPTY); const [open, setOpen] = useState(false); const [removing, setRemoving] = useState<string | null>(null);
   const refresh = () => workbench<ScheduledJobData>({ action: 'job-list' }).then(setData).catch((e: Error) => setError(e.message));
@@ -75,7 +77,7 @@ export function ScheduledJobsCard() {
       <label className="ui-field">Name<input aria-label="Job name" required maxLength={150} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="For example: Update dependencies and run the tests" /></label>
       <label className="ui-field">What should the agent do?<textarea aria-label="Job request" required rows={3} maxLength={2000} value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} /></label>
       <div className="task-form-pair">
-        <label className="ui-field">Agent<select aria-label="Job agent" value={form.engine === 'custom' ? `custom:${form.agent}` : form.engine} onChange={(e) => { const value = e.target.value; setForm(value.startsWith('custom:') ? { ...form, engine: 'custom', agent: value.slice(7) } : { ...form, engine: value as Engine, agent: '' }); }}>{Object.entries(JOB_AGENTS).map(([engine, label]) => <option key={engine} value={engine}>{label}</option>)}{agents.filter((agent) => agent.active || agent.id === form.agent).map((agent) => <option key={agent.id} value={`custom:${agent.id}`}>{agent.look.name}</option>)}</select></label>
+        <label className="ui-field">Agent<select aria-label="Job agent" value={form.engine === 'custom' ? `custom:${form.agent}` : form.engine} onChange={(e) => { const value = e.target.value; setForm(value.startsWith('custom:') ? { ...form, engine: 'custom', agent: value.slice(7) } : { ...form, engine: value as Engine, agent: '' }); }}>{Object.entries(JOB_AGENTS).filter(([engine]) => engineOffered(use, engine) || form.engine === engine).map(([engine, label]) => <option key={engine} value={engine}>{label}</option>)}{agents.filter((agent) => agent.active || agent.id === form.agent).map((agent) => <option key={agent.id} value={`custom:${agent.id}`}>{agent.look.name}</option>)}</select></label>
         <label className="ui-field">Project folder<div className="input-with-button"><input aria-label="Job folder" required value={form.directory} onChange={(e) => setForm({ ...form, directory: e.target.value })} /><button type="button" className="button secondary" onClick={() => void window.codingHub?.pickDirectory().then((value) => { if (value) setForm((current) => ({ ...current, directory: value })); })}><FolderOpen aria-hidden="true" />Choose folder</button></div></label>
       </div>
       <div className="scheduled-job-when">

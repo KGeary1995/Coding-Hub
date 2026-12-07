@@ -10,9 +10,12 @@ import { USAGE_WINDOWS, axisMax, lastContext, dailySeries, delta, inWindow, logR
 import { refreshUsageDays, useDayUsage } from '../../state/day-usage-store';
 import { compact } from '../shell/StatusBar';
 import { useAgentStore } from '../../state/agent-store';
+import { HERMES_ID } from '../../../shared/hermes';
 
-type EngineFilter = 'all' | 'claude' | 'codex' | 'gemini';
-const ENGINE_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', custom: 'Agent' } as const;
+type EngineFilter = 'all' | 'claude' | 'codex' | 'gemini' | 'hermes';
+const ENGINE_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes', custom: 'Agent' } as const;
+/** The day's tokens of every engine the chart stacks. */
+const dayTokens = (day: { claude: number; codex: number; gemini: number; hermes: number }) => day.claude + day.codex + day.gemini + day.hermes;
 /** A channel's state as the tile's badge shows it; working takes the engine's colour (docs/design/midnight, section 5). */
 const STATE_TONE: Record<ChannelState, string> = { idle: 'neutral', starting: 'neutral', working: '', waiting: 'waiting', done: 'accent', finished: 'success', failed: 'danger', limit: 'limit' };
 const time = (date: Date) => date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -24,7 +27,9 @@ export function UsageScreen() {
   const usage = useHubStore((state) => state.usage); const setUsage = useHubStore((state) => state.setUsage);
   const sessions = useWorkspaceStore((state) => state.sessions);
   // Agents added under Agent setup → Agents: their runs are in Sessions, with tokens and cost only when the agent reports them over ACP; said, not shown as zeros.
-  const customAgents = useAgentStore((state) => state.agents.length > 0) || sessions.some((session) => session.config.engine === 'custom');
+  const customAgents = useAgentStore((state) => state.agents.some((agent) => agent.id !== HERMES_ID)) || sessions.some((session) => session.config.engine === 'custom' && session.config.agentId !== HERMES_ID);
+  // Hermes Agent (docs/hermes.md) is an engine of its own here once it is added, or once any of its usage is listed.
+  const hermesAdded = useAgentStore((state) => state.agents.some((agent) => agent.id === HERMES_ID));
   const [days, setDays] = useState<UsageWindow>(14);
   const [engine, setEngine] = useState<EngineFilter>('all');
   const [hovered, setHovered] = useState<number | null>(null);
@@ -45,10 +50,12 @@ export function UsageScreen() {
   // The unpriced count is of the records the cost is summed from (before 1.31.5 it was of Trace's own runs, another set).
   const totals = { ...usageTotals(counted), sessions: sessionTotals.sessions, overContext: sessionTotals.overContext }; const prior = usageTotals(inWindow(measured, days, now, 1));
   const series = useMemo(() => dailySeries(counted, days, now), [counted, days, now]);
-  const top = axisMax(Math.max(...series.map((day) => day.claude + day.codex + day.gemini)));
+  const hermes = hermesAdded || usage.some((record) => record.engine === 'hermes') || Boolean(logs && Object.values(logs.days).some((day) => day.hermes));
+  const engines = hermes ? ['claude', 'codex', 'gemini', 'hermes'] as const : ['claude', 'codex', 'gemini'] as const;
+  const top = axisMax(Math.max(...series.map(dayTokens)));
   const focus = series[hovered ?? series.length - 1];
   const contexts = current.map(lastContext).filter((value): value is number => value !== null);
-  const byEngine = (['claude', 'codex', 'gemini'] as const).map((name) => { const records = counted.filter((record) => record.engine === name); const sum = usageTotals(records); return { name, tokens: sum.input + sum.output, cost: sum.cost, unpriced: sum.unpriced, runs: current.filter((record) => record.engine === name).length }; });
+  const byEngine = engines.map((name) => { const records = counted.filter((record) => record.engine === name); const sum = usageTotals(records); return { name, tokens: sum.input + sum.output, cost: sum.cost, unpriced: sum.unpriced, runs: current.filter((record) => record.engine === name).length }; });
   const engineTotal = Math.max(1, byEngine.reduce((sum, item) => sum + item.tokens, 0));
   const windowLabel = days === 1 ? 'today' : `${days} d`;
   async function refresh() {
@@ -71,7 +78,7 @@ export function UsageScreen() {
       <div><h1>Usage</h1><p>From local CLI records, not provider billing · updated {time(updated)}</p></div>
       <div className="ui-page-actions">
         <div className="tr-seg" role="group" aria-label="Window">{USAGE_WINDOWS.map((item) => <button key={item.id} className={days === item.id ? 'active' : ''} aria-pressed={days === item.id} onClick={() => { setDays(item.id); setHovered(null); }}>{item.label}</button>)}</div>
-        <div className="tr-seg" role="group" aria-label="Engine">{(['all', 'claude', 'codex', 'gemini'] as const).map((item) => <button key={item} className={engine === item ? 'active' : ''} aria-pressed={engine === item} onClick={() => setEngine(item)}>{item !== 'all' && <i className={`tr-engine-square ${item}`} aria-hidden="true" />}{item === 'all' ? 'All engines' : ENGINE_LABEL[item]}</button>)}</div>
+        <div className="tr-seg" role="group" aria-label="Engine">{(['all', ...engines] as const).map((item) => <button key={item} className={engine === item ? 'active' : ''} aria-pressed={engine === item} onClick={() => setEngine(item)}>{item !== 'all' && <i className={`tr-engine-square ${item}`} aria-hidden="true" />}{item === 'all' ? 'All engines' : ENGINE_LABEL[item]}</button>)}</div>
         <button className="button secondary" onClick={() => void refresh()} disabled={busy}><RefreshCw className={busy ? 'spin' : ''} />Refresh</button>
       </div>
     </header>
@@ -81,16 +88,16 @@ export function UsageScreen() {
       <div className="tr-kpis" role="list" aria-label={`Totals for ${windowLabel}`}>{kpis.map((kpi) => <div key={kpi.label} role="listitem" className="ui-card ui-stat"><span>{kpi.label}</span><strong>{kpi.value}</strong><small>{kpi.sub}</small></div>)}</div>
       <article className="ui-card span-8 tr-chart" aria-label="Daily tokens">
         <div className="ui-card-head"><ChartColumn aria-hidden="true" /><h2>Daily tokens</h2><span className="ui-card-actions ui-caption">input + output · cache excluded</span></div>
-        <div className="tr-chart-readout"><strong>{focus.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</strong><span className="tnum">{compact(focus.claude + focus.codex + focus.gemini)} tok</span>
-          <span className="tnum"><i className="tr-engine-square claude" aria-hidden="true" /> {compact(focus.claude)}</span><span className="tnum"><i className="tr-engine-square codex" aria-hidden="true" /> {compact(focus.codex)}</span>{focus.gemini > 0 && <span className="tnum"><i className="tr-engine-square gemini" aria-hidden="true" /> {compact(focus.gemini)}</span>}
+        <div className="tr-chart-readout"><strong>{focus.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</strong><span className="tnum">{compact(dayTokens(focus))} tok</span>
+          <span className="tnum"><i className="tr-engine-square claude" aria-hidden="true" /> {compact(focus.claude)}</span><span className="tnum"><i className="tr-engine-square codex" aria-hidden="true" /> {compact(focus.codex)}</span>{focus.gemini > 0 && <span className="tnum"><i className="tr-engine-square gemini" aria-hidden="true" /> {compact(focus.gemini)}</span>}{focus.hermes > 0 && <span className="tnum"><i className="tr-engine-square hermes" aria-hidden="true" /> {compact(focus.hermes)}</span>}
           <span className="tnum">{dollars(focus.cost)}</span></div>
         <div className="tr-chart-plot">
           {/* A window with no tokens shows the empty state alone: axis lines behind it would cross its words. */}
-          {!series.some((day) => day.claude + day.codex + day.gemini > 0) ? <div className="ui-empty tr-chart-empty"><ChartColumn aria-hidden="true" /><h3>No tokens in this window</h3><p>Days fill in as Claude Code, Codex or Gemini report their use.</p></div> : <>
+          {!series.some((day) => dayTokens(day) > 0) ? <div className="ui-empty tr-chart-empty"><ChartColumn aria-hidden="true" /><h3>No tokens in this window</h3><p>Days fill in as Claude Code, Codex, Gemini{hermes ? ' or Hermes' : ''} report their use.</p></div> : <>
           <div className="tr-chart-axis" aria-hidden="true">{[1, 0.5, 0].map((step) => <span key={step} style={{ bottom: `${step * 100}%` }}>{compact(top * step)}</span>)}</div>
           <div className="tr-chart-bars" onMouseLeave={() => setHovered(null)}>
-            {series.map((day, index) => { const total = day.claude + day.codex + day.gemini; return <button key={day.key} className={`tr-chart-col ${index === (hovered ?? series.length - 1) ? 'hot' : ''}`} onMouseEnter={() => setHovered(index)} onFocus={() => setHovered(index)} aria-label={`${day.date.toLocaleDateString()}: ${total} tokens, Claude ${day.claude}, Codex ${day.codex}${day.gemini ? `, Gemini ${day.gemini}` : ''}`}>
-              <span className="tr-chart-stack" style={{ height: `${total / top * 100}%` }}>{day.gemini > 0 && <i className="gemini" style={{ flexGrow: day.gemini }} />}{day.codex > 0 && <i className="codex" style={{ flexGrow: day.codex }} />}{day.claude > 0 && <i className="claude" style={{ flexGrow: day.claude }} />}</span>
+            {series.map((day, index) => { const total = dayTokens(day); return <button key={day.key} className={`tr-chart-col ${index === (hovered ?? series.length - 1) ? 'hot' : ''}`} onMouseEnter={() => setHovered(index)} onFocus={() => setHovered(index)} aria-label={`${day.date.toLocaleDateString()}: ${total} tokens, Claude ${day.claude}, Codex ${day.codex}${day.gemini ? `, Gemini ${day.gemini}` : ''}${day.hermes ? `, Hermes ${day.hermes}` : ''}`}>
+              <span className="tr-chart-stack" style={{ height: `${total / top * 100}%` }}>{day.hermes > 0 && <i className="hermes" style={{ flexGrow: day.hermes }} />}{day.gemini > 0 && <i className="gemini" style={{ flexGrow: day.gemini }} />}{day.codex > 0 && <i className="codex" style={{ flexGrow: day.codex }} />}{day.claude > 0 && <i className="claude" style={{ flexGrow: day.claude }} />}</span>
               <span className="tr-chart-x">{day.date.getDate()}</span>
             </button>; })}
           </div></>}
@@ -103,11 +110,11 @@ export function UsageScreen() {
         {byEngine.some((item) => item.tokens > 0) ? <><div className="tr-split" aria-hidden="true">{byEngine.map((item) => <i key={item.name} className={item.name} style={{ flexGrow: item.tokens }} />)}</div>
         <div className="ui-list">{byEngine.map((item) => <div key={item.name} className="ui-row tr-side-row"><span><i className={`tr-engine-square ${item.name}`} aria-hidden="true" />{ENGINE_LABEL[item.name]}</span><span className="tnum">{compact(item.tokens)} · {Math.round(item.tokens / engineTotal * 100)}%</span><span className="tnum">{dollars(item.cost)}</span></div>)}</div></>
           : <div className="ui-empty"><ChartPie aria-hidden="true" /><h3>No tokens in this window</h3><p>Each engine’s share shows once one reports its use.</p></div>}
-        {customAgents && <p className="ui-hint">Agents you added under Agent setup → Agents are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them over ACP (a chat); the others say “not reported”.</p>}
+        {customAgents && <p className="ui-hint">Agents you added under Agent setup → Agents{hermes ? ', other than Hermes,' : ''} are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them over ACP (a chat); the others say “not reported”.</p>}
         <h3>Context at last report</h3>
         <div className="ui-list"><div className="ui-row tr-side-row"><span>Sessions at 80% or more</span><span className={`ui-count ${totals.overContext ? 'limit' : 'neutral'}`}>{totals.overContext}</span></div>
           <div className="ui-row tr-side-row"><span>Median</span><span className="tnum">{percent(median(contexts))}</span></div></div>
-        <p className="ui-hint">Only Codex reports its context window.</p>
+        <p className="ui-hint">Codex{hermes ? ' and Hermes report their' : ' reports its'} context window.</p>
       </aside>
       <section className="ui-card tr-usage-sessions" aria-labelledby="usage-sessions-title">
         <div className="ui-card-head"><Rows3 aria-hidden="true" /><h2 id="usage-sessions-title">Sessions</h2><span className="ui-count neutral">{current.length}</span><span className="ui-card-actions"><span className="ui-caption">Trace's own sessions</span><HelpTip label="Help: how sessions are counted" text="Costs use your configured rates (Settings) and need an exact model match. Claude cache reads and writes are separate from input; Codex cached input and reasoning are inside its totals." /></span></div>

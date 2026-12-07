@@ -12,6 +12,8 @@
 // - "drift <mode>": answered, then, once the turn has ended, the agent switches to that mode by itself and says so
 //   (current_mode_update), as an agent may between turns or after a resume.
 // - session/cancel ends the open turn as cancelled.
+// - session/fork (offered as `sessionCapabilities.fork`, as Hermes Agent does) opens a copy of a session, whose answers
+//   say `(fork of <id>)`; each new, loaded or forked session lists one command, `compress`, as Hermes does.
 // ACP_FIXTURE_LOG names a file that gets one JSON line per message received, for the tests.
 if (process.argv.includes('--version')) { console.log('fixture-acp 1.0'); process.exit(0); }
 const fs = require('node:fs');
@@ -27,6 +29,7 @@ function opened(sessionId, cwd, servers) {
   sessions.set(sessionId, { cwd, mode: 'default', model: 'fx-small', servers: (servers ?? []).map((server) => server.name) });
   return { sessionId, modes: { currentModeId: 'default', availableModes: MODES }, models: { currentModelId: 'fx-small', availableModels: MODELS } };
 }
+function commands(sessionId) { setTimeout(() => update(sessionId, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compress', description: 'Compress conversation context' }] }), 10); }
 function finish(id, stopReason) { if (open?.id === id) open = null; send({ id, result: { stopReason } }); }
 function say(id, sessionId, text) { const half = Math.ceil(text.length / 2); update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: text.slice(0, half) } }); update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: text.slice(half) } }); finish(id, 'end_turn'); }
 
@@ -36,8 +39,13 @@ function handle(message) {
   if (!message.method && waiting.has(message.id)) { const done = waiting.get(message.id); waiting.delete(message.id); done(message.result?.outcome); return; }
   const params = message.params ?? {};
   switch (message.method) {
-    case 'initialize': return send({ id: message.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: false } }, agentInfo: { name: 'fixture-acp', version: '1.0' } } });
-    case 'session/new': return send({ id: message.id, result: opened(`fx-${process.pid}-${nextId++}`, params.cwd, params.mcpServers) });
+    case 'initialize': return send({ id: message.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: false }, sessionCapabilities: { fork: {} } }, agentInfo: { name: 'fixture-acp', version: '1.0' } } });
+    case 'session/new': { const result = opened(`fx-${process.pid}-${nextId++}`, params.cwd, params.mcpServers); send({ id: message.id, result }); return commands(result.sessionId); }
+    case 'session/fork': {
+      // A session another run of this agent opened is copied too (Hermes keeps them in its state.db); `missing…` is one it does not have.
+      if (String(params.sessionId).startsWith('missing')) return send({ id: message.id, result: { sessionId: '' } });
+      const result = opened(`fx-fork-${nextId++}`, params.cwd, params.mcpServers); sessions.get(result.sessionId).forkOf = params.sessionId; send({ id: message.id, result }); return commands(result.sessionId);
+    }
     case 'session/load': {
       update(params.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Earlier question' } });
       update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Earlier answer' } });
@@ -64,7 +72,7 @@ function handle(message) {
       const drift = /\bdrift ([\w-]+)\b/.exec(text)?.[1];
       if (drift) return setTimeout(() => { say(message.id, params.sessionId, `Drifting to ${drift}.`); setTimeout(() => { session.mode = drift; update(params.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: drift }); }, 30); }, 50);
       const last = text.trim().split('\n').filter(Boolean).at(-1) ?? '';
-      return setTimeout(() => say(message.id, params.sessionId, `ACP ${session.mode} ${session.model} got: ${last.slice(0, 200)} (mcp: ${session.servers.join(',') || 'none'})`), 50);
+      return setTimeout(() => say(message.id, params.sessionId, `ACP ${session.mode} ${session.model} got: ${last.slice(0, 200)} (mcp: ${session.servers.join(',') || 'none'})${session.forkOf ? ` (fork of ${session.forkOf})` : ''}`), 50);
     }
     default: if (message.id !== undefined && message.method) send({ id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } });
   }

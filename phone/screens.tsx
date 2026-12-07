@@ -33,7 +33,8 @@ export const ENGINE_ICON: Record<'claude' | 'codex' | 'gemini' | 'custom' | 'she
   custom: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
 };
 export const iconSvg = (paths: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
-function EngineMark({ engine }: { engine: 'claude' | 'codex' | 'gemini' | 'shell' }) { return <span className={`avatar small ${engine}`} aria-hidden="true" dangerouslySetInnerHTML={{ __html: iconSvg(ENGINE_ICON[engine]) }} />; }
+/** `hermes`: Hermes Agent's plan limits (docs/hermes.md), with a custom agent's mark in its own colour. */
+function EngineMark({ engine }: { engine: 'claude' | 'codex' | 'gemini' | 'hermes' | 'shell' }) { return <span className={`avatar small ${engine}`} aria-hidden="true" dangerouslySetInnerHTML={{ __html: iconSvg(ENGINE_ICON[engine === 'hermes' ? 'custom' : engine]) }} />; }
 
 /** A meter: a 6 px track filled to `ratio` in `tone` (an engine), or in the limit colour from 80%. */
 function Meter({ ratio, tone, label }: { ratio: number; tone: string; label: string }) {
@@ -52,12 +53,12 @@ function UsageScreen() {
   const [usage, error, reload] = useRoute<RemoteUsage>('/api/usage');
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!usage) return <p className="dim">Loading…</p>;
-  const gemini = usage.tokens.gemini ?? 0; const total = usage.tokens.claude + usage.tokens.codex + gemini;
+  const gemini = usage.tokens.gemini ?? 0; const hermes = usage.tokens.hermes ?? 0; const total = usage.tokens.claude + usage.tokens.codex + gemini + hermes;
   const budgetShare = usage.budget?.tokens ? total / usage.budget.tokens : usage.budget?.dollars && usage.cost !== null ? usage.cost / usage.budget.dollars : null;
   return <>
     <Section title="Σ Today">
       <div className="metrics"><p className="metric">{compact(total)} <small>tok</small></p>{usage.cost !== null && <span className="metric-side">${usage.cost.toFixed(2)}</span>}</div>
-      <p className="split"><span className="claude"><i />Claude {compact(usage.tokens.claude)}</span><span className="codex"><i />Codex {compact(usage.tokens.codex)}</span>{gemini > 0 && <span className="gemini"><i />Gemini {compact(gemini)}</span>}{!usage.complete && <span className="dim">Still reading logs</span>}</p>
+      <p className="split"><span className="claude"><i />Claude {compact(usage.tokens.claude)}</span><span className="codex"><i />Codex {compact(usage.tokens.codex)}</span>{gemini > 0 && <span className="gemini"><i />Gemini {compact(gemini)}</span>}{hermes > 0 && <span className="hermes"><i />Hermes {compact(hermes)}</span>}{!usage.complete && <span className="dim">Still reading logs</span>}</p>
       {budgetShare !== null && <div className="budget"><p className="measure"><span>Daily budget{usage.budget?.dollars ? ` of $${usage.budget.dollars}` : usage.budget?.tokens ? ` of ${compact(usage.budget.tokens)} tok` : ''}</span><b>{Math.round(budgetShare * 100)}%</b></p><Meter ratio={budgetShare} tone="accent" label={`Daily budget ${Math.round(budgetShare * 100)}% used`} /></div>}
     </Section>
     <Section title="Plan limits">

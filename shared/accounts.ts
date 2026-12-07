@@ -1,5 +1,6 @@
 /** Gemini is Google's Gemini CLI (`agy`), from 1.43.0. */
-export type AccountProvider = 'claude' | 'codex' | 'gemini' | 'github';
+/** `hermes`: Hermes Agent (Nous Research), a ready-made custom agent (shared/agent-catalog.ts): checked and listed only once that agent is added and turned on here. */
+export type AccountProvider = 'claude' | 'codex' | 'gemini' | 'github' | 'hermes';
 export interface ClaudeAccountProfile { id: string; name: string; createdAt: string }
 /** What a Claude sign-in is called on its channels, and which of the account colours it gets. */
 export interface AccountLabel { name: string; tone: number }
@@ -18,6 +19,8 @@ export interface AccountConnection {
   message: string;
   canLogin: boolean;
   checkedAt: string;
+  /** A problem the CLI reports with a working sign-in (Hermes: Nous Portal credits used up, or a provider it cannot reach), shown under the account. */
+  warning?: string;
 }
 export type AccountRequest = { action: 'status'; profileId?: string } | { action: 'profile-list' } | { action: 'labels' } | { action: 'profile-create'; name: string } | { action: 'profile-rename'; profileId: string; name: string } | { action: 'login'; provider: AccountProvider; profileId?: string; cols: number; rows: number } | { action: 'stop'; runId?: string } | { action: 'write'; runId: string; data: string } | { action: 'resize'; runId: string; cols: number; rows: number } | { action: 'install-guide'; provider: AccountProvider };
 export interface AccountLogin { profileId?: string; runId: string; provider: AccountProvider }

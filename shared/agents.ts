@@ -52,5 +52,7 @@ export type AgentRequest =
   /** Repositories on GitHub with the topic trace-agent (an unreviewed list, as for plugins). */
   | { action: 'agent-browse' }
   | { action: 'agent-fetch'; repo: string }
+  /** Adds a ready-made agent (shared/agent-catalog.ts) by its id, after the usual confirmation. */
+  | { action: 'agent-ready'; id: string }
   /** `directory`: the channel's folder, where the program lists that folder's conversations. */
   | { action: 'agent-conversations'; id: string; directory?: string };

@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatBlock } from '../../../shared/chat';
 import type { ChatItem, SubagentActivity, ToolResult } from '../../state/chat-store';
-import { Item, type ItemProps, questionAnswer, sameItem, stepLine, TableBar, useWorkingWord, WORKING_WORDS, workingText } from './ChatParts';
+import { followsBottom, Item, type ItemProps, questionAnswer, sameItem, stepLine, TableBar, useWorkingWord, WORKING_WORDS, workingText } from './ChatParts';
 import { seatViews } from './seat-view';
 
 const said = (id: string, text: string, streaming = ''): ChatItem => ({ kind: 'assistant', id, blocks: [{ type: 'text', text }], streaming });
@@ -231,5 +231,26 @@ describe('a subagent under its Agent call', () => {
     expect(stepLine({ kind: 'tool', id: 'x', name: 'Bash', summary: 'npm test\nmore' })).toBe('Running npm test');
     expect(stepLine({ kind: 'tool', id: 'x', name: 'mcp__memory__read', summary: '' })).toBe('mcp__memory__read');
     expect(stepLine({ kind: 'text', text: `\n${'w'.repeat(200)}\nsecond` })).toBe(`${'w'.repeat(120)}…`);
+  });
+});
+
+describe('following a reply as it comes', () => {
+  const box = (top: number) => ({ scrollTop: top, scrollHeight: 2000, clientHeight: 500 }) as HTMLElement;
+  it('stops following once the person scrolls up, even a little near the bottom, and follows again at the bottom', () => {
+    const last = { current: 0 };
+    expect(followsBottom(box(1500), last)).toBe(true);
+    // A wheel's first small step up during a fast reply: still within 40 px of the bottom, but it stops following.
+    expect(followsBottom(box(1480), last)).toBe(false);
+    expect(followsBottom(box(1000), last)).toBe(false);
+    // Back down to the bottom: following again.
+    expect(followsBottom(box(1470), last)).toBe(true);
+  });
+  it('keeps following when the thread shrinks under it (the working row goes as a turn ends)', () => {
+    const last = { current: 0 };
+    expect(followsBottom(box(1500), last)).toBe(true);
+    // The row's 60 px go: the browser clamps scrollTop from 1500 to 1440, the box still at its very bottom.
+    expect(followsBottom({ scrollTop: 1440, scrollHeight: 1940, clientHeight: 500 } as HTMLElement, last)).toBe(true);
+    // A real step up afterwards still stops it.
+    expect(followsBottom({ scrollTop: 1420, scrollHeight: 1940, clientHeight: 500 } as HTMLElement, last)).toBe(false);
   });
 });

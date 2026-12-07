@@ -28,6 +28,25 @@ describe('chat threads', () => {
     expect(thread.items.filter((item) => item.kind === 'user').map((item) => (item as { text: string }).text)).toEqual(['from here', 'from the phone']);
     expect(thread.busy).toBe(true);
   });
+  it('shows the images of a message sent from a phone or another computer as the host’s thumbnails, or how many there were', () => {
+    const url = (tag: string) => `data:image/jpeg;base64,${tag}`;
+    event({ type: 'user', text: 'look', images: 2, thumbnails: [url('QQ=='), url('Qg==')], remote: true });
+    // None could be made (an image the computer could not read), or a linked computer on another version sent none.
+    event({ type: 'user', text: 'and this', images: 3, remote: true });
+    event({ type: 'user', text: '', images: 1, remote: true });
+    // Only one of three drawn; and what is not the host's thumbnail (an address, a script) is never shown.
+    event({ type: 'user', text: 'partly', images: 3, thumbnails: [url('QQ=='), 'https://example.com/a.png', 'javascript:alert(1)'], remote: true });
+    const users = items().filter((item) => item.kind === 'user');
+    expect(users).toMatchObject([
+      { text: 'look', images: [url('QQ=='), url('Qg==')] }, { text: 'and this\n[3 images]', images: [] }, { text: '[1 image]', images: [] },
+      { text: 'partly\n[2 more images]', images: [url('QQ==')] },
+    ]);
+  });
+  it('shows a resumed conversation’s images as the thumbnails the computer made of them, counting those it has none of', () => {
+    useChatStore.setState({ threads: {} }); chatStarted('s', 'r', true);
+    event({ type: 'history', messages: [{ role: 'user', text: 'old', images: 1 }, { role: 'user', text: 'new', images: 1, thumbnails: ['data:image/jpeg;base64,QQ=='] }], results: {} });
+    expect(items().filter((item) => item.kind === 'user')).toMatchObject([{ text: 'old\n[1 image]', images: [] }, { text: 'new', images: ['data:image/jpeg;base64,QQ=='] }]);
+  });
   it('leaves a hierarchy table’s builder at rest when a phone gives the table a task (it goes to the planner first)', () => {
     event({ type: 'table', table: { kind: 'hierarchy' } as never });
     event({ type: 'user', text: 'build the thing', images: 0, remote: true });

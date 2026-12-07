@@ -5,7 +5,7 @@ import type { ChatEnvelope } from '../../../shared/chat';
 import { SUBMIT_DELAY_MS, submitDelay, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
-import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
+import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, sideDeclined, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
 import type { IPtyForkOptions } from 'node-pty';
 import type { ChatProcess } from '../chat/chat-process';
 import { decodeJournal, Journal } from '../runner/journal';
@@ -536,6 +536,44 @@ describe('Chat channels', () => {
     expect(() => manager.chatRemote({ action: 'permissions', sessionId: session.sessionId, runId: session.runId, level: 'full' })).toThrow(/computer it runs on/);
     expect(() => manager.chat(3, { action: 'permissions', sessionId: session.sessionId, runId: session.runId, level: 'edits' })).not.toThrow();
   });
+  it('gives the person’s message its images’ thumbnails, from any device, and only their count when none could be made', async () => {
+    const chats: ChatEnvelope[] = []; const made: number[] = [];
+    const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+      spawnChat: () => Object.assign(new FakePty(), { onStderr: () => {} }) as unknown as IPty, onChat: (_owner, envelope) => chats.push(envelope),
+      thumbnails: async (images) => { made.push(images.length); const fails = made.length === 3; for (const _ of images) await new Promise((resolve) => setImmediate(resolve)); if (fails) throw new Error('no decoder'); return images.map((_, index) => `data:image/jpeg;base64,T${index}`); } });
+    managers.push(manager);
+    const session = await manager.start(1, { sessionId: 'pictures', cwd: process.cwd(), config: { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 });
+    const images = [{ mediaType: 'image/png' as const, data: 'AAAA' }, { mediaType: 'image/jpeg' as const, data: 'BBBB' }];
+    const users = () => chats.filter((envelope) => envelope.event.type === 'user').map((envelope) => envelope.event);
+    manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'from the phone', images });
+    // The window that sent a message has its images; a phone, a linked computer and the replay have these.
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'from here', images: images.slice(0, 1) });
+    manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'unreadable', images });
+    manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'no pictures', images: [] });
+    // Drawn one image per turn of the event loop, in the order sent (a message without images waits its turn).
+    await vi.waitFor(() => expect(users()).toHaveLength(4));
+    expect(users()).toEqual([
+      { type: 'user', text: 'from the phone', images: 2, thumbnails: ['data:image/jpeg;base64,T0', 'data:image/jpeg;base64,T1'], remote: true },
+      { type: 'user', text: 'from here', images: 1, thumbnails: ['data:image/jpeg;base64,T0'] },
+      { type: 'user', text: 'unreadable', images: 2, remote: true },
+      { type: 'user', text: 'no pictures', images: 0, remote: true },
+    ]);
+    // Nothing is drawn for a message without images.
+    expect(made).toEqual([2, 1, 2]);
+  });
+  it('keeps the agent’s reply after the message it answers while that message’s thumbnails are drawn', async () => {
+    const chats: ChatEnvelope[] = []; const processes: FakePty[] = []; let release!: () => void;
+    const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; }, onChat: (_owner, envelope) => chats.push(envelope),
+      thumbnails: () => new Promise<string[]>((resolve) => { release = () => resolve(['data:image/jpeg;base64,T0']); }) });
+    managers.push(manager);
+    const session = await manager.start(1, { sessionId: 'ordered', cwd: process.cwd(), config: { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 });
+    manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'look', images: [{ mediaType: 'image/png' as const, data: 'AAAA' }] });
+    processes[0].data(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'I see it.' }] } }) + '\n');
+    expect(chats.some((envelope) => envelope.event.type === 'assistant')).toBe(false);
+    await vi.waitFor(() => expect(release).toBeTypeOf('function')); release(); await vi.waitFor(() => expect(chats.some((envelope) => envelope.event.type === 'assistant')).toBe(true));
+    const kinds = chats.map((envelope) => envelope.event.type).filter((type) => type === 'user' || type === 'assistant'); expect(kinds).toEqual(['user', 'assistant']);
+  });
   it('cuts a chat approval’s alert text to one short line, however long the command it asks about', async () => {
     const processes: FakePty[] = []; const events: SessionEvent[] = [];
     const manager = new PtyManager((_owner, event) => events.push(event), { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },
@@ -658,6 +696,15 @@ describe('Chat channels', () => {
     expect(chats.filter((chat) => chat.event.type === 'notice').map((chat) => (chat.event as { text: string }).text)).toEqual([
       'Trace declined Shell: a side question reads the project but does not change it, so it runs only what Codex counts as safe.',
       'Trace declined File changes: a side question reads the project but does not change it.']);
+  });
+});
+
+describe('what a side question says when Trace declines a request', () => {
+  it('names the agent: Codex runs only what it counts as safe; Hermes still runs the commands it does not find dangerous', () => {
+    expect(sideDeclined('codex', undefined, 'Shell', false)).toBe('Trace declined Shell: a side question reads the project but does not change it, so it runs only what Codex counts as safe.');
+    expect(sideDeclined('claude', undefined, 'File changes', true)).toBe('Trace declined File changes: a side question reads the project but does not change it.');
+    expect(sideDeclined('custom', 'Hermes Agent', 'Shell', false)).toBe('Trace declined Shell: Trace declines everything a side question asks to do. Hermes Agent still runs, without asking, the shell commands it does not find dangerous, so this copy can change the project through them.');
+    expect(sideDeclined('custom', 'Hermes Agent', 'File changes', true)).toMatch(/^Trace declined File changes: Trace declines everything/);
   });
 });
 
@@ -968,6 +1015,14 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     send('first'); expect(() => send('second')).toThrow(expect.objectContaining({ code: 'CHAT_BUSY', message: 'Fake ACP answers one message at a time. Send this once its reply has finished.' }));
     expect(written().filter((line) => line.method === 'session/prompt')).toHaveLength(1);
     answer('session/prompt', { stopReason: 'end_turn' }); send('second'); expect(written().filter((line) => line.method === 'session/prompt')).toHaveLength(2);
+    // Stopped mid-turn, the turn is cancelled before the program is: Hermes runs turns in its gateway, which outlives `hermes acp` (docs/hermes.md).
+    const stopping = manager.stop(1, { sessionId: 'acp1', runId: session.runId }); await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(written().at(-1)).toMatchObject({ method: 'session/cancel', params: { sessionId: 'S1' } }); processes[0].exit({ exitCode: 0 }); await stopping;
+    // A side question on it opens a copy of its session (session/fork), not a new session without its conversation.
+    await manager.start(1, { sessionId: 'acp-side', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'fake-acp', model: '', chat: true, forkOf: 'S1' }, cols: 80, rows: 24 });
+    const side = () => processes[1].write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id?: number; method?: string; params?: Record<string, unknown> });
+    processes[1].data(JSON.stringify({ jsonrpc: '2.0', id: side()[0].id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {} } } } }) + '\n');
+    expect(side().map((line) => line.method)).toEqual(['initialize', 'session/fork']); expect(side()[1].params).toMatchObject({ sessionId: 'S1' });
     // A terminal-only definition can't be a chat.
     const plain = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch: async () => ({ file: '/bin/agent', args: [], env: {}, status: undefined, name: 'Aider' }), environment: () => ({ PATH: '/bin' }) }); managers.push(plain);
     await expect(plain.start(1, { sessionId: 'acp2', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'aider', model: '', chat: true }, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'AGENT_NO_CHAT' });
@@ -1104,7 +1159,7 @@ describe('chats kept in the background runner', () => {
 describe('suggested replies (1.60)', () => {
   type Used = { model: string; input: number; output: number; cached: number; reasoning: number | null };
   /** A Codex chat run whose app server has answered its start; `finish` ends a turn whose reply said `reply`. */
-  async function codexChat(on: { claude: boolean; others: boolean }) {
+  async function codexChat(on: { claude: boolean; others: boolean; engines?: Partial<Record<string, boolean>> }) {
     const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = []; const usage: unknown[] = [];
     const asked: { engine: string; prompt: string; done: (result: { text: string | null; usage: Used | null } | null) => void; cancel: ReturnType<typeof vi.fn> }[] = [];
     const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
@@ -1144,6 +1199,10 @@ describe('suggested replies (1.60)', () => {
     const on = await codexChat({ claude: true, others: true });
     on.send('Hi.'); on.finish(''); expect(on.asked).toEqual([]);
   });
+  it('asks for none in an open Codex chat once Codex is switched off in Settings → Agents (the chat itself goes on)', async () => {
+    const chat = await codexChat({ claude: true, others: true, engines: { claude: true, codex: false, gemini: true } });
+    chat.send('Hi.'); chat.finish('Hello.'); expect(chat.asked).toEqual([]);
+  });
   it('asks for them in a Codex chat taken up from the background runner, its CLI and environment found again', async () => {
     // A stand-in runner holding one Codex app server: what Trace writes and the server's answers go to its journal.
     const journal = new Journal(); let listener: ((data: string) => void) | null = null; let held: string[] | null = null; let meta: HeldMeta | undefined; const exits: ((event: { exitCode: number }) => void)[] = [];
@@ -1167,5 +1226,48 @@ describe('suggested replies (1.60)', () => {
     push({ method: 'item/completed', params: { item: { type: 'agentMessage', id: 'm-1', text: 'Added --verbose.' } } }); push({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
     expect(asked).toEqual([{ engine: 'codex', executable: engines('codex').executable, env: { PATH: '/bin' } }]);
     for (const exit of exits) exit({ exitCode: 0 });
+  });
+});
+
+describe('stopping Hermes Agent, whose turns run in its gateway (docs/hermes.md)', () => {
+  function hermes(turnEndMilliseconds = 5000) {
+    const processes: FakePty[] = []; const terminals: FakePty[] = []; const turns: [string, boolean][] = []; const cancelled: string[][] = [];
+    const agent = { name: 'Hermes Agent', prefix: 'acp', modes: { ask: 'default' }, mcpServers: [] };
+    const customLaunch = vi.fn(async (_agent: unknown, config: { chat?: boolean }) => ({ file: '/bin/hermes', args: config.chat ? ['acp'] : ['chat', '--cli'], env: { PATH: '/bin' }, status: { osc: true }, name: 'Hermes Agent', ...(config.chat ? { chat: agent } : {}), level: 'ask' as const }));
+    const manager = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch, environment: () => ({ PATH: '/bin' }), turnEndMilliseconds,
+      hermesTurn: (id, running) => turns.push([id, running]), cancelHermes: (ids) => cancelled.push(ids),
+      spawn: () => { const pty = new FakePty(); terminals.push(pty); return pty as unknown as IPty; },
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const chat = async (sessionId: string) => {
+      const session = await manager.start(1, { sessionId, cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'hermes', model: '', chat: true }, cols: 80, rows: 24 });
+      const pty = processes.at(-1)!; const written = () => pty.write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id?: number; method?: string });
+      const answer = (method: string, result: Record<string, unknown>) => { const asked = written().filter((line) => line.method === method).at(-1)!; pty.data(JSON.stringify({ jsonrpc: '2.0', id: asked.id, result }) + '\n'); };
+      answer('initialize', { protocolVersion: 1, agentCapabilities: {} }); answer('session/new', { sessionId: 'local-abc', modes: { currentModeId: 'default', availableModes: [] } });
+      manager.chat(1, { action: 'send', sessionId, runId: session.runId, text: 'count', images: [] });
+      return { session, pty, written, answer };
+    };
+    return { manager, turns, cancelled, chat, terminals };
+  }
+  it('waits for the cancelled turn’s answer, past the 300 ms Trace used to wait, before ending hermes acp', async () => {
+    const { manager, turns, cancelled, chat } = hermes(); const { session, pty, written, answer } = await chat('h1');
+    expect(turns).toEqual([['local-abc', true]]);
+    const stopping = manager.stop(1, { sessionId: 'h1', runId: session.runId }); await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(written().at(-1)).toMatchObject({ method: 'session/cancel' }); expect(pty.kill).not.toHaveBeenCalled();
+    answer('session/prompt', { stopReason: 'cancelled' }); await stopping;
+    expect(pty.kill).toHaveBeenCalled(); expect(turns.at(-1)).toEqual(['local-abc', false]); expect(cancelled).toEqual([]);
+  });
+  it('asks the gateway to stop a turn that did not end in time, and one whose hermes acp died mid-turn', async () => {
+    const { manager, cancelled, chat } = hermes(50); const first = await chat('h2');
+    await manager.stop(1, { sessionId: 'h2', runId: first.session.runId }); expect(cancelled).toEqual([['local-abc']]); expect(first.pty.kill).toHaveBeenCalled();
+    const second = await chat('h3'); second.pty.exit({ exitCode: 1 }); expect(cancelled).toEqual([['local-abc'], ['local-abc']]);
+  });
+  it('sends a Hermes terminal mid-turn Ctrl+C before ending it, and one at rest nothing', async () => {
+    const { manager, terminals } = hermes(50); const ESC = String.fromCharCode(27); const BEL = String.fromCharCode(7);
+    const start = (sessionId: string) => manager.start(1, { sessionId, cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'hermes', model: '' }, cols: 80, rows: 24 });
+    const busy = await start('t1'); terminals[0].data(`${ESC}]7501;state=working:app=hermes${BEL}`);
+    await manager.stop(1, { sessionId: 't1', runId: busy.runId }); expect(terminals[0].write).toHaveBeenCalledWith('\x03'); expect(terminals[0].kill).toHaveBeenCalled();
+    const idle = await start('t2'); terminals[1].data(`${ESC}]7501;state=idle:app=hermes${BEL}`);
+    await manager.stop(1, { sessionId: 't2', runId: idle.runId }); expect(terminals[1].write).not.toHaveBeenCalledWith('\x03');
   });
 });
