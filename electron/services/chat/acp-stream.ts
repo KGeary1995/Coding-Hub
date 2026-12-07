@@ -286,9 +286,10 @@ export class AcpStream implements ChatStream {
     if (this.turn.busy) { this.after.push(() => this.send(message, images)); return; }
     this.begin(message, images);
   }
-  private begin(message: string, images: ChatImage[]) {
+  /** Whether a turn went out (an image-only message to an agent without images ends at once, with no turn). */
+  private begin(message: string, images: ChatImage[]): boolean {
     // An agent that does not take images gets the text, and the thread says so.
-    if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return; } }
+    if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return false; } }
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0, heard: false, joined: false }; this.prompting = true; this.said = { id: '', text: '' }; this.drifts = 0; this.answered = null;
     const count = this.turn.count; const sessionId = this.sessionId!;
@@ -296,7 +297,7 @@ export class AcpStream implements ChatStream {
       if (count !== this.turn.count) { this.options.onTurn?.(sessionId, false); return; }
       this.prompting = false; this.ended(sessionId, response);
     });
-    this.options.onTurn?.(sessionId, true);
+    this.options.onTurn?.(sessionId, true); return true;
   }
   /** A prompt's answer: the turn's own, or a message's `/steer` the agent ran as a turn of its own (no turn was left to join). */
   private ended(sessionId: string, response: Record<string, unknown>) {
@@ -329,9 +330,10 @@ export class AcpStream implements ChatStream {
     this.applyMode();
     const left = this.joining.splice(0); const error = this.ending; this.ending = null;
     if (left.length) {
-      if (this.failed) { this.emit({ type: 'done', isError: true, error: this.failed }); return; }
+      // The turn that ended stays open for Hermes' record (hermes-turns.json) only while a new one takes its place.
+      if (this.failed) { this.options.onTurn?.(sessionId, false); this.emit({ type: 'done', isError: true, error: this.failed }); return; }
       if (error) this.emit({ type: 'notice', text: `${error} ${this.agent.name} goes on with the message you sent since.` });
-      const go = () => this.begin(left.map((entry) => entry.message).filter(Boolean).join('\n\n'), left.flatMap((entry) => entry.images));
+      const go = () => { if (!this.begin(left.map((entry) => entry.message).filter(Boolean).join('\n\n'), left.flatMap((entry) => entry.images))) this.options.onTurn?.(sessionId, false); };
       if (this.open()) go(); else this.queued.push(go);
       return;
     }

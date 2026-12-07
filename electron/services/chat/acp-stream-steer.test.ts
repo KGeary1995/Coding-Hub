@@ -8,16 +8,16 @@ import { AcpStream } from './acp-stream';
  * `hermes acp` 0.23.6 answers with its "⏩ Steer queued for the active turn: …" line once its gateway took it in
  * (acp_adapter/gateway_commands.py `_steer`), or else submits as the next turn. Requests are answered here as it does.
  */
-function hermes(commands = ['compress', 'steer', 'queue']) {
-  const events: ChatEvent[] = []; const prompts: { id: number; text: string; images: number }[] = [];
+function hermes(commands = ['compress', 'steer', 'queue'], image = true) {
+  const events: ChatEvent[] = []; const prompts: { id: number; text: string; images: number }[] = []; const turns: boolean[] = [];
   let stream!: AcpStream;
   const reply = (id: number, message: Record<string, unknown>) => queueMicrotask(() => stream.push(JSON.stringify({ jsonrpc: '2.0', id, ...message }) + '\n'));
   stream = new AcpStream((line) => {
     const message = JSON.parse(line) as { id?: number; method?: string; params?: { prompt?: { type: string; text?: string }[] } };
-    if (message.method === 'initialize') reply(message.id!, { result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: true } } } });
+    if (message.method === 'initialize') reply(message.id!, { result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image } } } });
     else if (message.method === 'session/new') reply(message.id!, { result: { sessionId: 's-1', modes: { currentModeId: 'default' }, models: { currentModelId: 'nous:m', availableModels: [] } } });
     else if (message.method === 'session/prompt') { const blocks = message.params?.prompt ?? []; prompts.push({ id: message.id!, text: blocks.filter((block) => block.type === 'text').map((block) => block.text).join(''), images: blocks.filter((block) => block.type === 'image').length }); }
-  }, (event) => events.push(event), { cwd: '/project', permissions: 'ask' }, { name: 'Hermes Agent', prefix: 'acp', modes: {}, cumulativeUsage: true, steer: HERMES_STEER });
+  }, (event) => events.push(event), { cwd: '/project', permissions: 'ask', onTurn: (_id, running) => turns.push(running) }, { name: 'Hermes Agent', prefix: 'acp', modes: {}, cumulativeUsage: true, steer: HERMES_STEER });
   stream.start();
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const update = (value: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's-1', update: value } }) + '\n');
@@ -27,7 +27,7 @@ function hermes(commands = ['compress', 'steer', 'queue']) {
   const notices = () => events.filter((event): event is Extract<ChatEvent, { type: 'notice' }> => event.type === 'notice').map((event) => event.text);
   const said = () => events.filter((event): event is Extract<ChatEvent, { type: 'delta' }> => event.type === 'delta').map((event) => event.text).join('');
   const ready = async () => { await settle(); update({ sessionUpdate: 'available_commands_update', availableCommands: commands.map((name) => ({ name, description: name })) }); };
-  return { stream, events, prompts, update, say, answer, done, notices, said, ready, settle };
+  return { stream, events, prompts, turns, update, say, answer, done, notices, said, ready, settle };
 }
 
 describe('a message written while Hermes works', () => {
@@ -93,6 +93,19 @@ describe('a message written while Hermes works', () => {
     chat.stream.interrupt(); await chat.answer(0, { result: { stopReason: 'cancelled' } });
     expect(chat.notices().slice(1)).toEqual(['Hermes Agent may not have read the message you sent during its reply. Send it again if it is not answered.', 'Stopped. Hermes Agent goes on with the message you sent since.']);
     expect(chat.prompts.at(-1)).toMatchObject({ text: 'Three', images: 1 }); expect(chat.done()).toEqual([]);
+  });
+  it('ends the turn for Hermes’ record when the message left for the next turn starts none', async () => {
+    // An image-only message to a Hermes without images: it ends at once, with no turn.
+    const chat = hermes(undefined, false); await chat.ready();
+    chat.stream.send('One', []); chat.say('Working'); chat.stream.send('', [{ mediaType: 'image/png', data: 'AAAA' }]);
+    await chat.answer(0);
+    expect(chat.prompts).toHaveLength(1); expect(chat.done()).toEqual([{ type: 'done', isError: true, error: 'Hermes Agent does not take images.' }]);
+    expect(chat.turns).toEqual([true, false]);
+    // The stream failed while the turn ran: the message left ends with the reason, and so does the turn.
+    const failing = hermes(); await failing.ready();
+    failing.stream.send('One', []); failing.say('Working'); failing.stream.send('Two', [{ mediaType: 'image/png', data: 'AAAA' }]);
+    (failing.stream as unknown as { failed: string }).failed = 'Gone.'; await failing.answer(0);
+    expect(failing.done()).toEqual([{ type: 'done', isError: true, error: 'Gone.' }]); expect(failing.turns).toEqual([true, false]);
   });
   it('waits for the next turn when Hermes does not list /steer (an older Hermes)', async () => {
     const chat = hermes(['compress']); await chat.ready();
