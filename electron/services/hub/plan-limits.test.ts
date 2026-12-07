@@ -108,8 +108,10 @@ describe('Hermes Agent’s plan limits (docs/hermes.md)', () => {
     const windows = JSON.stringify({ provider: 'anthropic', plan: 'Max', windows: [{ label: 'Current week', used_percent: 38, resets_at: '2026-12-12T14:59:59Z' }], unavailable_reason: null });
     expect(await readHermesLimits(fake(`process.argv.slice(-2).join(' ') === 'usage --json' && console.log(${JSON.stringify(windows)})`), {})).toMatchObject({ engine: 'hermes', windows: [{ label: 'Current week', usedPercent: 38 }], plan: 'Max', error: null });
     const none = await readHermesLimits(fake(`console.error("No account usage available for provider 'nous': the provider has no usage endpoint."); process.exit(1)`), {});
-    expect(none).toMatchObject({ windows: [], failed: false, error: expect.stringMatching(/provider 'nous': the provider has no usage endpoint\. Nous Portal's credits show in a Hermes chat with \/usage\./) });
+    expect(none).toMatchObject({ windows: [], failed: false, error: "Hermes' provider (nous) has no usage endpoint, so Trace cannot show its limits. Nous Portal's credits show in a Hermes chat with /usage." });
     expect(await readHermesLimits(fake(`process.exit(3)`), {})).toMatchObject({ windows: [], failed: true, error: 'Hermes did not report usage limits.' });
+    // Whatever else Hermes prints on stderr (a traceback, a path, a token in an error) never reaches the window or the phone.
+    expect(await readHermesLimits(fake(`console.error('Traceback: C:\\\\Users\\\\someone\\\\.hermes\\\\auth.json token=abc'); process.exit(1)`), {})).toMatchObject({ windows: [], failed: true, error: 'Hermes did not report usage limits.' });
   });
   it('is checked only when its agent is turned on here', async () => {
     const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => null);

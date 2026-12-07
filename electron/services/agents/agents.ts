@@ -45,6 +45,8 @@ const receivedSchema = z.object({ received: z.record(z.string().regex(AGENT_ID),
 const RECEIVED = 'agents-received.json';
 /** What a probe (version, help, model list) may take: 10 seconds and 64 KB of output. */
 export const PROBE_MS = 10_000; export const PROBE_BYTES = 64 * 1024;
+/** How long an ACP agent has to list its models: Hermes Agent 0.23.6 starts or attaches to its gateway first, which can take tens of seconds. */
+export const ACP_PROBE_MS = 60_000;
 /** The most models a program's list gives (one agent printed 177 for two providers); a linked computer takes up to 500. */
 const MAX_LISTED_MODELS = 300;
 /** Claude Code drafting a definition: at most two minutes. */
@@ -135,9 +137,9 @@ export function runCaptured(executable: Executable, args: string[], options: { e
  * The models an ACP agent offers (docs/custom-agents.md): `initialize`, then `session/new` in Trace's probe folder, whose
  * answer lists them; no prompt is sent, so no model runs. For an agent whose definition gives no list to print (Hermes
  * Agent offers 84 for one sign-in, and lists them only so). The program is ended with everything it started (its
- * launcher starts Python); at most 10 seconds and 256 KB. Empty when it does not answer.
+ * launcher starts Python); at most ACP_PROBE_MS and 256 KB. Empty when it does not answer (the window asks again then).
  */
-export function acpModels(executable: Executable, args: string[], env: Record<string, string>, timeout = PROBE_MS): Promise<string[]> {
+export function acpModels(executable: Executable, args: string[], env: Record<string, string>, timeout = ACP_PROBE_MS): Promise<string[]> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try { child = spawn(executable.file, [...executable.prefixArgs, ...args], { cwd: probeDirectory(), env: { ...env, ...executable.extraEnv }, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore'] }); }
@@ -358,7 +360,7 @@ export class CustomAgents implements SyncedAgents {
   async models(id: string): Promise<string[]> {
     const env = await this.environment(); const { definition, executable } = await this.launchable(id, env);
     const listed = definition.models?.listArgs ? await runCaptured(executable, definition.models.listArgs, { env: { ...env, ...definition.env }, timeout: PROBE_MS, limit: PROBE_BYTES }) : null;
-    const names = definition.models && !definition.models.listArgs && definition.acp ? await (this.options.acpModels ?? acpModels)(executable, definition.acp.args, { ...env, ...definition.env })
+    const names = definition.models && !definition.models.listArgs && definition.acp ? await (this.options.acpModels ?? acpModels)(executable, definition.acp.args, { ...env, ...definition.env }, ACP_PROBE_MS)
       : (listed?.exitCode === 0 ? listed.output.split(/\r?\n/).map((line) => line.trim().split(/\s+/)[0] ?? '') : []).filter(validModel);
     if (names.length) this.listed.set(id, names.slice(0, MAX_LISTED_MODELS));
     return [...new Set([...(definition.models?.choices ?? []), ...names])].slice(0, MAX_LISTED_MODELS);

@@ -245,4 +245,12 @@ describe('following a reply as it comes', () => {
     // Back down to the bottom: following again.
     expect(followsBottom(box(1470), last)).toBe(true);
   });
+  it('keeps following when the thread shrinks under it (the working row goes as a turn ends)', () => {
+    const last = { current: 0 };
+    expect(followsBottom(box(1500), last)).toBe(true);
+    // The row's 60 px go: the browser clamps scrollTop from 1500 to 1440, the box still at its very bottom.
+    expect(followsBottom({ scrollTop: 1440, scrollHeight: 1940, clientHeight: 500 } as HTMLElement, last)).toBe(true);
+    // A real step up afterwards still stops it.
+    expect(followsBottom({ scrollTop: 1420, scrollHeight: 1940, clientHeight: 500 } as HTMLElement, last)).toBe(false);
+  });
 });

@@ -20,8 +20,8 @@ import { CoachingService } from './services/coaching/service';
 import { LiveCoach } from './services/coaching/live';
 import { HandoffImport } from './services/design/handoff';
 import type { AccountLabel, AccountLabels } from '../shared/accounts';
-import type { ChannelEngine, CLIEngine, CustomChannelConfig } from '../shared/types';
-import { ALL_ENGINES_ON, BUILT_IN_ENGINES, ENGINE_TITLE, engineOffered, enginesInUse } from '../shared/engine-use';
+import type { ChannelEngine, CustomChannelConfig } from '../shared/types';
+import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
 import { CLAUDE_MODELS, modelLabel } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
@@ -37,8 +37,9 @@ import { UpdateService, updatesEnabled } from './services/updates/update-service
 import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { chatHistory, chatText, taskHistory } from './services/chat/transcript';
+import { chatHistory, chatText, resumedHistory, taskHistory } from './services/chat/transcript';
 import { thumbnails } from './services/chat/thumbnails';
+import { cancelHermesTurns, HermesTurnLedger } from './services/chat/hermes-gateway';
 import { forWindow } from './services/remote/chat-replay';
 import { isSideChat, isSideConfig } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
@@ -182,8 +183,16 @@ const dayUsage = new DayUsage(() => [{ engine: 'claude' as const, root: process.
   () => geminiHome(), () => hermesInUse() ? hermesHome() : null);
 /** Whether Hermes Agent (the ready-made custom agent `hermes`) is added and turned on here: only then does Trace read its files or run it by itself. */
 function hermesInUse() { try { return Boolean(customAgents?.looks().some((look) => look.id === HERMES_ID)); } catch { return false; } }
-const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), async (env) => hermesInUse() && customAgents ? (await customAgents.launchable(HERMES_ID, env)).executable : null);
-const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: () => hermesInUse(), profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
+/** Hermes Agent's program as the person confirmed it, or null when it is not in use here: plan limits and Accounts run this one, not whichever hermes PATH finds. */
+const hermesProgram = async (env: Record<string, string>) => hermesInUse() && customAgents ? (await customAgents.launchable(HERMES_ID, env)).executable : null;
+/** Hermes chat turns under way, kept on disk so a turn Trace could not stop is stopped in Hermes' gateway when it next starts (chat/hermes-gateway.ts). */
+const hermesTurns = new HermesTurnLedger(path.join(storageRoot, 'hermes-turns.json'));
+/** Stops these Hermes sessions' turns in its gateway with the confirmed program; once the gateway could be asked, they leave the list. */
+function cancelHermes(ids: string[]) {
+  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program) return; if (await cancelHermesTurns(program, env, ids)) hermesTurns.ended(ids); })().catch(() => hostHealth?.record('hermes-cancel-failed'));
+}
+const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram);
+const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: hermesProgram, profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
 // Hermes Agent's sessions in Session history (docs/hermes.md), only once its agent is turned on here.
@@ -441,11 +450,12 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
   // Phones and linked computers following the channel get it too.
   try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
-}, geminiConversation: (cwd, since, known) => geminiConversationSince(cwd, since, known), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); return file ? chatHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id) => claudeProfiles.environment(base, id),
+}, geminiConversation: (cwd, since, known) => geminiConversationSince(cwd, since, known), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id) => claudeProfiles.environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
   suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true, engines: enginesInUse(saved) }), { claude: true, others: false, engines: ALL_ENGINES_ON }),
   onAgentUsage: (runId, usage) => { try { hub?.telemetry?.addAgentUsage(runId, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
+  hermesTurn: (id, running) => { if (running) hermesTurns.started(id); else hermesTurns.ended([id]); }, cancelHermes,
   // Hermes' suggestions are in its state.db, which the day's totals read (DayUsage.readHermes): not told twice.
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { if (engine !== 'hermes') dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
@@ -811,7 +821,7 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
 function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string): Promise<void> {
   // A phone, a linked computer or a plugin can't add a channel of an engine switched off here (Settings → Agents).
-  if (!engineOffered(engineUse(), engine)) return Promise.reject(new HubError('ENGINE_OFF', `${ENGINE_TITLE[engine as CLIEngine]} is switched off on this computer. Turn it on in Settings → Agents to add its channels.`));
+  const off = engineOffRefusal(engineUse(), engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
   return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}) }); }
 /**
  * A phone resumes a conversation from Session history here: the window adds the channel, as Resume there does. The key
@@ -820,6 +830,8 @@ function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: 
 async function resumeConversation(key: string): Promise<void> {
   const { conversation, directory } = await nativeSessions.execute({ action: 'native-resume', key }) as NativeResume;
   if (conversation.engine === 'hermes') throw new HubError('NATIVE_SESSION', 'Resume a Hermes conversation from Session history on that computer.');
+  // As addChannel: a conversation of an engine switched off here is not resumed into a new channel.
+  const off = engineOffRefusal(engineUse(), conversation.engine); if (off) throw new HubError('ENGINE_OFF', off);
   const label = workflows?.labels().find((item) => item.key === conversation.key)?.name;
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }
@@ -1274,6 +1286,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     confirmRun: async (run) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run', 'Cancel'], defaultId: 1, cancelId: 1, title: run.title, message: run.message, detail: run.detail })).response === 0,
   // "From a list" fetches from local repositories in smoke tests, as plugins do; never set in use.
   }, process.env.CODING_HUB_TEST_PLUGIN_GIT ? { github: { url: (owner, name) => path.join(process.env.CODING_HUB_TEST_PLUGIN_GIT!, owner, name) } } : {});
+  // Hermes turns a Trace that crashed or was ended could not stop: stopped in Hermes' gateway now (docs/hermes.md, Stop).
+  { const left = hermesTurns.list(); if (left.length) cancelHermes(left); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
   const longJobs = () => autoChecks.running || turnSnapshots.running || scheduledJobs.running || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);

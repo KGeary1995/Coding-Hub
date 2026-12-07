@@ -228,11 +228,14 @@ export function ThreadItems({ entries, table, answerFor, view }: { entries: Thre
 /**
  * Whether a chat should keep following new content after a scroll: not once the person scrolled up, however little
  * (a wheel's first step during a fast reply is often under the 40 px that counts as the bottom, and new text pulled
- * them back down); again once they are back within 40 px of the bottom. Following only ever scrolls down.
+ * them back down); again once they are back within 40 px of the bottom. Following only ever scrolls down. A drop that
+ * leaves the box at its very bottom is the thread shrinking (the working row goes when a turn ends, and the browser
+ * clamps scrollTop down), not the person: a scroll up leaves at least its own step below.
  */
 export function followsBottom(element: HTMLElement, lastTop: { current: number }) {
-  const up = element.scrollTop < lastTop.current - 1; lastTop.current = element.scrollTop;
-  return !up && element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+  const below = element.scrollHeight - element.scrollTop - element.clientHeight;
+  const up = element.scrollTop < lastTop.current - 1 && below > 1; lastTop.current = element.scrollTop;
+  return !up && below < 40;
 }
 /** Playful words for the working line, one for each reply, the way Claude Code's own spinner does it (Trace's own list). */
 export const WORKING_WORDS = ['Razzle-dazzling', 'Pondering', 'Noodling', 'Tinkering', 'Mulling', 'Percolating', 'Brewing', 'Conjuring', 'Puzzling', 'Whittling', 'Untangling', 'Simmering', 'Scheming', 'Rummaging', 'Sleuthing', 'Cogitating', 'Finagling', 'Concocting', 'Wrangling', 'Musing', 'Spelunking', 'Hatching', 'Fiddling', 'Juggling', 'Kneading', 'Marinating', 'Ruminating', 'Sculpting', 'Stitching', 'Whisking', 'Wizarding', 'Galumphing', 'Pottering', 'Crunching', 'Calibrating', 'Tumbling', 'Unfurling', 'Jiggering', 'Moseying', 'Hullabalooing'] as const;

@@ -50,7 +50,12 @@ export type HubRequest =
  * 1.47). `server`: the memory tools' server as that agent sees it (Gemini's come from Trace's agy plugin, named otherwise).
  * `seated`: a seat is asked while its table rests, so it is told to do nothing more (no work to carry on, and no one sees its reply).
  */
-export const handoffRequest = (percent: number, server = 'coding-hub-memory', seated = false) => `Trace: this conversation has used ${percent}% of its context window. Before anything else, save a handoff with the write_handoff tool (${server}): the decisions made, the files changed, the checks run, what is left to do and any blockers. ${seated ? 'Then reply only that it is saved and change nothing: this turn is between you and Trace, and the Round Table goes on with the person\'s next message.' : 'Then carry on with what you were doing.'}`;
+/**
+ * What a handoff request asks a Hermes run to start its note's title with (docs/hermes.md): Hermes writes as an author it
+ * picks, so its note is told from another channel's by this tag, made from its run id, not by its author.
+ */
+export const handoffTag = (runId: string) => `[Trace ${runId.slice(0, 8)}]`;
+export const handoffRequest = (percent: number, server = 'coding-hub-memory', seated = false, tag?: string) => `Trace: this conversation has used ${percent}% of its context window. Before anything else, save a handoff with the write_handoff tool (${server}): the decisions made, the files changed, the checks run, what is left to do and any blockers.${tag ? ` Start the handoff's title with ${tag}.` : ''} ${seated ? 'Then reply only that it is saved and change nothing: this turn is between you and Trace, and the Round Table goes on with the person\'s next message.' : 'Then carry on with what you were doing.'}`;
 export interface MemoryNote { id: string; project: string; title: string; content: string; author: CLIEngine | 'human'; createdAt: string; supersedes?: string }
 export interface MemoryConflict { id: string; local: MemoryNote; remote: MemoryNote; localHash: string; remoteHash: string }
 /** `machine` names the other computer a record was synced from; it is absent for this computer's own runs. */

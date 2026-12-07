@@ -287,6 +287,15 @@ describe('custom agents’ runs', () => {
       // A model Trace has no price for leaves the run unpriced, never guessed.
       telemetry.addAgentUsage(chat.runId, { tokens: turn, model: 'nous:upstage/solar-mini-4-5:free' });
       expect(telemetry.runUsage(chat.runId)).toMatchObject({ cost: null, costBasis: 'unpriced' });
+      // A suggested reply Trace asked on the free model (HERMES_SUGGEST_MODEL) costs nothing and leaves the run priced.
+      const suggested = { runId: randomUUID(), sessionId: 'd', cwd: '/project' }; telemetry.startCustom(suggested, 'Agent default', 'Hermes Agent', 'hermes');
+      telemetry.addAgentUsage(suggested.runId, { tokens: turn, model: 'nous:openai/gpt-5.5' });
+      telemetry.addSuggestion(suggested.runId, 's1', { model: 'nous:upstage/solar-mini-4-5:free', input: 2000, output: 12, cached: 0, reasoning: null });
+      const withSuggestion = telemetry.runUsage(suggested.runId)!;
+      expect(withSuggestion).toMatchObject({ costBasis: 'configured-model-rates', input: 3000 }); expect(withSuggestion.cost).toBeCloseTo(usage.cost!, 9);
+      expect(Object.values(withSuggestion.days!).every((day) => day.cost !== null)).toBe(true);
+      // Another computer prices it the same (repriced, by the models it was synced with).
+      const remote = repriced(withSuggestion, []); expect(remote).toMatchObject({ costBasis: 'configured-model-rates' }); expect(remote.cost).toBeCloseTo(usage.cost!, 9);
       // Another custom agent stays unpriced and out of the totals, as before.
       const other = { runId: randomUUID(), sessionId: 'c', cwd: '/project' }; telemetry.startCustom(other, 'gpt-5.5', 'Other', 'other');
       telemetry.addAgentUsage(other.runId, { tokens: turn, model: 'gpt-5.5' }); expect(telemetry.runUsage(other.runId)).toMatchObject({ engine: 'custom', cost: null, costBasis: 'unpriced' });

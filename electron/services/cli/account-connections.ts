@@ -57,11 +57,12 @@ export async function findGitHub(environment?: Record<string, string>): Promise<
   }
   throw new HubError('GITHUB_CLI_NOT_FOUND', 'GitHub CLI (gh) is not installed or not on PATH. Open the installation guide, install it, and refresh.');
 }
-export async function inspectAccount(provider: AccountProvider, environment?: Record<string, string>): Promise<{ connection: AccountConnection; executable: Executable | null }> {
+/** `hermes`: the Hermes Agent program the person confirmed (as plan limits run it); without one it is found as the ready-made agent is. */
+export async function inspectAccount(provider: AccountProvider, environment?: Record<string, string>, hermes?: Executable): Promise<{ connection: AccountConnection; executable: Executable | null }> {
   const connection: AccountConnection = { provider, installed: false, executable: null, version: null, state: 'unknown', message: 'Checking local CLI…', canLogin: false, checkedAt: new Date().toISOString() };
   try {
     const env = environment ?? await freshHostEnvironment();
-    const executable = provider === 'github' ? await findGitHub(env) : provider === 'hermes' ? (await findReady(readyAgent('hermes')!, env)).executable : await findExecutable(provider, env);
+    const executable = provider === 'github' ? await findGitHub(env) : provider === 'hermes' ? hermes ?? (await findReady(readyAgent('hermes')!, env)).executable : await findExecutable(provider, env);
     const [version, help] = await Promise.all([probeCLI(executable, ['--version'], env), probeCLI(executable, ['--help'], env)]);
     if (version.exitCode !== 0 || help.exitCode !== 0) throw new HubError('ACCOUNT_CLI_FAILED', 'CLI health check failed or timed out. Repair its installation and refresh.');
     connection.installed = true; connection.executable = executable.displayPath; connection.version = (version.stdout + '\n' + version.stderr).trim().split(/\r?\n/)[0].slice(0, 120);

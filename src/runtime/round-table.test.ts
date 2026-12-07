@@ -524,6 +524,17 @@ describe('agents an @name calls into a chat (from 1.59.1)', () => {
     expect((await agentsToSeatChecked(lead.id, '@Hermes-gpt-5.5 too')).seats).toEqual([{ engine: 'custom', agent: 'hermes', model: 'nous:openai/gpt-5.5', name: 'Hermes · gpt 5.5' }]);
     useAgentModels.setState({}, true);
   });
+  it('says it could not read Hermes’ models when the probe gave none, and asks again next time (docs/hermes.md)', async () => {
+    const lead = claudeChat(); useWorkspaceStore.setState({ sessions: [lead], tiles: arrangeTiles([lead], 'columns') });
+    const hermes = { id: 'hermes', look: { id: 'hermes', name: 'Hermes Agent', color: '#d4a64a', initials: 'HA', chat: true as const }, active: true, definition: { acp: { args: ['acp'] }, models: {} } };
+    useAgentStore.setState({ agents: [hermes] as never, loaded: true, error: '' }); useAgentModels.setState({}, true);
+    // The host's probe timed out (an empty list): not "offers no model", and not kept.
+    const ask = vi.fn(async () => ({ ok: true, value: [] as string[] })); vi.stubGlobal('window', { codingHub: { workbench: ask } });
+    expect(await agentsToSeatChecked(lead.id, '@Hermes-gpt-5.5 hi')).toEqual({ seats: [], problem: expect.stringMatching(/^Trace couldn't read Hermes Agent's models/) });
+    ask.mockImplementation(async () => ({ ok: true, value: ['nous:openai/gpt-5.5'] }));
+    expect((await agentsToSeatChecked(lead.id, '@Hermes-gpt-5.5 hi')).seats).toEqual([{ engine: 'custom', agent: 'hermes', model: 'nous:openai/gpt-5.5', name: 'Hermes · gpt 5.5' }]);
+    expect(ask).toHaveBeenCalledTimes(2); useAgentModels.setState({}, true);
+  });
   it('names only the agents not yet at the chat’s table', () => {
     const { lead, partner } = seated();
     useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === lead.id ? { ...session, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2, seats: [{ session: lead.id }, { session: partner.id }] } } : session) }));
