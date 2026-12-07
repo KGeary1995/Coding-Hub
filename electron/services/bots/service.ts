@@ -112,10 +112,34 @@ export class BotService {
   private opening = new Set<string>();
 
   /** `changed`: the window and the tray read the bots again (the tray offers Stop all channels and quit when routines are armed). */
-  start() { this.halted = false; if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); this.host.changed(); }
+  start() { this.reconcile(); this.halted = false; if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); this.host.changed(); }
   /** The local webhook listener runs while some routine takes webhooks (paused ones too: they answer 401, as on the phone server). */
   private syncHooks() { let on = false; try { on = this.store.bots().some((bot) => bot.routines.some((routine) => routine.trigger.kind === 'webhook')); } catch { /* Unreadable: as it was. */ return; } this.host.hooks?.want(on); }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  private reconciled = false;
+  /**
+   * Once, as this Trace's clock first starts: runs an earlier Trace left waiting or going (it quit, or stopped, before they
+   * ended; their routine's checkedAt was already advanced, so the clock would not run them again) are recorded as
+   * interrupted and queued again, each once: a schedule's once per routine, an event's each with its details (docs/bots.md,
+   * section 4.3). Not the runner's (it still has them), and not for a bot or routine paused since.
+   */
+  private reconcile() {
+    if (this.reconciled) return; this.reconciled = true; let data; try { data = this.store.data(); } catch { return; }
+    for (const bot of data.bots as Bot[]) {
+      const owed: BotRun[] = [];
+      for (const run of this.store.runs(bot.id)) {
+        if (run.result !== 'queued' && (run.result !== 'running' || run.where === 'runner')) continue;
+        const routine = bot.routines.find((entry) => entry.id === run.routineId); const going = run.result === 'running';
+        const again = Boolean(routine) && !data.pausedAll && !bot.paused && !routine!.paused && !owed.some((other) => other.routineId === run.routineId && !other.details && !run.details);
+        if (again) owed.push(run);
+        const item = { id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false };
+        this.record(item, { result: going ? 'failed' : 'skipped', endedAt: this.now().toISOString(), note: `Interrupted: Trace quit ${going ? 'while it ran' : 'before it ran'}.${again ? ' It runs once more.' : ''}` });
+      }
+      for (const run of owed) this.enqueue(bot, bot.routines.find((entry) => entry.id === run.routineId)!, new Date(run.at), `${run.trigger}, again after Trace quit`, run.details ?? null, false);
+    }
+    // Started at once when the window is ready; otherwise at the first tick.
+    if (this.queue.length) void this.pump().catch(() => {});
+  }
   /** Trace is quitting: the clock stops and a fresh run Trace started itself is stopped (the runner's go on: they are its). */
   close() { this.stop(); for (const active of this.active.values()) active.stop?.(); }
   /**
@@ -220,7 +244,7 @@ export class BotService {
     // Owed once: a routine already waiting is not queued twice (a schedule that passed again meanwhile counts once).
     if (!manual && this.queue.some((item) => item.routineId === routine.id && !item.details && !details)) return;
     const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual }; this.queue.push(item);
-    this.record(item, { result: 'queued', note: 'Waiting for its turn.' }); this.host.changed();
+    this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details ? { details: details.slice(0, 8000) } : {}) }); this.host.changed();
   }
   private dropQueued(match: (item: Queued) => boolean, note: string) {
     for (const item of this.queue.filter(match)) { this.queue.splice(this.queue.indexOf(item), 1); this.record(item, { result: 'skipped', note }); }
@@ -228,7 +252,10 @@ export class BotService {
   }
   private record(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>) {
     const existing = this.store.runs(item.botId).find((run) => run.id === item.id);
-    try { this.store.putRun({ ...(existing ?? { id: item.id, botId: item.botId, routineId: item.routineId, trigger: item.fired.slice(0, 500), at: item.at.toISOString() }), ...change, note: change.note.slice(0, 1000) }); } catch { /* Storage unwritable: nothing more can be kept. */ }
+    const next: BotRun = { ...(existing ?? { id: item.id, botId: item.botId, routineId: item.routineId, trigger: item.fired.slice(0, 500), at: item.at.toISOString() }), ...change, note: change.note.slice(0, 1000) };
+    // An event's details are kept only while the run waits (for a catch-up after a quit), not in its history.
+    if (next.result !== 'queued') delete next.details;
+    try { this.store.putRun(next); } catch { /* Storage unwritable: nothing more can be kept. */ }
   }
 
   /**

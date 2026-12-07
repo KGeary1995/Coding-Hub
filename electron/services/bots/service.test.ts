@@ -214,6 +214,27 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-pause', id: bot.id, paused: true }); expect(again.runnerArmed()).toBe(false);
   });
 
+  it('records runs a quit left waiting or going as interrupted, and runs each once more when Trace starts again', async () => {
+    const { service, clock, delivered, held } = setup('2026-12-07T12:00:00Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const hook = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Deploys', trigger: { kind: 'webhook' } }) }) as BotData).bots[0].routines[0];
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
+    // 08:00 New York is due and a webhook comes, while the person writes in the chat; then Trace quits.
+    held('held'); clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick(); service.fire(bot.id, hook.id, 'webhook', '{"deploy":"failed"}'); await flush();
+    expect(service.store.runs(bot.id).filter((run) => run.result === 'queued')).toHaveLength(2); service.close();
+    // The next Trace: the schedule's checkedAt is past 08:00, so only this brings the two runs back.
+    held('sent'); delivered.length = 0;
+    const again = new BotService((service as unknown as { store: { root: string } }).store.root, (service as unknown as { host: BotHost }).host, () => clock.now);
+    again.start(); again.stop(); await flush(); await flush();
+    expect(service.store.runs(bot.id).filter((run) => /^Interrupted: Trace quit before it ran\. It runs once more\.$/.test(run.note))).toHaveLength(2);
+    expect(delivered).toHaveLength(1); expect(delivered[0].message).toContain('again after Trace quit');
+    again.chatEvent(bot.chatSessionId, 'done'); await flush(); await flush();
+    expect(delivered).toHaveLength(2); expect(delivered.map((item) => item.message).join('\n')).toContain('{"deploy":"failed"}');
+    // Started again later (a quit called off): nothing more.
+    again.start(); again.stop(); await flush(); expect(delivered).toHaveLength(2);
+    expect(service.store.runs(bot.id).every((run) => run.result === 'queued' || run.details === undefined)).toBe(true);
+  });
+
   it('keeps Stop all channels and quit when a tick was already talking to the runner', async () => {
     const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
     const sent: { size: number; stop: boolean }[] = []; const real = runner.setRoutines;

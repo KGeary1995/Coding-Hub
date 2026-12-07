@@ -54,7 +54,8 @@ or a CLI's configuration is written. At most 20 bots, 20 routines each.
 Run records are kept apart, `bots/runs/<bot id>.json`, newest 200 per bot: `id`, `routineId`, `trigger` (what fired it,
 in words, at most 500 characters), `at` (the time it was due or the event came), `startedAt`, `endedAt`, `where`
 (`chat`, `fresh`, `runner`), `result` (`running`, `done`, `failed`, `skipped`, `missed`, `held`, `limited`), `note`,
-`summary` (the reply's text, at most 4,000 characters) and `usage` (tokens and cost when the CLI reported them).
+`summary` (the reply's text, at most 4,000 characters), `usage` (tokens and cost when the CLI reported them) and, only
+while the run waits, `details` (an event's details, at most 8,000 characters, for a catch-up after a quit: 4.3).
 
 Webhook secrets are in `bot-secrets.json` (mode 0600), not in `bots.json`, so the Bots page and the phone never read
 them: see section 5.3.
@@ -154,6 +155,12 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   4.4), and the computer asleep or off (nothing runs while it sleeps; the first tick after waking catches up).
   Times that pass while a routine, its bot or every bot is paused are not made up: resuming sets `checkedAt` to now,
   as resuming a scheduled job did. `missed` stays only on records made before (and on those an older runner sends).
+- **A quit with runs waiting or going:** a routine's `checkedAt` moves when its run is queued, so the clock would not
+  run it again. The queue is kept in the run records (`queued`, with an event's `details`), and when the next Trace's
+  clock first starts (`reconcile`), each run an earlier Trace left `queued` or `running` (not the runner's) is recorded
+  as interrupted (`skipped` if it had not started, `failed` if it had) and queued once more: a schedule's once per
+  routine, an event's each with its details; not for a bot or routine paused since. A chat run whose chat the runner
+  kept may have finished its turn meanwhile; it is sent again all the same.
 - **Rate limits:** a run whose output reports a rate limit (Claude's `rate_limit` / "usage limit" result, Codex's
   `429` / "rate limit" error, case-insensitive on the run's error text only) is recorded `limited`, and the routine is
   paused for an hour (`pausedUntil`), then tried again by its schedule. A routine run by hand is not paused.
