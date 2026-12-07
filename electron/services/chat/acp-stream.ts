@@ -126,6 +126,12 @@ export class AcpStream implements ChatStream {
   /** `cumulativeUsage`: the session's counters at the last report (a turn's tokens are what they gained since). */
   private counters: Counters | null = null;
   /**
+   * Whether `counters` is where this run's counting starts: so for a new session (its counters start at nothing), and
+   * for a conversation taken up again only once the gateway said its counters (`trace.stats`) or a turn ended. A turn
+   * that ends before then is not counted: its counters hold every earlier turn too.
+   */
+  private baseline: boolean;
+  /**
    * The model that answered this turn (`provider:model`) and the one Hermes fell back to, from its gateway's
    * `session.usage` (gatewayEvent): what the turn's tokens are counted as, rather than the model the session was set to.
    */
@@ -135,7 +141,7 @@ export class AcpStream implements ChatStream {
   private level: BasicLevel;
   /** `model`: a model ID the agent offers ('' keeps its own). `resumeId`: the agent's session to load. */
   private model: string; private parts: { model: string; level: string };
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: AcpOptions, private agent: AcpAgent) { this.level = basicLevel(options.permissions ?? 'ask'); this.model = options.model ?? ''; this.parts = modelParts(this.model); this.run = (options.ids ?? randomUUID)().slice(0, 8); }
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: AcpOptions, private agent: AcpAgent) { this.level = basicLevel(options.permissions ?? 'ask'); this.baseline = !options.resumeId; this.model = options.model ?? ''; this.parts = modelParts(this.model); this.run = (options.ids ?? randomUUID)().slice(0, 8); }
 
   /** The mode the run should be in now; undefined leaves the session's mode as it is. */
   private mode() { return (this.readOnly ? this.agent.modes.ask : this.agent.modes[this.level]) ?? this.startMode; }
@@ -268,10 +274,11 @@ export class AcpStream implements ChatStream {
       const used = record(result.usage); const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
       if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) {
         const reported: Counters = { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) };
-        const tokens = this.agent.cumulativeUsage ? turnGain(reported, this.counters) : reported; if (this.agent.cumulativeUsage) this.counters = reported;
+        const tokens = !this.agent.cumulativeUsage ? reported : this.baseline ? turnGain(reported, this.counters) : null;
+        if (this.agent.cumulativeUsage) { this.counters = reported; this.baseline = true; }
         // The model that answered (Hermes' gateway), else the one the session reports it is on.
         const model = this.answered?.model || this.config.model;
-        this.emit({ type: 'agent-usage', tokens, ...(model ? { model } : {}) });
+        if (tokens) this.emit({ type: 'agent-usage', tokens, ...(model ? { model } : {}) });
       }
       if (response.error) this.emit({ type: 'done', isError: true, error: `${this.agent.name}: ${this.errorText(response)}` });
       else if (stop === 'cancelled') this.emit({ type: 'done', isError: true, error: 'Stopped.' });
@@ -323,7 +330,9 @@ export class AcpStream implements ChatStream {
   gatewayEvent(type: string, payload: Record<string, unknown>) {
     if (type === 'trace.stale') { this.emit({ type: 'notice', text: STALE_GATEWAY }); return; }
     const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
-    if (type === 'trace.stats') { if (this.agent.cumulativeUsage && this.counters === null && !this.turn.busy) this.counters = { input: whole(payload.input_tokens), output: whole(payload.output_tokens), cached: whole(payload.cache_read_tokens), cacheWrite: whole(payload.cache_write_tokens), reasoning: whole(payload.reasoning_tokens) }; return; }
+    // Only counters the gateway really gave (a failed `session.stats` comes as {}), and only before a turn: one asked for
+    // during a turn may hold part of it.
+    if (type === 'trace.stats') { if (this.agent.cumulativeUsage && !this.baseline && !this.turn.busy && typeof payload.input_tokens === 'number') { this.counters = { input: whole(payload.input_tokens), output: whole(payload.output_tokens), cached: whole(payload.cache_read_tokens), cacheWrite: whole(payload.cache_write_tokens), reasoning: whole(payload.reasoning_tokens) }; this.baseline = true; } return; }
     if (type === 'session.usage') {
       if (!this.turn.busy) return;
       const model = text(payload.model).trim(); const provider = text(payload.provider).trim(); const fallback = text(payload.fallback_model).trim();
