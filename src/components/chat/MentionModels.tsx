@@ -20,8 +20,8 @@ export function mentionList(before: string, agents: readonly AgentEntry[], lists
 /**
  * The model list under the message box while an `@Hermes-` is typed at a message's start (docs/hermes.md): the models
  * that agent offers, narrowed by what follows the dash. Up and Down move, Enter or Tab writes the one chosen (as
- * mentionName writes it, so it is read back as that model), Escape closes it. The box is its combobox (`combo`), the list
- * its listbox; the agent's models are asked for once, when the list first opens.
+ * mentionName writes it, so it is read back as that model), Escape closes it. The box stays a textbox and controls the
+ * listbox (`combo`: aria-autocomplete, aria-activedescendant); the agent's models are asked for once, when the list first opens.
  */
 export function useModelMention(text: string, setText: (text: string) => void, input: RefObject<HTMLTextAreaElement | null>) {
   const agents = useAgentStore((state) => state.agents); const lists = useAgentModels((state) => state);
@@ -44,7 +44,8 @@ export function useModelMention(text: string, setText: (text: string) => void, i
     return false;
   };
   const listId = `${id}-models`; const optionId = (index: number) => `${id}-model-${index}`;
-  const combo = { role: 'combobox' as const, 'aria-autocomplete': 'list' as const, 'aria-expanded': open, ...(open ? { 'aria-controls': listId, 'aria-activedescendant': optionId(Math.min(active, options.length - 1)) } : {}),
+  // The box stays a textbox (its name and role are what people and tests find it by): a textbox takes aria-autocomplete and aria-activedescendant.
+  const combo = { 'aria-autocomplete': 'list' as const, ...(open ? { 'aria-controls': listId, 'aria-activedescendant': optionId(Math.min(active, options.length - 1)) } : {}),
     onSelect: (event: React.SyntheticEvent<HTMLTextAreaElement>) => setCaret(event.currentTarget.selectionStart ?? event.currentTarget.value.length) };
   const list = open ? <ul id={listId} className="chat-mention-models" role="listbox" aria-label={`${agent!.look.name}'s models`}>
     {options.map((model, index) => <li key={model} id={optionId(index)} role="option" aria-selected={index === Math.min(active, options.length - 1)} onMouseDown={(event) => { event.preventDefault(); choose(model); }} onMouseEnter={() => setActive(index)}>{model}</li>)}

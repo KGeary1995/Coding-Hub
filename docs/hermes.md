@@ -72,7 +72,7 @@ In a chat's message (desktop), a leading `@Hermes` (its id) or `@HermesAgent` (i
 - Case and punctuation do not matter, and the words must appear in the ID whole and in order: `Opus-5.5` is `…claude-opus-5.5`, never `claude-opus-4-5-5`. A name that ends a model's own name wins (`sonnet-5` is `claude-sonnet-5`, not `claude-sonnet-5-5`).
 - The same model through several providers (Nous Portal, Anthropic, Bedrock) goes to the provider named in the words (`@Hermes-anthropic-opus-5.5`, `@Hermes-bedrock-opus-5.5`), else Nous Portal. Different models are refused with the candidates ("@Hermes-opus could be …"); an unknown name with the closest models. The message stays in the box.
 - Each model is a seat of its own, named "Hermes · Opus 5.5" (the model as typed), which later `@Hermes-Opus-5.5` messages reach; `@Hermes` reaches every Hermes seat (the host now knows a custom seat by its agent id, `TableSeatState.agentId`).
-- After `@Hermes-` at a message's start, the box (a combobox) lists the models what follows the dash narrows to (a listbox; Up and Down, Enter or Tab, Escape). The one chosen is written back so it reads as that model (`mentionName`: `claude-opus-5.5`, or `anthropic-claude-opus-5-5` where a provider is needed).
+- After `@Hermes-` at a message's start, a list under the box (a listbox the box controls with `aria-activedescendant`; the box stays a textbox) shows the models what follows the dash narrows to (Up and Down, Enter or Tab, Escape). The one chosen is written back so it reads as that model (`mentionName`: `claude-opus-5.5`, or `anthropic-claude-opus-5-5` where a provider is needed).
 - The phone sends a message as it is: it reaches seats already at the table, but seats no one (it has no @-seating for any agent).
 
 ## Permissions
