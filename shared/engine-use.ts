@@ -18,5 +18,7 @@ export function enginesInUse(saved?: Partial<Pick<HubPreferences, 'useClaude' | 
 }
 /** Whether this engine is offered: a built-in one only when it is on; a shell or custom agent always. */
 export const engineOffered = (use: EngineUse, engine: string) => !(BUILT_IN_ENGINES as readonly string[]).includes(engine) || use[engine as CLIEngine];
+/** Why a phone, a linked computer or a plugin may not add a channel of this engine here (+ Channel, or a resumed conversation); null when it may. */
+export const engineOffRefusal = (use: EngineUse, engine: string) => engineOffered(use, engine) ? null : `${ENGINE_TITLE[engine as CLIEngine]} is switched off on this computer. Turn it on in Settings → Agents to add its channels.`;
 /** What a channel of a switched-off engine says, on its tile and in its settings. */
 export const engineOffNote = (engine: CLIEngine) => `${ENGINE_TITLE[engine]} is switched off in Settings → Agents. This channel keeps working until you close it.`;

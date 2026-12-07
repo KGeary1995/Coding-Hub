@@ -20,8 +20,8 @@ import { CoachingService } from './services/coaching/service';
 import { LiveCoach } from './services/coaching/live';
 import { HandoffImport } from './services/design/handoff';
 import type { AccountLabel, AccountLabels } from '../shared/accounts';
-import type { ChannelEngine, CLIEngine, CustomChannelConfig } from '../shared/types';
-import { ALL_ENGINES_ON, BUILT_IN_ENGINES, ENGINE_TITLE, engineOffered, enginesInUse } from '../shared/engine-use';
+import type { ChannelEngine, CustomChannelConfig } from '../shared/types';
+import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
 import { CLAUDE_MODELS, modelLabel } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
@@ -811,7 +811,7 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
 function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string): Promise<void> {
   // A phone, a linked computer or a plugin can't add a channel of an engine switched off here (Settings → Agents).
-  if (!engineOffered(engineUse(), engine)) return Promise.reject(new HubError('ENGINE_OFF', `${ENGINE_TITLE[engine as CLIEngine]} is switched off on this computer. Turn it on in Settings → Agents to add its channels.`));
+  const off = engineOffRefusal(engineUse(), engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
   return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}) }); }
 /**
  * A phone resumes a conversation from Session history here: the window adds the channel, as Resume there does. The key
@@ -820,6 +820,8 @@ function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: 
 async function resumeConversation(key: string): Promise<void> {
   const { conversation, directory } = await nativeSessions.execute({ action: 'native-resume', key }) as NativeResume;
   if (conversation.engine === 'hermes') throw new HubError('NATIVE_SESSION', 'Resume a Hermes conversation from Session history on that computer.');
+  // As addChannel: a conversation of an engine switched off here is not resumed into a new channel.
+  const off = engineOffRefusal(engineUse(), conversation.engine); if (off) throw new HubError('ENGINE_OFF', off);
   const label = workflows?.labels().find((item) => item.key === conversation.key)?.name;
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }
