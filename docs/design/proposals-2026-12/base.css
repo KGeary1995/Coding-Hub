@@ -1,0 +1,35 @@
+/* The comparison page itself (not a proposal): neutral, so the three screens are judged on their own. */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: #e4e6e9; color: #1b1d21; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.doc { max-width: 1200px; margin: 0 auto; padding: 40px 24px 24px; }
+.doc h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+.doc p { margin: 0 0 12px; max-width: 80ch; }
+.doc ul { margin: 0 0 12px; padding-left: 20px; }
+.doc a { color: #1846b8; }
+.doc table { border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+.doc td, .doc th { text-align: left; padding: 6px 16px 6px 0; border-bottom: 1px solid #c4c8ce; vertical-align: top; }
+
+.dir { padding: 32px 0 48px; border-top: 1px solid #c4c8ce; }
+.dir-note { max-width: 1200px; margin: 0 auto 24px; padding: 0 24px; }
+.dir-note h2 { font-size: 24px; margin: 0 0 4px; }
+.dir-note .lede { font-size: 16px; margin: 0 0 12px; max-width: 80ch; }
+.swatches { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 12px; padding: 0; list-style: none; }
+.swatches li { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.swatches i { width: 28px; height: 28px; border-radius: 6px; border: 1px solid rgba(0,0,0,.2); display: block; }
+.swatches code { color: #4a4f57; }
+.dir-note .type { font-size: 14px; margin: 0; }
+
+/* Each screen is drawn at its real 1920 x 1080 and scaled to fit the page (script at the end of index.html). */
+.stage { margin: 0 auto 24px; transform-origin: top left; }
+.stage-wrap { overflow: hidden; margin: 0 auto 24px; }
+.screen { width: 1920px; height: 1080px; overflow: hidden; position: relative; }
+.card-wrap { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+.card-label { font-size: 14px; color: #4a4f57; margin: 0 0 8px; }
+
+/* Screenshot mode (?shot=<id>): only that element, at 0,0, unscaled. */
+body.shot { background: transparent; }
+body.shot > :not(.keep) { display: none !important; }
