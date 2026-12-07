@@ -1,6 +1,6 @@
 # Bots
 
-Status: **design, with a first build on branch `feat-bots`** (not released). The owner asked (2026-12-07) for a Bots
+Status: **design, with a first build on branch `feat-bots`, and the owner's decisions of 2026-12-07 (sections 4.3, 4.4, 5.3 and 10) on `feat-bots-2`** (not released). The owner asked (2026-12-07) for a Bots
 feature like Hermes' Bot Mode and xAI's GrokBot, and chose for the first release:
 
 - **(a)** named bots, each with its own permanent chat;
@@ -401,7 +401,7 @@ task is on the board like any other, so they read and move it as before.
 
 ## 11. Built, deferred, unverified
 
-### Built (branch `feat-bots`)
+### Built (branches `feat-bots` and `feat-bots-2`)
 
 | Part | Where | Tests |
 |---|---|---|
