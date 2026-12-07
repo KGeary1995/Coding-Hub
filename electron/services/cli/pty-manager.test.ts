@@ -968,6 +968,9 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     send('first'); expect(() => send('second')).toThrow(expect.objectContaining({ code: 'CHAT_BUSY', message: 'Fake ACP answers one message at a time. Send this once its reply has finished.' }));
     expect(written().filter((line) => line.method === 'session/prompt')).toHaveLength(1);
     answer('session/prompt', { stopReason: 'end_turn' }); send('second'); expect(written().filter((line) => line.method === 'session/prompt')).toHaveLength(2);
+    // Stopped mid-turn, the turn is cancelled before the program is: Hermes runs turns in its gateway, which outlives `hermes acp` (docs/hermes.md).
+    const stopping = manager.stop(1, { sessionId: 'acp1', runId: session.runId }); await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(written().at(-1)).toMatchObject({ method: 'session/cancel', params: { sessionId: 'S1' } }); processes[0].exit({ exitCode: 0 }); await stopping;
     // A terminal-only definition can't be a chat.
     const plain = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch: async () => ({ file: '/bin/agent', args: [], env: {}, status: undefined, name: 'Aider' }), environment: () => ({ PATH: '/bin' }) }); managers.push(plain);
     await expect(plain.start(1, { sessionId: 'acp2', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'aider', model: '', chat: true }, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'AGENT_NO_CHAT' });

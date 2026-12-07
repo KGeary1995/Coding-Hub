@@ -9,7 +9,6 @@ import type { Executable } from '../cli/discovery';
 import { geminiConversationsIn, geminiPermissions } from '../cli/gemini-conversations';
 import { stopProcess } from '../cli/stop-process';
 import { spawnChatProcess, type ChatProcess } from './chat-process';
-import { AcpStream } from './acp-stream';
 import { HERMES_SUGGEST_MODEL } from '../../../shared/hermes';
 
 /**
@@ -27,10 +26,11 @@ import { HERMES_SUGGEST_MODEL } from '../../../shared/hermes';
  * tools) and 12 output, about $0.0014 at API prices; Gemini with Gemini 4 Hydrogen (low) 16,478 input and 194 output
  * (186 thinking), about $0.026. Each about 4 to 5 seconds.
  */
-/** `hermes`: Hermes Agent's chat (docs/hermes.md), asked over its own ACP server (suggestOverAcp). */
+/** `hermes`: Hermes Agent's chat (docs/hermes.md), asked through its one-shot mode (`-z`). */
 export type SuggestEngine = 'codex' | 'gemini' | 'hermes';
+const [HERMES_PROVIDER, HERMES_MODEL] = [HERMES_SUGGEST_MODEL.slice(0, HERMES_SUGGEST_MODEL.indexOf(':')), HERMES_SUGGEST_MODEL.slice(HERMES_SUGGEST_MODEL.indexOf(':') + 1)];
 /** The model each engine's suggestions use, and its name as usage prices it (agy's thinking level is not part of that). */
-export const SUGGEST_MODEL = { codex: { run: 'gpt-6-luna', priced: 'gpt-6-luna' }, gemini: { run: 'gemini-4-hydrogen-low', priced: 'gemini-4-hydrogen' } } as const;
+export const SUGGEST_MODEL = { codex: { run: 'gpt-6-luna', priced: 'gpt-6-luna' }, gemini: { run: 'gemini-4-hydrogen-low', priced: 'gemini-4-hydrogen' }, hermes: { run: HERMES_MODEL, priced: HERMES_SUGGEST_MODEL } } as const;
 /** How much of the person's message and of the reply the model is given (the reply's end, where its next step is). */
 const ASK_PART = 2000; const REPLY_PART = 4000;
 /** A suggestion that takes longer is not waited for. */
@@ -58,8 +58,14 @@ export function suggestionPrompt(ask: string, reply: string): string {
  * run is kept from acting instead: plan mode (a headless run otherwise starts in Auto mode, which edits and runs
  * commands), the terminal sandbox (agy turns it off and asks instead where Windows or Linux has none), and
  * geminiLockedSettings (`own`: the person's saved permissions), so every tool but a read asks, which print mode refuses.
+ * Hermes (docs/hermes.md): its one-shot mode (`-z`, the prompt an argument, the answer alone on stdout) on a model free
+ * on Nous Portal, with only its `todo` toolset (an in-session list: no shell, files, web or MCP tools; `-z` passes no
+ * approvals, so its tools are what keeps it from acting) and `--ignore-rules` (no AGENTS.md, memory or skills: its
+ * memory once led it to the person's project). Its usage comes in `--usage-file`. Over ACP it could not be held so: its
+ * toolsets come only from its config, and a suggestion run there listed the project's files (checked 2026-12-06).
  */
-export function suggestArgs(engine: SuggestEngine, prompt: string, own?: unknown): { args: string[]; stdin: string | null } {
+export function suggestArgs(engine: SuggestEngine, prompt: string, own?: unknown, usageFile = ''): { args: string[]; stdin: string | null } {
+  if (engine === 'hermes') return { args: ['-z', prompt, '-m', HERMES_MODEL, '--provider', HERMES_PROVIDER, '-t', 'todo', '--ignore-rules', '--usage-file', usageFile], stdin: null };
   if (engine === 'codex') return { args: ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-s', 'read-only', '-m', SUGGEST_MODEL.codex.run, '--json', '-'], stdin: prompt };
   return { args: ['-p', prompt, '--output-format', 'json', '--model', SUGGEST_MODEL.gemini.run, '--disable-slash-commands', '--mode', 'plan', '--sandbox', '--settings', geminiLockedSettings(own)], stdin: null };
 }
@@ -77,7 +83,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * its rollouts). agy `-p --output-format json` (1.5.25): one object with `response`, `usage` (input outside the cache,
  * output with thinking) and the `conversation_id` it saved.
  */
-export function readSuggestion(engine: SuggestEngine, output: string): Suggestion & { conversation: string | null } {
+export function readSuggestion(engine: SuggestEngine, output: string, usageFile = ''): Suggestion & { conversation: string | null } {
+  // Hermes' `-z`: the answer alone on stdout; its `--usage-file` report (tokens, model, provider, its session).
+  if (engine === 'hermes') {
+    let report: Record<string, any> = {}; try { report = JSON.parse(usageFile) ?? {}; } catch { /* No report: unknown usage. */ }
+    const used = typeof report.input_tokens === 'number' ? { model: typeof report.model === 'string' && typeof report.provider === 'string' ? `${report.provider}:${report.model}` : SUGGEST_MODEL.hermes.priced, input: count(report.input_tokens), output: count(report.output_tokens), cached: count(report.cache_read_tokens), reasoning: typeof report.reasoning_tokens === 'number' ? count(report.reasoning_tokens) : null } : null;
+    return { text: report.failed === true ? null : cleanSuggestion(output), usage: used, conversation: null };
+  }
   if (engine === 'codex') {
     let text: string | null = null; let usage: SuggestionUsage | null = null;
     for (const line of output.split('\n')) {
@@ -103,7 +115,12 @@ function folder(run?: string) { const dir = path.join(os.tmpdir(), 'trace-sugges
  * `permissions`: the person's saved agy permissions (geminiPermissions), for a Gemini run's locked settings. `find`: the
  * conversations agy names with a folder (geminiConversationsIn).
  */
-export interface SuggestDependencies { spawn?: (file: string, args: string[], options: { cwd: string; env: Record<string, string> }) => ChatProcess; stop?: (child: ChatProcess, exit: Promise<void>) => Promise<unknown>; clean?: (executable: Executable, env: Record<string, string>, conversation: string) => void; timeoutMs?: number; permissions?: () => unknown; find?: (folder: string) => string[] }
+/** `archive`: hides the session Hermes saved for a suggestion (archiveHermes). */
+export interface SuggestDependencies { archive?: (executable: Executable, env: Record<string, string>, folder: string) => void; spawn?: (file: string, args: string[], options: { cwd: string; env: Record<string, string> }) => ChatProcess; stop?: (child: ChatProcess, exit: Promise<void>) => Promise<unknown>; clean?: (executable: Executable, env: Record<string, string>, conversation: string) => void; timeoutMs?: number; permissions?: () => unknown; find?: (folder: string) => string[] }
+/** Archives the session Hermes saved for a suggestion, by its folder, through Hermes itself (`sessions archive`: hidden from its lists, nothing deleted). */
+function archiveHermes(executable: Executable, env: Record<string, string>, dir: string) {
+  execFile(executable.file, [...executable.prefixArgs, 'sessions', 'archive', '--cwd', dir, '--yes', '--include-open'], { cwd: os.tmpdir(), env: suggestEnvironment(env), windowsHide: true, timeout: 30_000 }, () => {});
+}
 /** Deletes the conversation agy saved for a suggestion, through agy itself (`conversations clean`). */
 function cleanGemini(executable: Executable, env: Record<string, string>, conversation: string) {
   execFile(executable.file, [...executable.prefixArgs, 'conversations', 'clean', '-y', conversation], { cwd: folder(), env, windowsHide: true, timeout: 20_000 }, () => {});
@@ -116,13 +133,11 @@ function cleanGemini(executable: Executable, env: Record<string, string>, conver
  * answer) is `done` called once more, with that usage and no text.
  */
 export function suggest(engine: SuggestEngine, executable: Executable, env: Record<string, string>, prompt: string, done: (result: Suggestion | null) => void, dependencies: SuggestDependencies = {}): { cancel(): void } {
-  if (engine === 'hermes') return suggestOverAcp(executable, env, prompt, done, dependencies);
   let finished = false; let dropped = false; let output = ''; let timer: ReturnType<typeof setTimeout> | undefined;
   const finish =(result: Suggestion | null) => { if (finished) return; finished = true; clearTimeout(timer); done(result); };
-  const { args, stdin } = suggestArgs(engine as 'codex' | 'gemini', prompt, engine === 'gemini' ? (dependencies.permissions ?? geminiPermissions)() : undefined);
-  let child: ChatProcess; let workspace: string | undefined;
+  let child: ChatProcess; let workspace: string | undefined; let args: string[] = []; let stdin: string | null = null;
   const leave = () => { if (workspace) try { fs.rmSync(workspace, { recursive: true, force: true }); } catch { /* Still in use: left in the temporary folder. */ } };
-  try { workspace = folder(randomUUID()); child = (dependencies.spawn ?? ((file, list, options) => spawnChatProcess(file, list, options)))(executable.file, [...executable.prefixArgs, ...args], { cwd: workspace, env: { ...suggestEnvironment(env), ...executable.extraEnv } }); }
+  try { workspace = folder(randomUUID()); ({ args, stdin } = suggestArgs(engine, prompt, engine === 'gemini' ? (dependencies.permissions ?? geminiPermissions)() : undefined, path.join(workspace, 'usage.json'))); child = (dependencies.spawn ?? ((file, list, options) => spawnChatProcess(file, list, options)))(executable.file, [...executable.prefixArgs, ...args], { cwd: workspace, env: { ...suggestEnvironment(env), ...executable.extraEnv } }); }
   catch { leave(); finish(null); return { cancel() {} }; }
   let exited!: () => void; const exit = new Promise<void>((resolve) => { exited = resolve; });
   const stop = () => { void (dependencies.stop ?? ((process, ended) => stopProcess(process, ended)))(child, exit).catch(() => {}); };
@@ -131,7 +146,10 @@ export function suggest(engine: SuggestEngine, executable: Executable, env: Reco
   // A conversation agy reports is deleted even when the suggestion was no longer wanted. A run stopped before its answer
   // names none: those agy names with the run's own folder are its, and only those are deleted.
   child.onExit(() => {
-    exited(); const read = readSuggestion(engine as 'codex' | 'gemini', output);
+    let report = ''; if (engine === 'hermes') try { report = fs.readFileSync(path.join(workspace!, 'usage.json'), 'utf8'); } catch { /* Not written. */ }
+    exited(); const read = readSuggestion(engine, output, report);
+    // Hermes saved the run as a session: archived (hidden from its lists, its usage kept for the day's totals).
+    if (engine === 'hermes') (dependencies.archive ?? archiveHermes)(executable, env, workspace!);
     const saved = read.conversation ? [read.conversation] : engine === 'gemini' ? (dependencies.find ?? geminiConversationsIn)(workspace!) : [];
     for (const conversation of saved) (dependencies.clean ?? cleanGemini)(executable, env, conversation);
     leave();
@@ -143,41 +161,3 @@ export function suggest(engine: SuggestEngine, executable: Executable, env: Reco
   return { cancel() { if (finished) return; dropped = true; finish(null); stop(); } };
 }
 
-/**
- * A Hermes chat's suggestion (docs/hermes.md): Hermes' own ACP server (`executable` is its chat's program with its `acp`
- * arguments), in an empty folder of the run's own, on a model free on Nous Portal (HERMES_SUGGEST_MODEL; a sign-in that
- * does not offer it gets none, and Trace never picks a paid one), in its `default` mode, read-only (setReadOnly), with no
- * MCP servers of Trace's, and every request it makes declined. Only the prompt goes in. Its tokens are the prompt
- * response's `usage`; Hermes also writes them to its state.db, which the day's totals read, so DayUsage is not told
- * again. The session Hermes saved is then archived (`hermes sessions archive --cwd <folder> --yes`: hidden from its
- * lists, its usage kept), so suggestions do not fill the person's Hermes history.
- */
-export function suggestOverAcp(executable: Executable, env: Record<string, string>, prompt: string, done: (result: Suggestion | null) => void, dependencies: SuggestDependencies & { archive?: (folder: string) => void; model?: string } = {}): { cancel(): void } {
-  let finished = false; let timer: ReturnType<typeof setTimeout> | undefined; let text = ''; let usage: SuggestionUsage | null = null; let model = dependencies.model ?? HERMES_SUGGEST_MODEL;
-  const finish = (result: Suggestion | null) => { if (finished) return; finished = true; clearTimeout(timer); done(result); stop(); };
-  let child: ChatProcess; let workspace: string;
-  try { workspace = folder(randomUUID()); child = (dependencies.spawn ?? ((file, list, options) => spawnChatProcess(file, list, options)))(executable.file, executable.prefixArgs, { cwd: workspace, env: { ...suggestEnvironment(env), ...executable.extraEnv } }); }
-  catch { finish(null); return { cancel() {} }; }
-  let exited!: () => void; const exit = new Promise<void>((resolve) => { exited = resolve; }); let stopped = false;
-  function stop() { if (stopped) return; stopped = true; void (dependencies.stop ?? ((process, ended) => stopProcess(process, ended)))(child, exit).catch(() => {}); }
-  const stream = new AcpStream((line) => child.write(line), (event) => {
-    if (event.type === 'permission') { stream.answer(event.requestId, false); return; }
-    if (event.type === 'ready' && event.model) model = event.model;
-    if (event.type === 'assistant') text += event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('');
-    if (event.type === 'agent-usage' && event.tokens) usage = { model: event.model ?? model, input: event.tokens.input, output: event.tokens.output, cached: event.tokens.cached, reasoning: event.tokens.reasoning };
-    if (event.type === 'done') finish(event.isError ? (usage ? { text: null, usage } : null) : { text: cleanSuggestion(text), usage });
-  }, { cwd: workspace, model, permissions: 'ask' }, { name: 'Hermes', prefix: 'suggest', modes: { ask: 'default' }, mcpServers: [] });
-  stream.setReadOnly(true);
-  child.onData((data) => stream.push(data));
-  child.onExit(() => {
-    exited(); stream.close(); finish(usage ? { text: null, usage } : null);
-    // Its program without its ACP argument (Hermes' is `acp`, last): any other shape is not Hermes', and nothing is archived.
-    const program = executable.prefixArgs.at(-1) === 'acp' ? executable.prefixArgs.slice(0, -1) : null;
-    const leave = () => { try { fs.rmSync(workspace, { recursive: true, force: true }); } catch { /* Left in the temporary folder. */ } };
-    if (!program) { leave(); return; }
-    (dependencies.archive ?? ((dir) => execFile(executable.file, [...program, 'sessions', 'archive', '--cwd', dir, '--yes', '--include-open'], { cwd: os.tmpdir(), env: suggestEnvironment(env), windowsHide: true, timeout: 30_000 }, leave)))(workspace);
-  });
-  timer = setTimeout(() => finish(usage ? { text: null, usage } : null), dependencies.timeoutMs ?? SUGGEST_TIMEOUT_MS); timer.unref?.();
-  stream.start(); stream.send(prompt, []);
-  return { cancel() { finish(null); } };
-}

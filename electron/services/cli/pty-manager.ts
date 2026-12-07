@@ -470,8 +470,8 @@ export class PtyManager {
         if (chat && !acp) throw new HubError('AGENT_NO_CHAT', `${launch.name} can’t run as a chat: its definition has no acp arguments.`);
         if (chat) level = launch.level ?? 'ask';
         env = { ...launch.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
-        // Hermes Agent's chat (docs/hermes.md) gets suggested replies from its own ACP server, as Codex and Gemini from theirs; never its side questions.
-        if (chat && request.config.agentId === HERMES_ID && !isSideConfig(request.config)) oneShot = { engine: 'hermes', executable: { file, prefixArgs: args, extraEnv: {}, displayPath: file }, env: launch.env };
+        // Hermes Agent's chat (docs/hermes.md) gets suggested replies from its one-shot mode, as Codex and Gemini from theirs (its program: the chat's arguments without `acp`); never its side questions.
+        if (chat && request.config.agentId === HERMES_ID && !isSideConfig(request.config) && args.at(-1) === 'acp') oneShot = { engine: 'hermes', executable: { file, prefixArgs: args.slice(0, -1), extraEnv: {}, displayPath: file }, env: launch.env };
       } else if (request.config.engine === 'shell') {
         // A plain terminal: no agent discovery, flags, rules, usage or memory, and its output is not recorded.
         const sudo = process.platform === 'win32' && existsSync(windowsSudoPath(baseEnvironment)) ? await (this.dependencies.sudoMode ?? windowsSudoMode)() : 0;
@@ -1050,6 +1050,9 @@ export class PtyManager {
       if (!ended) { run.stopping = null; throw new HubError('STOP_FAILED', 'The channel did not stop. Its program may still be running in the background runner.'); }
       return;
     }
+    // A custom agent's chat turn may outlive its program: Hermes Agent runs ACP turns in its gateway process, and one went on
+    // for minutes after `hermes acp` was stopped (checked 2026-12-06; docs/hermes.md). Its turn is cancelled first.
+    if (run.chat && run.session.engine === 'custom' && !run.finished) { try { run.chat.interrupt(); } catch { /* Stopped below anyway. */ } await new Promise((resolve) => setTimeout(resolve, 300)); }
     try { if (await stopProcess(run.pty, run.exit, jobs ? { ...this.dependencies.stopDependencies, endJob: (pid) => jobs.kill(pid) } : this.dependencies.stopDependencies)) this.finish(run, 130); }
     catch (error) { run.stopping = null; throw error; }
     finally { if (jobs && run.finished) void jobs.drop(run.pty.pid); }

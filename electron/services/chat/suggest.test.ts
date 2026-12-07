@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ChatProcess } from './chat-process';
-import { readSuggestion, suggest, suggestArgs, suggestionPrompt, suggestOverAcp, SUGGEST_MODEL } from './suggest';
+import { readSuggestion, suggest, suggestArgs, suggestionPrompt, SUGGEST_MODEL } from './suggest';
 import type { Suggestion } from './suggest';
 
 /** What the one-shot runs printed, recorded 2026-12-06 (codex-cli 0.171.0 `exec --json`, agy 1.5.25 `-p --output-format json`). */
@@ -100,19 +100,20 @@ describe('suggested replies Trace asks for (Codex, Gemini)', () => {
   });
 });
 
-describe('a Hermes chat’s suggested reply, over its own ACP server (docs/hermes.md)', () => {
-  const FIXTURE = path.join(__dirname, '../../../scripts/fixtures/acp-agent.cjs');
-  it('asks the model read-only in an empty folder with no MCP servers of Trace’s, takes its line, and archives the session it saved', async () => {
-    const log = path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'trace-suggest-log-')), 'received.log'); const archived: string[] = [];
-    const result = await new Promise<Suggestion | null>((resolve) => { suggestOverAcp({ file: process.execPath, prefixArgs: [FIXTURE, 'acp'], extraEnv: {}, displayPath: 'node' }, { ...process.env, ACP_FIXTURE_LOG: log, CODING_HUB_MEMORY_KEY: 'k' } as Record<string, string>, 'Run the tests next?', resolve, { model: 'fx-small', archive: (dir) => archived.push(dir) }); });
-    expect(result).toEqual({ text: 'ACP default fx-small got: Run the tests next? (mcp: none)', usage: null });
-    const received = fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
-    expect(received.find((item) => item.method === 'session/new')!.params).toMatchObject({ mcpServers: [] }); expect(String(received.find((item) => item.method === 'session/new')!.params.cwd)).toMatch(/trace-suggest/);
-    expect(received.filter((item) => item.method === 'session/prompt')).toHaveLength(1);
-    await vi.waitFor(() => expect(archived).toHaveLength(1)); expect(archived[0]).toMatch(/trace-suggest/);
+/** The usage report `hermes -z … --usage-file` wrote (Hermes Agent 0.23.6, 2026-12-06), shortened. */
+const HERMES_REPORT = JSON.stringify({ estimated_cost_usd: 0, input_tokens: 9202, output_tokens: 374, cache_read_tokens: 3328, cache_write_tokens: 0, reasoning_tokens: 165, total_tokens: 9576, api_calls: 4, model: 'upstage/solar-mini-4-5:free', provider: 'nous', session_id: 'local-da874aef', completed: true, failed: false });
+describe('a Hermes chat’s suggested reply, from its one-shot mode (docs/hermes.md)', () => {
+  it('runs -z on the free model with only its todo toolset and no rules or memory, and reads its usage report', () => {
+    expect(suggestArgs('hermes', 'PROMPT', undefined, '/tmp/run/usage.json')).toEqual({ args: ['-z', 'PROMPT', '-m', 'upstage/solar-mini-4-5:free', '--provider', 'nous', '-t', 'todo', '--ignore-rules', '--usage-file', '/tmp/run/usage.json'], stdin: null });
+    expect(SUGGEST_MODEL.hermes).toEqual({ run: 'upstage/solar-mini-4-5:free', priced: 'nous:upstage/solar-mini-4-5:free' });
+    expect(readSuggestion('hermes', 'Run the parser tests next.\n', HERMES_REPORT)).toEqual({ text: 'Run the parser tests next.', usage: { model: 'nous:upstage/solar-mini-4-5:free', input: 9202, output: 374, cached: 3328, reasoning: 165 }, conversation: null });
+    expect(readSuggestion('hermes', 'Partial', JSON.stringify({ input_tokens: 5, output_tokens: 0, failed: true }))).toMatchObject({ text: null, usage: { input: 5 } }); expect(readSuggestion('hermes', 'x', '')).toMatchObject({ usage: null });
   });
-  it('gives no suggestion when the sign-in does not offer the free model (Trace never picks a paid one)', async () => {
-    const result = await new Promise<Suggestion | null>((resolve) => { suggestOverAcp({ file: process.execPath, prefixArgs: [FIXTURE], extraEnv: {}, displayPath: 'node' }, process.env as Record<string, string>, 'Next?', resolve, { archive: () => {} }); });
-    expect(result).toBeNull();
+  it('runs in an empty folder of its own, and archives the session Hermes saved for it', async () => {
+    const script = "const a = process.argv; const f = a[a.indexOf('--usage-file') + 1]; require('fs').writeFileSync(f, " + JSON.stringify(HERMES_REPORT) + "); console.log('Commit it next.')";
+    const archived: string[] = [];
+    const result = await new Promise<Suggestion | null>((resolve) => { suggest('hermes', { file: process.execPath, prefixArgs: ['-e', script, '--'], extraEnv: {}, displayPath: 'node' }, process.env as Record<string, string>, 'PROMPT', resolve, { archive: (_executable, _env, folder) => archived.push(folder) }); });
+    expect(result).toEqual({ text: 'Commit it next.', usage: expect.objectContaining({ input: 9202, model: 'nous:upstage/solar-mini-4-5:free' }), conversation: null });
+    expect(archived).toHaveLength(1); expect(archived[0]).toMatch(/trace-suggest/); expect(fs.existsSync(archived[0])).toBe(false);
   });
 });
