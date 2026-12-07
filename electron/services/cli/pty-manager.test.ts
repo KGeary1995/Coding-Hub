@@ -1018,6 +1018,11 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     // Stopped mid-turn, the turn is cancelled before the program is: Hermes runs turns in its gateway, which outlives `hermes acp` (docs/hermes.md).
     const stopping = manager.stop(1, { sessionId: 'acp1', runId: session.runId }); await new Promise((resolve) => setTimeout(resolve, 50));
     expect(written().at(-1)).toMatchObject({ method: 'session/cancel', params: { sessionId: 'S1' } }); processes[0].exit({ exitCode: 0 }); await stopping;
+    // A side question on it opens a copy of its session (session/fork), not a new session without its conversation.
+    await manager.start(1, { sessionId: 'acp-side', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'fake-acp', model: '', chat: true, forkOf: 'S1' }, cols: 80, rows: 24 });
+    const side = () => processes[1].write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id?: number; method?: string; params?: Record<string, unknown> });
+    processes[1].data(JSON.stringify({ jsonrpc: '2.0', id: side()[0].id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {} } } } }) + '\n');
+    expect(side().map((line) => line.method)).toEqual(['initialize', 'session/fork']); expect(side()[1].params).toMatchObject({ sessionId: 'S1' });
     // A terminal-only definition can't be a chat.
     const plain = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch: async () => ({ file: '/bin/agent', args: [], env: {}, status: undefined, name: 'Aider' }), environment: () => ({ PATH: '/bin' }) }); managers.push(plain);
     await expect(plain.start(1, { sessionId: 'acp2', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'aider', model: '', chat: true }, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'AGENT_NO_CHAT' });

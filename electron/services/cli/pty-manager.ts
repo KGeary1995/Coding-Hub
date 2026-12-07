@@ -638,7 +638,7 @@ export class PtyManager {
    * journal (chat-tape.ts). `journal`: such a chat taken up again; it is replayed instead of started, and the result is
    * what the window needs (Replayed), or why it could not be (ReplayFailure). Otherwise null.
    */
-  private attachChat(run: ManagedRun, child: ChatProcess, protocol: { codex?: CodexThreadOptions; gemini?: { cwd: string; model: string; resumeId?: string }; acp?: { cwd: string; model: string; resumeId?: string; agent: AcpAgent } }, permissions: PermissionLevel, kept?: { seed: string; note: (bytes: Buffer) => void }, journal?: JournalEntry[]): Replayed | ReplayFailure | null {
+  private attachChat(run: ManagedRun, child: ChatProcess, protocol: { codex?: CodexThreadOptions; gemini?: { cwd: string; model: string; resumeId?: string }; acp?: { cwd: string; model: string; resumeId?: string; forkOf?: string; agent: AcpAgent } }, permissions: PermissionLevel, kept?: { seed: string; note: (bytes: Buffer) => void }, journal?: JournalEntry[]): Replayed | ReplayFailure | null {
     const { sessionId, runId } = run.session;
     const tape = kept ? run.tape = new ChatTape(kept.note) : undefined;
     const write = (line: string) => { if (tape?.captured(line)) return; try { child.write(line); } catch { /* Exited. */ } };
@@ -678,7 +678,7 @@ export class PtyManager {
       if (event.type === 'done' && !event.isError) this.suggestFor(run);
     };
     const ids = kept ? seededIds(kept.seed) : undefined;
-    const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers);
+    const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), ...(protocol.acp.forkOf ? { forkOf: protocol.acp.forkOf } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers);
     const stream = tape ? tape.wrap(inner) : inner;
     run.chat = stream;
     const listen = () => {
