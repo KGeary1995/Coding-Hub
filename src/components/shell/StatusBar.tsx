@@ -57,7 +57,8 @@ export function jumpToChannel(id: string) {
   });
 }
 
-const SHORT: Record<string, string> = { Session: '5h', Week: 'wk' };
+/** Nous Portal's usage windows (docs/hermes.md) include a day's: shown in the bar as Claude's 5-hour one is. */
+const SHORT: Record<string, string> = { Session: '5h', Day: 'day', Week: 'wk' };
 /** A limit's meter in the bar: the engine's colour with room, then the colours its number turns (shell.css). */
 const METER = { ok: '', warning: 'limit', critical: 'danger' } as const;
 /**
@@ -113,7 +114,7 @@ function PlanLimitCells() {
     const kept = shown.findIndex((window) => window.usedPercent === worst);
     const warnings = accountWarnings(all, inUse); const EngineIcon = ENGINE_ICONS[engine === 'hermes' ? 'custom' : engine];
     // When each reading was taken, and first of all that the last check failed: the numbers then are that old.
-    const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · checked ${clock(item.checkedAt)}\n${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}`).join('\n\n');
+    const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · checked ${clock(item.checkedAt)}\n${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}${item.credit ? `\n  ${item.credit} credit left` : ''}${item.note ? `\n  ${item.note}` : ''}`).join('\n\n');
     return <button key={engine} className={`tr-sb-cell tr-sb-plan ${stale ? 'stale' : ''}`} title={title} onClick={() => useWorkspaceStore.getState().setView('usage')}>
       {/* The engine's own mark, as on its tiles: a shape as well as a colour, so the chip still says whose limits these are when its name has left. */}
       <EngineIcon className={`tr-sb-engine tr-state ${engine}`} size={12} aria-hidden="true" /><span className="tr-sb-plan-name">{PLAN_NAME[engine]}</span>

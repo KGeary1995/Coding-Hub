@@ -1230,14 +1230,14 @@ describe('suggested replies (1.60)', () => {
 });
 
 describe('stopping Hermes Agent, whose turns run in its gateway (docs/hermes.md)', () => {
-  function hermes(turnEndMilliseconds = 5000) {
+  function hermes(turnEndMilliseconds = 5000, extra: Partial<ConstructorParameters<typeof PtyManager>[1]> = {}) {
     const processes: FakePty[] = []; const terminals: FakePty[] = []; const turns: [string, boolean][] = []; const cancelled: string[][] = [];
     const agent = { name: 'Hermes Agent', prefix: 'acp', modes: { ask: 'default' }, mcpServers: [] };
     const customLaunch = vi.fn(async (_agent: unknown, config: { chat?: boolean }) => ({ file: '/bin/hermes', args: config.chat ? ['acp'] : ['chat', '--cli'], env: { PATH: '/bin' }, status: { osc: true }, name: 'Hermes Agent', ...(config.chat ? { chat: agent } : {}), level: 'ask' as const }));
     const manager = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch, environment: () => ({ PATH: '/bin' }), turnEndMilliseconds,
       hermesTurn: (id, running) => turns.push([id, running]), cancelHermes: (ids) => cancelled.push(ids),
       spawn: () => { const pty = new FakePty(); terminals.push(pty); return pty as unknown as IPty; },
-      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; }, ...extra });
     managers.push(manager);
     const chat = async (sessionId: string) => {
       const session = await manager.start(1, { sessionId, cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'hermes', model: '', chat: true }, cols: 80, rows: 24 });
@@ -1261,6 +1261,15 @@ describe('stopping Hermes Agent, whose turns run in its gateway (docs/hermes.md)
     const { manager, cancelled, chat } = hermes(50); const first = await chat('h2');
     await manager.stop(1, { sessionId: 'h2', runId: first.session.runId }); expect(cancelled).toEqual([['local-abc']]); expect(first.pty.kill).toHaveBeenCalled();
     const second = await chat('h3'); second.pty.exit({ exitCode: 1 }); expect(cancelled).toEqual([['local-abc'], ['local-abc']]);
+  });
+  it('watches a Hermes chat’s session in the gateway once it is open, counts a turn as the model that answered, and stops watching when it ends', async () => {
+    const watched: string[] = []; const closed: string[] = []; let listener: ((type: string, payload: Record<string, unknown>) => void) | undefined; const usage: unknown[] = [];
+    const { chat } = hermes(5000, { watchHermes: (id, given) => { watched.push(id); listener = given; return { close: () => closed.push(id) }; }, onAgentUsage: (_runId, event) => usage.push(event) });
+    const { pty, answer } = await chat('h4'); expect(watched).toEqual(['local-abc']);
+    listener!('session.usage', { model: 'openai/gpt-5.5', provider: 'nous', fallback_model: null }); await new Promise((resolve) => setTimeout(resolve, 0));
+    answer('session/prompt', { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2 } }); await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(usage).toEqual([expect.objectContaining({ type: 'agent-usage', model: 'nous:openai/gpt-5.5' })]);
+    pty.exit({ exitCode: 0 }); expect(closed).toEqual(['local-abc']);
   });
   it('sends a Hermes terminal mid-turn Ctrl+C before ending it, and one at rest nothing', async () => {
     const { manager, terminals } = hermes(50); const ESC = String.fromCharCode(27); const BEL = String.fromCharCode(7);

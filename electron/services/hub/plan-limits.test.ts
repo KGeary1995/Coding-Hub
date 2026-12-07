@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { CLAUDE_USAGE_ARGS, inBatches, PlanLimitsService, readClaudeLimits, readCodexLimits, readGeminiLimits, readHermesLimits } from './plan-limits';
+import { CLAUDE_USAGE_ARGS, inBatches, PlanLimitsService, readClaudeLimits, readCodexLimits, readGeminiLimits, readHermesLimits, readNousLimits } from './plan-limits';
+import { ACCOUNT_USAGE, ATTACH, BILLING_WINDOWS, DESCRIBE } from '../chat/fixtures/hermes-gateway-0.23.6';
 /** Each read starts real processes standing in for the CLIs: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -108,7 +109,7 @@ describe('Hermes Agent’s plan limits (docs/hermes.md)', () => {
     const windows = JSON.stringify({ provider: 'anthropic', plan: 'Max', windows: [{ label: 'Current week', used_percent: 38, resets_at: '2026-12-12T14:59:59Z' }], unavailable_reason: null });
     expect(await readHermesLimits(fake(`process.argv.slice(-2).join(' ') === 'usage --json' && console.log(${JSON.stringify(windows)})`), {})).toMatchObject({ engine: 'hermes', windows: [{ label: 'Current week', usedPercent: 38 }], plan: 'Max', error: null });
     const none = await readHermesLimits(fake(`console.error("No account usage available for provider 'nous': the provider has no usage endpoint."); process.exit(1)`), {});
-    expect(none).toMatchObject({ windows: [], failed: false, error: "Hermes' provider (nous) has no usage endpoint, so Trace cannot show its limits. Nous Portal's credits show in a Hermes chat with /usage." });
+    expect(none).toMatchObject({ windows: [], failed: false, error: "Hermes' provider (nous) has no usage endpoint, so Trace cannot show its limits." });
     expect(await readHermesLimits(fake(`process.exit(3)`), {})).toMatchObject({ windows: [], failed: true, error: 'Hermes did not report usage limits.' });
     // Whatever else Hermes prints on stderr (a traceback, a path, a token in an error) never reaches the window or the phone.
     expect(await readHermesLimits(fake(`console.error('Traceback: C:\\\\Users\\\\someone\\\\.hermes\\\\auth.json token=abc'); process.exit(1)`), {})).toMatchObject({ windows: [], failed: true, error: 'Hermes did not report usage limits.' });
@@ -116,7 +117,25 @@ describe('Hermes Agent’s plan limits (docs/hermes.md)', () => {
   it('is checked only when its agent is turned on here', async () => {
     const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => null);
     expect(await service.refresh(true)).toEqual([]);
-    const on = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => fake(`console.log(${JSON.stringify(JSON.stringify({ provider: 'openrouter', windows: [{ label: 'Credits', used_percent: 12 }] }))})`));
+    const on = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => fake(`console.log(${JSON.stringify(JSON.stringify({ provider: 'openrouter', windows: [{ label: 'Credits', used_percent: 12 }] }))})`), () => null, async () => null);
     expect(await on.refresh(true)).toEqual([expect.objectContaining({ engine: 'hermes', windows: [{ label: 'Credits', usedPercent: 12, resets: null }] })]);
+  });
+  it('adds Nous Portal’s plan from the gateway, asking about the newest Hermes chat open here', async () => {
+    const asked: [string | null][] = [];
+    const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => fake(`console.error("No account usage available for provider 'nous': the provider has no usage endpoint."); process.exit(1)`), () => 'local-chat', async (_program, _env, session) => { asked.push([session]); return { plan: 'Hermes Plus', windows: [{ label: 'Day', usedPercent: 8, resets: null }], credit: '$7.50', reason: null }; });
+    expect(await service.refresh(true)).toEqual([expect.objectContaining({ engine: 'hermes', account: 'Default', plan: 'Nous Portal · Hermes Plus', windows: [{ label: 'Day', usedPercent: 8, resets: null }], credit: '$7.50', error: null })]);
+    expect(asked).toEqual([['local-chat']]);
+  });
+  it('reads billing.state and the open chat’s account usage over an attach ticket, and never starts a gateway', async () => {
+    const calls: string[] = []; let closed = false; let attached = 0;
+    const open = async () => ({ rpc: async (method: string) => { calls.push(method); return method === 'runtime.describe' ? DESCRIBE : method === 'billing.state' ? BILLING_WINDOWS : method === 'session.account_usage' ? ACCOUNT_USAGE : {}; }, close: () => { closed = true; } });
+    const reading = await readNousLimits(fake(''), {}, 'local-chat', { attach: async () => { attached++; return JSON.stringify(ATTACH); }, open });
+    expect(reading).toMatchObject({ plan: 'Hermes Plus', credit: '$26.00' }); expect(reading?.windows.map((window) => window.label)).toEqual(['Day', 'Week', 'Month', 'Credits']);
+    expect(calls).toEqual(['runtime.describe', 'billing.state', 'session.account_usage']); expect(closed).toBe(true); expect(attached).toBe(1);
+    // No gateway runs: nothing, and nothing dialled.
+    expect(await readNousLimits(fake(''), {}, null, { attach: async () => JSON.stringify({ state: 'absent' }), open: async () => { throw new Error('dialled'); } })).toBeNull();
+    // An older gateway without billing.state: the credit bars.
+    const older = await readNousLimits(fake(''), {}, null, { attach: async () => JSON.stringify(ATTACH), open: async () => ({ rpc: async (method: string) => { if (method === 'billing.state') throw new Error('Method not found'); return method === 'usage.bars' ? { ok: true, available: false } : DESCRIBE; }, close: () => {} }) });
+    expect(older).toBeNull();
   });
 });

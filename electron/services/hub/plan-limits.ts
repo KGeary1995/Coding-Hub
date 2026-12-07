@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import os from 'node:os';
-import { codexWindows, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, type PlanLimits } from '../../../shared/plan-limits';
+import { codexWindows, hermesNoEndpoint, hermesReadings, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, type NousReading, type PlanLimits } from '../../../shared/plan-limits';
+import { openGateway, type HermesGatewayDependencies } from '../chat/hermes-gateway';
 import type { ClaudeAccountProfile } from '../../../shared/accounts';
 import { findExecutable, GEMINI_USAGE_ARGS, GEMINI_USAGE_COMMAND, closeInput, freshHostEnvironment, probeCLI, probeDirectory, type Executable } from '../cli/discovery';
 import { ALL_ENGINES_ON, type EngineUse } from '../../../shared/engine-use';
@@ -46,7 +47,7 @@ export async function readGeminiLimits(executable: Executable, env: Record<strin
  * Hermes Agent's `hermes usage --json` (docs/hermes.md): the limits of the provider its model runs through, fetched from
  * that provider's own usage endpoint, no model request and no session. Hermes 0.23.6 has one for Codex, Anthropic (OAuth)
  * and OpenRouter (credits); Nous Portal, AWS Bedrock and `auto` have none, which it says on stderr with exit code 1, and
- * that is a fact about the account, not a failed check. Nous Portal's credits show only inside a Hermes session (`/usage`).
+ * that is a fact about the account, not a failed check. Nous Portal's plan is read from Hermes' gateway (readNousLimits).
  */
 export function readHermesLimits(executable: Executable, env: Record<string, string>): Promise<PlanLimits> {
   const checkedAt = new Date().toISOString();
@@ -56,10 +57,32 @@ export function readHermesLimits(executable: Executable, env: Record<string, str
       if (read?.windows.length) return resolve({ engine: 'hermes', account: 'Default', windows: read.windows, plan: read.plan ?? (read.provider ? read.provider : null), checkedAt, error: null });
       // stderr is only matched, never shown: it may hold a traceback with paths, and this text goes to the window and the phone.
       const said = String(stderr); const none = /no usage endpoint/i.test(said); const provider = /provider '([a-z][a-z0-9_-]{0,39})'/i.exec(said)?.[1];
-      resolve({ engine: 'hermes', account: 'Default', windows: [], plan: null, checkedAt, error: read ? read.reason ?? 'Hermes reported no usage limits for its provider.' : none ? `Hermes' provider${provider ? ` (${provider})` : ''} has no usage endpoint, so Trace cannot show its limits. Nous Portal's credits show in a Hermes chat with /usage.` : error?.killed ? 'Hermes did not answer hermes usage in time.' : 'Hermes did not report usage limits.', failed: !read && !none });
+      resolve({ engine: 'hermes', account: 'Default', windows: [], plan: null, checkedAt, error: read ? read.reason ?? 'Hermes reported no usage limits for its provider.' : none ? hermesNoEndpoint(provider ?? null) : error?.killed ? 'Hermes did not answer hermes usage in time.' : 'Hermes did not report usage limits.', failed: !read && !none });
     });
     closeInput(child);
   });
+}
+
+/**
+ * Nous Portal's plan and credit through Hermes' gateway (docs/hermes.md, Nous Portal): `billing.state` (no session needed;
+ * `usage.bars` when that is refused) and, for the newest Hermes chat open here (`session`), `session.account_usage`, the
+ * same account in numbers. No model request. Hermes' programmatic-integration.md (0.23.6) lists both as answered for an
+ * attach ticket (it carries the full interactive grant); checked live 2026-12-07. Trace never starts a gateway for this:
+ * with none running (no Hermes open), null, and Usage says when it shows.
+ */
+export async function readNousLimits(executable: Executable, env: Record<string, string>, session: string | null, dependencies: HermesGatewayDependencies = {}): Promise<NousReading | null> {
+  let connection: { close(): void } | null = null; let timer: ReturnType<typeof setTimeout> | undefined;
+  const work = async () => {
+    const opened = await openGateway(executable, env, dependencies); if (!opened || opened === 'absent') return null; connection = opened.connection;
+    const billing = await opened.connection.rpc('billing.state', {}).catch(() => null);
+    // An older gateway without `billing.state`: the credit bars alone (`usage.bars`, which says whether Nous is signed in by `available`).
+    const bars = billing && billing.ok !== false ? null : await opened.connection.rpc('usage.bars', {}).catch(() => ({} as Record<string, unknown>));
+    const state = bars ? { logged_in: bars.available === true, usage: bars } : billing;
+    const account = session ? await opened.connection.rpc('session.account_usage', { session_id: session }).catch(() => null) : null;
+    return parseNousBilling(state, account ?? undefined);
+  };
+  try { return await Promise.race([work().catch(() => null), new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), dependencies.timeoutMs ?? 30_000); })]); }
+  finally { clearTimeout(timer); (connection as { close(): void } | null)?.close(); }
 }
 
 /** Codex's app server: `account/rateLimits/read` after the initialize handshake; no model request. */
@@ -117,7 +140,8 @@ export class PlanLimitsService {
    * without a restart. `inUse`: the engines the person uses (Settings → Agents); one switched off is not run at all.
    */
   /** `hermes`: Hermes Agent's program when its ready-made agent is added and turned on here (null otherwise: never run). */
-  constructor(private profiles: () => ClaudeAccountProfile[], private profileEnvironment: (base: Record<string, string>, id?: string) => Record<string, string>, private environment: () => Record<string, string> | Promise<Record<string, string>> = freshHostEnvironment, private concurrency = 2, private defaultName: () => string | null = () => null, private inUse: () => EngineUse = () => ALL_ENGINES_ON, private hermes: (env: Record<string, string>) => Promise<Executable | null> = async () => null) {}
+  /** `hermesSession`: the newest Hermes chat session open here, whose account usage Nous Portal's reading adds (readNousLimits). `nous`: that reading (tests replace it). */
+  constructor(private profiles: () => ClaudeAccountProfile[], private profileEnvironment: (base: Record<string, string>, id?: string) => Record<string, string>, private environment: () => Record<string, string> | Promise<Record<string, string>> = freshHostEnvironment, private concurrency = 2, private defaultName: () => string | null = () => null, private inUse: () => EngineUse = () => ALL_ENGINES_ON, private hermes: (env: Record<string, string>) => Promise<Executable | null> = async () => null, private hermesSession: () => string | null = () => null, private nous: typeof readNousLimits = readNousLimits) {}
   current() { return this.latest; }
   refresh(force = false): Promise<PlanLimits[]> {
     if (this.reading) return this.reading;
@@ -137,8 +161,9 @@ export class PlanLimitsService {
         for (const profile of profiles) accounts.push(async () => (await guarded('claude', profile.name, 'Claude Code', () => readClaudeLimits(claude, this.profileEnvironment(env, profile.id), profile.name)))!);
       }
       const [codex, gemini, hermes] = await Promise.all([find('codex'), find('gemini'), this.hermes(env).catch(() => null)]);
-      const [claudeLimits, codexLimits, geminiLimits, hermesLimits] = await Promise.all([inBatches(accounts, this.concurrency), codex ? guarded('codex', 'Default', 'Codex', () => readCodexLimits(codex, env)) : null, gemini ? guarded('gemini', 'Default', 'Gemini', () => readGeminiLimits(gemini, env)) : null, hermes ? guarded('hermes', 'Default', 'Hermes', () => readHermesLimits(hermes, env)) : null]);
-      this.latest = [...claudeLimits, ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : []), ...(hermesLimits ? [hermesLimits] : [])];
+      let session: string | null = null; try { session = this.hermesSession(); } catch { /* None. */ }
+      const [claudeLimits, codexLimits, geminiLimits, hermesLimits, nous] = await Promise.all([inBatches(accounts, this.concurrency), codex ? guarded('codex', 'Default', 'Codex', () => readCodexLimits(codex, env)) : null, gemini ? guarded('gemini', 'Default', 'Gemini', () => readGeminiLimits(gemini, env)) : null, hermes ? guarded('hermes', 'Default', 'Hermes', () => readHermesLimits(hermes, env)) : null, hermes ? this.nous(hermes, env, session).catch(() => null) : null]);
+      this.latest = [...claudeLimits, ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : []), ...(hermes ? hermesReadings(hermesLimits, nous) : [])];
       return this.latest;
     })().catch((error: unknown) => { this.last = 0; throw error; }).finally(() => { this.reading = null; });
     return this.reading;

@@ -204,6 +204,8 @@ interface ManagedRun {
   turnEnded?: () => void;
   /** A Hermes chat's session, once a turn went out in it: what Hermes' gateway is asked to stop (hermes-gateway.ts). */
   hermesSession?: string;
+  /** A Hermes chat's second viewer in Hermes' gateway (watchHermes): the model that answered, fallbacks, subagents. */
+  hermesWatch?: { close(): void };
   /** The person pressed Stop during that turn: a reply they stopped is never continued after a restart. */
   stopped?: boolean;
   /** Its terminal is in the background runner: quitting Trace leaves it running (docs/background-runner.md). */
@@ -282,6 +284,8 @@ export class PtyManager {
       hermesTurn?: (sessionId: string, running: boolean) => void;
       /** Stops these Hermes sessions' turns in its gateway (cancelHermesTurns); not waited for. */
       cancelHermes?: (sessionIds: string[]) => void;
+      /** Watches a Hermes chat's session in its gateway (watchHermesSession): its events go to the chat's AcpStream. */
+      watchHermes?: (sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void) => { close(): void };
       /** How long Stop waits for a custom agent's cancelled turn to end (CANCEL_WAIT_MS; tests shorten it). */
       turnEndMilliseconds?: number;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
@@ -674,6 +678,8 @@ export class PtyManager {
       // The window size goes with the run's usage (and from there to every view), not into the conversation.
       if (event.type === 'context-window') { try { this.dependencies.onContextWindow?.(runId, event.size, event.used); } catch { this.dependencies.onEventError?.(); } return; }
       if (event.type === 'agent-usage') { try { this.dependencies.onAgentUsage?.(runId, event); } catch { this.dependencies.onEventError?.(); } return; }
+      // A Hermes chat's session, once open, is watched in Hermes' gateway too (docs/hermes.md, Gateway viewer).
+      if (event.type === 'ready' && run.agentId === HERMES_ID && !run.hermesWatch && inner instanceof AcpStream) { const acp = inner; try { run.hermesWatch = this.dependencies.watchHermes?.(event.conversationId, (type, payload) => { void this.inOrder(() => { if (!run.finished) acp.gatewayEvent(type, payload); }); }); } catch { this.dependencies.onEventError?.(); } }
       // A Round Table's reviewer asking to edit is declined at once: a line in the thread instead of an approval card.
       // At Full access its commands are allowed at once ('' : nothing to show), with no card or alert either.
       // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread. A Codex side chat's every
@@ -1075,7 +1081,7 @@ export class PtyManager {
     // A Hermes chat's program ended by itself mid-turn (`hermes acp` crashed or was ended outside Trace): its turn goes on in
     // the gateway, which is asked to stop it.
     if (run.chat && run.turnOpen && !run.stopping && run.hermesSession) this.cancelHermes(run.hermesSession);
-    run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close(); run.suggesting?.cancel(); run.suggesting = undefined;
+    run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close(); run.hermesWatch?.close(); run.hermesWatch = undefined; run.suggesting?.cancel(); run.suggesting = undefined;
     // A run being stopped lets go of its job once Stop has ended it (terminate), not before.
     if (run.job && !run.stopping) void this.dependencies.jobs?.drop(run.pty.pid);
     if (run.chat) { try { this.tables.ended(run.session.runId); } catch { /* The table is gone with it. */ } try { this.chains.ended(run.session.runId); } catch { /* The table is gone with it. */ } }

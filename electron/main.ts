@@ -39,7 +39,7 @@ import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { chatHistory, chatText, resumedHistory, taskHistory } from './services/chat/transcript';
 import { thumbnails } from './services/chat/thumbnails';
-import { cancelHermesTurns, HermesTurnLedger } from './services/chat/hermes-gateway';
+import { cancelHermesTurns, HermesTurnLedger, watchHermesSession } from './services/chat/hermes-gateway';
 import { forWindow } from './services/remote/chat-replay';
 import { isSideChat, isSideConfig } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
@@ -191,7 +191,15 @@ const hermesTurns = new HermesTurnLedger(path.join(storageRoot, 'hermes-turns.js
 function cancelHermes(ids: string[]) {
   void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program) return; if (await cancelHermesTurns(program, env, ids)) hermesTurns.ended(ids); })().catch(() => hostHealth?.record('hermes-cancel-failed'));
 }
-const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram);
+/** The Hermes chat sessions open here, watched in Hermes' gateway (docs/hermes.md, Gateway viewer); the newest is what plan limits ask Nous' account usage for. */
+const hermesWatched = new Set<string>();
+/** A Hermes chat's session watched in its gateway with the confirmed program, until the chat ends. */
+function watchHermes(sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void) {
+  let closed = false; let handle: { close(): void } | null = null; hermesWatched.delete(sessionId); hermesWatched.add(sessionId);
+  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, listener); })().catch(() => hostHealth?.record('hermes-watch-failed'));
+  return { close() { closed = true; hermesWatched.delete(sessionId); handle?.close(); } };
+}
+const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram, () => [...hermesWatched].at(-1) ?? null);
 const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: hermesProgram, profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
@@ -455,7 +463,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
   suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true, engines: enginesInUse(saved) }), { claude: true, others: false, engines: ALL_ENGINES_ON }),
   onAgentUsage: (runId, usage) => { try { hub?.telemetry?.addAgentUsage(runId, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
-  hermesTurn: (id, running) => { if (running) hermesTurns.started(id); else hermesTurns.ended([id]); }, cancelHermes,
+  hermesTurn: (id, running) => { if (running) hermesTurns.started(id); else hermesTurns.ended([id]); }, cancelHermes, watchHermes,
   // Hermes' suggestions are in its state.db, which the day's totals read (DayUsage.readHermes): not told twice.
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { if (engine !== 'hermes') dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
