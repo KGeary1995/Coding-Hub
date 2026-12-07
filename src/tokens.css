@@ -1,27 +1,28 @@
-/* Trace design tokens: "Midnight" (docs/design/midnight/README.md, which is the source of truth for every value here).
-   Deep navy in three layers (background, card, well), a blue accent for the interface, Claude amber and Codex cyan for
-   the engines, and state colours. Dark is the only theme. Colours are defined here and in no other stylesheet. */
+/* Trace design tokens: "Midnight refined" (docs/design/midnight/README.md, which is the source of truth for every value
+   here). Flat navy in three layers (background, card, well) told apart by their fill alone, a blue accent for the
+   interface, Claude amber and Codex cyan for the engines, and state colours. Dark is the only theme. Colours are defined
+   here and in no other stylesheet. */
 :root {
   /* surfaces: the background, a card on it, a well inside the card */
   --tr-bg: #060a14;            /* window background */
   --tr-panel: #0a1120;         /* top bar, status bar, side navigation, side panels */
   --tr-surface: #0d1628;       /* cards, menus, tile headers */
-  --tr-surface-2: #0b1322;     /* the lower end of a card's gradient */
+  --tr-surface-2: #0b1322;     /* a conversation and a channel before it starts, inside a tile's well */
   --tr-well: #080e1b;          /* rows, fields and code blocks inside a card */
   --tr-term: #050912;          /* terminal, diff and chart wells: text sits on this, solid only */
   --tr-hover: #14213b;         /* hover fill */
   --tr-raised: #182a4a;        /* selected row, active item */
   --tr-control-on: #1b3260;    /* pressed segment */
-  --tr-card: linear-gradient(180deg, var(--tr-surface), var(--tr-surface-2));  /* a card's fill */
-  /* The window: one soft light from the top over the background. No grid. */
-  --tr-window: radial-gradient(1200px 480px at 50% -220px, rgba(46,110,255,.10), transparent 70%) no-repeat, var(--tr-bg);
+  --tr-card: var(--tr-surface);  /* a card's fill: flat, no gradient (until December 2026 it fell to --tr-surface-2) */
+  --tr-window: var(--tr-bg);     /* the window: flat (it had a soft light from the top until December 2026) */
 
   /* lines */
   --tr-line-faint: #131e36;    /* row dividers */
   --tr-line: #2c4474;          /* card borders, dividers: 2.1:1 on the window, toward the reference's card edges */
   --tr-line-control: #4e6ba9;  /* control borders: 3:1 against every surface up to --tr-hover */
   --tr-line-strong: #6584c8;   /* overlay borders, hovered control: 3:1 against --tr-raised */
-  --tr-tile-border: #314c80;   /* channel tile frame: 2.3:1 on the window */
+  --tr-tile-border: transparent; /* a channel tile's frame: none, the card's fill sets it off (#314c80 until December 2026) */
+  --tr-card-line: transparent; /* a card's frame: none. Higher contrast draws both frames (below) */
 
   /* text */
   --tr-fg-strong: #f4f7ff;     /* titles, values */
@@ -45,7 +46,7 @@
   --tr-warning: #f7b84b;       /* needs attention, near a limit */
   --tr-danger: #ff6b6b;        /* failed, destructive */
   --tr-st-waiting: #ff6ad5;    /* a channel needs the person */
-  --tr-st-limit: #ff9548;      /* context or budget at 80% or more */
+  --tr-st-limit: #ff9548;      /* context or budget at 80% or more; a level meter from 75% */
   /* A channel's state: "working" uses the engine colour. */
   --tr-st-idle: var(--tr-fg-dim);
   --tr-st-starting: var(--tr-fg);
@@ -53,6 +54,18 @@
   --tr-st-done: var(--tr-accent);    /* a turn ended while the person looked elsewhere */
   --tr-st-failed: var(--tr-danger);
   --tr-on-waiting: var(--tr-on-light);
+  /* The state edge: a channel's state is the colour of its tile's left edge (and one word in its header), not a badge.
+     Working takes the engine's colour; idle is this quiet grey-blue (3.6:1 on a card), so an idle tile still has an edge. */
+  --tr-edge: 3px;
+  --tr-edge-idle: #61708f;
+
+  /* level meters: segments that light in the colour of the level, green, orange from 75%, red from 90%. An unlit segment
+     is 3:1 against every surface up to --tr-raised, so an empty meter still reads as a meter. */
+  --tr-meter-ok: var(--tr-success);
+  --tr-meter-warn: var(--tr-st-limit);
+  --tr-meter-hot: var(--tr-danger);
+  --tr-meter-off: #66758f;
+  --tr-meter-gap: 2px;
 
   /* engines (channel colours) and the person, in a Round Table */
   --tr-ch-claude: #ffb547;
@@ -77,21 +90,23 @@
   --tr-del-bg: rgba(255,140,140,.14);
   --tr-stop-fg: #ffa3a3;
 
-  /* type: Inter for the interface, Plus Jakarta Sans for titles and headline numbers, IBM Plex Mono for terminals,
-     diffs, paths, commands, IDs and key hints. Numbers in the interface are Inter with tabular figures, not mono. */
-  --tr-font-ui: "Inter", system-ui, sans-serif;
-  --tr-font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  /* type: Instrument Sans for the interface, titles and headline numbers; IBM Plex Mono for terminals, diffs, paths,
+     commands, IDs and key hints. Both ship with the app (src/fonts). Numbers in the interface are Instrument Sans with
+     tabular figures, not mono. Size and weight carry the hierarchy the borders used to. */
+  --tr-font-ui: "Instrument Sans", system-ui, sans-serif;
+  --tr-font-display: var(--tr-font-ui);  /* titles: the interface font at 600 and 700 (was Plus Jakarta Sans) */
   --tr-font-mono: "IBM Plex Mono", ui-monospace, monospace;
   /* The only sizes: 11, 12, 13, 14, 15, 18, 22, 28, 32. Titles of 22 px and more take letter-spacing: -0.01em. */
-  --tr-t-display: 800 32px/38px var(--tr-font-display);  /* start screen heading */
-  --tr-t-title: 700 22px/28px var(--tr-font-display);    /* page title */
+  --tr-t-display: 700 32px/38px var(--tr-font-display);  /* start screen heading */
+  --tr-t-title: 600 22px/28px var(--tr-font-display);    /* page title */
   --tr-t-section: 600 18px/24px var(--tr-font-ui);       /* dialog title, section title */
   --tr-t-heading: 600 15px/20px var(--tr-font-ui);       /* card title */
   --tr-t-body: 400 14px/20px var(--tr-font-ui);          /* body */
   --tr-t-control: 500 13px/16px var(--tr-font-ui);       /* controls, dense rows */
   --tr-t-small: 400 12px/16px var(--tr-font-ui);         /* hints, meta */
   --tr-t-micro: 600 11px/14px var(--tr-font-ui);         /* badges */
-  --tr-t-metric: 700 28px/32px var(--tr-font-display);   /* a headline number */
+  --tr-t-metric: 600 28px/32px var(--tr-font-display);   /* a headline number */
+  --tr-t-name: 600 15px/20px var(--tr-font-ui);          /* a channel's name in its tile's header */
   --tr-t-term: 400 13px/20px var(--tr-font-mono);        /* terminal */
   --tr-t-meta: 400 12px/16px var(--tr-font-mono);        /* paths, IDs */
 
@@ -108,9 +123,10 @@
   --tr-r-overlay: 14px;
   --tr-r-chip: 999px;          /* badges */
 
-  /* depth: a card has a lit top edge, a selected tile glows, only overlays cast a real shadow */
-  --tr-shadow-card: inset 0 1px 0 rgba(120,160,255,.06), 0 1px 2px rgba(0,0,0,.4);
-  --tr-shadow-well: inset 0 1px 3px rgba(0,0,0,.5);  /* a tile's well, sunk under the card */
+  /* depth: flat. Cards and wells cast no shadow (a no-op, so a rule may still list it beside a glow); a selected tile
+     glows, and only overlays cast a real shadow. */
+  --tr-shadow-card: 0 0 0 0 transparent;
+  --tr-shadow-well: 0 0 0 0 transparent;
   --tr-glow-accent: 0 0 0 1px rgba(76,154,255,.12), 0 0 28px rgba(46,110,255,.14);
   --tr-glow-waiting: 0 0 0 1px rgba(255,106,213,.12), 0 0 28px rgba(255,106,213,.14);  /* a channel that needs the person */
   --tr-shadow-overlay: 0 24px 64px rgba(0,0,0,.6), 0 0 0 1px rgba(76,154,255,.16);
@@ -135,9 +151,9 @@
 }
 
 /* Higher contrast (Settings > Display): tokens, not single rules, since later stylesheets draw the borders from them.
-   Control outlines go from 3.4:1 to 7.3:1 on a card, tile frames from 2.3:1 to 5.4:1 on the window, and the dimmest
-   marks (idle trace, drag handle, offline computer) to readable text. */
-:root[data-contrast="high"] { --tr-line-control: var(--tr-fg-dim); --tr-tile-border: var(--tr-line-strong); --tr-fg-off: var(--tr-fg-faint); }
+   Control outlines go from 3.4:1 to 7.3:1 on a card, the frames a flat card and tile go without come back at 5.4:1 on
+   the window, and the dimmest marks (idle trace, drag handle, offline computer) become readable text. */
+:root[data-contrast="high"] { --tr-line-control: var(--tr-fg-dim); --tr-tile-border: var(--tr-line-strong); --tr-card-line: var(--tr-line-strong); --tr-fg-off: var(--tr-fg-faint); }
 
 body { background: var(--tr-window); color: var(--tr-fg); font: var(--tr-t-body); -webkit-font-smoothing: antialiased; }
 :focus-visible { outline: var(--tr-focus); outline-offset: 2px; }
