@@ -12,12 +12,13 @@
 .tr-projects-hidden > :is(.ui-list, .error-message) { margin-top: 8px; }
 .tr-projects-hidden .ui-row > svg { flex: none; color: var(--tr-fg-dim); }
 /* Two cards across on a wide page, one on a narrow one; a card is as tall as what it has to say. */
-.tr-projects-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.tr-projects-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .tr-projects-cards > li { min-width: 0; }
 .tr-project-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .tr-projects .tr-project-card .ui-card-head { flex-wrap: wrap; margin-bottom: 0; }
 .tr-project-card .ui-card-head h3 { flex: 0 1 auto; }
-.tr-project-card.open { border-color: var(--tr-accent-line); }
+/* The open project: the accent along its card's left edge, as a channel's state is along its tile's. */
+.tr-project-card.open { box-shadow: inset var(--tr-edge) 0 0 var(--tr-accent); }
 /* New channel here stands at the card's right edge: its menu opens leftward, inside the card. */
 .tr-project-card .tr-menu-list { left: auto; right: 0; }
 .tr-project-path { min-width: 0; margin: -4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

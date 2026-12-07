@@ -10,7 +10,9 @@ import { RUNNER_PROTOCOL } from './protocol';
  * from there: Electron's executable and the four files it needs as Node, the runner's scripts and node-pty are copied
  * into Trace's storage folder, into a folder named by their contents, once for each version of them.
  */
-const RUNNER_SCRIPTS = ['runner-main.js', 'runner.js', 'protocol.js', 'tail.js', 'journal.js', 'jobs.js'];
+const RUNNER_SCRIPTS = ['runner-main.js', 'runner.js', 'protocol.js', 'tail.js', 'journal.js', 'jobs.js', 'routines.js'];
+/** Shared pure modules the runner's scripts import (bot routines' clock, docs/bots.md section 4.4). */
+const SHARED_SCRIPTS = ['routine-clock.js', 'cron.js'];
 /** Electron as Node needs only these beside its executable (checked 2026-11-24 with node-pty under Electron 39). */
 const WINDOWS_RUNTIME = ['ffmpeg.dll', 'icudtl.dat', 'snapshot_blob.bin', 'v8_context_snapshot.bin'];
 export const RUNNER_EXECUTABLE = 'Trace Runner.exe';
@@ -39,6 +41,7 @@ export function kitFiles(appPath: string, execPath: string, platform: NodeJS.Pla
   const files: KitFile[] = [];
   const built = path.join(appPath, 'dist-electron', 'electron', 'services');
   for (const name of RUNNER_SCRIPTS) files.push({ from: path.join(built, 'runner', name), to: path.join('app', 'dist-electron', 'electron', 'services', 'runner', name) });
+  for (const name of SHARED_SCRIPTS) files.push({ from: path.join(appPath, 'dist-electron', 'shared', name), to: path.join('app', 'dist-electron', 'shared', name) });
   files.push({ from: path.join(built, 'cli', 'native-pty.js'), to: path.join('app', 'dist-electron', 'electron', 'services', 'cli', 'native-pty.js') });
   files.push({ from: path.join(built, 'chat', 'chat-process.js'), to: path.join('app', 'dist-electron', 'electron', 'services', 'chat', 'chat-process.js') });
   // node-pty finds its binary in build/Release (a local build) or prebuilds/<platform>-<arch>.

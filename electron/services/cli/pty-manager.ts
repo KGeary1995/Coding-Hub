@@ -200,10 +200,14 @@ interface ManagedRun {
   chat?: ChatStream;
   /** A chat run was sent a message and has not ended that turn yet (its `done` has not come). */
   turnOpen?: boolean;
+  /** The level the person set, while a bot routine's turn runs this chat at less (capTurn): it goes back to it when the turn ends. */
+  restoreLevel?: PermissionLevel;
   /** Called once with that turn's `done` (Stop waits for it: terminate). */
   turnEnded?: () => void;
   /** A Hermes chat's session, once a turn went out in it: what Hermes' gateway is asked to stop (hermes-gateway.ts). */
   hermesSession?: string;
+  /** A Hermes chat's second viewer in Hermes' gateway (watchHermes): the model that answered, fallbacks, subagents. */
+  hermesWatch?: { close(): void };
   /** The person pressed Stop during that turn: a reply they stopped is never continued after a restart. */
   stopped?: boolean;
   /** Its terminal is in the background runner: quitting Trace leaves it running (docs/background-runner.md). */
@@ -226,10 +230,21 @@ interface ManagedRun {
 /** `live`: starts hearing the chat; called once the window has the run, as it hands over output held since the journal at once. */
 interface Replayed { ready?: ChatEvent; permissions?: ChatEvent; contextWindow?: ChatEvent; open: Map<string, ChatEvent>; live?: () => void }
 /** What Needs you says for an approval or a question, cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes. */
+/** How much each level lets an agent do without asking (Auto: Claude's classifier approves, so above Allow edits). */
+const LEVEL_RANK: Record<PermissionLevel, number> = { ask: 0, edits: 1, auto: 2, full: 3 };
+const LEVEL_WORDS: Record<PermissionLevel, string> = { ask: 'Ask', edits: 'Allow edits', auto: 'Auto', full: 'Full access' };
+/** How long a routine's cap waits for its message (a chat that must start first: sendWhenReady waits up to 2 minutes). */
+export const TURN_CAP_MS = 5 * 60_000;
 function askMessage(event: Extract<ChatEvent, { type: 'permission' }>) { const asked = askedQuestions(event.toolName, event.input)?.[0]; return cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`); }
 
 export class PtyManager {
   private runs = new Map<string, ManagedRun>();
+  /**
+   * Bot routine turns (docs/bots.md, section 7): every message sent to the chat from when a routine's message is asked
+   * for runs at no more than the routine level, until the turn of the message that holds `marker` (its first line)
+   * ends, or the cap lapses unsent. The chat then goes back to the person's level.
+   */
+  private caps = new Map<string, { level: PermissionLevel; marker: string; until: number; sent: boolean }>();
   /**
    * Chats' output held while thumbnails are drawn (said, a resumed history), which yields between images: what the agents
    * say meanwhile goes out after the message or history it answers, in the order it came.
@@ -282,6 +297,8 @@ export class PtyManager {
       hermesTurn?: (sessionId: string, running: boolean) => void;
       /** Stops these Hermes sessions' turns in its gateway (cancelHermesTurns); not waited for. */
       cancelHermes?: (sessionIds: string[]) => void;
+      /** Watches a Hermes chat's session in its gateway (watchHermesSession): its events go to the chat's AcpStream. */
+      watchHermes?: (sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void) => { close(): void };
       /** How long Stop waits for a custom agent's cancelled turn to end (CANCEL_WAIT_MS; tests shorten it). */
       turnEndMilliseconds?: number;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
@@ -674,6 +691,8 @@ export class PtyManager {
       // The window size goes with the run's usage (and from there to every view), not into the conversation.
       if (event.type === 'context-window') { try { this.dependencies.onContextWindow?.(runId, event.size, event.used); } catch { this.dependencies.onEventError?.(); } return; }
       if (event.type === 'agent-usage') { try { this.dependencies.onAgentUsage?.(runId, event); } catch { this.dependencies.onEventError?.(); } return; }
+      // A Hermes chat's session, once open, is watched in Hermes' gateway too (docs/hermes.md, Gateway viewer).
+      if (event.type === 'ready' && run.agentId === HERMES_ID && !run.hermesWatch && inner instanceof AcpStream) { const acp = inner; try { run.hermesWatch = this.dependencies.watchHermes?.(event.conversationId, (type, payload) => { void this.inOrder(() => { if (!run.finished) acp.gatewayEvent(type, payload); }); }); } catch { this.dependencies.onEventError?.(); } }
       // A Round Table's reviewer asking to edit is declined at once: a line in the thread instead of an approval card.
       // At Full access its commands are allowed at once ('' : nothing to show), with no card or alert either.
       // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread. A Codex side chat's every
@@ -686,7 +705,7 @@ export class PtyManager {
       if (event.type === 'permission') this.notifyAttention(runId, askMessage(event));
       if (event.type === 'permission-done' && !run.finished) this.send(run.owner, { type: 'answered', sessionId, runId, at: new Date().toISOString() });
       // A Hermes turn's end is its prompt's answer (hermesTurn): a `done` also ends each message only waiting behind it.
-      if (event.type === 'done') { run.turnOpen = false; run.stopped = false; if (!run.hermesSession) { run.turnEnded?.(); run.turnEnded = undefined; } }
+      if (event.type === 'done') { run.turnOpen = false; run.stopped = false; if (!run.hermesSession) { run.turnEnded?.(); run.turnEnded = undefined; } this.turnCapEnded(run); }
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); }
       // After the window has it, so a reply that ends a round reaches the window before the next round starts.
       if (event.type !== 'permission') { try { this.tables.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } try { this.chains.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } }
@@ -708,6 +727,31 @@ export class PtyManager {
     // attached by adoptChat once the run is registered and the window has it (an approval or a done in it is not lost).
     const replayed = quiet!; quiet = null; replayed.live = listen; return replayed;
   }
+
+  /**
+   * A bot routine's message is about to be sent to this chat (docs/bots.md, section 7): until the turn of the message
+   * holding `marker` ends, whatever is sent there runs at no more than `level`. Lapses unsent after `ms`.
+   */
+  capTurn(sessionId: string, level: PermissionLevel, marker: string, ms = TURN_CAP_MS) { this.caps.set(sessionId, { level, marker, until: Date.now() + ms, sent: false }); }
+  /** The routine's message was not sent (the chat was held, or could not open): the chat goes back to the person's level. */
+  uncapTurn(sessionId: string) { this.caps.delete(sessionId); const run = this.runs.get(sessionId); if (run && !run.turnOpen) this.restoreLevel(run); }
+  /** Before a message goes to a chat: at most the routine level while a routine's cap holds; the person's level again once it lapsed. */
+  private capSend(run: ManagedRun, text: string) {
+    const id = run.session.sessionId; const cap = this.caps.get(id);
+    if (cap && !cap.sent && Date.now() > cap.until) this.caps.delete(id);
+    const live = this.caps.get(id); if (!live || !run.chat) { if (run.restoreLevel !== undefined && !run.turnOpen) this.restoreLevel(run); return; }
+    if (text.includes(live.marker)) live.sent = true;
+    const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
+    run.restoreLevel ??= current; run.chat.setPermissions(live.level);
+    this.tell(run, `This turn is a bot routine's: it runs at ${LEVEL_WORDS[live.level]}, the level the bot's routines may use. The chat goes back to ${LEVEL_WORDS[run.restoreLevel]} when it ends.`);
+  }
+  /** A chat's turn ended: the routine's own turn ends its cap, and with no cap left the chat goes back to the person's level. */
+  private turnCapEnded(run: ManagedRun) {
+    const id = run.session.sessionId; if (this.caps.get(id)?.sent) this.caps.delete(id);
+    if (!this.caps.has(id) && run.restoreLevel !== undefined) this.restoreLevel(run);
+  }
+  private restoreLevel(run: ManagedRun) { const level = run.restoreLevel; run.restoreLevel = undefined; if (level !== undefined && run.chat && !run.finished) run.chat.setPermissions(level); }
+  private tell(run: ManagedRun, text: string) { try { this.dependencies.onChat?.(run.owner, { sessionId: run.session.sessionId, runId: run.session.runId, event: { type: 'notice', text } }); } catch { this.dependencies.onEventError?.(); } }
 
   /** What a note says Trace did to a chat, done again as chatRequest did it (the run's turn and Stop with it). */
   private redo(run: ManagedRun, action: ChatAction) {
@@ -848,6 +892,7 @@ export class PtyManager {
       // Before the send: a stream that fails at once emits `done` during send(), which must leave the run not busy.
       // A suggestion still being asked for is no longer wanted; this message and its reply are what the next one starts from.
       run.suggesting?.cancel(); run.suggesting = undefined; run.lastAsk = request.text; run.lastReply = '';
+      this.capSend(run, request.text);
       run.turnOpen = true; run.stopped = false; run.chat.send(request.text, request.images);
       this.said(owner, request, request.text, request.images, remote);
     }
@@ -869,7 +914,10 @@ export class PtyManager {
       // Only on the computer itself: a phone or linked computer must not be able to give an agent full access.
       if (remote) throw new HubError('PERMISSIONS_LOCAL', 'Change an agent’s permissions on the computer it runs on.');
       // Auto is Claude's alone: another agent (a Round Table sets every seat) asks instead (levelFor).
-      run.chat.setPermissions(levelFor(run.session.engine, request.level));
+      const level = levelFor(run.session.engine, request.level);
+      // During a routine's turn the person's choice is what the chat goes back to; only a lower one applies at once.
+      if (run.restoreLevel !== undefined) { run.restoreLevel = level; if (LEVEL_RANK[level] < LEVEL_RANK[run.chat.permissions()]) run.chat.setPermissions(level); }
+      else run.chat.setPermissions(level);
     }
     else if (request.action === 'table-open') {
       // Every seat's run belongs to the window that shows the table; the lead's own entry (if listed) is this chat.
@@ -899,6 +947,7 @@ export class PtyManager {
     }
     else if (request.action === 'table-send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
+      this.capSend(run, request.text);
       if (this.chains.has(request.runId)) this.chains.send(request.runId, request.text, request.images); else this.tables.send(request.runId, request.text, request.images);
       this.said(owner, request, request.text, request.images, remote);
     }
@@ -1075,7 +1124,7 @@ export class PtyManager {
     // A Hermes chat's program ended by itself mid-turn (`hermes acp` crashed or was ended outside Trace): its turn goes on in
     // the gateway, which is asked to stop it.
     if (run.chat && run.turnOpen && !run.stopping && run.hermesSession) this.cancelHermes(run.hermesSession);
-    run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close(); run.suggesting?.cancel(); run.suggesting = undefined;
+    run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close(); run.hermesWatch?.close(); run.hermesWatch = undefined; run.suggesting?.cancel(); run.suggesting = undefined;
     // A run being stopped lets go of its job once Stop has ended it (terminate), not before.
     if (run.job && !run.stopping) void this.dependencies.jobs?.drop(run.pty.pid);
     if (run.chat) { try { this.tables.ended(run.session.runId); } catch { /* The table is gone with it. */ } try { this.chains.ended(run.session.runId); } catch { /* The table is gone with it. */ } }

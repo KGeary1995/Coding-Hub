@@ -29,5 +29,4 @@ export function resetText(window: LimitWindow, now = Date.now()) {
   if (minutes < 24 * 60) return `in ${Math.round(minutes / 60)} h`;
   return new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
-/** How close a window is to its limit, for colour: under 75%, nearing it, or nearly out. */
-export const limitLevel = (percent: number) => percent >= 90 ? 'critical' : percent >= 75 ? 'warning' : 'ok';
+export { limitLevel } from '../../shared/plan-limits';

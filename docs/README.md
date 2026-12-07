@@ -13,6 +13,7 @@ Keep these accurate when you change the behaviour they describe.
 | [windows-releases.md](windows-releases.md) | Packaging (Windows and Mac), signing, publishing to `trace-releases`, update behaviour, installer tests |
 | [troubleshooting.md](troubleshooting.md) | Symptoms, causes and fixes, both for users and for development and CI |
 | [hermes.md](hermes.md) | Hermes Agent in Trace: why it is a custom agent with an engine's depth, its usage from its state.db, cost, plan limits, chats, @Hermes-<model>, permissions, and the parity table with Claude Code and Codex |
+| [bots.md](bots.md) | Bots: named bots with a permanent chat, routines on a schedule, GitHub events and signed webhooks, and how they keep running in the background runner (design and first build) |
 | [reference.md](reference.md) | What each feature does, from the user's side, plus local storage. The top sections are older release notes (v1.2–v1.7) |
 | [RELEASE_NOTES.md](RELEASE_NOTES.md) | Notes for the current or next release. The Release workflow publishes this file as the release description |
 | [design/midnight/](design/midnight/README.md) | **Midnight**, the visual design specification: tokens, shared parts, the frame, the channel tile, pages, words and the rules for changing a screen. `src/tokens.css` and `src/ui.css` implement it |
@@ -32,5 +33,6 @@ Snapshots from earlier versions. They are useful for the reasoning behind decisi
 | [audit-v1.7.1.md](audit-v1.7.1.md) | Code audit at 1.7.1 |
 | [models-stability-v1.7.2.md](models-stability-v1.7.2.md) | Codex model catalog and crash-recovery work in 1.7.2 |
 | [workflows-v1.6.md](workflows-v1.6.md), [workflows-v1.7.md](workflows-v1.7.md) | Workflow guides for 1.6 and 1.7 |
+| [design/proposals-2026-12/](design/proposals-2026-12/index.html) | The three directions for the December 2026 refinement, as mocks with screenshots: C (Midnight refined) with A's level meters was chosen on 2026-12-06 |
 | [design/trace/README.md](design/trace/README.md), [design/trace/design/](design/trace/design/) | The October 2026 Trace design hand-off and its prototypes: fonts, colours and look replaced by Midnight |
 | [design/trace/CLAUDE_CODE_PROMPT.md](design/trace/CLAUDE_CODE_PROMPT.md) | The prompt used to implement the redesign |

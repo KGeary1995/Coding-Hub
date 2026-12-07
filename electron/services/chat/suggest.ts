@@ -10,6 +10,7 @@ import { geminiConversationsIn, geminiPermissions } from '../cli/gemini-conversa
 import { stopProcess } from '../cli/stop-process';
 import { spawnChatProcess, type ChatProcess } from './chat-process';
 import { HERMES_SUGGEST_MODEL } from '../../../shared/hermes';
+import { offers, openGateway, type GatewayConnection, type HermesGatewayDependencies } from './hermes-gateway';
 
 /**
  * Suggested replies for chats whose agent makes none itself (from 1.60). Claude Code sends its own (`prompt_suggestion`,
@@ -115,8 +116,8 @@ function folder(run?: string) { const dir = path.join(os.tmpdir(), 'trace-sugges
  * `permissions`: the person's saved agy permissions (geminiPermissions), for a Gemini run's locked settings. `find`: the
  * conversations agy names with a folder (geminiConversationsIn).
  */
-/** `archive`: hides the session Hermes saved for a suggestion (archiveHermes). */
-export interface SuggestDependencies { archive?: (executable: Executable, env: Record<string, string>, folder: string) => void; spawn?: (file: string, args: string[], options: { cwd: string; env: Record<string, string> }) => ChatProcess; stop?: (child: ChatProcess, exit: Promise<void>) => Promise<unknown>; clean?: (executable: Executable, env: Record<string, string>, conversation: string) => void; timeoutMs?: number; permissions?: () => unknown; find?: (folder: string) => string[] }
+/** `archive`: hides the session Hermes saved for a suggestion (archiveHermes). `gateway`: how Hermes' gateway is reached (tests replace it); false runs `-z` only. */
+export interface SuggestDependencies { gateway?: HermesGatewayDependencies | false; archive?: (executable: Executable, env: Record<string, string>, folder: string) => void; spawn?: (file: string, args: string[], options: { cwd: string; env: Record<string, string> }) => ChatProcess; stop?: (child: ChatProcess, exit: Promise<void>) => Promise<unknown>; clean?: (executable: Executable, env: Record<string, string>, conversation: string) => void; timeoutMs?: number; permissions?: () => unknown; find?: (folder: string) => string[] }
 /** Archives the session Hermes saved for a suggestion, by its folder, through Hermes itself (`sessions archive`: hidden from its lists, nothing deleted). */
 function archiveHermes(executable: Executable, env: Record<string, string>, dir: string) {
   execFile(executable.file, [...executable.prefixArgs, 'sessions', 'archive', '--cwd', dir, '--yes', '--include-open'], { cwd: os.tmpdir(), env: suggestEnvironment(env), windowsHide: true, timeout: 30_000 }, () => {});
@@ -127,12 +128,62 @@ function cleanGemini(executable: Executable, env: Record<string, string>, conver
 }
 
 /**
+ * A Hermes suggestion through its gateway (docs/hermes.md, Suggested replies), when one runs and offers what it needs
+ * (runtime.describe: the `oneshot` source, `toolsets`, `max_turns`, `ignore_rules`): a session of its own, locked down when
+ * it is made (gateway/session_policy.py): no toolsets (`toolsets: []`, so no shell, files, web or MCP tools, and nothing to
+ * approve), one turn (`max_turns: 1`), no AGENTS.md, memory or skills (`ignore_rules`), the free model, `hidden` from its
+ * lists, `finite` (a clarify gets no person). Its tokens and the model that answered come in its `session.usage` event,
+ * and Stop interrupts its turn by id (`session.interrupt`), which `-z` cannot. `close_on_disconnect` is not sent: the
+ * shared gateway's `session.create` takes no such field in 0.23.6 (it refuses unknown ones); the session is detached
+ * and archived instead. Chosen over `llm.oneshot`, which takes no model (it borrows a session's, else the task backend)
+ * and reports no usage. Checked live 2026-12-07: 2.6 s and 1,062 input tokens, against about 33 s and 2,000 for `-z`.
+ * Resolves false when the gateway cannot be used, so the caller runs `-z` instead; never throws.
+ */
+export function suggestThroughGateway(executable: Executable, env: Record<string, string>, prompt: string, dir: string, done: (result: Suggestion | null) => void, cancelled: () => boolean, gateway: HermesGatewayDependencies = {}): { ready: Promise<boolean>; cancel(): void } {
+  let session = ''; let subscription = ''; let finished = false; let used: SuggestionUsage | null = null; let connection: GatewayConnection | null = null;
+  let settle!: (value: boolean) => void; const ready = new Promise<boolean>((resolve) => { settle = resolve; });
+  const finish = (result: Suggestion | null) => { if (finished) return; finished = true; done(result); leave(); };
+  const leave = () => { const open = connection; connection = null; if (!open) return; void (async () => { if (session && subscription) await open.rpc('session.detach', { session_id: session, subscription_id: subscription, end_reason: 'trace_suggestion' }).catch(() => {}); open.close(); })(); };
+  const stop = () => { const open = connection; if (!open || !session) return; void (async () => { const snapshot = await open.rpc('session.resume', { session_id: session, omit_messages: true }).catch(() => ({} as Record<string, unknown>)); if (snapshot.running === true && typeof snapshot.execution_generation === 'number') await open.rpc('session.interrupt', { session_id: session, execution_generation: snapshot.execution_generation }).catch(() => {}); })().finally(leave); };
+  void (async () => {
+    const opened = await openGateway(executable, suggestEnvironment(env), gateway, (type, id, payload) => {
+      if (!session || id !== session || finished) return;
+      if (type === 'session.usage') { const name = typeof payload.model === 'string' && payload.model ? (typeof payload.provider === 'string' && payload.provider && !payload.model.startsWith(`${payload.provider}:`) ? `${payload.provider}:${payload.model}` : payload.model) : SUGGEST_MODEL.hermes.priced; used = { model: /^[\w.:/@+-]{1,200}$/.test(name) ? name : SUGGEST_MODEL.hermes.priced, input: count(payload.input_tokens), output: count(payload.output_tokens), cached: count(payload.cache_read_tokens), reasoning: typeof payload.reasoning_tokens === 'number' ? count(payload.reasoning_tokens) : null }; }
+      if (type === 'message.complete') finish({ text: payload.status === 'complete' ? cleanSuggestion(typeof payload.text === 'string' ? payload.text : '') : null, usage: used });
+    }).catch(() => null);
+    if (!opened || opened === 'absent') return settle(false);
+    const { offer } = opened; connection = opened.connection;
+    if (!offer.sources.includes('oneshot') || !offers(offer, 'toolsets', 'max_turns', 'ignore_rules', 'model', 'provider')) { leave(); return settle(false); }
+    const created = await opened.connection.rpc('session.create', { source: 'oneshot', cwd: dir, model: HERMES_MODEL, provider: HERMES_PROVIDER, toolsets: [], max_turns: 1, ignore_rules: true, hidden: true, ...(offers(offer, 'run_budget') ? { run_budget: SUGGEST_TIMEOUT_MS / 1000 } : {}) });
+    session = typeof created.session_id === 'string' ? created.session_id : ''; subscription = typeof created.subscription_id === 'string' ? created.subscription_id : '';
+    // Made with tools after all (an older gateway that ignored `toolsets`): not used.
+    const tools = (created.info && typeof created.info === 'object' ? created.info as Record<string, unknown> : {}).tool_count;
+    if (!session || (typeof tools === 'number' && tools > 0)) { leave(); return settle(false); }
+    settle(true); if (cancelled()) return stop();
+    await opened.connection.rpc('prompt.submit', { session_id: session, submission_id: `trace-suggest-${randomUUID()}`, text: prompt, finite: true });
+  })().catch(() => { if (!session) { leave(); settle(false); } else { finish(null); } });
+  return { ready, cancel() { if (finished) return; finished = true; stop(); } };
+}
+
+/**
  * Starts a suggestion run. `done` gets its result (null when it failed or was cancelled; usage is reported even when no
  * text came, as the tokens were used). `cancel` stops it, with its process tree (stopProcess). A run cancelled or timed
  * out has unknown tokens: only when what it printed before it ended holds its usage (Codex's `turn.completed`, agy's
  * answer) is `done` called once more, with that usage and no text.
  */
 export function suggest(engine: SuggestEngine, executable: Executable, env: Record<string, string>, prompt: string, done: (result: Suggestion | null) => void, dependencies: SuggestDependencies = {}): { cancel(): void } {
+  if (engine !== 'hermes' || dependencies.gateway === false) return suggestByProgram(engine, executable, env, prompt, done, dependencies);
+  // Hermes: through its gateway in an empty folder of its own, else (no gateway, or an older one) its one-shot mode.
+  let dir: string; try { dir = folder(randomUUID()); } catch { done(null); return { cancel() {} }; }
+  let cancelled = false; let program: { cancel(): void } | null = null; let ended = false;
+  const end = (result: Suggestion | null) => { if (ended) return; ended = true; clearTimeout(timer); (dependencies.archive ?? archiveHermes)(executable, env, dir); try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Still in use. */ } done(result); };
+  const gateway = suggestThroughGateway(executable, env, prompt, dir, end, () => cancelled, dependencies.gateway);
+  const timer = setTimeout(() => { cancelled = true; gateway.cancel(); program?.cancel(); end(null); }, dependencies.timeoutMs ?? SUGGEST_TIMEOUT_MS); timer.unref?.();
+  void gateway.ready.then((used) => { if (used || cancelled || ended) return; ended = true; clearTimeout(timer); try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Still in use. */ } program = suggestByProgram(engine, executable, env, prompt, done, dependencies); });
+  return { cancel() { if (cancelled) return; cancelled = true; gateway.cancel(); program?.cancel(); end(null); } };
+}
+/** A suggestion through the engine's one-shot program (`codex exec`, `agy -p`, `hermes -z`). */
+function suggestByProgram(engine: SuggestEngine, executable: Executable, env: Record<string, string>, prompt: string, done: (result: Suggestion | null) => void, dependencies: SuggestDependencies = {}): { cancel(): void } {
   let finished = false; let dropped = false; let output = ''; let timer: ReturnType<typeof setTimeout> | undefined;
   const finish =(result: Suggestion | null) => { if (finished) return; finished = true; clearTimeout(timer); done(result); };
   let child: ChatProcess; let workspace: string | undefined; let args: string[] = []; let stdin: string | null = null;

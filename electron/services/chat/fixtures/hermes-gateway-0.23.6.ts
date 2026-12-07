@@ -1,0 +1,38 @@
+/**
+ * Hermes Agent 0.23.6's gateway messages, as seen live on 2026-12-07 (docs/hermes.md) or, where marked, as its own
+ * contracts and fixtures define them (tui_gateway/contracts/*.py, agent/billing_usage.py `_dev_fixture_usage_model`).
+ * Personal values are replaced (organisation, balance, ids); no ticket, key or address of a real gateway is here.
+ */
+
+/** `hermes gateway attach --json` (hermes_cli/gateway_runtime_cli.py); the ticket is made up. */
+export const ATTACH = { client_code_sha: 'a6d60eda2aa6d0bf59189a79647ca8e35600a141', detail: null, endpoint: { api_origin: 'http://127.0.0.1:56546', authority_epoch: 4, capabilities: ['durable-admission-v1', 'event-replay-v1', 'session-authority-v1'], code_sha: 'a6d60eda2aa6d0bf59189a79647ca8e35600a141', instance_id: 'b0a0e9ed', profile_id: 'C:\\Users\\someone\\AppData\\Local\\hermes', runtime_protocol: 1, supervisor: 'none' }, protocol: 'hermes-gateway-v1', reason_code: null, start_context: { windows_service_session: false }, state: 'ready', url: 'ws://127.0.0.1:56546/api/ws', protocols: ['hermes-gateway-v1', 'hermes-ticket.not-a-real-ticket'], ticket: 'not-a-real-ticket' };
+/** `runtime.describe` (gateway/session_controls.py describe), without its skin. */
+export const DESCRIBE = { instance_id: 'b0a0e9ed', profile_id: 'C:\\Users\\someone\\AppData\\Local\\hermes', authority_epoch: 4, capabilities: ['durable-admission-v1', 'event-replay-v1', 'local-cli-create-v1', 'acp-editor-policy-v1', 'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1', 'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1'], session_create: { sources: ['acp', 'cli', 'gui', 'oneshot', 'tool', 'tui'], parameters: ['accept_hooks', 'api_key', 'base_url', 'checkpoints', 'client', 'client_env', 'cwd', 'cwd_explicit', 'editor', 'follow_profile_config', 'ignore_rules', 'ignore_user_config', 'max_turns', 'model', 'pass_session_id', 'provider', 'reasoning', 'request_id', 'row_cwd', 'run_budget', 'safe_mode', 'service_tier', 'skills', 'source', 'title', 'toolsets', 'verbose', 'yolo'] } };
+
+/** `billing.state` for a usage-window plan (Hermes Plus), signed in; balance and organisation made up. */
+export const BILLING_WINDOWS = { ok: true, logged_in: true, free_tier_account: false, free_tier_model: null, org_name: 'Someone', org_slug: 'someone', role: 'OWNER', is_admin: true, can_change_plan: true, can_charge: true, balance_usd: '7.5', balance_display: '$7.50', cli_billing_enabled: true, charge_presets: ['100', '250', '500'], charge_presets_display: ['$100', '$250', '$500'], min_usd: '5', max_usd: '10000', card: null, payment_method: null, monthly_cap: { limit_usd: '1000', limit_display: '$1000', spent_this_month_usd: '0', spent_display: '$0', is_default_ceiling: true }, auto_reload: null, keep_going_on_credits: false, portal_url: 'https://portal.nousresearch.com/billing?topup=open', error: null, usage: { ok: true, available: false }, plan_usage: { kind: 'usage_window', plan: 'Hermes Plus', gauges: [{ label: 'day', left_fraction: 0.9213, style: 'green', resets_at_ms: 1796686028458, scope: 'all', title: 'Today' }, { label: 'week', left_fraction: 0.9776, style: 'green', resets_at_ms: 1797204428458, scope: 'all', title: 'This week' }, { label: 'month', left_fraction: 0.9926, style: 'green', resets_at_ms: 1799277394000, scope: 'all', title: 'This month' }], subscription_model_ids: [], featured_model_ids: ['upstage/solar-mini-4-5:free'], paused_reason: null, credits_pay: false } };
+/** `usage.bars` for a credit plan with a top-up (Hermes' own `topup` fixture, serialized by tui_gateway/billing_view.py). */
+export const BARS_CREDITS = { ok: true, available: true, status: 'healthy', plan_name: 'Plus', renews_at: '2026-07-01', renews_display: 'Jul 1, 2026', subscription_remaining_display: '$14.00', topup_remaining_display: '$12.00', total_spendable_display: '$26.00', has_topup: true, plan_bar: { kind: 'plan', remaining_display: '$14.00', total_display: '$20.00', spent_display: '$6.00', pct_used: 30, fill_fraction: 0.7 }, topup_bar: { kind: 'topup', remaining_display: '$12.00', total_display: '$12.00', spent_display: '$0.00', pct_used: null, fill_fraction: 1 } };
+/** `session.account_usage` on a Nous route (gateway/session_usage.py account_usage; NousUsageDollars in numbers), the same plan. */
+export const ACCOUNT_USAGE = { lines: [], nous_lines: ['Nous Portal: $26.00 spendable'], nous_route: true, nous_usage: { available: true, status: 'healthy', plan_name: 'Plus', renews_at: '2026-07-01', renews_display: 'Jul 1, 2026', subscription_remaining_usd: 14, topup_remaining_usd: 12, total_spendable_usd: 26, plan_bar: { kind: 'plan', remaining_usd: 14, total_usd: 20, spent_usd: 6 }, topup_bar: { kind: 'topup', remaining_usd: 12, total_usd: 12, spent_usd: 0 } } };
+
+/** A `session.usage` event on an ACP chat's session, as its second viewer got it (gateway/session_usage.py usage_frame), its `usage` view left out. */
+export const SESSION_USAGE = { model: 'upstage/solar-mini-4-5:free', provider: 'nous', fallback_model: null, api_calls: 1, input_tokens: 11700, output_tokens: 12, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 9, active_subagents: 0 };
+/** The same chat's ACP prompt answer for that turn (acp_adapter/gateway_session_meta.py turn_usage: the session's counters). */
+export const ACP_TURN_ONE = { stopReason: 'end_turn', usage: { inputTokens: 11700, outputTokens: 12, thoughtTokens: 9, totalTokens: 11712 } };
+/** Its second turn's answer would carry the session's counters after two calls (the session's row read 16790 in, 3332 out). */
+export const ACP_TURN_TWO = { stopReason: 'end_turn', usage: { inputTokens: 16790, outputTokens: 3332, thoughtTokens: 40, totalTokens: 20122 } };
+
+/** A suggestion's locked-down session: `session.create`'s answer (its resume snapshot) and its events, as seen live. */
+export const CREATED = { session_id: 'local-0594ad7a', stored_session_id: 'local-0594ad7a', messages: [], message_count: 0, running: false, subscription_id: 'ee829295', execution_generation: 0, pending: [], prompts: [], info: { model: 'upstage/solar-mini-4-5:free', provider: 'nous', source: 'oneshot', tool_count: 0 }, open_requests: [] };
+export const SUBMITTED = { admission_id: '620f5ec8', status: 'queued', outcome: null, execution_generation: null };
+export const SUGGESTION_USAGE = { model: 'upstage/solar-mini-4-5:free', provider: 'nous', fallback_model: null, api_calls: 1, input_tokens: 1062, output_tokens: 153, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 144 };
+export const SUGGESTION_COMPLETE = { text: 'Did you update all the callers?', status: 'complete', usage: { model: 'upstage/solar-mini-4-5:free', input: 1062, output: 153, reasoning: 144, total: 1215, calls: 1 } };
+
+/** `subagent.*` payloads (tui_gateway/contracts/events.py SubagentEventPayload; not seen live: no delegation was run). */
+export const SUBAGENT = {
+  start: { goal: 'Find where the config is read', task_count: 2, task_index: 0, subagent_id: 'sa-1', delegation_id: 'dl-1', depth: 1, model: 'upstage/solar-mini-4-5:free' },
+  tool: { goal: 'Find where the config is read', task_count: 2, task_index: 0, subagent_id: 'sa-1', tool_name: 'search_files', tool_preview: 'readConfig', text: 'readConfig' },
+  thinking: { goal: 'Find where the config is read', task_count: 2, task_index: 0, subagent_id: 'sa-1' },
+  complete: { goal: 'Find where the config is read', task_count: 2, task_index: 0, subagent_id: 'sa-1', status: 'completed', summary: 'It is read in config.ts.', duration_seconds: 4.2 },
+};

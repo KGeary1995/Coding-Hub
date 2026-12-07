@@ -1,10 +1,5 @@
-import '@fontsource/inter/400.css';
-import '@fontsource/inter/500.css';
-import '@fontsource/inter/600.css';
-import '@fontsource/inter/700.css';
-import '@fontsource/plus-jakarta-sans/700.css';
-import '@fontsource/plus-jakarta-sans/800.css';
-import '@fontsource/ibm-plex-mono/400.css';
+// The desktop's fonts, shipped with the app (src/fonts): the phone never fetches one.
+import '../src/fonts/fonts.css';
 import '@xterm/xterm/css/xterm.css';
 import '../src/tokens.css';
 import './phone.css';
@@ -89,23 +84,26 @@ function tabBar(active: Tab) {
     return button;
   }));
 }
-/** More holds two pages, Memory and Settings: the one shown is pressed. */
-function morePages(settings: boolean) {
-  const page = (label: string, on: boolean) => h('button', { type: 'button', aria: { pressed: String(on) }, onclick: () => { if (!on) showTab('more', label === 'Settings'); } }, label);
-  return h('div', { className: 'more-pages', aria: { role: 'group', label: 'More' } }, page('Memory', !settings), page('Settings', settings));
+/** More holds three pages, Memory, Bots (docs/bots.md) and Settings: the one shown is pressed. */
+type MorePage = 'memory' | 'bots' | 'settings';
+const MORE_PAGES: { id: MorePage; label: string }[] = [{ id: 'memory', label: 'Memory' }, { id: 'bots', label: 'Bots' }, { id: 'settings', label: 'Settings' }];
+function morePages(shown: MorePage) {
+  const page = (item: { id: MorePage; label: string }) => h('button', { type: 'button', aria: { pressed: String(item.id === shown) }, onclick: () => { if (item.id !== shown) showTab('more', item.id); } }, item.label);
+  return h('div', { className: 'more-pages', aria: { role: 'group', label: 'More' } }, ...MORE_PAGES.map(page));
 }
 /** Usage, Tasks, History or More: a screen of this computer's state (phone/screens.tsx) above the tabs. */
-function showTab(tab: Exclude<Tab, 'channels'>, settings = false) {
+function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory') {
   leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
   const label = TABS.find((item) => item.id === tab)!.label;
   const screen = h('div', { className: 'screen-host' });
   // With more than one computer, which one these are from: the one the phone is connected to, whichever the channel
   // list is showing (before 1.31.6 nothing said so, and picking another computer for the list did not change them).
   const from = activeTarget().name ?? homeName(); const many = new Set(channels.flatMap((channel) => channel.computer ? [channel.computer.id] : [])).size > 1;
-  const main = h('main', { className: 'list' }, h('h1', {}, tab !== 'more' ? label : settings ? 'Settings' : 'Memory'), tab === 'more' ? morePages(settings) : '', many && from ? h('p', { className: 'dim tab-computer' }, `From ${from}, the computer this phone is connected to`) : '', directNotice(), screen);
-  if (tab === 'more' && !settings) main.append(h('section', { className: 'phone-card' }, h('h2', {}, 'This computer'), h('button', { type: 'button', onclick: () => void showScreen() }, 'Screen')));
+  const main = h('main', { className: 'list' }, h('h1', {}, tab !== 'more' ? label : MORE_PAGES.find((item) => item.id === page)!.label), tab === 'more' ? morePages(page) : '', many && from ? h('p', { className: 'dim tab-computer' }, `From ${from}, the computer this phone is connected to`) : '', directNotice(), screen);
+  if (tab === 'more' && page === 'memory') main.append(h('section', { className: 'phone-card' }, h('h2', {}, 'This computer'), h('button', { type: 'button', onclick: () => void showScreen() }, 'Screen')));
   app.replaceChildren(header(), main, tabBar(tab));
-  unmountScreen = mountScreen(screen, tab !== 'more' ? tab : settings ? 'settings' : 'memory', me?.canRun ?? false);
+  // A bot's chat opens as any channel does, once the channel list has it.
+  unmountScreen = mountScreen(screen, tab !== 'more' ? tab : page, me?.canRun ?? false, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); });
   listen(null);
 }
 /** The chat shown, as it was when it was drawn: it is drawn again when that chat starts, stops or restarts. */
@@ -539,7 +537,7 @@ function renderList() {
   const shown = channels.filter((channel) => !shownComputer || channel.computer?.id === shownComputer);
   const several = new Set(channels.map((channel) => channel.computer?.id)).size > 1;
   list.replaceChildren(...shown.map((channel) => h('li', {},
-    h('button', { className: `channel ${state(channel)}`, dataset: tone(channel), onclick: () => showChannel(channel.sessionId) },
+    h('button', { className: `channel ${state(channel)}`, dataset: { ...tone(channel), engine: channel.engine }, onclick: () => showChannel(channel.sessionId) },
       avatar(channel.engine, channel.agent),
       h('span', { className: 'main' }, h('span', { className: 'line' }, h('span', { className: 'chip', dataset: { engine: channel.engine } }, `CH${channel.channel}`), h('strong', {}, channel.title)), (meta(channel, several) || channel.account) && h('span', { className: 'line' }, meta(channel, several) && h('small', {}, meta(channel, several)), account(channel))),
       badge(channel, 'tag'),

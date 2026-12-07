@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PLAN_NAME, type PlanLimits } from '../shared/plan-limits';
-import type { RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
+import { botTone } from '../shared/bots';
+import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
 import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
+import { LevelMeter } from '../src/components/LevelMeter';
 
 /**
  * The phone's other screens (Usage, Tasks, History, More's Memory and Settings), in React on the desktop's tokens. Each reads this computer's
@@ -36,11 +38,8 @@ export const iconSvg = (paths: string) => `<svg viewBox="0 0 24 24" fill="none" 
 /** `hermes`: Hermes Agent's plan limits (docs/hermes.md), with a custom agent's mark in its own colour. */
 function EngineMark({ engine }: { engine: 'claude' | 'codex' | 'gemini' | 'hermes' | 'shell' }) { return <span className={`avatar small ${engine}`} aria-hidden="true" dangerouslySetInnerHTML={{ __html: iconSvg(ENGINE_ICON[engine === 'hermes' ? 'custom' : engine]) }} />; }
 
-/** A meter: a 6 px track filled to `ratio` in `tone` (an engine), or in the limit colour from 80%. */
-function Meter({ ratio, tone, label }: { ratio: number; tone: string; label: string }) {
-  const share = Math.max(0, Math.min(1, ratio));
-  return <div className={`meter ${ratio >= 0.8 ? 'near' : tone}`} role="img" aria-label={label}><i style={{ width: `${share * 100}%` }} /></div>;
-}
+/** A level against its limit: the desktop's level meter (green, orange from 75%, red from 90%), drawn at the phone's size by phone.css. */
+function Meter({ ratio, label }: { ratio: number; label: string }) { return <LevelMeter className="meter" percent={ratio * 100} segments={20} label={label} />; }
 
 /** Why a reading has no windows: a failed check in the danger colour, a fact dim. An older Trace's reading has no mark: a fact. */
 export function LimitNote({ limit }: { limit: Pick<PlanLimits, 'error' | 'failed'> }) { return limit.error ? <p className={limit.failed === true ? 'limit-failed' : 'dim'}>{limit.error}</p> : null; }
@@ -59,14 +58,14 @@ function UsageScreen() {
     <Section title="Σ Today">
       <div className="metrics"><p className="metric">{compact(total)} <small>tok</small></p>{usage.cost !== null && <span className="metric-side">${usage.cost.toFixed(2)}</span>}</div>
       <p className="split"><span className="claude"><i />Claude {compact(usage.tokens.claude)}</span><span className="codex"><i />Codex {compact(usage.tokens.codex)}</span>{gemini > 0 && <span className="gemini"><i />Gemini {compact(gemini)}</span>}{hermes > 0 && <span className="hermes"><i />Hermes {compact(hermes)}</span>}{!usage.complete && <span className="dim">Still reading logs</span>}</p>
-      {budgetShare !== null && <div className="budget"><p className="measure"><span>Daily budget{usage.budget?.dollars ? ` of $${usage.budget.dollars}` : usage.budget?.tokens ? ` of ${compact(usage.budget.tokens)} tok` : ''}</span><b>{Math.round(budgetShare * 100)}%</b></p><Meter ratio={budgetShare} tone="accent" label={`Daily budget ${Math.round(budgetShare * 100)}% used`} /></div>}
+      {budgetShare !== null && <div className="budget"><p className="measure"><span>Daily budget{usage.budget?.dollars ? ` of $${usage.budget.dollars}` : usage.budget?.tokens ? ` of ${compact(usage.budget.tokens)} tok` : ''}</span><b>{Math.round(budgetShare * 100)}%</b></p><Meter ratio={budgetShare} label={`Daily budget ${Math.round(budgetShare * 100)}% used`} /></div>}
     </Section>
     <Section title="Plan limits">
       {!usage.limits.length && <Empty title="No plan limits yet">Shown once an agent reports them.</Empty>}
       {usage.limits.map((limit) => <div key={`${limit.engine}-${limit.account}`} className="limit">
         <p className="limit-head"><EngineMark engine={limit.engine} /><strong>{PLAN_NAME[limit.engine]}{limit.account !== 'Default' ? ` · ${limit.account}` : limit.signedInAs ? ` · ${limit.signedInAs}` : ''}</strong>{limit.plan && <span className="badge neutral">{limit.plan}</span>}</p>
         <LimitNote limit={limit} />
-        {limit.windows.map((window) => <div key={window.label}><p className="measure"><span>{window.label}</span><b>{Math.round(window.usedPercent)}%</b></p><Meter ratio={window.usedPercent / 100} tone={limit.engine} label={`${window.label} ${Math.round(window.usedPercent)}% used`} /></div>)}
+        {limit.windows.map((window) => <div key={window.label}><p className="measure"><span>{window.label}</span><b>{Math.round(window.usedPercent)}%</b></p><Meter ratio={window.usedPercent / 100} label={`${window.label} ${Math.round(window.usedPercent)}% used`} /></div>)}
       </div>)}
       <div className="card-actions"><button type="button" className="quiet" onClick={reload}>Refresh</button></div>
     </Section>
@@ -179,10 +178,36 @@ function SettingsScreen({ canRun }: { canRun: boolean }) {
   </>;
 }
 
-export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'settings';
-/** Shows one of the phone's screens in `container`; returns the function that removes it. */
-export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean) {
+const RUN_WORDS: Record<string, string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped', missed: 'Missed', held: 'Not sent (chat busy)', limited: 'Rate limited' };
+const BOT_STATE: Record<RemoteBots['bots'][number]['state'], string> = { idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
+/** Bots (docs/bots.md, section 8): see them, run a routine now, pause one or all, and open a bot's chat. */
+export function BotsScreen({ canRun, openChannel }: { canRun: boolean; openChannel: (sessionId: string) => void }) {
+  const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState('');
+  const act = async (action: RemoteBotAction, done: string) => { setNote(''); try { await post('/api/bot-action', action); setNote(done); reload(); } catch (e) { setNote((e as Error).message); } };
+  if (error) return <p className="error" role="alert">{error}</p>;
+  if (!data) return <p className="dim">Loading…</p>;
+  return <>
+    {note && <p className="dim" role="status">{note}</p>}
+    {!canRun && <p className="dim setting-locked">Running and pausing bots needs Can start and stop agents (Settings → Phone access on the computer).</p>}
+    {canRun && data.bots.length > 0 && <div className="row"><button type="button" className="small" onClick={() => void act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}>{data.pausedAll ? 'Resume all' : 'Pause all'}</button></div>}
+    {!data.bots.length && <Empty title="No bots">Make a bot on the computer (Bots).</Empty>}
+    <div className="rows">{data.bots.map((bot) => <article key={bot.id} className="task bot"><div>
+      <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className={`bot-avatar ${botTone(bot.avatar.color)}`} aria-hidden="true">{bot.avatar.initial}</span>}
+        <strong>{bot.name}</strong><span className="dim">{BOT_STATE[bot.state]}</span></div>
+      <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun ? ` · Last run ${when(bot.lastRun.at)}: ${RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}` : ''}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
+      <div className="row">{bot.chat !== false && <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button>}
+        {canRun && <button type="button" className="small" onClick={() => void act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
+      {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused ? ' · paused' : ''}</span>
+        {canRun && <button type="button" className="small" disabled={data.pausedAll} onClick={() => void act({ action: 'run', botId: bot.id, routineId: routine.id }, `${routine.name} is running. Its answer goes to ${bot.name}’s chat.`)}>Run now</button>}</p>)}
+    </div></article>)}</div>
+    <p className="dim">A bot’s chat opens here once it is running on the computer. Bots are made and changed on the computer.</p>
+  </>;
+}
+
+export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'bots' | 'settings';
+/** Shows one of the phone's screens in `container`; returns the function that removes it. `openChannel`: a bot's chat. */
+export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}) {
   const root = createRoot(container);
-  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : <MemoryScreen />);
+  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} /> : <MemoryScreen />);
   return () => root.unmount();
 }

@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { HUB_READS, workbenchWrite } from './backup-gate';
 
 describe('what waits out a backup', () => {
-  // Before, only task-save of the task, agent, job and plugin requests was refused while a backup copied Trace's data.
+  // Before, only task-save of the task, agent, scheduled job and plugin requests was refused while a backup copied Trace's data.
   it('refuses every workbench write, and only writes', () => {
-    for (const action of ['task-save', 'task-remove', 'task-send', 'task-pr', 'task-status', 'agent-save', 'agent-remove', 'agent-activate', 'job-save', 'job-delete', 'job-pause', 'job-run',
+    for (const action of ['task-save', 'task-remove', 'task-send', 'task-pr', 'task-status', 'agent-save', 'agent-remove', 'agent-activate', 'bot-save', 'bot-delete', 'bot-pause', 'bot-run-now', 'bot-routine-save',
       'plugin-link', 'plugin-enable', 'plugin-remove', 'plugin-install', 'plugin-run', 'plugin-fetch', 'verification-run', 'verification-save', 'verification-delete', 'hook-save', 'hook-delete',
       'experiment-save', 'experiment-delete', 'trial-add', 'trial-delete']) expect(workbenchWrite(action), action).toBe(true);
     for (const action of ['task-list', 'task-audit', 'task-watch', 'task-detail', 'agent-list', 'agent-browse', 'agent-fetch', 'agent-test', 'agent-models', 'agent-conversations', 'agent-draft',
-      'job-list', 'plugin-list', 'plugin-log', 'plugin-browse', 'plugin-check', 'verification-list', 'verification-fresh', 'verification-cancel', 'hook-list', 'hook-test', 'experiment-list',
+      'bot-list', 'bot-runs', 'plugin-list', 'plugin-log', 'plugin-browse', 'plugin-check', 'verification-list', 'verification-fresh', 'verification-cancel', 'hook-list', 'hook-test', 'experiment-list',
       'backup-status', 'native-list', 'usage-today', 'remote-status']) expect(workbenchWrite(action), action).toBe(false);
   });
   it('lets Drive sign-in status through: drive-connect only reads it', () => {

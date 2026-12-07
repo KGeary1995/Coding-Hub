@@ -83,6 +83,11 @@ export interface RemoteHost {
   usage?(): RemoteUsageSource | Promise<RemoteUsageSource>;
   /** The task board, and moving a card on it (as dragging it on the desktop does). */
   tasks?(): Task[];
+  /** Bots for a phone (GET /api/bots), and what it may do to them (POST /api/bot-action), docs/bots.md section 8. */
+  bots?(): import('../../../shared/remote').RemoteBots;
+  botAction?(action: import('../../../shared/remote').RemoteBotAction): Promise<void>;
+  /** A signed webhook for a bot routine (docs/bots.md, section 5.3), checked before any device key; its answer's status. */
+  botHook?(routineId: string, timestamp: string | undefined, signature: string | undefined, body: Buffer): { status: 200; duplicate: boolean } | { status: 401 | 429 };
   taskStatus?(id: string, status: Task['status']): Promise<void>;
   /** Session history's CLI conversations, newest first, each with the name the person gave it there. */
   history?(): Promise<(NativeConversation & { label?: string })[]>;
@@ -192,6 +197,9 @@ const DROP_MAX = 64 * 1024 * 1024;
 const SCREEN_REFUSED = 'This phone can’t see or control this computer’s screen. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
 const SETTINGS_REFUSED = 'This phone can’t change channel settings. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
 const RUN_REFUSED = 'This phone can’t start or stop agents. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
+/** A bot routine's webhook body, at most (webhook.ts WEBHOOK_BODY). */
+const BOT_HOOK_BODY = 64 * 1024;
+const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict()]);
 const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict();
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 /** The same limits as the desktop's Memory (memory-write); a project must be one of this computer's channels'. */
@@ -754,6 +762,15 @@ export class RemoteServer {
    * A request's JSON body. Past the limit the rest is read and dropped rather than the connection cut, so the sender
    * gets the 413 that says why (see `failed`); a sender still going DROP_MAX past it is cut off.
    */
+  /** A request's bytes as sent (a webhook's signature is over them), or a rejection past `limit`. */
+  private raw(request: http.IncomingMessage, limit: number) {
+    return new Promise<Buffer>((resolve, reject) => {
+      let size = 0; const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => { size += chunk.length; if (size <= limit) return void chunks.push(chunk); chunks.length = 0; reject(new HubError('REMOTE_BODY', 'Request too large.')); if (size > limit + DROP_MAX) request.destroy(); });
+      request.on('end', () => { if (size <= limit) resolve(Buffer.concat(chunks)); });
+      request.on('error', reject); request.on('close', () => reject(new HubError('REMOTE_BODY', 'The request ended early.')));
+    });
+  }
   private body(request: http.IncomingMessage, limit = 16384) {
     return new Promise<unknown>((resolve, reject) => {
       let size = 0; const chunks: Buffer[] = [];
@@ -883,6 +900,16 @@ export class RemoteServer {
     if (request.method === 'GET' && url.pathname === '/api/hello') {
       if (!this.owner(request) || !this.identity) return this.send(response, 403, { error: LINK_NEEDS_CODE });
       return this.send(response, 200, { computer: this.identity });
+    }
+    // A bot routine's webhook: signed with its own secret instead of a device key (docs/bots.md, section 5.3). After the
+    // Host, Funnel and Origin checks, so it is reachable only from this computer and the person's tailnet.
+    const hook = request.method === 'POST' ? url.pathname.match(/^\/api\/bot-hook\/([0-9a-f-]{36})$/) : null;
+    if (hook) {
+      if (!this.host.botHook) return this.send(response, 401, { error: 'Not accepted.' });
+      const body = await this.raw(request, BOT_HOOK_BODY).catch(() => null); if (!body) return this.send(response, 413, { error: 'The body is larger than 64 KB.' });
+      const header = (name: string) => { const value = request.headers[name]; return typeof value === 'string' ? value : undefined; };
+      const verdict = this.host.botHook(hook[1], header('x-trace-timestamp'), header('x-trace-signature'), body);
+      return verdict.status === 200 ? this.send(response, 200, { ok: true, duplicate: verdict.duplicate }) : this.send(response, verdict.status, { error: verdict.status === 429 ? 'Too many requests.' : 'Not accepted.' });
     }
     // An older Trace asking to link without a code: refused, whoever asks (it keeps listing this computer to link with one).
     if (request.method === 'POST' && url.pathname === '/api/auto-link') return this.send(response, 403, { error: LINK_NEEDS_CODE });
@@ -1142,6 +1169,20 @@ export class RemoteServer {
       if (!this.host.tasks().some((task) => task.id === parsed.data.id)) return this.send(response, 400, { error: 'Unknown task.' });
       try { await this.host.taskStatus(parsed.data.id, FROM_PHONE[parsed.data.status]); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The task could not be moved.' }); }
+      return this.send(response, 200, { ok: true });
+    }
+    // Bots (docs/bots.md, section 8): seeing them is open to every paired device; running and pausing take Can start and stop agents.
+    if (request.method === 'GET' && url.pathname === '/api/bots') {
+      if (!this.host.bots) return this.send(response, 409, { error: 'This computer cannot show its bots right now.' });
+      try { return this.send(response, 200, this.host.bots()); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bots could not be read.' }); }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/bot-action') {
+      if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      const parsed = botActionSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.botAction) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });
+      try { await this.host.botAction(parsed.data); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be changed.' }); }
       return this.send(response, 200, { ok: true });
     }
     if (request.method === 'GET' && url.pathname === '/api/history') {

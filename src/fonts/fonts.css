@@ -1,0 +1,41 @@
+/* The two typefaces Trace uses (docs/design/midnight/README.md, section 2), shipped with the app so it never fetches a
+   font: the desktop renderer (src/main.tsx) and the phone app (phone/main.ts) both import this file, and Vite copies the
+   files into their builds. Both are under the SIL Open Font License 1.1, whose text is beside them (OFL-*.txt); each
+   file also carries its copyright and licence in its own name table.
+
+   Instrument Sans, the interface and titles: InstrumentSans-Variable.woff2, its variable font (weight 400–700, width
+   75–100%) unchanged but for being wrapped as WOFF2 (fontTools 4.69, `flavor = "woff2"`: no subsetting or instancing).
+     From google/fonts, ofl/instrumentsans/InstrumentSans[wdth,wght].ttf at commit 830874326c27dfb33a81dc98b5476bd05a961fe6
+     (git blob 3589b81b), and OFL.txt beside it (blob 26bd2f95). Upstream: github.com/Instrument/instrument-sans.
+   IBM Plex Mono, code and terminals: IBMPlexMono-Regular, -Medium and -SemiBold.woff2 (400, 500, 600) as released.
+     From IBM/plex, release @ibm/plex-mono@2.5.0, ibm-plex-mono.zip: fonts/complete/woff2/ and LICENSE.txt.
+   Until December 2026 Trace drew Inter, Plus Jakarta Sans and IBM Plex Mono from the @fontsource packages. */
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-display: swap;
+  src: url("./InstrumentSans-Variable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./IBMPlexMono-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./IBMPlexMono-Medium.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./IBMPlexMono-SemiBold.woff2") format("woff2");
+}

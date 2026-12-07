@@ -1,0 +1,505 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { botMemoryKey, botPrompt, routineHead, routineMessage, type Bot, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotView, type Routine } from '../../../shared/bots';
+export type { BotChatRequest } from '../../../shared/bots';
+import { dueRun, nextRunOf, RATE_LIMIT_PAUSE_MS, ROUTINE_TICK_MS } from '../../../shared/routine-clock';
+import type { EngineInfo } from '../../../shared/ipc';
+import type { ScheduledRunRequest } from '../../../shared/remote';
+import { MAX_CHANNELS } from '../../../shared/schemas';
+import type { Task } from '../../../shared/workbench';
+import { HubError } from '../cli/engine-adapter';
+import type { SpawnRequest } from '../runner/protocol';
+import type { FiredRun, RunnerRoutine } from '../runner/routines';
+import { freshArgs, readFresh, type FreshResult } from './fresh';
+import { botInputSchema, BotStore, routineInputSchema } from './store';
+import { WebhookGate, type WebhookVerdict } from './webhook';
+import { load, save } from '../workbench/local-store';
+import type { WatchedRoutine } from './github';
+
+export interface SealedSpawn { file: string; args: string[]; cwd: string; env: Record<string, string>; stdin: string }
+/** What the bots need of Trace (main.ts); tests give their own. */
+export interface BotHost {
+  /** Whether the window can open and message channels now. */
+  ready(): boolean;
+  /** Why no run may start now (an update installing, a backup), or null; a held run waits for the next tick. */
+  held(): string | null;
+  /**
+   * The routine's message into the bot's chat: 'held' while the person writes there, the chat replies, or it waits on an
+   * approval. Throws HubError why not. `turn`: that message's turn runs at no more than `level` (the routine level),
+   * whatever the chat's own; `marker` is the message's first line (docs/bots.md, section 7).
+   */
+  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string }): Promise<'sent' | 'held'>;
+  /** Finds the bot's CLI and seals a fresh run's spawn (program, arguments, environment, folder). */
+  prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string): Promise<SealedSpawn>;
+  /** Runs a sealed spawn in Trace; `done` has its output. */
+  run(spawn: SealedSpawn, minutes: number): { done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
+  /** The background runner, when it is on. */
+  runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }> } | null;
+  memoryTitles(key: string): string[];
+  writeMemory(key: string, title: string, content: string): void;
+  notify(title: string, body: string): void;
+  /** A line in the bot's chat thread, not sent to the agent (the chat event `notice`), when its chat runs. */
+  notice(sessionId: string, text: string): void;
+  /** The bots or their runs changed: the window reads them again. */
+  changed(): void;
+  /** Webhooks on this computer (local-hook.ts): listened for while some routine takes them. */
+  hooks?: { want(on: boolean): void; address(): { url: string | null; error: string | null } };
+  /** Task routines: a new channel and a task on the Tasks board per run, as scheduled jobs (1.39.0) ran (docs/bots.md, section 4.1). */
+  tasks: TaskHost;
+}
+/** What a task routine needs of Trace: the Tasks board and the window that opens the run's channel. */
+export interface TaskHost {
+  /** Whether every channel is taken, counting `replace` (a channel the run closes first) as free. */
+  channelsFull(replace?: string): boolean;
+  channelRunning(sessionId: string): boolean;
+  task(id: string): Task | undefined;
+  add(fields: { title: string; details: string; directory: string; sessionId: string | null; notes: string }): Promise<Task>;
+  /** Adds a line to a task's notes. */
+  note(id: string, note: string): void;
+  /** Asks the window to open and start the run's channel (`scheduled-run`); rejects with why it could not. */
+  open(request: Omit<ScheduledRunRequest, 'requestId'>): Promise<void>;
+  /** The Tasks board changed. */
+  changed(): void;
+}
+export const HOLD_LIMIT_MS = 30 * 60_000;
+/** How often the runner's sealed table is prepared again (the CLI found again, the memory titles read again). */
+export const SEAL_EVERY_MS = 10 * 60_000;
+export const botRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('bot-list') }).strict(),
+  z.object({ action: z.literal('bot-save'), bot: botInputSchema }).strict(),
+  z.object({ action: z.literal('bot-delete'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-pause'), id: z.uuid(), paused: z.boolean() }).strict(),
+  z.object({ action: z.literal('bot-pause-all'), paused: z.boolean() }).strict(),
+  z.object({ action: z.literal('bot-routine-save'), botId: z.uuid(), routine: routineInputSchema }).strict(),
+  z.object({ action: z.literal('bot-routine-delete'), botId: z.uuid(), routineId: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-routine-secret'), botId: z.uuid(), routineId: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-run-now'), botId: z.uuid(), routineId: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-runs'), botId: z.uuid() }).strict(),
+]);
+export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
+const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string().max(200), z.number());
+
+/** Whether the runner may run a routine while Trace is away: a schedule routine of a Claude Code or Codex bot, not a task routine (its channel opens in the window, so it waits for Trace). */
+const runnerEligible = (bot: Bot, routine: Routine) => (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') && routine.trigger.kind === 'schedule' && routine.target !== 'task';
+interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number }
+interface Active { runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void }
+const sameDay = (iso: string | undefined, now: Date) => Boolean(iso) && new Date(iso!).toDateString() === now.toDateString();
+
+/**
+ * Bots and their routines while Trace runs (docs/bots.md, section 4): the clock (every 30 s), one run per bot at a time
+ * with a queue, the hold, budgets, rate limits, the runs the runner made while Trace was away, and the sealed table it
+ * gets for the next time Trace is away.
+ */
+export class BotService {
+  readonly store: BotStore; private queue: Queued[] = []; private active = new Map<string, Active>();
+  private timer: ReturnType<typeof setInterval> | null = null; private ticking = false; private sealedAt = 0;
+  /** Runner work (collecting its runs, sealing, sending the table), one step at a time and in the order asked. */
+  private chain: Promise<unknown> = Promise.resolve();
+  /** Bots changed since their spawns were sealed: their routines stay out of the table until sealed again. `generation` counts changes, so a seal begun before one does not clear it. */
+  private staleBots = new Set<string>(); private generation = 0;
+  /** Stop all channels and quit: nothing more is sent to the runner (a tick or a change still in flight included) until the clock starts again. */
+  private halted = false;
+  /** Each runner-eligible routine's sealed spawn (prepared every 10 minutes, or after a change); the rest of its row is read from the store each time it is sent. */
+  private spawns: Map<string, SpawnRequest> | null = null;
+  constructor(root: string, private host: BotHost, private now = () => new Date()) {
+    this.store = new BotStore(root, now);
+    this.gate = new WebhookGate(() => this.now().getTime(), { load: () => load(root, SEEN_FILE, seenSchema, {}), save: (seen) => save(root, SEEN_FILE, seen) });
+  }
+  /** A run is being delivered or a fresh run goes on in Trace: updates and backups wait (AGENTS.md rule 9). */
+  get running() { return [...this.active.values()].some((item) => item.where === 'fresh') || this.delivering > 0 || this.opening.size > 0; }
+  private delivering = 0; private starting = new Set<string>();
+  /** Task routines whose run's channel is being opened. */
+  private opening = new Set<string>();
+
+  /** `changed`: the window and the tray read the bots again (the tray offers Stop all channels and quit when routines are armed). */
+  start() { this.reconcile(); this.halted = false; if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); this.host.changed(); }
+  /** The local webhook listener runs while some routine takes webhooks (paused ones too: they answer 401, as on the phone server). */
+  private syncHooks() { let on = false; try { on = this.store.bots().some((bot) => bot.routines.some((routine) => routine.trigger.kind === 'webhook')); } catch { /* Unreadable: as it was. */ return; } this.host.hooks?.want(on); }
+  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  private reconciled = false;
+  /**
+   * Once, as this Trace's clock first starts: runs an earlier Trace left waiting or going (it quit, or stopped, before they
+   * ended; their routine's checkedAt was already advanced, so the clock would not run them again) are recorded as
+   * interrupted and queued again, each once: a schedule's once per routine, an event's each with its details (docs/bots.md,
+   * section 4.3). Not the runner's (it still has them), and not for a bot or routine paused since.
+   */
+  private reconcile() {
+    if (this.reconciled) return; this.reconciled = true; let data; try { data = this.store.data(); } catch { return; }
+    for (const bot of data.bots as Bot[]) {
+      const owed: BotRun[] = [];
+      for (const run of this.store.runs(bot.id)) {
+        if (run.result !== 'queued' && (run.result !== 'running' || run.where === 'runner')) continue;
+        const routine = bot.routines.find((entry) => entry.id === run.routineId); const going = run.result === 'running';
+        const again = Boolean(routine) && !data.pausedAll && !bot.paused && !routine!.paused && !owed.some((other) => other.routineId === run.routineId && !other.details && !run.details);
+        if (again) owed.push(run);
+        const item = { id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false };
+        this.record(item, { result: going ? 'failed' : 'skipped', endedAt: this.now().toISOString(), note: `Interrupted: Trace quit ${going ? 'while it ran' : 'before it ran'}.${again ? ' It runs once more.' : ''}` });
+      }
+      for (const run of owed) this.enqueue(bot, bot.routines.find((entry) => entry.id === run.routineId)!, new Date(run.at), `${run.trigger}, again after Trace quit`, run.details ?? null, false);
+    }
+    // Started at once when the window is ready; otherwise at the first tick.
+    if (this.queue.length) void this.pump().catch(() => {});
+  }
+  /** Trace is quitting: the clock stops and a fresh run Trace started itself is stopped (the runner's go on: they are its). */
+  close() { this.stop(); for (const active of this.active.values()) active.stop?.(); }
+  /**
+   * Trace is about to let go of the runner (an ordinary quit; main.ts, before it closes the connection): the clock stops
+   * and the runner gets the table as the store has it now, every checkedAt this Trace advanced included, so it never runs
+   * what Trace already ran (docs/bots.md, section 4.4). Not sealed again: a bot changed since its last seal stays out.
+   */
+  async quitting() { this.stop(); await this.serial(() => this.sendTable(false)).catch(() => {}); }
+  /**
+   * Whether the runner holds routines it would run after Trace quits (the tray offers to stop them): from the store, so
+   * it is so from the start, before the first seal (the table goes to the runner at the latest when Trace quits).
+   */
+  runnerArmed(): boolean {
+    if (!this.host.runner()) return false; let data; try { data = this.store.data(); } catch { return false; }
+    return !data.pausedAll && (data.bots as Bot[]).some((bot) => !bot.paused && bot.routines.some((routine) => !routine.paused && runnerEligible(bot, routine)));
+  }
+  /**
+   * The tray's Stop all channels and quit (docs/bots.md, section 4.4): the clock stops, the runs the runner made are
+   * saved, one still going is recorded as stopped, and the runner drops its table and stops its runs. The store keeps
+   * each routine's checkedAt, so the next Trace catches up what falls due meanwhile, once (4.3).
+   */
+  async stopRunnerRoutines() {
+    // Halted first, then in turn after any runner work in flight (a tick's table, a change's), so none is sent after the stop.
+    this.stop(); this.halted = true; const runner = this.host.runner(); if (!runner) return;
+    await this.serial(async () => {
+      try {
+        // A page at a time (FIRED_PAGE_BYTES): until a page brings nothing more to save.
+        let runs: FiredRun[] = []; let saved: string[] = [];
+        for (let page = 0; page < 50; page++) { const read = await runner.firedRoutines(); runs = read.runs; saved = this.collect(runs); read.forget(saved); if (!saved.length) break; }
+        for (const fired of runs.filter((item) => !saved.includes(item.id))) this.record({ id: fired.id, botId: fired.botId, routineId: fired.routineId, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false }, { result: 'failed', where: 'runner', note: 'Stopped: you chose Stop all channels and quit.', endedAt: this.now().toISOString() });
+      } catch { /* The runner's records are read again when Trace next opens. */ }
+      await runner.setRoutines([], false, true).catch(() => false);
+    });
+  }
+
+  // ---- What the window and the phone see ----
+  private state(bot: Bot): BotView['state'] {
+    if (bot.paused || this.store.data().pausedAll) return 'paused';
+    if (this.active.has(bot.id)) return 'running';
+    const waiting = this.queue.filter((item) => item.botId === bot.id); return waiting.some((item) => item.heldSince) ? 'held' : waiting.length ? 'queued' : 'idle';
+  }
+  view(bot: Bot): BotView {
+    const now = this.now(); const routineNext: Record<string, string | null> = {};
+    for (const routine of bot.routines) routineNext[routine.id] = routine.trigger.kind === 'schedule' && !routine.paused && !bot.paused ? nextRunOf({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now)?.toISOString() ?? null : null;
+    const next = Object.values(routineNext).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
+    let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
+    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext };
+  }
+  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), ...(webhook ? { webhook } : {}) }; }
+  /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
+  botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
+  /** A bot chat's system prompt, with its latest memory note titles. */
+  promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return botPrompt(bot, { key, titles }); }
+
+  async execute(input: unknown): Promise<BotData | BotSaved | BotRun[]> {
+    const request = botRequestSchema.parse(input);
+    if (request.action === 'bot-list') return this.data();
+    if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
+    if (request.action === 'bot-save') { const saved = this.store.saveBot(request.bot as never); this.reseal(saved.id); return this.data(); }
+    if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); this.store.deleteBot(request.id); this.reseal(); return this.data(); }
+    if (request.action === 'bot-pause') { this.store.setPaused(request.id, request.paused); if (request.paused) this.dropQueued((item) => item.botId === request.id && !item.manual, 'Skipped: the bot was paused.'); this.reseal(); return this.data(); }
+    if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
+    if (request.action === 'bot-routine-save') { const saved = this.store.saveRoutine(request.botId, request.routine as never); this.reseal(request.botId); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}) }; }
+    if (request.action === 'bot-routine-delete') { this.dropQueued((item) => item.routineId === request.routineId, 'Skipped: its routine was deleted.'); this.store.deleteRoutine(request.botId, request.routineId); this.reseal(); return this.data(); }
+    if (request.action === 'bot-routine-secret') return { ...this.data(), secret: { routineId: request.routineId, secret: this.store.newSecret(request.botId, request.routineId), path: webhookPath(request.routineId) } };
+    // Run now: a person's choice, so a paused routine or bot runs too; the one switch still holds everything.
+    if (this.store.data().pausedAll) throw new HubError('BOTS_PAUSED', 'Every bot is paused. Turn bots back on first.');
+    const bot = this.store.bot(request.botId); const routine = bot.routines.find((item) => item.id === request.routineId);
+    if (!routine) throw new HubError('ROUTINE_MISSING', 'This routine is no longer here.');
+    if (this.queue.some((item) => item.routineId === routine.id)) throw new HubError('ROUTINE_QUEUED', 'This routine is already waiting to run.');
+    if (this.whereOf(bot, routine) === 'task' && this.taskBusy(routine)) throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going. Wait for it to finish, or stop its channel first.');
+    this.enqueue(bot, routine, this.now(), 'run by hand', null, true); await this.pump(); return this.data();
+  }
+
+  // ---- Firing ----
+  /** Signatures seen are kept beside bots.json for their 10 minutes, so a replay inside the 5-minute window is a duplicate after a restart too. */
+  private gate: WebhookGate;
+  /**
+   * A signed webhook for a routine (docs/bots.md, section 5.3). An unknown, paused or badly signed one answers 401 alike;
+   * a good one fires its routine with the body as untrusted details.
+   */
+  webhook(routineId: string, timestamp: string | undefined, signature: string | undefined, body: Buffer): WebhookVerdict {
+    // A flood is turned away before the routine's secret and the bots are read from disk.
+    if (!this.gate.admit()) return { status: 429 };
+    const owner = this.store.secretOf(routineId); let live = false;
+    if (owner) try { const data = this.store.data(); const bot = (data.bots as Bot[]).find((item) => item.id === owner.botId); const routine = bot?.routines.find((item) => item.id === routineId); live = Boolean(bot && routine && routine.trigger.kind === 'webhook' && !routine.paused && !bot.paused && !data.pausedAll); } catch { live = false; }
+    const verdict = this.gate.check(routineId, live && owner ? owner.secret : null, timestamp, signature, body);
+    if (verdict.status === 200 && !verdict.duplicate && owner) this.fire(owner.botId, routineId, 'webhook', body.toString('utf8'));
+    return verdict;
+  }
+  /** The GitHub routines the watch reads for (github.ts): not paused, of bots not paused. */
+  githubRoutines(): WatchedRoutine[] {
+    let data; try { data = this.store.data(); } catch { return []; } if (data.pausedAll) return [];
+    return (data.bots as Bot[]).filter((bot) => !bot.paused).flatMap((bot) => bot.routines.flatMap((routine) => routine.trigger.kind === 'github' && !routine.paused ? [{ botId: bot.id, routineId: routine.id, repos: routine.trigger.repos, events: routine.trigger.events }] : []));
+  }
+  /** An event for a routine (GitHub, a webhook): queued unless the bot, the routine or every bot is paused. False when it was not taken. */
+  fire(botId: string, routineId: string, fired: string, details: string | null): boolean {
+    let bot: Bot; try { bot = this.store.bot(botId); } catch { return false; }
+    const routine = bot.routines.find((item) => item.id === routineId); if (!routine || routine.paused || bot.paused || this.store.data().pausedAll) return false;
+    if (routine.pausedUntil && Date.parse(routine.pausedUntil) > this.now().getTime()) return false;
+    this.enqueue(bot, routine, this.now(), fired, details, false); void this.pump().catch(() => {}); return true;
+  }
+  private enqueue(bot: Bot, routine: Routine, at: Date, fired: string, details: string | null, manual: boolean) {
+    // Owed once: a routine already waiting is not queued twice (a schedule that passed again meanwhile counts once).
+    if (!manual && this.queue.some((item) => item.routineId === routine.id && !item.details && !details)) return;
+    const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual }; this.queue.push(item);
+    this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details ? { details: details.slice(0, 8000) } : {}) }); this.host.changed();
+  }
+  private dropQueued(match: (item: Queued) => boolean, note: string) {
+    for (const item of this.queue.filter(match)) { this.queue.splice(this.queue.indexOf(item), 1); this.record(item, { result: 'skipped', note }); }
+    this.host.changed();
+  }
+  private record(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>) {
+    const existing = this.store.runs(item.botId).find((run) => run.id === item.id);
+    const next: BotRun = { ...(existing ?? { id: item.id, botId: item.botId, routineId: item.routineId, trigger: item.fired.slice(0, 500), at: item.at.toISOString() }), ...change, note: change.note.slice(0, 1000) };
+    // An event's details are kept only while the run waits (for a catch-up after a quit), not in its history.
+    if (next.result !== 'queued') delete next.details;
+    try { this.store.putRun(next); } catch { /* Storage unwritable: nothing more can be kept. */ }
+  }
+
+  /**
+   * The clock: the runner's runs first, then what is due here, then the runner's table (with the checkedAt just saved,
+   * so the runner never holds an older one than a run Trace made), then the runs.
+   */
+  async tick() {
+    if (this.ticking) return; this.ticking = true;
+    try {
+      await this.serial(() => this.collectFired());
+      const due = this.host.ready() && !this.host.held(); if (due) this.queueDue();
+      await this.serial(() => this.sendTable());
+      if (due) await this.pump();
+    } finally { this.ticking = false; }
+  }
+  /** Queues each schedule routine that is due, saving its checkedAt. */
+  private queueDue() {
+    let data; try { data = this.store.data(); } catch { return; }
+    const now = this.now();
+    if (!data.pausedAll) for (const bot of data.bots as Bot[]) {
+      if (bot.paused) continue;
+      for (const routine of bot.routines) {
+        if (routine.trigger.kind !== 'schedule') continue;
+        const due = dueRun({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now); if (!due) continue;
+        this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: now.toISOString() }));
+        // However late (Trace, the runner or the computer was off), the latest time owed runs once (docs/bots.md, 4.3).
+        const late = now.getTime() - due.at.getTime() > 2 * ROUTINE_TICK_MS;
+        this.enqueue(bot, routine, due.at, late ? `schedule, catching up ${due.at.toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'schedule', null, false);
+      }
+    }
+  }
+
+  /** Starts the next run of each bot that has none going. */
+  private async pump() {
+    if (!this.host.ready()) return;
+    for (const item of [...this.queue]) {
+      // A bot whose run is being started (another pump awaits its chat or its CLI) is not started twice.
+      if (this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item) || this.runnerGoing(item.botId)) continue;
+      if (this.host.held()) return;
+      this.starting.add(item.botId);
+      try { await this.begin(item).catch((error: unknown) => { const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1); this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }); }); }
+      finally { this.starting.delete(item.botId); }
+    }
+  }
+
+  private async begin(item: Queued) {
+    let bot: Bot; try { bot = this.store.bot(item.botId); } catch { this.queue.splice(this.queue.indexOf(item), 1); return; }
+    const routine = bot.routines.find((entry) => entry.id === item.routineId); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); return; }
+    // The bot's runs for this computer's day (docs/bots.md, section 2).
+    const today = this.store.runs(bot.id).filter((run) => run.id !== item.id && run.startedAt && sameDay(run.startedAt, this.now())).length;
+    if (today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
+    const where = this.whereOf(bot, routine);
+    if (where === 'task') { this.queue.splice(this.queue.indexOf(item), 1); await this.taskRun(bot, routine, item); return; }
+    const message = routineMessage(routine, item.fired, item.details, bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined);
+    if (where === 'chat') {
+      this.delivering++;
+      let answer: 'sent' | 'held';
+      // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
+      try { answer = await this.host.deliver({ botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.store.folderOf(bot), permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), message }, { level: bot.routineLevel, marker: routineHead(routine.name, item.fired) }); }
+      finally { this.delivering--; }
+      if (answer === 'held') {
+        item.heldSince ??= this.now().getTime();
+        if (this.now().getTime() - item.heldSince > HOLD_LIMIT_MS) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }); this.host.notify(`${bot.name} did not run “${routine.name}”`, 'Its chat was busy for 30 minutes.'); }
+        else { this.record(item, { result: 'queued', note: 'Waiting: you are writing in the bot’s chat, or it is busy.' }); this.host.changed(); }
+        return;
+      }
+      this.queue.splice(this.queue.indexOf(item), 1);
+      const timer = setTimeout(() => { if (this.active.get(bot.id)?.runId === item.id) this.finish(item, { result: 'failed', note: `No reply within ${bot.budgets.minutesPerRun} minutes. The chat was left as it is.` }); }, bot.budgets.minutesPerRun * 60_000); timer.unref?.();
+      this.active.set(bot.id, { runId: item.id, where, sessionId: bot.chatSessionId, timer });
+      this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Sent to the bot’s chat.' }); this.host.changed(); return;
+    }
+    this.queue.splice(this.queue.indexOf(item), 1);
+    const engine = bot.engine.engine as 'claude' | 'codex';
+    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info), message);
+    const run = this.host.run(spawn, bot.budgets.minutesPerRun);
+    this.active.set(bot.id, { runId: item.id, where, stop: run.stop });
+    this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Running on its own.' }); this.host.changed();
+    void run.done.then(({ exitCode, output, stderr, timedOut }) => this.fresh(bot, routine, item, readFresh(engine, output, stderr, exitCode), timedOut), () => this.finish(item, { result: 'failed', note: 'The run could not be read.' }));
+  }
+
+  /**
+   * Whether the runner still runs one of the bot's routines (collected as running): its next run here waits, one run per
+   * bot across Trace and the runner. Only within that run's minutes and one more, so a runner that went away (a reboot)
+   * holds nothing.
+   */
+  private runnerGoing(botId: string): boolean {
+    let bot: Bot; try { bot = this.store.bot(botId); } catch { return false; } const since = this.now().getTime() - (bot.budgets.minutesPerRun + 1) * 60_000;
+    return this.store.runs(botId).some((run) => run.result === 'running' && run.where === 'runner' && Date.parse(run.startedAt ?? run.at) > since);
+  }
+  /** Where a routine runs: as it says, unless its agent cannot (routineTargets); a run never goes where its agent has no way. */
+  private whereOf(bot: Bot, routine: Routine): 'chat' | 'fresh' | 'task' {
+    if (routine.target === 'task' || bot.engine.engine === 'gemini') return 'task';
+    return bot.engine.engine === 'custom' ? 'chat' : routine.target;
+  }
+  /** A task routine's last run is still going: opening, or its channel runs and its task is not sent yet, being worked on, or waiting for the person. */
+  taskBusy(routine: Routine): boolean {
+    if (this.opening.has(routine.id)) return true;
+    if (!routine.active || !this.host.tasks.channelRunning(routine.active.sessionId)) return false;
+    const task = this.host.tasks.task(routine.active.taskId);
+    return Boolean(task && (task.status === 'queued' || task.status === 'active' && (!task.outcome || task.outcome === 'blocked')));
+  }
+  /**
+   * A task routine's run, as a scheduled job's was: a task on the board with the instruction, in a new channel for the
+   * bot's agent in its folder at the routine level, sent once the agent is ready (src/runtime/scheduled-run.ts). Skipped
+   * while the routine's last run still goes, and when all channels are taken (a task says so). The last run's channel
+   * makes way once its task is finished.
+   */
+  private async taskRun(bot: Bot, routine: Routine, item: Queued) {
+    const tasks = this.host.tasks; const at = item.at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    if (this.taskBusy(routine)) { this.finish(item, { result: 'skipped', where: 'task', note: 'Skipped: the last run was still going.' }); return; }
+    const previous = routine.active && tasks.task(routine.active.taskId);
+    const replace = routine.active && (!previous || previous.status === 'review' || previous.status === 'done' || !tasks.channelRunning(routine.active.sessionId)) ? routine.active.sessionId : undefined;
+    const base = { title: routine.name, details: routine.instruction, directory: this.store.folderOf(bot) };
+    this.opening.add(routine.id);
+    try {
+      if (tasks.channelsFull(replace)) {
+        // The task that says so may not be saved (the board is full): the run's record still says it was skipped.
+        let task: Task | null = null;
+        try { task = await tasks.add({ ...base, sessionId: null, notes: `Run of “${routine.name}” (${bot.name}) at ${at} skipped: all ${MAX_CHANNELS} channels were in use. Close a channel, then press Run now under Bots.` }); } catch { /* Said in the record. */ }
+        this.finish(item, { result: 'skipped', where: 'task', note: `Skipped: all ${MAX_CHANNELS} channels were in use.`, ...(task ? { taskId: task.id } : {}) }); tasks.changed(); return;
+      }
+      const sessionId = randomUUID(); let task: Task;
+      const screen = bot.engine.engine === 'gemini' || bot.engine.engine === 'custom' ? ' Trace reads the agent’s screen for TASK COMPLETE; if it does not say so, read its channel, then move this task on.' : '';
+      try { task = await tasks.add({ ...base, sessionId, notes: `Run of “${routine.name}” (${bot.name}), ${at}.${screen}` }); }
+      catch (error) { this.finish(item, { result: 'failed', where: 'task', note: `Did not start: ${error instanceof HubError ? error.message : 'its task could not be saved.'}` }); return; }
+      // Deleted while its task was being saved: its channel does not open.
+      let kept = true; try { kept = this.store.bot(bot.id).routines.some((entry) => entry.id === routine.id); } catch { kept = false; }
+      if (!kept) { try { tasks.note(task.id, 'It did not start: its routine was deleted.'); } catch { /* Removed too. */ } this.finish(item, { result: 'failed', where: 'task', note: 'Did not start: its routine was deleted.', taskId: task.id }); tasks.changed(); return; }
+      this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, active: { taskId: task.id, sessionId } }));
+      this.record(item, { result: 'running', where: 'task', startedAt: this.now().toISOString(), note: 'Opening its channel.', taskId: task.id, sessionId }); this.host.changed();
+      try { await tasks.open({ taskId: task.id, sessionId, engine: bot.engine.engine, ...(bot.engine.engine === 'custom' ? { agent: bot.engine.agent } : {}), directory: task.directory, title: routine.name, permissions: bot.routineLevel, ...(bot.engine.model ? { model: bot.engine.model } : {}), ...(replace ? { replace } : {}) }); }
+      catch (error) {
+        const why = error instanceof HubError ? error.message : 'the channel could not be opened.';
+        try { tasks.note(task.id, `It did not start: ${why}`); } catch { /* The record says it. */ }
+        this.finish(item, { result: 'failed', where: 'task', note: `Did not start: ${why}`.slice(0, 1000), taskId: task.id }); tasks.changed(); return;
+      }
+      this.finish(item, { result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.', taskId: task.id, sessionId }); tasks.changed();
+    } finally { this.opening.delete(routine.id); }
+  }
+
+  /** A fresh run's answer: its record, a line in the bot's chat, a memory note, and a notification on failure. */
+  private fresh(bot: Bot, routine: Routine, item: Pick<Queued, 'id' | 'botId' | 'routineId' | 'fired' | 'at'> & Partial<Queued>, result: FreshResult, timedOut: boolean) {
+    const queued = { details: null, manual: false, ...item } as Queued;
+    if (result.limited) { this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, pausedUntil: new Date(this.now().getTime() + RATE_LIMIT_PAUSE_MS).toISOString() })); }
+    const failed = timedOut || Boolean(result.error) || !result.text;
+    const note = timedOut ? `Stopped after ${bot.budgets.minutesPerRun} minutes.` : result.limited ? `Rate limited: ${result.error}. The routine waits an hour.` : result.error ? `Failed: ${result.error}` : result.text ? 'Done.' : 'It ended without an answer.';
+    this.finish(queued, { result: result.limited ? 'limited' : failed ? 'failed' : 'done', note, ...(result.text ? { summary: result.text } : {}), ...(result.usage ? { usage: result.usage } : {}) });
+    if (result.text) {
+      this.host.notice(bot.chatSessionId, `Routine “${routine.name}” ran on its own:\n\n${result.text}`);
+      try { this.host.writeMemory(botMemoryKey(bot.id), `Routine "${routine.name}" ${this.now().toISOString().slice(0, 16).replace('T', ' ')}`, result.text); } catch { /* The run record keeps it. */ }
+    }
+    if (failed) this.host.notify(`${bot.name}: “${routine.name}” ${result.limited ? 'was rate limited' : 'failed'}`, note);
+  }
+
+  private finish(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>) {
+    const active = this.active.get(item.botId); if (active?.runId === item.id) { if (active.timer) clearTimeout(active.timer); this.active.delete(item.botId); }
+    this.record(item, { ...change, endedAt: this.now().toISOString() }); this.host.changed();
+    // On its own turn: a run that failed to start ends inside the pump that started it, which still holds its bot.
+    setTimeout(() => void this.pump().catch(() => {}), 0);
+  }
+
+  /** A chat event of a bot's chat: its reply's end closes the routine run sent there. */
+  chatEvent(sessionId: string, type: string, isError?: boolean, text?: string) {
+    if (type !== 'done') return;
+    for (const [botId, active] of this.active) {
+      if (active.where !== 'chat' || active.sessionId !== sessionId) continue;
+      const run = this.store.runs(botId).find((entry) => entry.id === active.runId); if (!run) { this.active.delete(botId); continue; }
+      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: isError ? 'failed' : 'done', note: isError ? 'The bot’s reply ended with an error.' : 'Replied in the bot’s chat.', ...(text ? { summary: text.slice(0, 4000) } : {}) });
+    }
+  }
+
+  // ---- The background runner (docs/bots.md, section 4.4) ----
+  /**
+   * Something changed (a pause, a delete, a level, a routine): the runner gets the table at once, not at the next tick,
+   * so a pause or a delete holds even if Trace quits before then. `botId`: that bot's spawns are sealed again first, and
+   * its routines stay out of the table until they are.
+   */
+  private reseal(botId?: string) { this.generation++; if (botId) this.staleBots.add(botId); this.syncHooks(); this.host.changed(); void this.serial(() => this.sendTable()).catch(() => {}); }
+  /** Runner work runs one step at a time, in order. */
+  private serial<T>(work: () => Promise<T>): Promise<T> { const next = this.chain.then(work, work); this.chain = next.catch(() => {}); return next; }
+  /** Collects the runs the runner made while Trace was away. */
+  private async collectFired() {
+    const runner = this.host.runner(); if (!runner) return;
+    try { const { runs, forget } = await runner.firedRoutines(); if (runs.length) { const saved = this.collect(runs); forget(saved); } }
+    catch { /* Read again at the next tick. */ }
+  }
+  /** Gives the runner the table for when Trace is away; `seal`: prepared again first when due or when a bot changed. */
+  private async sendTable(seal = true) {
+    const runner = this.host.runner(); if (!runner || this.halted) return;
+    if (seal && (Date.now() - this.sealedAt > SEAL_EVERY_MS || this.staleBots.size)) await this.seal();
+    if (this.halted) return; const table = this.table(); if (table) await runner.setRoutines(table, table.some((routine) => !routine.paused)).catch(() => false);
+  }
+  /**
+   * The runner's table as the store has it now (checkedAt, pauses, the day's runs left), with the sealed spawns: a table
+   * sent with an older checkedAt would let the runner make a run Trace already made.
+   */
+  table(): RunnerRoutine[] | null {
+    if (!this.spawns) return null; let data; try { data = this.store.data(); } catch { return null; }
+    const table: RunnerRoutine[] = []; const today = this.now();
+    for (const bot of data.bots as Bot[]) {
+      const used = this.store.runs(bot.id).filter((run) => sameDay(run.startedAt, today)).length;
+      for (const routine of bot.routines) {
+        const spawn = this.spawns.get(routine.id); if (!spawn || routine.trigger.kind !== 'schedule' || this.staleBots.has(bot.id)) continue;
+        table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || bot.paused || data.pausedAll, runsLeft: Math.max(0, bot.budgets.runsPerDay - used), runsPerDay: bot.budgets.runsPerDay, day: today.toDateString(), minutesPerRun: bot.budgets.minutesPerRun, spawn });
+      }
+    }
+    return table;
+  }
+  /** Saves runs the runner made; the ids saved, for it to forget. */
+  collect(runs: FiredRun[]): string[] {
+    const saved: string[] = [];
+    for (const fired of runs) {
+      let bot: Bot; try { bot = this.store.bot(fired.botId); } catch { saved.push(fired.id); continue; }
+      const routine = bot.routines.find((item) => item.id === fired.routineId); if (!routine) { saved.push(fired.id); continue; }
+      // Saved already (the runner did not hear the forget, or sent it again): not told twice, only forgotten again.
+      const known = this.store.runs(bot.id).find((run) => run.id === fired.id); if (known?.endedAt && known.where === 'runner' && known.result !== 'running') { saved.push(fired.id); continue; }
+      this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: Date.parse(fired.checkedAt) > Date.parse(current.checkedAt) ? fired.checkedAt : current.checkedAt, ...(fired.pausedUntil ? { pausedUntil: fired.pausedUntil } : {}) }));
+      const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false };
+      // Only from a runner of a Trace before missed runs always caught up.
+      if (fired.missed) { this.record(item, { result: 'missed', where: 'runner', note: 'Missed while Trace was closed: it was more than 12 hours late.', endedAt: fired.at }); saved.push(fired.id); continue; }
+      if (!fired.endedAt) { this.record(item, { result: 'running', where: 'runner', startedAt: fired.startedAt, note: 'Running in the background runner.' }); continue; }
+      if (fired.output === undefined) { this.record(item, { result: 'skipped', where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt, note: fired.error ?? 'Skipped.' }); saved.push(fired.id); continue; }
+      const engine = bot.engine.engine === 'codex' ? 'codex' : 'claude';
+      this.fresh(bot, routine, item, readFresh(engine, fired.output, fired.error ?? '', fired.exitCode ?? 1), Boolean(fired.timedOut));
+      const kept = this.store.runs(bot.id).find((run) => run.id === fired.id); if (kept) this.record(item, { ...kept, where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt });
+      saved.push(fired.id);
+    }
+    if (runs.length) this.host.changed();
+    return saved;
+  }
+  /** Seals the spawn of each schedule routine of a Claude Code or Codex bot (a custom agent's, a Gemini CLI one's and a task routine wait for Trace). */
+  private async seal() {
+    const generation = this.generation; let data; try { data = this.store.data(); } catch { return; }
+    const spawns = new Map<string, SpawnRequest>();
+    for (const bot of data.bots as Bot[]) {
+      const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
+      for (const routine of bot.routines) {
+        if (!runnerEligible(bot, routine)) continue;
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info), routineMessage(routine, 'schedule, while Trace was closed', null)); } catch { continue; }
+        spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
+      }
+    }
+    this.spawns = spawns; this.sealedAt = Date.now(); if (generation === this.generation) this.staleBots.clear();
+  }
+}

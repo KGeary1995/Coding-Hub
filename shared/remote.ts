@@ -131,6 +131,19 @@ export interface RemoteUsage { day: string; tokens: { claude: number; codex: num
 export interface RemoteTask { id: string; title: string; status: RemoteTaskStatus; sessionId: string | null; channel: number | null; files: string[]; updatedAt: string; /** Why Trace flagged it (from 1.17): stopped, failed or quiet tasks need the person. */ outcome?: import('./workbench').TaskOutcome }
 export type RemoteTaskStatus = 'todo' | 'working' | 'review' | 'done';
 /**
+ * A bot on this computer (GET /api/bots, docs/bots.md section 8): what the Bots page shows, never its settings or a
+ * webhook's secret. `chatSessionId` is its chat channel's, to open it as any channel. `trigger` is in words.
+ */
+export interface RemoteBot {
+  id: string; name: string; title: string; avatar: { initial: string; color: string } | { image: string }; agent: string; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; paused: boolean;
+  lastRun: { at: string; result: string; note: string } | null; nextAt: string | null; chatSessionId: string; routines: { id: string; name: string; trigger: string; paused: boolean }[];
+  /** False for a bot with no chat to open (Gemini CLI: its routines are tasks); absent for every other bot. */
+  chat?: false;
+}
+export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean }
+/** POST /api/bot-action: needs Can start and stop agents. */
+export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' };
+/**
  * A Claude Code or Codex conversation on this computer (GET /api/history), newest first. `folder` is only the last part
  * of its project folder's path ('' when the CLI did not record one); `key` is what POST /api/history-resume takes.
  */
@@ -143,10 +156,13 @@ export interface RemoteMemory { project: string; name: string; notes: { id: stri
  */
 export interface RemoteResumeRequest { requestId: string; engine: 'claude' | 'codex' | 'gemini'; id: string; profileId?: string; directory: string; title: string }
 /**
- * A scheduled job's run (1.39.0): the window adds a channel with this id for the agent in that folder (closing `replace`,
- * the job's previous channel, first), starts it, answers with finishRemoteControl, then sends the task once the agent is ready.
+ * A bot task routine's run (scheduled jobs' until they became routines, docs/bots.md section 4.1): the window adds a channel
+ * with this id for the agent in that folder (closing `replace`, the routine's previous channel, first), starts it, answers
+ * with finishRemoteControl, then sends the task once the agent is ready.
  */
-export interface ScheduledRunRequest { requestId: string; taskId: string; sessionId: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; /** A custom agent's id, with engine 'custom'. */ agent?: string; directory: string; title: string; replace?: string }
+export interface ScheduledRunRequest { requestId: string; taskId: string; sessionId: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; /** A custom agent's id, with engine 'custom'. */ agent?: string; directory: string; title: string; replace?: string;
+  /** A bot task routine's level (its routine level) and model; without them the channel starts as any new one does. */
+  permissions?: 'ask' | 'edits' | 'full'; model?: string }
 /** The URL fragment a pairing link carries; it never reaches a server log. */
 export const PAIRING_PREFIX = '#pair=';
 export const REMOTE_PORT = 47821;

@@ -1,0 +1,24 @@
+import { describe, expect, it } from 'vitest';
+import type { EngineInfo } from '../../../shared/ipc';
+import { freshArgs, readFresh } from './fresh';
+
+const info = { available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true } as EngineInfo;
+
+describe('a routine’s fresh run', () => {
+  it('never starts above the routine level', () => {
+    expect(freshArgs('claude', '', 'ask', 'You are Ops.', info)).toEqual(['-p', '--output-format', 'json', '--append-system-prompt', 'You are Ops.']);
+    expect(freshArgs('claude', 'sonnet', 'edits', 'p', info)).toEqual(['-p', '--output-format', 'json', '--append-system-prompt', 'p', '--model', 'sonnet', '--permission-mode', 'acceptEdits']);
+    expect(freshArgs('claude', '', 'full', 'p', info)).toContain('bypassPermissions');
+    expect(freshArgs('codex', '', 'ask', 'p', info)).toEqual(['exec', '--json', '--skip-git-repo-check', '-s', 'read-only', '--config', 'developer_instructions="p"', '-']);
+    expect(freshArgs('codex', 'gpt-6', 'edits', 'p', info)).toEqual(expect.arrayContaining(['-s', 'workspace-write', '-m', 'gpt-6']));
+    expect(() => freshArgs('claude', '', 'ask', 'p', { ...info, available: false, error: 'Claude Code is not installed.' })).toThrow(/not installed/);
+  });
+
+  it('reads Claude Code’s result and Codex’s answer, usage and failures', () => {
+    expect(readFresh('claude', '{"type":"result","subtype":"success","is_error":false,"result":"Fine.","usage":{"input_tokens":3,"cache_read_input_tokens":7,"output_tokens":2},"total_cost_usd":0.002}\n', '', 0)).toEqual({ text: 'Fine.', error: null, limited: false, usage: { input: 10, output: 2, costUsd: 0.002 } });
+    const codex = ['{"type":"thread.started","thread_id":"t"}', '{"type":"item.completed","item":{"type":"agent_message","text":"Checked."}}', '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":50,"output_tokens":9}}'].join('\n');
+    expect(readFresh('codex', codex, '', 0)).toEqual({ text: 'Checked.', error: null, limited: false, usage: { input: 100, output: 9 } });
+    expect(readFresh('codex', '{"type":"turn.failed","error":{"message":"stream error: 429 Too Many Requests"}}', '', 1)).toMatchObject({ text: null, limited: true });
+    expect(readFresh('claude', '', 'Error: not logged in\n', 1)).toMatchObject({ text: null, error: 'Error: not logged in', limited: false });
+  });
+});

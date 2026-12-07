@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { codexWindow, codexWindows, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, PLAN_NAME } from './plan-limits';
+import { codexWindow, codexWindows, hermesNoEndpoint, hermesReadings, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, PLAN_NAME, type PlanLimits } from './plan-limits';
+import { ACCOUNT_USAGE, BARS_CREDITS, BILLING_WINDOWS } from '../electron/services/chat/fixtures/hermes-gateway-0.23.6';
 
 describe('plan limits', () => {
   it('reads Claude Code’s /usage text', () => {
@@ -57,5 +58,42 @@ describe('Gemini CLI plan limits', () => {
     const seen = JSON.stringify({ provider: 'anthropic', source: 'oauth_usage_api', title: 'Account limits', plan: null, fetched_at: '2026-12-07T00:07:15.390567+00:00', windows: [{ label: 'Current week', used_percent: 38.0, resets_at: '2026-12-12T14:59:59.867550+00:00', detail: null }, { label: 'Odd', used_percent: 'x' }], details: [], unavailable_reason: null });
     expect(parseHermesUsage(seen)).toEqual({ provider: 'anthropic', plan: null, windows: [{ label: 'Current week', usedPercent: 38, resets: '2026-12-12T14:59:59.867Z' }], reason: null });
     expect(parseHermesUsage('No account usage available')).toBeNull(); expect(parseHermesUsage('{}')).toBeNull();
+  });
+});
+
+describe('Nous Portal through Hermes’ gateway (docs/hermes.md)', () => {
+  it('reads a usage-window plan’s gauges as windows, and its balance as credit left, never a meter', () => {
+    expect(parseNousBilling(BILLING_WINDOWS)).toEqual({ plan: 'Hermes Plus', credit: '$7.50', reason: null, windows: [
+      { label: 'Day', usedPercent: 7.9, resets: new Date(1796686028458).toISOString() },
+      { label: 'Week', usedPercent: 2.2, resets: new Date(1797204428458).toISOString() },
+      { label: 'Month', usedPercent: 0.7, resets: new Date(1799277394000).toISOString() },
+    ] });
+    // A gauge of a narrower scope keeps it in its name; one out of range is left out.
+    const scoped = { ...BILLING_WINDOWS, balance_usd: '0', plan_usage: { ...BILLING_WINDOWS.plan_usage, gauges: [{ label: 'week', left_fraction: 0.5, resets_at_ms: null, scope: 'large', title: 'This week' }, { label: 'day', left_fraction: 7 }] } };
+    expect(parseNousBilling(scoped)).toMatchObject({ windows: [{ label: 'Week (large)', usedPercent: 50, resets: null }], credit: null });
+  });
+  it('reads a credit plan’s monthly credits as a window with a real total, from the numbers when a chat is open', () => {
+    expect(parseNousBilling({ logged_in: true, usage: BARS_CREDITS })).toEqual({ plan: 'Plus', credit: '$26.00', reason: null, windows: [{ label: 'Credits', usedPercent: 30, resets: '2026-07-01T00:00:00.000Z' }] });
+    expect(parseNousBilling({ logged_in: true, usage: { ok: true, available: false } }, ACCOUNT_USAGE)).toEqual({ plan: 'Plus', credit: '$26.00', reason: null, windows: [{ label: 'Credits', usedPercent: 30, resets: '2026-07-01T00:00:00.000Z' }] });
+  });
+  it('shows nothing for an account not signed in to Nous, and says what the free tier is', () => {
+    expect(parseNousBilling({ ok: true, logged_in: false, free_tier_account: false })).toBeNull();
+    expect(parseNousBilling(null)).toBeNull();
+    expect(parseNousBilling({ ok: true, logged_in: false, free_tier_account: true })).toMatchObject({ windows: [], credit: null, reason: expect.stringContaining('free tier') });
+    // Display strings that are not amounts are never shown.
+    expect(parseNousBilling({ logged_in: true, balance_usd: 'lots', usage: { ...BARS_CREDITS, total_spendable_display: '<b>' } })?.credit).toBeNull();
+  });
+  it('keeps the provider’s limits first, and puts Nous Portal’s plan in the bar when the provider has none', () => {
+    const at = '2026-12-07T00:00:00.000Z'; const nous = parseNousBilling(BILLING_WINDOWS)!;
+    const anthropic: PlanLimits = { engine: 'hermes', account: 'Default', windows: [{ label: 'Week', usedPercent: 38, resets: null }], plan: 'Max', checkedAt: at, error: null };
+    expect(hermesReadings(anthropic, nous, at).map((item) => [item.account, item.plan])).toEqual([['Default', 'Max'], ['Nous Portal', 'Hermes Plus']]);
+    const onNous: PlanLimits = { engine: 'hermes', account: 'Default', windows: [], plan: null, checkedAt: at, error: hermesNoEndpoint('nous'), failed: false };
+    expect(hermesReadings(onNous, nous, at)).toEqual([{ engine: 'hermes', account: 'Default', plan: 'Nous Portal · Hermes Plus', windows: nous.windows, credit: '$7.50', checkedAt: at, error: null }]);
+    // Bedrock has no limits Trace can read, and that is said beside Nous Portal's.
+    const onBedrock = { ...onNous, error: hermesNoEndpoint('bedrock') };
+    expect(hermesReadings(onBedrock, nous, at)[0]).toMatchObject({ account: 'Default', note: hermesNoEndpoint('bedrock') });
+    // No gateway running: the provider's reading alone, saying when Nous Portal's plan shows.
+    expect(hermesReadings(onNous, null, at)[0].error).toBe(`${hermesNoEndpoint('nous')} Nous Portal's plan shows here while Hermes' gateway runs (with a Hermes chat open).`);
+    expect(hermesReadings(null, null, at)).toEqual([]);
   });
 });

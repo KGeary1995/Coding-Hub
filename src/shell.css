@@ -17,28 +17,32 @@
 .view-failed strong { font: var(--tr-t-heading); color: var(--tr-danger); }
 
 /* ---------- Top bar ---------- */
-.tr-topbar { height: var(--tr-topbar-h); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--tr-line); background: var(--tr-panel); }
+/* No line under it: the bar's fill sets it off. Higher contrast draws the line as an inset shadow (below), not a border:
+   a 1 px border left the tabs' box 43 px tall for 44 px tabs, so it clipped the chosen tab's 2 px line to 1 px. */
+.tr-topbar { height: var(--tr-topbar-h); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--tr-panel); }
 /* Controls keep their size. When the bar runs out of room (linked computers add tabs), the command field gives way
    first, then the project name; only after both do the tabs, which then scroll sideways instead of being cut off. */
 .tr-topbar > * { flex: none; }
 .tr-topbar > .tr-spacer { flex: 1 1 0; min-width: 0; }
 .tr-topbar > .tr-project { flex: 0 1000 auto; min-width: 64px; max-width: 244px; }
-/* The padding leaves room for a tab's focus ring inside the box that scrolls. */
-.tr-topbar > .tr-tabs { flex: 0 1 auto; min-width: 0; margin: -4px; padding: 4px; overflow-x: auto; scrollbar-width: none; }
+/* The tabs take the bar's whole height, so the chosen one's line lies along its foot. The side padding leaves room for a
+   tab's focus ring inside the box that scrolls; the ring is drawn inside a tab's edge (below), where this box clips. */
+.tr-topbar > .tr-tabs { flex: 0 1 auto; align-self: stretch; min-width: 0; margin: 0 -4px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; }
 .tr-wordmark { display: flex; align-items: center; gap: 8px; margin-right: 4px; border-radius: var(--tr-r-small); color: var(--tr-fg-strong); font: 700 15px/20px var(--tr-font-display); }
 .tr-wordmark:hover { text-decoration: none; }
 /* The keycap: Claude amber on a darker lip, as in the app icon. */
 .tr-keycap { flex: none; }
 .tr-keycap-face { fill: var(--tr-ch-claude); }
 .tr-keycap-lip { fill: color-mix(in srgb, var(--tr-ch-claude) 70%, var(--tr-on-light)); }
-/* Views: the tabs and the two view menus (Insight, Agent setup) take the shared tab's form. The one in view is the
-   accent pill (ui.css says why its border and words are the accent itself); its weight stays, so the bar does not
-   shift when the view changes. */
+/* Views: the tabs and the two view menus (Insight, Agent setup) take the shared tab's form, underlined: as tall as the
+   bar, the one in view with strong words and a 2 px accent line along the bar's foot. Its weight stays, so the bar does
+   not shift when the view changes. */
 .tr-tabs { display: flex; gap: 4px; }
-.tr-tabs > button, .tr-menu-button:not(.button) { height: 32px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg-muted); font: var(--tr-t-control); white-space: nowrap; }
+.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button) { height: var(--tr-topbar-h); display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-radius: 0; background: none; box-shadow: inset 0 -2px 0 transparent; color: var(--tr-fg-muted); font: var(--tr-t-control); white-space: nowrap; }
+:is(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button)):focus-visible { outline-offset: -2px; }
 :is(.tr-tabs > button, .tr-menu-button) > svg { flex: none; }
-.tr-tabs > button:hover, .tr-menu-button:not(.button):is(:hover, [aria-expanded="true"]) { background: var(--tr-hover); color: var(--tr-fg-strong); }
-.tr-tabs > button.active, .tr-menu-button:not(.button).active { border-color: var(--tr-accent); background: var(--tr-accent-soft); color: var(--tr-accent); }
+.tr-tabs > button:hover, .tr-menu-button:not(.button, .quiet-button):is(:hover, [aria-expanded="true"]) { color: var(--tr-fg-strong); }
+.tr-tabs > button.active, .tr-menu-button:not(.button, .quiet-button).active { box-shadow: inset 0 -2px 0 var(--tr-accent); color: var(--tr-fg-strong); }
 /* Linked computers get tabs after the main views; a count marks channels there that need the person. */
 /* An offline computer's name stays readable (it is still a tab to open); its dimmed screen icon says it is offline. */
 .tr-tabs > button.tr-computer-tab.offline { color: var(--tr-fg-faint); }
@@ -46,8 +50,9 @@
 .tr-divider { width: 1px; height: 16px; margin: 0 4px; background: var(--tr-line); }
 /* The project switcher and + Channel are shared buttons (secondary, primary) that open a menu. */
 .tr-menu { position: relative; display: flex; min-width: 0; }
-.tr-menu > .button { min-width: 0; max-width: 100%; }
-/* A secondary button with a folder mark; the chosen tab beside it is the accent's colour. */
+.tr-menu > :is(.button, .quiet-button) { min-width: 0; max-width: 100%; }
+/* A quiet button with a folder mark: the project's name, strong, with no frame. */
+.tr-topbar > .tr-project > .quiet-button, .tr-topbar > .tr-project.quiet-button { min-height: 32px; color: var(--tr-fg-strong); font-weight: 600; }
 .tr-project-icon { color: var(--tr-fg-dim); }
 .tr-project-name, .tr-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tr-menu-label { max-width: 160px; }
@@ -113,13 +118,14 @@
 /* One line of items 16 px apart. What can be pressed is a chip (a channel, a plan's limits, Needs you): 20 px
    tall on the card's surface with a faint frame, 6 px from the next chip. What only informs (the project, the saved
    state, today's total) is a 12 px mark and its words, with no frame. */
-.app-statusbar.tr-statusbar { height: var(--tr-statusbar-h); flex: none; display: flex; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid var(--tr-line); background: var(--tr-panel); color: var(--tr-fg-dim); font: var(--tr-t-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.app-statusbar.tr-statusbar { height: var(--tr-statusbar-h); flex: none; display: flex; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid transparent; background: var(--tr-panel); color: var(--tr-fg-dim); font: var(--tr-t-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tr-sb-cell { flex: none; height: 20px; display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; border-radius: var(--tr-r-small); background: none; color: inherit; font: inherit; white-space: nowrap; }
-button.tr-sb-cell { --tone: var(--tr-line); padding: 0 8px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent); background: var(--tr-surface); transition: background var(--tr-d-fast) var(--tr-ease), border-color var(--tr-d-fast) var(--tr-ease); }
+/* Flat on the bar: no fill, a transparent frame (Higher contrast draws it). */
+button.tr-sb-cell { --tone: var(--tr-line); padding: 0 8px; border: 1px solid transparent; background: none; transition: background var(--tr-d-fast) var(--tr-ease), border-color var(--tr-d-fast) var(--tr-ease); }
 /* Needs you is a chip in a box of its own (its list opens from it), so it is named beside the buttons: it too stands
    6 px from the chip before it. */
 button.tr-sb-cell + button.tr-sb-cell, button.tr-sb-cell + .needs-you, .needs-you + button.tr-sb-cell, .tr-sb-today:not(.gone) + button.tr-sb-cell, .tr-sb-today:not(.gone) + .needs-you { margin-left: -10px; }
-button.tr-sb-cell:hover { border-color: var(--tr-line-control); background: var(--tr-hover); }
+button.tr-sb-cell:hover { background: var(--tr-hover); }
 /* Needs you keeps its state's colour under the pointer: brightened like the rest, they read as plain chips. */
 button.tr-sb-cell:not(.needs-you-cell, :is(.warning, .critical) > .tr-sb-today-button):hover { color: var(--tr-fg); }
 /* A chip that asks for the person is tinted with what it asks: a channel that waits, failed or is near its limit. */
@@ -148,8 +154,10 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar .storage-status.error svg { color: inherit; }
 /* A plan chip starts with its engine's mark (the icon its tiles carry), in the engine's colour. */
 .tr-sb-engine { flex: none; }
-/* A plan limit's meter: 24 px of the shared meter, 4 px tall. */
-.tr-sb-meter { flex: none; width: 24px; height: 4px; }
+/* A plan limit's meter: the level meter, 24 x 6 px in 5 segments 1 px apart, each 4 px wide: an unlit one's 1 px outline
+   then leaves it a dark inside (at 6 segments, 3.2 px, it was nearly all outline). It clips its segments, so it can close
+   to nothing when the bar is short (below). */
+.tr-sb-meter.ui-level { width: 24px; height: 6px; gap: 1px; overflow: hidden; }
 .tr-sb-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-fg-off); }
 .tr-sb-dot.claude { background: var(--tr-ch-claude); }
 .tr-sb-dot.codex { background: var(--tr-ch-codex); }
@@ -187,7 +195,7 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-sb-account { font-weight: 600; }
 /* A check that failed leaves an earlier reading: its numbers dim and a warning mark says so (the tooltip says when). */
 .tr-sb-plan.stale .tr-sb-window:not(.warning, .critical) { color: var(--tr-fg-faint); }
-.tr-sb-plan.stale .ui-meter { opacity: .45; }
+.tr-sb-plan.stale .ui-level { opacity: .45; }
 .tr-sb-stale { flex: none; color: var(--tr-warning); }
 .needs-you-cell { color: var(--tr-st-waiting); font-weight: 600; }
 /* Read out, not drawn: the count pill stands where " · " is typed. */
@@ -325,7 +333,7 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4); }
 @container shell (max-width: 1180px) {
   .command-trigger { flex: none; width: 32px; min-width: 0; padding: 0; justify-content: center; color: var(--tr-fg-dim); } .command-trigger > span, .command-trigger kbd { display: none; }
   .tr-wide-label { display: none; }
-  .tr-tabs > button, .tr-menu-button:not(.button) { padding: 0 8px; }
+  .tr-tabs > button, .tr-menu-button:not(.button, .quiet-button) { padding: 0 8px; }
   .tr-topbar > .tr-project { max-width: 176px; }
   .tr-menu-label { max-width: 112px; }
 }
@@ -335,10 +343,12 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4); }
 /* A linked computer's tab needs the room of those labels sooner. */
 @container shell (max-width: 1440px) { .tr-topbar:has(.tr-computer-tab) .tr-wide-label { display: none; } }
 /* Higher contrast (Settings > Display): the bars' edges and their quietest words come up. */
-[data-contrast="high"] :is(.tr-topbar, .tr-statusbar, .tr-toast) { border-color: var(--tr-line-strong); }
+[data-contrast="high"] :is(.tr-statusbar, .tr-toast) { border-color: var(--tr-line-strong); }
+/* The chosen tab's line is drawn over this one, so it keeps its 2 px along the bar's foot. */
+[data-contrast="high"] .tr-topbar { box-shadow: inset 0 -1px 0 var(--tr-line-strong); }
 [data-contrast="high"] :is(.tr-statusbar, .tr-sb-tokens, .tr-sb-window small, .tr-statusbar .storage-status, .tr-sb-inner > svg, .command-trigger) { color: var(--tr-fg); }
 [data-contrast="high"] button.tr-sb-cell:not(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limit)), :is(.warning, .critical) > .tr-sb-today-button) { border-color: var(--tr-line-strong); }
-[data-contrast="high"] :is(.tr-tabs > button, .tr-menu-button:not(.button)) { color: var(--tr-fg-strong); }
+[data-contrast="high"] :is(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button)) { color: var(--tr-fg-strong); }
 
 /* Getting started (1.39.0): a small panel over the bottom right of the workspace, above the status bar; folds to its title. */
 .getting-started { position: fixed; right: 16px; bottom: 40px; z-index: 20; width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 140px); overflow: auto; padding: 12px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); font: 400 13px/18px var(--tr-font-ui); }

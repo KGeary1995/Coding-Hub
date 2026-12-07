@@ -4,13 +4,13 @@
 /* Agent setup (docs/design/midnight, section 6): a 240 px list of the areas at the left, the area's page beside it. */
 .app-shell .main-shell:has(> .tr-setup) { padding: 0; overflow: hidden; }
 .tr-setup { height: 100%; display: grid; grid-template-columns: 240px minmax(0, 1fr); }
-.tr-setup-nav { min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 20px 12px 12px; border-right: 1px solid var(--tr-line); background: var(--tr-panel); overflow-y: auto; }
+.tr-setup-nav { min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 20px 12px 12px; border-right: 1px solid transparent; background: var(--tr-panel); overflow-y: auto; }
 .tr-setup-nav h2 { margin: 0 12px; }
 .tr-setup-nav .ui-list { gap: 4px; }
 /* An area is a row with no well until it is pointed at or chosen, so the list reads as navigation, not as content. */
 .tr-setup-nav .ui-row { --ring: var(--tr-panel); border-color: transparent; background: none; }
 .tr-setup-nav .ui-row:hover { --ring: var(--tr-hover); background: var(--tr-hover); }
-.tr-setup-nav .ui-row[aria-current="page"] { --ring: var(--tr-raised); border-color: var(--tr-line); background: var(--tr-raised); }
+.tr-setup-nav .ui-row[aria-current="page"] { --ring: var(--tr-raised); background: var(--tr-raised); }
 .tr-setup-mark { position: relative; flex: none; display: flex; }
 .tr-setup-icon { flex: none; color: var(--tr-fg-dim); }
 .tr-setup-nav .ui-row[aria-current="page"] .tr-setup-icon { color: var(--tr-accent); }
@@ -37,7 +37,7 @@
 .account-details, .account-install { flex-basis: 100%; min-width: 0; margin-left: 40px; }
 .account-details summary { font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .account-install p { margin: 0; font: var(--tr-t-small); }
-.account-path, .account-command { display: block; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-term); color: var(--tr-fg-muted); font: var(--tr-t-meta); overflow-wrap: anywhere; white-space: pre-wrap; }
+.account-path, .account-command { display: block; margin-top: 8px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-term); color: var(--tr-fg-muted); font: var(--tr-t-meta); overflow-wrap: anywhere; white-space: pre-wrap; }
 .hub-panel p.account-hint { margin-top: 12px; }
 /* The note under the cards ends at their right edge; its words keep a line of reading. */
 .account-note > span { max-width: 72ch; }
@@ -45,7 +45,7 @@
 .profile-create .ui-field, .profile-connect .ui-field { min-width: 240px; }
 /* The profile's state and its Connect button sit on the field's line, not the label's. */
 .profile-connect-state { min-height: 32px; display: flex; align-items: center; gap: 12px; }
-.account-terminal { height: 310px; margin-top: 12px; padding: 8px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-term); }
+.account-terminal { height: 310px; margin-top: 12px; padding: 8px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-term); }
 .account-terminal .xterm { height: 100%; }
 .account-login.login-idle .account-terminal { height: 112px; }
 @container shell (max-width: 1180px) { .account-actions { flex-basis: 100%; margin-left: 40px; } }
@@ -70,7 +70,7 @@
 .form-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 /* A new server's fields are as wide as a line of reading, not as the page. */
 .config-panel .hub-form > :is(label, .form-columns) { max-width: 560px; }
-.server-command { display: block; margin: 4px 0 8px; padding: 8px 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-meta); overflow-wrap: anywhere; }
+.server-command { display: block; margin: 4px 0 8px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-meta); overflow-wrap: anywhere; }
 .server-card .ui-banner { align-items: center; margin-top: 12px; }
 .server-card .ui-banner > span { flex: 1; }
 .source-path { display: block; margin-top: 12px; color: var(--tr-fg-dim); font: var(--tr-t-meta); overflow-wrap: anywhere; }
@@ -115,9 +115,9 @@
 .memory-history { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .memory-search { margin-bottom: 12px; }
 .memory-notes { max-height: 360px; overflow-y: auto; }
-.memory-notes .extension-row { padding: 8px 12px; border: 1px solid var(--tr-line-faint); background: var(--tr-well); }
+.memory-notes .extension-row { padding: 8px 12px; border: 1px solid transparent; background: var(--tr-well); }
 .memory-notes .extension-row:hover { background: var(--tr-hover); }
-.memory-notes .extension-row.selected { border-color: var(--tr-line); background: var(--tr-raised); }
+.memory-notes .extension-row.selected { background: var(--tr-raised); }
 [data-contrast="high"] .memory-notes .extension-row { border-color: var(--tr-line-strong); }
 /* A handoff opened under the list: its title, who and when, the note, then each action and what a revision does on its own line. */
 .memory-history .hub-preview { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }

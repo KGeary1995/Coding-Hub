@@ -4,6 +4,8 @@ import path from 'node:path';
 import type { ChatProcess } from './chat-process';
 import { readSuggestion, suggest, suggestArgs, suggestionPrompt, SUGGEST_MODEL } from './suggest';
 import type { Suggestion } from './suggest';
+import type { GatewayEventListener } from './hermes-gateway';
+import { ATTACH, CREATED, DESCRIBE, SUBMITTED, SUGGESTION_COMPLETE, SUGGESTION_USAGE } from './fixtures/hermes-gateway-0.23.6';
 
 /** What the one-shot runs printed, recorded 2026-12-06 (codex-cli 0.171.0 `exec --json`, agy 1.5.25 `-p --output-format json`). */
 const CODEX_OUTPUT = [
@@ -112,8 +114,52 @@ describe('a Hermes chat’s suggested reply, from its one-shot mode (docs/hermes
   it('runs in an empty folder of its own, and archives the session Hermes saved for it', async () => {
     const script = "const a = process.argv; const f = a[a.indexOf('--usage-file') + 1]; require('fs').writeFileSync(f, " + JSON.stringify(HERMES_REPORT) + "); console.log('Commit it next.')";
     const archived: string[] = [];
-    const result = await new Promise<Suggestion | null>((resolve) => { suggest('hermes', { file: process.execPath, prefixArgs: ['-e', script, '--'], extraEnv: {}, displayPath: 'node' }, process.env as Record<string, string>, 'PROMPT', resolve, { archive: (_executable, _env, folder) => archived.push(folder) }); });
+    const result = await new Promise<Suggestion | null>((resolve) => { suggest('hermes', { file: process.execPath, prefixArgs: ['-e', script, '--'], extraEnv: {}, displayPath: 'node' }, process.env as Record<string, string>, 'PROMPT', resolve, { gateway: false, archive: (_executable, _env, folder) => archived.push(folder) }); });
     expect(result).toEqual({ text: 'Commit it next.', usage: expect.objectContaining({ input: 9202, model: 'nous:upstage/solar-mini-4-5:free' }), conversation: null });
     expect(archived).toHaveLength(1); expect(archived[0]).toMatch(/trace-suggest/); expect(fs.existsSync(archived[0])).toBe(false);
+  });
+});
+
+/** A gateway that answers as Hermes 0.23.6's did for a suggestion (checked live 2026-12-07), and records the calls. */
+function suggestionGateway(describe: Record<string, unknown> = DESCRIBE, answer = true) {
+  const calls: [string, Record<string, unknown>][] = []; let listener: GatewayEventListener | undefined; let closed = false;
+  const open = async (_url: string, _protocols: string[], onEvent?: GatewayEventListener) => { listener = onEvent; return { close: () => { closed = true; }, rpc: async (method: string, params: Record<string, unknown>) => {
+    calls.push([method, params]);
+    if (method === 'runtime.describe') return describe;
+    if (method === 'session.create') return CREATED;
+    if (method === 'prompt.submit') { if (answer) queueMicrotask(() => { listener!('session.usage', CREATED.session_id, SUGGESTION_USAGE); listener!('message.complete', CREATED.session_id, SUGGESTION_COMPLETE); }); return SUBMITTED; }
+    if (method === 'session.resume') return { running: true, execution_generation: 3 };
+    return {};
+  } }; };
+  return { calls, closed: () => closed, gateway: { attach: async () => JSON.stringify(ATTACH), open } };
+}
+const program = { file: 'hermes', prefixArgs: [], extraEnv: {}, displayPath: 'hermes' };
+describe('a Hermes chat’s suggested reply through its gateway (docs/hermes.md)', () => {
+  it('asks in a session made with no tools, one turn, no rules, hidden and on the free model, and counts its usage', async () => {
+    const fake = suggestionGateway(); const archived: string[] = [];
+    const result = await new Promise<Suggestion | null>((resolve) => { suggest('hermes', program, { CODING_HUB_MEMORY_KEY: 'k', PATH: 'p' }, 'PROMPT', resolve, { gateway: fake.gateway, archive: (_executable, _env, folder) => archived.push(folder) }); });
+    expect(result).toEqual({ text: 'Did you update all the callers?', usage: { model: 'nous:upstage/solar-mini-4-5:free', input: 1062, output: 153, cached: 0, reasoning: 144 } });
+    const create = fake.calls.find(([method]) => method === 'session.create')![1];
+    expect(create).toEqual({ source: 'oneshot', cwd: expect.stringContaining('trace-suggest'), model: 'upstage/solar-mini-4-5:free', provider: 'nous', toolsets: [], max_turns: 1, ignore_rules: true, hidden: true, run_budget: 60 });
+    expect(fake.calls.find(([method]) => method === 'prompt.submit')![1]).toMatchObject({ session_id: CREATED.session_id, text: 'PROMPT', finite: true, submission_id: expect.stringMatching(/^trace-suggest-/) });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(fake.calls.at(-1)).toEqual(['session.detach', { session_id: CREATED.session_id, subscription_id: CREATED.subscription_id, end_reason: 'trace_suggestion' }]); expect(fake.closed()).toBe(true);
+    expect(archived).toEqual([create.cwd]); expect(fs.existsSync(String(create.cwd))).toBe(false);
+  });
+  it('runs -z instead when the gateway does not offer a locked-down session, or none runs', async () => {
+    const older = suggestionGateway({ ...DESCRIBE, session_create: { sources: ['cli', 'tui'], parameters: ['model', 'provider'] } }); const spawned: string[][] = [];
+    const spawn = (_file: string, args: string[]) => { spawned.push(args); return { onData: () => {}, onExit: (listener: () => void) => queueMicrotask(listener), write: () => {}, kill: () => {} } as unknown as ChatProcess; };
+    await new Promise<Suggestion | null>((resolve) => { suggest('hermes', program, {}, 'PROMPT', resolve, { gateway: older.gateway, spawn, archive: () => {} }); });
+    expect(spawned[0][0]).toBe('-z'); expect(older.calls.map(([method]) => method)).toEqual(['runtime.describe']);
+    await new Promise<Suggestion | null>((resolve) => { suggest('hermes', program, {}, 'PROMPT', resolve, { gateway: { attach: async () => JSON.stringify({ state: 'absent' }) }, spawn, archive: () => {} }); });
+    expect(spawned).toHaveLength(2);
+  });
+  it('stops its turn by id when cancelled', async () => {
+    const fake = suggestionGateway(DESCRIBE, false); let result: Suggestion | null | undefined;
+    const handle = suggest('hermes', program, {}, 'PROMPT', (value) => { result = value; }, { gateway: fake.gateway, archive: () => {} });
+    await new Promise((resolve) => setTimeout(resolve, 10)); handle.cancel(); await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(result).toBeNull();
+    expect(fake.calls.map(([method]) => method)).toEqual(['runtime.describe', 'session.create', 'prompt.submit', 'session.resume', 'session.interrupt', 'session.detach']);
+    expect(fake.calls[4][1]).toEqual({ session_id: CREATED.session_id, execution_generation: 3 });
   });
 });

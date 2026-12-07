@@ -32,7 +32,7 @@
 /* It scrolls in itself: the tab does not scroll (the workspace's rule), and a sign-in form can be taller than a small window. */
 .linked-screen { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .linked-screen-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 32px; }
-.linked-screen-view { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--tr-tile-border); border-radius: var(--tr-r-tile); background: var(--tr-term); }
+.linked-screen-view { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--tr-well-line); border-radius: var(--tr-r-tile); background: var(--tr-term); }
 .linked-screen-view[hidden] { display: none; }
 .linked-screen-paste { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 /* Sign in and unlock: a card in the middle of the tab's width, above the screen. */

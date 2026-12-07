@@ -10,7 +10,7 @@
 /* A form inside a card is part of that card, not a second card in it. */
 .workbench-page :is(.storage-card, .workflow-record) .hub-form { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
 /* A well inside a card: search results, templates, prompt examples, coached prompts. */
-.workbench-page :is(.search-results > article, .template-list > article, .coaching-examples > article, .live-feed > article) { min-width: 0; padding: 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); }
+.workbench-page :is(.search-results > article, .template-list > article, .coaching-examples > article, .live-feed > article) { min-width: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
 [data-contrast="high"] .workbench-page :is(.search-results > article, .template-list > article, .coaching-examples > article, .live-feed > article) { border-color: var(--tr-line-strong); }
 /* A card's line of text keeps its distance from the field or button after it. */
 .workbench-page .storage-card > p { margin: 0 0 12px; }
@@ -125,7 +125,7 @@
 .help-topics > * { flex: none; }
 .help-topics .ui-row-main > strong { white-space: normal; }
 .help-topics > .ui-empty { padding: 24px 8px; }
-.help-article header { display: flex; flex-direction: column; align-items: start; gap: 8px; padding-bottom: 20px; margin-bottom: 4px; border-bottom: 1px solid var(--tr-line); }
+.help-article header { display: flex; flex-direction: column; align-items: start; gap: 8px; padding-bottom: 20px; margin-bottom: 4px; border-bottom: 1px solid var(--tr-line-faint); }
 /* The topic's title, 16 px over its summary (the header's gap and this margin). */
 .help-article header h2 { margin-bottom: 8px; font: var(--tr-t-title); letter-spacing: -.01em; }
 /* The topic's own text only (its header and sections): the empty state in this card keeps the shared form. */
@@ -135,11 +135,11 @@
 .help-article :is(header, section) p { margin: 0 0 12px; }
 .help-article ul { max-width: 72ch; margin: 0 0 12px; padding-left: 20px; list-style: disc; }
 .help-article li + li { margin-top: 4px; }
-.help-article pre { max-width: 80ch; margin: 0 0 12px; padding: 12px; overflow: auto; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg-muted); font: 400 12px/20px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.help-article footer { display: flex; flex-direction: column; align-items: start; gap: 12px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--tr-line); }
+.help-article pre { max-width: 80ch; margin: 0 0 12px; padding: 12px; overflow: auto; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg-muted); font: 400 12px/20px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.help-article footer { display: flex; flex-direction: column; align-items: start; gap: 12px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--tr-line-faint); }
 .help-article footer > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .help-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 20px 0 4px; color: var(--tr-fg-dim); }
-.help-flow > span { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
+.help-flow > span { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
 .help-flow > svg { width: 16px; height: 16px; }
 .help-article .help-comparison { max-width: 80ch; margin: 20px 0 4px; }
 @container shell (max-width: 1000px) { .help-workbench { grid-template-columns: minmax(0, 1fr); } .help-topics { position: static; max-height: 320px; } }

@@ -1,0 +1,156 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { GITHUB_EVENTS, githubRepo, LEVEL_ORDER, MAX_BOTS, MAX_ROUTINES, MAX_RUNS, routineTargets, type Bot, type BotInput, type BotLevel, type BotRun, type Routine, type RoutineInput } from '../../../shared/bots';
+import { parseCron, validZone } from '../../../shared/cron';
+import { AGENT_ID } from '../../../shared/agent-definition';
+import { HubError } from '../cli/engine-adapter';
+import { directory, load, save } from '../workbench/local-store';
+
+/**
+ * Bots' records (docs/bots.md, section 2): `bots.json` (the bots, their routines and the one switch), `bots/runs/<id>.json`
+ * (each bot's newest 200 runs) and `bot-secrets.json` (webhook secrets, never sent to the window after they are shown
+ * once). Trace's own data, written as scheduled jobs' is (local-store.ts: a temp file renamed, links refused).
+ */
+const FILE = 'bots.json'; const SECRETS = 'bot-secrets.json';
+const level = z.enum(['ask', 'edits', 'full']);
+const text = (max: number) => z.string().max(max);
+const name = z.string().trim().min(1).max(80);
+/** A small picture as a data URL; its first bytes must be the format it claims (checked in avatarImage). */
+const IMAGE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
+export const MAX_AVATAR_BYTES = 96 * 1024;
+const avatar = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('initial'), color: z.string().regex(/^#[0-9a-fA-F]{6}$/) }).strict(),
+  z.object({ kind: z.literal('image'), data: z.string().max(Math.ceil(MAX_AVATAR_BYTES / 3) * 4 + 40).refine(avatarImage, 'Use a PNG, JPEG or WebP picture of at most 96 KB.') }).strict(),
+]);
+const engine = z.discriminatedUnion('engine', [
+  z.object({ engine: z.enum(['claude', 'codex', 'gemini']), model: text(120) }).strict(),
+  z.object({ engine: z.literal('custom'), agent: z.string().regex(AGENT_ID), model: text(200) }).strict(),
+]);
+const folder = z.discriminatedUnion('kind', [z.object({ kind: z.literal('project'), directory: z.string().min(1).max(4096) }).strict(), z.object({ kind: z.literal('own') }).strict()]);
+const skill = z.object({ name, description: text(500), instructions: z.string().trim().min(1).max(20_000) }).strict();
+const app = z.object({ name, url: z.url({ protocol: /^https$/ }).max(500) }).strict();
+const budgets = z.object({ runsPerDay: z.number().int().min(1).max(200), minutesPerRun: z.number().int().min(1).max(120) }).strict();
+/** Saved names keep the older, looser rule, so bots.json saved before still reads; a new save takes GitHub's (githubRepo), and the watch skips any other. */
+const savedRepo = z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/, 'Name each repository as owner/name.');
+const repo = z.string().max(140).refine(githubRepo, 'Name each repository as owner/name, as GitHub writes it.');
+const triggerOf = (repos: z.ZodType<string>) => z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('schedule'), cron: z.string().max(120).refine((value) => Boolean(parseCron(value)), 'Use a five-field cron, such as 0 8 * * 1-5.'), timezone: z.string().max(64).refine(validZone, 'Choose a time zone such as Europe/London.') }).strict(),
+  z.object({ kind: z.literal('github'), repos: z.array(repos).min(1, 'Name at least one repository.').max(10), events: z.array(z.enum(GITHUB_EVENTS)).min(1, 'Choose at least one event.').max(GITHUB_EVENTS.length) }).strict(),
+  z.object({ kind: z.literal('webhook') }).strict(),
+]);
+const routineFields = { name, instruction: z.string().trim().min(1).max(4000), trigger: triggerOf(savedRepo), target: z.enum(['chat', 'fresh', 'task']), paused: z.boolean() };
+const routine = z.object({ id: z.uuid(), ...routineFields, checkedAt: z.iso.datetime(), pausedUntil: z.iso.datetime().optional(), active: z.object({ taskId: z.uuid(), sessionId: z.uuid() }).strict().optional() }).strict();
+const botFields = { name, title: text(120), avatar, engine, folder, instructions: text(20_000), facts: z.array(z.string().trim().min(1).max(500)).max(50), skills: z.array(skill).max(20), apps: z.array(app).max(10), permissions: level, routineLevel: level, budgets };
+const bot = z.object({ id: z.uuid(), ...botFields, chatSessionId: z.uuid(), paused: z.boolean(), routines: z.array(routine).max(MAX_ROUTINES), createdAt: z.iso.datetime() }).strict();
+const dataSchema = z.object({ pausedAll: z.boolean(), bots: z.array(bot).max(MAX_BOTS) }).strict();
+const run = z.object({ id: z.uuid(), botId: z.uuid(), routineId: z.uuid(), trigger: text(500), at: z.iso.datetime(), startedAt: z.iso.datetime().optional(), endedAt: z.iso.datetime().optional(), where: z.enum(['chat', 'fresh', 'runner', 'task']).optional(), taskId: z.uuid().optional(), sessionId: z.uuid().optional(), result: z.enum(['queued', 'running', 'done', 'failed', 'skipped', 'missed', 'held', 'limited']), note: text(1000), summary: text(4000).optional(), usage: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), costUsd: z.number().nonnegative().optional() }).strict().optional(), details: z.string().max(8000).optional() }).strict();
+const runsSchema = z.object({ runs: z.array(run).max(MAX_RUNS) }).strict();
+const secretsSchema = z.object({ routines: z.record(z.uuid(), z.object({ botId: z.uuid(), secret: z.string().min(32).max(128) }).strict()) }).strict();
+export const botInputSchema = z.object({ id: z.uuid().optional(), ...botFields }).strict();
+export const routineInputSchema = z.object({ id: z.uuid().optional(), ...routineFields, trigger: triggerOf(repo) }).strict();
+export type BotData = z.infer<typeof dataSchema>;
+
+/** A data URL whose bytes start as the format it names says, within the size. */
+export function avatarImage(value: string): boolean {
+  const match = value.match(IMAGE); if (!match) return false;
+  const bytes = Buffer.from(match[2], 'base64'); if (!bytes.length || bytes.length > MAX_AVATAR_BYTES) return false;
+  if (match[1] === 'png') return bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (match[1] === 'jpeg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  return bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP';
+}
+
+export class BotStore {
+  constructor(private root: string, private now = () => new Date()) {}
+  data(): BotData { return load(this.root, FILE, dataSchema, { pausedAll: false, bots: [] }) as BotData; }
+  private write(data: BotData) { save(this.root, FILE, data); }
+  bots(): Bot[] { return this.data().bots as Bot[]; }
+  bot(id: string): Bot { const found = this.bots().find((item) => item.id === id); if (!found) throw new HubError('BOT_MISSING', 'This bot is no longer here.'); return found; }
+  /** Changes one bot as it is saved now; nothing when it was deleted meanwhile. */
+  change(id: string, edit: (item: Bot) => Bot) { const data = this.data(); if (!data.bots.some((item) => item.id === id)) return; this.write({ ...data, bots: data.bots.map((item) => item.id === id ? dataSchema.shape.bots.element.parse(edit(item as Bot)) : item) }); }
+  /** The bot's own folder, made on first use. */
+  home(id: string) { const folder = path.join(this.root, 'bots', id, 'home'); fs.mkdirSync(folder, { recursive: true, mode: 0o700 }); return folder; }
+  folderOf(item: Pick<Bot, 'id' | 'folder'>) { return item.folder.kind === 'own' ? this.home(item.id) : item.folder.directory; }
+
+  saveBot(input: BotInput): Bot {
+    const given = botInputSchema.parse(input); const data = this.data(); const previous = given.id ? data.bots.find((item) => item.id === given.id) : undefined;
+    if (given.id && !previous) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
+    if (!previous && data.bots.length >= MAX_BOTS) throw new HubError('BOT_LIMIT', `Up to ${MAX_BOTS} bots are kept. Delete one to add another.`);
+    // Unattended runs never get more than the bot itself (docs/bots.md, section 2).
+    if (LEVEL_ORDER[given.routineLevel as BotLevel] > LEVEL_ORDER[given.permissions as BotLevel]) throw new HubError('BOT_LEVEL', 'Routines cannot run with more permission than the bot has. Lower the routines’ level, or raise the bot’s.');
+    // A new agent may not take every routine where it runs now (Gemini CLI has no chat, a custom agent no one-shot mode).
+    if (previous?.routines.some((item) => !routineTargets(given.engine.engine).includes(item.target))) throw new HubError('ROUTINE_TARGET', 'This agent cannot run some of the bot’s routines where they run now. Change where they run first.');
+    const { id: _id, ...fields } = given;
+    const value: Bot = { ...(previous as Bot | undefined ?? { routines: [], paused: false, chatSessionId: randomUUID(), createdAt: this.now().toISOString() }), ...fields, folder: fields.folder.kind === 'project' ? { kind: 'project', directory: directory(fields.folder.directory) } : fields.folder, id: previous?.id ?? randomUUID() } as Bot;
+    this.write({ ...data, bots: previous ? data.bots.map((item) => item.id === value.id ? value : item) : [...data.bots, value] }); return value;
+  }
+  deleteBot(id: string) {
+    const data = this.data(); this.bot(id);
+    this.write({ ...data, bots: data.bots.filter((item) => item.id !== id) });
+    this.dropSecrets((entry) => entry.botId === id);
+    try { fs.rmSync(path.join(this.root, 'bots', 'runs', `${id}.json`), { force: true }); } catch { /* Kept: a stray record file reads as nothing once its bot is gone. */ }
+  }
+  /**
+   * A bot's switch. Runs that fell due while it was paused are not owed when it is resumed (as a paused scheduled job's
+   * were not): a missed run catches up however late (routine-clock.ts), and pausing is not missing.
+   */
+  setPaused(id: string, paused: boolean) { const was = this.bot(id).paused; this.change(id, (item) => ({ ...item, paused, ...(was && !paused ? { routines: this.resumed(item.routines) } : {}) })); }
+  /** The one switch (docs/bots.md, section 7); resumed, as a bot's own switch. */
+  setPausedAll(paused: boolean) { const data = this.data(); this.write({ ...data, pausedAll: paused, ...(data.pausedAll && !paused ? { bots: (data.bots as Bot[]).map((item) => item.paused ? item : { ...item, routines: this.resumed(item.routines) }) } : {}) }); }
+  /** Each routine's schedule continues from now. */
+  private resumed(routines: Routine[]): Routine[] { const now = this.now().toISOString(); return routines.map((item) => item.paused ? item : { ...item, checkedAt: now }); }
+
+  /** Saves a routine; a new webhook routine gets its secret, given back once. */
+  saveRoutine(botId: string, input: RoutineInput): { routine: Routine; secret?: string } {
+    const given = routineInputSchema.parse(input); const owner = this.bot(botId); const previous = given.id ? owner.routines.find((item) => item.id === given.id) : undefined;
+    if (given.id && !previous) throw new HubError('ROUTINE_MISSING', 'This routine is no longer here.');
+    if (!previous && owner.routines.length >= MAX_ROUTINES) throw new HubError('ROUTINE_LIMIT', `Up to ${MAX_ROUTINES} routines are kept per bot.`);
+    if (!routineTargets(owner.engine.engine).includes(given.target)) throw new HubError('ROUTINE_TARGET', owner.engine.engine === 'gemini' ? 'A Gemini CLI bot’s routines each open a new channel with a task: Trace has no Gemini chat.' : 'A custom agent’s routines run in its chat or as a task: Trace has no one-shot mode for it.');
+    const { id: _id, ...fields } = given;
+    // Checked from now: a time already passed waits for its next turn, as a scheduled job's did; so does one resumed
+    // (what fell due while it was paused is not owed).
+    const value: Routine = { ...fields, id: previous?.id ?? randomUUID(), checkedAt: previous && !(previous.paused && !fields.paused) && JSON.stringify(previous.trigger) === JSON.stringify(fields.trigger) ? previous.checkedAt : this.now().toISOString(), ...(previous?.pausedUntil ? { pausedUntil: previous.pausedUntil } : {}), ...(previous?.active ? { active: previous.active } : {}) } as Routine;
+    this.change(botId, (item) => ({ ...item, routines: previous ? item.routines.map((entry) => entry.id === value.id ? value : entry) : [...item.routines, value] }));
+    if (value.trigger.kind !== 'webhook') { this.dropSecrets((_entry, routineId) => routineId === value.id); return { routine: value }; }
+    if (this.secrets().routines[value.id]) return { routine: value };
+    return { routine: value, secret: this.newSecret(botId, value.id) };
+  }
+  deleteRoutine(botId: string, routineId: string) { this.bot(botId); this.change(botId, (item) => ({ ...item, routines: item.routines.filter((entry) => entry.id !== routineId) })); this.dropSecrets((_entry, id) => id === routineId); }
+  changeRoutine(botId: string, routineId: string, edit: (item: Routine) => Routine) { this.change(botId, (item) => ({ ...item, routines: item.routines.map((entry) => entry.id === routineId ? edit(entry) : entry) })); }
+
+  /**
+   * Adds bots made elsewhere (the scheduled jobs' move, jobs-migration.ts), or routines to bots already here, in one write.
+   * Checked against the same schema and limits; throws, writing nothing, when they do not fit.
+   */
+  importBots(bots: Bot[]) {
+    const data = this.data(); const byId = new Map((data.bots as Bot[]).map((item) => [item.id, item]));
+    for (const item of bots) { const kept = byId.get(item.id); byId.set(item.id, kept ? { ...kept, routines: [...kept.routines, ...item.routines.filter((routine) => !kept.routines.some((entry) => entry.id === routine.id))] } : item); }
+    if (byId.size > MAX_BOTS) throw new HubError('BOT_LIMIT', `Up to ${MAX_BOTS} bots are kept.`);
+    this.write(dataSchema.parse({ ...data, bots: [...byId.values()] }) as BotData);
+  }
+  /** Adds run records for a bot that may not be saved yet (the jobs' move writes them first, so a crash keeps none half-done). */
+  importRuns(botId: string, records: BotRun[]) {
+    const runs = this.runs(botId); const kept = [...runs.filter((item) => !records.some((entry) => entry.id === item.id)), ...records.map((item) => run.parse(item) as BotRun)].sort((a, b) => a.at.localeCompare(b.at));
+    fs.mkdirSync(this.runsRoot(), { recursive: true, mode: 0o700 }); save(this.runsRoot(), `${botId}.json`, { runs: kept.slice(-MAX_RUNS) });
+  }
+
+  private secrets() { return load(this.root, SECRETS, secretsSchema, { routines: {} }); }
+  private dropSecrets(match: (entry: { botId: string }, routineId: string) => boolean) { const all = this.secrets(); const kept = Object.fromEntries(Object.entries(all.routines).filter(([id, entry]) => !match(entry, id))); if (Object.keys(kept).length !== Object.keys(all.routines).length) save(this.root, SECRETS, { routines: kept }); }
+  /** A new secret for a webhook routine, replacing its old one; the only time it is given out. */
+  newSecret(botId: string, routineId: string): string {
+    const found = this.bot(botId).routines.find((item) => item.id === routineId); if (!found || found.trigger.kind !== 'webhook') throw new HubError('ROUTINE_MISSING', 'This webhook routine is no longer here.');
+    const secret = randomBytes(32).toString('base64url'); const all = this.secrets(); save(this.root, SECRETS, { routines: { ...all.routines, [routineId]: { botId, secret } } }); return secret;
+  }
+  /** The secret a webhook's signature is checked with, or null. */
+  secretOf(routineId: string): { botId: string; secret: string } | null { try { return this.secrets().routines[routineId] ?? null; } catch { return null; } }
+
+  private runsRoot() { return path.join(this.root, 'bots', 'runs'); }
+  runs(botId: string): BotRun[] { try { return load(this.runsRoot(), `${botId}.json`, runsSchema, { runs: [] }).runs as BotRun[]; } catch { return []; } }
+  /** Adds or replaces a run record (by id); the newest 200 are kept. */
+  putRun(value: BotRun) {
+    run.parse(value); if (!this.bots().some((item) => item.id === value.botId)) return;
+    const runs = this.runs(value.botId); const kept = runs.some((item) => item.id === value.id) ? runs.map((item) => item.id === value.id ? value : item) : [...runs, value];
+    fs.mkdirSync(this.runsRoot(), { recursive: true, mode: 0o700 }); save(this.runsRoot(), `${value.botId}.json`, { runs: kept.slice(-MAX_RUNS) });
+  }
+}

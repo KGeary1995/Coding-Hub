@@ -3,18 +3,22 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openGeminiDatabase } from '../cli/gemini-conversations';
+import { hermesIncluded } from '../../../shared/model-prices';
 
 /**
  * Hermes Agent's own record of what it used (docs/hermes.md), read only: `<home>/state.db`, SQLite in WAL mode, table
  * `session_model_usage` (schema version 34, Hermes Agent 0.23.6, read 2026-12-06). One row per session, model, billing
  * provider and task (the conversation's own turns, or Hermes' side jobs such as `title_generation`, `approval` and
  * `background_review`, which are model requests too), each a running total of its tokens: `input_tokens` (input outside
- * the cache), `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, with `last_seen` (seconds).
+ * the cache), `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, with `last_seen` (seconds),
+ * and how it was billed (`billing_mode`, `cost_status`, `actual_cost_usd`: billedModel).
  * Every Hermes session writes there, in Trace or not: its terminal, its ACP chats, the one-shot mode and its gateway.
- * Hermes' own cost estimate (`estimated_cost_usd`) and the session's messages are never read here, nor any other table
+ * Hermes' own estimate (`estimated_cost_usd`) and the session's messages are never read here, nor any other table
  * or file of Hermes' (its `.env` and `auth.json` hold its credentials).
  */
-export interface HermesUsageRow { key: string; model: string; input: number; output: number; cached: number; cacheWrite: number; reasoning: number; /** Seconds since 1970. */ at: number }
+export interface HermesUsageRow { key: string; model: string; input: number; output: number; cached: number; cacheWrite: number; reasoning: number; /** Seconds since 1970. */ at: number;
+  /** What the provider billed for the row so far (`actual_cost_usd`, a running total), when Hermes has it; 0 otherwise. */
+  actual: number }
 
 /** Hermes' home: `HERMES_HOME`, else `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` elsewhere (hermes_constants.py). */
 export function hermesHome(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home = os.homedir()): string {
@@ -33,9 +37,20 @@ const count = (value: unknown) => typeof value === 'number' && Number.isSafeInte
 const clip = (value: unknown, limit = 200) => typeof value === 'string' ? value.slice(0, limit) : '';
 /**
  * The model as Trace names Hermes' models: `provider:model` as Hermes' ACP lists them (`nous:openai/gpt-5.5`), from the
- * row's billing provider and model; the model alone when it names no provider.
+ * row's billing provider and model; the model alone when there is no provider. A model with a colon of its own (`upstage/solar-mini-4-5:free`) still gets its provider: before, it was named without one.
  */
-export const hermesModel = (provider: string, model: string) => (provider && !model.includes(':') ? `${provider}:${model}` : model) || 'Hermes default';
+export const hermesModel = (provider: string, model: string) => (provider && !model.startsWith(`${provider}:`) ? `${provider}:${model}` : model) || 'Hermes default';
+
+/**
+ * The name the day's totals count a row under, by how Hermes billed it (agent/usage_pricing.py, persistence/conversation/
+ * usage.py): a subscription's own use (`billing_mode` `subscription_included`, `cost_status` `included`) is `#included`,
+ * which costs nothing (hermesIncluded), unless the provider already says so; one the provider billed (`actual_cost_usd`)
+ * is `#actual`, priced at what was billed (DayUsage) rather than at a published rate. Others keep the model's name.
+ */
+export function billedModel(model: string, mode: string, status: string, actual: number): string {
+  if (mode === 'subscription_included' || status === 'included') return hermesIncluded(model) ? model : `${model}#included`;
+  return actual > 0 && !hermesIncluded(model) ? `${model}#actual` : model;
+}
 
 /**
  * The usage rows that changed since `since` (seconds), or null when the database cannot be read (absent, another layout,
@@ -45,8 +60,11 @@ export function readHermesUsage(file: string, since: number): HermesUsageRow[] |
   if (!fs.existsSync(file)) return null; let database: DatabaseSync | null = null;
   try {
     database = openGeminiDatabase(file);
-    const rows = database.prepare('SELECT session_id, model, billing_provider, billing_base_url, billing_mode, task, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, last_seen FROM session_model_usage WHERE last_seen >= ? LIMIT 20000').all(since) as Record<string, unknown>[];
-    return rows.map((row) => ({ key: [row.session_id, row.model, row.billing_provider, row.billing_base_url, row.billing_mode, row.task].map((part) => clip(part, 300)).join('\n'), model: hermesModel(clip(row.billing_provider, 60), clip(row.model)), input: count(row.input_tokens), output: count(row.output_tokens), cached: count(row.cache_read_tokens), cacheWrite: count(row.cache_write_tokens), reasoning: count(row.reasoning_tokens), at: typeof row.last_seen === 'number' && Number.isFinite(row.last_seen) ? row.last_seen : 0 }));
+    // How Hermes billed each row (schema 34): read where its database has the columns, so an older one is still counted.
+    const columns = new Set((database.prepare("SELECT name FROM pragma_table_info('session_model_usage')").all() as { name: string }[]).map((column) => column.name));
+    const billing = ['cost_status', 'actual_cost_usd'].map((name) => columns.has(name) ? name : `NULL AS ${name}`).join(', ');
+    const rows = database.prepare(`SELECT session_id, model, billing_provider, billing_base_url, billing_mode, task, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, last_seen, ${billing} FROM session_model_usage WHERE last_seen >= ? LIMIT 20000`).all(since) as Record<string, unknown>[];
+    return rows.map((row) => { const actual = typeof row.actual_cost_usd === 'number' && Number.isFinite(row.actual_cost_usd) && row.actual_cost_usd > 0 ? row.actual_cost_usd : 0; return { key: [row.session_id, row.model, row.billing_provider, row.billing_base_url, row.billing_mode, row.task].map((part) => clip(part, 300)).join('\n'), model: billedModel(hermesModel(clip(row.billing_provider, 60), clip(row.model)), clip(row.billing_mode, 60), clip(row.cost_status, 60), actual), input: count(row.input_tokens), output: count(row.output_tokens), cached: count(row.cache_read_tokens), cacheWrite: count(row.cache_write_tokens), reasoning: count(row.reasoning_tokens), at: typeof row.last_seen === 'number' && Number.isFinite(row.last_seen) ? row.last_seen : 0, actual }; });
   } catch { return null; }
   finally { try { database?.close(); } catch { /* Not open. */ } }
 }

@@ -5,12 +5,14 @@ import { ChartColumn, ChartPie, RefreshCw, Rows3, CircleAlert } from 'lucide-rea
 import type { UsageRecord } from '../../../shared/hub';
 import { useHubStore, dollars } from '../../state/hub-store';
 import { channelNumber, useWorkspaceStore } from '../../state/workspace-store';
-import { CHANNEL_STATES, LIMIT_THRESHOLD, channelState, type ChannelState } from '../../state/channel-state';
+import { CHANNEL_STATES, channelState, type ChannelState } from '../../state/channel-state';
 import { USAGE_WINDOWS, axisMax, lastContext, dailySeries, delta, inWindow, logRecords, median, usageTotals, type UsageWindow } from '../../state/usage-summary';
 import { refreshUsageDays, useDayUsage } from '../../state/day-usage-store';
 import { compact } from '../shell/StatusBar';
+import { LevelMeter } from '../LevelMeter';
 import { useAgentStore } from '../../state/agent-store';
 import { HERMES_ID } from '../../../shared/hermes';
+import { hermesModelName } from '../../../shared/model-prices';
 
 type EngineFilter = 'all' | 'claude' | 'codex' | 'gemini' | 'hermes';
 const ENGINE_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes', custom: 'Agent' } as const;
@@ -57,6 +59,8 @@ export function UsageScreen() {
   const contexts = current.map(lastContext).filter((value): value is number => value !== null);
   const byEngine = engines.map((name) => { const records = counted.filter((record) => record.engine === name); const sum = usageTotals(records); return { name, tokens: sum.input + sum.output, cost: sum.cost, unpriced: sum.unpriced, runs: current.filter((record) => record.engine === name).length }; });
   const engineTotal = Math.max(1, byEngine.reduce((sum, item) => sum + item.tokens, 0));
+  // Hermes' turns on the Claude subscription (docs/hermes.md, Cost): counted at no cost, and drawing on the Claude plan's limits, which have no meter of their own here.
+  const claudePlan = logs && (engine === 'all' || engine === 'hermes') ? inWindow(logRecords(logs).filter((record) => record.engine === 'hermes'), days, now).reduce((sum, record) => sum + (logs.days[record.runId.split(':')[1]]?.hermes?.claudePlan ?? 0), 0) : 0;
   const windowLabel = days === 1 ? 'today' : `${days} d`;
   async function refresh() {
     setBusy(true); setError('');
@@ -110,6 +114,7 @@ export function UsageScreen() {
         {byEngine.some((item) => item.tokens > 0) ? <><div className="tr-split" aria-hidden="true">{byEngine.map((item) => <i key={item.name} className={item.name} style={{ flexGrow: item.tokens }} />)}</div>
         <div className="ui-list">{byEngine.map((item) => <div key={item.name} className="ui-row tr-side-row"><span><i className={`tr-engine-square ${item.name}`} aria-hidden="true" />{ENGINE_LABEL[item.name]}</span><span className="tnum">{compact(item.tokens)} · {Math.round(item.tokens / engineTotal * 100)}%</span><span className="tnum">{dollars(item.cost)}</span></div>)}</div></>
           : <div className="ui-empty"><ChartPie aria-hidden="true" /><h3>No tokens in this window</h3><p>Each engine’s share shows once one reports its use.</p></div>}
+        {claudePlan > 0 && <p className="ui-hint">{compact(claudePlan)} of Hermes' tokens ran on the Claude subscription through Hermes. They are not counted as spend, and they draw on the Claude plan's limits above, the same account as Claude Code's.</p>}
         {customAgents && <p className="ui-hint">Agents you added under Agent setup → Agents{hermes ? ', other than Hermes,' : ''} are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them over ACP (a chat); the others say “not reported”.</p>}
         <h3>Context at last report</h3>
         <div className="ui-list"><div className="ui-row tr-side-row"><span>Sessions at 80% or more</span><span className={`ui-count ${totals.overContext ? 'limit' : 'neutral'}`}>{totals.overContext}</span></div>
@@ -127,11 +132,11 @@ export function UsageScreen() {
               return <tr key={record.runId}>
                 <td><span className="tr-cell-channel"><span className={`ui-badge ${record.engine}`}>{number ? `CH${number}` : ENGINE_LABEL[record.engine]}</span>{state && <span className={`ui-badge dot ${STATE_TONE[state] || record.engine}`}>{CHANNEL_STATES[state].word}</span>}</span></td>
                 <td className="tr-cell-session" title={record.cwd}>{session?.title ?? folderName(record.cwd)}{record.machine && <span className="tr-cell-machine"> · {record.machine}</span>}</td>
-                <td className="tr-cell-mono">{record.agent ? `${record.agent} · ${record.model}` : record.model}{record.incomplete && <span className="dim" title="Trace could not read all of this run's usage log, so its totals may be low."> · incomplete</span>}</td>
+                <td className="tr-cell-mono">{record.agent ? `${record.agent} · ${record.engine === 'hermes' ? hermesModelName(record.model) : record.model}` : record.model}{record.incomplete && <span className="dim" title="Trace could not read all of this run's usage log, so its totals may be low."> · incomplete</span>}</td>
                 <td className="tr-cell-date">{new Date(record.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                 {record.unreported ? <td className="num tr-cell-date" colSpan={3} title="This agent does not report its tokens, so none are counted.">not reported</td>
                   : <><td className="num">{compact(record.input)}</td><td className="num">{compact(record.output)}</td><td className="num">{compact(record.cached)}</td></>}
-                <td>{context === null ? <span className="tr-cell-date">—</span> : <span className="tr-peak"><span className={`ui-meter ${context >= LIMIT_THRESHOLD ? 'limit' : 'accent'}`}><i style={{ width: `${Math.min(100, context * 100)}%` }} /></span><span className="tnum">{percent(context)}</span></span>}</td>
+                <td>{context === null ? <span className="tr-cell-date">—</span> : <span className="tr-peak"><LevelMeter percent={context * 100} label="Context at the end of the run" /><span className="tnum">{percent(context)}</span></span>}</td>
                 <td className="num">{dollars(record.cost)}</td>
               </tr>;
             })}</tbody>

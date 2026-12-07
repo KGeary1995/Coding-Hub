@@ -145,7 +145,7 @@ async function git(cwd: string, args: string[]): Promise<string[]> {
 const changedFiles = (cwd: string) => git(cwd, ['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=dirty']);
 
 /** A `-c developer_instructions` override replaces the user's own; keep theirs (user, then project) first. */
-function codexInstructions(cwd: string, context: string): string {
+export function codexInstructions(cwd: string, context: string): string {
   const home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'); const root = gitLocation(cwd)?.root ?? cwd; const parts: string[] = [];
   for (const file of [path.join(home, 'config.toml'), path.join(root, '.codex', 'config.toml')]) {
     try { const value = (readConfig(file).data as Record<string, unknown>).developer_instructions; if (typeof value === 'string' && value.trim() && !parts.includes(value.trim())) parts.push(value.trim()); } catch { /* Missing or unreadable. */ }

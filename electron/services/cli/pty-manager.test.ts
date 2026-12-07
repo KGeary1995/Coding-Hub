@@ -464,6 +464,33 @@ describe('Chat channels', () => {
     expect(() => manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: 'gone', allow: false, reason: '  ' })).toThrow(/Invalid chat request/);
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('runs a bot routine’s turn at the routine level at most, and puts the chat back at its own level when that turn ends', async () => {
+    const chats: ChatEnvelope[] = []; const written: string[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: (file, args, options) => { const child = spawnChatProcess(file, args, options); const write = child.write.bind(child); child.write = (data: string) => { written.push(data); write(data); }; return child; } });
+    managers.push(manager);
+    const base = chatRequest('chat-routine'); const session = await manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } });
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    const modes = () => written.flatMap((line) => line.split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { type: string; request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : line.type === 'user' ? ['message'] : []);
+    const before = modes().length;
+    // A webhook's routine: the chat is at Full access, its routines may Ask.
+    manager.capTurn(session.sessionId, 'ask', '[Routine "Check" · webhook]');
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '[Routine "Check" · webhook]\n\nCheck the build.', images: [] });
+    expect(modes().slice(before)).toEqual(['default', 'message']);
+    expect(chats.some((chat) => chat.event.type === 'notice' && /runs at Ask.*goes back to Full access/.test(chat.event.text))).toBe(true);
+    await until(() => chats.some((chat) => chat.event.type === 'done'));
+    expect(modes().slice(before)).toEqual(['default', 'message', 'bypassPermissions']);
+    // The person's own next message runs at their level, untouched.
+    chats.length = 0; manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'thanks', images: [] });
+    expect(modes().slice(before)).toEqual(['default', 'message', 'bypassPermissions', 'message']);
+    await until(() => chats.some((chat) => chat.event.type === 'done'));
+    // A routine held (the person was writing): nothing changes.
+    manager.capTurn(session.sessionId, 'ask', '[Routine "Check" · webhook]'); manager.uncapTurn(session.sessionId);
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'more', images: [] });
+    expect(modes().slice(before).filter((mode) => mode !== 'message')).toEqual(['default', 'bypassPermissions']);
+    await until(() => chats.some((chat) => chat.event.type === 'done'));
+    await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+  });
   it('starts a side chat on a copy of the conversation, in plan mode, declining edits, and never lists it to go on after a restart', async () => {
     const chats: ChatEnvelope[] = []; let launched: string[] = []; const written: string[] = [];
     const forking = () => { const engine = chatEngine(); engine.info = { ...engine.info, supportsResume: true, supportsFork: true, supportsSessionId: true }; return engine; };
@@ -1230,14 +1257,14 @@ describe('suggested replies (1.60)', () => {
 });
 
 describe('stopping Hermes Agent, whose turns run in its gateway (docs/hermes.md)', () => {
-  function hermes(turnEndMilliseconds = 5000) {
+  function hermes(turnEndMilliseconds = 5000, extra: Partial<ConstructorParameters<typeof PtyManager>[1]> = {}) {
     const processes: FakePty[] = []; const terminals: FakePty[] = []; const turns: [string, boolean][] = []; const cancelled: string[][] = [];
     const agent = { name: 'Hermes Agent', prefix: 'acp', modes: { ask: 'default' }, mcpServers: [] };
     const customLaunch = vi.fn(async (_agent: unknown, config: { chat?: boolean }) => ({ file: '/bin/hermes', args: config.chat ? ['acp'] : ['chat', '--cli'], env: { PATH: '/bin' }, status: { osc: true }, name: 'Hermes Agent', ...(config.chat ? { chat: agent } : {}), level: 'ask' as const }));
     const manager = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch, environment: () => ({ PATH: '/bin' }), turnEndMilliseconds,
       hermesTurn: (id, running) => turns.push([id, running]), cancelHermes: (ids) => cancelled.push(ids),
       spawn: () => { const pty = new FakePty(); terminals.push(pty); return pty as unknown as IPty; },
-      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; }, ...extra });
     managers.push(manager);
     const chat = async (sessionId: string) => {
       const session = await manager.start(1, { sessionId, cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'hermes', model: '', chat: true }, cols: 80, rows: 24 });
@@ -1261,6 +1288,15 @@ describe('stopping Hermes Agent, whose turns run in its gateway (docs/hermes.md)
     const { manager, cancelled, chat } = hermes(50); const first = await chat('h2');
     await manager.stop(1, { sessionId: 'h2', runId: first.session.runId }); expect(cancelled).toEqual([['local-abc']]); expect(first.pty.kill).toHaveBeenCalled();
     const second = await chat('h3'); second.pty.exit({ exitCode: 1 }); expect(cancelled).toEqual([['local-abc'], ['local-abc']]);
+  });
+  it('watches a Hermes chat’s session in the gateway once it is open, counts a turn as the model that answered, and stops watching when it ends', async () => {
+    const watched: string[] = []; const closed: string[] = []; let listener: ((type: string, payload: Record<string, unknown>) => void) | undefined; const usage: unknown[] = [];
+    const { chat } = hermes(5000, { watchHermes: (id, given) => { watched.push(id); listener = given; return { close: () => closed.push(id) }; }, onAgentUsage: (_runId, event) => usage.push(event) });
+    const { pty, answer } = await chat('h4'); expect(watched).toEqual(['local-abc']);
+    listener!('session.usage', { model: 'openai/gpt-5.5', provider: 'nous', fallback_model: null }); await new Promise((resolve) => setTimeout(resolve, 0));
+    answer('session/prompt', { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2 } }); await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(usage).toEqual([expect.objectContaining({ type: 'agent-usage', model: 'nous:openai/gpt-5.5' })]);
+    pty.exit({ exitCode: 0 }); expect(closed).toEqual(['local-abc']);
   });
   it('sends a Hermes terminal mid-turn Ctrl+C before ending it, and one at rest nothing', async () => {
     const { manager, terminals } = hermes(50); const ESC = String.fromCharCode(27); const BEL = String.fromCharCode(7);

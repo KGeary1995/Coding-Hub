@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { TOOL_RESULT_LIMIT, type ChatEvent, type ChatHistoryMessage, type ChatImage } from '../../../shared/chat';
+import { SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type SubagentStep } from '../../../shared/chat';
+import { STALE_GATEWAY } from './hermes-gateway';
 import type { ChatStream } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { basicLevel } from '../../../shared/schemas';
@@ -49,8 +50,31 @@ export interface AcpMcpServer { name: string; command: string; args: string[]; e
  *   own tools that a Gemini terminal's settings allow (gemini-stream.ts).
  * - `compactCommand`: the command (as the agent lists it) that compacts the conversation, sent as a prompt of `/<command>`
  *   once listed: agy's `compact`; Hermes Agent's `compress` (docs/hermes.md).
+ * - `cumulativeUsage`: the prompt response's `usage` is the session's counters so far, not the turn's (as ACP has it), so a
+ *   turn's tokens are what they gained. Hermes Agent 0.23.6 sends its agent's session counters there
+ *   (acp_adapter/gateway_session_meta.py `turn_usage`); counted as each turn's, a chat's second turn counted the first again.
  */
-export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
+export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; cumulativeUsage?: boolean; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
+type Counters = { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null };
+/** What a turn used, from the session's counters now and at the last report: their gain, or all of them when they went down (Hermes built its agent again: a restart, a model switch). */
+export function turnGain(now: Counters, before: Counters | null): Counters {
+  if (!before || now.input < before.input || now.output < before.output || now.cached < before.cached) return now;
+  return { input: now.input - before.input, output: now.output - before.output, cached: now.cached - before.cached, cacheWrite: Math.max(0, now.cacheWrite - before.cacheWrite), reasoning: now.reasoning === null ? null : Math.max(0, now.reasoning - (before.reasoning ?? 0)) };
+}
+/**
+ * A step of a Hermes subagent, from its gateway event (`subagent.*`, tui_gateway/contracts/events.py SubagentEventPayload):
+ * its start (its goal), each tool it calls (name and Hermes' own one-line preview) and its end (status and summary). Its
+ * thinking, the batched tool names (`subagent.progress`) and the request before it starts are left out, as a Claude
+ * subagent's thinking is. Null for those, and for a payload that is not one.
+ */
+export function hermesSubagentStep(type: string, payload: Record<string, unknown>, index: number): SubagentStep | null {
+  const words = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  const count = typeof payload.task_count === 'number' && payload.task_count > 1 && typeof payload.task_index === 'number' ? `Task ${payload.task_index + 1} of ${payload.task_count}: ` : '';
+  if (type === 'subagent.start') { const goal = words(payload.goal); return goal ? { kind: 'text', text: shortenText(`${count}${goal}`, SUBAGENT_TEXT_LIMIT) } : null; }
+  if (type === 'subagent.tool') { const name = words(payload.tool_name); return name ? { kind: 'tool', id: `hermes-sub-${words(payload.subagent_id) || 'agent'}-${index}`, name, summary: (words(payload.tool_preview) || words(payload.text)).slice(0, SUBAGENT_SUMMARY_LIMIT) } : null; }
+  if (type === 'subagent.complete') { const status = words(payload.status) || 'completed'; const summary = words(payload.summary); return { kind: 'text', text: shortenText(`${count}${status === 'completed' ? 'Finished' : `Ended (${status})`}${summary ? `: ${summary}` : '.'}`, SUBAGENT_TEXT_LIMIT) }; }
+  return null;
+}
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
 export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string; /** A turn went out in this session (`running`), or its answer came (Hermes runs turns in its gateway, which outlive the program: hermes-gateway.ts). */ onTurn?: (sessionId: string, running: boolean) => void }
 
@@ -99,10 +123,27 @@ export class AcpStream implements ChatStream {
   private tools = new Map<string, { title: string; kind: string }>();
   /** The commands the agent lists (`available_commands_update`): agy's `compact` is run by a prompt of `/compact`. */
   private commands = new Set<string>();
+  /** `cumulativeUsage`: the session's counters at the last report (a turn's tokens are what they gained since). */
+  private counters: Counters | null = null;
+  /**
+   * Whether `counters` is where this run's counting starts: so for a new session (its counters start at nothing), and
+   * for a conversation taken up again only once the gateway said its counters (`trace.stats`) or a turn ended. A turn
+   * that ends before then is not counted: its counters hold every earlier turn too.
+   */
+  private baseline: boolean;
+  /** Hermes' model calls in this agent, from the gateway's `session.usage`: fewer than before means it built its agent again, whose counters start anew. */
+  private modelCalls: number | null = null; private rebuilt = false;
+  /**
+   * The model that answered this turn (`provider:model`) and the one Hermes fell back to, from its gateway's
+   * `session.usage` (gatewayEvent): what the turn's tokens are counted as, rather than the model the session was set to.
+   */
+  private answered: { model: string; fallback: boolean } | null = null;
+  /** Hermes' `delegate_task` calls: the last one's card holds the subagents' steps (gatewayEvent), with how many each has. */
+  private delegation = ''; private steps = new Map<string, number>();
   private level: BasicLevel;
   /** `model`: a model ID the agent offers ('' keeps its own). `resumeId`: the agent's session to load. */
   private model: string; private parts: { model: string; level: string };
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: AcpOptions, private agent: AcpAgent) { this.level = basicLevel(options.permissions ?? 'ask'); this.model = options.model ?? ''; this.parts = modelParts(this.model); this.run = (options.ids ?? randomUUID)().slice(0, 8); }
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: AcpOptions, private agent: AcpAgent) { this.level = basicLevel(options.permissions ?? 'ask'); this.baseline = !options.resumeId; this.model = options.model ?? ''; this.parts = modelParts(this.model); this.run = (options.ids ?? randomUUID)().slice(0, 8); }
 
   /** The mode the run should be in now; undefined leaves the session's mode as it is. */
   private mode() { return (this.readOnly ? this.agent.modes.ask : this.agent.modes[this.level]) ?? this.startMode; }
@@ -220,7 +261,7 @@ export class AcpStream implements ChatStream {
     // An agent that does not take images gets the text, and the thread says so.
     if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return; } }
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
-    this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0 }; this.said = { id: '', text: '' }; this.drifts = 0;
+    this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0 }; this.said = { id: '', text: '' }; this.drifts = 0; this.answered = null;
     const count = this.turn.count; const sessionId = this.sessionId!;
     this.request('session/prompt', { sessionId, prompt }, (response) => {
       this.options.onTurn?.(sessionId, false);
@@ -233,7 +274,15 @@ export class AcpStream implements ChatStream {
       const result = record(response.result); const stop = text(result.stopReason);
       // The turn's tokens, when the agent reports them (the prompt response's `usage`; agy's are read from its files).
       const used = record(result.usage); const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-      if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) this.emit({ type: 'agent-usage', tokens: { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) }, ...(this.config.model ? { model: this.config.model } : {}) });
+      if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) {
+        const reported: Counters = { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) };
+        // Counters that went down, or an agent built again (its model calls counted anew), start the count again.
+        const tokens = !this.agent.cumulativeUsage ? reported : this.baseline ? turnGain(reported, this.rebuilt ? null : this.counters) : null;
+        if (this.agent.cumulativeUsage) { this.counters = reported; this.baseline = true; this.rebuilt = false; }
+        // The model that answered (Hermes' gateway), else the one the session reports it is on.
+        const model = this.answered?.model || this.config.model;
+        if (tokens) this.emit({ type: 'agent-usage', tokens, ...(model ? { model } : {}) });
+      }
       if (response.error) this.emit({ type: 'done', isError: true, error: `${this.agent.name}: ${this.errorText(response)}` });
       else if (stop === 'cancelled') this.emit({ type: 'done', isError: true, error: 'Stopped.' });
       else if (stop === 'refusal') this.emit({ type: 'done', isError: true, error: `${this.agent.name} refused to answer.` });
@@ -272,6 +321,38 @@ export class AcpStream implements ChatStream {
     this.approvals.clear();
   }
   close() { clearTimeout(this.confirmTimer); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
+  /**
+   * An event of the agent's own session from Hermes' gateway (hermes-gateway.ts watchHermesSession; docs/hermes.md), which
+   * ACP does not carry:
+   * - `session.usage` names the model that answered (`provider:model`) and, when Hermes fell back from the chosen one,
+   *   `fallback_model`: the turn's tokens are counted as that model, and a fallback is said once a turn.
+   * - `subagent.*`: a delegation's steps, under the card of the `delegate_task` call that started it (the last one).
+   * - `trace.stats`: the session's counters before Trace's first turn (a conversation taken up again, whose agent counted
+   *   earlier turns), so that turn counts only its own; `trace.stale`: the gateway runs older code than the program.
+   */
+  gatewayEvent(type: string, payload: Record<string, unknown>) {
+    if (type === 'trace.stale') { this.emit({ type: 'notice', text: STALE_GATEWAY }); return; }
+    const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+    // Only counters the gateway really gave (a failed `session.stats` comes as {}), and only before a turn: one asked for
+    // during a turn may hold part of it.
+    if (type === 'trace.stats') { if (this.agent.cumulativeUsage && !this.baseline && !this.turn.busy && typeof payload.input_tokens === 'number') { this.counters = { input: whole(payload.input_tokens), output: whole(payload.output_tokens), cached: whole(payload.cache_read_tokens), cacheWrite: whole(payload.cache_write_tokens), reasoning: whole(payload.reasoning_tokens) }; this.baseline = true; } return; }
+    if (type === 'session.usage') {
+      const calls = payload.api_calls; if (typeof calls === 'number' && Number.isSafeInteger(calls) && calls >= 0) { if (this.modelCalls !== null && calls < this.modelCalls) this.rebuilt = true; this.modelCalls = calls; }
+      if (!this.turn.busy) return;
+      const model = text(payload.model).trim(); const provider = text(payload.provider).trim(); const fallback = text(payload.fallback_model).trim();
+      // `upstage/solar-mini-4-5:free` has a colon of its own: only the provider's own name before one is a prefix.
+      const name = (value: string) => provider && !value.startsWith(`${provider}:`) ? `${provider}:${value}` : value;
+      if (!model || !/^[\w.:/@+-]{1,200}$/.test(name(model))) return;
+      const fellBack = Boolean(fallback); const already = this.answered?.fallback === true;
+      this.answered = { model: name(model), fallback: fellBack || already };
+      if (fellBack && !already) this.emit({ type: 'notice', text: `${this.agent.name} fell back to ${name(fallback)}${this.config.model && this.config.model !== name(fallback) ? ` from ${this.config.model}` : ''} for this turn, so it is counted as that model.` });
+      return;
+    }
+    if (!type.startsWith('subagent.') || !this.delegation) return;
+    const parentId = this.delegation; const index = this.steps.get(parentId) ?? 0;
+    const step = hermesSubagentStep(type, payload, index); if (!step) return;
+    this.steps.set(parentId, index + 1); this.emit({ type: 'subagent', parentId, index, step });
+  }
 
   push(data: string) {
     this.buffer += data; let end;
@@ -328,6 +409,8 @@ export class AcpStream implements ChatStream {
     if (kind === 'tool_call') {
       const id = text(update.toolCallId); const tool = { title: text(update.title) || text(update.name) || 'Tool', kind: text(update.kind) };
       this.tools.set(id, tool); this.flush();
+      // Hermes names a delegation's card `delegate_task: <goal>` (acp_adapter/tools.py build_tool_title): its subagents' steps go under it.
+      if (/^delegate_task\b/.test(tool.title)) this.delegation = id;
       const input = record(update.rawInput); const paths = this.paths(update);
       this.emit({ type: 'assistant', messageId: `${this.agent.prefix}-tool-${id}`, blocks: [{ type: 'tool', id, name: text(update.name) || tool.kind || 'tool', input: { ...input, ...(paths.length ? { paths } : {}), title: tool.title } }] });
       // A write a read-only run makes without asking (plan mode writes its own notes so) is shown, so nothing it writes goes unseen.
