@@ -634,7 +634,7 @@ function showChannel(sessionId: string) {
     const container = h('main', { className: 'chat-host' });
     // Where Start, Stop and Restart say why they failed: a chat has no send-error line of its own here.
     app.replaceChildren(header(showList, h('span', { className: 'title', id: 'channel-title' }), controlsBox(channel)), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
-    unmountChat = mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(channel.agent ? { agentName: channel.agent.name } : {}),
+    unmountChat = mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
       follow: (id) => follow(id, (event) => { if (event.type === 'chat') receiveChat(event.data); else if (event.type === 'chat-replay') receiveReplay(event.data); }, () => {}, () => {}) });
     renderChannel(); listen(sessionId);

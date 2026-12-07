@@ -9,6 +9,7 @@ import type { SeatDuty } from '../../../shared/table-seats';
 import { joinNames, seatViews, type SeatColour, type SeatView } from './seat-view';
 import { SIGNAL_INSTRUCTION } from '../../../shared/task-signal';
 import { useDraft } from '../../state/drafts';
+import { HERMES_ID } from '../../../shared/hermes';
 
 /**
  * The parts of a chat thread shared by the desktop's chat channels and the phone: messages, tool cards, approvals and
@@ -165,10 +166,11 @@ export function Permission({ item, agent, engine, answer }: { item: Extract<Chat
 
 /**
  * Whether a message can be sent while the agent replies: Claude Code takes it into the reply under way (1.56.0,
- * ClaudeStream.waiting), Codex into its running turn (turn/steer, CodexStream.steered). Gemini and custom agents answer
- * one message at a time, so theirs waits in the box.
+ * ClaudeStream.waiting), Codex into its running turn (turn/steer, CodexStream.steered), Hermes Agent (`agentId`) into its
+ * running turn too (`/steer`, AcpStream.joining). Gemini and other custom agents answer one message at a time, so theirs
+ * waits in the box.
  */
-export const joinsReply = (engine: SeatEngine) => engine === 'claude' || engine === 'codex';
+export const joinsReply = (engine: SeatEngine, agentId?: string) => engine === 'claude' || engine === 'codex' || (engine === 'custom' && agentId === HERMES_ID);
 /** Whether a message written while the agent waits for an approval declines it and says why: Claude alone takes a reason (`answer`'s `reason`). */
 export const declinesWithMessage = (engine: SeatEngine) => engine === 'claude';
 /** `custom`: a custom agent's own name is used where its session is known (agentLabel). */
