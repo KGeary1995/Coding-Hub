@@ -62,11 +62,14 @@
   --tr-edge-idle: #61708f;
 
   /* level meters: segments that light in the colour of the level, green, orange from 75%, red from 90%. An unlit segment
-     is 3:1 against every surface up to --tr-raised, so an empty meter still reads as a meter. */
+     is dark with a 1 px outline: the outline is 3:1 against every surface up to --tr-raised, so an empty meter still reads
+     as a meter, and the dark inside is 7.2:1 or more under every lit colour, so the level does not rest on hue alone (an
+     unlit fill of #66758f was 1.68:1 against red). */
   --tr-meter-ok: var(--tr-success);
   --tr-meter-warn: var(--tr-st-limit);
   --tr-meter-hot: var(--tr-danger);
-  --tr-meter-off: #66758f;
+  --tr-meter-off: var(--tr-term);
+  --tr-meter-off-line: #66758f;
   --tr-meter-gap: 2px;
 
   /* engines (channel colours) and the person, in a Round Table */

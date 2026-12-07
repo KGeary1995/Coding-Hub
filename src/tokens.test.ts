@@ -24,3 +24,19 @@ describe('a well that stands on the window', () => {
     expect(phone).toMatch(/\.terminal:not\(\.xterm\) \{[^}]*border: 1px solid var\(--tr-well-line\)/); expect(phone).toMatch(/\.screen-view \{[^}]*border: 1px solid var\(--tr-well-line\)/);
   });
 });
+
+describe('a level meter', () => {
+  const surfaces = ['--tr-bg', '--tr-panel', '--tr-surface', '--tr-surface-2', '--tr-well', '--tr-term', '--tr-hover', '--tr-raised'];
+  it('tells a lit segment from an unlit one by 3:1 or more, not by hue alone', () => {
+    for (const lit of ['--tr-meter-ok', '--tr-meter-warn', '--tr-meter-hot']) expect(`${lit} ${ratio(lit, '--tr-meter-off') >= 3}`).toBe(`${lit} true`);
+  });
+  it('keeps an unlit segment\'s outline 3:1 on every surface, so an empty meter still reads as one', () => {
+    for (const surface of surfaces) expect(`${surface} ${ratio('--tr-meter-off-line', surface) >= 3}`).toBe(`${surface} true`);
+  });
+  it('draws an unlit segment as the dark fill inside that outline, on the computer and the phone', () => {
+    for (const css of [read('ui.css'), read('../phone/phone.css')]) {
+      expect(css).toContain('.ui-level > i { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: var(--tr-meter-off); box-shadow: inset 0 0 0 1px var(--tr-meter-off-line); }');
+      expect(css).toContain('.ui-level > i.on { background: var(--tone); box-shadow: none; }');
+    }
+  });
+});

@@ -154,8 +154,9 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar .storage-status.error svg { color: inherit; }
 /* A plan chip starts with its engine's mark (the icon its tiles carry), in the engine's colour. */
 .tr-sb-engine { flex: none; }
-/* A plan limit's meter: the level meter, 24 x 6 px in 6 segments 1 px apart. It clips its segments, so it can close to
-   nothing when the bar is short (below). */
+/* A plan limit's meter: the level meter, 24 x 6 px in 5 segments 1 px apart, each 4 px wide: an unlit one's 1 px outline
+   then leaves it a dark inside (at 6 segments, 3.2 px, it was nearly all outline). It clips its segments, so it can close
+   to nothing when the bar is short (below). */
 .tr-sb-meter.ui-level { width: 24px; height: 6px; gap: 1px; overflow: hidden; }
 .tr-sb-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-fg-off); }
 .tr-sb-dot.claude { background: var(--tr-ch-claude); }
