@@ -199,6 +199,18 @@ describe('BotService', () => {
     expect(service.store.runs(bot.id).filter((run) => run.id === fired.id)).toHaveLength(1);
   });
 
+  it('waits for a run the runner still makes for the same bot: one run per bot across Trace and the runner', async () => {
+    const { service, clock, runner, runnerOn, delivered } = setup('2026-12-07T13:00:20Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const fresh = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    const chat = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Chat', trigger: { kind: 'webhook' } }) }) as BotData).bots[0].routines[1];
+    const going: FiredRun = { id: '11111111-1111-4111-8111-111111111111', routineId: fresh.id, botId: bot.id, at: '2026-12-07T13:00:00.000Z', checkedAt: '2026-12-07T13:00:10.000Z', startedAt: '2026-12-07T13:00:10.000Z' };
+    runner.fired.push(going); await service.tick();
+    service.fire(bot.id, chat.id, 'webhook', 'x'); await flush(); expect(delivered).toHaveLength(0); expect(service.data().bots[0].state).toBe('queued');
+    runner.fired.push({ ...going, endedAt: '2026-12-07T13:02:00.000Z', exitCode: 0, output: '{"type":"result","result":"Done.","is_error":false}' });
+    clock.now = new Date('2026-12-07T13:02:10Z'); await service.tick(); await flush(); await flush(); expect(delivered).toHaveLength(1);
+  });
+
   it('on Stop all channels and quit, saves the runner’s runs, marks one still going as stopped, and has the runner stop', async () => {
     const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
     const stops: boolean[] = []; const real = runner.setRoutines; runner.setRoutines = async (table: RunnerRoutine[], _start?: boolean, stop?: boolean) => { stops.push(Boolean(stop)); return real(table); };

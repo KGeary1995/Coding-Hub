@@ -103,6 +103,25 @@ describe('the runner’s bot routines', () => {
     expect(seen.size).toBe(70); expect(pages).toBeGreaterThan(4);
   });
 
+  it('starts a waiting run from the table as it is then: its new spawn, and not once paused', () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now);
+    clock.set([routine(), routine({ id: 'r2' }), routine({ id: 'r3' })]); clock.tick(); expect(requests).toHaveLength(1);
+    // While r1 runs, Trace (connected for a moment) sends a table: r2 changed its prompt, r3 was paused.
+    clock.set([routine(), routine({ id: 'r2', spawn: { ...spawn, args: ['-p', 'new prompt'] } }), routine({ id: 'r3', paused: true })]);
+    ptys[0].end(0); expect(requests.map((request) => request.args)).toEqual([['-p', 'hello'], ['-p', 'new prompt']]);
+    ptys[1].end(0); expect(requests).toHaveLength(2);
+    expect(clock.fired().find((record) => record.routineId === 'r3')).toMatchObject({ error: 'Skipped: the routine was paused while it waited.' });
+  });
+
+  it('starts nothing that waits while Trace is connected, and hands what waits over to Trace when it connects', () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now); let connected = false;
+    clock.start(() => connected); clock.stop();
+    clock.set([routine(), routine({ id: 'r2' })]); clock.tick(); expect(requests).toHaveLength(1);
+    // Trace connects while r1 runs: r2 is Trace's to run now (its store's checkedAt never passed it).
+    connected = true; ptys[0].end(0); expect(requests).toHaveLength(1);
+    clock.handOver(); connected = false; ptys.length = 0; clock.tick(); expect(requests).toHaveLength(1); expect(clock.armed()).toBe(true);
+  });
+
   it('stays armed while a routine may run, and not once all are paused', () => {
     const { clock } = routines({ value: new Date() });
     expect(clock.armed()).toBe(false); clock.set([routine()]); expect(clock.armed()).toBe(true); clock.set([routine({ paused: true })]); expect(clock.armed()).toBe(false);

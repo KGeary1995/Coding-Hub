@@ -295,7 +295,7 @@ export class BotService {
     if (!this.host.ready()) return;
     for (const item of [...this.queue]) {
       // A bot whose run is being started (another pump awaits its chat or its CLI) is not started twice.
-      if (this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item)) continue;
+      if (this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item) || this.runnerGoing(item.botId)) continue;
       if (this.host.held()) return;
       this.starting.add(item.botId);
       try { await this.begin(item).catch((error: unknown) => { const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1); this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }); }); }
@@ -338,6 +338,15 @@ export class BotService {
     void run.done.then(({ exitCode, output, stderr, timedOut }) => this.fresh(bot, routine, item, readFresh(engine, output, stderr, exitCode), timedOut), () => this.finish(item, { result: 'failed', note: 'The run could not be read.' }));
   }
 
+  /**
+   * Whether the runner still runs one of the bot's routines (collected as running): its next run here waits, one run per
+   * bot across Trace and the runner. Only within that run's minutes and one more, so a runner that went away (a reboot)
+   * holds nothing.
+   */
+  private runnerGoing(botId: string): boolean {
+    let bot: Bot; try { bot = this.store.bot(botId); } catch { return false; } const since = this.now().getTime() - (bot.budgets.minutesPerRun + 1) * 60_000;
+    return this.store.runs(botId).some((run) => run.result === 'running' && run.where === 'runner' && Date.parse(run.startedAt ?? run.at) > since);
+  }
   /** Where a routine runs: as it says, unless its agent cannot (routineTargets); a run never goes where its agent has no way. */
   private whereOf(bot: Bot, routine: Routine): 'chat' | 'fresh' | 'task' {
     if (routine.target === 'task' || bot.engine.engine === 'gemini') return 'task';

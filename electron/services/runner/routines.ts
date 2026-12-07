@@ -41,8 +41,9 @@ const keep = (text: string, add: string, limit: number) => { const all = text + 
 export class RunnerRoutines {
   private table = new Map<string, RunnerRoutine>(); private records = new Map<string, FiredRun>();
   /** Bots with a run going, and the due runs waiting for it (one run per bot at a time). */
-  private running = new Map<string, { pty: RunnerPty; exited: Promise<void> }>(); private queue: { routine: RunnerRoutine; at: Date }[] = [];
-  private timer: ReturnType<typeof setInterval> | null = null;
+  /** What waits is kept by routine id: when it starts, the routine is read from the table as it is then (its spawn, its pauses). */
+  private running = new Map<string, { pty: RunnerPty; exited: Promise<void> }>(); private queue: { id: string; at: Date }[] = [];
+  private timer: ReturnType<typeof setInterval> | null = null; private connected: () => boolean = () => false;
   constructor(private deps: RoutineDependencies) {}
   private now() { return this.deps.now?.() ?? new Date(); }
 
@@ -53,12 +54,12 @@ export class RunnerRoutines {
       const before = previous.get(routine.id);
       this.table.set(routine.id, before && Date.parse(before.checkedAt) > Date.parse(routine.checkedAt) ? { ...routine, checkedAt: before.checkedAt, ...(before.pausedUntil ? { pausedUntil: before.pausedUntil } : {}) } : routine);
     }
-    this.queue = this.queue.filter((item) => this.table.has(item.routine.id));
+    this.queue = this.queue.filter((item) => this.table.has(item.id));
   }
   /** Something to run later or now: the runner stays while this is so, even with no Trace and no terminal. */
   armed() { return this.running.size > 0 || this.queue.length > 0 || [...this.table.values()].some((routine) => !routine.paused); }
   busy() { return this.running.size > 0; }
-  start(connected: () => boolean) { if (!this.timer) { this.timer = setInterval(() => { if (!connected()) this.tick(); }, ROUTINE_TICK_MS); this.timer.unref?.(); } }
+  start(connected: () => boolean) { this.connected = connected; if (!this.timer) { this.timer = setInterval(() => { if (!connected()) this.tick(); }, ROUTINE_TICK_MS); this.timer.unref?.(); } }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
   /** One look at the table (only while no Trace is connected; the caller checks). */
@@ -68,15 +69,25 @@ export class RunnerRoutines {
       const due = dueRun(routine, now); if (!due) continue;
       routine.checkedAt = now.toISOString();
       // However late, it runs once (routine-clock.ts); a routine already waiting is owed once.
-      if (!this.queue.some((item) => item.routine.id === routine.id)) this.queue.push({ routine, at: due.at });
+      if (!this.queue.some((item) => item.id === routine.id)) this.queue.push({ id: routine.id, at: due.at });
     }
     this.pump();
   }
+  /**
+   * A Trace connected: what waits here is dropped, never started beside Trace's runs. No record of it reached Trace, so
+   * its store's checkedAt is still before that time, and Trace's own clock runs it (once: one run per bot, one clock).
+   */
+  handOver() { this.queue = []; }
 
+  /** Starts what waits, one run per bot, only while no Trace is connected; a routine paused or removed since it was queued does not run. */
   private pump() {
+    if (this.connected()) return;
     for (const item of [...this.queue]) {
-      if (this.running.has(item.routine.botId)) continue;
-      this.queue.splice(this.queue.indexOf(item), 1); this.run(item.routine, item.at);
+      const routine = this.table.get(item.id); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); continue; }
+      if (this.running.has(routine.botId)) continue;
+      this.queue.splice(this.queue.indexOf(item), 1);
+      if (routine.paused || (routine.pausedUntil && Date.parse(routine.pausedUntil) > this.now().getTime())) { const id = randomUUID(); this.records.set(id, { id, routineId: routine.id, botId: routine.botId, at: item.at.toISOString(), checkedAt: routine.checkedAt, endedAt: this.now().toISOString(), error: 'Skipped: the routine was paused while it waited.' }); continue; }
+      this.run(routine, item.at);
     }
   }
 

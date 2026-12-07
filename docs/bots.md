@@ -178,6 +178,11 @@ runner's part (`runner/routines.ts`, with `shared/cron.ts` added to the kit) onl
 
 1. ticks every 30 s **while no Trace is connected**;
 2. finds due routines with the same rule as Trace (`dueRun`, shared: however late, once), one run per bot at a time;
+   a run that waits for its bot's last one is kept by routine id and read from the table as it is when it starts (its
+   spawn, its pauses: paused meanwhile, it is recorded skipped). Nothing that waits starts while a Trace is connected,
+   and when one connects what waits is dropped (`handOver`): no record of it reached Trace, so Trace's own clock, from its
+   store's `checkedAt`, runs it. Trace in turn holds a bot's next run while the runner's run of that bot is still going
+   (collected as `running`, within its minutes and one more), so a bot runs once at a time across both;
 3. spawns the sealed spawn as a pipe run (no PTY), keeps its output (at most 256 KB) and exit, stops it after
    `minutesPerRun`, and pauses the routine for an hour when the output says rate limit;
 4. keeps the records until Trace collects them.

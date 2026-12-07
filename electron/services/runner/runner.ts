@@ -67,7 +67,8 @@ export class Runner {
           if (!hello || typeof hello.secret !== 'string' || !sameSecret(hello.secret, this.secret)) { socket.destroy(); return; }
           greeted = true; clearTimeout(helloTimer); current = hello.version === RUNNER_PROTOCOL;
           // A Trace on another protocol may only drain this runner (an update): it runs its own runner beside this one.
-          if (current) { const previous = this.client; this.client = socket; previous?.destroy(); this.busy(); }
+          // Routine runs waiting here are Trace's now (RunnerRoutines.handOver): one clock, one run per bot.
+          if (current) { const previous = this.client; this.client = socket; previous?.destroy(); this.routines.handOver(); this.busy(); }
           this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}) }));
           continue;
         }
