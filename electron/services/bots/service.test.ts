@@ -8,6 +8,7 @@ import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { BotService, type BotChatRequest, type BotHost } from './service';
 import type { BotSaved } from '../../../shared/bots';
 import { sign } from './webhook';
+import { HubError } from '../cli/engine-adapter';
 
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -146,5 +147,15 @@ describe('BotService', () => {
     expect(delivered[0].message).toContain(['<untrusted>', '{"build":"failed"}', '</untrusted>'].join('\n'));
     await service.execute({ action: 'bot-pause', id: bot.id, paused: true });
     const again = Buffer.from('second'); expect(service.webhook(saved.secret!.routineId, ts, sign(saved.secret!.secret, ts, again), again)).toEqual({ status: 401 });
+  });
+
+  it('records a chat that could not be opened as failed, once, and goes on with the next', async () => {
+    const { service, delivered } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+    (service as unknown as { host: BotHost }).host.deliver = async (request) => { delivered.push(request); throw new HubError('REMOTE_CONTROL', 'All 8 channels are in use.'); };
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); await service.tick(); await service.tick();
+    expect(delivered).toHaveLength(1); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: All 8 channels are in use.' });
+    expect(service.data().bots[0].state).toBe('idle');
   });
 });

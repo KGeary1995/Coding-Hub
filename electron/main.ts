@@ -570,6 +570,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
 let customAgents: CustomAgents | null = null;
 /** Bots (docs/bots.md): built once storage is known, below. */
 let bots: BotService | null = null;
+/** The bots' CLIs as last found (prepare, below). */
+const botEngines = new Map<'claude' | 'codex', { at: number; found: Awaited<ReturnType<typeof discoverEngine>> }>();
 /**
  * A custom agent's launch: its confirmed definition and program, the shared rules check, and, when the definition says
  * how the program takes MCP servers, shared memory (with its notes as instructions) and the channel tools. A claude-json
@@ -1285,7 +1287,9 @@ else app.whenReady().then(() => {
     held: () => updateRestart || scriptUpdate ? 'Trace is installing an update.' : backups?.busy ? 'A backup or restore is running.' : null,
     deliver: async (request) => await askWindowFor(request, IPC_CHANNELS.botRun) === 'held' ? 'held' : 'sent',
     prepare: async (bot, args, stdin) => {
-      const env = await freshHostEnvironment(); const found = await discoverEngine(bot.engine.engine as 'claude' | 'codex', env);
+      // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.
+      const engine = bot.engine.engine as 'claude' | 'codex'; const env = await freshHostEnvironment(); const known = botEngines.get(engine);
+      const found = known && Date.now() - known.at < 60_000 ? known.found : await discoverEngine(engine, env); botEngines.set(engine, { at: known && known.found === found ? known.at : Date.now(), found });
       if (!found.executable) throw new HubError('ENGINE_UNAVAILABLE', found.info.error ?? 'The bot’s CLI is not installed.');
       // As a chat's environment, without another agent's session variables or Trace's per-run secrets.
       return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: { ...env, ...found.executable.extraEnv }, stdin } satisfies SealedSpawn;
@@ -1919,7 +1923,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); bots?.close(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       const reopening = reopenAfterQuit && !relaunching && !updateRestart && !scriptUpdate;
       // A downloaded update installs now (Install when Trace quits), unless something was left running, Trace opens

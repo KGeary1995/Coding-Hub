@@ -73,6 +73,8 @@ export class BotService {
 
   start() { if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  /** Trace is quitting: the clock stops and a fresh run Trace started itself is stopped (the runner's go on: they are its). */
+  close() { this.stop(); for (const active of this.active.values()) active.stop?.(); }
 
   // ---- What the window and the phone see ----
   private state(bot: Bot): BotView['state'] {
@@ -180,7 +182,7 @@ export class BotService {
     for (const item of [...this.queue]) {
       if (this.active.has(item.botId) || !this.queue.includes(item)) continue;
       if (this.host.held()) return;
-      await this.begin(item).catch((error: unknown) => { this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }); });
+      await this.begin(item).catch((error: unknown) => { const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1); this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }); });
     }
   }
 
