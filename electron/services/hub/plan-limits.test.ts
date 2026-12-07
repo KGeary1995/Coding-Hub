@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { CLAUDE_USAGE_ARGS, inBatches, PlanLimitsService, readClaudeLimits, readCodexLimits, readGeminiLimits } from './plan-limits';
+import { CLAUDE_USAGE_ARGS, inBatches, PlanLimitsService, readClaudeLimits, readCodexLimits, readGeminiLimits, readHermesLimits } from './plan-limits';
 /** Each read starts real processes standing in for the CLIs: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -89,8 +89,32 @@ describe('the plan limits service', () => {
     expect(limits.find((item) => item.account === 'Default')).toMatchObject({ error: 'Trace could not check Claude Code\'s usage limits.' });
     fs.rmSync(dir, { recursive: true, force: true });
   });
+  it('runs no check for an engine switched off in Settings, and takes its PATH as Windows has it now (an async environment)', async () => {
+    const dir = claudeOnPath(); let profileReads = 0;
+    const off = new PlanLimitsService(() => [], (base) => { profileReads++; return base; }, async () => ({ PATH: dir }), 1, () => null, () => ({ claude: false, codex: true, gemini: true }));
+    expect(await off.refresh(true)).toEqual([]); expect(profileReads).toBe(0);
+    const on = new PlanLimitsService(() => [], (base) => { profileReads++; return base; }, async () => ({ PATH: dir }), 1, () => null, () => { throw new Error('unreadable'); });
+    expect((await on.refresh(true)).map((item) => item.engine)).toEqual(['claude']); expect(profileReads).toBe(1);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   it('does not wait for the input Claude Code would otherwise wait 3 seconds for', async () => {
     const waiting = fake(`process.stdin.on('end', () => console.log(JSON.stringify({ result: 'Current session: 5% used' }))); process.stdin.resume();`);
     expect(await readClaudeLimits(waiting, env, 'Default')).toMatchObject({ windows: [{ label: 'Session', usedPercent: 5 }], failed: false });
+  });
+});
+
+describe('Hermes Agent’s plan limits (docs/hermes.md)', () => {
+  it('reads its provider’s windows, says a provider without a usage endpoint is a fact, and a broken run a failure', async () => {
+    const windows = JSON.stringify({ provider: 'anthropic', plan: 'Max', windows: [{ label: 'Current week', used_percent: 38, resets_at: '2026-12-12T14:59:59Z' }], unavailable_reason: null });
+    expect(await readHermesLimits(fake(`process.argv.slice(-2).join(' ') === 'usage --json' && console.log(${JSON.stringify(windows)})`), {})).toMatchObject({ engine: 'hermes', windows: [{ label: 'Current week', usedPercent: 38 }], plan: 'Max', error: null });
+    const none = await readHermesLimits(fake(`console.error("No account usage available for provider 'nous': the provider has no usage endpoint."); process.exit(1)`), {});
+    expect(none).toMatchObject({ windows: [], failed: false, error: expect.stringMatching(/provider 'nous': the provider has no usage endpoint\. Nous Portal's credits show in a Hermes chat with \/usage\./) });
+    expect(await readHermesLimits(fake(`process.exit(3)`), {})).toMatchObject({ windows: [], failed: true, error: 'Hermes did not report usage limits.' });
+  });
+  it('is checked only when its agent is turned on here', async () => {
+    const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => null);
+    expect(await service.refresh(true)).toEqual([]);
+    const on = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => fake(`console.log(${JSON.stringify(JSON.stringify({ provider: 'openrouter', windows: [{ label: 'Credits', used_percent: 12 }] }))})`));
+    expect(await on.refresh(true)).toEqual([expect.objectContaining({ engine: 'hermes', windows: [{ label: 'Credits', usedPercent: 12, resets: null }] })]);
   });
 });

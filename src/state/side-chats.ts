@@ -8,7 +8,8 @@ import type { ChatItem, ChatThread } from './chat-store';
  */
 export interface SideChat {
   /** Its own session id (`side-…`), which names its run and its thread in the chat store. */
-  id: string; engine: 'claude' | 'codex'; runId: string | null; status: 'starting' | 'running' | 'exited';
+  /** `custom`: Hermes Agent's chat (docs/hermes.md), named by `agent`. */
+  id: string; engine: 'claude' | 'codex' | 'custom'; agent?: string; runId: string | null; status: 'starting' | 'running' | 'exited';
   /** The channel's run it was asked from: when that run ends, the side chat closes. */
   leadRunId: string; error: string | null;
 }

@@ -14,7 +14,7 @@ export const FROM_PHONE: Record<RemoteTaskStatus, Task['status']> = { todo: 'que
 
 export function remoteUsage(today: DayUsage, limits: PlanLimits[], budget: Pick<HubPreferences, 'dailyTokens' | 'dailyCost' | 'limitWarning'> | null): RemoteUsage {
   const set = budget && (budget.dailyTokens || budget.dailyCost);
-  return { day: today.day, tokens: { claude: today.claude, codex: today.codex, ...(today.gemini ? { gemini: today.gemini } : {}) }, cost: today.cost, complete: today.complete, limits,
+  return { day: today.day, tokens: { claude: today.claude, codex: today.codex, ...(today.gemini ? { gemini: today.gemini } : {}), ...(today.hermes ? { hermes: today.hermes } : {}) }, cost: today.cost, complete: today.complete, limits,
     budget: set ? { tokens: budget.dailyTokens || null, dollars: budget.dailyCost || null, warnAt: (budget.limitWarning ?? DEFAULT_WARNING) / 100 } : null };
 }
 /** Newest change first; `channel` from the channel's place in this computer's workspace. */
@@ -26,7 +26,8 @@ export function remoteTasks(tasks: Task[], sessionIds: string[]): RemoteTask[] {
 export const HISTORY_LIMIT = 100;
 /** The desktop's list (already newest first) under the names the person gave conversations there. */
 export function remoteHistory(items: (NativeConversation & { label?: string })[]): RemoteHistoryItem[] {
-  return items.slice(0, HISTORY_LIMIT).map((item) => ({ key: item.key, engine: item.engine, title: item.label || item.title, folder: lastSegment(item.directory), modified: item.modifiedAt }));
+  // Hermes Agent's sessions (docs/hermes.md) are resumed on the computer only: a phone's list is Claude Code's, Codex's and Gemini's.
+  return items.flatMap((item) => item.engine === 'hermes' ? [] : [{ ...item, engine: item.engine }]).slice(0, HISTORY_LIMIT).map((item) => ({ key: item.key, engine: item.engine, title: item.label || item.title, folder: lastSegment(item.directory), modified: item.modifiedAt }));
 }
 export const MEMORY_NOTES = 30; export const MEMORY_CONTENT = 20000;
 export function remoteMemory(project: { project: string; directory: string }, notes: MemoryNote[]): RemoteMemory {

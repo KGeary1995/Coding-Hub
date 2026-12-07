@@ -272,6 +272,26 @@ describe('custom agents’ runs', () => {
       await telemetry.end(chat.runId); telemetry.addAgentUsage(chat.runId, { tokens: turn }); expect(telemetry.runUsage(chat.runId)!.input).toBe(28424);
     } finally { telemetry.close(); }
   });
+  it('Hermes Agent’s runs are engine hermes, priced from Trace’s rates by the model the session reports (docs/hermes.md)', () => {
+    const { root, home } = setup(); const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const quiet = { runId: randomUUID(), sessionId: 'a', cwd: '/project' }; telemetry.startCustom(quiet, 'Agent default', 'Hermes Agent', 'hermes');
+      expect(telemetry.runUsage(quiet.runId)).toMatchObject({ engine: 'hermes', unreported: true, cost: null, costBasis: 'unpriced' });
+      const chat = { runId: randomUUID(), sessionId: 'b', cwd: '/project' }; telemetry.startCustom(chat, 'Agent default', 'Hermes Agent', 'hermes');
+      const turn = { input: 1000, output: 100, cached: 10000, cacheWrite: 0, reasoning: 20 };
+      // Hermes said it is on GPT-5.5 through Nous Portal: priced at GPT-5.5's published rate (5 / 30 / 0.5 per million).
+      telemetry.addAgentUsage(chat.runId, { tokens: turn, model: 'nous:openai/gpt-5.5' });
+      const usage = telemetry.runUsage(chat.runId)!;
+      expect(usage).toMatchObject({ engine: 'hermes', model: 'nous:openai/gpt-5.5', input: 1000, output: 100, cached: 10000, source: 'acp', costBasis: 'configured-model-rates', confidence: 'reported' });
+      expect(usage.cost).toBeCloseTo((1000 * 5 + 100 * 30 + 10000 * 0.5) / 1e6, 9); expect(usage.models).toEqual([{ model: 'nous:openai/gpt-5.5', input: 1000, output: 100, cached: 10000, cacheWrite: 0 }]);
+      // A model Trace has no price for leaves the run unpriced, never guessed.
+      telemetry.addAgentUsage(chat.runId, { tokens: turn, model: 'nous:upstage/solar-mini-4-5:free' });
+      expect(telemetry.runUsage(chat.runId)).toMatchObject({ cost: null, costBasis: 'unpriced' });
+      // Another custom agent stays unpriced and out of the totals, as before.
+      const other = { runId: randomUUID(), sessionId: 'c', cwd: '/project' }; telemetry.startCustom(other, 'gpt-5.5', 'Other', 'other');
+      telemetry.addAgentUsage(other.runId, { tokens: turn, model: 'gpt-5.5' }); expect(telemetry.runUsage(other.runId)).toMatchObject({ engine: 'custom', cost: null, costBasis: 'unpriced' });
+    } finally { telemetry.close(); }
+  });
   it('count every run’s turns, not only the first run’s', () => {
     const { root, home } = setup(); const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
     try {

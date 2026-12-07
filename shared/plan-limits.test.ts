@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codexWindow, codexWindows, parseClaudeUsage, parseGeminiUsage, PLAN_NAME } from './plan-limits';
+import { codexWindow, codexWindows, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, PLAN_NAME } from './plan-limits';
 
 describe('plan limits', () => {
   it('reads Claude Code’s /usage text', () => {
@@ -52,5 +52,10 @@ describe('Gemini CLI plan limits', () => {
     expect(parseGeminiUsage('not json')).toBeNull(); expect(parseGeminiUsage(JSON.stringify({ command: { name: 'model' } }))).toBeNull();
     expect(parseGeminiUsage(reply([{ name: 'X', buckets: [{ window: 'weekly', remaining_fraction: 2 }, { window: 'daily', remaining_fraction: 0.5 }, { window: '5h', remaining_fraction: 0.25 }] }]))).toEqual([{ label: 'Session', usedPercent: 75, resets: null }]);
   });
-  it('names each engine’s plan', () => { expect(PLAN_NAME).toEqual({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' }); });
+  it('names each engine’s plan', () => { expect(PLAN_NAME).toEqual({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes' }); });
+  it('reads hermes usage --json (Hermes Agent 0.23.6, an Anthropic account, 2026-12-06)', () => {
+    const seen = JSON.stringify({ provider: 'anthropic', source: 'oauth_usage_api', title: 'Account limits', plan: null, fetched_at: '2026-12-07T00:07:15.390567+00:00', windows: [{ label: 'Current week', used_percent: 38.0, resets_at: '2026-12-12T14:59:59.867550+00:00', detail: null }, { label: 'Odd', used_percent: 'x' }], details: [], unavailable_reason: null });
+    expect(parseHermesUsage(seen)).toEqual({ provider: 'anthropic', plan: null, windows: [{ label: 'Current week', usedPercent: 38, resets: '2026-12-12T14:59:59.867Z' }], reason: null });
+    expect(parseHermesUsage('No account usage available')).toBeNull(); expect(parseHermesUsage('{}')).toBeNull();
+  });
 });

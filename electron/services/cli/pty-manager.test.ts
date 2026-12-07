@@ -991,6 +991,9 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     send('first'); expect(() => send('second')).toThrow(expect.objectContaining({ code: 'CHAT_BUSY', message: 'Fake ACP answers one message at a time. Send this once its reply has finished.' }));
     expect(written().filter((line) => line.method === 'session/prompt')).toHaveLength(1);
     answer('session/prompt', { stopReason: 'end_turn' }); send('second'); expect(written().filter((line) => line.method === 'session/prompt')).toHaveLength(2);
+    // Stopped mid-turn, the turn is cancelled before the program is: Hermes runs turns in its gateway, which outlives `hermes acp` (docs/hermes.md).
+    const stopping = manager.stop(1, { sessionId: 'acp1', runId: session.runId }); await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(written().at(-1)).toMatchObject({ method: 'session/cancel', params: { sessionId: 'S1' } }); processes[0].exit({ exitCode: 0 }); await stopping;
     // A terminal-only definition can't be a chat.
     const plain = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, discover: async (engine) => engines(engine), customLaunch: async () => ({ file: '/bin/agent', args: [], env: {}, status: undefined, name: 'Aider' }), environment: () => ({ PATH: '/bin' }) }); managers.push(plain);
     await expect(plain.start(1, { sessionId: 'acp2', cwd: process.cwd(), config: { engine: 'custom' as const, agentId: 'aider', model: '', chat: true }, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'AGENT_NO_CHAT' });
@@ -1127,7 +1130,7 @@ describe('chats kept in the background runner', () => {
 describe('suggested replies (1.60)', () => {
   type Used = { model: string; input: number; output: number; cached: number; reasoning: number | null };
   /** A Codex chat run whose app server has answered its start; `finish` ends a turn whose reply said `reply`. */
-  async function codexChat(on: { claude: boolean; others: boolean }) {
+  async function codexChat(on: { claude: boolean; others: boolean; engines?: Partial<Record<string, boolean>> }) {
     const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = []; const usage: unknown[] = [];
     const asked: { engine: string; prompt: string; done: (result: { text: string | null; usage: Used | null } | null) => void; cancel: ReturnType<typeof vi.fn> }[] = [];
     const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
@@ -1166,6 +1169,10 @@ describe('suggested replies (1.60)', () => {
     off.send('Hi.'); off.finish('Hello.'); expect(off.asked).toEqual([]);
     const on = await codexChat({ claude: true, others: true });
     on.send('Hi.'); on.finish(''); expect(on.asked).toEqual([]);
+  });
+  it('asks for none in an open Codex chat once Codex is switched off in Settings → Agents (the chat itself goes on)', async () => {
+    const chat = await codexChat({ claude: true, others: true, engines: { claude: true, codex: false, gemini: true } });
+    chat.send('Hi.'); chat.finish('Hello.'); expect(chat.asked).toEqual([]);
   });
   it('asks for them in a Codex chat taken up from the background runner, its CLI and environment found again', async () => {
     // A stand-in runner holding one Codex app server: what Trace writes and the server's answers go to its journal.

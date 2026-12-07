@@ -1,6 +1,8 @@
 import { SIDE_CHAT_PREFIX, isSideChat } from '../../shared/chat';
 import type { SessionEvent } from '../../shared/ipc';
-import type { ChatEngineConfig, Session } from '../../shared/types';
+import type { ChatEngineConfig, CustomChannelConfig, Session } from '../../shared/types';
+import { isHermesChat } from '../../shared/hermes';
+import { lookOf, useAgentStore } from '../state/agent-store';
 import { chatEnded, chatFailed, chatSent, chatStarted, forgetChat } from '../state/chat-store';
 import { useHubStore } from '../state/hub-store';
 import { leadOfSide, setSide, sideOf, updateSide, useSideChats } from '../state/side-chats';
@@ -19,7 +21,10 @@ import { useWorkspaceStore } from '../state/workspace-store';
  * app server's thread/fork, whose usage goes on from the thread's (telemetry counts only what the copy adds).
  */
 export function canAskAside(session: Session, seated: boolean): boolean {
-  const config = session.config; if ((config.engine !== 'claude' && config.engine !== 'codex') || config.chat !== true || config.forkOf || session.roundTable || seated) return false;
+  const config = session.config; if (session.roundTable || seated) return false;
+  // Hermes Agent's chat (docs/hermes.md): its ACP session is copied with session/fork.
+  if (isHermesChat(config)) return config.engine === 'custom' && !config.forkOf;
+  if ((config.engine !== 'claude' && config.engine !== 'codex') || config.chat !== true || config.forkOf) return false;
   return config.engine === 'codex' || useWorkspaceStore.getState().engines.find((engine) => engine.engine === 'claude')?.supportsFork !== false;
 }
 /**
@@ -27,18 +32,21 @@ export function canAskAside(session: Session, seated: boolean): boolean {
  * (Trace's --session-id). A Codex chat's thread is named only once its usage is read (after its first reply).
  */
 export function conversationOf(session: Session): string | null {
+  // Hermes keeps its ACP session as the chat's resumeId once it is open (keepAcpSession).
+  if (session.runId && isHermesChat(session.config) && session.config.engine === 'custom') return session.config.resumeId ?? null;
   if (!session.runId || (session.config.engine !== 'claude' && session.config.engine !== 'codex')) return null;
   const usage = useHubStore.getState().usage.find((record) => record.runId === session.runId)?.conversationId;
   return usage ?? session.config.resumeId ?? (session.config.engine === 'claude' ? session.runId : null);
 }
 /** The side chat's settings: the channel's account, model and memory, on a copy of its conversation, asking about anything it would do. */
-function sideConfig(config: ChatEngineConfig, conversation: string): ChatEngineConfig {
+function sideConfig(config: ChatEngineConfig | CustomChannelConfig, conversation: string): ChatEngineConfig | CustomChannelConfig {
+  if (config.engine === 'custom') return { engine: 'custom', agentId: config.agentId, chat: true, forkOf: conversation, permissions: 'ask', model: config.model };
   const memory = config.memoryKey ? { memoryKey: config.memoryKey } : {};
   if (config.engine === 'codex') return { engine: 'codex', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, reasoningEffort: config.reasoningEffort, ...memory };
   return { engine: 'claude', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, thinking: config.thinking, tokenLimits: config.tokenLimits, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...memory };
 }
 /** The agent's name, as the panel and its thread say it. */
-export const sideAgent = (side: { engine: 'claude' | 'codex' }) => side.engine === 'codex' ? 'Codex' : 'Claude';
+export const sideAgent = (side: { engine: 'claude' | 'codex' | 'custom'; agent?: string; agentId?: string }) => side.engine === 'custom' ? side.agent ?? (side.agentId ? lookOf(useAgentStore.getState().agents, side.agentId).name : 'Agent') : side.engine === 'codex' ? 'Codex' : 'Claude';
 
 /**
  * Opens a channel's side chat, or uses the one open, and asks `question` there when one is given. Returns why it could
@@ -48,12 +56,12 @@ export async function askAside(leadId: string, question = ''): Promise<string | 
   const open = sideOf(leadId);
   if (open && open.status !== 'exited') return question ? sendAside(leadId, question) : null;
   const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId);
-  if (!lead || (lead.config.engine !== 'claude' && lead.config.engine !== 'codex') || lead.status !== 'running' || !lead.runId || !lead.runningCwd) return 'Start this chat first.';
+  if (!lead || (lead.config.engine !== 'claude' && lead.config.engine !== 'codex' && !isHermesChat(lead.config)) || lead.config.engine === 'shell' || lead.config.engine === 'gemini' || lead.status !== 'running' || !lead.runId || !lead.runningCwd) return 'Start this chat first.';
   if (!window.codingHub) return 'Side questions need the Trace desktop app.';
   const conversation = conversationOf(lead); if (!conversation) return `Ask a side question once ${sideAgent(lead.config)} has replied: it starts from the conversation so far.`;
   if (open) await closeAside(leadId);
   const id = `${SIDE_CHAT_PREFIX}${crypto.randomUUID()}`;
-  setSide(leadId, { id, engine: lead.config.engine, runId: null, status: 'starting', leadRunId: lead.runId, error: null });
+  setSide(leadId, { id, engine: lead.config.engine, ...(lead.config.engine === 'custom' ? { agent: sideAgent(lead.config) } : {}), runId: null, status: 'starting', leadRunId: lead.runId, error: null });
   const result = await window.codingHub.startSession({ sessionId: id, cwd: lead.runningCwd, config: sideConfig(lead.config, conversation), cols: 80, rows: 24 }).catch(() => null);
   // Closed while it started: a question for it was not asked, and saying so lets the box keep it (it was cleared as sent).
   if (sideOf(leadId)?.id !== id) { if (result?.ok) void window.codingHub.stopSession({ sessionId: id, runId: result.value.runId }).catch(() => {}); return question.trim() ? NOT_ASKED : null; }

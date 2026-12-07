@@ -1,5 +1,6 @@
 import type { Session } from '../../shared/types';
 import { isChatEngineConfig } from '../../shared/types';
+import { isHermesChat } from '../../shared/hermes';
 import type { RoundTableState } from '../../shared/chat';
 import { handoffRequest, type HubPreferences, type MemoryNote, type UsageRecord } from '../../shared/hub';
 import { LIMIT_THRESHOLD, usageFor } from '../state/channel-state';
@@ -50,14 +51,15 @@ const waiting = new Map<string, { at: number; turns: number; saved?: boolean }>(
 const compacting = new Set<string>();
 
 /** Whether that agent saved a note in the project's memory after it was asked (a few seconds' slack for clocks). */
-export const handoffSaved = (notes: Pick<MemoryNote, 'author' | 'createdAt'>[], engine: 'claude' | 'codex' | 'gemini', since: number) => notes.some((note) => note.author === engine && new Date(note.createdAt).getTime() >= since - 5000);
+/** `any`: Hermes Agent (docs/hermes.md), which writes through Trace's memory server as an author it picks itself, so any agent's note counts. */
+export const handoffSaved = (notes: Pick<MemoryNote, 'author' | 'createdAt'>[], engine: 'claude' | 'codex' | 'gemini' | 'any', since: number) => notes.some((note) => (engine === 'any' ? note.author !== 'human' : note.author === engine) && new Date(note.createdAt).getTime() >= since - 5000);
 /** Whether the run's agent has saved its handoff in its project's memory since `since` (false when that cannot be read). Gemini's key is always its folder's. */
 async function written(session: Session, since: number): Promise<boolean> {
   const directory = channelDirectory(session, useWorkspaceStore.getState().rootDirectory); const engine = session.config.engine;
-  if (!directory || (engine !== 'claude' && engine !== 'codex' && engine !== 'gemini')) return false;
+  const hermes = isHermesChat(session.config); if (!directory || (engine !== 'claude' && engine !== 'codex' && engine !== 'gemini' && !hermes)) return false;
   try {
     const project = (isChatEngineConfig(session.config) ? session.config.memoryKey : undefined) ?? await hubCall<string>({ action: 'memory-key', directory });
-    return handoffSaved(await hubCall<MemoryNote[]>({ action: 'memory-list', project }), engine, since);
+    return handoffSaved(await hubCall<MemoryNote[]>({ action: 'memory-list', project }), hermes ? 'any' : engine as 'claude' | 'codex' | 'gemini', since);
   } catch { return false; }
 }
 
@@ -72,11 +74,11 @@ function settle(session: Session, runId: string) { const phase = handoffPhase(us
 async function compactAfterHandoff(session: Session, sessions: Session[]): Promise<boolean> {
   const runId = session.runId!; const pending = waiting.get(runId); if (!pending) return false;
   if (!pending.saved && ++pending.turns > 3) { waiting.delete(runId); setHandoffPhase(session.id, runId, 'not-saved'); return false; }
-  if (!isChatEngineConfig(session.config) || session.attention || session.status !== 'running' || session.roundTable || leadOf(sessions, session.id)) return false;
+  if (!(isChatEngineConfig(session.config) || isHermesChat(session.config)) || session.attention || session.status !== 'running' || session.roundTable || leadOf(sessions, session.id)) return false;
   if (!pending.saved && !await written(session, pending.at)) return false;
   waiting.delete(runId); setHandoffPhase(session.id, runId, 'saved');
   // Refused as busy (the terminal could not take it, or a turn started first): tried again when the next turn ends.
-  if (!session.config.chat) { const sent = await submitTerminal(session.id, '/compact'); if (sent) setHandoffPhase(session.id, runId, 'compacted'); else waiting.set(runId, { ...pending, saved: true }); return sent; }
+  if (session.config.engine === 'shell' || !session.config.chat) { const sent = await submitTerminal(session.id, '/compact'); if (sent) setHandoffPhase(session.id, runId, 'compacted'); else waiting.set(runId, { ...pending, saved: true }); return sent; }
   if (!window.codingHub) return false;
   const sent = chatSent(session.id, '/compact', []);
   const result = await window.codingHub.chat({ action: 'compact', sessionId: session.id, runId }).catch(() => null);
@@ -98,7 +100,7 @@ export async function askForHandoff(sessionId: string, wait = 1500): Promise<boo
   if (await compactAfterHandoff(session, sessions)) return false;
   if (asked.has(runId) || !handoffDue(session, sessions, usage, useHubStore.getState().preferences)) return false;
   asked.add(runId); waiting.set(runId, { at: Date.now(), turns: 0 }); const text = handoffRequest(Math.round(contextShare(usage) * 100));
-  if (isChatEngineConfig(session.config) && session.config.chat && window.codingHub) {
+  if ((isChatEngineConfig(session.config) || isHermesChat(session.config)) && session.config.engine !== 'shell' && session.config.chat && window.codingHub) {
     const settles = !chatBusy(session.id); chatSent(session.id, text, []);
     const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId, text, images: [] }).catch(() => null);
     if (!result?.ok) { chatFailed(session.id, result && !result.ok ? result.error.message : 'The handoff request could not be sent.', settles); asked.delete(runId); return false; }

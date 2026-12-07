@@ -27,6 +27,11 @@ const modelOption = (options: unknown) => {
   const option = (Array.isArray(options) ? options : []).map(record).find((item) => item.id === 'model'); if (!option) return null;
   return (Array.isArray(option.options) ? option.options : []).flatMap((item) => { const entry = record(item); return Array.isArray(entry.options) ? entry.options.map(record) : [entry]; }).map((item) => text(item.value)).filter(Boolean);
 };
+/** The models a new session offers (`session/new`'s answer): its `models` list, else, with no `models` object, its model config option's values. */
+export function offeredModels(answer: unknown): string[] {
+  const result = record(answer); const models = record(result.models);
+  return Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : !result.models ? modelOption(result.configOptions) ?? [] : [];
+}
 
 /** An MCP server as ACP's `session/new` takes it (stdio): Trace's shared memory and channel tools for a custom agent. */
 export interface AcpMcpServer { name: string; command: string; args: string[]; env: { name: string; value: string }[] }
@@ -42,10 +47,12 @@ export interface AcpMcpServer { name: string; command: string; args: string[]; e
  *   accept-edits mode does this for Gemini.
  * - `allows`: at Allow edits, the other requests Trace answers itself (allow): for Gemini the safe commands and Trace's
  *   own tools that a Gemini terminal's settings allow (gemini-stream.ts).
+ * - `compactCommand`: the command (as the agent lists it) that compacts the conversation, sent as a prompt of `/<command>`
+ *   once listed: agy's `compact`; Hermes Agent's `compress` (docs/hermes.md).
  */
-export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
+export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
-export interface AcpOptions { cwd: string; model?: string; resumeId?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string }
+export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string }
 
 /**
  * A chat run over the Agent Client Protocol: JSON-RPC over the program's stdin and stdout, one message per line. Gemini
@@ -87,6 +94,8 @@ export class AcpStream implements ChatStream {
   private confirmTimer: ReturnType<typeof setTimeout> | undefined;
   /** The turn under way: the message being streamed (text and thinking), and whether one is running. */
   private turn = { busy: false, count: 0, messageId: '', text: '', thinking: '', segment: 0 };
+  /** The agent's own id for the message it streams (ACP's `messageId`) and its text so far. */
+  private said = { id: '', text: '' };
   private tools = new Map<string, { title: string; kind: string }>();
   /** The commands the agent lists (`available_commands_update`): agy's `compact` is run by a prompt of `/compact`. */
   private commands = new Set<string>();
@@ -132,20 +141,22 @@ export class AcpStream implements ChatStream {
       if (response.error) return this.fail(`${name} did not start its session (${this.errorText(response)}).`);
       const capabilities = record(record(response.result).agentCapabilities);
       this.offers = this.agent.agy ? { load: true, images: true } : { load: capabilities.loadSession === true, images: record(capabilities.promptCapabilities).image === true };
+      // A side question (docs/hermes.md): a copy of the session, which the agent must offer (`sessionCapabilities.fork`); its usage is the copy's own turns.
+      const fork = this.options.forkOf; if (fork && (this.agent.agy || !('fork' in record(capabilities.sessionCapabilities)))) return this.fail(`${name} cannot copy a conversation, so it cannot answer a side question.`);
       // A saved conversation is loaded (the agent replays it as updates first, which no turn takes in), else a new one opened.
-      let resume = this.options.resumeId;
+      let resume = fork ? undefined : this.options.resumeId;
       if (resume && !this.offers.load) { this.emit({ type: 'notice', text: `${name} can't open an earlier conversation, so this is a new one.` }); resume = undefined; }
       if (resume) this.replay = [];
-      this.request(resume ? 'session/load' : 'session/new', { ...(resume ? { sessionId: resume } : {}), cwd: this.options.cwd, mcpServers: this.agent.mcpServers ?? [] }, (created) => {
+      this.request(fork ? 'session/fork' : resume ? 'session/load' : 'session/new', { ...(fork ? { sessionId: fork } : resume ? { sessionId: resume } : {}), cwd: this.options.cwd, mcpServers: this.agent.mcpServers ?? [] }, (created) => {
         const result = record(created.result); const sessionId = created.error ? '' : text(result.sessionId) || resume || '';
         const earlier = (this.replay ?? []).slice(-REPLAYED); this.replay = null;
         if (sessionId && earlier.length) this.emit({ type: 'history', messages: earlier, results: {} });
-        if (!sessionId) return this.fail(resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
+        if (!sessionId) return this.fail(fork ? `${name} could not copy this conversation (${this.errorText(created)}).` : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
         this.sessionId = sessionId; this.readConfig(result.configOptions);
         const models = record(result.models);
         // An agent with no `models` object whose config options name the model is set through that option (not agy, held to set_model as before).
         const byOption = !this.agent.agy && !result.models ? modelOption(result.configOptions) : null;
-        const offered = Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : byOption ?? [];
+        const offered = this.agent.agy ? (Array.isArray(models.availableModels) ? models.availableModels.map((model) => text(record(model).modelId)) : []) : offeredModels(result);
         // The protocol's own report of the mode and model (agy's config options say the same, and are what Gemini is held to).
         if (!this.agent.agy) { this.startMode = text(record(result.modes).currentModeId) || undefined; this.config.mode = this.startMode ?? this.config.mode; this.config.model = text(models.currentModelId) || this.config.model; }
         const wanted = this.model;
@@ -209,7 +220,7 @@ export class AcpStream implements ChatStream {
     // An agent that does not take images gets the text, and the thread says so.
     if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return; } }
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
-    this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0 }; this.drifts = 0;
+    this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0 }; this.said = { id: '', text: '' }; this.drifts = 0;
     const count = this.turn.count;
     this.request('session/prompt', { sessionId: this.sessionId, prompt }, (response) => {
       if (count !== this.turn.count) return;
@@ -221,7 +232,7 @@ export class AcpStream implements ChatStream {
       const result = record(response.result); const stop = text(result.stopReason);
       // The turn's tokens, when the agent reports them (the prompt response's `usage`; agy's are read from its files).
       const used = record(result.usage); const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-      if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) this.emit({ type: 'agent-usage', tokens: { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) } });
+      if (!this.agent.agy && whole(used.inputTokens) !== null && whole(used.outputTokens) !== null) this.emit({ type: 'agent-usage', tokens: { input: whole(used.inputTokens)!, output: whole(used.outputTokens)!, cached: whole(used.cachedReadTokens) ?? 0, cacheWrite: whole(used.cachedWriteTokens) ?? 0, reasoning: whole(used.thoughtTokens) }, ...(this.config.model ? { model: this.config.model } : {}) });
       if (response.error) this.emit({ type: 'done', isError: true, error: `${this.agent.name}: ${this.errorText(response)}` });
       else if (stop === 'cancelled') this.emit({ type: 'done', isError: true, error: 'Stopped.' });
       else if (stop === 'refusal') this.emit({ type: 'done', isError: true, error: `${this.agent.name} refused to answer.` });
@@ -236,7 +247,7 @@ export class AcpStream implements ChatStream {
    * input was smaller by the history). Sent before that list came, agy's model took it as a message, so only then; and
    * only for agy, the one agent it was checked with. Returns whether it was sent.
    */
-  compact() { if (!this.agent.agy || !this.commands.has('compact')) return false; this.send('/compact', []); return true; }
+  compact() { const command = this.agent.compactCommand ?? (this.agent.agy ? 'compact' : null); if (!command || !this.commands.has(command)) return false; this.send(`/${command}`, []); return true; }
   /** `shown`: the request was shown as an approval, so its end is said (one Trace answered itself never was). */
   answer(requestId: string, allow: boolean, _allowEdits = false, _answers?: Record<string, string>, _reason?: string, shown = true) {
     const pending = this.approvals.get(requestId); if (!pending) return false;
@@ -310,7 +321,7 @@ export class AcpStream implements ChatStream {
     }
     if (this.replay && (kind === 'user_message_chunk' || kind === 'agent_message_chunk')) { this.replayed(kind === 'user_message_chunk' ? 'user' : 'assistant', text(record(update.content).text)); return; }
     if (!this.turn.busy) return;
-    if (kind === 'agent_message_chunk') { const piece = text(record(update.content).text); if (piece) { this.turn.text += piece; this.emit({ type: 'delta', messageId: this.messageId(), text: piece }); } return; }
+    if (kind === 'agent_message_chunk') { const piece = this.newPart(text(update.messageId), text(record(update.content).text)); if (piece) { this.turn.text += piece; this.emit({ type: 'delta', messageId: this.messageId(), text: piece }); } return; }
     if (kind === 'agent_thought_chunk') { this.turn.thinking += text(record(update.content).text); return; }
     if (kind === 'tool_call') {
       const id = text(update.toolCallId); const tool = { title: text(update.title) || text(update.name) || 'Tool', kind: text(update.kind) };
@@ -333,6 +344,18 @@ export class AcpStream implements ChatStream {
     if (last?.role === 'user' && role === 'user') last.text += piece;
     else if (last?.role === 'assistant' && role === 'assistant' && last.blocks[0]?.type === 'text') last.blocks[0] = { type: 'text', text: last.blocks[0].text + piece };
     else this.replay.push(role === 'user' ? { role, text: piece, images: 0 } : { role, messageId: `${this.agent.prefix}-replay-${this.replay.length}`, blocks: [{ type: 'text', text: piece }] });
+  }
+  /**
+   * What a message chunk adds. Hermes Agent 0.23.6 streams a reply, then sends it whole once more as its last chunk, under
+   * the same `messageId` and sometimes with a note after it (seen 2026-12-06); shown as sent, the reply came twice. A chunk
+   * that starts with everything already said under its id (at least 16 characters, so a short start is never taken for it)
+   * adds only the rest.
+   */
+  private newPart(id: string, piece: string) {
+    if (!id) return piece;
+    if (id !== this.said.id) { this.said = { id, text: piece }; return piece; }
+    const added = this.said.text.length >= 16 && piece.startsWith(this.said.text) ? piece.slice(this.said.text.length) : piece;
+    this.said.text += added; return added;
   }
   private paths(update: Record<string, unknown>) { return Array.isArray(update.locations) ? update.locations.map((item) => text(record(item).path)).filter(Boolean) : []; }
   private approval(message: Record<string, unknown>) {

@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { conversationsFrom, CustomAgents, describeDefinition, findProgram, jsonFrom, shimTarget, type AgentDialogs } from './agents';
 import { setBackupRoot } from '../hub/file-backups';
-import type { AgentDefinition } from '../../../shared/agent-definition';
+import { agentDefinitionSchema, type AgentDefinition } from '../../../shared/agent-definition';
+import { READY_AGENTS, readyAgent } from '../../../shared/agent-catalog';
 import type { AgentConversation, AgentDraft, AgentList, AgentTestResult } from '../../../shared/agents';
 
 const roots: string[] = [];
@@ -144,5 +145,44 @@ describe('conversations to continue (resume.listArgs)', () => {
     await agents.execute({ action: 'agent-save', definition: { ...definition(file), permissions: undefined, models: { listArgs: ['models'] }, acp: { args: ['acp'] } } });
     expect(agents.settings('fake')).toEqual({ models: false, permissions: false });
     expect(agents.settings('fake', true)).toEqual({ models: true, permissions: true });
+  });
+});
+
+describe('ready-made agents (shared/agent-catalog.ts)', () => {
+  /** An empty program file named `name` in `dir`, runnable on every platform the tests run on. */
+  const placeProgram = (dir: string, name: string) => { fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, name); fs.writeFileSync(file, ''); fs.chmodSync(file, 0o755); return file; };
+  it('ships definitions the schema takes, and never full access at Ask or Allow edits', () => {
+    for (const { definition } of READY_AGENTS) {
+      expect(agentDefinitionSchema.safeParse(definition).success).toBe(true);
+      expect([...definition.permissions?.ask ?? [], ...definition.permissions?.edits ?? []]).not.toContain('--yolo');
+    }
+    expect(readyAgent('hermes')?.definition).toMatchObject({ program: { command: 'hermes', args: ['chat', '--cli'] }, acp: { args: ['acp'], modes: { ask: 'default', edits: 'accept_edits', full: 'dont_ask' } }, status: { osc: true } });
+  });
+  it('adds Hermes with one request, its program found on PATH, after the usual confirmation', async () => {
+    const bin = path.join(fixture(), 'bin'); placeProgram(bin, 'hermes.exe'); placeProgram(bin, 'hermes');
+    const { asked, agents } = store(undefined, { environment: async () => ({ PATH: bin }), platform: 'win32' });
+    const listed = await agents.execute({ action: 'agent-ready', id: 'hermes' }) as AgentList;
+    expect(listed.agents).toMatchObject([{ id: 'hermes', active: true, definition: { program: { command: 'hermes' } } }]);
+    expect(asked[0]).toContain('Full access: --yolo'); expect(asked[0]).toContain('Chat (ACP): acp');
+    await expect(agents.execute({ action: 'agent-ready', id: 'hermes' })).rejects.toMatchObject({ code: 'AGENT_EXISTS' });
+  });
+  it('finds it where its installer puts it when PATH does not have it yet, and says how to install it when it is nowhere', async () => {
+    const home = fixture(); const installed = placeProgram(path.join(home, 'hermes', 'bin'), 'hermes.exe');
+    const { agents } = store(undefined, { environment: async () => ({ PATH: fixture(), LOCALAPPDATA: home }), platform: 'win32' });
+    expect((await agents.addReady('hermes')).agents[0].definition?.program.command).toBe(installed);
+    const { agents: nowhere } = store(undefined, { environment: async () => ({ PATH: fixture(), LOCALAPPDATA: fixture() }), platform: 'win32' });
+    await expect(nowhere.addReady('hermes')).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND', message: expect.stringContaining('Install Hermes Agent') });
+    await expect(nowhere.addReady('nobody')).rejects.toMatchObject({ code: 'AGENT_ID' });
+    // Declined: nothing is saved.
+    const { agents: declined } = store({ save: false, run: true }, { environment: async () => ({ PATH: fixture(), LOCALAPPDATA: home }), platform: 'win32' });
+    await expect(declined.addReady('hermes')).rejects.toMatchObject({ code: 'AGENT_DECLINED' });
+  });
+  it('asks an ACP agent with no model list for the models a new session offers, without a prompt', async () => {
+    const FIXTURE = path.join(__dirname, '../../../scripts/fixtures/acp-agent.cjs'); const log = path.join(fixture(), 'received.log');
+    const { agents } = store(undefined, { environment: async () => ({ ...process.env as Record<string, string>, ACP_FIXTURE_LOG: log }) });
+    await agents.save({ schema: 1, id: 'fx', name: 'FX', program: { command: FIXTURE }, models: {}, acp: { args: [] } });
+    expect(await agents.models('fx')).toEqual(['fx-small', 'fx-large']);
+    expect(fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line).method)).toEqual(['initialize', 'session/new']);
+    expect(agents.choices('fx')).toEqual(['fx-small', 'fx-large']);
   });
 });

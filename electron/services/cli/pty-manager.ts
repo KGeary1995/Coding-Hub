@@ -33,6 +33,7 @@ import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
 import { suggest, suggestionPrompt, type SuggestEngine, type SuggestionUsage } from '../chat/suggest';
 import type { Executable } from './discovery';
 import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState } from '../../../shared/chat';
+import { HERMES_ID } from '../../../shared/hermes';
 import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
 import type { JournalEntry } from '../runner/journal';
@@ -166,8 +167,8 @@ interface ManagedRun {
   workingAt?: number; turnEndAt?: number;
   /** The screen showed the agent stop working: the turn's end is confirmed once it stays quiet (settledTurn). */
   settle?: ReturnType<typeof setTimeout>;
-  /** A custom agent's name: its Round Table seat's default name. */
-  agentName?: string;
+  /** A custom agent's name: its Round Table seat's default name; and its id, which @names reach too. */
+  agentName?: string; agentId?: string;
   session: RunningSession;
   pty: IPty;
   nativeKey?: string;
@@ -242,7 +243,8 @@ export class PtyManager {
       /** Runs just seated at a Round Table without a tile of their own (partner, reviewer, planner). */
       onSeated?: (runIds: string[]) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
       /** Whether chats suggest the person's next message: Claude Code's own, and (`others`) one Trace asks for in Codex and Gemini chats. */
-      suggestions?: () => { claude: boolean; others: boolean };
+      /** `engines`: those used on this computer (Settings → Agents); a channel of one switched off asks for no suggestion. */
+      suggestions?: () => { claude: boolean; others: boolean; engines?: Partial<Record<string, boolean>> };
       /** The tokens a suggestion Trace asked for used, by an id of its own: counted with the chat's run and in the day's totals (`conversation`: agy's, for Gemini). */
       onSuggestionUsage?: (runId: string, id: string, usage: SuggestionUsage, engine: SuggestEngine, conversation: string | null) => void;
       /** What a custom agent reported over ACP: its turn's tokens, or its session's cost so far. */
@@ -470,6 +472,8 @@ export class PtyManager {
         if (chat && !acp) throw new HubError('AGENT_NO_CHAT', `${launch.name} can’t run as a chat: its definition has no acp arguments.`);
         if (chat) level = launch.level ?? 'ask';
         env = { ...launch.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+        // Hermes Agent's chat (docs/hermes.md) gets suggested replies from its one-shot mode, as Codex and Gemini from theirs (its program: the chat's arguments without `acp`); never its side questions.
+        if (chat && request.config.agentId === HERMES_ID && !isSideConfig(request.config) && args.at(-1) === 'acp') oneShot = { engine: 'hermes', executable: { file, prefixArgs: args.slice(0, -1), extraEnv: {}, displayPath: file }, env: launch.env };
       } else if (request.config.engine === 'shell') {
         // A plain terminal: no agent discovery, flags, rules, usage or memory, and its output is not recorded.
         const sudo = process.platform === 'win32' && existsSync(windowsSudoPath(baseEnvironment)) ? await (this.dependencies.sudoMode ?? windowsSudoMode)() : 0;
@@ -521,13 +525,13 @@ export class PtyManager {
       const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
       const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
       if (held) run.held = true; else if (this.dependencies.jobs) { run.job = true; void this.dependencies.jobs.add(pty.pid); }
-      if (request.config.engine === 'custom') { run.agentName = agentName; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
+      if (request.config.engine === 'custom') { run.agentName = agentName; run.agentId = request.config.agentId; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
       // The first request went in as arguments: the agent's first turn is under way without an Enter, and is not typed again.
       if (prompted) { run.custom?.begin(); session.prompted = true; }
       this.runs.set(request.sessionId, run); prepared = null;
       if (isSideConfig(request.config)) run.side = true;
       if (oneShot) run.oneShot = oneShot;
-      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, note: (bytes) => (held as unknown as NotedChat).note(bytes) } : undefined);
+      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, note: (bytes) => (held as unknown as NotedChat).note(bytes) } : undefined);
       else this.watchTerminal(run);
       // A side question is asked in Claude's plan mode (Codex's read-only sandbox), whatever the channel's permissions: it must not change the files the conversation it came from is working on.
       if (run.side) run.chat?.setReadOnly(true);
@@ -641,7 +645,7 @@ export class PtyManager {
       // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread. A Codex side chat's every
       // request is: its read-only sandbox runs what Codex counts as safe without asking, and asks about the rest (a command
       // it does not know, file changes, an MCP tool), which, allowed, might run outside that sandbox.
-      if (event.type === 'permission' && run.side && (isEdit(event) || run.session.engine === 'codex')) { run.chat?.answer(event.requestId, false); emit({ type: 'notice', text: `Trace declined ${event.toolName}: a side question reads the project but does not change it${isEdit(event) ? '' : ', so it runs only what Codex counts as safe'}.` }); return; }
+      if (event.type === 'permission' && run.side && (isEdit(event) || run.session.engine !== 'claude')) { run.chat?.answer(event.requestId, false); emit({ type: 'notice', text: `Trace declined ${event.toolName}: a side question reads the project but does not change it${isEdit(event) ? '' : ', so it runs only what Codex counts as safe'}.` }); return; }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.
@@ -740,7 +744,7 @@ export class PtyManager {
   }
 
   /** Whether this chat's suggested replies are on: Claude Code's own, or (Codex and Gemini) the ones Trace asks for. */
-  private suggestionsOn(run: ManagedRun) { const on = this.dependencies.suggestions?.() ?? { claude: true, others: false }; return run.session.engine === 'claude' ? on.claude : run.oneShot ? on.others : false; }
+  private suggestionsOn(run: ManagedRun) { const on = this.dependencies.suggestions?.() ?? { claude: true, others: false }; if (on.engines?.[run.session.engine] === false) return false; return run.session.engine === 'claude' ? on.claude : run.oneShot ? on.others : false; }
   /**
    * Once a Codex or Gemini chat's reply with text ends, asks for a suggested next message (chat/suggest.ts), in a chat
    * of its own with the setting on. Its tokens are counted with the run even when no suggestion comes of it; it is not
@@ -891,7 +895,7 @@ export class PtyManager {
   /** Hierarchy Round Tables (plan, build, review, fix, final review), on the same chat runs. */
   private readonly chains = new ReviewChains(this.tableHost());
   private tableHost(): TableHost { return {
-    run: (runId) => { const run = this.chatRun(runId); return run ? { sessionId: run.session.sessionId, engine: run.session.engine as SeatEngine, ...(run.agentName ? { agentName: run.agentName } : {}), cwd: run.session.cwd, owner: run.owner, permissions: run.chat!.permissions(), busy: run.turnOpen === true } : null; },
+    run: (runId) => { const run = this.chatRun(runId); return run ? { sessionId: run.session.sessionId, engine: run.session.engine as SeatEngine, ...(run.agentName ? { agentName: run.agentName } : {}), ...(run.agentId ? { agentId: run.agentId } : {}), cwd: run.session.cwd, owner: run.owner, permissions: run.chat!.permissions(), busy: run.turnOpen === true } : null; },
     send: (runId, text, images) => { const run = this.chatRun(runId); if (!run?.chat) return; run.turnOpen = true; run.chat.send(text, images); },
     setReadOnly: (runId, readOnly) => this.chatRun(runId)?.chat?.setReadOnly(readOnly),
     answer: (runId, requestId, allow) => { this.chatRun(runId)?.chat?.answer(requestId, allow); },
@@ -1057,6 +1061,9 @@ export class PtyManager {
       if (!ended) { run.stopping = null; throw new HubError('STOP_FAILED', 'The channel did not stop. Its program may still be running in the background runner.'); }
       return;
     }
+    // A custom agent's chat turn may outlive its program: Hermes Agent runs ACP turns in its gateway process, and one went on
+    // for minutes after `hermes acp` was stopped (checked 2026-12-06; docs/hermes.md). Its turn is cancelled first.
+    if (run.chat && run.session.engine === 'custom' && !run.finished) { try { run.chat.interrupt(); } catch { /* Stopped below anyway. */ } await new Promise((resolve) => setTimeout(resolve, 300)); }
     try { if (await stopProcess(run.pty, run.exit, jobs ? { ...this.dependencies.stopDependencies, endJob: (pid) => jobs.kill(pid) } : this.dependencies.stopDependencies)) this.finish(run, 130); }
     catch (error) { run.stopping = null; throw error; }
     finally { if (jobs && run.finished) void jobs.drop(run.pty.pid); }

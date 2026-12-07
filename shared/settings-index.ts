@@ -7,7 +7,7 @@ import type { HubPreferences } from './hub';
  */
 export const SETTINGS_SECTIONS = [
   { id: 'general', title: 'General', about: 'How Trace looks, and what it does when it opens and closes.', fields: ['terminalFontSize', 'terminalFontFit', 'terminalWebGL', 'closeToTray', 'openAtLogin', 'quitWarning', 'backgroundRunner', 'chatsInRunner', 'resumeOnStart'] },
-  { id: 'agents', title: 'Agents', about: 'What agents may do by themselves, and the tools Trace gives them.', fields: ['safeActions', 'suggestReplies', 'suggestRepliesOthers', 'autoChecks', 'worktreeSetup', 'taskPullRequests', 'watchPullRequests', 'autoCleanup', 'taskTools', 'channelTools', 'automaticMemory'] },
+  { id: 'agents', title: 'Agents', about: 'What agents may do by themselves, and the tools Trace gives them.', fields: ['useClaude', 'useCodex', 'useGemini', 'safeActions', 'suggestReplies', 'suggestRepliesOthers', 'autoChecks', 'worktreeSetup', 'taskPullRequests', 'watchPullRequests', 'autoCleanup', 'taskTools', 'channelTools', 'automaticMemory'] },
   { id: 'alerts', title: 'Alerts and budget', about: 'When Trace tells you something, and how much you want to spend in a day.', fields: ['alerts', 'dailyTokens', 'dailyCost', 'limitWarning', 'prices'] },
   { id: 'devices', title: 'Phone and computers', about: 'Use Trace from your phone, and share settings and channels between your computers.', fields: ['driveDirectory', 'folderId', 'syncDevices'] },
   { id: 'data', title: 'Backup and data', about: 'Copies of what Trace keeps on this computer, and where it keeps it.', fields: [] },
@@ -35,6 +35,9 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { section: 'general', name: 'Keep channels running after Trace quits', words: 'background quit exit crash' },
   { section: 'general', name: 'Keep chats running after Trace quits too', words: 'background quit exit crash chat' },
   { section: 'general', name: 'Start channels again when Trace opens', words: 'resume restore restart conversations' },
+  { section: 'agents', name: 'Use Claude Code', words: 'engines switch off turn off hide disable unused subscription' },
+  { section: 'agents', name: 'Use Codex', words: 'engines switch off turn off hide disable unused subscription openai' },
+  { section: 'agents', name: 'Use Gemini CLI', words: 'engines switch off turn off hide disable unused subscription google agy' },
   { section: 'agents', name: 'Let agents run safe commands without asking', words: 'permissions approvals prompts allow' },
   { section: 'agents', name: 'Suggest your next message after each reply', words: 'suggestions predicted prompt reply chat tab autocomplete' },
   { section: 'agents', name: 'Also in Codex and Gemini chats', words: 'suggestions predicted prompt reply small model cost' },

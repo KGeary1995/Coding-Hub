@@ -93,6 +93,8 @@ export type ChatEngineConfig = ClaudeCLIEngineConfig | CodexCLIEngineConfig;
  * launch. `model` is '' for the program's own default; `resumeId` is the conversation its resume arguments take.
  */
 export interface CustomChannelConfig { engine: 'custom'; agentId: string; model: string; permissions?: PermissionLevel; resumeId?: string;
+  /** A side question's chat (docs/hermes.md): it starts from a copy of this ACP session (`session/fork`), read-only. */
+  forkOf?: string;
   /** Phase 2: a chat run, the program started as an Agent Client Protocol server (`acp` in its definition; AcpStream), as a chat channel or a Round Table seat. `resumeId` is then its ACP session. */
   chat?: boolean }
 /** Every agent a channel can run: the built-in CLIs and custom agents. */

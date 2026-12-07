@@ -9,8 +9,8 @@ type Engine = SeatEngine;
 export interface TableHost {
   /** `permissions`: the level the person set for the run; at Full a read-only seat runs its commands without asking. */
   /** `busy`: the run is still in a turn it was given before (by an earlier table, say): its `done` has not come yet. */
-  /** `agentName`: a custom agent's name (its seat's default name). */
-  run(runId: string): { sessionId: string; engine: Engine; agentName?: string; cwd: string; owner: number; permissions?: PermissionLevel; busy?: boolean } | null;
+  /** `agentName`: a custom agent's name (its seat's default name); `agentId`: its id, which @names reach too. */
+  run(runId: string): { sessionId: string; engine: Engine; agentName?: string; agentId?: string; cwd: string; owner: number; permissions?: PermissionLevel; busy?: boolean } | null;
   send(runId: string, text: string, images: ChatImage[]): void;
   setReadOnly(runId: string, readOnly: boolean): void;
   answer(runId: string, requestId: string, allow: boolean): void;
@@ -85,7 +85,7 @@ export function allowAtFull(host: TableHost, runId: string, event: { requestId: 
 /** An answer saying the agent agrees and has nothing to add. */
 const AGREES = /^\s*\**AGREE\**\s*[.!]?\s*$/i;
 
-interface Seat { runId: string; sessionId: string; engine: Engine; agentName?: string; name?: string; instructions?: string; busy: boolean; text: string; answer: string | null; briefed: boolean;
+interface Seat { runId: string; sessionId: string; engine: Engine; agentName?: string; agentId?: string; name?: string; instructions?: string; busy: boolean; text: string; answer: string | null; briefed: boolean;
   /** Seated after the table opened (setSeats): its first brief carries the latest messages, word for word. */
   newcomer?: boolean;
   /** Still in a turn from before this table opened: its `done` ends that old turn and is never taken as an answer. */
@@ -161,7 +161,7 @@ export class RoundTables {
   }
   private seat(input: SeatInput): Seat {
     const run = this.host.run(input.runId); if (!run) throw new HubError('TABLE_RUN', 'That chat is not running.');
-    return { runId: input.runId, sessionId: run.sessionId, engine: run.engine, ...(run.agentName ? { agentName: run.agentName } : {}), ...settings(input), busy: run.busy === true, text: '', answer: null, briefed: false, ...(run.busy ? { stale: true } : {}) };
+    return { runId: input.runId, sessionId: run.sessionId, engine: run.engine, ...(run.agentName ? { agentName: run.agentName } : {}), ...(run.agentId ? { agentId: run.agentId } : {}), ...settings(input), busy: run.busy === true, text: '', answer: null, briefed: false, ...(run.busy ? { stale: true } : {}) };
   }
   private busy(table: Table) { return table.seats.some((seat) => seat.busy); }
   /** Each seat's name (its own, or its agent's; numbered when two would share one). */
@@ -178,7 +178,7 @@ export class RoundTables {
   }
   private state(table: Table): RoundTableState {
     const partner = table.seats[1];
-    return { seats: table.seats.map((seat) => ({ sessionId: seat.sessionId, runId: seat.runId, engine: seat.engine, ...(seat.agentName ? { agentName: seat.agentName } : {}), ...settings(seat) })), driverSeat: table.driver.sessionId,
+    return { seats: table.seats.map((seat) => ({ sessionId: seat.sessionId, runId: seat.runId, engine: seat.engine, ...(seat.agentName ? { agentName: seat.agentName } : {}), ...(seat.agentId ? { agentId: seat.agentId } : {}), ...settings(seat) })), driverSeat: table.driver.sessionId,
       partner: { sessionId: partner.sessionId, runId: partner.runId, engine: partner.engine }, driver: table.driver.engine, rounds: table.rounds, round: table.round, phase: table.phase, agreed: table.agreed, findings: table.findings.map((finding) => ({ ...finding })), ...(table.queued ? { waiting: table.queued.text, ...this.keptImages(table.queued.images), ...(table.kept ? { waitingKept: true } : {}) } : {}), ...this.missedState(table) };
   }
   /** The seats' catch-up notes not yet given, so the window saves them with the table and a restart keeps them. */

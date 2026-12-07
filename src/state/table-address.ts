@@ -10,10 +10,10 @@ import { seatsOf, useWorkspaceStore } from './workspace-store';
  */
 
 /** A seat as an @name finds it (shared/table-seats.ts): its agent, a custom agent's name, and its own name. */
-export const mentionable = (seat: TablePresetSeat) => ({ engine: seat.engine, ...(seat.engine === 'custom' && seat.agent ? { agentName: lookOf(useAgentStore.getState().agents, seat.agent).name } : {}), ...(seat.name ? { name: seat.name } : {}) });
+export const mentionable = (seat: TablePresetSeat) => ({ engine: seat.engine, ...(seat.engine === 'custom' && seat.agent ? { agentName: lookOf(useAgentStore.getState().agents, seat.agent).name, agentId: seat.agent } : {}), ...(seat.name ? { name: seat.name } : {}) });
 /** Who sits at a chat now, the lead first: its table's seats (the open table's, as the host names them, or as saved), or the chat's own agent alone. */
 export function presentSeats(lead: Session) {
-  const open = useChatStore.getState().threads[lead.id]?.table?.seats; if (open?.length) return open.map(({ engine, agentName, name }) => ({ engine, ...(agentName ? { agentName } : {}), ...(name ? { name } : {}) }));
+  const open = useChatStore.getState().threads[lead.id]?.table?.seats; if (open?.length) return open.map(({ engine, agentName, agentId, name }) => ({ engine, ...(agentName ? { agentName } : {}), ...(agentId ? { agentId } : {}), ...(name ? { name } : {}) }));
   if (lead.roundTable) return seatsOf(useWorkspaceStore.getState().sessions, lead.id).flatMap(({ seat, session }) => session && isAgentConfig(session.config) ? [mentionable({ engine: seatEngineOf(session.config), model: '', ...(session.config.engine === 'custom' ? { agent: session.config.agentId } : {}), ...(seat.name ? { name: seat.name } : {}) })] : []);
   return isAgentConfig(lead.config) ? [mentionable({ engine: seatEngineOf(lead.config), model: lead.config.model, ...(lead.config.engine === 'custom' ? { agent: lead.config.agentId } : {}) })] : [];
 }

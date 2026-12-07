@@ -366,7 +366,8 @@ function addMenu() {
   // Then the custom agents turned on there (1.40.0), each by its name; one that speaks ACP as a chat too (phase 2).
   const rows: { label: string; ways: Kind[] }[] = [
     { label: 'Terminal', ways: [{ label: 'Terminal', engine: 'shell', chat: false }] },
-    ...([['Claude Code', 'claude'], ['Codex', 'codex'], ['Gemini', 'gemini']] as const).map(([label, engine]) => ({ label, ways: [{ label, engine, chat: false }, { label: `${label} chat`, engine, chat: true }] })),
+    // Only the engines used on the computer (Settings → Agents); an older Trace says none, and all three are offered.
+    ...([['Claude Code', 'claude'], ['Codex', 'codex'], ['Gemini', 'gemini']] as const).filter(([, engine]) => !me?.engines || me.engines.includes(engine)).map(([label, engine]) => ({ label, ways: [{ label, engine, chat: false }, { label: `${label} chat`, engine, chat: true }] })),
     ...(me?.agents ?? []).map((agent) => ({ label: agent.chatOnly ? `${agent.name} chat` : agent.name, ways: [...(agent.chatOnly ? [] : [{ label: agent.name, engine: 'custom' as const, chat: false, agent: agent.id }]), ...(agent.chat ? [{ label: `${agent.name} chat`, engine: 'custom' as const, chat: true, agent: agent.id }] : [])] }))];
   const add = (kind: Kind) => async () => { menu.hidden = true; try { await addChannel(kind.engine, kind.chat, undefined, kind.agent); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
   const menu = h('div', { className: 'add-menu', hidden: true, aria: { role: 'menu', label: 'New channel' } },
@@ -545,8 +546,9 @@ function renderList() {
       channel.topic && h('span', { className: 'topic' }, channel.topic),
       channel.attention ? h('span', { className: 'ask' }, channel.attention) : !channel.running && channel.failed && h('span', { className: 'ask failed' }, channel.failed)))));
   showEmpty();
-  // Built again when who this phone is (its custom agents among it) is known or changes.
-  const add = document.getElementById('add-wrap'); if (add && add.dataset.agents !== JSON.stringify(me?.agents ?? [])) { const fresh = addMenu(); fresh.dataset.agents = JSON.stringify(me?.agents ?? []); add.replaceWith(fresh); } else if (add) add.hidden = !me?.canRun;
+  // Built again when who this phone is (its custom agents and the engines used there among it) is known or changes.
+  const offered = JSON.stringify([me?.agents ?? [], me?.engines ?? null]);
+  const add = document.getElementById('add-wrap'); if (add && add.dataset.agents !== offered) { const fresh = addMenu(); fresh.dataset.agents = offered; add.replaceWith(fresh); } else if (add) add.hidden = !me?.canRun;
 }
 
 function disposeTerminal() { terminal?.dispose(); terminal = null; fit = null; }

@@ -14,6 +14,8 @@ describe('usage warnings', () => {
     expect(usageAlerts(today(1200000, 10.5), [], preferences, warned).map((alert) => alert.title)).toEqual(['Today\'s token budget is used up', 'Today\'s cost budget is used up']);
     // A new day starts over.
     expect(usageAlerts({ ...today(850000), day: '2026-11-03' }, [], preferences, warned)).toHaveLength(1);
+    // Hermes Agent's tokens count toward the budget too (docs/hermes.md).
+    expect(usageAlerts({ ...today(0), day: '2026-11-04', hermes: 1000000 }, [], preferences, warned).map((alert) => alert.title)).toEqual(['Today\'s token budget is used up']);
   });
   it('warn about a plan limit once per window, at the share chosen in Settings, and stay quiet with no budgets set', () => {
     const warned = new Set<string>();

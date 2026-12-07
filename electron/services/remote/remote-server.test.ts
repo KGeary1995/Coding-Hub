@@ -851,7 +851,7 @@ describe('tailscale state', () => {
 describe('phone permissions and chat channels', () => {
   const RUN = '11111111-2222-4333-8444-555555555555';
   /** A remote whose host records starts, stops, adds and chat requests. */
-  async function chatRemote() {
+  async function chatRemote(extra: Partial<RemoteHost> = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
     const controls: unknown[] = []; const adds: unknown[] = []; const chats: unknown[] = [];
     const host: RemoteHost = {
@@ -862,6 +862,7 @@ describe('phone permissions and chat channels', () => {
       add: async (engine, chat) => { adds.push({ engine, chat }); },
       agents: () => [{ id: 'fake-acp', name: 'Fake ACP', color: '#7c9cff', initials: 'FA', chat: true }, { id: 'aider', name: 'Aider', color: '#7c9cff', initials: 'AI' }],
       chat: (request) => { if (request.runId !== RUN) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'); chats.push(request); },
+      ...extra,
     };
     const server = new RemoteServer(root, host, 0, '', async () => 'sent'); cleanup.push(() => server.stop()); await server.setEnabled(true);
     return { root, server, controls, adds, chats };
@@ -894,6 +895,16 @@ describe('phone permissions and chat channels', () => {
       expect(response.status, pathname).toBe(403); expect((await response.json() as { error: string }).error).toMatch(/Can start and stop agents/);
     }
     expect(controls).toEqual([]); expect(adds).toEqual([]); expect(chats).toEqual([]);
+  });
+
+  it('tells a phone the engines used on this computer, and passes on the host’s refusal of one switched off', async () => {
+    const adds: unknown[] = [];
+    const { server } = await chatRemote({ engines: () => ['claude'], add: async (engine, chat) => { if (engine === 'codex') throw new HubError('ENGINE_OFF', 'Codex is switched off on this computer. Turn it on in Settings → Agents to add its channels.'); adds.push({ engine, chat }); } });
+    const token = await paired(server); server.setCanRun(server.status().devices[0].id, true);
+    expect((await get(server, token, '/api/me')).body.engines).toEqual(['claude']);
+    const refused = await post(server, token, '/api/channel-add', { engine: 'codex', chat: true });
+    expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toMatch(/Codex is switched off/);
+    expect((await post(server, token, '/api/channel-add', { engine: 'claude' })).status).toBe(200); expect(adds).toEqual([{ engine: 'claude', chat: false }]);
   });
 
   it('lets an allowed phone start, stop and add channels (chat or terminal), and takes that back at once', async () => {

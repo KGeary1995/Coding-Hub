@@ -3,6 +3,7 @@ import type { BasicLevel, CustomChannelConfig } from '../../../shared/types';
 import { basicLevel, permissionLevel } from '../../../shared/schemas';
 import { HubError } from '../cli/engine-adapter';
 import type { AcpAgent } from '../chat/acp-stream';
+import { HERMES_COMPACT, HERMES_ID } from '../../../shared/hermes';
 
 /** An MCP server Trace gives a run (shared memory, the channel tools), as Claude's and Codex's configs name them. */
 export interface McpServer { command: string; args: string[]; env: Record<string, string> }
@@ -68,5 +69,6 @@ export function buildAcpLaunch(input: { definition: AgentDefinition; config: Cus
   const env: Record<string, string> = { ...definition.env };
   if (input.instructions && definition.instructions && 'env' in definition.instructions) env[definition.instructions.env] = input.instructions;
   const mcpServers = Object.entries(input.servers).map(([name, server]) => ({ name, command: server.command, args: server.args, env: Object.entries(server.env).map(([key, value]) => ({ name: key, value })) }));
-  return { args: [...definition.acp.args], env, agent: { name: definition.name, prefix: 'acp', modes: { ...definition.acp.modes }, allowEdits: true, mcpServers } };
+  // Hermes Agent (docs/hermes.md) compacts with its own `/compress` command, which it lists over ACP.
+  return { args: [...definition.acp.args], env, agent: { name: definition.name, prefix: 'acp', modes: { ...definition.acp.modes }, allowEdits: true, mcpServers, ...(definition.id === HERMES_ID ? { compactCommand: HERMES_COMPACT } : {}) } };
 }

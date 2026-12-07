@@ -133,3 +133,14 @@ describe('a Round Table message for some seats only (@names at its start)', () =
     expect(to('@everyone hi')).toEqual({ unknown: 'everyone' }); expect(to('@Codex @Gemini hi')).toEqual({ unknown: 'Gemini' });
   });
 });
+
+describe('a custom agent’s seat by its id and a model’s seat name (docs/hermes.md)', () => {
+  it('answers to @Hermes by the agent id, and @Hermes-Opus-5.5 to the seat named Hermes · Opus 5.5', () => {
+    const seats = [{ engine: 'claude' as const }, { engine: 'custom' as const, agentName: 'Hermes Agent', agentId: 'hermes', name: 'Hermes · Opus 5.5' }, { engine: 'custom' as const, agentName: 'Hermes Agent', agentId: 'hermes', name: 'Hermes · gpt 5.5' }];
+    const names = ['Claude Code', 'Hermes · Opus 5.5', 'Hermes · gpt 5.5'];
+    expect(mentionedSeats('@Hermes compare', seats, names)).toEqual({ seats: [1, 2] });
+    expect(mentionedSeats('@Hermes-Opus-5.5 go on', seats, names)).toEqual({ seats: [1] });
+    expect(mentionedSeats('@HermesAgent go on', seats, names)).toEqual({ seats: [1, 2] });
+    expect(mentionedSeats('@Hermes-Sonnet go on', seats, names)).toEqual({ unknown: 'Hermes-Sonnet' });
+  });
+});

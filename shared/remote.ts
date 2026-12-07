@@ -1,4 +1,4 @@
-import type { ChannelEngine } from './types';
+import type { ChannelEngine, CLIEngine } from './types';
 import type { AgentLook } from './agent-look';
 
 /** A channel's engine as phones and linked computers see it. */
@@ -40,7 +40,8 @@ export interface RemoteDevice { id: string; name: string; createdAt: string; las
 /** What GET /api/me (and the stream's `me` event) tells a phone or computer about its own key. */
 /** `computer`: this computer's sync identity, so a phone can tell its channels from those passed on by linked computers. */
 /** `agents`: the custom agents turned on there, for + Channel (1.40.0; absent from older computers). */
-export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[] }
+/** `engines`: the built-in engines used on that computer (Settings → Agents; absent from an older Trace, which offers all three). */
+export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[]; engines?: CLIEngine[] }
 /**
  * A chat channel's recent events (the stream's `chat-replay` event): its current run's last
  * 300 events or 2 MB, streamed text folded into its finished message. `runId` is null when nothing was kept.
@@ -119,7 +120,7 @@ export type RemoteRequest =
  * show it), the plan limits the CLIs last reported, and the daily budgets set in Settings (null when neither is set;
  * `warnAt` is the share, 0–1, at which Trace warns first). Only this computer: linked computers are not added in.
  */
-export interface RemoteUsage { day: string; tokens: { claude: number; codex: number; /** From 1.28. */ gemini?: number }; cost: number | null; complete: boolean; limits: PlanLimits[]; budget: { tokens: number | null; dollars: number | null; warnAt: number } | null }
+export interface RemoteUsage { day: string; tokens: { claude: number; codex: number; /** From 1.28. */ gemini?: number; /** Hermes Agent's (docs/hermes.md). */ hermes?: number }; cost: number | null; complete: boolean; limits: PlanLimits[]; budget: { tokens: number | null; dollars: number | null; warnAt: number } | null }
 /**
  * A task on this computer's board (GET /api/tasks). `status` names the board's columns: todo (To do, stored `queued`),
  * working (`active`), review and done. `channel` is its channel's place here (1-based), null when it has none or that

@@ -20,6 +20,8 @@ import { EngineAvatar } from '../tile/EngineAvatar';
 import { useHubStore } from '../../state/hub-store';
 import { folderName, openProject, otherProjects, projectLabel, setAllProjects, useAllProjects, useWorktrees, within } from '../../state/projects';
 import { cloneSyncedProject, useSyncedProjects } from '../../runtime/recent-projects';
+import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
+import { useEngineUse } from '../../state/engine-use';
 
 /** Daily views sit in the tab row; the rest are one menu away, grouped by how often they are used. */
 export const PRIMARY_VIEWS: { view: NavigationView; label: string }[] = [{ view: 'workspace', label: 'Workspace' }, { view: 'diff', label: 'Changes' }, { view: 'tasks', label: 'Tasks' }, { view: 'projects', label: 'Projects' }];
@@ -97,7 +99,7 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   // The tiles of the plugins that are on (docs/plugins.md), read again when the view changes (after Skills & plugins).
   const [tiles, setTiles] = useState<{ plugin: string; tile: string; title: string; name: string }[]>([]);
   // The custom agents turned on here (docs/custom-agents.md), read again the same way (after Agents).
-  const agents = useAgentStore((state) => state.agents).filter((agent) => agent.active);
+  const agents = useAgentStore((state) => state.agents).filter((agent) => agent.active); const use = useEngineUse();
   useEffect(() => { void refreshAgents(); }, [activeView]);
   // On another computer's tab, its own agents (1.40 there and later), read when the tab opens or it connects again.
   const otherAgents = useLinkedStore((state) => other ? state.agents[other.id] : undefined) ?? [];
@@ -110,7 +112,8 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
       ...otherAgents.filter((agent) => !agent.chatOnly).map((agent): MenuItem => ({ label: agent.name, icon: <span className="ui-avatar small custom" style={{ '--tone': agent.color } as CSSProperties} aria-hidden="true">{agent.initials}</span>, onSelect: () => void addLinkedChannel(other.id, 'custom', agent.id) }))]
     : [channelItem('shell', () => addSession('shell')),
       // Each agent in its terminal (CLI) or as a chat (1.39.0): the same CLI, its conversation in Trace's own view.
-      ...(['claude', 'codex', 'gemini'] as const).map((engine) => channelRow(channelItem(engine, () => addSession(engine)),
+      // Only the engines used on this computer (Settings → Agents).
+      ...BUILT_IN_ENGINES.filter((engine) => use[engine]).map((engine) => channelRow(channelItem(engine, () => addSession(engine)),
         [{ label: 'CLI', name: CHANNEL_KINDS[engine].label, onSelect: () => addSession(engine) }, { label: 'Chat', name: CHANNEL_KINDS[`${engine}Chat`].label, onSelect: () => useWorkspaceStore.getState().addChatSession(engine) }])),
       // The agents added on the Agents page; one that speaks ACP comes as a chat too (custom agents, phase 2).
       ...agents.map((agent): MenuItem => { const item: MenuItem = { label: agent.look.name, icon: <EngineAvatar engine="custom" agentId={agent.id} />, onSelect: () => addSession('custom', undefined, { id: agent.id, name: agent.look.name }) };

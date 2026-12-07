@@ -4,7 +4,7 @@ import net, { type AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { z } from 'zod';
 import type { RunReference, RunningSession, SessionEvent } from '../../../shared/ipc';
-import type { ChannelEngine } from '../../../shared/types';
+import type { ChannelEngine, CLIEngine } from '../../../shared/types';
 import type { AgentLook } from '../../../shared/agent-look';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
@@ -45,6 +45,8 @@ export interface RemoteHost {
   add?(engine: ChannelEngine, chat?: boolean, like?: string, agent?: string): Promise<void>;
   /** The custom agents turned on here, for a phone's + Channel (1.40.0). */
   agents?(): AgentLook[];
+  /** The built-in engines used on this computer (Settings → Agents): a phone offers only these. */
+  engines?(): CLIEngine[];
   /** A channel's settings for a phone, and changing them through the window, as its engine settings do; null for a channel that is gone. */
   channelSettings?(sessionId: string): Promise<RemoteChannelSettings | null>;
   changeChannel?(change: RemoteChannelChange): Promise<void>;
@@ -506,7 +508,7 @@ export class RemoteServer {
     const payload = `event: me\ndata: ${eventJSON(this.me(device))}\n\n`; for (const stream of this.streams) if (stream.device === id) this.write(stream, payload);
     return this.status();
   }
-  private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}) }; }
+  private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}), ...(this.host.engines ? { engines: this.host.engines() } : {}) }; }
   /** The device as stored now: a request whose body took a while is judged on the latest permission, or refused if removed. */
   private current(id: string) { return this.devices().find((item) => item.id === id) ?? null; }
   status(): RemoteStatus {

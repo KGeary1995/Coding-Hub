@@ -9,7 +9,7 @@ export type CustomStatusChange = { kind: 'waiting'; message: string } | { kind: 
 
 /**
  * A custom agent's run read for Needs you and Done (docs/custom-agents.md), from the signals its definition names:
- * OSC 9, 777 and 99 notifications; `waiting` patterns over the screen's last six lines with text; `turnEnd` patterns over the line the
+ * OSC 9, 777 and 99 notifications and OSC 7501 program status; `waiting` patterns over the screen's last six lines with text; `turnEnd` patterns over the line the
  * cursor sits on (else the last line with text); and `quietSeconds` without output. A turn can end only after the person
  * (or Trace for them) pressed Enter in the channel and the agent printed something after that, so the program's own start
  * screen is never read as a finished turn. The screen is an off-screen copy, as for ScreenReader.
@@ -17,6 +17,10 @@ export type CustomStatusChange = { kind: 'waiting'; message: string } | { kind: 
 export class CustomStatusReader {
   private terminal: Terminal;
   private osc: { code: '9' | '777' | '99'; sequences: OscSequences }[];
+  /** OSC 7501, the Program Status Protocol (`state=working|done|blocked|error|idle`), read with the other notifications. */
+  private program: OscSequences | null;
+  /** OSC 7501 said blocked: Needs you holds until it reports another state, whatever the screen shows. */
+  private held = false;
   private waiting: RegExp[]; private turnEnd: RegExp[]; private quietMs: number;
   /** Enter was pressed and that turn has not ended yet; `answered` is when, `output` says the agent printed since, and `typed` that an Enter started it. */
   private armed = false; private answered = 0; private output = false; private typed = false;
@@ -25,6 +29,7 @@ export class CustomStatusReader {
   constructor(status: AgentDefinition['status'], cols: number, rows: number, private report: (change: CustomStatusChange) => void, private options: { checkMs?: number; quietMs?: number } = {}) {
     this.terminal = new Terminal({ cols, rows, scrollback: 1, allowProposedApi: true }); measureLikeTheCLIs(this.terminal);
     this.osc = status?.osc ? (['9', '777', '99'] as const).map((code) => ({ code, sequences: new OscSequences(code) })) : [];
+    this.program = status?.osc ? new OscSequences('7501') : null;
     // The schema compiled each one already; a pattern that still fails is left out rather than stopping the run.
     const compile = (patterns: string[] | undefined) => (patterns ?? []).flatMap((value) => { try { return [new RegExp(value)]; } catch { return []; } });
     this.waiting = compile(status?.waiting); this.turnEnd = compile(status?.turnEnd);
@@ -51,6 +56,7 @@ export class CustomStatusReader {
       if (this.waiting.some((pattern) => pattern.test(message))) this.ask(message || 'Waiting for your answer');
       else if (this.armed) this.ended();
     }
+    for (const body of this.program?.push(data) ?? []) this.programStatus(body);
     this.terminal.write(data);
     // The echo of the Enter that started the turn is not the agent's answer.
     if (this.armed && Date.now() - this.answered > 250) this.output = true;
@@ -62,6 +68,23 @@ export class CustomStatusReader {
 
   /** Quiet time starts again with each output, only while a turn is open. */
   private wait() { clearTimeout(this.quiet); if (this.quietMs > 0 && this.armed) { this.quiet = setTimeout(() => { if (this.armed && this.output && !this.asking) this.ended(); }, this.quietMs); this.quiet.unref?.(); } }
+  /**
+   * One OSC 7501 report: `state=…:app=…[:kind=permission|question|auth][:msg=<base64>]`. Hermes Agent 0.23.6 sends idle at
+   * its start, working and done around each turn (seen 2026-12-06), and blocked while an approval, a question or a sign-in waits.
+   */
+  private programStatus(body: string) {
+    const fields = new Map(body.split(':').map((pair) => { const at = pair.indexOf('='); return [at < 0 ? pair : pair.slice(0, at), at < 0 ? '' : pair.slice(at + 1)] as const; }));
+    const state = fields.get('state');
+    if (state === 'blocked') {
+      let message = ''; try { message = cleanMessage(Buffer.from(fields.get('msg') ?? '', 'base64').toString('utf8')); } catch { /* Its kind says enough. */ }
+      const kind = fields.get('kind'); this.held = true;
+      this.ask(message || (kind === 'permission' ? 'Waiting for your approval' : kind === 'auth' ? 'Waiting for you to sign in' : 'Waiting for your answer')); return;
+    }
+    if (this.held) { this.held = false; if (this.asking) { this.asking = null; this.report({ kind: 'resolved' }); } }
+    // Working with no turn open (a message it started by itself): a turn is open now, and its done ends it.
+    if (state === 'working' && !this.armed) { this.armed = true; this.answered = Date.now(); this.typed = false; this.output = true; this.wait(); }
+    else if ((state === 'done' || state === 'error') && this.armed) this.ended();
+  }
   private ask(message: string) { if (this.asking === message) return; this.asking = message; this.report({ kind: 'waiting', message }); }
   private ended() { this.armed = false; this.output = false; clearTimeout(this.quiet); this.report({ kind: 'turn-ended' }); }
 
@@ -74,7 +97,7 @@ export class CustomStatusReader {
       // Only the bottom of the screen: a question answered earlier can still be visible higher up.
       const question = this.waiting.length ? lines.filter((line) => line.trim()).slice(-RECENT_LINES).find((line) => this.waiting.some((pattern) => pattern.test(line))) : undefined;
       if (question !== undefined) { this.ask(cleanMessage(question) || 'Waiting for your answer'); return; }
-      if (this.asking) { this.asking = null; this.report({ kind: 'resolved' }); }
+      if (this.asking && !this.held) { this.asking = null; this.report({ kind: 'resolved' }); }
       if (!this.armed || !this.output || !this.turnEnd.length) return;
       // The prompt line as typed up to the cursor keeps its trailing space ("> "); the last line with text, without it.
       const cursor = buffer.getLine(buffer.viewportY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX) ?? '';

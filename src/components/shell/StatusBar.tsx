@@ -13,6 +13,8 @@ import { Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from '
 import { useAccountStore } from '../../state/account-store';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 import { channelProject, inActiveProject, useAllProjects, useWorktrees } from '../../state/projects';
+import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
+import { useEngineUse } from '../../state/engine-use';
 
 /** Compact token counts for status cells: 812, 48.2k, 1.3M. */
 export const compact = (value: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value).toLowerCase();
@@ -88,7 +90,7 @@ const clock = (time: string) => new Date(time).toLocaleTimeString([], { hour: 'n
  * percentage, which turn amber and then red as they fill. Hover for every limit, account and reset; click for Usage.
  */
 function PlanLimitCells() {
-  const limits = usePlanLimits((state) => state.limits); const stale = usePlanLimits((state) => state.stale);
+  const limits = usePlanLimits((state) => state.limits); const stale = usePlanLimits((state) => state.stale); const use = useEngineUse();
   // The Claude accounts this computer's channels run on, by the name their readings carry.
   const profiles = useAccountStore((state) => state.profiles); const sessions = useWorkspaceStore((state) => state.sessions);
   const inUse = new Set(sessions.flatMap((session) => { const id = session.config.engine === 'claude' ? session.config.accountProfileId : undefined; const name = id ? profiles.find((profile) => profile.id === id)?.name : undefined; return name ? [name] : []; }));
@@ -100,13 +102,16 @@ function PlanLimitCells() {
     window.addEventListener('focus', focus);
     return () => { clearInterval(timer); window.removeEventListener('focus', focus); };
   }, []);
-  return <>{(['claude', 'codex', 'gemini'] as const).map((engine) => {
+  // Only the engines used on this computer (Settings → Agents): one switched off is not checked, and a reading kept from before is not shown.
+  // Hermes Agent's provider limits (docs/hermes.md) once it reported some (Nous Portal and Bedrock have none to report; Usage says so):
+  // the host checks it only while its agent is turned on.
+  return <>{[...BUILT_IN_ENGINES.filter((engine) => use[engine]), ...(limits.some((item) => item.engine === 'hermes' && item.windows.length) ? ['hermes' as const] : [])].map((engine) => {
     const all = limits.filter((item) => item.engine === engine); const shown = planReading(all);
     if (!shown) return null;
     const worst = Math.max(0, ...shown.map((window) => window.usedPercent));
     // The one window that stays when the bar is short (shell.css): the fullest, and of equals the first.
     const kept = shown.findIndex((window) => window.usedPercent === worst);
-    const warnings = accountWarnings(all, inUse); const EngineIcon = ENGINE_ICONS[engine];
+    const warnings = accountWarnings(all, inUse); const EngineIcon = ENGINE_ICONS[engine === 'hermes' ? 'custom' : engine];
     // When each reading was taken, and first of all that the last check failed: the numbers then are that old.
     const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · checked ${clock(item.checkedAt)}\n${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}`).join('\n\n');
     return <button key={engine} className={`tr-sb-cell tr-sb-plan ${stale ? 'stale' : ''}`} title={title} onClick={() => useWorkspaceStore.getState().setView('usage')}>
@@ -176,7 +181,7 @@ export function StatusBar() {
         around it (tr-sb-drop), so the chip is drawn inside it and leaves with it. */}
     <span ref={todayBox} className={`tr-sb-cell tr-sb-today tr-sb-drop ${budgetLevel} ${todayGone ? 'gone' : ''}`}>
       <button type="button" className="tr-sb-cell tr-sb-today-button" tabIndex={todayGone ? -1 : undefined} aria-hidden={todayGone || undefined} onClick={() => useWorkspaceStore.getState().setView('usage')}
-        title={`${budgetNote}New tokens today on this computer (input outside the cache, plus output)${today.logs ? `, from Claude Code's, Codex's and Gemini's own records, in Trace or not: Claude ${today.logs.claude.toLocaleString()}, Codex ${today.logs.codex.toLocaleString()}${today.logs.gemini ? `, Gemini ${today.logs.gemini.toLocaleString()}` : ''}` : ', in Trace channels'}. Click for Usage.`}>
+        title={`${budgetNote}New tokens today on this computer (input outside the cache, plus output)${today.logs ? `, from the agents' own records, in Trace or not: Claude ${today.logs.claude.toLocaleString()}, Codex ${today.logs.codex.toLocaleString()}${today.logs.gemini ? `, Gemini ${today.logs.gemini.toLocaleString()}` : ''}${today.logs.hermes ? `, Hermes ${today.logs.hermes.toLocaleString()}` : ''}` : ', in Trace channels'}. Click for Usage.`}>
         <span className="tr-sb-inner"><Coins size={12} aria-hidden="true" />Today <b>{compact(today.tokens)} tok</b></span>{today.cost === null ? null : <span className="tr-sb-cost">{dollars(today.cost)}</span>}
       </button>
     </span>

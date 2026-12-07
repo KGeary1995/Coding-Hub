@@ -37,8 +37,8 @@ export interface SeatSettings { name?: string; instructions?: string; duties?: S
 /** A seat as saved with its table (SavedRoundTable.seats): the lead's own entry too, by session id. */
 export interface SavedSeat extends SeatSettings { session: string }
 /** A seat of an open table (RoundTableState.seats), the lead first. */
-/** `agentName`: a custom agent's name (phase 2), its seat's default name. */
-export interface TableSeatState extends SeatSettings { sessionId: string; runId: string; engine: SeatEngine; agentName?: string }
+/** `agentName`: a custom agent's name (phase 2), its seat's default name; `agentId`: its id, which @names also reach (@Hermes for Hermes Agent). */
+export interface TableSeatState extends SeatSettings { sessionId: string; runId: string; engine: SeatEngine; agentName?: string; agentId?: string }
 /** A seat named in a request (table-open, table-seats): a running chat, with what the person set for it. */
 export interface SeatReference extends SeatSettings { sessionId: string; runId: string }
 /** A seat of a preset: started as a chat channel of this engine and model ('' for the CLI's default). */
@@ -125,15 +125,15 @@ export function seatNames(seats: readonly { name?: string; engine: SeatEngine; d
 
 /** A name as it may follow @: letters and digits only, any case ("@claudecode", "@Claude-Code" and "@ClaudeCode" are one). */
 export const mentionKey = (value: string) => value.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-/** The names each agent answers to besides its seat's own: Claude's seats to @Claude too. */
-const agentKeys = (seat: { engine: SeatEngine; agentName?: string }) => seat.engine === 'claude' ? ['claude', 'claudecode'] : seat.engine === 'custom' ? [mentionKey(seat.agentName ?? 'agent')] : [seat.engine];
+/** The names each agent answers to besides its seat's own: Claude's seats to @Claude too, a custom agent's to its name and its id (@Hermes for Hermes Agent). */
+const agentKeys = (seat: { engine: SeatEngine; agentName?: string; agentId?: string }) => seat.engine === 'claude' ? ['claude', 'claudecode'] : seat.engine === 'custom' ? [mentionKey(seat.agentName ?? 'agent'), ...(seat.agentId ? [mentionKey(seat.agentId)] : [])] : [seat.engine];
 /**
  * The seats a discussion table message is for, from the @names it starts with ("@Codex is this safe?", "@Claude @Gemini
  * compare these"): by index, in seat order; null when it starts with none. A name matches a seat's own name, its
  * numbered name ("Claude Code 2", from seatNames) or its agent (@Claude reaches every Claude seat). Only a message's start
  * is read, so an address later in the text, or an e-mail address, is just text. `unknown`: a name no seat answers to.
  */
-export function mentionedSeats(text: string, seats: readonly { engine: SeatEngine; agentName?: string; name?: string }[], names: readonly string[]): { seats: number[] } | { unknown: string } | null {
+export function mentionedSeats(text: string, seats: readonly { engine: SeatEngine; agentName?: string; agentId?: string; name?: string }[], names: readonly string[]): { seats: number[] } | { unknown: string } | null {
   const tokens = leadingMentions(text); if (!tokens.length) return null;
   const picked = new Set<number>();
   for (const token of tokens) {
@@ -149,7 +149,7 @@ export function mentionedSeats(text: string, seats: readonly { engine: SeatEngin
  * goes to every seat, one with @names only to the seats named (the host's RoundTables.to), and one naming a seat the table
  * does not have to none (the host refuses it). The window marks the lead busy only then: no reply ends a turn it never had.
  */
-export function leadAddressed(text: string, seats: readonly { engine: SeatEngine; agentName?: string; name?: string }[]): boolean {
+export function leadAddressed(text: string, seats: readonly { engine: SeatEngine; agentName?: string; agentId?: string; name?: string }[]): boolean {
   const found = mentionedSeats(text, seats, seatNames(seats, 'discussion'));
   return !found || ('seats' in found && found.seats.includes(0));
 }
