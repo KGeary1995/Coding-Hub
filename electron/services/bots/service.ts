@@ -445,7 +445,8 @@ export class BotService {
         try { tasks.note(task.id, `It did not start: ${why}`); } catch { /* The record says it. */ }
         this.finish(item, { result: 'failed', where: 'task', note: `Did not start: ${why}`.slice(0, 1000), taskId: task.id }); tasks.changed(); return;
       }
-      if (readable) this.taskReplies.set(sessionId, { botId: bot.id, routineId: routine.id, runId: item.id, at: item.at.toISOString() });
+      // Followed until its first reply ends; a channel closed before then is forgotten after 20 more task runs.
+      if (readable) { this.taskReplies.set(sessionId, { botId: bot.id, routineId: routine.id, runId: item.id, at: item.at.toISOString() }); for (const old of [...this.taskReplies.keys()].slice(0, -20)) this.taskReplies.delete(old); }
       this.finish(item, { result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.', taskId: task.id, sessionId }); tasks.changed();
     } finally { this.opening.delete(routine.id); }
   }
