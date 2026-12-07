@@ -95,6 +95,8 @@ export class BotService {
   private chain: Promise<unknown> = Promise.resolve();
   /** Bots changed since their spawns were sealed: their routines stay out of the table until sealed again. `generation` counts changes, so a seal begun before one does not clear it. */
   private staleBots = new Set<string>(); private generation = 0;
+  /** Stop all channels and quit: nothing more is sent to the runner (a tick or a change still in flight included) until the clock starts again. */
+  private halted = false;
   /** Each runner-eligible routine's sealed spawn (prepared every 10 minutes, or after a change); the rest of its row is read from the store each time it is sent. */
   private spawns: Map<string, SpawnRequest> | null = null;
   constructor(root: string, private host: BotHost, private now = () => new Date()) {
@@ -107,7 +109,7 @@ export class BotService {
   /** Task routines whose run's channel is being opened. */
   private opening = new Set<string>();
 
-  start() { if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); }
+  start() { this.halted = false; if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); }
   /** The local webhook listener runs while some routine takes webhooks (paused ones too: they answer 401, as on the phone server). */
   private syncHooks() { let on = false; try { on = this.store.bots().some((bot) => bot.routines.some((routine) => routine.trigger.kind === 'webhook')); } catch { /* Unreadable: as it was. */ return; } this.host.hooks?.want(on); }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
@@ -127,12 +129,15 @@ export class BotService {
    * each routine's checkedAt, so the next Trace catches up what falls due meanwhile, once (4.3).
    */
   async stopRunnerRoutines() {
-    this.stop(); const runner = this.host.runner(); if (!runner) return;
-    try {
-      const { runs, forget } = await runner.firedRoutines(); const saved = this.collect(runs); forget(saved);
-      for (const fired of runs.filter((item) => !saved.includes(item.id))) this.record({ id: fired.id, botId: fired.botId, routineId: fired.routineId, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false }, { result: 'failed', where: 'runner', note: 'Stopped: you chose Stop all channels and quit.', endedAt: this.now().toISOString() });
-    } catch { /* The runner's records are read again when Trace next opens. */ }
-    await runner.setRoutines([], false, true).catch(() => false);
+    // Halted first, then in turn after any runner work in flight (a tick's table, a change's), so none is sent after the stop.
+    this.stop(); this.halted = true; const runner = this.host.runner(); if (!runner) return;
+    await this.serial(async () => {
+      try {
+        const { runs, forget } = await runner.firedRoutines(); const saved = this.collect(runs); forget(saved);
+        for (const fired of runs.filter((item) => !saved.includes(item.id))) this.record({ id: fired.id, botId: fired.botId, routineId: fired.routineId, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false }, { result: 'failed', where: 'runner', note: 'Stopped: you chose Stop all channels and quit.', endedAt: this.now().toISOString() });
+      } catch { /* The runner's records are read again when Trace next opens. */ }
+      await runner.setRoutines([], false, true).catch(() => false);
+    });
   }
 
   // ---- What the window and the phone see ----
@@ -394,9 +399,9 @@ export class BotService {
   }
   /** Gives the runner the table for when Trace is away; `seal`: prepared again first when due or when a bot changed. */
   private async sendTable(seal = true) {
-    const runner = this.host.runner(); if (!runner) return;
+    const runner = this.host.runner(); if (!runner || this.halted) return;
     if (seal && (Date.now() - this.sealedAt > SEAL_EVERY_MS || this.staleBots.size)) await this.seal();
-    const table = this.table(); if (table) await runner.setRoutines(table, table.some((routine) => !routine.paused)).catch(() => false);
+    if (this.halted) return; const table = this.table(); if (table) await runner.setRoutines(table, table.some((routine) => !routine.paused)).catch(() => false);
   }
   /**
    * The runner's table as the store has it now (checkedAt, pauses, the day's runs left), with the sealed spawns: a table

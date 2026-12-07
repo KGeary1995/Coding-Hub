@@ -202,6 +202,23 @@ describe('BotService', () => {
     expect(service.store.bot(bot.id).routines[0]).toMatchObject({ paused: false });
   });
 
+  it('keeps Stop all channels and quit when a tick was already talking to the runner', async () => {
+    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const sent: { size: number; stop: boolean }[] = []; const real = runner.setRoutines;
+    runner.setRoutines = async (table: RunnerRoutine[], _start?: boolean, stop?: boolean) => { sent.push({ size: table.length, stop: Boolean(stop) }); return real(table); };
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }); await service.tick();
+    // A tick waits on the runner's records when the person chooses Stop all channels and quit.
+    let release!: () => void; const slow = new Promise<void>((resolve) => { release = resolve; }); const fired = runner.firedRoutines;
+    runner.firedRoutines = async () => { await slow; return fired(); };
+    const ticking = service.tick(); await flush(); const stopping = service.stopRunnerRoutines();
+    release(); await Promise.all([ticking, stopping]); await flush();
+    expect(sent.at(-1)).toEqual({ size: 0, stop: true }); expect(runner.table).toEqual([]);
+    // Nothing goes after it, a change included, until the clock starts again (a quit called off).
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: false }); await flush(); expect(sent.at(-1)).toEqual({ size: 0, stop: true });
+    service.start(); service.stop(); await service.tick(); expect(sent.at(-1)!.size).toBe(1);
+  });
+
   it('listens for webhooks on this computer while some routine takes them, and says where', async () => {
     const { service } = setup('2026-12-07T13:00:20Z'); const wanted: boolean[] = [];
     (service as unknown as { host: BotHost }).host.hooks = { want: (on) => { wanted.push(on); }, address: () => ({ url: wanted.at(-1) ? 'http://127.0.0.1:47824' : null, error: null }) };

@@ -204,7 +204,8 @@ table with something to run. With it off, or with herdr-core holding channels (b
 routines run only while Trace runs, and catch up when it opens.
 
 **Stop all channels and quit** (the tray; the owner's decision of 2026-12-07) stops routines too
-(`BotService.stopRunnerRoutines`, from the shutdown in `main.ts`): Trace stops its clock, collects the runs the runner
+(`BotService.stopRunnerRoutines`, from the shutdown in `main.ts`): Trace stops its clock, waits for runner work already
+under way (a tick's table, a change's) and sends nothing more until its clock starts again, collects the runs the runner
 made and saves them, records one still going as `failed` ("Stopped: you chose Stop all channels and quit"), and sends
 the `routines` frame with an empty table and `stop: true`, on which the runner drops its table and what waits and stops
 the runs going (`RunnerRoutines.stopAll`); with nothing left it leaves after its idle minute. An older runner ignores
