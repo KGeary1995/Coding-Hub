@@ -30,6 +30,9 @@ describe('BotStore', () => {
     expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'schedule', cron: '0 8 * *', timezone: 'Europe/London' } }))).toThrow();
     expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'Nowhere/Here' } }))).toThrow();
     expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'github', repos: ['not a repo'], events: ['pr-opened'] } }))).toThrow();
+    // GitHub's names: nothing that climbs out of repos/<owner>/<name>, nor an owner GitHub would refuse.
+    for (const bad of ['../..', 'o/..', 'o/.', '../r', '-o/r', 'o-/r', 'o--p/r', 'o_p/r', `${'o'.repeat(40)}/r`]) expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'github', repos: [bad], events: ['pr-opened'] } })), bad).toThrow(/as GitHub writes it/);
+    for (const good of ['o/.github', 'my-org/repo.js', 'O9/r_e-p.o', `${'o'.repeat(39)}/r`]) expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'github', repos: [good], events: ['pr-opened'] } })), good).not.toThrow();
   });
 
   it('checks an avatar picture by its bytes', () => {

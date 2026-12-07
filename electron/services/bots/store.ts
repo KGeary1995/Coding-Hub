@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { GITHUB_EVENTS, LEVEL_ORDER, MAX_BOTS, MAX_ROUTINES, MAX_RUNS, routineTargets, type Bot, type BotInput, type BotLevel, type BotRun, type Routine, type RoutineInput } from '../../../shared/bots';
+import { GITHUB_EVENTS, githubRepo, LEVEL_ORDER, MAX_BOTS, MAX_ROUTINES, MAX_RUNS, routineTargets, type Bot, type BotInput, type BotLevel, type BotRun, type Routine, type RoutineInput } from '../../../shared/bots';
 import { parseCron, validZone } from '../../../shared/cron';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import { HubError } from '../cli/engine-adapter';
@@ -32,13 +32,15 @@ const folder = z.discriminatedUnion('kind', [z.object({ kind: z.literal('project
 const skill = z.object({ name, description: text(500), instructions: z.string().trim().min(1).max(20_000) }).strict();
 const app = z.object({ name, url: z.url({ protocol: /^https$/ }).max(500) }).strict();
 const budgets = z.object({ runsPerDay: z.number().int().min(1).max(200), minutesPerRun: z.number().int().min(1).max(120) }).strict();
-const repo = z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/, 'Name each repository as owner/name.');
-const trigger = z.discriminatedUnion('kind', [
+/** Saved names keep the older, looser rule, so bots.json saved before still reads; a new save takes GitHub's (githubRepo), and the watch skips any other. */
+const savedRepo = z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/, 'Name each repository as owner/name.');
+const repo = z.string().max(140).refine(githubRepo, 'Name each repository as owner/name, as GitHub writes it.');
+const triggerOf = (repos: z.ZodType<string>) => z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('schedule'), cron: z.string().max(120).refine((value) => Boolean(parseCron(value)), 'Use a five-field cron, such as 0 8 * * 1-5.'), timezone: z.string().max(64).refine(validZone, 'Choose a time zone such as Europe/London.') }).strict(),
-  z.object({ kind: z.literal('github'), repos: z.array(repo).min(1, 'Name at least one repository.').max(10), events: z.array(z.enum(GITHUB_EVENTS)).min(1, 'Choose at least one event.').max(GITHUB_EVENTS.length) }).strict(),
+  z.object({ kind: z.literal('github'), repos: z.array(repos).min(1, 'Name at least one repository.').max(10), events: z.array(z.enum(GITHUB_EVENTS)).min(1, 'Choose at least one event.').max(GITHUB_EVENTS.length) }).strict(),
   z.object({ kind: z.literal('webhook') }).strict(),
 ]);
-const routineFields = { name, instruction: z.string().trim().min(1).max(4000), trigger, target: z.enum(['chat', 'fresh', 'task']), paused: z.boolean() };
+const routineFields = { name, instruction: z.string().trim().min(1).max(4000), trigger: triggerOf(savedRepo), target: z.enum(['chat', 'fresh', 'task']), paused: z.boolean() };
 const routine = z.object({ id: z.uuid(), ...routineFields, checkedAt: z.iso.datetime(), pausedUntil: z.iso.datetime().optional(), active: z.object({ taskId: z.uuid(), sessionId: z.uuid() }).strict().optional() }).strict();
 const botFields = { name, title: text(120), avatar, engine, folder, instructions: text(20_000), facts: z.array(z.string().trim().min(1).max(500)).max(50), skills: z.array(skill).max(20), apps: z.array(app).max(10), permissions: level, routineLevel: level, budgets };
 const bot = z.object({ id: z.uuid(), ...botFields, chatSessionId: z.uuid(), paused: z.boolean(), routines: z.array(routine).max(MAX_ROUTINES), createdAt: z.iso.datetime() }).strict();
@@ -47,7 +49,7 @@ const run = z.object({ id: z.uuid(), botId: z.uuid(), routineId: z.uuid(), trigg
 const runsSchema = z.object({ runs: z.array(run).max(MAX_RUNS) }).strict();
 const secretsSchema = z.object({ routines: z.record(z.uuid(), z.object({ botId: z.uuid(), secret: z.string().min(32).max(128) }).strict()) }).strict();
 export const botInputSchema = z.object({ id: z.uuid().optional(), ...botFields }).strict();
-export const routineInputSchema = z.object({ id: z.uuid().optional(), ...routineFields }).strict();
+export const routineInputSchema = z.object({ id: z.uuid().optional(), ...routineFields, trigger: triggerOf(repo) }).strict();
 export type BotData = z.infer<typeof dataSchema>;
 
 /** A data URL whose bytes start as the format it names says, within the size. */

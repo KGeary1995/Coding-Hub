@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { GitHubEvent } from '../../../shared/bots';
+import { githubRepo, type GitHubEvent } from '../../../shared/bots';
 import { load, save } from '../workbench/local-store';
 
 /**
@@ -44,7 +44,7 @@ export class GitHubWatch {
   async look(): Promise<void> {
     if (this.looking || this.deps.held()) return; this.looking = true;
     try {
-      const routines = this.deps.routines(); const repos = [...new Set(routines.flatMap((routine) => routine.repos.map((repo) => repo.toLowerCase())))];
+      const routines = this.deps.routines(); const repos = [...new Set(routines.flatMap((routine) => routine.repos.filter(githubRepo).map((repo) => repo.toLowerCase())))];
       if (!repos.length) return;
       const saved = this.records(); const next: Record<string, Seen> = {};
       for (const repo of repos) {

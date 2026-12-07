@@ -85,6 +85,13 @@ export type BotRunRequest = BotChatRequest & { requestId: string };
 export const botMemoryKey = (id: string) => `bot-${id.slice(0, 8).toLowerCase()}`;
 export const LEVEL_ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2 };
 
+/**
+ * A repository named as GitHub allows (docs/bots.md, section 5.2): the owner 1 to 39 letters, digits or single hyphens
+ * inside; the name 1 to 100 letters, digits, `.`, `-` or `_`, but not `.` or `..`, so it cannot climb out of the
+ * `repos/<owner>/<name>/…` route it is put in.
+ */
+export const githubRepo = (value: string) => /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/.test(value);
+
 /** What fired a run, in words, for its record and its message. */
 export function triggerText(trigger: RoutineTrigger): string {
   if (trigger.kind === 'schedule') return `schedule (${trigger.cron}, ${trigger.timezone})`;

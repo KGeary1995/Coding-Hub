@@ -246,7 +246,8 @@ the same fields.
 
 Reuses the PR watch's `gh` (pr-watch.ts: found with `findGitHub`, fixed arguments, outside any project folder,
 `GH_PROMPT_DISABLED`, 60 s timeout). Every 2 minutes, for the repositories the bot's GitHub routines name
-(`owner/repo`, at most 10 per routine), one `gh api` read each:
+(`owner/repo`, at most 10 per routine, named as GitHub allows: `githubRepo` in `shared/bots.ts`, so no `.` or `..` can
+climb out of the `repos/<owner>/<name>/…` route; a name saved before this check is kept but not read), one `gh api` read each:
 
 - `repos/<repo>/pulls?state=open&sort=updated`, 100 a page, at most 3 pages → **pr-opened** (a number above every pull
   request seen before: GitHub numbers pull requests and issues in one rising sequence, so one first seen only because it

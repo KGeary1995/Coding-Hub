@@ -65,6 +65,11 @@ describe('GitHub events for routines', () => {
     expect(many.fired).toEqual([]);
   });
 
+  it('skips a saved repository name GitHub would not have (one saved before names were checked)', async () => {
+    const { asked, watch } = world(); (watch as unknown as { deps: { routines: () => WatchedRoutine[] } }).deps.routines = () => [{ botId: 'b', routineId: 'x', repos: ['o/..', '../..', 'o/r'], events: ['pr-opened'] }];
+    await watch.look(); expect(asked.length).toBeGreaterThan(0); expect(asked.every((route) => route.startsWith('repos/o/r/'))).toBe(true);
+  });
+
   it('loses nothing when a read fails part of the way: the events are found again at the next look', async () => {
     const { state, fired, watch } = world();
     await watch.look();
