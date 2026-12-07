@@ -20,11 +20,11 @@ afterEach(async () => {
   for (const folder of folders.splice(0)) fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-function run(options: { permissions?: 'ask' | 'edits' | 'full'; model?: string; resumeId?: string; agent?: Partial<AcpAgent> } = {}) {
+function run(options: { permissions?: 'ask' | 'edits' | 'full'; model?: string; resumeId?: string; forkOf?: string; agent?: Partial<AcpAgent> } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-')); folders.push(cwd); const log = path.join(cwd, 'received.log');
   const child = spawnChatProcess(process.execPath, [FIXTURE], { cwd, env: { ...process.env, ACP_FIXTURE_LOG: log } as Record<string, string> }); children.push(child);
   const events: ChatEvent[] = [];
-  const stream = new AcpStream((line) => child.write(line), (event) => events.push(event), { cwd, permissions: options.permissions ?? 'ask', ...(options.model ? { model: options.model } : {}), ...(options.resumeId ? { resumeId: options.resumeId } : {}) }, { ...AGENT, ...options.agent });
+  const stream = new AcpStream((line) => child.write(line), (event) => events.push(event), { cwd, permissions: options.permissions ?? 'ask', ...(options.model ? { model: options.model } : {}), ...(options.resumeId ? { resumeId: options.resumeId } : {}), ...(options.forkOf ? { forkOf: options.forkOf } : {}) }, { ...AGENT, ...options.agent });
   child.onData((data) => stream.push(data)); stream.start();
   const received = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as { method: string | null; params: Record<string, unknown> | null }) : []);
   const until = async <T>(check: () => T | undefined | false, what: string) => { const end = Date.now() + 5000; while (Date.now() < end) { const value = check(); if (value) return value; await new Promise((resolve) => setTimeout(resolve, 20)); } throw new Error(`Timed out: ${what} ${JSON.stringify(events)}`); };
@@ -183,6 +183,35 @@ describe('Hermes Agent over ACP (0.23.6, seen 2026-12-06)', () => {
 });
 
 describe('a custom agent’s usage over ACP', () => {
+  it('answers a side question on a copy of the session (session/fork), which the original never sees (docs/hermes.md)', async () => {
+    const original = run({ permissions: 'edits' }); const ready = await original.until(() => original.events.find((event) => event.type === 'ready'), 'ready');
+    const id = ready.type === 'ready' ? ready.conversationId! : '';
+    const side = run({ forkOf: id }); side.stream.setReadOnly(true);
+    const copied = await side.until(() => side.events.find((event) => event.type === 'ready'), 'the copy ready');
+    expect(copied.type === 'ready' && copied.conversationId).toMatch(/^fx-fork-/);
+    side.stream.send('What did we decide?', []); expect(side.textOf(await side.reply())).toBe(`ACP read-only fx-small got: What did we decide? (mcp: coding-hub-memory) (fork of ${id})`);
+    expect(side.received().map((item) => item.method)).toContain('session/fork'); expect(side.received().map((item) => item.method)).not.toContain('session/new');
+  });
+  it('says so when the agent cannot copy a session, or the copy fails', () => {
+    for (const [capabilities, answer, said] of [[{}, null, 'Fixture ACP cannot copy a conversation, so it cannot answer a side question.'], [{ sessionCapabilities: { fork: {} } }, { sessionId: '' }, 'Fixture ACP could not copy this conversation (no answer).']] as const) {
+      const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];
+      const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p', forkOf: 'sess-1' }, { ...AGENT, modes: {} });
+      const push = (message: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+      stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: capabilities } }); if (answer) push({ id: 2, result: answer });
+      expect(events).toEqual([{ type: 'notice', text: said }]); expect(written.map((item) => item.method)).toEqual(answer ? ['initialize', 'session/fork'] : ['initialize']);
+    }
+  });
+  it('compacts with the command the agent lists for it (Hermes: /compress), only once it is listed', () => {
+    const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];
+    const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p' }, { ...AGENT, modes: {}, compactCommand: 'compress' });
+    const push = (message: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+    stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: {} } }); push({ id: 2, result: { sessionId: 'sess' } });
+    expect(stream.compact()).toBe(false);
+    push({ method: 'session/update', params: { sessionId: 'sess', update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compress' }, { name: 'usage' }] } } });
+    expect(stream.compact()).toBe(true); expect(written.at(-1)).toMatchObject({ method: 'session/prompt', params: { sessionId: 'sess', prompt: [{ type: 'text', text: '/compress' }] } });
+    // Another agent with no such command is not compacted from Trace.
+    const other = new AcpStream(() => {}, () => {}, { cwd: '/p' }, { ...AGENT, modes: {} }); expect(other.compact()).toBe(false);
+  });
   it('passes on a turn’s tokens and the session’s cost in dollars when the agent reports them, and nothing it did not say', () => {
     const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];
     const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p' }, { ...AGENT, modes: {} });

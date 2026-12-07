@@ -526,7 +526,7 @@ export class PtyManager {
       this.runs.set(request.sessionId, run); prepared = null;
       if (isSideConfig(request.config)) run.side = true;
       if (oneShot) run.oneShot = oneShot;
-      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, note: (bytes) => (held as unknown as NotedChat).note(bytes) } : undefined);
+      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, note: (bytes) => (held as unknown as NotedChat).note(bytes) } : undefined);
       else this.watchTerminal(run);
       // A side question is asked in Claude's plan mode (Codex's read-only sandbox), whatever the channel's permissions: it must not change the files the conversation it came from is working on.
       if (run.side) run.chat?.setReadOnly(true);
@@ -640,7 +640,7 @@ export class PtyManager {
       // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread. A Codex side chat's every
       // request is: its read-only sandbox runs what Codex counts as safe without asking, and asks about the rest (a command
       // it does not know, file changes, an MCP tool), which, allowed, might run outside that sandbox.
-      if (event.type === 'permission' && run.side && (isEdit(event) || run.session.engine === 'codex')) { run.chat?.answer(event.requestId, false); emit({ type: 'notice', text: `Trace declined ${event.toolName}: a side question reads the project but does not change it${isEdit(event) ? '' : ', so it runs only what Codex counts as safe'}.` }); return; }
+      if (event.type === 'permission' && run.side && (isEdit(event) || run.session.engine !== 'claude')) { run.chat?.answer(event.requestId, false); emit({ type: 'notice', text: `Trace declined ${event.toolName}: a side question reads the project but does not change it${isEdit(event) ? '' : ', so it runs only what Codex counts as safe'}.` }); return; }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.

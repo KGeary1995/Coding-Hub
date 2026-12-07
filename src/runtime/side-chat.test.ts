@@ -63,6 +63,20 @@ describe('a side question', () => {
     await closeAside(lead.id);
     expect(stops).toEqual([side.id]); expect(sideOf(lead.id)).toBeNull(); expect(useChatStore.getState().threads[side.id]).toBeUndefined();
   });
+  it('copies a Hermes chat’s ACP session (session/fork), read-only on its model, once the chat has one (docs/hermes.md)', async () => {
+    const base = chat(); const lead = { ...base, config: { engine: 'custom' as const, agentId: 'hermes', chat: true, permissions: 'full' as const, model: 'nous:openai/gpt-5.5', resumeId: 'local-abc' } };
+    useWorkspaceStore.setState({ sessions: [lead] }); const { starts } = host();
+    expect(canAskAside(lead, false)).toBe(true);
+    // Another custom agent, a Hermes terminal or a Hermes copy is not offered one.
+    expect(canAskAside({ ...lead, config: { ...lead.config, agentId: 'other' } }, false)).toBe(false); expect(canAskAside({ ...lead, config: { ...lead.config, chat: false } }, false)).toBe(false);
+    expect(canAskAside({ ...lead, config: { ...lead.config, forkOf: 'local-abc' } }, false)).toBe(false);
+    expect(await askAside(lead.id)).toBeNull();
+    expect(starts[0].config).toEqual({ engine: 'custom', agentId: 'hermes', chat: true, forkOf: 'local-abc', permissions: 'ask', model: 'nous:openai/gpt-5.5' });
+    expect(sideOf(lead.id)).toMatchObject({ engine: 'custom', status: 'running' });
+    await closeAside(lead.id);
+    // A chat whose session Trace does not know yet has nothing to copy.
+    useWorkspaceStore.setState({ sessions: [{ ...lead, config: { ...lead.config, resumeId: undefined } }] }); expect(await askAside(lead.id)).toMatch(/once .* has replied/); expect(starts).toHaveLength(1);
+  });
   it("copies the thread a Codex chat's usage names, read-only on its model and reasoning", async () => {
     const base = chat(); const lead = { ...base, config: { engine: 'codex' as const, chat: true, permissions: 'full' as const, model: 'gpt-6.2-sol', reasoningEffort: 'low' as const } };
     useWorkspaceStore.setState({ sessions: [lead] }); const { starts } = host();

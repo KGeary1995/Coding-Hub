@@ -42,6 +42,8 @@ describe('asking an agent for a handoff near its context limit', () => {
     expect(handoffSaved([note('claude', '2026-11-22T14:01:10Z')], 'claude', asked)).toBe(true);
     expect(handoffSaved([note('claude', '2026-11-22T13:20:00Z'), note('codex', '2026-11-22T14:01:10Z'), note('human', '2026-11-22T14:02:00Z')], 'claude', asked)).toBe(false);
     expect(handoffSaved([], 'codex', asked)).toBe(false);
+    // Hermes Agent writes through Trace's memory server as an author it picks: any agent's note since counts, the person's does not.
+    expect(handoffSaved([note('codex', '2026-11-22T14:01:10Z')], 'any', asked)).toBe(true); expect(handoffSaved([note('human', '2026-11-22T14:02:00Z')], 'any', asked)).toBe(false);
   });
   it('asks in one line, naming the tool and how full the context is', () => {
     const text = handoffRequest(84); expect(text).toContain('84%'); expect(text).toContain('write_handoff'); expect(text).not.toContain('\n');

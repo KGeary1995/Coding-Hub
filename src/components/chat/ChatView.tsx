@@ -13,6 +13,7 @@ import { IdleCompact } from './IdleCompact';
 import { lookOf, useAgentLook, useAgentStore } from '../../state/agent-store';
 import { channelToday } from '../../state/channel-state';
 import { useModelMention } from './MentionModels';
+import { HERMES_COMMANDS_NOTE, isHermesChat } from '../../../shared/hermes';
 import { agentsToSeatChecked, archiveFindings, forgetTable, hierarchyDetached, leadAnswers, reopenTable, seatAgents, TABLE_FULL, tableClosedFor, tableRequest } from '../../runtime/round-table';
 import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
@@ -275,7 +276,7 @@ export function ChatView({ session }: { session: Session }) {
         <button className="chat-icon" aria-label="Attach images" title="Attach images (or paste or drop them)" disabled={!running || Boolean(seatedAt)} onClick={() => file.current?.click()}><ImagePlus size={16} /></button>
         {!table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={channels >= MAX_CHANNELS ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || channels >= MAX_CHANNELS} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /></button>}
         {asideable && !side && <button className="chat-icon" aria-label="Side question" title={replied ? `Side question: ask ${agent} something about this conversation without adding it (or type /btw and the question)` : `Side questions start from the conversation so far: ask once ${agent} has replied`} disabled={!replied} onClick={() => void aside()}><MessageCircleQuestion size={16} /></button>}
-        {!seatedAt && isAgentConfig(session.config) && <select className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>
+        {!seatedAt && isAgentConfig(session.config) && <select className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${isHermesChat(session.config) ? ` ${HERMES_COMMANDS_NOTE}` : ''}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>
           {levelsFor(engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />

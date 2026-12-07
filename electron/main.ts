@@ -541,12 +541,14 @@ let customAgents: CustomAgents | null = null;
  */
 async function customLaunch(run: AgentRunningSession, config: CustomChannelConfig, base: Record<string, string>, prompt?: string) {
   if (!customAgents) throw new HubError('CUSTOM_AGENTS', 'Custom agents are unavailable: Trace’s storage could not be opened.');
+  if (config.forkOf && (!config.chat || config.resumeId)) throw new HubError('INVALID_FORK', 'A side chat is a chat of its own that starts from a copy of the conversation.');
   const { definition, executable } = await customAgents.launchable(config.agentId, base);
   return timed('launch-prepare', () => {
     hub?.rules.verifyLaunch(run.cwd);
     const servers: Record<string, McpServer> = {}; let instructions: string | null = null;
     // An ACP chat takes MCP servers in its protocol (every ACP agent must take stdio servers), whatever its terminal takes.
-    if (takesTools(definition) || config.chat) {
+    // A side question's copy (forkOf) gets neither shared memory nor the channel tools, as Claude's and Codex's do not.
+    if ((takesTools(definition) || config.chat) && !isSideConfig(config)) {
       const memory = autoMemory?.customMemory(run.cwd) ?? null; if (memory) { servers['coding-hub-memory'] = memory.server; instructions = memory.context; }
       const toolsUrl = channelTools.register(run.runId);
       if (toolsUrl) servers['trace-channels'] = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };

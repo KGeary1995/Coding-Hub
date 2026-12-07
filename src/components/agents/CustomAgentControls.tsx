@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { HERMES_COMMANDS_NOTE, hermesTerminalNote, isHermesConfig } from '../../../shared/hermes';
 import type { AgentConfig, CustomChannelConfig, PermissionLevel } from '../../../shared/types';
 import { validModel, validResumeId } from '../../../shared/agent-definition';
 import { permissionLevel } from '../../../shared/schemas';
@@ -37,7 +38,7 @@ export function CustomAgentControls({ config, directory = null, onChange }: { co
       <select aria-label={`${agent.look.name} permissions`} value={permissionLevel(config)} onChange={(event) => onChange({ ...config, permissions: event.target.value as PermissionLevel })}>
         {levelsFor('custom').map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
       </select>
-      <small className="ui-hint">{chat ? permissionHelp('custom', permissionLevel(config), true, agent.look.name) : `Starts ${agent.look.name} with the arguments its definition gives this level. Applies when the channel starts.`}</small>
+      <small className="ui-hint">{chat ? permissionHelp('custom', permissionLevel(config), true, agent.look.name) : `Starts ${agent.look.name} with the arguments its definition gives this level. Applies when the channel starts.`}{isHermesConfig(config) ? ` ${chat ? HERMES_COMMANDS_NOTE : hermesTerminalNote(permissionLevel(config)) ?? ''}` : ''}</small>
     </label>}
     {definition && !definition.permissions && !chat && <p className="control-note">This agent has no permission levels in Trace. It asks, or not, as its own settings say.</p>}
     {definition?.models && (chat ? definition.acp : definition.models.arg) && <label className="model-control ui-field">Model

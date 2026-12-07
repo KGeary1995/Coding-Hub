@@ -14,6 +14,19 @@ export const HERMES_NAME = 'Hermes';
 /** A channel of Hermes Agent: a custom agent channel whose agent is the ready-made `hermes`. */
 export const isHermesConfig = (config: ChannelConfig | null | undefined): boolean => config?.engine === 'custom' && config.agentId === HERMES_ID;
 export const isHermesChat = (config: ChannelConfig | null | undefined): boolean => isHermesConfig(config) && config?.engine === 'custom' && config.chat === true;
+/**
+ * What a Hermes terminal says at Ask and Allow edits (docs/hermes.md): `hermes chat` has no setting that asks before a file
+ * edit (Hermes Agent 0.23.6: its approvals are for commands it finds dangerous), so its terminal edits files at every
+ * level. Its chat asks before each edit (ACP's `default` mode), and Trace declines them at Ask. Null at Full access.
+ */
+export const hermesTerminalNote = (level: string | undefined) => level === 'full' ? null : `Hermes edits files without asking in a terminal, at ${level === 'edits' ? 'Allow edits' : 'Ask'} too: its terminal has no setting for that. To review edits first, use a Hermes chat (+ Channel → Hermes Agent chat), which asks before each one.`;
+/**
+ * What Hermes' chat does without asking, whatever the level (docs/hermes.md): shell commands its own check does not find
+ * dangerous. Hermes Agent 0.23.6's approvals (`approvals.mode`: manual, its default and strictest, smart or off) ask only
+ * for commands matching its dangerous patterns; no mode asks for every command, and no flag or environment variable sets
+ * one per launch (only its config.yaml, which Trace does not change).
+ */
+export const HERMES_COMMANDS_NOTE = 'Hermes runs shell commands it does not find dangerous without asking, at every level: its approvals ask only for commands it finds risky, and it has no stricter setting.';
 /** Its ACP command that compacts the conversation (listed in `available_commands_update`; answered by Hermes itself, with a model request of its own). */
 export const HERMES_COMPACT = 'compress';
 /**

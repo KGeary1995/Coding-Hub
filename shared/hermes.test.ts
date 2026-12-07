@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchModel, mentionName, modelMatchProblem, modelOptions, modelProvider, modelSeatName, typedMention } from './hermes';
+import { hermesTerminalNote, isHermesChat, isHermesConfig, matchModel, mentionName, modelMatchProblem, modelOptions, modelProvider, modelSeatName, typedMention } from './hermes';
 import { builtInRate, modelCore } from './model-prices';
 
 /** Part of the list Hermes Agent 0.23.6 offered over ACP on 2026-12-06 (96 models). */
@@ -39,6 +39,11 @@ describe('Hermes model names', () => {
     expect(modelOptions('', OFFERED, 3)).toEqual(OFFERED.slice(0, 3));
     for (const model of OFFERED) { const name = mentionName(model, OFFERED); expect(name).toMatch(/^[\p{L}\p{N}_.-]+$/u); expect(matchModel(name, OFFERED)).toEqual({ model }); }
     expect(mentionName('nous:anthropic/claude-opus-5.5', OFFERED)).toBe('claude-opus-5.5'); expect(mentionName('anthropic:claude-opus-5-5', OFFERED)).toBe('anthropic-claude-opus-5-5');
+  });
+  it('knows Hermes’ channels by the ready-made agent’s id, and says its terminal cannot ask before edits at Ask or Allow edits', () => {
+    const terminal = { engine: 'custom' as const, agentId: 'hermes', model: '' }; expect(isHermesConfig(terminal)).toBe(true); expect(isHermesChat(terminal)).toBe(false); expect(isHermesChat({ ...terminal, chat: true })).toBe(true);
+    expect(isHermesConfig({ ...terminal, agentId: 'hermes-2' })).toBe(false); expect(isHermesConfig({ engine: 'shell' })).toBe(false);
+    expect(hermesTerminalNote(undefined)).toMatch(/^Hermes edits files without asking in a terminal, at Ask too.*Hermes chat/); expect(hermesTerminalNote('edits')).toMatch(/at Allow edits too/); expect(hermesTerminalNote('full')).toBeNull();
   });
   it('names a seat by the model as typed', () => { expect(modelSeatName('Hermes', 'Opus-5.5')).toBe('Hermes · Opus 5.5'); });
 });

@@ -47,10 +47,12 @@ export interface AcpMcpServer { name: string; command: string; args: string[]; e
  *   accept-edits mode does this for Gemini.
  * - `allows`: at Allow edits, the other requests Trace answers itself (allow): for Gemini the safe commands and Trace's
  *   own tools that a Gemini terminal's settings allow (gemini-stream.ts).
+ * - `compactCommand`: the command (as the agent lists it) that compacts the conversation, sent as a prompt of `/<command>`
+ *   once listed: agy's `compact`; Hermes Agent's `compress` (docs/hermes.md).
  */
-export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
+export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
-export interface AcpOptions { cwd: string; model?: string; resumeId?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string }
+export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string }
 
 /**
  * A chat run over the Agent Client Protocol: JSON-RPC over the program's stdin and stdout, one message per line. Gemini
@@ -139,15 +141,17 @@ export class AcpStream implements ChatStream {
       if (response.error) return this.fail(`${name} did not start its session (${this.errorText(response)}).`);
       const capabilities = record(record(response.result).agentCapabilities);
       this.offers = this.agent.agy ? { load: true, images: true } : { load: capabilities.loadSession === true, images: record(capabilities.promptCapabilities).image === true };
+      // A side question (docs/hermes.md): a copy of the session, which the agent must offer (`sessionCapabilities.fork`); its usage is the copy's own turns.
+      const fork = this.options.forkOf; if (fork && (this.agent.agy || !('fork' in record(capabilities.sessionCapabilities)))) return this.fail(`${name} cannot copy a conversation, so it cannot answer a side question.`);
       // A saved conversation is loaded (the agent replays it as updates first, which no turn takes in), else a new one opened.
-      let resume = this.options.resumeId;
+      let resume = fork ? undefined : this.options.resumeId;
       if (resume && !this.offers.load) { this.emit({ type: 'notice', text: `${name} can't open an earlier conversation, so this is a new one.` }); resume = undefined; }
       if (resume) this.replay = [];
-      this.request(resume ? 'session/load' : 'session/new', { ...(resume ? { sessionId: resume } : {}), cwd: this.options.cwd, mcpServers: this.agent.mcpServers ?? [] }, (created) => {
+      this.request(fork ? 'session/fork' : resume ? 'session/load' : 'session/new', { ...(fork ? { sessionId: fork } : resume ? { sessionId: resume } : {}), cwd: this.options.cwd, mcpServers: this.agent.mcpServers ?? [] }, (created) => {
         const result = record(created.result); const sessionId = created.error ? '' : text(result.sessionId) || resume || '';
         const earlier = (this.replay ?? []).slice(-REPLAYED); this.replay = null;
         if (sessionId && earlier.length) this.emit({ type: 'history', messages: earlier, results: {} });
-        if (!sessionId) return this.fail(resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
+        if (!sessionId) return this.fail(fork ? `${name} could not copy this conversation (${this.errorText(created)}).` : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
         this.sessionId = sessionId; this.readConfig(result.configOptions);
         const models = record(result.models);
         // An agent with no `models` object whose config options name the model is set through that option (not agy, held to set_model as before).
@@ -243,7 +247,7 @@ export class AcpStream implements ChatStream {
    * input was smaller by the history). Sent before that list came, agy's model took it as a message, so only then; and
    * only for agy, the one agent it was checked with. Returns whether it was sent.
    */
-  compact() { if (!this.agent.agy || !this.commands.has('compact')) return false; this.send('/compact', []); return true; }
+  compact() { const command = this.agent.compactCommand ?? (this.agent.agy ? 'compact' : null); if (!command || !this.commands.has(command)) return false; this.send(`/${command}`, []); return true; }
   /** `shown`: the request was shown as an approval, so its end is said (one Trace answered itself never was). */
   answer(requestId: string, allow: boolean, _allowEdits = false, _answers?: Record<string, string>, _reason?: string, shown = true) {
     const pending = this.approvals.get(requestId); if (!pending) return false;
