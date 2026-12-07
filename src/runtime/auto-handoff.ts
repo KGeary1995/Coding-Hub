@@ -2,7 +2,7 @@ import type { Session } from '../../shared/types';
 import { isChatEngineConfig } from '../../shared/types';
 import { isHermesChat } from '../../shared/hermes';
 import type { RoundTableState } from '../../shared/chat';
-import { handoffRequest, type HubPreferences, type MemoryNote, type UsageRecord } from '../../shared/hub';
+import { handoffRequest, handoffTag, type HubPreferences, type MemoryNote, type UsageRecord } from '../../shared/hub';
 import { LIMIT_THRESHOLD, usageFor } from '../state/channel-state';
 import { hiddenSeats, leadOf, useWorkspaceStore } from '../state/workspace-store';
 import { hubCall, useHubStore } from '../state/hub-store';
@@ -37,7 +37,7 @@ export function handoffDue(session: Session, sessions: Session[], usage: UsageRe
 }
 const resting = (table: RoundTableState | null | undefined) => Boolean(table && table.kind !== 'hierarchy' && table.phase === 'idle' && table.waiting === undefined && !table.waitingImages?.length);
 
-export { handoffRequest };
+export { handoffRequest, handoffTag };
 
 /** Runs asked since their context last was under the limit. */
 const asked = new Set<string>();
@@ -51,15 +51,18 @@ const waiting = new Map<string, { at: number; turns: number; saved?: boolean }>(
 const compacting = new Set<string>();
 
 /** Whether that agent saved a note in the project's memory after it was asked (a few seconds' slack for clocks). */
-/** `any`: Hermes Agent (docs/hermes.md), which writes through Trace's memory server as an author it picks itself, so any agent's note counts. */
-export const handoffSaved = (notes: Pick<MemoryNote, 'author' | 'createdAt'>[], engine: 'claude' | 'codex' | 'gemini' | 'any', since: number) => notes.some((note) => (engine === 'any' ? note.author !== 'human' : note.author === engine) && new Date(note.createdAt).getTime() >= since - 5000);
+/**
+ * `tag`: Hermes Agent (docs/hermes.md), which writes through Trace's memory server as an author it picks itself: its note is
+ * the one whose title starts with the tag its request named (handoffTag), so another channel's note does not count.
+ */
+export const handoffSaved = (notes: Pick<MemoryNote, 'author' | 'createdAt' | 'title'>[], by: 'claude' | 'codex' | 'gemini' | { tag: string }, since: number) => notes.some((note) => (typeof by === 'object' ? note.author !== 'human' && note.title.trimStart().startsWith(by.tag) : note.author === by) && new Date(note.createdAt).getTime() >= since - 5000);
 /** Whether the run's agent has saved its handoff in its project's memory since `since` (false when that cannot be read). Gemini's key is always its folder's. */
 async function written(session: Session, since: number): Promise<boolean> {
   const directory = channelDirectory(session, useWorkspaceStore.getState().rootDirectory); const engine = session.config.engine;
   const hermes = isHermesChat(session.config); if (!directory || (engine !== 'claude' && engine !== 'codex' && engine !== 'gemini' && !hermes)) return false;
   try {
     const project = (isChatEngineConfig(session.config) ? session.config.memoryKey : undefined) ?? await hubCall<string>({ action: 'memory-key', directory });
-    return handoffSaved(await hubCall<MemoryNote[]>({ action: 'memory-list', project }), hermes ? 'any' : engine as 'claude' | 'codex' | 'gemini', since);
+    return handoffSaved(await hubCall<MemoryNote[]>({ action: 'memory-list', project }), hermes ? { tag: handoffTag(session.runId ?? '') } : engine as 'claude' | 'codex' | 'gemini', since);
   } catch { return false; }
 }
 
@@ -99,7 +102,7 @@ export async function askForHandoff(sessionId: string, wait = 1500): Promise<boo
   if (contextShare(usage) < LIMIT_THRESHOLD) { asked.delete(runId); waiting.delete(runId); settle(session, runId); return false; }
   if (await compactAfterHandoff(session, sessions)) return false;
   if (asked.has(runId) || !handoffDue(session, sessions, usage, useHubStore.getState().preferences)) return false;
-  asked.add(runId); waiting.set(runId, { at: Date.now(), turns: 0 }); const text = handoffRequest(Math.round(contextShare(usage) * 100));
+  asked.add(runId); waiting.set(runId, { at: Date.now(), turns: 0 }); const text = handoffRequest(Math.round(contextShare(usage) * 100), undefined, false, isHermesChat(session.config) ? handoffTag(runId) : undefined);
   if ((isChatEngineConfig(session.config) || isHermesChat(session.config)) && session.config.engine !== 'shell' && session.config.chat && window.codingHub) {
     const settles = !chatBusy(session.id); chatSent(session.id, text, []);
     const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId, text, images: [] }).catch(() => null);

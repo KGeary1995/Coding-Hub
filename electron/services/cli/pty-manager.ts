@@ -25,7 +25,7 @@ import { CHAT_ARGS, ClaudeStream, type ChatStream } from '../chat/claude-stream'
 import { CodexStream, type CodexThreadOptions } from '../chat/codex-stream';
 import { GeminiStream } from '../chat/gemini-stream';
 import { GEMINI_MEMORY_SERVER } from '../hub/gemini-plugin';
-import { handoffRequest } from '../../../shared/hub';
+import { handoffRequest, handoffTag } from '../../../shared/hub';
 import { AcpStream, type AcpAgent } from '../chat/acp-stream';
 import { isEdit, RoundTables, type TableHost } from '../chat/round-table';
 import { legacySeats, ReviewChains } from '../chat/review-chain';
@@ -869,7 +869,7 @@ export class PtyManager {
       // A seat's automatic handoff: only at a discussion table (a hierarchy's steps keep every seat's turns their own).
       if (!this.tables.leads(request.runId)) throw new HubError('TABLE_HANDOFF', 'Trace saves a seat\'s handoff by itself only at a discussion Round Table.');
       const seat = find(request.seat); if (seat.owner !== owner) throw new HubError('STALE_SESSION', 'Those chats are not in the same window.');
-      this.tables.aside(request.runId, request.seat.runId, request.action === 'table-handoff' ? handoffRequest(request.percent, seat.session.engine === 'gemini' ? GEMINI_MEMORY_SERVER : undefined, true) : null);
+      this.tables.aside(request.runId, request.seat.runId, request.action === 'table-handoff' ? handoffRequest(request.percent, seat.session.engine === 'gemini' ? GEMINI_MEMORY_SERVER : undefined, true, seat.agentId === HERMES_ID ? handoffTag(seat.session.runId) : undefined) : null);
     }
     else if (request.action === 'table-plan') this.chains.plan(request.runId, request.approve, request.note);
     else if (request.action === 'table-continue') this.chains.continue(request.runId, request.skipChallenge === true);
