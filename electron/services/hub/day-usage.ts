@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { localDay, LOG_DAYS, type DayUsage as DayUsageTotals, type LogDay, type LogUsage, type PriceRate, type UsageRecord } from '../../../shared/hub';
 import { forkStart, subagentLogsAsync, usageCost } from './telemetry';
+import { CLAUDE_SUBSCRIPTION_PROVIDER } from '../../../shared/model-prices';
 import { geminiUsageFiles, readGeminiRequests } from './gemini-usage';
 import { hermesDatabase, hermesStamp, readHermesUsage } from './hermes-usage';
 import { isCompressed, plainName, readRollout } from './rollouts';
@@ -72,6 +73,11 @@ export class DayUsage {
   private gemini = new Map<string, GeminiFile>(); private geminiReadAt = 0;
   /** Each Hermes usage row's running total as last counted (hermes-usage.ts), and when its database was last read. */
   private hermes = new Map<string, Tokens>(); private hermesReadAt = 0; private hermesStamp: number | null = null;
+  /**
+   * What a provider billed for Hermes' rows (`actual_cost_usd`): each row's running total as last counted, and the dollars
+   * by day and model (`#actual`, hermes-usage.ts billedModel), which price those tokens instead of a published rate.
+   */
+  private hermesActual = new Map<string, number>(); private hermesPaid = new Map<string, number>();
   /** Suggested replies' tokens by id, kept in a file of their own (`suggestion-usage.json` beside `file`): the logs never hold them, so reading those again must not lose them. */
   private suggested = new Map<string, Suggested>(); private suggestedLoaded = false;
   /** `geminiHome`: Gemini CLI's data folder (null: none, as in most tests). `hermesHome`: Hermes Agent's, read only while its agent is turned on here. */
@@ -90,7 +96,10 @@ export class DayUsage {
       const entry = (days[day] ??= {}); const total: LogDay = entry[engine] ??= { input: 0, output: 0, cached: 0, cacheWrite: 0, cost: null };
       // `input` is input outside the cache: Codex counts cached input inside its input, Claude reports it separately.
       total.input += engine === 'codex' ? Math.max(0, used.input - used.cached) : used.input; total.output += used.output; total.cached += used.cached; total.cacheWrite += used.cacheWrite;
-      const cost = usageCost({ engine, model, ...used } as UsageRecord, rates); if (cost !== null) total.cost = (total.cost ?? 0) + cost;
+      // Hermes' rows a provider billed cost what it billed (docs/hermes.md, Cost); unknown when that was not kept.
+      const cost = engine === 'hermes' && model.endsWith('#actual') ? this.hermesPaid.get(`${day}\n${model}`) ?? null : usageCost({ engine, model, ...used } as UsageRecord, rates); if (cost !== null) total.cost = (total.cost ?? 0) + cost;
+      // Hermes' turns on the Claude subscription: $0 here, and Usage says they draw on the Claude plan's limits.
+      if (engine === 'hermes' && CLAUDE_SUBSCRIPTION_PROVIDER.test(model)) total.claudePlan = (total.claudePlan ?? 0) + used.input + used.cacheWrite + used.output;
     }
     return { days, complete: this.complete && !this.reading };
   }
@@ -146,7 +155,7 @@ export class DayUsage {
     const used: Record<string, Record<string, number[]>> = {}; const hermesUsed: typeof used = {}; for (const [key, models] of this.used) (key.endsWith('\nhermes') ? hermesUsed : used)[key] = Object.fromEntries([...models].map(([model, value]) => [model, list(value)]));
     const seen: Record<string, (string | (string | number)[])[]> = {}; for (const [id, item] of this.seen) (seen[item.day] ??= []).push(item.tokens ? [id, item.model, ...list(item.tokens)] : id);
     // One name (saves run one at a time, and one Trace runs at a time), so a save cut short is overwritten by the next.
-    const text = JSON.stringify({ version: SAVED_VERSION, files, used, seen, gemini: Object.fromEntries([...this.gemini].map(([file, state]) => [file, { settled: state.settled, mtime: state.mtime, tail: state.tail ? { day: state.tail.day, model: state.tail.model, tokens: list(state.tail.tokens) } : null }])), hermesUsed, hermes: Object.fromEntries([...this.hermes].map(([key, value]) => [key, list(value)])) }); const target = this.file; const temporary = `${target}.tmp`;
+    const text = JSON.stringify({ version: SAVED_VERSION, files, used, seen, gemini: Object.fromEntries([...this.gemini].map(([file, state]) => [file, { settled: state.settled, mtime: state.mtime, tail: state.tail ? { day: state.tail.day, model: state.tail.model, tokens: list(state.tail.tokens) } : null }])), hermesUsed, hermes: Object.fromEntries([...this.hermes].map(([key, value]) => [key, list(value)])), hermesActual: Object.fromEntries(this.hermesActual), hermesPaid: Object.fromEntries(this.hermesPaid) }); const target = this.file; const temporary = `${target}.tmp`;
     const extra = this.suggestedDirty ? { file: this.suggestedFile()!, text: JSON.stringify({ version: 1, suggested: Object.fromEntries([...this.suggested].map(([id, item]) => [id, { ...item, tokens: list(item.tokens) }])) }) } : null;
     this.dirty = false; this.suggestedDirty = false; this.savedAt = Date.now();
     const replace = async (file: string, content: string) => { await fs.promises.writeFile(`${file}.tmp`, content, { mode: 0o600 }); await fs.promises.rename(`${file}.tmp`, file); };
@@ -170,6 +179,7 @@ export class DayUsage {
     }
     for (const [id, item] of this.seen) if (item.day < oldest) { this.seen.delete(id); this.dirty = true; }
     for (const key of this.used.keys()) if (key.split('\n')[0] < oldest) { this.used.delete(key); this.dirty = true; }
+    for (const key of this.hermesPaid.keys()) if (key.split('\n')[0] < oldest) { this.hermesPaid.delete(key); this.dirty = true; }
     for (const [id, item] of this.suggested) if (item.day < oldest) { this.suggested.delete(id); this.dirty = true; this.suggestedDirty = true; }
     const caughtUp = !this.complete; this.complete = true;
     if (this.dirty && (caughtUp || Date.now() - this.savedAt >= SAVE_EVERY)) await this.save();
@@ -185,10 +195,14 @@ export class DayUsage {
       // Absent in a file saved before Hermes' usage was read: its rows are then read from their start.
       for (const [key, models] of Object.entries((saved.hermesUsed ?? {}) as Record<string, Record<string, unknown>>)) { if (!/^\d{4}-\d{2}-\d{2}\nhermes$/.test(key)) throw new Error('Not a day.'); this.used.set(key, new Map(Object.entries(models).map(([model, value]) => [model, tokens(value)]))); }
       for (const [key, value] of Object.entries((saved.hermes ?? {}) as Record<string, unknown>)) this.hermes.set(key, tokens(value));
+      // Absent before billed dollars were kept: nothing was counted as billed then.
+      const dollars = (value: unknown) => { if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Not dollars.'); return value; };
+      for (const [key, value] of Object.entries((saved.hermesActual ?? {}) as Record<string, unknown>)) this.hermesActual.set(key, dollars(value));
+      for (const [key, value] of Object.entries((saved.hermesPaid ?? {}) as Record<string, unknown>)) this.hermesPaid.set(key, dollars(value));
       for (const [day, ids] of Object.entries(saved.seen as Record<string, unknown>)) { if (!Array.isArray(ids)) throw new Error('Not ids.'); for (const id of ids) { if (typeof id === 'string') this.seen.set(id, { day, model: '', tokens: null }); else if (Array.isArray(id) && typeof id[0] === 'string' && typeof id[1] === 'string') this.seen.set(id[0], { day, model: id[1], tokens: tokens(id.slice(2)) }); } }
       // Absent in a file saved before Gemini CLI's usage was read: its conversations are then read from their start.
       for (const [file, state] of Object.entries((saved.gemini ?? {}) as Record<string, Json>)) { if (count(state.settled) !== state.settled || typeof state.mtime !== 'number') throw new Error('Not a conversation.'); this.gemini.set(file, { settled: state.settled, mtime: state.mtime, tail: state.tail ? { day: String(state.tail.day), model: String(state.tail.model), tokens: tokens(state.tail.tokens) } : null }); }
-    } catch { this.files.clear(); this.used.clear(); this.seen.clear(); this.gemini.clear(); this.hermes.clear(); }
+    } catch { this.files.clear(); this.used.clear(); this.seen.clear(); this.gemini.clear(); this.hermes.clear(); this.hermesActual.clear(); this.hermesPaid.clear(); }
   }
   /**
    * Gemini CLI's requests since the last look, from the conversation files that changed (terminal channels and Round
@@ -230,15 +244,19 @@ export class DayUsage {
     await new Promise((resolve) => setImmediate(resolve));
     const rows = readHermesUsage(file, Math.floor(since / 1000)); if (!rows) return; this.hermesStamp = stamp;
     for (const row of rows) {
+      const day = localDay(new Date((row.at || Date.now() / 1000) * 1000));
+      // Billed dollars count what they gained, as tokens do (an actual cost alone is no usage to Hermes, so it may come apart).
+      const billed = row.actual - (this.hermesActual.get(row.key) ?? 0);
+      if (billed > 0) { this.hermesActual.set(row.key, row.actual); this.dirty = true; if (day >= oldest && row.model.endsWith('#actual')) { const key = `${day}\n${row.model}`; this.hermesPaid.set(key, (this.hermesPaid.get(key) ?? 0) + billed); } }
       const before = this.hermes.get(row.key) ?? zero(); const now = { input: row.input, output: row.output, cached: row.cached, cacheWrite: row.cacheWrite };
       const gained = { input: Math.max(0, now.input - before.input), output: Math.max(0, now.output - before.output), cached: Math.max(0, now.cached - before.cached), cacheWrite: Math.max(0, now.cacheWrite - before.cacheWrite) };
       if (!gained.input && !gained.output && !gained.cached && !gained.cacheWrite) continue;
       // Never lower: a row Hermes wrote again smaller does not count its earlier tokens twice.
       this.hermes.delete(row.key); this.hermes.set(row.key, { input: Math.max(now.input, before.input), output: Math.max(now.output, before.output), cached: Math.max(now.cached, before.cached), cacheWrite: Math.max(now.cacheWrite, before.cacheWrite) }); this.dirty = true;
-      const day = localDay(new Date((row.at || Date.now() / 1000) * 1000)); if (day >= oldest) this.add(day, 'hermes', row.model, gained);
+      if (day >= oldest) this.add(day, 'hermes', row.model, gained);
     }
     // The rows seen longest ago go first (a Map keeps the order rows were last counted in).
-    for (const key of this.hermes.keys()) { if (this.hermes.size <= HERMES_ROWS) break; this.hermes.delete(key); }
+    for (const key of this.hermes.keys()) { if (this.hermes.size <= HERMES_ROWS) break; this.hermes.delete(key); this.hermesActual.delete(key); }
   }
   private add(day: string, engine: AnyEngine, model: string, tokens: Tokens) {
     const key = `${day}\n${engine}`; let models = this.used.get(key); if (!models) { models = new Map(); this.used.set(key, models); }

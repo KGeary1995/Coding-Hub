@@ -69,6 +69,6 @@ export function buildAcpLaunch(input: { definition: AgentDefinition; config: Cus
   const env: Record<string, string> = { ...definition.env };
   if (input.instructions && definition.instructions && 'env' in definition.instructions) env[definition.instructions.env] = input.instructions;
   const mcpServers = Object.entries(input.servers).map(([name, server]) => ({ name, command: server.command, args: server.args, env: Object.entries(server.env).map(([key, value]) => ({ name: key, value })) }));
-  // Hermes Agent (docs/hermes.md) compacts with its own `/compress` command, which it lists over ACP.
-  return { args: [...definition.acp.args], env, agent: { name: definition.name, prefix: 'acp', modes: { ...definition.acp.modes }, allowEdits: true, mcpServers, ...(definition.id === HERMES_ID ? { compactCommand: HERMES_COMPACT } : {}) } };
+  // Hermes Agent (docs/hermes.md) compacts with its own `/compress` command, which it lists over ACP, and reports its session's counters as a turn's usage.
+  return { args: [...definition.acp.args], env, agent: { name: definition.name, prefix: 'acp', modes: { ...definition.acp.modes }, allowEdits: true, mcpServers, ...(definition.id === HERMES_ID ? { compactCommand: HERMES_COMPACT, cumulativeUsage: true } : {}) } };
 }

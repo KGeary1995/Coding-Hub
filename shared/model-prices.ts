@@ -75,6 +75,21 @@ export function modelCore(model: string): string {
   const core = model.trim().replace(/^[a-z][a-z0-9-]*:(?=.)/i, ''); const name = core.slice(core.lastIndexOf('/') + 1);
   return name.replace(/^(?:us|eu|apac|global|jp|au)\./i, '').replace(/^(?:anthropic|openai|amazon|meta|deepseek|mistral|cohere|google|qwen)\./i, '').replace(/-v\d+(?::\d+)?$/i, '');
 }
+/**
+ * Hermes Agent's provider that runs turns on a Claude Pro or Max subscription through the Claude Code CLI (plugin
+ * `claude-subscription-directsdk`, its provider named `claude-subscription-directsdk-experimental` in Hermes' model IDs;
+ * docs/hermes.md, Cost). Its turns are billed to that subscription, the same account as Trace's own Claude meter.
+ */
+export const CLAUDE_SUBSCRIPTION_PROVIDER = /^claude-subscription-directsdk[\w-]*:/i;
+/**
+ * A Hermes model ID whose use a subscription includes, so it is never priced at API rates: the Claude subscription
+ * provider, OpenAI Codex (Hermes' own pricing counts its route as `subscription_included`, agent/usage_pricing.py), and a
+ * usage row Hermes marked so itself (`billing_mode` `subscription_included` or `cost_status` `included`: the day's
+ * totals name it with `#included`, hermes-usage.ts).
+ */
+export const hermesIncluded = (model: string) => CLAUDE_SUBSCRIPTION_PROVIDER.test(model.trim()) || /^openai-codex:/i.test(model.trim()) || model.endsWith('#included');
+/** A Hermes model as a person reads it: the Claude subscription provider's turns as "Claude subscription via Hermes". */
+export const hermesModelName = (model: string) => { const plain = model.replace(/#(included|actual)$/, ''); return CLAUDE_SUBSCRIPTION_PROVIDER.test(plain) ? `Claude subscription via Hermes · ${plain.replace(CLAUDE_SUBSCRIPTION_PROVIDER, '')}` : plain; };
 const lookup = (base: string) => published.get(base) ?? published.get(base.replace(/-1m$/, '')) ?? published.get(geminiModel(base));
 /** The published price of a model, also when it is named the way Hermes names it (modelCore). */
 export function builtInRate(model: string): PriceRate | undefined { const rate = lookup(baseModel(model)); if (rate) return rate; const core = modelCore(model); return core !== model.trim() ? lookup(baseModel(core)) : undefined; }

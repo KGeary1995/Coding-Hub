@@ -126,5 +126,7 @@ export interface DayUsage { day: string; claude: number; codex: number; gemini?:
 /** How many local days of the CLIs' logs are kept: the Usage screen's longest window and the one before it. */
 export const LOG_DAYS = 60;
 /** One engine's usage on one day from the CLIs' logs; `input` is input outside the cache. */
-export interface LogDay { input: number; output: number; cached: number; cacheWrite: number; cost: number | null }
+export interface LogDay { input: number; output: number; cached: number; cacheWrite: number; cost: number | null;
+  /** Hermes' tokens (input, cache writes and output) on the Claude subscription through Hermes: in its totals at no cost, drawing on the Claude plan's limits (docs/hermes.md, Cost). */
+  claudePlan?: number }
 export interface LogUsage { days: Record<string, { claude?: LogDay; codex?: LogDay; gemini?: LogDay; hermes?: LogDay }>; complete: boolean }

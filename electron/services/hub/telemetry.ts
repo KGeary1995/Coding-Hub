@@ -6,7 +6,7 @@ import type { CLIEngineConfig } from '../../../shared/types';
 import { timed } from '../storage/host-health';
 import type { BuiltInRunningSession, EngineInfo } from '../../../shared/ipc';
 import { localDay, newTokens, type UsageRecord, type PriceRate } from '../../../shared/hub';
-import { baseModel, builtInRate } from '../../../shared/model-prices';
+import { baseModel, builtInRate, hermesIncluded } from '../../../shared/model-prices';
 import { readGeminiRequests } from './gemini-usage';
 import { HERMES_ID } from '../../../shared/hermes';
 import { isCompressed, plainName, readRolloutSync } from './rollouts';
@@ -124,7 +124,13 @@ export function rateFor(model: string, rates: PriceRate[]): PriceRate | undefine
   const base = baseModel(model);
   return rates.find((r) => r.model === model) ?? (base ? rates.find((r) => baseModel(r.model) === base) : undefined) ?? builtInRate(model);
 }
+/**
+ * What tokens cost at the model's rate. A Hermes model a subscription includes (hermesIncluded: the Claude subscription
+ * through Hermes, OpenAI Codex, or a row Hermes marked included) costs nothing: it is not billed by the token, and its
+ * API price would be spend that never happened (docs/hermes.md, Cost).
+ */
 export function usageCost(usage: UsageRecord, rates: PriceRate[]): number | null {
+  if (usage.engine === 'hermes' && hermesIncluded(usage.model)) return 0;
   const rate = rateFor(usage.model, rates); if (!rate) return null;
   const input = usage.engine === 'codex' ? Math.max(0, usage.input - usage.cached) : usage.input;
   return (input * rate.input + usage.output * rate.output + usage.cached * rate.cacheRead + usage.cacheWrite * rate.cacheWrite) / 1000000;
