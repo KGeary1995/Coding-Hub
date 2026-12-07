@@ -318,8 +318,9 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   Claude Code's print mode and `codex exec` decline what they would have asked (not verified live, section 11), and the
   run record says so.
 - **Untrusted input:** an event's text (an issue, a comment, a webhook body) is fenced in the routine message as
-  `<untrusted>` with a line saying it is data, not instructions. This lowers prompt injection; it does not prevent it,
-  which is why routines default to Ask.
+  `<untrusted>` with a line saying it is data, not instructions. Its `&`, `<` and `>` are written as `&amp;`, `&lt;` and
+  `&gt;` (`fenced`, `shared/bots.ts`), so no tag in it, however nested or spelled, can close the fence. This lowers
+  prompt injection; it does not prevent it, which is why routines default to Ask.
 - **Every run is logged** in the run records, including skipped, held, missed and limited ones.
 - **One switch pauses everything:** `pausedAll` (Bots page, phone). Queued runs are dropped and recorded `skipped`;
   running ones finish. The runner's table is resent with every routine paused.
