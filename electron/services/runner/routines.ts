@@ -14,6 +14,12 @@ export interface RunnerRoutine {
   id: string; botId: string; cron: string; timezone: string; checkedAt: string; paused?: boolean; pausedUntil?: string;
   /** Runs this bot may still make today, as Trace counted them when it sent the table. */
   runsLeft: number; minutesPerRun: number; spawn: SpawnRequest;
+  /**
+   * The bot's runs a day, and the day `runsLeft` was counted for (this computer's, as `Date.toDateString` says it, as
+   * Trace counts it): on a later day the runner starts again from `runsPerDay`. A table from a Trace before them has
+   * neither, and its count is kept as it was.
+   */
+  runsPerDay?: number; day?: string;
 }
 /** A run the runner started while Trace was away. `checkedAt`: the routine's, for Trace's records. `missed`: from a runner before runs always caught up. */
 export interface FiredRun {
@@ -71,8 +77,10 @@ export class RunnerRoutines {
   private run(routine: RunnerRoutine, at: Date) {
     const id = randomUUID(); const record: FiredRun = { id, routineId: routine.id, botId: routine.botId, at: at.toISOString(), checkedAt: routine.checkedAt, startedAt: this.now().toISOString() };
     this.records.set(id, record);
-    // The bot's budget for the day, as Trace counted it; the runner's own runs come off it.
-    if (routine.runsLeft <= 0) { record.endedAt = record.startedAt; record.error = 'Skipped: the bot had used its runs for the day.'; return; }
+    // The bot's budget for the day, as Trace counted it; the runner's own runs come off it, and a new day starts it again.
+    this.newDay(routine.botId);
+    // Skipped, not caught up later: its time was dealt with, as Trace records a run past the budget (docs/bots.md, section 2).
+    if (routine.runsLeft <= 0) { delete record.startedAt; record.endedAt = this.now().toISOString(); record.error = 'Skipped: the bot had used its runs for the day.'; return; }
     for (const other of this.table.values()) if (other.botId === routine.botId) other.runsLeft--;
     let pty: RunnerPty;
     try { pty = this.deps.spawn({ ...routine.spawn, id, pipe: true }); } catch (error) { record.endedAt = this.now().toISOString(); record.error = `Did not start: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500); return; }
@@ -93,6 +101,12 @@ export class RunnerRoutines {
       }
       this.pump(); this.deps.ended?.();
     });
+  }
+
+  /** On a day after the one Trace counted for, each of the bot's routines starts again from the bot's runs a day. */
+  private newDay(botId: string) {
+    const day = this.now().toDateString();
+    for (const routine of this.table.values()) if (routine.botId === botId && routine.runsPerDay !== undefined && routine.day !== undefined && routine.day !== day) { routine.runsLeft = routine.runsPerDay; routine.day = day; }
   }
 
   /** The runs made while Trace was away; running ones are listed too, and again until they end and are forgotten. */

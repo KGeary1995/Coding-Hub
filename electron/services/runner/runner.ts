@@ -183,6 +183,7 @@ function routineShape(value: unknown): value is RunnerRoutine {
   if (!value || typeof value !== 'object') return false; const item = value as RunnerRoutine; const spawn = item.spawn as RunnerRoutine['spawn'] | undefined;
   if (!spawn || typeof spawn !== 'object') return false;
   return typeof item.id === 'string' && typeof item.botId === 'string' && typeof item.cron === 'string' && typeof item.timezone === 'string' && typeof item.checkedAt === 'string' && Number.isFinite(item.runsLeft) && Number.isFinite(item.minutesPerRun) && item.minutesPerRun > 0
+    && (item.runsPerDay === undefined || Number.isFinite(item.runsPerDay)) && (item.day === undefined || typeof item.day === 'string')
     && typeof spawn.file === 'string' && Array.isArray(spawn.args) && spawn.args.every((arg) => typeof arg === 'string') && typeof spawn.cwd === 'string' && Boolean(spawn.env) && typeof spawn.env === 'object' && (spawn.stdin === undefined || typeof spawn.stdin === 'string');
 }
 function safeJson<T>(frame: Frame): T | null { try { const value = json<T>(frame); return value && typeof value === 'object' ? value : null; } catch { return null; } }

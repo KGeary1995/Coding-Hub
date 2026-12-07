@@ -66,6 +66,20 @@ describe('the runner’s bot routines', () => {
     expect(ptys).toHaveLength(0); expect(clock.fired()[0].error).toMatch(/runs for the day/);
   });
 
+  it('starts the bot’s runs for the day again on the next day, for every routine of the bot', () => {
+    // Trace counted 6 December (this computer's day): one run left, shared by the bot's two routines.
+    const now = { value: new Date(2026, 11, 6, 8, 0, 20) }; const { clock, ptys, requests } = routines(now);
+    const day = now.value.toDateString(); const daily = (id: string) => routine({ id, cron: '0 8 * * *', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, runsLeft: 1, runsPerDay: 2, day, checkedAt: new Date(2026, 11, 6, 7).toISOString() });
+    clock.set([daily('r1'), daily('r2')]); clock.tick(); ptys[0].end(0);
+    expect(requests).toHaveLength(1); expect(clock.fired()[1]).toMatchObject({ routineId: 'r2', error: 'Skipped: the bot had used its runs for the day.' }); expect(clock.fired()[1].startedAt).toBeUndefined();
+    // The next morning, with no new table from Trace: both run again (two runs a day).
+    now.value = new Date(2026, 11, 7, 8, 0, 20); clock.tick(); ptys[1].end(0);
+    expect(requests).toHaveLength(3); expect(clock.fired().slice(2).map((run) => run.error)).toEqual([undefined, undefined]);
+    // A table from an older Trace (no runsPerDay) keeps its count as it was.
+    clock.set([routine({ id: 'r3', botId: 'b9', runsLeft: 0, checkedAt: new Date(2026, 11, 7, 7).toISOString(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })]); now.value = new Date(2026, 11, 8, 8, 0, 20); clock.tick();
+    expect(requests).toHaveLength(3);
+  });
+
   it('stops everything on Stop all channels and quit: the table, what waits and the runs going', async () => {
     const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now);
     clock.set([routine(), routine({ id: 'r2' })]); clock.tick(); expect(ptys).toHaveLength(1);

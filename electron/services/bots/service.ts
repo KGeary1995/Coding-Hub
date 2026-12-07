@@ -371,7 +371,7 @@ export class BotService {
       const used = this.store.runs(bot.id).filter((run) => sameDay(run.startedAt, today)).length;
       for (const routine of bot.routines) {
         const spawn = this.spawns.get(routine.id); if (!spawn || routine.trigger.kind !== 'schedule') continue;
-        table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || bot.paused || data.pausedAll, runsLeft: Math.max(0, bot.budgets.runsPerDay - used), minutesPerRun: bot.budgets.minutesPerRun, spawn });
+        table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || bot.paused || data.pausedAll, runsLeft: Math.max(0, bot.budgets.runsPerDay - used), runsPerDay: bot.budgets.runsPerDay, day: today.toDateString(), minutesPerRun: bot.budgets.minutesPerRun, spawn });
       }
     }
     return table;

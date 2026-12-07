@@ -45,7 +45,7 @@ or a CLI's configuration is written. At most 20 bots, 20 routines each.
 | `apps` | `{ name, url }` remote MCP servers (https only), up to 10 | GrokBot's `apps`. Claude Code bots get them in `--mcp-config` (`type: http`); other engines in this release: listed in the prompt only, not connected (section 11) |
 | `permissions` | `ask`, `edits` or `full` | the bot chat's level, as any channel's |
 | `routineLevel` | `ask`, `edits` or `full`, never above `permissions` | the level unattended routine runs start at; `ask` unless changed. The host refuses a save that would raise it above `permissions`, and lowers it when `permissions` is lowered |
-| `budgets` | `runsPerDay` (1 to 200, default 24), `minutesPerRun` (1 to 120, default 30) | a routine past `runsPerDay` runs on this computer's day is recorded `skipped` (the runner counts down from what Trace counted when it last sent its table); a fresh run past `minutesPerRun` is stopped, and a chat run that has no reply by then is recorded failed and the chat left as it is. Token and cost budgets: later (section 11) |
+| `budgets` | `runsPerDay` (1 to 200, default 24), `minutesPerRun` (1 to 120, default 30) | a routine past `runsPerDay` runs on this computer's day is recorded `skipped`, not caught up later (the runner counts down from what Trace counted when it last sent its table, and starts again from `runsPerDay` on each later day of this computer's, `RunnerRoutine.day`); a fresh run past `minutesPerRun` is stopped, and a chat run that has no reply by then is recorded failed and the chat left as it is. Token and cost budgets: later (section 11) |
 | `chatSessionId` | UUID | the session id of the bot's chat channel (section 3) |
 | `paused` | the bot's own switch | |
 
@@ -164,7 +164,8 @@ The runner (background-runner.md) is byte-only by design: no agent logic, no set
 runner never builds a launch. While Trace is connected **Trace** owns the clock (`BotScheduler` in Trace, `tick` every
 30 s). Trace gives the runner, on every change and when it connects, a table of the routines it may run while Trace is
 away (`RunnerRoutine`): the cron and time zone, `checkedAt`, the bot id, `minutesPerRun`, and a **sealed spawn** Trace
-prepared (program, arguments with the message and the bot's prompt, environment, folder) for the `fresh` run. The
+prepared (program, arguments with the message and the bot's prompt, environment, folder) for the `fresh` run, and the
+bot's runs left today with its runs a day and the day they were counted for. The
 runner's part (`runner/routines.ts`, with `shared/cron.ts` added to the kit) only:
 
 1. ticks every 30 s **while no Trace is connected**;

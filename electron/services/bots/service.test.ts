@@ -150,7 +150,7 @@ describe('BotService', () => {
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
     await service.tick();
-    expect(runner.table).toHaveLength(1); expect(runner.table![0]).toMatchObject({ id: routine.id, cron: '0 8 * * *', timezone: 'America/New_York', runsLeft: 24, spawn: { file: 'claude', pipe: true } });
+    expect(runner.table).toHaveLength(1); expect(runner.table![0]).toMatchObject({ id: routine.id, cron: '0 8 * * *', timezone: 'America/New_York', runsLeft: 24, runsPerDay: 24, day: clock.now.toDateString(), spawn: { file: 'claude', pipe: true } });
     expect(runner.table![0].spawn.args).toEqual(expect.arrayContaining(['-p', '--output-format', 'json', '--append-system-prompt']));
     expect(runner.table![0].spawn.stdin).toMatch(/while Trace was closed/);
     // Trace was away at 08:00 New York; the runner ran it.
