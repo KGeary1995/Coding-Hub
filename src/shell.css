@@ -28,7 +28,7 @@
 /* The tabs take the bar's whole height, so the chosen one's line lies along its foot. The side padding leaves room for a
    tab's focus ring inside the box that scrolls; the ring is drawn inside a tab's edge (below), where this box clips. */
 .tr-topbar > .tr-tabs { flex: 0 1 auto; align-self: stretch; min-width: 0; margin: 0 -4px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; }
-.tr-wordmark { display: flex; align-items: center; gap: 8px; margin-right: 4px; border-radius: var(--tr-r-small); color: var(--tr-fg-strong); font: 700 15px/20px var(--tr-font-display); letter-spacing: -.01em; }
+.tr-wordmark { display: flex; align-items: center; gap: 8px; margin-right: 4px; border-radius: var(--tr-r-small); color: var(--tr-fg-strong); font: 700 15px/20px var(--tr-font-display); }
 .tr-wordmark:hover { text-decoration: none; }
 /* The keycap: Claude amber on a darker lip, as in the app icon. */
 .tr-keycap { flex: none; }

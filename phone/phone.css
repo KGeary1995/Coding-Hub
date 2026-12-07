@@ -115,7 +115,7 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 .link.on { color: var(--tr-fg-muted); } .link.on::before { background: var(--tr-success); }
 .bar:has(> .icon) .link { width: 8px; overflow: hidden; gap: 16px; }
 .bar > button.quiet { min-height: 44px; padding: 0 12px; }
-.mark { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/20px var(--tr-font-display); letter-spacing: -.01em; color: var(--tr-fg-strong); }
+.mark { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/20px var(--tr-font-display); color: var(--tr-fg-strong); }
 .mark svg { flex: none; }
 .mark-face { fill: var(--tr-ch-claude); } .mark-lip { fill: color-mix(in srgb, var(--tr-ch-claude) 70%, var(--tr-on-light)); }
 .mark.big { gap: 12px; margin-bottom: 24px; font-size: 18px; } .mark.big svg { width: 32px; height: 32px; }
