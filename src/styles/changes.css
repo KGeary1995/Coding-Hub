@@ -33,7 +33,7 @@
 
 /* The browser card: a list at the left, the code or diff at the right on the terminal well. */
 .repository-workbench { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); padding: 0; overflow: hidden; }
-.repository-sidebar { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--tr-line); }
+.repository-sidebar { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--tr-line-faint); }
 .repository-sidebar > header { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 16px; border-bottom: 1px solid var(--tr-line-faint); }
 .repository-sidebar > header > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-sidebar > header small { color: var(--tr-fg-dim); }
@@ -191,7 +191,7 @@
   .tr-delivery-scroll { overflow-y: visible; }
   /* History: the commit list above the chosen commit, each with the width for its text. */
   .repository-workbench.commit-workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
-  .commit-list { border-right: 0; border-bottom: 1px solid var(--tr-line); }
+  .commit-list { border-right: 0; border-bottom: 1px solid var(--tr-line-faint); }
 }
 
 /* The workspace explorer beside the tiles; over them in a narrow window. */

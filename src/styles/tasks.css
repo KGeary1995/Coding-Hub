@@ -20,7 +20,8 @@
 .task-column .ui-card-head { margin-bottom: 0; }
 .task-column-hint { margin: -8px 0 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .task-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; cursor: grab; }
-.task-card.warned { border-color: var(--tr-danger); }
+/* A task with a warning: the danger colour along its card's left edge, as a failed channel's tile has. */
+.task-card.warned { box-shadow: inset var(--tr-edge) 0 0 var(--tr-danger); }
 .task-title { font: var(--tr-t-heading); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
 .task-badges { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .task-badges .ui-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

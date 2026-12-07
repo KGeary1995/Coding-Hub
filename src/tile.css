@@ -18,29 +18,37 @@
    its top reaches (a waiting channel's request strip): the controls row's height, then on to the end of the terminal line that height falls in, so a line is
    covered whole or not at all. --tr-term-row is one line's height, which SessionTile measures (useTerminalRow); until
    then the cover is the row's own height. */
-.session-tile.tr-tile { --ch: var(--tr-ch-codex); --term-top: 12px; --term-cover: calc(round(up, var(--tr-tile-detail-h) - var(--term-top), var(--tr-term-row, 1px)) + var(--term-top)); position: relative; border: 1px solid var(--tr-tile-border); border-radius: var(--tr-r-tile); background: var(--tr-card); box-shadow: var(--tr-shadow-card); transition: border-color var(--tr-d-fast) var(--tr-ease), box-shadow var(--tr-d-fast) var(--tr-ease); }
+.session-tile.tr-tile { --ch: var(--tr-ch-codex); --edge: var(--tr-edge-idle); --tile-edge: inset var(--tr-edge) 0 0 var(--edge); --term-top: 12px; --term-cover: calc(round(up, var(--tr-tile-detail-h) - var(--term-top), var(--tr-term-row, 1px)) + var(--term-top)); position: relative; border: 1px solid var(--tr-tile-border); border-radius: var(--tr-r-tile); background: var(--tr-card); box-shadow: var(--tile-edge); transition: border-color var(--tr-d-fast) var(--tr-ease), box-shadow var(--tr-d-fast) var(--tr-ease); }
 .session-tile.tr-tile.claude { --ch: var(--tr-ch-claude); }
 .session-tile.tr-tile.gemini { --ch: var(--tr-ch-gemini); }
 .session-tile.tr-tile.custom { --ch: var(--tr-ch-custom); }
 .session-tile.tr-tile.shell { --ch: var(--tr-ch-shell); }
+/* The state edge: the tile's left edge in its state's colour (with the word in the header, how a tile says its state;
+   docs/design/midnight/README.md, section 5). Idle and starting keep the quiet --tr-edge-idle. */
+.session-tile.tr-tile.state-working { --edge: var(--ch); }
+.session-tile.tr-tile.state-waiting { --edge: var(--tr-st-waiting); }
+.session-tile.tr-tile.state-finished { --edge: var(--tr-st-finished); }
+.session-tile.tr-tile.state-done { --edge: var(--tr-st-done); }
+.session-tile.tr-tile.state-failed { --edge: var(--tr-st-failed); }
+.session-tile.tr-tile.state-limit { --edge: var(--tr-st-limit); }
 /* Selected or focused: an accent frame and glow. Needs you: both in the waiting colour. Failed: a red frame. The
    accent is solid, as those two are: the tinted line (2.2:1 on the window) would be dimmer than a tile's own frame. */
-.session-tile.tr-tile:focus-within, .session-tile.tr-tile.selected { border-color: var(--tr-accent); box-shadow: var(--tr-shadow-card), var(--tr-glow-accent); }
+.session-tile.tr-tile:focus-within, .session-tile.tr-tile.selected { border-color: var(--tr-accent); box-shadow: var(--tile-edge), var(--tr-glow-accent); }
 /* With higher contrast every frame is --tr-line-strong, so the focused one is lighter still; a waiting or failed frame keeps its colour. */
 :where([data-contrast="high"]) .session-tile.tr-tile:focus-within, :where([data-contrast="high"]) .session-tile.tr-tile.selected { border-color: var(--tr-fg-strong); }
 /* The ring is drawn on the tile's own edge, not 2 px outside it: there the grid's scroll box cut it off on the outer sides. */
 .session-tile.tr-tile:focus-visible { outline: var(--tr-focus); outline-offset: -2px; }
-.session-tile.tr-tile.state-waiting { border-color: var(--tr-st-waiting); box-shadow: var(--tr-shadow-card), var(--tr-glow-waiting); }
-.session-tile.tr-tile.state-failed { border-color: var(--tr-st-failed); box-shadow: var(--tr-shadow-card); }
+.session-tile.tr-tile.state-waiting { border-color: var(--tr-st-waiting); box-shadow: var(--tile-edge), var(--tr-glow-waiting); }
+.session-tile.tr-tile.state-failed { border-color: var(--tr-st-failed); box-shadow: var(--tile-edge); }
 /* Only the frame blinks; the terminal inside stays readable. */
 @keyframes tr-frame-blink3 { 50% { border-color: var(--tr-tile-border); } }
 .session-tile.tr-tile.state-waiting, .session-tile.tr-tile.state-failed { animation: tr-frame-blink3 .4s steps(1) 3; }
-/* Each account has its own colour, on its name and down the tile's left edge, so personal and work channels differ at a glance. */
+/* Each account has its own colour, on its name, so personal and work channels differ at a glance. (It ran down the tile's
+   left edge too until December 2026; that edge is now the state's.) */
 .tr-tile[data-account="0"], .account-profile-chip[data-account="0"] { --account: var(--tr-account-0); }
 .tr-tile[data-account="1"], .account-profile-chip[data-account="1"] { --account: var(--tr-account-1); }
 .tr-tile[data-account="2"], .account-profile-chip[data-account="2"] { --account: var(--tr-account-2); }
 .tr-tile[data-account="3"], .account-profile-chip[data-account="3"] { --account: var(--tr-account-3); }
-.session-tile.tr-tile[data-account]::before { content: ""; position: absolute; z-index: 20; inset: 0 auto 0 0; width: 3px; background: var(--account); pointer-events: none; }
 
 /* ---------- Header: handle, engine, CH1, name, topic | model, account, action, state ---------- */
 /* The top block holds the header and, under it, the controls row. */
@@ -55,15 +63,19 @@
 /* The name takes the spare width and is the last to shorten: the topic gives way first, then the model, then the account.
    The shrink factors are a million apart, so one gives way completely before the next loses a fraction of a pixel (which
    would already draw its ellipsis). */
-.tile-header strong, .tr-tile .tr-tile-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.tile-header strong, .tr-tile .tr-tile-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-name); color: var(--tr-fg-strong); }
 /* What the channel is working on (from its CLI's terminal title), after its name. */
 .tr-tile-topic { flex: 0 1e18 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .tr-tile-head .tr-spacer { flex: 1 1 0; min-width: 0; }
 .tr-tile .tr-tile-model { flex: 0 1e12 auto; min-width: 0; margin: 0; padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
-/* A long account name shortens (its tooltip has it in full), so it is a block, which an ellipsis needs. */
+/* A long account name shortens (its tooltip has it in full), so it is a block, which an ellipsis needs. In a tile it is
+   a word in the account's colour, not a badge. */
 .tr-profile-chip.account-profile-chip { flex: 0 1e6 auto; display: block; min-width: 44px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; line-height: 18px; }
 .tr-profile-chip.account-profile-chip[data-account] { --tone: var(--account); }
-/* The state badge: a dot and a plain word, in the state's colour (a working channel takes its engine's). */
+.tr-tile .tr-profile-chip.account-profile-chip { height: auto; padding: 0; border: 0; background: none; color: var(--tone); font: 600 12px/18px var(--tr-font-ui); }
+.tr-tile .tr-profile-chip.account-profile-chip:not([data-account]) { color: var(--tr-fg-dim); }
+/* The state word: a dot and a plain word in the state's colour (a working channel takes its engine's), with no fill or
+   frame: the tile's edge says the same. */
 .tr-tile .tr-state-chip { --tone: var(--tr-st-idle); }
 .tr-tile.state-starting .tr-state-chip { --tone: var(--tr-st-starting); }
 .tr-tile.state-working .tr-state-chip { --tone: var(--ch); }
@@ -74,10 +86,11 @@
 .tr-tile.state-limit .tr-state-chip { --tone: var(--tr-st-limit); }
 .state-waiting .tr-state-chip, .state-failed .tr-state-chip { animation: tr-blink3 .4s steps(1) 3; }
 .state-starting .tr-state-chip { animation: tr-start-pulse 1.2s ease-in-out infinite; }
-/* As wide as its widest word ("Needs you", 7.9em at its 11px), so the header's buttons to its left stay put while the
-   word changes: a click on Controls while a busy chat's word changed landed on the header and did nothing (1.44.0). The
-   word stands in its middle: at the start, a short one ("Idle") left the pill's end empty and it read as stretched. */
-.tr-tile-head .tr-state-chip { min-width: 8em; justify-content: center; }
+/* As wide as its widest word ("Needs you"), so the header's buttons to its left stay put while the word changes: a click
+   on Controls while a busy chat's word changed landed on the header and did nothing (1.44.0). With no pill around it, the
+   word stands at its end, by the tile's edge. */
+.tr-tile .tr-state-chip.ui-badge { padding: 0; border: 0; background: none; color: var(--tone); font: 600 12px/16px var(--tr-font-ui); }
+.tr-tile-head .tr-state-chip { min-width: 6.5em; justify-content: flex-end; }
 
 /* The action for the state, before the badge: a small button (24 px). Plain is the secondary form (Review changes,
    Open log); Start and Write handoff are tinted with their colour; Answer is the solid waiting colour, as an approval's
@@ -123,12 +136,12 @@
 /* ---------- Notices under the header: strips in a banner's colours, as wide as the well ---------- */
 /* Three lines at most, then it scrolls: 60 px of lines, 8 of padding and its frame's 2 (one pixel short, three lines
    already scrolled). */
-.session-error { --tone: var(--tr-danger); flex-shrink: 0; display: flex; align-items: flex-start; gap: 8px; max-height: 70px; overflow-y: auto; margin: 0 var(--tr-tile-inset) 4px; padding: 4px 12px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent); border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 12px/20px var(--tr-font-ui); }
+.session-error { --tone: var(--tr-danger); flex-shrink: 0; display: flex; align-items: flex-start; gap: 8px; max-height: 70px; overflow-y: auto; margin: 0 var(--tr-tile-inset) 4px; padding: 4px 12px; border: 1px solid transparent; border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 12px/20px var(--tr-font-ui); }
 /* A prepared request waiting to be sent is information; a missing login is a warning. */
 .session-error.notice { --tone: var(--tr-accent); }
 .session-error.warning { --tone: var(--tr-warning); }
 /* An automatic check (1.38.0): one line under the channel, its output opened below it when it failed. */
-.auto-check { --tone: var(--tr-accent); flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 var(--tr-tile-inset) 4px; padding: 2px 12px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent); border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 12%, transparent); color: var(--tr-fg); font: 400 12px/22px var(--tr-font-ui); }
+.auto-check { --tone: var(--tr-accent); flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 var(--tr-tile-inset) 4px; padding: 2px 12px; border: 1px solid transparent; border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 12%, transparent); color: var(--tr-fg); font: 400 12px/22px var(--tr-font-ui); }
 .auto-check.passed { --tone: var(--tr-success); } .auto-check.failed { --tone: var(--tr-danger); }
 .auto-check > svg { flex: none; color: var(--tone); } .auto-check > span { flex: 1; min-width: 0; }
 /* The check result and Undo last turn side by side (each at least 240px, else they wrap); an opened output takes the row. */
@@ -174,7 +187,7 @@
    It holds nothing to press, so clicks and selection reach the terminal under it. It ends where a terminal line ends
    (--term-cover), which is measured from the well's outer edge, so less its 1 px frame here. */
 .terminal-frame > .session-attention.over-terminal { position: absolute; top: 0; left: 0; right: 0; z-index: 3; height: calc(var(--term-cover) - 1px); margin: 0; border-width: 0 0 1px; border-radius: 0; pointer-events: none; }
-.budget-notice { --tone: var(--tr-st-limit); flex-shrink: 0; max-height: 96px; overflow: auto; margin: 0 var(--tr-tile-inset) 4px; padding: 4px 12px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent); border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 12px/20px var(--tr-font-ui); }
+.budget-notice { --tone: var(--tr-st-limit); flex-shrink: 0; max-height: 96px; overflow: auto; margin: 0 var(--tr-tile-inset) 4px; padding: 4px 12px; border: 1px solid transparent; border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 12px/20px var(--tr-font-ui); }
 .budget-notice summary { font: 500 12px/20px var(--tr-font-ui); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); }
 .budget-notice p { margin: 4px 0; }
 
@@ -182,7 +195,7 @@
 .terminal-frame { flex: 1; min-height: 70px; position: relative; container-type: size; }
 /* The well: in from the card's sides, with a faint frame of its own, which is part of --term-top: the lines still start
    12 px under the header. It clips what lies over its corners (the start area, a request strip, a conversation). */
-.tr-tile .terminal-frame { margin: 0 var(--tr-tile-inset); padding: calc(var(--term-top) - 1px) 12px 8px; overflow: hidden; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-small); background: var(--tr-term); box-shadow: var(--tr-shadow-well); }
+.tr-tile .terminal-frame { margin: 0 var(--tr-tile-inset); padding: calc(var(--term-top) - 1px) 12px 8px; overflow: hidden; border: 1px solid transparent; border-radius: var(--tr-r-small); background: var(--tr-term); box-shadow: var(--tr-shadow-well); }
 /* Chat channels: the conversation drawn by Trace fills the well. */
 .terminal-frame.chat-frame { padding: 0; display: flex; min-height: 0; }
 .terminal-viewport, .terminal-surface { width: 100%; height: 100%; }
@@ -346,5 +359,6 @@
 [data-contrast="high"] :is(.tr-tile-topic, .tr-tile-model, .tr-detail-facts, .tr-tile-foot, .tr-scope-rate, .session-welcome p) { color: var(--tr-fg); }
 [data-contrast="high"] .tr-foot-item > svg { color: var(--tr-fg-dim); }
 [data-contrast="high"] .tr-tile .terminal-frame { border-color: var(--tr-tile-border); }
+[data-contrast="high"] :is(.session-error, .auto-check, .budget-notice) { border-color: color-mix(in srgb, var(--tone) 60%, transparent); }
 /* A project with no channels of its own while other projects have some (several projects, step 6). */
 .project-empty { max-width: 480px; margin: 48px auto; padding: 20px 24px; text-align: center; } .project-empty p { margin: 8px 0 0; }

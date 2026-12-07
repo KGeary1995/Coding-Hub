@@ -12,7 +12,7 @@
 .tr-chart-readout { display: flex; flex-wrap: wrap; align-items: baseline; gap: 16px; margin-bottom: 12px; font: var(--tr-t-small); color: var(--tr-fg-muted); font-variant-numeric: tabular-nums; }
 .tr-chart-readout strong { font: var(--tr-t-heading); color: var(--tr-fg-strong); }
 /* The plot is a well (--tr-term); the axis box sits inside its padding, 20 px above the bottom for the day numbers. */
-.tr-chart-plot { position: relative; height: 240px; display: flex; padding: 16px 16px 12px 48px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-term); }
+.tr-chart-plot { position: relative; height: 240px; display: flex; padding: 16px 16px 12px 48px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-term); }
 .tr-chart-axis { position: absolute; left: 12px; right: 16px; top: 16px; bottom: 32px; pointer-events: none; }
 .tr-chart-axis span { position: absolute; left: 0; width: 100%; transform: translateY(50%); border-bottom: 1px solid var(--tr-line-faint); font: 400 11px/14px var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-faint); }
 .tr-chart-axis span:last-child { border-bottom-color: var(--tr-line); }
@@ -91,7 +91,7 @@
 .history-metadata > .button { margin-left: auto; }
 .history-record > .ui-banner { margin-bottom: 12px; }
 .history-restore p { margin: 0 0 8px; }
-.history-record > pre { flex: 1; min-height: 120px; margin: 0; padding: 12px 16px; overflow: auto; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-term); color: var(--tr-fg); font: var(--tr-t-term); white-space: pre-wrap; overflow-wrap: anywhere; }
+.history-record > pre { flex: 1; min-height: 120px; margin: 0; padding: 12px 16px; overflow: auto; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-term); color: var(--tr-fg); font: var(--tr-t-term); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Higher contrast: the wells inside a card take the stronger line, as rows do. */
 [data-contrast="high"] :is(.history-record > pre, .tr-chart-plot) { border-color: var(--tr-line-strong); }
 @container shell (max-width: 860px) { .history-workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: 240px minmax(0, 1fr); } }
