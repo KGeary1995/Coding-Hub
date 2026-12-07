@@ -84,7 +84,8 @@ export class BotService {
     const now = this.now(); const routineNext: Record<string, string | null> = {};
     for (const routine of bot.routines) routineNext[routine.id] = routine.trigger.kind === 'schedule' && !routine.paused && !bot.paused ? nextRunOf({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now)?.toISOString() ?? null : null;
     const next = Object.values(routineNext).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
-    return { ...bot, memoryKey: botMemoryKey(bot.id), nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext };
+    let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
+    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext };
   }
   data(): BotData { const saved = this.store.data(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */

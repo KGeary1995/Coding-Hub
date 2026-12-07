@@ -31,6 +31,7 @@ import './styles/tasks.css';
 import './styles/setup.css';
 import './styles/settings.css';
 import './styles/workbench.css';
+import './styles/bots.css';
 
 // A stall or lost GPU context in this window is recorded in host-health.json, as the main process's are.
 startWindowHealth();

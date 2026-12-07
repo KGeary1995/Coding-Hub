@@ -3,7 +3,7 @@ const SearchPage = lazy(() => import('./WorkflowCenter').then((module) => ({ def
 import { useWorkspaceStore } from '../state/workspace-store';
 // Screens load when first opened, keeping the window's start-up bundle to the workspace itself. Once the window has
 // settled they are fetched in the background (preloadScreens), so opening one is still instant.
-const screens = [() => import('./TasksPanel'), () => import('./VerificationPanel'), () => import('./CoachingPanel'),() => import('./ProjectsPanel'), () => import('./AccountsPanel'), () => import('./RulesPanel'), () => import('./HelpPanel'), () => import('./HubPanels'), () => import('./screens/UsageScreen'), () => import('./WorkflowCenter')];
+const screens = [() => import('./TasksPanel'), () => import('./VerificationPanel'), () => import('./CoachingPanel'),() => import('./ProjectsPanel'), () => import('./AccountsPanel'), () => import('./RulesPanel'), () => import('./HelpPanel'), () => import('./HubPanels'), () => import('./screens/UsageScreen'), () => import('./WorkflowCenter'), () => import('./BotsPanel')];
 export function preloadScreens() { for (const load of screens) void load().catch(() => {}); }
 const TasksPanel = lazy(() => import('./TasksPanel').then((module) => ({ default: module.TasksPanel })));
 const VerificationPanel = lazy(() => import('./VerificationPanel').then((module) => ({ default: module.VerificationPanel })));
@@ -15,6 +15,7 @@ const HelpPanel = lazy(() => import('./HelpPanel').then((module) => ({ default: 
 const ConfigurationPanel = lazy(() => import('./HubPanels').then((module) => ({ default: module.ConfigurationPanel })));
 const MemoryPanel = lazy(() => import('./HubPanels').then((module) => ({ default: module.MemoryPanel })));
 const SettingsPanel = lazy(() => import('./HubPanels').then((module) => ({ default: module.SettingsPanel })));
+const BotsPanel = lazy(() => import('./BotsPanel').then((module) => ({ default: module.BotsPanel })));
 const AgentsPanel = lazy(() => import('./agents/AgentsPanel').then((module) => ({ default: module.AgentsPanel })));
 const UsageScreen = lazy(() => import('./screens/UsageScreen').then((module) => ({ default: module.UsageScreen })));
 import { AgentSetup } from './screens/AgentSetup';
@@ -34,6 +35,7 @@ function Panel() {
   if (view === 'projects') return <ProjectsPanel />;
   if (view === 'accounts') return <AccountsPanel />;
   if (view === 'agents') return <AgentsPanel />;
+  if (view === 'bots') return <BotsPanel />;
   if (view === 'connectors') return <ConfigurationPanel />;
   if (view === 'skills') return <ConfigurationPanel skills />;
   if (view === 'memory') return <MemoryPanel />;

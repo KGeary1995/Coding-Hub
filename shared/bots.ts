@@ -37,7 +37,7 @@ export interface BotRun {
   usage?: { input: number; output: number; costUsd?: number };
 }
 /** A bot as the Bots page and the phone see it: the next run and the state, never a webhook's secret. */
-export interface BotView extends Bot { memoryKey: string; nextAt: string | null; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; lastRun: BotRun | null; routineNext: Record<string, string | null> }
+export interface BotView extends Bot { memoryKey: string; /** The folder its chat and runs work in. */ directory: string; nextAt: string | null; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; lastRun: BotRun | null; routineNext: Record<string, string | null> }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean }
 /** What a save of a webhook routine answers once: its secret (docs/bots.md, section 5.3). */
 export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string } }

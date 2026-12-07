@@ -1,0 +1,22 @@
+/* Bots page (docs/bots.md, section 6): the roster of cards, the editors and the run history. */
+.bots-roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; margin-top: 16px; }
+.bot-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.bot-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.bot-card-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bot-card-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-card-name small { color: var(--tr-fg-dim); }
+.bot-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.bot-avatar { flex: none; display: inline-grid; place-items: center; border-radius: 50%; object-fit: cover; color: #fff; font: 600 15px/1 var(--tr-font-ui); }
+.bot-routines .ui-row { align-items: flex-start; flex-wrap: wrap; }
+.bot-routines .ui-row-main > small { white-space: normal; overflow-wrap: anywhere; }
+.bot-editor { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.bot-avatar-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bot-color { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+.bot-color[aria-pressed='true'] { border-color: var(--tr-fg-strong); }
+.bot-list-field { display: flex; flex-direction: column; gap: 8px; }
+.bot-skill, .bot-app { display: grid; gap: 6px; }
+.bot-app { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; align-items: center; }
+.bot-secret { margin-top: 16px; }
+.bot-secret-value { display: block; padding: 8px; overflow-wrap: anywhere; user-select: all; }
+.bot-runs { margin-top: 16px; }
+.bot-run-summary { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
