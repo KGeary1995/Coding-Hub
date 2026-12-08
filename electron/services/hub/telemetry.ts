@@ -653,14 +653,14 @@ export class TelemetryService {
   backfillDays(homes: string[]): number {
     const marker = path.join(this.root, 'days-backfilled'); if (fs.existsSync(marker)) return 0;
     const missing = this.database.prepare("SELECT u.run, u.event, u.snapshot, json_extract(m.value,'$.conversationId') conversation FROM usage u JOIN metadata m ON m.run=u.run WHERE json_extract(m.value,'$.engine')='claude' AND json_extract(u.snapshot,'$.day') IS NULL").all() as { run: string; event: string; snapshot: string; conversation: string | null }[];
-    const days = new Map<string, string>(); const read = new Set<string>();
+    const days = new Map<string, string>(); const read = new Set<string>(); let looked = false;
     const scan = (file: string) => {
       if (read.has(file)) return; read.add(file);
       let text: string; try { if (fs.statSync(file).size > 256 * 1024 * 1024) return; text = fs.readFileSync(file, 'utf8'); } catch { return; }
       for (const line of text.split('\n')) { if (!line.includes('"usage"')) continue; try { const raw = JSON.parse(line); const at = new Date(raw.timestamp); if (raw.type === 'assistant' && raw.message?.id && !Number.isNaN(at.getTime())) days.set(String(raw.message.id).slice(0, 200), localDay(at)); } catch { /* Partial line. */ } }
     };
     for (const id of new Set(missing.map((row) => row.conversation ?? row.run))) for (const home of homes) {
-      let projects: string[] = []; try { projects = fs.readdirSync(path.join(home, 'projects')); } catch { continue; }
+      let projects: string[] = []; try { projects = fs.readdirSync(path.join(home, 'projects')); looked = true; } catch { continue; }
       for (const project of projects) {
         const file = path.join(home, 'projects', project, id + '.jsonl'); if (!fs.existsSync(file)) continue; scan(file);
         for (const log of subagentLogs(path.join(home, 'projects', project, id, 'subagents'))) scan(log.file);
@@ -672,7 +672,8 @@ export class TelemetryService {
     try { for (const row of missing) { const day = days.get(row.event); if (!day) continue; update.run(JSON.stringify({ ...JSON.parse(row.snapshot), day }), row.run, row.event); dated++; } this.database.exec('COMMIT'); }
     catch (error) { try { this.database.exec('ROLLBACK'); } catch { /* Not open. */ } throw error; }
     if (dated) this.totals.clear();
-    try { fs.writeFileSync(marker, new Date().toISOString(), { mode: 0o600 }); } catch { /* Tried again next start. */ }
+    // Not when no Claude home could be read (a profile folder offline, locked): marked done, it would never be tried again.
+    if (!missing.length || dated || looked) try { fs.writeFileSync(marker, new Date().toISOString(), { mode: 0o600 }); } catch { /* Tried again next start. */ }
     return dated;
   }
   /** A run that was prepared but never started: its resume baseline and Codex log folder go. */

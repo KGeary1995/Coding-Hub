@@ -296,6 +296,18 @@ describe('structured telemetry', () => {
       expect(telemetry.backfillDays([home])).toBe(0);
     } finally { telemetry.close(); vi.useRealTimers(); }
   });
+  it('tries the day backfill again at the next start when no Claude home could be read', async () => {
+    vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const reply = (id: string, at?: string) => JSON.stringify({ type: 'assistant', ...(at ? { timestamp: at } : {}), message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 90 } } }) + '\n';
+      fs.writeFileSync(file, reply('only'));
+      telemetry.start(run, { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }); vi.advanceTimersByTime(750); await telemetry.end(run.runId);
+      fs.writeFileSync(file, reply('only', new Date(2026, 9, 26, 12).toISOString()));
+      expect(telemetry.backfillDays([path.join(root, 'offline')])).toBe(0);
+      expect(telemetry.backfillDays([home])).toBe(1); expect(telemetry.runUsage(run.runId)!.days).toEqual({ '2026-10-26': { tokens: 100, cost: null } });
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
   it('hands over a short run’s transcript found only by the last read, for its memory summary', async () => {
     vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
     const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
