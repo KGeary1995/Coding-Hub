@@ -93,7 +93,7 @@ import { serveFailure, serveRemote, stopServing, tailscalePeers, tailscaleRunner
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
 import { openTraceScreen, ScreenSharing, screenHost } from './services/remote/screen-sharing';
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
-import { bundleOf, MacStartAgent, traceAnswers } from './services/remote/mac-start-agent';
+import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
 import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
 import { dropControlNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { ScreenShare } from './services/remote/screen-share';
@@ -879,7 +879,8 @@ function traceStatus(): LinkedTraceStatus {
 async function ensureMacStart(serve: boolean) {
   if (!macStart) return;
   const wanted = serviceWanted(storageRoot); const name = hub?.devices.machine.name ?? os.hostname();
-  const result = await macStart.apply(wanted, process.execPath, ['--screen-service', `--storage=${storageRoot}`, `--name=${name}`]);
+  // Trace's program as plain Node on the service's script (the plist sets ELECTRON_RUN_AS_NODE), never the app itself.
+  const result = await macStart.apply(wanted, process.execPath, [macServiceScript(app.getAppPath()), `--storage=${storageRoot}`, `--name=${name}`]);
   const tailscale = tailscaleRunner();
   if (result === 'removed') await tailscale(['serve', '--https=443', `--set-path=${SCREEN_SERVICE_PATH}`, 'off']).catch(() => {});
   else if (wanted && (serve || result !== 'unchanged')) await tailscale(['serve', '--bg', '--https=443', `--set-path=${SCREEN_SERVICE_PATH}`, `http://127.0.0.1:${SCREEN_SERVICE_PORT}`]).catch(() => hostHealth?.record('start-service-serve-failed'));

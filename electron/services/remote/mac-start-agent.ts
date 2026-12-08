@@ -6,8 +6,10 @@ import { HubError } from '../cli/engine-adapter';
 
 /**
  * Let my other computers start Trace here, on a Mac (after 1.63.1). Windows has its screen service, started at sign-in; a
- * Mac gets the same service (Trace run with --screen-service, which there only starts Trace) from a per-user LaunchAgent:
- * launchd runs it at login, and again if it fails. Only this file and screen-service.ts know about macOS.
+ * Mac gets a smaller one (mac-start-service.ts, which only starts Trace) from a per-user LaunchAgent: launchd runs it at
+ * login, and again if it fails. It runs as plain Node (ELECTRON_RUN_AS_NODE, as the background runner does): run as the
+ * Electron app, macOS would count Trace.app as open, so `open -a` and a Dock or Finder click would only reach the service,
+ * which has no window, and Trace would not start. Only this file and mac-start-service.ts know about macOS.
  */
 export const AGENT_LABEL = 'com.codinghub.desktop.start';
 /** Trace's bundle identifier (electron-builder's appId), so System Settings → Login Items lists the agent under Trace. */
@@ -21,7 +23,8 @@ export const MAC_OPEN = '/usr/bin/open';
  */
 const GUARD = '[ -x "$0" ] || exit 0; exec "$0" "$@"';
 
-const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+/** Escaped for the plist, with control characters (which XML cannot hold, so launchd would refuse the file) removed. */
+const xml = (text: string) => text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 /**
  * The LaunchAgent: at login (RunAtLoad), started again by launchd only after a failing exit (KeepAlive SuccessfulExit
  * false), so the service turning itself off (exit 0) stays off, and one that finds Trace updated (exit 1) comes back
@@ -41,6 +44,11 @@ export function agentPlist(program: string, args: string[]) {
 \t<array>
 ${strings}
 \t</array>
+\t<key>EnvironmentVariables</key>
+\t<dict>
+\t\t<key>ELECTRON_RUN_AS_NODE</key>
+\t\t<string>1</string>
+\t</dict>
 \t<key>RunAtLoad</key>
 \t<true/>
 \t<key>KeepAlive</key>
@@ -60,6 +68,8 @@ ${strings}
 export function bundleOf(program: string): string | null { const match = /^(.*?\.app)\/Contents\/MacOS\/[^/]+$/.exec(program); return match ? match[1] : null; }
 /** The version in a bundle's Info.plist (CFBundleShortVersionString), or null. */
 export function bundleVersion(infoPlist: string): string | null { return /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]{1,40})<\/string>/.exec(infoPlist)?.[1] ?? null; }
+/** The service's script inside the app (`appPath`: app.getAppPath(), the app.asar), run by Trace's program as Node. */
+export const macServiceScript = (appPath: string) => path.join(appPath, 'dist-electron', 'electron', 'mac-start-service.js');
 /** Trace in the background (-g), hidden in the menu bar (--hidden, as at login), through Launch Services. */
 export const openTraceArgs = (bundle: string) => ['-g', '-a', bundle, '--args', '--hidden'];
 /** Whether Trace answers on its remote's port here: opening it again would only bring up its window. */

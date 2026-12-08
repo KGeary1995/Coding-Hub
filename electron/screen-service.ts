@@ -7,19 +7,15 @@ import { inputPipePath, SCREEN_SERVICE_PORT } from '../shared/screen';
 import { ScreenCapture } from './services/remote/screen-capture';
 import { ScreenService, serviceWanted, shareElevated, shareEnabled } from './services/remote/screen-service-server';
 import { pipeHelper, WindowsInput } from './services/remote/screen-input';
-import { REMOTE_PORT } from '../shared/remote';
-import { bundleOf, bundleVersion, MAC_OPEN, openTraceArgs, traceAnswers } from './services/remote/mac-start-agent';
-import { saveControlNote } from './services/remote/trace-control-note';
+import { startTraceFor } from './services/remote/trace-control-note';
 
 /**
  * Trace started with --screen-service: shares this Windows computer's screen with linked computers, while Trace itself
  * is closed too, and starts Trace for a linked computer that finds it closed (Let my other computers start Trace here).
  * Trace's settings turn it on, start it, and register it to start at sign-in; it quits once both are off. It has no
  * window: a tray icon shows while someone is watching, with a way to disconnect them.
- * On a Mac (after 1.63.1) it only starts Trace: a LaunchAgent runs it from login (mac-start-agent.ts), and the Mac's
- * screen is shared by macOS Screen Sharing, so it captures nothing.
+ * A Mac has its own, smaller service that only starts Trace, run as plain Node (mac-start-service.ts).
  */
-const mac = process.platform === 'darwin';
 const argument = (name: string) => process.argv.find((item) => item.startsWith(`--${name}=`))?.slice(name.length + 3);
 const root = argument('storage'); const computer = argument('name') || 'this computer';
 // Source runs only: a test service on its own port, and input written to a file instead of pressed.
@@ -36,11 +32,6 @@ const crashFile = !app.isPackaged ? process.env.CODING_HUB_TEST_SCREEN_SERVICE_C
  */
 const elevatedRun = process.argv.includes('--elevated');
 const wanted = () => !elevatedRun && !!root && serviceWanted(root);
-/**
- * Starts Trace for a linked computer (`from`: its name) unless it already answers, noting who asked for the Trace that
- * starts ("Started from Laptop.", trace-control-note.ts). `start` runs it.
- */
-const startTrace = (from: string, start: () => void) => void traceAnswers(REMOTE_PORT).then((running) => { if (running) return; if (root) saveControlNote(root, 'start', from); start(); }).catch(() => {});
 
 // Its own profile, so it neither shares Trace's single-instance lock nor touches Trace's window state.
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'AI Coding Hub', 'screen-service'));
@@ -55,10 +46,7 @@ else {
   // An error nothing caught leaves the service in an unknown state: start it again, unless it failed this soon after
   // starting (it would only fail again, over and over). Trace, while open, also starts it again when it is gone.
   const startedAt = Date.now();
-  // A Mac's launchd starts it again on a failing exit (KeepAlive), so there it only says whether to.
-  process.on('uncaughtException', () => { const again = Date.now() - startedAt > RELAUNCH_AFTER; if (mac) app.exit(again ? 1 : 0); else { if (again) app.relaunch(); app.exit(1); } });
-  // No Dock icon for a service with no window.
-  if (mac) app.dock?.hide();
+  process.on('uncaughtException', () => { if (Date.now() - startedAt > RELAUNCH_AFTER) app.relaunch(); app.exit(1); });
   /**
    * An update replaces Trace's files while this runs, and the service then cannot open its capture window: every viewer
    * was refused, for days, while /health still answered (2026-11-22). So once the installed version has differed from
@@ -67,20 +55,11 @@ else {
    */
   const keep = (close: () => Promise<void>, busy: () => boolean, tick: () => void = () => {}) => {
     let outdated = 0;
-    // A Mac reads the bundle's Info.plist, a plain file Squirrel replaces with the app; launchd starts the new one on exit 1.
-    const installed = () => { try { return mac ? bundleVersion(fs.readFileSync(path.join(bundleOf(process.execPath) ?? '', 'Contents', 'Info.plist'), 'utf8')) ?? '' : String((JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) as { version?: unknown }).version ?? ''); } catch { return ''; } };
-    if (app.isPackaged) setInterval(() => { const version = installed(); outdated = version && version !== app.getVersion() ? outdated + 1 : 0; if (outdated >= 10 && !busy()) { if (!mac) app.relaunch(); void close().finally(() => app.exit(mac ? 1 : 0)); } }, 3000);
+    const installed = () => { try { return String((JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) as { version?: unknown }).version ?? ''); } catch { return ''; } };
+    if (app.isPackaged) setInterval(() => { const version = installed(); outdated = version && version !== app.getVersion() ? outdated + 1 : 0; if (outdated >= 10 && !busy()) { app.relaunch(); void close().finally(() => app.exit(0)); } }, 3000);
     setInterval(() => { if (!wanted()) { void close().finally(() => app.exit(0)); } else tick(); }, 3000);
   };
   void app.whenReady().then(async () => {
-    if (mac) {
-      // Trace through Launch Services (/usr/bin/open), so it is not this job's child: launchd ends a job's own processes with it.
-      const service = new ScreenService(root, () => computer, { viewing: () => {}, openTrace: (from) => startTrace(from, () => spawn(MAC_OPEN, openTraceArgs(bundleOf(process.execPath) ?? ''), { detached: true, stdio: 'ignore' }).unref()) });
-      service.version = app.getVersion();
-      try { await service.listen(port); } catch { app.exit(0); return; }
-      keep(() => service.close(), () => false);
-      return;
-    }
     let tray: Tray | null = null; const icon = await app.getFileIcon(process.execPath, { size: 'small' });
     const service = new ScreenService(root, () => computer, {
       open: async (display) => {
@@ -95,7 +74,7 @@ else {
       readClipboard: async () => String(await clipboard.readText()),
       // Trace itself, in the tray (--hidden), as the signed-in user this service runs as; a source run starts the same checkout.
       // Not when it already answers (it was only out of the linked computer's reach), as on a Mac.
-      openTrace: (from) => startTrace(from, () => spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--hidden'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...(app.isPackaged ? {} : { CODING_HUB_STORAGE_DIR: root }) } }).unref()),
+      openTrace: (from) => { void startTraceFor(root, from, () => spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--hidden'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...(app.isPackaged ? {} : { CODING_HUB_STORAGE_DIR: root }) } }).unref()).catch(() => {}); },
       viewing: (name, disconnect) => {
         tray?.destroy(); tray = null; if (!name) return;
         tray = new Tray(icon);

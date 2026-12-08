@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { load, save } from '../workbench/local-store';
+import { REMOTE_PORT } from '../../../shared/remote';
+import { traceAnswers } from './mac-start-agent';
 
 /**
  * What another computer did to Trace here (Restart, Update, or Start through the start service), told in this window once
@@ -19,6 +21,13 @@ const named = (from: string) => from.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slic
 /** `version`: for an update, the version being installed. A failure to write only costs the notice. */
 export function saveControlNote(root: string, kind: ControlKind, from: string, version: string | null = null, now = Date.now()) {
   try { save(root, CONTROL_NOTE_FILE, { kind, from: named(from), version, at: now }); } catch { /* Trace still quits or starts; no notice. */ }
+}
+/**
+ * The start service starting Trace for a linked computer (`from`: its name), Windows' and a Mac's: not when Trace already
+ * answers (it was only out of that computer's reach), and noted first for the Trace that starts. `start` runs it.
+ */
+export function startTraceFor(root: string, from: string, start: () => void, answers: () => Promise<boolean> = () => traceAnswers(REMOTE_PORT)) {
+  return answers().then((running) => { if (running) return; saveControlNote(root, 'start', from); start(); });
 }
 /** A quit called off (Keep Trace open) or an install that failed to start: nothing to tell. */
 export function dropControlNote(root: string) { try { fs.rmSync(path.join(root, CONTROL_NOTE_FILE), { force: true }); } catch { /* Too old to show by the next start anyway. */ } }

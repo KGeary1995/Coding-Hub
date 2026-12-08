@@ -3,10 +3,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AGENT_LABEL, agentPlist, bundleOf, bundleVersion, MacStartAgent, openTraceArgs, type AgentFiles } from './mac-start-agent';
+import { AGENT_LABEL, agentPlist, bundleOf, bundleVersion, MacStartAgent, macServiceScript, openTraceArgs, type AgentFiles } from './mac-start-agent';
 
 const PROGRAM = '/Applications/Trace.app/Contents/MacOS/Trace';
-const ARGS = ['--screen-service', '--storage=/Users/k/.coding-hub', '--name=Kieran’s MacBook <Air> & "Pro"'];
+const SCRIPT = '/Applications/Trace.app/Contents/Resources/app.asar/dist-electron/electron/mac-start-service.js';
+const ARGS = [SCRIPT, '--storage=/Users/k/.coding-hub', '--name=Kieran’s MacBook <Air> & "Pro"'];
 /** A file system in memory and launchctl stood in for: what it was asked, and whether the service answers. */
 function agent(options: { answers?: boolean; kickstart?: number; bootstrap?: { code: number; output: string } } = {}) {
   const files = new Map<string, string>(); const calls: string[][] = [];
@@ -24,9 +25,16 @@ describe('the Mac LaunchAgent that lets other computers start Trace', () => {
     expect(plist).toContain('<key>RunAtLoad</key>\n\t<true/>');
     expect(plist).toContain('<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>');
     // The program and its arguments are the shell's $0 and $@, never part of its line.
-    const strings = [...plist.matchAll(/\t\t<string>(.*)<\/string>/g)].map((match) => match[1]);
-    expect(strings).toEqual(['/bin/sh', '-c', '[ -x &quot;$0&quot; ] || exit 0; exec &quot;$0&quot; &quot;$@&quot;', PROGRAM, '--screen-service', '--storage=/Users/k/.coding-hub', '--name=Kieran’s MacBook &lt;Air&gt; &amp; &quot;Pro&quot;']);
+    const strings = [.../<key>ProgramArguments<\/key>\n\t<array>\n([\s\S]*?)\t<\/array>/.exec(plist)![1].matchAll(/\t\t<string>(.*)<\/string>/g)].map((match) => match[1]);
+    expect(strings).toEqual(['/bin/sh', '-c', '[ -x &quot;$0&quot; ] || exit 0; exec &quot;$0&quot; &quot;$@&quot;', PROGRAM, SCRIPT, '--storage=/Users/k/.coding-hub', '--name=Kieran’s MacBook &lt;Air&gt; &amp; &quot;Pro&quot;']);
+    // Trace's program as plain Node (as the background runner runs), so macOS never counts Trace.app as open for it.
+    expect(plist).toContain('<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>ELECTRON_RUN_AS_NODE</key>\n\t\t<string>1</string>\n\t</dict>');
+    expect(macServiceScript('/Applications/Trace.app/Contents/Resources/app.asar')).toBe(path.join('/Applications/Trace.app/Contents/Resources/app.asar', 'dist-electron', 'electron', 'mac-start-service.js'));
     expect(plist).not.toMatch(/<string>[^<]*[<>][^<]*<\/string>/);
+  });
+  it('drops control characters, which a property list cannot hold', () => {
+    const plist = agentPlist(PROGRAM, ['--name=Mac\u0000Book\u0007\u001B[31m\u007F Air']);
+    expect(plist).toContain('<string>--name=MacBook[31m Air</string>'); expect(plist).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/);
   });
   it.skipIf(process.platform !== 'darwin')('is a property list macOS accepts', () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-')), 'agent.plist'); fs.writeFileSync(file, agentPlist(PROGRAM, ARGS));
