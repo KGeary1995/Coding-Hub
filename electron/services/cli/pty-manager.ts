@@ -512,7 +512,7 @@ export class PtyManager {
       const chat = isChatRun(request.config);
       if (request.config.engine === 'custom') {
         // A custom agent: the host builds its launch from the confirmed definition; no discovery, flags or telemetry of a built-in CLI.
-        if (!this.dependencies.customLaunch) throw new HubError('CUSTOM_AGENTS', 'Custom agents are unavailable: Traceâ€™s storage could not be opened.');
+        if (!this.dependencies.customLaunch) throw new HubError('CUSTOM_AGENTS', 'Custom agents are unavailable: Trace’s storage could not be opened.');
         const ready = this.beforeLaunch(cwd, request.config);
         const agent: AgentRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: 'custom', pid: 0, cwd };
         await ready; prepared = agent;
