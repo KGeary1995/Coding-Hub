@@ -486,7 +486,7 @@ task is on the board like any other, so they read and move it as before.
   skills still load).
 - Bot to bot messages and their loop guards; messaging apps; importing GrokBot and Hermes bots.
 - A bot's memory notes on the Bots page (they are in Shared memory under its key).
-- A Mac runner outside the app bundle (background-runner.md).
+- ~~A Mac runner outside the app bundle~~: dropped on 2026-12-08 (1.64.0). A Mac's runner keeps running Trace.app's own program through an update, so it needs none ([background-runner.md](background-runner.md), section 3).
 
 ### Not tried in the running app
 
