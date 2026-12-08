@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatEvent } from '../../../shared/chat';
+import { HERMES_STEER } from '../../../shared/hermes';
 import { AcpStream, type AcpAgent } from './acp-stream';
 import { spawnChatProcess, type ChatProcess } from './chat-process';
 
@@ -152,6 +153,28 @@ describe('custom agent chat over ACP (AcpStream)', () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(ignored.events.some((event) => event.type === 'ready')).toBe(false);
     expect(ignored.events.at(-1)).toMatchObject({ type: 'notice', text: expect.stringContaining('Example did not confirm example/free-b') });
+  });
+  it('ends the run with the reason when the agent never answers session/set_mode, rather than holding messages for good', async () => {
+    const agentWith = (agent: Partial<AcpAgent>, mode: string) => {
+      const written: Record<string, unknown>[] = []; const events: ChatEvent[] = []; const turns: boolean[] = [];
+      const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p', permissions: 'edits', confirmMs: 30, onTurn: (_id, running) => turns.push(running) }, { ...AGENT, name: 'Example', ...agent });
+      const answer = (id: unknown, result: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
+      stream.start(); answer(1, { protocolVersion: 1, agentCapabilities: {} }); answer(2, { sessionId: 'ses_1', modes: { currentModeId: mode } });
+      return { stream, written, events, turns, answer };
+    };
+    const silent = agentWith({}, 'read-only'); silent.stream.send('Hi', []);
+    expect(silent.written.at(-1)).toMatchObject({ method: 'session/set_mode', params: { modeId: 'edits' } });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(silent.events).toContainEqual({ type: 'done', isError: true, error: 'Example did not answer when Trace set edits mode, so Trace does not use it. Restart the channel.' });
+    expect(silent.written.some((item) => item.method === 'session/prompt')).toBe(false);
+    // A Hermes turn whose waiting message goes once the mode is set: it fails, and the turn ends for the record.
+    const joined = agentWith({ steer: HERMES_STEER }, 'edits'); joined.stream.send('One', []);
+    joined.stream.send('See this', [{ mediaType: 'image/png', data: 'AAAA' }]); joined.stream.setPermissions('ask');
+    joined.answer(joined.written.find((item) => item.method === 'session/prompt')!.id, { stopReason: 'end_turn' });
+    expect(joined.written.at(-1)).toMatchObject({ method: 'session/set_mode', params: { modeId: 'read-only' } });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(joined.events.filter((event) => event.type === 'done')).toEqual([{ type: 'done', isError: true, error: expect.stringContaining('did not answer when Trace set read-only mode') }]);
+    expect(joined.turns).toEqual([true, false]); expect(joined.written.filter((item) => item.method === 'session/prompt')).toHaveLength(1);
   });
   it('starts a new session, and says so, when the agent cannot load one', () => {
     const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];
