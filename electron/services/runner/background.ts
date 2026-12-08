@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IPty, IPtyForkOptions } from 'node-pty';
@@ -23,6 +24,11 @@ export class BackgroundRunner implements HeldTerminals {
   onProblem?: (message: string) => void;
   /** Kits this Trace made (for its runner, or for its MCP servers), and the answering runner's: never removed while in use. */
   private made = new Set<string>(); private home: string | null = null;
+  /**
+   * The answering runner's program as it said in its welcome; from an earlier runner that does not say, on a Mac, its
+   * command line as `ps` shows it (read once it answers). Null until known: Trace's own program is checked then.
+   */
+  program: string | null = null;
 
   constructor(storageRoot: string, private appPath: string, private execPath: string) { this.place = runnerPlace(storageRoot); }
 
@@ -137,9 +143,16 @@ export class BackgroundRunner implements HeldTerminals {
     // Its terminals ended with it: none is left to take up (a runner started later numbers its own from 1 again).
     client.onLost = () => { if (this.client === client) { this.client = null; this.left.clear(); this.taken.clear(); this.onProblem?.('The background runner stopped, and the channels it held ended with it.'); } };
     this.client = client; if (welcome.home) this.home = welcome.home;
+    this.program = welcome.program ?? null; if (!welcome.program && process.platform === 'darwin') void commandLine(welcome.pid).then((line) => { if (this.client === client && line) this.program = line; });
     try { removeOldKits(this.place, [...this.made, ...(welcome.home ? [welcome.home] : [])]); } catch { /* Tried again next time. */ }
     return client;
   }
+}
+
+/** A process's command line as `ps` shows it (a Mac), or null. */
+export function commandLine(pid: number): Promise<string | null> {
+  if (!Number.isInteger(pid) || pid <= 0) return Promise.resolve(null);
+  return new Promise((resolve) => execFile('/bin/ps', ['-o', 'command=', '-p', String(pid)], { timeout: 5000 }, (error, stdout) => resolve(error ? null : stdout.trim() || null)));
 }
 
 /** A connection refused because nothing listens at the runner's address (no pipe, or a socket file left by none). */

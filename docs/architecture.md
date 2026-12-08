@@ -180,6 +180,7 @@ Each run's hook URL carries a 32-byte secret, checked with `timingSafeEqual`.
 - **Schedule:** it checks 30 s after start, then every 4 h. Download and install are separate user actions, and install requires no running work plus a successful workspace flush.
 - **Platforms:** enabled for an installed (NSIS) Windows build, and for a Mac app built with the Developer ID (`traceMacUpdates` in its `package.json`), each with `resources/app-update.yml` (`updatesEnabled`). Ad-hoc signed Macs, portable and source builds offer "Open downloads page".
 - **Feed:** GitHub releases of `KGeary1995/trace-releases` (`electron-builder.cjs`, `shared/updates.ts`).
+- **From a linked computer (after 1.63.1):** `RemoteServer`'s `/api/trace-status`, `/api/trace-restart` and `/api/trace-update` (a linked computer's key only). What holds them back is `services/updates/remote-update.ts` (pure; `remoteGate` in `main.ts` reads it). Update goes through `UpdateService.remoteUpdate`, which answers at once and installs once downloaded; Restart is Trace's own quit with `restartAfterQuit` set, so its quit rules hold. Starting a closed Trace is the screen service's `/open-trace` (`screen-service-server.ts`), which runs for `serviceWanted`: on Windows from the sign-in entry (`ScreenShare`), on a Mac from a LaunchAgent (`services/remote/mac-start-agent.ts`, which runs `electron/mac-start-service.ts` as plain Node with `ELECTRON_RUN_AS_NODE`, never as the Electron app, so Trace.app is not counted as open; it imports Node modules only).
 
 ## Renderer
 

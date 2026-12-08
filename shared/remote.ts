@@ -182,6 +182,22 @@ export interface LinkedComputer {
 export type ChannelTranscript = Extract<ChatEvent, { type: 'history' }> | null;
 /** `locked` is null when that computer cannot say: Trace there is closed or older, or its system does not report it. */
 export interface LinkedScreenState { locked: boolean | null }
+/**
+ * Another computer's Trace, for Restart and Update on its tab (GET /api/trace-status, after 1.63.1). `canUpdate`: false
+ * for a source or portable copy, updated by hand. `kept`: channels its background runner keeps through a quit. `keptStop`:
+ * an update there stops them (a Mac in App Translocation); absent from an earlier Trace, whose Mac's did. `note`:
+ * why an update another computer asked for was downloaded but not installed, if it was not.
+ */
+export interface LinkedTraceStatus {
+  version: string; platform: string; running: number; kept: number; keptStop?: boolean;
+  update: { phase: import('./updates').UpdatePhase; availableVersion: string | null; progress: number | null; message: string; canUpdate: boolean; note: string | null };
+}
+/** Why Trace there would not restart or update now; `kept` (kept channels would stop: a Mac in App Translocation) is asked again once the person confirms. */
+export type LinkedRefusal = 'manual' | 'closing' | 'running' | 'kept' | 'saving';
+/** What an update asked for from here did there (POST /api/trace-update). */
+export type LinkedUpdateAnswer =
+  | { state: 'checking' | 'current' | 'downloading' | 'installing'; version: string | null; message: string }
+  | { state: 'refused'; reason: LinkedRefusal; version: string | null; message: string };
 export type LinkedComputerRequest =
   | { action: 'linked-status' }
   | { action: 'linked-link'; id: string; code: string }
@@ -212,8 +228,14 @@ export type LinkedComputerRequest =
   | { action: 'linked-history'; id: string }
   /** Resumes one of them there, as a new channel in its own workspace (`key` from linked-history). */
   | { action: 'linked-history-resume'; id: string; key: string }
-  /** Starts Trace there when it is closed, through its screen service (a Windows computer sharing its screen). */
+  /** Starts Trace there when it is closed, through its start service (Let my other computers start Trace here). */
   | { action: 'linked-open-trace'; id: string }
+  /** Its version, update and channels (LinkedTraceStatus), or null from a Trace there that cannot say (1.63.1 or earlier). */
+  | { action: 'linked-trace-status'; id: string }
+  /** Restarts Trace there; channels its background runner keeps go on running ({ message }). */
+  | { action: 'linked-restart'; id: string }
+  /** Checks for an update there now, downloads it and installs it (LinkedUpdateAnswer); `stopKept` confirms that kept channels an update there would stop (App Translocation) may stop. */
+  | { action: 'linked-trace-update'; id: string; stopKept?: boolean }
   /** That channel's settings there (RemoteChannelSettings), as its phones read them. */
   | { action: 'linked-settings'; id: string; sessionId: string }
   /** Changes them there (RemoteChannelChange); answers the settings as they now are. */

@@ -5,13 +5,16 @@ import path from 'node:path';
 import { app, clipboard, Menu, Notification, Tray } from 'electron';
 import { inputPipePath, SCREEN_SERVICE_PORT } from '../shared/screen';
 import { ScreenCapture } from './services/remote/screen-capture';
-import { ScreenService, shareElevated, shareEnabled } from './services/remote/screen-service-server';
+import { ScreenService, serviceWanted, shareElevated, shareEnabled } from './services/remote/screen-service-server';
 import { pipeHelper, WindowsInput } from './services/remote/screen-input';
+import { startTraceFor } from './services/remote/trace-control-note';
 
 /**
  * Trace started with --screen-service: shares this Windows computer's screen with linked computers, while Trace itself
- * is closed too. Trace's settings turn it on, start it, and register it to start at sign-in; it quits once they turn it
- * off. It has no window: a tray icon shows while someone is watching, with a way to disconnect them.
+ * is closed too, and starts Trace for a linked computer that finds it closed (Let my other computers start Trace here).
+ * Trace's settings turn it on, start it, and register it to start at sign-in; it quits once both are off. It has no
+ * window: a tray icon shows while someone is watching, with a way to disconnect them.
+ * A Mac has its own, smaller service that only starts Trace, run as plain Node (mac-start-service.ts).
  */
 const argument = (name: string) => process.argv.find((item) => item.startsWith(`--${name}=`))?.slice(name.length + 3);
 const root = argument('storage'); const computer = argument('name') || 'this computer';
@@ -28,7 +31,7 @@ const crashFile = !app.isPackaged ? process.env.CODING_HUB_TEST_SCREEN_SERVICE_C
  * the task with the protected helper, or turns administrator control off (ScreenShare.settleHelper).
  */
 const elevatedRun = process.argv.includes('--elevated');
-const wanted = () => !elevatedRun && !!root && shareEnabled(root);
+const wanted = () => !elevatedRun && !!root && serviceWanted(root);
 
 // Its own profile, so it neither shares Trace's single-instance lock nor touches Trace's window state.
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'AI Coding Hub', 'screen-service'));
@@ -70,7 +73,8 @@ else {
       },
       readClipboard: async () => String(await clipboard.readText()),
       // Trace itself, in the tray (--hidden), as the signed-in user this service runs as; a source run starts the same checkout.
-      openTrace: () => { spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--hidden'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...(app.isPackaged ? {} : { CODING_HUB_STORAGE_DIR: root }) } }).unref(); },
+      // Not when it already answers (it was only out of the linked computer's reach), as on a Mac.
+      openTrace: (from) => startTraceFor(root, from, () => void spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--hidden'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...(app.isPackaged ? {} : { CODING_HUB_STORAGE_DIR: root }) } }).unref()),
       viewing: (name, disconnect) => {
         tray?.destroy(); tray = null; if (!name) return;
         tray = new Tray(icon);
@@ -83,7 +87,8 @@ else {
     try { await service.listen(port); } catch { app.exit(0); return; }
     // The file goes first, so the service started again does not fail at once too.
     if (crashFile) setInterval(() => { if (fs.existsSync(crashFile)) { fs.rmSync(crashFile, { force: true }); setTimeout(() => { throw new Error('Failing on purpose for the smoke test.'); }); } }, 200);
-    keep(() => service.close(), () => service.busy, () => service.recheck());
+    // Sharing turned off while the service stays for starting Trace: whoever watches is disconnected, as when it quit.
+    keep(() => service.close(), () => service.busy, () => { if (!shareEnabled(root)) service.disconnect(); service.recheck(); });
   });
 }
 

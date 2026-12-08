@@ -1,8 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { UpdateRequest, UpdateStatus } from '../../../shared/updates';
+import type { LinkedUpdateAnswer } from '../../../shared/remote';
 import { HubError } from '../cli/engine-adapter';
+import { remoteStep, type Refusal } from './remote-update';
 
 interface Updater {
   autoDownload: boolean;
@@ -25,12 +27,23 @@ interface Dependencies {
   updater: Updater;
   publish: (status: UpdateStatus) => void;
   hasSessions: () => boolean;
-  /** `remote`: asked for from a linked computer, so no one is here to answer a dialog. */
-  prepareRestart: (remote?: boolean) => Promise<boolean>;
+  /**
+   * `remote`: asked for from a linked computer, so no one is here to answer a dialog. `stopKept`: that computer confirmed
+   * that kept channels an update here would stop do stop (a Mac in App Translocation, remote-update.ts), so they do not
+   * hold it back and are stopped as Trace quits.
+   */
+  prepareRestart: (remote?: boolean, stopKept?: boolean) => Promise<boolean>;
   installationFailed?: () => void;
+  /**
+   * An update another computer asked for is about to install (`from`: its name, `version`: the one installing): main.ts
+   * notes it for the Trace that starts after (trace-control-note.ts). Called just before the installer starts.
+   */
+  remoteInstalling?: (from: string, version: string | null) => void;
   /** Opens the public downloads page, for editions that are updated by hand. */
   openDownloads?: () => Promise<void>;
 }
+/** An update another computer asked for: its rules, read again when it is ready to install, and whether kept channels it would stop may stop. */
+type Asked = { refusal: () => Refusal | null; stopKept: boolean; from: string };
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['status', 'check', 'download', 'install', 'downloads']) }).strict(),
   z.object({ action: z.enum(['automatic', 'install-on-quit']), enabled: z.boolean() }).strict(),
@@ -85,23 +98,102 @@ export class UpdateService {
     updater.on('error', (error: unknown) => { if (this.late) this.unheard.push(error); else this.fail(); });
   }
   private get windows() { return (this.dependencies.platform ?? process.platform) === 'win32'; }
-  private readyMessage() { return this.state.installOnQuit ? `Update downloaded. It installs when you quit Trace${this.windows ? '' : ' with no channels left running'}, or restart now to install it.` : 'Update downloaded. Stop all channels, then restart to install.'; }
+  private readyMessage() { return this.state.installOnQuit ? 'Update downloaded. It installs when you quit Trace, or restart now to install it.' : 'Update downloaded. Stop all channels, then restart to install.'; }
   status(): UpdateStatus { return { ...this.state }; }
   /** Windows' quit handler is added when a download ends, and only while autoInstallOnAppQuit is on: on just for that. */
   private async download() {
     const updater = this.dependencies.updater; if (this.windows) updater.autoInstallOnAppQuit = true;
-    try { await updater.downloadUpdate(); } finally { updater.autoInstallOnAppQuit = false; }
+    // Another computer asked for this update: it installs now that it is here, if nothing holds it back by then. A failed
+    // download lets go of it too, so a later one does not install and restart on an old request.
+    try { await updater.downloadUpdate(); } finally { updater.autoInstallOnAppQuit = false; this.followAsked(); }
+  }
+  /**
+   * After a download or a check, what an update another computer asked for does: installs one that is ready, downloads
+   * one a check found (with automatic checks off, nothing else would), and is let go of otherwise (up to date, failed).
+   */
+  private followAsked() {
+    const asked = this.asked; if (!asked) return;
+    if (this.state.phase === 'available') { setTimeout(() => void this.execute({ action: 'download' }).catch(() => {}), 0); return; }
+    this.asked = null; if (this.state.phase === 'ready') setTimeout(() => void this.installAsked(asked), 0);
+  }
+  /**
+   * Installs an update another computer asked for and starts Trace again: noted first (remoteInstalling, who asked and
+   * whether to start hidden). On a Mac, Squirrel starts it again only with autoRunAppAfterInstall, which quitting turns off.
+   */
+  private remoteQuitAndInstall(from: string, version: string | null) {
+    this.dependencies.remoteInstalling?.(from, version); this.dependencies.updater.autoRunAppAfterInstall = true; this.dependencies.updater.quitAndInstall(false, true);
+  }
+  /** An update another computer asked for, to install once downloaded: its rules, read again then (remote-update.ts). */
+  private asked: Asked | null = null;
+  /** Restart to install, or the older update from a linked computer, is under way and installs by itself: nothing is asked beside it. */
+  private installs = false;
+  /** Why the update another computer asked for was not installed once downloaded, for that computer's tab. */
+  private note: string | null = null;
+  get remoteNote() { return this.note; }
+  private async installAsked(asked: Asked): Promise<LinkedUpdateAnswer> {
+    // This is the answer to every request waiting on it: installed or refused, none is kept for a later download.
+    this.asked = null; const version = this.state.availableVersion; const refused = asked.refusal();
+    if (refused) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${refused.message}`; return { state: 'refused', ...refused, version }; }
+    try { if (!await this.dependencies.prepareRestart(true, asked.stopKept)) throw new HubError('UPDATE_FAILED', 'Trace there could not get ready to restart.'); }
+    catch (error) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${error instanceof HubError ? error.message : 'it could not get ready to restart.'}`; return { state: 'refused', reason: 'saving', version, message: this.note }; }
+    this.note = null; this.set({ phase: 'installing', message: 'Restarting to install the update…' });
+    // After the answer has gone; a throw here would otherwise leave Trace refusing everything as 'restarting'.
+    setTimeout(() => { try { this.remoteQuitAndInstall(asked.from, version); } catch { this.fail(); } }, 1500);
+    return { state: 'installing', version, message: `Installing Trace ${version ?? 'update'} there. It restarts and is back in about a minute.` };
+  }
+  /**
+   * Update asked for by a linked computer (after 1.63.1), answered at once: it checks the feed now and says it is up to
+   * date, or starts the download and installs once it is ready (`refusal` is asked then, as for an update the person
+   * starts here), or installs one already downloaded. The other computer follows the download in /api/trace-status.
+   */
+  async remoteUpdate(refusal: () => Refusal | null, stopKept = false, from = 'another computer'): Promise<LinkedUpdateAnswer> {
+    if (!this.dependencies.enabled) return { state: 'refused', reason: 'manual', version: null, message: this.state.message };
+    let step = remoteStep(this.state.phase, this.recoveryPhase, this.busy); const version = () => this.state.availableVersion;
+    if (step === 'busy') return { state: 'installing', version: version(), message: 'Trace there is already installing an update.' };
+    if (step === 'install' && !refusal()) {
+      // One downloaded earlier may no longer be the newest (as for Restart to install): asked again first, for at most
+      // RECHECK_LIMIT_MS, and a newer one is downloaded in its place.
+      this.busy = true; try { await this.recheck(true); } finally { this.busy = false; }
+      step = remoteStep(this.state.phase, this.recoveryPhase, this.busy);
+    }
+    if (step === 'install') return this.installAsked({ refusal, stopKept, from });
+    // Refused before anything is downloaded, so the person hears it now rather than after the download.
+    const refused = refusal(); if (refused) return { state: 'refused', ...refused, version: version() };
+    this.note = null; if (!this.installs) this.asked = { refusal, stopKept, from };
+    if (step === 'wait') return this.state.phase === 'checking' ? { state: 'checking', version: null, message: 'Trace there is checking for an update.' } : { state: 'downloading', version: version(), message: `Trace there is downloading ${version() ?? 'the update'}; it installs once it is ready.` };
+    this.busy = true;
+    try {
+      if (step === 'check') {
+        this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates();
+        if (this.state.phase === 'current') { this.asked = null; return { state: 'current', version: null, message: `Trace ${this.dependencies.version} there is the latest version.` }; }
+        if (this.state.phase !== 'available') throw new Error('no answer');
+      }
+      this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the update…' });
+    } catch { this.busy = false; this.asked = null; this.fail(); throw new HubError('UPDATE_FAILED', 'Trace there could not check for updates. Check its connection.'); }
+    // The download goes on after the answer; installAsked follows it (download).
+    void this.download().catch(() => { this.asked = null; this.fail(); }).finally(() => { this.busy = false; });
+    return { state: 'downloading', version: version(), message: `Downloading Trace ${version() ?? 'update'} there. It installs and restarts once it is ready.` };
   }
   /**
    * Trace is quitting (main.ts, once channels were stopped or left to the background runner and storage is saved):
    * whether a downloaded update installs now. `safe`: nothing was left running that the installer would meet; `kept`:
-   * channels keep running in the background runner, which on a Mac runs from the app an update replaces. On Windows
+   * channels keep running in the background runner that a Mac's update would stop (main.ts keptThroughUpdate: only from
+   * App Translocation; elsewhere they keep running the replaced app's program, and Squirrel installs). On Windows
    * the updater installs on its own quit handler (false returned: quit as usual); on a Mac true means quitAndInstall
-   * was called and quits Trace itself once Squirrel has the update.
+   * was called and quits Trace itself once Squirrel has the update. `relaunch` (Windows): the screen service is wanted
+   * (ScreenShare.shared), which the installer stops and only Trace starts again, so the installer starts Trace after
+   * it, hidden in the tray (startsHiddenAfterUpdate): the updater's quit handler would install with no relaunch.
    */
-  quitting({ safe, kept, giveUp }: { safe: boolean; kept: boolean; giveUp?: () => void }): boolean {
+  quitting({ safe, kept, giveUp, relaunch = false }: { safe: boolean; kept: boolean; giveUp?: () => void; relaunch?: boolean }): boolean {
     const install = this.dependencies.enabled && this.state.installOnQuit && this.recoveryPhase === 'ready' && this.state.phase !== 'installing' && safe;
-    if (this.windows) { this.dependencies.updater.autoInstallOnAppQuit = install; return false; }
+    if (this.windows) {
+      const updater = this.dependencies.updater; updater.autoInstallOnAppQuit = install && !relaunch; if (!install || !relaunch) return false;
+      // Silent with --force-run: the installer starts Trace once done. It passes only --updated, so a note says to start hidden.
+      // Quiet: the person quit Trace; it comes back only for the start service, so nothing starts again unattended.
+      try { noteHiddenStart(this.dependencies.storageDirectory, this.state.availableVersion, Date.now(), true); updater.quitAndInstall(true, true); }
+      catch { rmSync(path.join(this.dependencies.storageDirectory, HIDDEN_START_FILE), { force: true }); /* Quits as usual; the update stays for the next quit or Restart and install. */ }
+      return false;
+    }
     if (!install || kept) return false;
     this.giveUp = giveUp;
     try { this.dependencies.updater.autoRunAppAfterInstall = false; this.dependencies.updater.quitAndInstall(); return true; } catch { this.giveUp = undefined; return false; }
@@ -147,11 +239,11 @@ export class UpdateService {
    * Restart and install, asked for from a linked computer: checks for and downloads the update first if needed, then
    * restarts shortly after answering, so the answer reaches that computer. Returns what will happen, in its words.
    */
-  async remoteInstall(): Promise<string> {
+  async remoteInstall(from = 'another computer'): Promise<string> {
     if (!this.dependencies.enabled) throw new HubError('UPDATES_DISABLED', this.state.message);
     if (this.busy) throw new HubError('UPDATE_BUSY', 'An update is already being checked or downloaded there. Try again in a minute.');
     if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop the channels running there first, then try again.');
-    this.busy = true;
+    this.busy = true; this.installs = true; this.asked = null;
     try {
       // One downloaded earlier may no longer be the newest: asked again first, so the newest one is installed.
       if ((this.state.phase === 'error' ? this.recoveryPhase : this.state.phase) === 'ready') await this.recheck(true);
@@ -167,12 +259,12 @@ export class UpdateService {
       const version = this.state.availableVersion;
       this.set({ phase: 'installing', message: 'Restarting to install the update…' });
       // A throw here would otherwise leave Trace refusing everything as 'restarting' until restarted by hand.
-      setTimeout(() => { try { this.dependencies.updater.quitAndInstall(false, true); } catch { this.fail(); } }, 1500);
+      setTimeout(() => { try { this.remoteQuitAndInstall(from, version); } catch { this.fail(); } }, 1500);
       return `Installing Trace ${version ?? 'update'} there. It restarts and is back in about a minute.`;
     } catch (error) {
       if (error instanceof HubError) throw error;
       this.fail(); throw new HubError('UPDATE_FAILED', 'Trace there could not download the update. Check its connection.');
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.installs = false; }
   }
   async execute(payload: unknown): Promise<UpdateStatus> {
     const parsed = requestSchema.safeParse(payload);
@@ -200,12 +292,17 @@ export class UpdateService {
     this.busy = true;
     try {
       if (request.action === 'check') {
-        if (phase === 'ready') await this.recheck();
-        else { this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates(); }
+        // An update another computer asked for while this check ran ('wait' in remoteStep) follows what it found.
+        try {
+          if (phase === 'ready') await this.recheck();
+          else { this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates(); }
+        } finally { this.followAsked(); }
       } else if (request.action === 'download') {
         this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the update…' });
         await this.download();
       } else {
+        // Restart to install, here: an update another computer asked for before is this one, or (cancelled here) none.
+        this.asked = null; this.installs = true;
         if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop all running or starting channels before installing an update.');
         // Restart to install: a newer release than the one downloaded is downloaded first, so the newest is installed.
         await this.recheck(true);
@@ -218,10 +315,37 @@ export class UpdateService {
     } catch (error) {
       if (error instanceof HubError) throw error;
       this.fail();
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.installs = false; }
     return this.status();
   }
 }
+
+/**
+ * Written as Windows installs an update on quit and starts Trace again (UpdateService.quitting), or as an update another
+ * computer asked for installs while Trace's window was not showing (main.ts, either system); read once at the next start.
+ */
+const HIDDEN_START_FILE = 'update-start-hidden.json';
+/** An install that does not happen after all (called off, or the install script gave up): nothing to start hidden for. */
+export function dropHiddenStart(storageDirectory: string) { try { rmSync(path.join(storageDirectory, HIDDEN_START_FILE), { force: true }); } catch { /* The version check still holds. */ } }
+/**
+ * The Trace that starts on `version` (the one installing) starts hidden in the tray (takeUpdateStart). `quiet`: after
+ * the person's own quit (Windows' install on quit with the start service wanted), it also starts hidden with closing
+ * to the tray off, and starts none of the quit's channels again. Throws if it cannot be written.
+ */
+export function noteHiddenStart(storageDirectory: string, version: string | null, now = Date.now(), quiet = false) {
+  writeFileSync(path.join(storageDirectory, HIDDEN_START_FILE), JSON.stringify({ version, at: now, ...(quiet ? { quiet } : {}) }), { mode: 0o600 });
+}
+/**
+ * Started by the installer after an update installed on quit (UpdateService.quitting): start hidden in the tray. Only on
+ * the version that was being installed, within ten minutes, so a failed install does not hide the window of the Trace
+ * the person opens next. The note is removed either way.
+ */
+export function takeUpdateStart(storageDirectory: string, version: string, now = Date.now()): 'hidden' | 'quiet' | null {
+  const file = path.join(storageDirectory, HIDDEN_START_FILE);
+  try { const note = z.object({ version: z.string().nullable(), at: z.number(), quiet: z.boolean().optional() }).parse(JSON.parse(readFileSync(file, 'utf8'))); return note.version === version && now >= note.at && now - note.at < 10 * 60 * 1000 ? note.quiet ? 'quiet' : 'hidden' : null; }
+  catch { return null; } finally { try { rmSync(file, { force: true }); } catch { /* Read again next start; the version check still holds. */ } }
+}
+export const startsHiddenAfterUpdate = (storageDirectory: string, version: string, now = Date.now()) => takeUpdateStart(storageDirectory, version, now) !== null;
 
 /**
  * The installed Windows edition updates itself, and so does a Mac app built with a Developer ID (`macUpdates`, from

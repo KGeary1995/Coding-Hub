@@ -27,6 +27,8 @@ export interface RunnerDependencies {
   journalBytes?: number;
   /** The kit folder the runner runs from, told to Trace so it never deletes it (kit.ts). */
   home?: string;
+  /** The program the runner runs as, told to Trace in the welcome: whether a Mac update can leave it running (kit.ts runnerOutlivesUpdate). */
+  program?: string;
 }
 
 /** `journal`: a pipe run's (a chat); its `tail` then keeps the stderr. */
@@ -69,7 +71,7 @@ export class Runner {
           // A Trace on another protocol may only drain this runner (an update): it runs its own runner beside this one.
           // Routine runs waiting here are Trace's now (RunnerRoutines.handOver): one clock, one run per bot.
           if (current) { const previous = this.client; this.client = socket; previous?.destroy(); this.routines.handOver(); this.busy(); }
-          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}) }));
+          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}), ...(this.dependencies.program ? { program: this.dependencies.program } : {}) }));
           continue;
         }
         if (!current) { if (frame.kind === Kind.drain) this.drain(); else this.send(socket, encode(Kind.error, 0, { message: `This runner speaks protocol ${RUNNER_PROTOCOL}.` })); continue; }

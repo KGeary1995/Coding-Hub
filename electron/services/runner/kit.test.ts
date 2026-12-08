@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ensureKit, kitFiles, removeOldKits, runnerPlace, runnerSecret, RUNNER_EXECUTABLE } from './kit';
+import { ensureKit, kitFiles, removeOldKits, runnerOutlivesUpdate, runnerPlace, runnerSecret, RUNNER_EXECUTABLE, translocated } from './kit';
 import { canSymlink } from '../hub/symlink.fixture';
 
 const roots: string[] = [];
@@ -23,6 +23,18 @@ function fakeApp(platform: NodeJS.Platform) {
   write(exec); for (const name of ['ffmpeg.dll', 'icudtl.dat', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'resources.pak']) write(path.join(electron, name));
   return { app, exec, storage: path.join(root, 'storage') };
 }
+
+describe('whether kept channels outlive an update', () => {
+  it('on Windows and on a Mac, but not from App Translocation, and not elsewhere', () => {
+    const app = '/Applications/Trace.app/Contents/MacOS/Trace'; const moved = '/private/var/folders/x1/abc/T/AppTranslocation/0F3A-11/d/Trace.app/Contents/MacOS/Trace';
+    expect(runnerOutlivesUpdate('win32', [moved])).toBe(true);
+    expect(runnerOutlivesUpdate('darwin', [app, null])).toBe(true); expect(runnerOutlivesUpdate('darwin', [app, `${app} /Users/me/.coding-hub/runner/kits/kit-1/app/dist-electron/electron/services/runner/runner-main.js`])).toBe(true);
+    // Trace's own program, or the runner's (as it said, or its command line from ps), inside App Translocation.
+    expect(runnerOutlivesUpdate('darwin', [moved, null])).toBe(false); expect(runnerOutlivesUpdate('darwin', [app, `${moved} /Users/me/kit/runner-main.js`])).toBe(false);
+    expect(runnerOutlivesUpdate('linux', [app])).toBe(false);
+    expect(translocated('/Users/me/Downloads/AppTranslocation.app/Contents/MacOS/Trace')).toBe(false);
+  });
+});
 
 describe('runner kit', () => {
   it('takes only the runner, node-pty for this computer, and Electron as Node', () => {

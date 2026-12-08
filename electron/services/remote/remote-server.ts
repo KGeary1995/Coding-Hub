@@ -8,7 +8,7 @@ import type { ChannelEngine, CLIEngine } from '../../../shared/types';
 import type { AgentLook } from '../../../shared/agent-look';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
-import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type RemoteChannelChange, type RemoteChannelSettings, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState } from '../../../shared/remote';
+import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
 import { chatRequestSchema, modelValue } from '../../../shared/schemas';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
@@ -62,8 +62,20 @@ export interface RemoteHost {
   /** Live coaching on a channel's last prompt, and its AI review on request (see LiveCoach). */
   coaching?(sessionId: string): import('../../../shared/coaching').LiveTip | null;
   askCoach?(id: string): Promise<unknown>;
-  /** Restart and install the latest version, for a linked computer; says what will happen. */
-  update?(): Promise<string>;
+  /** Restart and install the latest version, for a linked computer (`from`: its name, for the notice once Trace is back); says what will happen. */
+  update?(from: string): Promise<string>;
+  /** This Trace's version, update and channels, for a linked computer's Restart and Update (after 1.63.1). */
+  traceStatus?(): LinkedTraceStatus;
+  /**
+   * Checks for an update now and installs it for a linked computer (`stopKept`: it confirmed that kept channels an update stops, from App Translocation on a Mac, may stop;
+   * `from`: its name, for the notice once Trace is back, trace-control-note.ts); answers at once.
+   */
+  traceUpdate?(stopKept: boolean, from: string): Promise<LinkedUpdateAnswer>;
+  /**
+   * Restarts this Trace for a linked computer: refuses (HubError) or says what will happen, and `quit` quits and starts
+   * it again, called once the answer has gone so that computer gets it (`quit`; not `then`, which would make it a promise).
+   */
+  restart?(from: string): Promise<{ message: string; quit: () => void }>;
   /** Resizes a running CLI for a phone showing it (the desktop window resizes through its own route). */
   resize?(reference: RunReference, cols: number, rows: number): void;
   /** Seconds since the person last used this computer's keyboard or mouse; without it the computer counts as away. */
@@ -164,6 +176,10 @@ const ATTENTION_LIMIT = 1000; const ALERT_BODY = 200;
 const ORPHAN_MS = 10000;
 /** At most one handoff from a device in this window: each one also syncs the project's memory. */
 const HANDOFF_INTERVAL = 5000;
+/** A restart or update another computer asked for, at most once in this long (as the screen service starts Trace, OPEN_TRACE_MS): asking again while it happens does nothing more. */
+const TRACE_CONTROL_MS = 20000;
+/** What Restart and Update take from a linked computer: nothing for a restart, and whether kept channels an update would stop may stop. */
+const restartSchema = z.object({}).strict(); const traceUpdateSchema = z.object({ stopKept: z.boolean().optional() }).strict();
 const phoneKeySchema = z.object({ name: z.string().max(200), relayKey: z.string().min(1).max(100) }).strict();
 const phoneKeyRevokeSchema = z.object({ relayKey: z.string().min(1).max(100) }).strict();
 /**
@@ -285,6 +301,8 @@ export class RemoteServer {
   private starting: Promise<void> | null = null; private stopping: Promise<void> | null = null;
   /** When each device last wrote a handoff. */
   private handoffs = new Map<string, number>();
+  /** When a linked computer last had Trace here restart or start an update (TRACE_CONTROL_MS). */
+  private controlledAt = { restart: 0, update: 0 };
   /** Chat requests in progress, per device (CHAT_AT_ONCE). */
   private chatting = new Map<string, number>();
   /** Requests that steer a run taken while a device's chat places are full, per device (CONTROL_AT_ONCE). */
@@ -1239,8 +1257,40 @@ export class RemoteServer {
       if (kind !== 'computer') return this.send(response, 403, { error: 'Only a linked computer can update Trace here.' });
       if (!this.devices().some((item) => item.id === device.id)) return this.send(response, 401, { error: 'This computer is no longer linked.' });
       if (!this.host.update) return this.send(response, 409, { error: 'This computer cannot update Trace right now.' });
-      try { return this.send(response, 200, { message: await this.host.update() }); }
+      try { return this.send(response, 200, { message: await this.host.update(device.name) }); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Trace could not be updated there.' }); }
+    }
+    // Restart and Update from a linked computer's tab (after 1.63.1): its key only, never a phone's (nor a phone's key passed
+    // on through another computer); a body of nothing but `stopKept`; still linked once that is read; at most one of each in
+    // TRACE_CONTROL_MS. Nothing in the request is run: the host's own updater and quit do the work.
+    if (url.pathname === '/api/trace-status' || url.pathname === '/api/trace-restart' || url.pathname === '/api/trace-update') {
+      if (kind !== 'computer') { request.resume(); return this.send(response, 403, { error: 'Only a linked computer can restart or update Trace here.' }); }
+      if (url.pathname === '/api/trace-status') {
+        if (request.method !== 'GET') return this.send(response, 404, { error: 'Not found.' });
+        if (!this.host.traceStatus) return this.send(response, 409, { error: 'This computer cannot say how its Trace is right now.' });
+        return this.send(response, 200, this.host.traceStatus());
+      }
+      if (request.method !== 'POST') return this.send(response, 404, { error: 'Not found.' });
+      const restart = url.pathname === '/api/trace-restart'; const body = await this.body(request, 1024);
+      const parsed = restart ? restartSchema.safeParse(body) : traceUpdateSchema.safeParse(body); if (!parsed.success) return this.send(response, 400, { error: 'Invalid request.' });
+      if (!this.current(device.id)) return this.send(response, 401, { error: 'This computer is no longer linked.' });
+      const what = restart ? 'restart' : 'update';
+      if (Date.now() - this.controlledAt[what] < TRACE_CONTROL_MS) return this.send(response, 429, { error: `Trace here was asked to ${what} a moment ago. Wait a few seconds, then try again.` });
+      if (restart) {
+        if (!this.host.restart) return this.send(response, 409, { error: 'This computer cannot restart Trace right now.' });
+        let answer: { message: string; quit: () => void };
+        try { answer = await this.host.restart(device.name); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Trace could not restart there.' }); }
+        // It quits only once the answer has gone (or the asker has left), so the other computer hears what happens.
+        this.controlledAt.restart = Date.now(); response.once('close', () => answer.quit());
+        return this.send(response, 200, { message: answer.message });
+      }
+      if (!this.host.traceUpdate) return this.send(response, 409, { error: 'This computer cannot update Trace right now.' });
+      try {
+        const answer = await this.host.traceUpdate((parsed.data as z.infer<typeof traceUpdateSchema>).stopKept === true, device.name);
+        // A refusal costs nothing, so the person can confirm and ask again at once.
+        if (answer.state !== 'refused') this.controlledAt.update = Date.now();
+        return this.send(response, 200, answer);
+      } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Trace could not be updated there.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/unpair') { this.revoke(device.id); return this.send(response, 200, { ok: true }); }
     if (request.method === 'GET' && url.pathname === '/api/alerts') return this.send(response, 200, { publicKey: this.vapid().publicKey, on: Boolean(device.push) });

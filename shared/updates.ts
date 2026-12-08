@@ -7,7 +7,7 @@ export interface UpdateStatus {
   lastChecked: string | null;
   /** Automatic checks also download what they find (1.51.0). */
   automaticChecks: boolean;
-  /** A downloaded update installs when Trace quits (1.51.0; on a Mac only with no channel kept running). */
+  /** A downloaded update installs when Trace quits (1.51.0; channels kept in the background runner keep running, except on a Mac running from App Translocation). */
   installOnQuit: boolean;
   message: string;
 }

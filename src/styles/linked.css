@@ -48,7 +48,10 @@
 /* A check box or a select with its words: Display and the modifier swap in the screen's bar, and "Save on this
    computer (encrypted)" in the sign-in form. */
 .linked-screen-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--tr-fg-muted); font: 400 13px/16px var(--tr-font-ui); }
-.linked-update-confirm { display: inline-flex; align-items: center; gap: 8px; font: 400 12px/16px var(--tr-font-ui); }
+/* Restart and Update on another computer's tab: the confirmation, or what they did (LinkedTraceControls). */
+.linked-trace-confirm { align-items: center; }
+.linked-trace-confirm > span { flex: 1; min-width: 0; }
+.linked-trace-note { margin: 0; font: var(--tr-t-small); }
 /* Another computer's conversations (History on its tab). */
 .linked-history { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow: auto; }
 .linked-history-head { display: flex; align-items: center; gap: 8px; }

@@ -1,9 +1,9 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UpdateService, updatesEnabled } from './update-service';
+import { dropHiddenStart, noteHiddenStart, startsHiddenAfterUpdate, takeUpdateStart, UpdateService, updatesEnabled } from './update-service';
 
 const directories: string[] = [];
 class FakeUpdater extends EventEmitter {
@@ -169,11 +169,39 @@ describe('Windows update lifecycle', () => {
     await off.execute({ action: 'check' }); await off.execute({ action: 'download' }); expect(updater.quitHandler).toBe(true); expect(updater.autoInstallOnAppQuit).toBe(false);
     await off.execute({ action: 'install-on-quit', enabled: true }); off.quitting({ safe: true, kept: false }); expect(updater.autoInstallOnAppQuit).toBe(true);
   });
-  it('on a Mac, installs on quit only with no channels kept running, and never through Squirrel on any quit', async () => {
+  it('on Windows with the screen service wanted, installs on quit silently and starts Trace again, hidden in the tray', async () => {
+    const { service, updater, directory } = fixture(); const note = path.join(directory, 'update-start-hidden.json');
+    // Nothing downloaded, or a quit that is not safe (left running, reopening, a restart): nothing installs, nothing noted.
+    expect(service.quitting({ safe: true, kept: false, relaunch: true })).toBe(false); expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    expect(service.quitting({ safe: false, kept: false, relaunch: true })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(false); expect(updater.quitAndInstall).not.toHaveBeenCalled(); expect(existsSync(note)).toBe(false);
+    // Install on quit turned off: still nothing.
+    await service.execute({ action: 'install-on-quit', enabled: false }); service.quitting({ safe: true, kept: true, relaunch: true }); expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await service.execute({ action: 'install-on-quit', enabled: true });
+    // Kept channels do not hold it back on Windows. Not the quit handler (no relaunch): silent, run after, with the note.
+    expect(service.quitting({ safe: true, kept: true, relaunch: true })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(false);
+    expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, true); expect(JSON.parse(readFileSync(note, 'utf8'))).toMatchObject({ version: '1.3.0' });
+    // The Trace the installer starts reads it once.
+    // After the person's own quit it is quiet: hidden even with closing to the tray off, and none of the quit's channels start again.
+    expect(takeUpdateStart(directory, '1.3.0')).toBe('quiet'); expect(existsSync(note)).toBe(false); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
+  });
+  it('starts hidden after an update only on the version installed, soon after, and only once', () => {
+    const { directory } = fixture(); const note = path.join(directory, 'update-start-hidden.json'); const at = 1_000_000;
+    const write = () => writeFileSync(note, JSON.stringify({ version: '1.3.0', at }));
+    // The install failed: the old Trace the person opens shows its window, and the note is gone.
+    write(); expect(startsHiddenAfterUpdate(directory, '1.2.0', at + 1000)).toBe(false); expect(existsSync(note)).toBe(false);
+    write(); expect(startsHiddenAfterUpdate(directory, '1.3.0', at + 10 * 60 * 1000)).toBe(false);
+    write(); expect(startsHiddenAfterUpdate(directory, '1.3.0', at + 60 * 1000)).toBe(true);
+    writeFileSync(note, 'not json'); expect(startsHiddenAfterUpdate(directory, '1.3.0', at)).toBe(false); expect(existsSync(note)).toBe(false);
+    // An install that does not happen after all (called off, or the Mac install script gave up) leaves nothing to hide for.
+    noteHiddenStart(directory, '1.3.0', at); dropHiddenStart(directory); expect(existsSync(note)).toBe(false); dropHiddenStart(directory);
+    expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
+  });
+  it('on a Mac, installs on quit unless kept channels would stop with it (App Translocation), and never through Squirrel on any quit', async () => {
     const { service, updater } = fixture(true, 'darwin');
     expect(updater.autoInstallOnAppQuit).toBe(false);
     await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
-    expect(service.status().message).toBe('Update downloaded. It installs when you quit Trace with no channels left running, or restart now to install it.');
+    expect(service.status().message).toBe('Update downloaded. It installs when you quit Trace, or restart now to install it.');
     expect(service.quitting({ safe: true, kept: true })).toBe(false); expect(updater.quitAndInstall).not.toHaveBeenCalled();
     const giveUp = vi.fn(); expect(service.quitting({ safe: true, kept: false, giveUp })).toBe(true); expect(updater.autoRunAppAfterInstall).toBe(false); expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
     // Opened again meanwhile: it opens on the new version once installed.
@@ -220,5 +248,101 @@ describe('Windows update lifecycle', () => {
       expect(openDownloads).toHaveBeenCalledOnce();
       await expect(service.execute({ action: 'downloads', url: 'https://example.com' })).rejects.toMatchObject({ code: 'INVALID_UPDATE_REQUEST' });
     }
+  });
+});
+
+describe('an update another computer asks for (after 1.63.1)', () => {
+  const none = () => null;
+  it('says it is up to date at once, after checking now', async () => {
+    const { service, updater } = fixture(); updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('update-not-available'); });
+    expect(await service.remoteUpdate(none)).toMatchObject({ state: 'current', message: expect.stringContaining('1.2.0 there is the latest') });
+    expect(updater.checkForUpdates).toHaveBeenCalledOnce(); expect(updater.downloadUpdate).not.toHaveBeenCalled();
+  });
+  it('answers "downloading" at once, then installs once it is ready, reading the rules again then', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    let release!: () => void; updater.downloadUpdate.mockImplementationOnce(() => new Promise<void>((resolve) => { release = () => { updater.emit('update-downloaded', { version: '1.3.0' }); resolve(); }; }));
+    const refusal = vi.fn(none);
+    expect(await service.remoteUpdate(refusal)).toMatchObject({ state: 'downloading', version: '1.3.0' }); expect(service.status().phase).toBe('downloading');
+    // Asked again while it downloads: the same answer, nothing started twice.
+    expect(await service.remoteUpdate(refusal)).toMatchObject({ state: 'downloading' }); expect(updater.downloadUpdate).toHaveBeenCalledOnce();
+    release(); await vi.advanceTimersByTimeAsync(0);
+    expect(refusal).toHaveBeenCalledTimes(3); expect(prepareRestart).toHaveBeenCalledWith(true, false); expect(service.status().phase).toBe('installing');
+    await vi.advanceTimersByTimeAsync(1500); expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+  });
+  it('is refused before anything downloads, and says why it was not installed when something started meanwhile', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    const busy = { reason: 'running' as const, message: 'Something is running there.' };
+    expect(await service.remoteUpdate(() => busy)).toMatchObject({ state: 'refused', reason: 'running' }); expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    let calls = 0; expect(await service.remoteUpdate(() => calls++ ? busy : null)).toMatchObject({ state: 'downloading' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(prepareRestart).not.toHaveBeenCalled(); expect(service.status().phase).toBe('ready'); expect(service.remoteNote).toMatch(/1\.3\.0 is downloaded there but not installed: Something is running there\./);
+    // Asked again once it is free: the downloaded update installs at once.
+    expect(await service.remoteUpdate(none)).toMatchObject({ state: 'installing', version: '1.3.0' }); expect(service.remoteNote).toBeNull();
+  });
+  it('passes on that kept channels an update would stop may stop, and installs what a check found and downloaded on its own', async () => {
+    vi.useFakeTimers(); const { service, prepareRestart, updater, dependencies } = fixture(true, 'darwin'); const noted = vi.fn(); Object.assign(dependencies, { remoteInstalling: noted });
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); expect(service.status().phase).toBe('ready');
+    expect(await service.remoteUpdate(none, true, 'Laptop')).toMatchObject({ state: 'installing' }); expect(prepareRestart).toHaveBeenCalledWith(true, true);
+    // Who asked, and the version installing, are noted just before the installer starts, for the notice once Trace is back.
+    expect(noted).not.toHaveBeenCalled(); await vi.advanceTimersByTimeAsync(1500);
+    expect(noted).toHaveBeenCalledExactlyOnceWith('Laptop', '1.3.0'); expect(noted.mock.invocationCallOrder[0]).toBeLessThan(updater.quitAndInstall.mock.invocationCallOrder[0]);
+  });
+  it('asks again before installing one downloaded earlier, and downloads a newer one in its place', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.3.0' });
+    updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('update-available', { version: '1.4.0' }); });
+    updater.downloadUpdate.mockImplementationOnce(async () => { updater.emit('update-downloaded', { version: '1.4.0' }); });
+    expect(await service.remoteUpdate(none)).toMatchObject({ state: 'downloading', version: '1.4.0' }); expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(0); expect(prepareRestart).toHaveBeenCalledOnce(); expect(service.status()).toMatchObject({ phase: 'installing', availableVersion: '1.4.0' });
+  });
+  it('follows the check under way when asked during it: installs what is ready, and lets go once nothing is newer', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    // The four-hourly check of a downloaded update: it finds the same version, which stays ready, and is installed.
+    let answer!: () => void; updater.checkForUpdates.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = () => { updater.emit('update-available', { version: '1.3.0' }); resolve(); }; }));
+    const checking = service.execute({ action: 'check' });
+    expect(await service.remoteUpdate(none)).toMatchObject({ state: 'checking' });
+    answer(); await checking; await vi.advanceTimersByTimeAsync(0);
+    expect(prepareRestart).toHaveBeenCalledWith(true, false); expect(service.status().phase).toBe('installing');
+    // Elsewhere: asked during a check that finds nothing newer, a later download does not install on that old request.
+    const other = fixture(); let done!: () => void;
+    other.updater.checkForUpdates.mockImplementationOnce(() => new Promise<void>((resolve) => { done = () => { other.updater.emit('update-not-available'); resolve(); }; }));
+    const first = other.service.execute({ action: 'check' }); expect(await other.service.remoteUpdate(none)).toMatchObject({ state: 'checking' });
+    done(); await first; await other.service.execute({ action: 'check' }); await other.service.execute({ action: 'download' }); await vi.advanceTimersByTimeAsync(0);
+    expect(other.prepareRestart).not.toHaveBeenCalled(); expect(other.service.status().phase).toBe('ready');
+  });
+  it('comes back as it was, on Windows and on a Mac: hidden when noted so, and Squirrel on a Mac starts Trace again', async () => {
+    for (const platform of ['win32', 'darwin']) {
+      vi.useFakeTimers(); const { service, updater, dependencies, directory } = fixture(true, platform);
+      // main.ts notes a hidden start when the window was not showing (remoteInstalling); here, as it would.
+      Object.assign(dependencies, { remoteInstalling: (_from: string, version: string | null) => noteHiddenStart(directory, version) });
+      await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+      // A Mac's install on quit turned Squirrel's restart off earlier (and its quit was called off).
+      updater.autoRunAppAfterInstall = false;
+      expect(await service.remoteUpdate(() => null, false, 'Laptop')).toMatchObject({ state: 'installing' }); await vi.advanceTimersByTimeAsync(1500);
+      expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(false, true); expect(updater.autoRunAppAfterInstall).toBe(true);
+      // The Trace that starts on that version starts hidden in the tray, as after Restart, once; not quiet: its channels resume as designed.
+      expect(takeUpdateStart(directory, '1.3.0')).toBe('hidden'); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
+      vi.useRealTimers();
+    }
+  });
+  it('keeps no request once an install is refused, so a later download does not install on it', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    let answer!: () => void; updater.checkForUpdates.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = () => { updater.emit('update-available', { version: '1.3.0' }); resolve(); }; }));
+    // A finds one downloaded and asks again first; B comes while that check runs and waits on it; then something starts.
+    let busy = false; const refusal = () => busy ? { reason: 'running' as const, message: 'Something is running there.' } : null;
+    const first = service.remoteUpdate(refusal); expect(await service.remoteUpdate(refusal)).toMatchObject({ state: 'checking' });
+    busy = true; answer(); expect(await first).toMatchObject({ state: 'refused', reason: 'running' });
+    // Days later a newer release downloads: neither old request installs it.
+    busy = false; updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('update-available', { version: '1.4.0' }); });
+    updater.downloadUpdate.mockImplementationOnce(async () => { updater.emit('update-downloaded', { version: '1.4.0' }); });
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); await vi.advanceTimersByTimeAsync(0);
+    expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.4.0' }); expect(prepareRestart).not.toHaveBeenCalled();
+  });
+  it('refuses a copy that cannot update itself, and says when it could not check', async () => {
+    expect(await fixture(false).service.remoteUpdate(none)).toMatchObject({ state: 'refused', reason: 'manual', message: 'Installed Windows edition required.' });
+    const { service, updater } = fixture(); updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('error', new Error('offline')); });
+    await expect(service.remoteUpdate(none)).rejects.toMatchObject({ code: 'UPDATE_FAILED' }); expect(service.status().phase).toBe('error');
   });
 });

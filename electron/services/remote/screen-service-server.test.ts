@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { ensureLocalScreenToken, LOCAL_FILE, protectLocalToken, ScreenService, SHARE_FILE } from './screen-service-server';
+import { ensureLocalScreenToken, linkedHere, LOCAL_FILE, protectLocalToken, ScreenService, serviceWanted, SHARE_FILE, START_FILE, startEnabled } from './screen-service-server';
 import { openTraceScreen } from './screen-sharing';
 import { POWERSHELL, windowsPowerShellEnv } from './screen-input';
 
@@ -14,7 +14,7 @@ const until = async (check: () => boolean, what: string) => { for (let i = 0; i 
 const COMPUTER = 'c'.repeat(43); const PHONE = 'p'.repeat(43);
 const device = (name: string, token: string, kind: 'phone' | 'computer') => ({ id: crypto.randomUUID(), name, tokenHash: createHash('sha256').update(token).digest('hex'), createdAt: new Date().toISOString(), lastSeen: null, kind });
 
-async function service(enabled = true, options: { open?: () => Promise<never | { source: unknown }>; openTimeout?: number; openTrace?: () => void } = {}) {
+async function service(enabled = true, options: { open?: () => Promise<never | { source: unknown }>; openTimeout?: number; openTrace?: (from: string) => void | Promise<void> } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-service-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'remote-devices.json'), JSON.stringify([device('MacBook-Air-2.local', COMPUTER, 'computer'), device('Phone', PHONE, 'phone')]));
   fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled }));
@@ -48,7 +48,8 @@ describe('the Windows screen service', () => {
   });
 
   it('opens Trace for a linked computer, at most once while it starts, and for nobody else', async () => {
-    let started = 0; const sharing = await service(true, { openTrace: () => { started++; } });
+    // Told who asked (the name it was linked by), for the notice in Trace once it has started.
+    let started = 0; const sharing = await service(true, { openTrace: (from) => { expect(from).toBe('MacBook-Air-2.local'); started++; } });
     const ask = (url: string, token: string, headers: Record<string, string> = {}) => fetch(url + 'api/screen/open-trace', { method: 'POST', headers: { Authorization: `Bearer ${token}`, ...headers } });
     expect((await ask(sharing.url, COMPUTER)).status).toBe(200); expect(started).toBe(1);
     // Asked again while it opens: answered, not started twice.
@@ -56,9 +57,37 @@ describe('the Windows screen service', () => {
     // A phone's key, no key, a key it doesn't know, or Funnel: refused, and nothing started.
     expect((await ask(sharing.url, PHONE)).status).toBe(403); expect((await ask(sharing.url, '')).status).toBe(401); expect((await ask(sharing.url, 'x'.repeat(43))).status).toBe(401);
     expect((await ask(sharing.url, COMPUTER, { 'Tailscale-Funnel-Request': '?1' })).status).toBe(403); expect(started).toBe(1);
-    // With sharing off, it says so.
-    const off = await service(false, { openTrace: () => { started++; } }); const refused = await ask(off.url, COMPUTER);
-    expect(refused.status).toBe(403); expect((await refused.json() as { error: string }).error).toContain('Share this screen is off'); expect(started).toBe(1);
+    // A start that fails says so and does not hold the next one back.
+    let tries = 0; const failing = await service(true, { openTrace: async () => { tries++; if (tries === 1) throw new Error('spawn failed'); } });
+    expect((await ask(failing.url, COMPUTER)).status).toBe(500); expect((await ask(failing.url, COMPUTER)).status).toBe(200); expect(tries).toBe(2);
+    // Sharing the screen has nothing to do with it (after 1.63.1): with sharing off, Trace still starts.
+    let other = 0; const unshared = await service(false, { openTrace: () => { other++; } });
+    expect((await ask(unshared.url, COMPUTER)).status).toBe(200); expect(other).toBe(1);
+    // Let my other computers start Trace here off: it says so, and starts nothing.
+    const off = await service(true, { openTrace: () => { started++; } }); fs.writeFileSync(path.join(off.root, START_FILE), JSON.stringify({ enabled: false }));
+    const refused = await ask(off.url, COMPUTER);
+    expect(refused.status).toBe(403); expect((await refused.json() as { error: string }).error).toContain('Let my other computers start Trace here is off on Obsidian-Halo'); expect(started).toBe(1);
+  });
+  it('runs for either switch: sharing, or starting Trace with a computer linked here', async () => {
+    const { root } = await service(false);
+    expect(startEnabled(root)).toBe(true); expect(linkedHere(root)).toBe(true); expect(serviceWanted(root)).toBe(true);
+    fs.writeFileSync(path.join(root, START_FILE), JSON.stringify({ enabled: false })); expect(serviceWanted(root)).toBe(false);
+    fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled: true })); expect(serviceWanted(root)).toBe(true);
+    // Only phones here: nothing could ask it to start Trace.
+    fs.writeFileSync(path.join(root, START_FILE), JSON.stringify({ enabled: true })); fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled: false }));
+    fs.writeFileSync(path.join(root, 'remote-devices.json'), JSON.stringify([device('Phone', PHONE, 'phone')])); expect(linkedHere(root)).toBe(false); expect(serviceWanted(root)).toBe(false);
+  });
+  it('on a Mac only starts Trace: a viewer is sent on to macOS Screen Sharing, and there is nothing to check', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'start-service-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(root, 'remote-devices.json'), JSON.stringify([device('Obsidian-Halo', COMPUTER, 'computer')]));
+    let started = 0; const mac = new ScreenService(root, () => 'MacBook-Air-2', { viewing: () => {}, openTrace: () => { started++; } }); const port = await mac.listen(0); cleanup.push(() => mac.close());
+    const url = `http://127.0.0.1:${port}/`;
+    // Not a refusal (Refused), so the viewer falls back to the Mac's own screen sharing.
+    await expect(openTraceScreen('MacBook-Air-2', url, COMPUTER)).rejects.toThrow(/^No screen service \(404\)/);
+    const local = JSON.parse(fs.readFileSync(path.join(root, LOCAL_FILE), 'utf8')).token as string;
+    expect((await fetch(url + 'check', { method: 'POST', headers: { Authorization: `Bearer ${local}` } })).status).toBe(404);
+    expect((await fetch(url + 'api/screen/open-trace', { method: 'POST', headers: { Authorization: `Bearer ${COMPUTER}` } })).status).toBe(200); expect(started).toBe(1);
+    expect(await (await fetch(url + 'health')).json()).toEqual({ ok: true });
   });
   it('tells Trace, and only Trace, whether the screen can be captured, without showing anyone as watching', async () => {
     const working = await service(); const local = JSON.parse(fs.readFileSync(path.join(working.root, 'screen-service-local.json'), 'utf8')).token as string;

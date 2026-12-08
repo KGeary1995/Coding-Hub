@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { BackgroundRunner } from './background';
+import { BackgroundRunner, commandLine } from './background';
 import { RunnerClient } from './client';
 import { RUNNER_EXECUTABLE, runnerPlace, runnerSecret } from './kit';
 import { encode, FrameReader, Kind, RUNNER_PROTOCOL } from './protocol';
@@ -24,6 +24,22 @@ describe('the program Trace\'s MCP servers run with', () => {
     const home = path.join(root, 'runner', 'kits', 'kit-1'); fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(path.join(home, RUNNER_EXECUTABLE), '');
     (runner as unknown as { home: string }).home = home;
     expect(runner.serverProgram('win32')).toBe(path.join(home, RUNNER_EXECUTABLE)); expect(runner.serverProgram('linux')).toBeNull();
+  });
+});
+
+describe('the program the runner runs as', () => {
+  it('is what its welcome says (for keptThroughUpdate in main.ts), and unknown from an earlier runner that does not say', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-program-')); cleanup.push(root);
+    const place = runnerPlace(root); const secret = runnerSecret(place);
+    const real = new Runner(secret, { spawn: stillPty, exit: () => {}, program: '/Applications/Trace.app/Contents/MacOS/Trace' }); await listen(net.createServer((socket) => real.connect(socket)), place.address);
+    const runner = new BackgroundRunner(root, root, root); expect(runner.program).toBeNull();
+    await runner.keptRuns(); expect(runner.program).toBe('/Applications/Trace.app/Contents/MacOS/Trace'); runner.close();
+    await new Promise((resolve) => servers.pop()!.close(resolve));
+    const earlier = new Runner(secret, { spawn: stillPty, exit: () => {} }); await listen(net.createServer((socket) => earlier.connect(socket)), place.address);
+    const again = new BackgroundRunner(root, root, root); await again.keptRuns(); if (process.platform !== 'darwin') expect(again.program).toBeNull(); again.close();
+  });
+  it.skipIf(process.platform === 'win32')('reads the command line of a process from ps (an earlier runner on a Mac), and nothing for no process', async () => {
+    expect(await commandLine(process.pid)).toContain(path.basename(process.execPath)); expect(await commandLine(0)).toBeNull();
   });
 });
 
