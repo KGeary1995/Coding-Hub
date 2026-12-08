@@ -76,7 +76,7 @@ function PricingCard() {
   const left = (event: FocusEvent<HTMLDivElement>) => { if (rates && !event.currentTarget.contains(event.relatedTarget as Node | null)) commit(rates); };
   return <SettingsCard wide advanced title="Model pricing" icon={Coins} caption={`Your own rates, in USD per million tokens. Without them, costs come from Anthropic's, OpenAI's and Google's published prices (checked ${catalogDate}). Estimates exclude discounts and billing adjustments.`}>
     <div className="tr-setting block" data-setting="Model pricing" onBlur={left}><PricingEditor rates={shown} onChange={(next) => { if (next.length < shown.length) { setRates(next); commit(next); } else setRates(next); }} />
-      <span className="tr-setting-line"><span className="tr-saved" role="status">{save.saved && 'Saved'}</span></span>{save.error && <p className="error-message" role="alert">{save.error}</p>}</div>
+      <span className="tr-setting-line"><span className="tr-saved" role="status">{save.saved && 'Saved'}</span></span>{save.note && <p className="tr-setting-note" role="status">{save.note}</p>}{save.error && <p className="error-message" role="alert">{save.error}</p>}</div>
   </SettingsCard>;
 }
 function AlertsSection() {

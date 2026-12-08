@@ -161,6 +161,8 @@
 .tr-setting-control input.mono { font-family: var(--tr-font-mono); }
 .tr-setting-unit { color: var(--tr-fg-dim); font-size: 13px; }
 .tr-setting .error-message { margin: 6px 0 0; }
+/* Saved, but what it set going did not work (a sync, the day's use): a note, not an error. */
+.tr-setting-note { max-width: 72ch; margin: 6px 0 0; font: var(--tr-t-small); color: var(--tr-warning); }
 .tr-setting > .ui-actions, .tr-setting-text > .ui-actions { margin-top: 8px; }
 .tr-saved { display: inline-flex; align-items: center; gap: 4px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-success); }
 .tr-saved svg { width: 12px; height: 12px; }
