@@ -342,9 +342,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByLabel('cacheRead price 1', { exact: true }).fill('1');
     await page.getByLabel('cacheWrite price 1', { exact: true }).fill('2');
     await page.locator('#settings-section-title').focus();
-    await page.waitForFunction(async () => (await window.codingHub.hub({ action: 'preferences' })).value.prices.some((rate) => rate.model === 'fixture-model'));
+    await waitForPage(page, async () => (await window.codingHub.hub({ action: 'preferences' })).value.prices.some((rate) => rate.model === 'fixture-model'), undefined, 'Your own rate was not saved when the table was left.');
     await openSettings(page, 'Phone and computers', false); const folderField = page.getByLabel('Local Drive folder', { exact: true }); await folderField.fill(driveFolder); await folderField.press('Enter');
-    await page.waitForFunction(async (folder) => (await window.codingHub.hub({ action: 'preferences' })).value.driveDirectory === folder, driveFolder);
+    await waitForPage(page, async (folder) => (await window.codingHub.hub({ action: 'preferences' })).value.driveDirectory === folder, driveFolder, 'The Local Drive folder was not saved on Enter.');
     await page.getByRole('switch', { name: 'Sync settings, rules, templates and usage between computers', exact: true }).click();
     await page.locator('.tr-setting').filter({ hasText: 'Sync settings, rules, templates and usage between computers' }).getByText('Saved', { exact: true }).waitFor();
     // Sync between computers publishes this computer's settings to the Drive folder and shows the card as on.
