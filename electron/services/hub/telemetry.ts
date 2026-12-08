@@ -141,6 +141,8 @@ export function usageCost(usage: UsageRecord, rates: PriceRate[]): number | null
  * the run's model's. A model with no rate leaves it unpriced.
  */
 export function repriced(usage: UsageRecord, rates: PriceRate[]): UsageRecord {
+  // Nothing read of it (an incomplete run, or an agent that reported nothing): unknown, as runUsage has it, not $0.00.
+  if ((usage.incomplete || usage.unreported) && !usage.eventCount) return { ...usage, cost: null, costBasis: 'unpriced' };
   // A Hermes run's `:free` model other than its own is its suggested replies' (runUsage prices them so): nothing.
   const free = (model: string) => usage.engine === 'hermes' && model !== usage.model && /:free$/i.test(model);
   const parts = usage.models?.length ? usage.models.map((part) => free(part.model) ? 0 : usageCost({ ...usage, ...part }, rates)) : [usageCost(usage, rates)];

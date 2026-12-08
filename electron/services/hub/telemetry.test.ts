@@ -431,6 +431,8 @@ describe('Codex runs', () => {
       expect(telemetry.runUsage(a.runId)).toMatchObject({ input: 0, incomplete: true }); expect(telemetry.runUsage(b.runId)).toMatchObject({ incomplete: true });
       // Nothing read: its cost is unknown, not $0.00.
       expect(telemetry.runUsage(a.runId)).toMatchObject({ cost: null, costBasis: 'unpriced' });
+      // Synced to another computer, it is priced there by its rates: still unknown, even with a rate for its model.
+      const synced = telemetry.runUsage(a.runId)!; expect(repriced(synced, [{ model: synced.model, input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }])).toMatchObject({ cost: null, costBasis: 'unpriced' });
       expect(telemetry.runUsage(quiet.runId)?.incomplete).toBeUndefined();
     } finally { telemetry.close(); }
   });
