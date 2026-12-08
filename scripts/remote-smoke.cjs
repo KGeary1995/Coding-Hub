@@ -362,7 +362,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     const saved = async () => (await page.evaluate(() => window.codingHub.hub({ action: 'preferences' }))).value;
     const before = await saved(); await phone.getByRole('button', { name: 'Settings', exact: true }).click();
     const safe = phone.getByRole('switch', { name: /^Let agents run safe commands without asking/ }); await safe.waitFor(); assert.equal(await safe.isChecked(), true);
-    assert.deepEqual(await phone.locator('.phone-card h2').allTextContents(), ['Agents', 'Alerts and budget']);
+    assert.deepEqual(await phone.locator('.phone-card h2').allTextContents(), ['Agents', 'Tasks and checks', 'Alerts and budget']);
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings.png') });
     await safe.click(); await phone.getByText('Saved on the computer.', { exact: true }).waitFor(); assert.equal((await saved()).safeActions, false, 'the phone\'s change is saved in the computer\'s preferences');
     const tokens = phone.getByRole('spinbutton', { name: 'Daily token budget', exact: true }); await tokens.fill('250000'); await tokens.press('Enter');

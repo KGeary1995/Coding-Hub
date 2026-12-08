@@ -41,7 +41,7 @@ export function AddAgentCard() {
   const saved = (next: AgentList) => { setAgents(next); setForm(null); setProgram(''); setRepo(''); };
   return <>
     {(error || listError) && <p className="error-message" role="alert">{error || listError}</p>}
-    {form ? <article className="ui-card tr-wide agents-form" aria-label="Add an agent"><AgentDefinitionForm key={form.editing ?? 'new'} initial={form.draft} editing={form.editing} problems={form.problems} note={form.note} onSaved={saved} onCancel={() => setForm(null)} /></article>
+    {form ? <div className="tr-wide"><AgentDefinitionForm key={form.editing ?? 'new'} initial={form.draft} editing={form.editing} problems={form.problems} note={form.note} onSaved={saved} onCancel={() => setForm(null)} /></div>
       : <article className="ui-card agents-add" id="settings-add-agent" aria-label="Add an agent"><div className="ui-card-head"><Wand2 aria-hidden="true" /><h3>Add an agent</h3></div>
         <ReadyAgents added={agents.map((agent) => agent.id)} busy={busy} onAdd={(id) => void run(async () => saved(await workbench<AgentList>({ action: 'agent-ready', id })))} />
         <p>Or type the program’s name. Trace reads its help and asks your Claude Code to fill in the details; you check them before saving.</p>
@@ -73,7 +73,7 @@ export function AddAgentCard() {
 export function AgentDefinitionCard({ agentId }: { agentId: string }) {
   const agent = useAgentStore((state) => state.agents.find((item) => item.id === agentId)); const { form, setForm, busy, error, run } = useAgentWork(); const [removing, setRemoving] = useState(false);
   if (!agent) return null;
-  if (form) return <article className="ui-card tr-wide agents-form" aria-label={`Edit ${agent.look.name}`}><AgentDefinitionForm key={form.editing ?? 'new'} initial={form.draft} editing={form.editing} problems={form.problems} note={form.note} onSaved={(next) => { setAgents(next); setForm(null); }} onCancel={() => setForm(null)} /></article>;
+  if (form) return <div className="tr-wide"><AgentDefinitionForm key={form.editing ?? 'new'} initial={form.draft} editing={form.editing} problems={form.problems} note={form.note} onSaved={(next) => { setAgents(next); setForm(null); }} onCancel={() => setForm(null)} /></div>;
   return <article className="ui-card" aria-label="Definition"><div className="ui-card-head"><FilePlus2 aria-hidden="true" /><h3>Definition</h3></div>
     {error && <p className="error-message" role="alert">{error}</p>}
     <ul className="ui-list"><AgentRow agent={agent} busy={busy} removing={removing}
