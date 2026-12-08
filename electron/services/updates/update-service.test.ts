@@ -324,6 +324,20 @@ describe('an update another computer asks for (after 1.63.1)', () => {
       vi.useRealTimers();
     }
   });
+  it('keeps no request once an install is refused, so a later download does not install on it', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    let answer!: () => void; updater.checkForUpdates.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = () => { updater.emit('update-available', { version: '1.3.0' }); resolve(); }; }));
+    // A finds one downloaded and asks again first; B comes while that check runs and waits on it; then something starts.
+    let busy = false; const refusal = () => busy ? { reason: 'running' as const, message: 'Something is running there.' } : null;
+    const first = service.remoteUpdate(refusal); expect(await service.remoteUpdate(refusal)).toMatchObject({ state: 'checking' });
+    busy = true; answer(); expect(await first).toMatchObject({ state: 'refused', reason: 'running' });
+    // Days later a newer release downloads: neither old request installs it.
+    busy = false; updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('update-available', { version: '1.4.0' }); });
+    updater.downloadUpdate.mockImplementationOnce(async () => { updater.emit('update-downloaded', { version: '1.4.0' }); });
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); await vi.advanceTimersByTimeAsync(0);
+    expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.4.0' }); expect(prepareRestart).not.toHaveBeenCalled();
+  });
   it('refuses a copy that cannot update itself, and says when it could not check', async () => {
     expect(await fixture(false).service.remoteUpdate(none)).toMatchObject({ state: 'refused', reason: 'manual', message: 'Installed Windows edition required.' });
     const { service, updater } = fixture(); updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('error', new Error('offline')); });

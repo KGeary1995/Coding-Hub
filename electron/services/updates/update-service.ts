@@ -130,7 +130,8 @@ export class UpdateService {
   private note: string | null = null;
   get remoteNote() { return this.note; }
   private async installAsked(asked: Asked): Promise<LinkedUpdateAnswer> {
-    const version = this.state.availableVersion; const refused = asked.refusal();
+    // This is the answer to every request waiting on it: installed or refused, none is kept for a later download.
+    this.asked = null; const version = this.state.availableVersion; const refused = asked.refusal();
     if (refused) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${refused.message}`; return { state: 'refused', ...refused, version }; }
     try { if (!await this.dependencies.prepareRestart(true, asked.stopKept)) throw new HubError('UPDATE_FAILED', 'Trace there could not get ready to restart.'); }
     catch (error) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${error instanceof HubError ? error.message : 'it could not get ready to restart.'}`; return { state: 'refused', reason: 'saving', version, message: this.note }; }
