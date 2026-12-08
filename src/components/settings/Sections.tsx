@@ -57,11 +57,13 @@ function TasksSection() {
 
 function DevicesSection() {
   const advanced = useAdvanced(); const syncKey = useSyncKey((state) => state.key); const folderId = useHubStore((state) => state.preferences.folderId);
+  // The folder first, then the sync that uses it (until 1.65 the form saved both at once): the switch waits for a folder.
+  const driveDirectory = useHubStore((state) => state.preferences.driveDirectory.trim()); const syncing = useHubStore((state) => Boolean(state.preferences.syncDevices));
   return <>
     <PhoneAccessCard /><OtherComputersCard /><DeviceSyncCard key={syncKey} />
     <SettingsCard title="Google Drive folder" icon={Cloud} caption="Settings, rules, templates, custom agents and usage follow you through this folder. Running channels and recorded output stay on each computer.">
-      <PrefSwitch field="syncDevices" on={(value) => Boolean(value)} label="Sync settings, rules, templates and usage between computers" hint="Uses this Drive folder. Turn it on with the same folder on each computer." />
       <PrefFolder field="driveDirectory" label="Local Drive folder" hint="Trace mirrors handoff notes into a subfolder; Drive for desktop uploads them." placeholder={MAC ? '/Users/you/Library/CloudStorage/GoogleDrive-you/My Drive/Coding Hub' : 'G:\\My Drive\\Coding Hub'} />
+      <PrefSwitch field="syncDevices" on={(value) => Boolean(value)} disabled={!driveDirectory && !syncing} label="Sync settings, rules, templates and usage between computers" hint={driveDirectory ? 'Uses this Drive folder. Turn it on with the same folder on each computer.' : 'Choose the Local Drive folder above first.'} />
       {advanced && <FieldRow advanced label="Drive folder ID" hint="For reference only." wide mono value={folderId} commit={(text) => /^[A-Za-z0-9_-]{1,200}$/.test(text.trim()) ? { value: text.trim() } : { error: 'Use the ID in the folder’s Drive address: letters, digits, - and _.' }} onSave={(next) => savePreferences({ folderId: next as string }, 'Drive folder ID', String(next) || 'None')} />}
     </SettingsCard>
   </>;
@@ -72,7 +74,7 @@ function PricingCard() {
   const saved = useHubStore((state) => state.preferences.prices); const catalogDate = useHubStore((state) => state.catalog.asOf); const save = useSave();
   const [rates, setRates] = useState<PriceRate[] | null>(null); const shown = rates ?? saved;
   const problem = (list: PriceRate[]) => list.some((rate) => !rate.model.trim()) ? 'Give each rate its model ID.' : list.some((rate) => rate.model.length > 120) ? 'A model ID is at most 120 characters.' : list.some((rate) => [rate.input, rate.output, rate.cacheRead, rate.cacheWrite].some((price) => !Number.isFinite(price) || price < 0 || price > 10000)) ? 'Prices are from 0 to 10,000 USD per million tokens.' : '';
-  const commit = (list: PriceRate[]) => { const wrong = problem(list); if (wrong) { save.setError(wrong); return; } if (JSON.stringify(list) === JSON.stringify(saved)) { setRates(null); save.setError(''); return; } void save.run(async () => { await savePreferences({ prices: list }, 'Model pricing', `${list.length} ${list.length === 1 ? 'rate' : 'rates'}`); setRates(null); }); };
+  const commit = (list: PriceRate[]) => { const wrong = problem(list); if (wrong) { save.setError(wrong); return; } if (JSON.stringify(list) === JSON.stringify(saved)) { setRates(null); save.setError(''); return; } void save.run(async () => { await savePreferences({ prices: list }, 'Model pricing', `${list.length} ${list.length === 1 ? 'rate' : 'rates'}`); setRates((now) => now === list ? null : now); }); };
   const left = (event: FocusEvent<HTMLDivElement>) => { if (rates && !event.currentTarget.contains(event.relatedTarget as Node | null)) commit(rates); };
   return <SettingsCard wide advanced title="Model pricing" icon={Coins} caption={`Your own rates, in USD per million tokens. Without them, costs come from Anthropic's, OpenAI's and Google's published prices (checked ${catalogDate}). Estimates exclude discounts and billing adjustments.`}>
     <div className="tr-setting block" data-setting="Model pricing" onBlur={left}><PricingEditor rates={shown} onChange={(next) => { if (next.length < shown.length) { setRates(next); commit(next); } else setRates(next); }} />

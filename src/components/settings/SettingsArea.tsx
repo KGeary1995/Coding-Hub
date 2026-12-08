@@ -24,7 +24,7 @@ type About = { label: string; help: string; applies: string } | null;
 export function SettingsArea() {
   const view = useWorkspaceStore((state) => state.activeView); const stored = useSettingsSection(); const { section, page } = settingsPlace(view, stored);
   const advanced = useAdvanced(); const changes = useSettingChanges((state) => state.changes); const agents = useAgentStore((state) => state.agents);
-  const [query, setQuery] = useState(''); const [menuOpen, setMenuOpen] = useState(false); const [about, setAbout] = useState<About>(null); const [undoError, setUndoError] = useState('');
+  const [query, setQuery] = useState(''); const [menuOpen, setMenuOpen] = useState(false); const [about, setAbout] = useState<About>(null); const [undoError, setUndoError] = useState(''); const [findError, setFindError] = useState('');
   const [version, setVersion] = useState<string | null>(null); const dataPath = useWorkspaceStore((state) => state.storageInfo?.databasePath.replace(/[\\/][^\\/]+$/, ''));
   const body = useRef<HTMLDivElement>(null); const menu = useRef<HTMLButtonElement>(null);
   // Find a setting: the list keeps the sections that hold a match, with how many; the section in view stays if it holds
@@ -72,7 +72,7 @@ export function SettingsArea() {
   const searchBox = <div className="tr-settings-find"><div className="help-search"><Search aria-hidden="true" /><input type="search" aria-label="Find a setting" placeholder="Find a setting" value={query} onChange={(e) => setQuery(e.target.value)}
     onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery(''); } else if (e.key === 'Enter') { e.preventDefault(); body.current?.querySelector('.tr-hit')?.querySelector<HTMLElement>('button, input, select, textarea, summary')?.focus(); } }} /></div>
     <p className="tr-settings-found" aria-live="polite">{searching ? found.length ? `${found.length} ${found.length === 1 ? 'setting' : 'settings'} in ${counts.size} ${counts.size === 1 ? 'section' : 'sections'}` : 'No setting found' : ''}
-      {searching && hidden > 0 && <button type="button" className="quiet-button small" onClick={() => void savePreferences({ advancedTools: true }, 'Show advanced tools', 'On')}>{hidden} more with advanced tools: show them</button>}</p></div>;
+      {searching && hidden > 0 && <button type="button" className="quiet-button small" onClick={() => { setFindError(''); void savePreferences({ advancedTools: true }, 'Show advanced tools', 'On').catch((e: Error) => setFindError(e.message)); }}>{hidden} more with advanced tools: show them</button>}</p>{findError && <p className="error-message" role="alert">{findError}</p>}</div>;
   return <div className={`tr-settings${menuOpen ? ' menu-open' : ''}${searching ? ' searching' : ''}`} onKeyDown={(e) => { if (e.key === 'Escape' && menuOpen) { setMenuOpen(false); menu.current?.focus(); } }}>
     <div className="tr-settings-frame">
       <button ref={menu} type="button" className="tr-settings-menu" aria-expanded={menuOpen} aria-controls="settings-sections" onClick={() => setMenuOpen(!menuOpen)}><Icon aria-hidden="true" />{current.title}{agentName && ` › ${agentName}`}<ChevronDown aria-hidden="true" /></button>
