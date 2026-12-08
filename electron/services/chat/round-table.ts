@@ -311,7 +311,7 @@ export class RoundTables {
     const names = seatNames(table.seats, 'discussion'); const found = mentionedSeats(text, table.seats, names);
     if (!found) return null;
     if ('unknown' in found) {
-      if (strict) throw new HubError('TABLE_NAME', `No seat at this Round Table is called @${found.unknown}. Its seats are ${list(names.map((name) => `@${name.replace(/\s+(?!\d+$)/g, '')}`))}; start without an @name to write to all of them.`);
+      if (strict) throw new HubError('TABLE_NAME', `No seat at this Round Table is called @${found.unknown}. Its seats are ${list(names.map((name) => `@${name.replace(/\s+/g, '')}`))}; start without an @name to write to all of them.`);
       return null;
     }
     return found.seats.length === table.seats.length ? null : found.seats.map((index) => table.seats[index]);

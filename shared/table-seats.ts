@@ -167,10 +167,14 @@ export function leadingMentions(text: string): string[] {
   const start = /^\s*(?:@[\p{L}\p{N}_.-]+(?:[ \t]+\d+(?![\p{L}\p{N}]))?(?:\s+and\s+|[\s,;:&]+|$))+/iu.exec(text); if (!start) return [];
   return [...start[0].matchAll(/@([\p{L}\p{N}_.-]+)/gu)].map((match) => match[1]);
 }
-/** leadingMentions, each with the number that may follow it on the line, as seatNames numbers a seat ("@Reviewer 2" → "Reviewer 2"). */
+/**
+ * leadingMentions, each with the number that may follow it on the line, as seatNames numbers a seat ("@Reviewer 2" →
+ * "Reviewer 2"). Only a number that ends the names counts (the end follows, a comma, colon or semicolon, or another
+ * @name, after "and" or "&" too): in "@Codex 2 files changed" or "@Claude 3.5 is better" it is the message's text.
+ */
 export function numberedMentions(text: string): string[] {
   let rest = text;
-  return leadingMentions(text).map((token) => { rest = rest.slice(rest.indexOf(`@${token}`) + token.length + 1); const number = /^[ \t]+(\d+)(?![\p{L}\p{N}])/u.exec(rest)?.[1]; return number ? `${token} ${number}` : token; });
+  return leadingMentions(text).map((token) => { rest = rest.slice(rest.indexOf(`@${token}`) + token.length + 1); const number = /^[ \t]+(\d+)(?=\s*(?:$|[,;:]|(?:and\s+|&\s*)?@))/u.exec(rest)?.[1]; return number ? `${token} ${number}` : token; });
 }
 /** The built-in agent an @name calls (@Claude, @ClaudeCode, @Codex, @Gemini), or null. */
 export function mentionedEngine(token: string): 'claude' | 'codex' | 'gemini' | null {
