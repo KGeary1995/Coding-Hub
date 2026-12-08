@@ -648,6 +648,15 @@ describe('a project full of notes', () => {
     memory.import(note('Open item: one', 1)); memory.import(note('Decision: two', 2));
     expect(() => memory.import(note('A handoff', 3))).toThrow(/Resolve or retire/);
   });
+  it('still lists a project past its limit, and says how to bring it back when it is opened', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
+    for (const [title, minute] of [['One', 1], ['Two', 2], ['Three', 3], ['Four', 4]] as const) { const each = note(title, minute); fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each)); }
+    memory.write('other', 'Other', 'Body', 'human');
+    expect((await memory.projectsLater()).map((item) => [item.key, item.notes]).sort()).toEqual([['full', 4], ['other', 1]]);
+    await expect(memory.listLater('full')).rejects.toThrow(/Save a handoff to it/);
+    memory.write('full', 'Five', 'Body', 'human'); fs.utimesSync(dir, new Date(), new Date(Date.now() + 5000));
+    expect((await memory.projectsLater()).find((item) => item.key === 'full')?.notes).toBe(3);
+  });
   it('moves no handoff to the archive when too few can move to take the note', async () => {
     const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
     // Past its limit by one, with a single handoff: the next note needs two places and only one can be made.
