@@ -139,6 +139,15 @@ describe('phone remote', () => {
     expect(response.status).toBe(409); expect((await response.json() as { error: string }).error).toMatch(/Remove one/); expect(server.status().pairing?.code).toBe(code);
   });
 
+  it('refuses a computer link code from a phone, which sends no machine id, and keeps the code for the computer', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const code = server.pair('computer').pairing!.code;
+    const response = await fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'iPhone' }) });
+    expect(response.status).toBe(409); expect((await response.json() as { error: string }).error).toMatch(/for linking another computer, not a phone/);
+    expect(server.status().devices).toEqual([]); expect(server.status().pairing?.code).toBe(code);
+    const laptop = await fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Laptop', machineId: '6f1c2b9e-1d2a-4c3b-8e4f-5a6b7c8d9e0f' }) });
+    expect(laptop.status).toBe(200); expect(server.status().devices).toMatchObject([{ kind: 'computer', canRun: true }]);
+  });
+
   it('starts once when asked twice at once, and a stop during a start leaves it off', async () => {
     // A fixed port, as in the app: a second listen there would fail with "in use".
     const probe = net.createServer(); await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve)); const port = (probe.address() as net.AddressInfo).port; await new Promise<void>((resolve) => probe.close(() => resolve()));

@@ -891,6 +891,9 @@ export class RemoteServer {
       if (++pairing.attempts > PAIRING_ATTEMPTS) { this.pairing = null; return this.send(response, 401, { error: 'Too many tries. Start pairing again on the computer.' }); }
       if (!same(hash(parsed.data.code.toUpperCase()), hash(pairing.code))) return this.send(response, 401, { error: 'That pairing code is not right.' });
       const machineId = pairing.kind === 'computer' ? parsed.data.machineId : undefined;
+      // Only Trace on another computer sends its machine id: a phone that scanned a link code would otherwise get a
+      // computer's key. The code is kept for the computer it was meant for (tries still count above).
+      if (pairing.kind === 'computer' && !machineId) return this.send(response, 409, { error: 'That code is for linking another computer, not a phone. To pair this phone, use Pair a phone in Settings → Phone and computers on the computer.' });
       // Full since the code was made: the code is kept, to use again once one is removed.
       if (this.devices().filter((item) => !(machineId && item.kind === 'computer' && item.machineId === machineId)).length >= 20) return this.send(response, 409, { error: 'Up to 20 phones and computers can be paired. Remove one on the computer, then enter the code again.' });
       this.pairing = null;
