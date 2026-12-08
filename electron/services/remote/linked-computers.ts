@@ -353,7 +353,7 @@ export class LinkedComputers implements RemoteRelay {
     try { const body = await (await this.request(link, 'api/update', { method: 'POST', body: '{}', signal: AbortSignal.timeout(10 * 60000) })).json() as { message?: unknown }; return { message: typeof body.message === 'string' ? body.message.slice(0, 300) : `Trace on ${link.name} is updating.` }; }
     catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Trace on ${link.name} is older than 1.15, so it can't be updated from here. Install the latest version there by hand once.`); throw error; }
   }
-  /** That computer's Trace (GET /api/trace-status, after 1.60), checked here; null from a Trace there too old to say. */
+  /** That computer's Trace (GET /api/trace-status, after 1.63.1), checked here; null from a Trace there too old to say. */
   async traceStatus(id: string): Promise<LinkedTraceStatus | null> {
     const link = this.linked(id); let body: unknown;
     try { body = await (await this.request(link, 'api/trace-status', { signal: AbortSignal.timeout(10000) })).json(); }
@@ -369,7 +369,7 @@ export class LinkedComputers implements RemoteRelay {
     return { message: typeof body.message === 'string' ? body.message.slice(0, 400) : `Trace on ${link.name} is restarting.` };
   }
   /**
-   * Checks for an update there now and installs it (POST /api/trace-update, after 1.60), answered at once. A Trace there
+   * Checks for an update there now and installs it (POST /api/trace-update, after 1.63.1), answered at once. A Trace there
    * that has no such route gets the older Update (api/update), which answers only once it has downloaded.
    */
   async traceUpdate(id: string, stopKept = false): Promise<LinkedUpdateAnswer> {
@@ -425,7 +425,7 @@ export class LinkedComputers implements RemoteRelay {
     if (response.ok) return;
     const said = (await response.json().catch(() => ({})) as { error?: unknown }).error;
     if (response.status === 401) throw new HubError('LINK_REVOKED', `${link.name} no longer accepts this computer. Link it again in Settings → Other computers.`);
-    // Nothing answers at that address: no start service (a Trace there from 1.60 or before, or the setting off), or the computer sleeps.
+    // Nothing answers at that address: no start service (a Trace there from 1.63.1 or before, or the setting off), or the computer sleeps.
     if (response.status === 502 || response.status === 503 || response.status === 504) throw new HubError('OPEN_UNAVAILABLE', `Nothing on ${link.name} could start Trace. Open Trace there once and check Settings → Other computers → Let my other computers start Trace here; from then on it can be started from here. If it is asleep or off, wake it first.`);
     if (response.status === 404) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to open it from here.`);
     throw new HubError('OPEN_REFUSED', typeof said === 'string' && said ? said.slice(0, 300) : `${link.name} did not open Trace.`);

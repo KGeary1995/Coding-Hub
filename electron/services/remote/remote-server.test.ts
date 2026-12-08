@@ -525,7 +525,7 @@ describe('failures, coaching and updates for other devices', () => {
   });
 });
 
-describe('restart and update from a linked computer (after 1.60)', () => {
+describe('restart and update from a linked computer (after 1.63.1)', () => {
   const status = { version: '1.61.0', platform: 'darwin', running: 2, kept: 1, update: { phase: 'available' as const, availableVersion: '1.62.0', progress: null, message: 'Version 1.62.0 is available to download.', canUpdate: true, note: null } };
   async function controlled() {
     const made = await remote(); const host = (made.server as unknown as { host: RemoteHost }).host; const quits: string[] = []; const updates: boolean[] = [];

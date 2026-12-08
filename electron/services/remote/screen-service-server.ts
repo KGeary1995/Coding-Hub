@@ -50,7 +50,7 @@ const viewerName = (value: string | string[] | undefined) => (typeof value === '
 export function shareEnabled(root: string) { return shareSetting(root).enabled; }
 export function shareElevated(root: string) { return shareSetting(root).elevated === true; }
 /**
- * Let my other computers start Trace here (after 1.60): on unless turned off. Its own file, not screen-share.json, whose
+ * Let my other computers start Trace here (after 1.63.1): on unless turned off. Its own file, not screen-share.json, whose
  * strict schema an older service would read as sharing off.
  */
 export const START_FILE = 'trace-start.json';

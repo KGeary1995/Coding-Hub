@@ -821,7 +821,7 @@ async function macScriptUpdate(): Promise<{ current: boolean; version: string; m
   return { current: false, version, message: `Installing Trace ${version} there. It quits, restarts and is back in about a minute; if the new version does not start, the old one is put back.` };
 }
 /**
- * Update asked for from a linked computer's tab (after 1.60), answered at once: a copy that updates itself checks now,
+ * Update asked for from a linked computer's tab (after 1.63.1), answered at once: a copy that updates itself checks now,
  * downloads and installs (UpdateService.remoteUpdate, under the rules of remote-update.ts); a Mac copy that cannot uses
  * the install script, which needs nothing running; a source or portable copy is refused.
  */
@@ -835,7 +835,7 @@ async function remoteTraceUpdate(stopKept: boolean): Promise<LinkedUpdateAnswer>
   }
 }
 /**
- * Restart asked for from a linked computer's tab (after 1.60): Trace's own quit, then it starts again (restartAfterQuit),
+ * Restart asked for from a linked computer's tab (after 1.63.1): Trace's own quit, then it starts again (restartAfterQuit),
  * so the quit's rules hold: channels in the background runner keep running, others stop and come back on their
  * conversations, and what quitting cannot stop is asked about on this computer (Try stopping again / Keep Trace open).
  * Refused while that quit would cut off work (remote-update.ts). `quit` quits, once the answer has gone.
@@ -1524,7 +1524,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     },
     resize: (reference, cols, rows) => manager.resizeRemote(reference, cols, rows),
     update: () => remoteUpdate(),
-    // Restart and Update from a linked computer's tab (after 1.60): what holds them back is remote-update.ts.
+    // Restart and Update from a linked computer's tab (after 1.63.1): what holds them back is remote-update.ts.
     traceStatus, traceUpdate: (stopKept) => remoteTraceUpdate(stopKept), restart: () => remoteRestart(),
     coaching: (sessionId) => liveCoach.latest(sessionId),
     askCoach: (id) => liveCoach.ask(id),

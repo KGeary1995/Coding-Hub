@@ -103,7 +103,7 @@ const healthy = () => fetch(`http://127.0.0.1:${PORT}/health`).then((response) =
     }
     console.log('restarted after', restarts.join(', '), 'ms');
     // Turning sharing off leaves the service for starting Trace (a computer is linked, and that is on unless turned off,
-    // after 1.60), and it shows the screen to nobody; turning that off too stops it.
+    // after 1.63.1), and it shows the screen to nobody; turning that off too stops it.
     await fs.writeFile(path.join(serviceRoot, 'screen-share.json'), JSON.stringify({ enabled: false }));
     await new Promise((resolve) => setTimeout(resolve, 4000)); assert.ok(await healthy(), 'The service stays for starting Trace');
     await page.getByRole('button', { name: 'Screen', exact: true }).click();

@@ -144,7 +144,7 @@ describe('linked computers', () => {
     routes['/api/trace-update'] = { status: 200, body: { state: 'refused', reason: 'kept', version: '1.62.0', message: 'Kept.' } }; expect(await mac.traceUpdate(PC)).toMatchObject({ state: 'refused', reason: 'kept' });
     await mac.traceUpdate(PC, true); expect(asked.filter((item) => item.path === '/api/trace-update').map((item) => item.body)).toEqual(['{}', '{"stopKept":true}']);
     routes['/api/trace-update'] = { status: 200, body: { state: 'rebooting', version: null, message: 'x' } }; await expect(mac.traceUpdate(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
-    // A Trace there from 1.60 or before: no status (null), no restart, and the older Update, which answers once it has downloaded.
+    // A Trace there from 1.63.1 or before: no status (null), no restart, and the older Update, which answers once it has downloaded.
     for (const path of ['/api/trace-status', '/api/trace-restart', '/api/trace-update']) delete routes[path];
     expect(await mac.traceStatus(PC)).toBeNull(); await expect(mac.restart(PC)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to restart it from here.' });
     routes['/api/update'] = { status: 200, body: { message: 'Installing Trace 1.61.0 there.' } }; expect(await mac.traceUpdate(PC)).toEqual({ state: 'installing', version: null, message: 'Installing Trace 1.61.0 there.' });

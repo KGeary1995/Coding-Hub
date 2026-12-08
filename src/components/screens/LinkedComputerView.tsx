@@ -20,7 +20,7 @@ import { ENGINE_ICONS } from '../tile/engine-icons';
 /**
  * Trace closed on that computer: its start service (Let my other computers start Trace here: Windows' screen service, a
  * Mac's LaunchAgent) starts it in the tray, and the link connects by itself. What went wrong, or what to do instead
- * (the setting off, a Trace there from 1.60 or before, asleep), is said beside the button.
+ * (the setting off, a Trace there from 1.63.1 or before, asleep), is said beside the button.
  */
 function OpenTraceThere({ computer }: { computer: LinkedComputer }) {
   const [busy, setBusy] = useState(false); const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);

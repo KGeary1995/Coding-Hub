@@ -64,7 +64,7 @@ export interface RemoteHost {
   askCoach?(id: string): Promise<unknown>;
   /** Restart and install the latest version, for a linked computer; says what will happen. */
   update?(): Promise<string>;
-  /** This Trace's version, update and channels, for a linked computer's Restart and Update (after 1.60). */
+  /** This Trace's version, update and channels, for a linked computer's Restart and Update (after 1.63.1). */
   traceStatus?(): LinkedTraceStatus;
   /** Checks for an update now and installs it for a linked computer (`stopKept`: it confirmed a Mac's kept channels stop); answers at once. */
   traceUpdate?(stopKept: boolean): Promise<LinkedUpdateAnswer>;
@@ -1257,7 +1257,7 @@ export class RemoteServer {
       try { return this.send(response, 200, { message: await this.host.update() }); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Trace could not be updated there.' }); }
     }
-    // Restart and Update from a linked computer's tab (after 1.60): its key only, never a phone's (nor a phone's key passed
+    // Restart and Update from a linked computer's tab (after 1.63.1): its key only, never a phone's (nor a phone's key passed
     // on through another computer); a body of nothing but `stopKept`; still linked once that is read; at most one of each in
     // TRACE_CONTROL_MS. Nothing in the request is run: the host's own updater and quit do the work.
     if (url.pathname === '/api/trace-status' || url.pathname === '/api/trace-restart' || url.pathname === '/api/trace-update') {

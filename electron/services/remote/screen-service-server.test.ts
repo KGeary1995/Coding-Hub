@@ -56,7 +56,7 @@ describe('the Windows screen service', () => {
     // A phone's key, no key, a key it doesn't know, or Funnel: refused, and nothing started.
     expect((await ask(sharing.url, PHONE)).status).toBe(403); expect((await ask(sharing.url, '')).status).toBe(401); expect((await ask(sharing.url, 'x'.repeat(43))).status).toBe(401);
     expect((await ask(sharing.url, COMPUTER, { 'Tailscale-Funnel-Request': '?1' })).status).toBe(403); expect(started).toBe(1);
-    // Sharing the screen has nothing to do with it (after 1.60): with sharing off, Trace still starts.
+    // Sharing the screen has nothing to do with it (after 1.63.1): with sharing off, Trace still starts.
     let other = 0; const unshared = await service(false, { openTrace: () => { other++; } });
     expect((await ask(unshared.url, COMPUTER)).status).toBe(200); expect(other).toBe(1);
     // Let my other computers start Trace here off: it says so, and starts nothing.

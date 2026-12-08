@@ -15,7 +15,7 @@ import { bundleOf, bundleVersion, MAC_OPEN, openTraceArgs, traceAnswers } from '
  * is closed too, and starts Trace for a linked computer that finds it closed (Let my other computers start Trace here).
  * Trace's settings turn it on, start it, and register it to start at sign-in; it quits once both are off. It has no
  * window: a tray icon shows while someone is watching, with a way to disconnect them.
- * On a Mac (after 1.60) it only starts Trace: a LaunchAgent runs it from login (mac-start-agent.ts), and the Mac's
+ * On a Mac (after 1.63.1) it only starts Trace: a LaunchAgent runs it from login (mac-start-agent.ts), and the Mac's
  * screen is shared by macOS Screen Sharing, so it captures nothing.
  */
 const mac = process.platform === 'darwin';

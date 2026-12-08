@@ -97,12 +97,23 @@ export class UpdateService {
   /** Windows' quit handler is added when a download ends, and only while autoInstallOnAppQuit is on: on just for that. */
   private async download() {
     const updater = this.dependencies.updater; if (this.windows) updater.autoInstallOnAppQuit = true;
-    try { await updater.downloadUpdate(); } finally { updater.autoInstallOnAppQuit = false; }
-    // Another computer asked for this update: it installs now that it is here, if nothing holds it back by then.
-    const asked = this.asked; this.asked = null; if (asked && this.state.phase === 'ready') setTimeout(() => void this.installAsked(asked), 0);
+    // Another computer asked for this update: it installs now that it is here, if nothing holds it back by then. A failed
+    // download lets go of it too, so a later one does not install and restart on an old request.
+    try { await updater.downloadUpdate(); } finally { updater.autoInstallOnAppQuit = false; this.followAsked(); }
+  }
+  /**
+   * After a download or a check, what an update another computer asked for does: installs one that is ready, downloads
+   * one a check found (with automatic checks off, nothing else would), and is let go of otherwise (up to date, failed).
+   */
+  private followAsked() {
+    const asked = this.asked; if (!asked) return;
+    if (this.state.phase === 'available') { setTimeout(() => void this.execute({ action: 'download' }).catch(() => {}), 0); return; }
+    this.asked = null; if (this.state.phase === 'ready') setTimeout(() => void this.installAsked(asked), 0);
   }
   /** An update another computer asked for, to install once downloaded: its rules, read again then (remote-update.ts). */
   private asked: Asked | null = null;
+  /** Restart to install, or the older update from a linked computer, is under way and installs by itself: nothing is asked beside it. */
+  private installs = false;
   /** Why the update another computer asked for was not installed once downloaded, for that computer's tab. */
   private note: string | null = null;
   get remoteNote() { return this.note; }
@@ -117,18 +128,24 @@ export class UpdateService {
     return { state: 'installing', version, message: `Installing Trace ${version ?? 'update'} there. It restarts and is back in about a minute.` };
   }
   /**
-   * Update asked for by a linked computer (after 1.60), answered at once: it checks the feed now and says it is up to
+   * Update asked for by a linked computer (after 1.63.1), answered at once: it checks the feed now and says it is up to
    * date, or starts the download and installs once it is ready (`refusal` is asked then, as for an update the person
    * starts here), or installs one already downloaded. The other computer follows the download in /api/trace-status.
    */
   async remoteUpdate(refusal: () => Refusal | null, stopKept = false): Promise<LinkedUpdateAnswer> {
     if (!this.dependencies.enabled) return { state: 'refused', reason: 'manual', version: null, message: this.state.message };
-    const step = remoteStep(this.state.phase, this.recoveryPhase, this.busy); const version = () => this.state.availableVersion;
+    let step = remoteStep(this.state.phase, this.recoveryPhase, this.busy); const version = () => this.state.availableVersion;
     if (step === 'busy') return { state: 'installing', version: version(), message: 'Trace there is already installing an update.' };
+    if (step === 'install' && !refusal()) {
+      // One downloaded earlier may no longer be the newest (as for Restart to install): asked again first, for at most
+      // RECHECK_LIMIT_MS, and a newer one is downloaded in its place.
+      this.busy = true; try { await this.recheck(true); } finally { this.busy = false; }
+      step = remoteStep(this.state.phase, this.recoveryPhase, this.busy);
+    }
     if (step === 'install') return this.installAsked({ refusal, stopKept });
     // Refused before anything is downloaded, so the person hears it now rather than after the download.
     const refused = refusal(); if (refused) return { state: 'refused', ...refused, version: version() };
-    this.note = null; this.asked = { refusal, stopKept };
+    this.note = null; if (!this.installs) this.asked = { refusal, stopKept };
     if (step === 'wait') return this.state.phase === 'checking' ? { state: 'checking', version: null, message: 'Trace there is checking for an update.' } : { state: 'downloading', version: version(), message: `Trace there is downloading ${version() ?? 'the update'}; it installs once it is ready.` };
     this.busy = true;
     try {
@@ -211,7 +228,7 @@ export class UpdateService {
     if (!this.dependencies.enabled) throw new HubError('UPDATES_DISABLED', this.state.message);
     if (this.busy) throw new HubError('UPDATE_BUSY', 'An update is already being checked or downloaded there. Try again in a minute.');
     if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop the channels running there first, then try again.');
-    this.busy = true;
+    this.busy = true; this.installs = true; this.asked = null;
     try {
       // One downloaded earlier may no longer be the newest: asked again first, so the newest one is installed.
       if ((this.state.phase === 'error' ? this.recoveryPhase : this.state.phase) === 'ready') await this.recheck(true);
@@ -232,7 +249,7 @@ export class UpdateService {
     } catch (error) {
       if (error instanceof HubError) throw error;
       this.fail(); throw new HubError('UPDATE_FAILED', 'Trace there could not download the update. Check its connection.');
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.installs = false; }
   }
   async execute(payload: unknown): Promise<UpdateStatus> {
     const parsed = requestSchema.safeParse(payload);
@@ -260,12 +277,17 @@ export class UpdateService {
     this.busy = true;
     try {
       if (request.action === 'check') {
-        if (phase === 'ready') await this.recheck();
-        else { this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates(); }
+        // An update another computer asked for while this check ran ('wait' in remoteStep) follows what it found.
+        try {
+          if (phase === 'ready') await this.recheck();
+          else { this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates(); }
+        } finally { this.followAsked(); }
       } else if (request.action === 'download') {
         this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the update…' });
         await this.download();
       } else {
+        // Restart to install, here: an update another computer asked for before is this one, or (cancelled here) none.
+        this.asked = null; this.installs = true;
         if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop all running or starting channels before installing an update.');
         // Restart to install: a newer release than the one downloaded is downloaded first, so the newest is installed.
         await this.recheck(true);
@@ -278,7 +300,7 @@ export class UpdateService {
     } catch (error) {
       if (error instanceof HubError) throw error;
       this.fail();
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.installs = false; }
     return this.status();
   }
 }

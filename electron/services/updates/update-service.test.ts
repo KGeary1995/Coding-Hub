@@ -248,7 +248,7 @@ describe('Windows update lifecycle', () => {
   });
 });
 
-describe('an update another computer asks for (after 1.60)', () => {
+describe('an update another computer asks for (after 1.63.1)', () => {
   const none = () => null;
   it('says it is up to date at once, after checking now', async () => {
     const { service, updater } = fixture(); updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('update-not-available'); });
@@ -280,6 +280,30 @@ describe('an update another computer asks for (after 1.60)', () => {
     vi.useFakeTimers(); const { service, prepareRestart } = fixture(true, 'darwin');
     await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); expect(service.status().phase).toBe('ready');
     expect(await service.remoteUpdate(none, true)).toMatchObject({ state: 'installing' }); expect(prepareRestart).toHaveBeenCalledWith(true, true);
+  });
+  it('asks again before installing one downloaded earlier, and downloads a newer one in its place', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.3.0' });
+    updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('update-available', { version: '1.4.0' }); });
+    updater.downloadUpdate.mockImplementationOnce(async () => { updater.emit('update-downloaded', { version: '1.4.0' }); });
+    expect(await service.remoteUpdate(none)).toMatchObject({ state: 'downloading', version: '1.4.0' }); expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(0); expect(prepareRestart).toHaveBeenCalledOnce(); expect(service.status()).toMatchObject({ phase: 'installing', availableVersion: '1.4.0' });
+  });
+  it('follows the check under way when asked during it: installs what is ready, and lets go once nothing is newer', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    // The four-hourly check of a downloaded update: it finds the same version, which stays ready, and is installed.
+    let answer!: () => void; updater.checkForUpdates.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = () => { updater.emit('update-available', { version: '1.3.0' }); resolve(); }; }));
+    const checking = service.execute({ action: 'check' });
+    expect(await service.remoteUpdate(none)).toMatchObject({ state: 'checking' });
+    answer(); await checking; await vi.advanceTimersByTimeAsync(0);
+    expect(prepareRestart).toHaveBeenCalledWith(true, false); expect(service.status().phase).toBe('installing');
+    // Elsewhere: asked during a check that finds nothing newer, a later download does not install on that old request.
+    const other = fixture(); let done!: () => void;
+    other.updater.checkForUpdates.mockImplementationOnce(() => new Promise<void>((resolve) => { done = () => { other.updater.emit('update-not-available'); resolve(); }; }));
+    const first = other.service.execute({ action: 'check' }); expect(await other.service.remoteUpdate(none)).toMatchObject({ state: 'checking' });
+    done(); await first; await other.service.execute({ action: 'check' }); await other.service.execute({ action: 'download' }); await vi.advanceTimersByTimeAsync(0);
+    expect(other.prepareRestart).not.toHaveBeenCalled(); expect(other.service.status().phase).toBe('ready');
   });
   it('refuses a copy that cannot update itself, and says when it could not check', async () => {
     expect(await fixture(false).service.remoteUpdate(none)).toMatchObject({ state: 'refused', reason: 'manual', message: 'Installed Windows edition required.' });

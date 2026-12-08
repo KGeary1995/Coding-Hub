@@ -5,7 +5,7 @@ import path from 'node:path';
 import { HubError } from '../cli/engine-adapter';
 
 /**
- * Let my other computers start Trace here, on a Mac (after 1.60). Windows has its screen service, started at sign-in; a
+ * Let my other computers start Trace here, on a Mac (after 1.63.1). Windows has its screen service, started at sign-in; a
  * Mac gets the same service (Trace run with --screen-service, which there only starts Trace) from a per-user LaunchAgent:
  * launchd runs it at login, and again if it fails. Only this file and screen-service.ts know about macOS.
  */

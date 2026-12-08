@@ -9,7 +9,7 @@ const counted = (count: number) => `${count} ${count === 1 ? 'channel' : 'channe
 
 /**
  * What Restart and Update say for a computer (pure, for tests). `status` is undefined while it is read and null from a
- * Trace there too old to say (1.60 or before: Update then uses the older route, and there is no Restart).
+ * Trace there too old to say (1.63.1 or before: Update then uses the older route, and there is no Restart).
  */
 export function traceControls(name: string, status: LinkedTraceStatus | null | undefined, running: number) {
   const mac = status?.platform === 'darwin'; const kept = status?.kept ?? 0; const others = Math.max(0, (status?.running ?? running) - kept);
@@ -28,7 +28,10 @@ export function traceControls(name: string, status: LinkedTraceStatus | null | u
       : kept + others > 0 ? `Install the latest Trace on ${name}? It restarts there. ${stays[0].toUpperCase()}${stays.slice(1)}.` : null,
   };
 }
-/** The status line while an update there downloads, from its trace-status; null once it is no longer under way. */
+/**
+ * The status line while an update asked for from here goes on there, from its trace-status; null once it is no longer
+ * under way. `ready` with no note: downloaded, and Trace there is saving its workspace to install it (UpdateService.installAsked).
+ */
 export function updateProgress(name: string, status: LinkedTraceStatus): { text: string; error: boolean } | null {
   const { phase, availableVersion, progress, note, message } = status.update; const version = availableVersion ?? 'the update';
   if (phase === 'checking') return { text: `Checking for an update on ${name}…`, error: false };
@@ -36,6 +39,8 @@ export function updateProgress(name: string, status: LinkedTraceStatus): { text:
   if (phase === 'installing') return { text: `Installing ${version} on ${name}; Trace there restarts.`, error: false };
   if (note) return { text: note, error: true };
   if (phase === 'error') return { text: message, error: true };
+  if (phase === 'ready') return { text: `${version} is downloaded on ${name}; Trace there restarts to install it.`, error: false };
+  if (phase === 'current') return { text: `Trace ${status.version} on ${name} is the latest version.`, error: false };
   return null;
 }
 
@@ -64,7 +69,7 @@ export function TraceLine({ name, controls, confirm, note, onConfirm, onCancel }
 }
 
 /**
- * Restart and Update for another computer's Trace (after 1.60), with what each did. A restart, or an update that
+ * Restart and Update for another computer's Trace (after 1.63.1), with what each did. A restart, or an update that
  * installs, shows Restarting until the link drops and comes back (linked computers reconnect by themselves); one that
  * never drops is said to be late. A download is followed in that computer's trace-status every 3 s.
  */
@@ -82,10 +87,13 @@ export function useTraceControls(shown: LinkedComputer | undefined) {
   // A download there: its progress, until it installs (then it restarts) or stops with a reason.
   useEffect(() => {
     if (!following || !computer.connected) return;
+    // Downloaded, it installs once Trace there has saved (seconds); one still not installing after RESTART_LATE_MS is said.
+    let readyAt = 0;
     const timer = setInterval(() => void read().then((next) => {
-      if (!next) return; const line = updateProgress(name, next);
+      if (!next) return; let line = updateProgress(name, next);
       if (next.update.phase === 'installing') { setFollowing(false); setRestarting({ down: false }); }
-      if (!line || line.error) setFollowing(false);
+      if (next.update.phase === 'ready' && line && !line.error && Date.now() - (readyAt ||= Date.now()) > RESTART_LATE_MS) line = { text: `${next.update.availableVersion ?? 'The update'} is downloaded on ${name} but has not installed yet. Try Update again, or install it there.`, error: true };
+      if (!line || line.error || next.update.phase === 'current') setFollowing(false);
       if (line) setNote(line);
     }), 3000);
     return () => clearInterval(timer);

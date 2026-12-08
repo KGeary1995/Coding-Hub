@@ -48,6 +48,10 @@ describe('Restart and Update on another computer\'s tab', () => {
     expect(updateProgress('PC', status({}, { phase: 'downloading', availableVersion: '1.62.0', progress: 41.6 }))).toEqual({ text: 'Downloading 1.62.0 on PC: 42%…', error: false });
     expect(updateProgress('PC', status({}, { phase: 'installing', availableVersion: '1.62.0' }))).toEqual({ text: 'Installing 1.62.0 on PC; Trace there restarts.', error: false });
     expect(updateProgress('PC', status({}, { phase: 'ready', note: 'Trace 1.62.0 is downloaded there but not installed: busy.' }))).toEqual({ text: 'Trace 1.62.0 is downloaded there but not installed: busy.', error: true });
-    expect(updateProgress('PC', status({}, { phase: 'ready' }))).toBeNull();
+    // Downloaded with no note: it installs once Trace there has saved, so the tab goes on following it.
+    expect(updateProgress('PC', status({}, { phase: 'ready', availableVersion: '1.62.0' }))).toEqual({ text: '1.62.0 is downloaded on PC; Trace there restarts to install it.', error: false });
+    // A check that found nothing newer says so, rather than leaving "Checking…" up.
+    expect(updateProgress('PC', status({}, { phase: 'current' }))).toEqual({ text: 'Trace 1.61.0 on PC is the latest version.', error: false });
+    expect(updateProgress('PC', status())).toBeNull();
   });
 });

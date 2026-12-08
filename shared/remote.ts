@@ -183,7 +183,7 @@ export type ChannelTranscript = Extract<ChatEvent, { type: 'history' }> | null;
 /** `locked` is null when that computer cannot say: Trace there is closed or older, or its system does not report it. */
 export interface LinkedScreenState { locked: boolean | null }
 /**
- * Another computer's Trace, for Restart and Update on its tab (GET /api/trace-status, after 1.60). `canUpdate`: false
+ * Another computer's Trace, for Restart and Update on its tab (GET /api/trace-status, after 1.63.1). `canUpdate`: false
  * for a source or portable copy, updated by hand. `kept`: channels its background runner keeps through a quit. `note`:
  * why an update another computer asked for was downloaded but not installed, if it was not.
  */
@@ -229,7 +229,7 @@ export type LinkedComputerRequest =
   | { action: 'linked-history-resume'; id: string; key: string }
   /** Starts Trace there when it is closed, through its start service (Let my other computers start Trace here). */
   | { action: 'linked-open-trace'; id: string }
-  /** Its version, update and channels (LinkedTraceStatus), or null from a Trace there that cannot say (1.60 or earlier). */
+  /** Its version, update and channels (LinkedTraceStatus), or null from a Trace there that cannot say (1.63.1 or earlier). */
   | { action: 'linked-trace-status'; id: string }
   /** Restarts Trace there; channels its background runner keeps go on running ({ message }). */
   | { action: 'linked-restart'; id: string }

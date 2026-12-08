@@ -2,7 +2,7 @@ import type { LinkedRefusal } from '../../../shared/remote';
 import type { UpdatePhase } from '../../../shared/updates';
 
 /**
- * Restart and Update asked for by a linked computer (after 1.60): the rules, kept apart from Electron so they can be
+ * Restart and Update asked for by a linked computer (after 1.63.1): the rules, kept apart from Electron so they can be
  * tested. main.ts reads the gate at the moment of asking; update-service.ts walks the steps.
  */
 export interface RemoteGate {
@@ -11,7 +11,7 @@ export interface RemoteGate {
   closing: boolean;
   /**
    * Work a quit would cut off and not bring back: channels outside the background runner that do not start again (a
-   * terminal, a Round Table; a chat when restarting channels is off), sign-ins, project checks, verification, Git
+   * terminal, a Round Table; a chat when restarting channels is off), bot runs, sign-ins, project checks, verification, Git
    * delivery, worktree changes, a backup or restore.
    */
   blocked: boolean;
@@ -24,7 +24,7 @@ const counted = (count: number) => `${count} ${count === 1 ? 'channel' : 'channe
 /** Why Trace here will not restart now, or null: kept channels go on running, every other one stops and starts again. */
 export function restartRefusal(gate: RemoteGate): Refusal | null {
   if (gate.closing) return { reason: 'closing', message: 'Trace there is already quitting, restarting or installing an update.' };
-  if (gate.blocked) return { reason: 'running', message: 'Something is running there that a restart would cut off (a terminal or Round Table outside the background runner, a sign-in, a project check, Git delivery or a backup). Finish or stop it there, then try again.' };
+  if (gate.blocked) return { reason: 'running', message: 'Something is running there that a restart would cut off (a terminal or Round Table outside the background runner, a bot run, a sign-in, a project check, Git delivery or a backup). Finish or stop it there, then try again.' };
   return null;
 }
 /**
