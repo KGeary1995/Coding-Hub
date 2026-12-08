@@ -826,6 +826,18 @@ describe('Chat channels', () => {
     say(1, 'Seat again.'); say(0, 'Lead again.'); await until(() => table()?.round === 0 && table()?.phase === 'answering');
     expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
   });
+  it('keeps a later routine’s cap when the table comes to rest before that routine’s message is sent', async () => {
+    const { manager, start, level, say, table, until } = await routineTables();
+    const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 0 });
+    manager.capTurn(lead.sessionId, 'ask', ROUTINE);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nCheck the build.`, images: [] });
+    // The next routine is on its way to the window while the table finishes the first.
+    manager.capTurn(lead.sessionId, 'ask', '[Routine "Later" · schedule]');
+    say(1, 'Seat.'); say(0, 'Lead.'); await until(() => table()?.phase === 'idle'); expect(level(seat.runId)).toBe('full');
+    manager.chat(1, { action: 'table-send', ...reference, text: '[Routine "Later" · schedule]\n\nCheck again.', images: [] });
+    expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+  });
   it('lifts every seat’s routine cap when the table refuses the routine’s message', async () => {
     const { manager, start, level, say, sentTo, until } = await routineTables();
     const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };

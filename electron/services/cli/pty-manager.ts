@@ -803,7 +803,10 @@ export class PtyManager {
    */
   private settleTable(leadRunId: string) {
     for (const [sessionId, cap] of [...this.caps]) {
-      if (cap.table !== leadRunId) continue; this.caps.delete(sessionId);
+      if (cap.table !== leadRunId) continue;
+      // A later routine's cap still waiting for its message stays, as its own cap: its message may go after the table rests.
+      if (cap.prior && !cap.sent) { this.caps.set(sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false }); continue; }
+      this.caps.delete(sessionId);
       const run = this.runs.get(sessionId); if (run && !run.turnOpen && run.restoreLevel !== undefined) this.restoreLevel(run);
     }
   }

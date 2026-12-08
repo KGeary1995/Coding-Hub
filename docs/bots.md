@@ -367,7 +367,7 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   waiting message is the person's to send or drop, and a seat that sat at a table is started again, not taken up), so
   the routine's task goes on after a restart only when the person chooses, at their level. Then every
   seat goes back to its own level (one still in a turn when that turn ends). A message the person sends to the table
-  meanwhile runs capped too. A routine's message the table refuses lifts every seat's cap at once. A later routine fired during a hold runs at the lower of the two levels, and if its message is held or refused, the hold stays as it was (`capTurn` keeps the cap it replaced, and `uncapTurn` puts it back). A cap also ends when the run that took the routine's message ends
+  meanwhile runs capped too. A routine's message the table refuses lifts every seat's cap at once. A later routine fired during a hold runs at the lower of the two levels, and if its message is held or refused, the hold stays as it was (`capTurn` keeps the cap it replaced, and `uncapTurn` puts it back); if the table comes to rest before its message is sent, its own cap stays for it. A cap also ends when the run that took the routine's message ends
   (Stop, a crash, a restart), so it never holds the person's next turn. A chat kept in the runner and taken up during that turn keeps the lower level until the
   person sets it again. In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:
   Claude Code's print mode and `codex exec` decline what they would have asked (not verified live, section 11), and the
