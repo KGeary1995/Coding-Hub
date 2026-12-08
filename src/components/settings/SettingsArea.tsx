@@ -53,6 +53,8 @@ export function SettingsArea() {
     for (const entry of found.filter((item) => item.section === shown)) {
       const words = entry.at ?? entry.name;
       const target = [...root.querySelectorAll<HTMLElement>('[data-setting]')].filter((element) => !element.closest('[hidden]')).find((element) => element.dataset.setting!.startsWith(words))
+        // A switch named only by its aria-label (Use Claude Code on an agent's card), then a heading or a label.
+        ?? [...root.querySelectorAll<HTMLElement>('[aria-label]')].filter((element) => !element.closest('[hidden]')).find((element) => element.getAttribute('aria-label')!.startsWith(words))?.closest<HTMLElement>('.tr-setting, .tr-agent-card, .ui-card, .storage-card, .tr-embed, details, section')
         ?? [...root.querySelectorAll<HTMLElement>(':is(h1, h2, h3, h4, summary, label)')].filter((element) => !element.closest('[hidden]')).find((element) => element.textContent?.trim().startsWith(words))?.closest('.tr-setting, .tr-agent-card, .ui-card, .storage-card, .tr-embed, details, section');
       if (target) { target.classList.add('tr-hit'); first ??= target; }
     }
@@ -94,7 +96,7 @@ export function SettingsArea() {
             {away && found.length > 0 && <div className="tr-settings-section"><div className="tr-settings-cards"><SectionContent key={`found:${shown}`} section={shown} page={null} /></div></div>}
           </div>
           <aside className="tr-settings-aside" aria-label="About this setting">
-            <article className="ui-card" aria-live="polite">{about ? <><p className="tr-aside-title"><Info aria-hidden="true" />About this setting</p><h3>{about.label}</h3><span className="ui-badge accent">{about.applies}</span>{about.help && <p>{about.help}</p>}</>
+            <article className="ui-card">{about ? <><p className="tr-aside-title"><Info aria-hidden="true" />About this setting</p><h3>{about.label}</h3><span className="ui-badge accent">{about.applies}</span>{about.help && <p>{about.help}</p>}</>
               : <><p className="tr-aside-title"><Info aria-hidden="true" />About this {agentName ? 'agent' : 'section'}</p><h3>{agentName ?? current.title}</h3><p>{agentName ? 'Its account, what it is doing now, and what it may do. Settings every agent shares are changed once, in the Agents section.' : current.about}</p><p>Every setting here saves as soon as you change it and says Saved beside itself. One that needs Trace to restart says so.</p><p>Point at a setting, or move to it with Tab, to read more about it here.</p></>}</article>
             <article className="ui-card"><p className="tr-aside-title"><Check aria-hidden="true" />Changed while Trace is open</p>
               {changes.length ? <ul className="tr-changes">{changes.map((change) => <li key={change.id}><span><b>{change.label}</b> · {change.value}</span><button type="button" className="quiet-button small" aria-label={`Undo ${change.label}`} onClick={() => { setUndoError(''); void change.undo().then(() => forgetChange(change.id), (e: Error) => setUndoError(e.message)); }}>Undo</button></li>)}</ul>

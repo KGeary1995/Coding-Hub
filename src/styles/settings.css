@@ -149,7 +149,8 @@
 .tr-setting:is(:hover, :focus-within) { background: color-mix(in srgb, var(--tr-hover) 45%, transparent); }
 .tr-setting-text { min-width: 0; }
 .tr-setting-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.tr-setting-line > label { font: 500 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); cursor: pointer; }
+.tr-setting-line > :is(label, .tr-setting-name) { font: 500 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); cursor: pointer; }
+.tr-setting-line > .tr-setting-name { cursor: default; }
 .tr-setting:is(.field, .block) .tr-setting-line > label { cursor: default; }
 .tr-setting-hint, .tr-setting-applies { max-width: 72ch; margin: 2px 0 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .tr-setting-applies { color: var(--tr-fg-faint); }
@@ -185,7 +186,8 @@
 .tr-embed > .feature-panel { max-width: none; margin: 0; padding: 0; }
 .tr-embed .ui-page-head { margin-bottom: 12px; }
 .tr-embed .ui-page-head .ui-page-icon { display: none; }
-.tr-embed .ui-page-head h1 { font: var(--tr-t-section); }
+/* Their heading is an h2 under the section's (until 1.65 each was a page's h1). */
+.tr-embed .ui-page-head h2 { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); }
 .tr-embed.flat .ui-page-head > :not(.ui-page-actions) { display: none; }
 .tr-embed.flat .ui-page-head:not(:has(.ui-page-actions)) { display: none; }
 

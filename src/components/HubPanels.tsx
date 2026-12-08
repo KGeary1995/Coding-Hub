@@ -26,7 +26,7 @@ function ProjectSelect({ directory, onChange }: { directory: string | null; onCh
   return <label className="ui-field hub-project">Project context<select value={directory ?? ''} onChange={(e) => onChange(e.target.value || null)}><option value="">User configuration only</option>{directories.map((d) => <option key={d} value={d}>{d}</option>)}</select></label>;
 }
 /** The page heading (ui-page-head): an icon, the title, one line, actions; inside Settings the title names the page within its section. */
-function Heading({ title, description, icon: Icon, actions }: { title: string; description: string; icon: typeof Cable; actions?: ReactNode }) { return <header className="ui-page-head"><span className="ui-page-icon"><Icon aria-hidden="true" /></span><div><h1>{title}</h1><p>{description}</p></div>{actions && <div className="ui-page-actions">{actions}</div>}</header>; }
+function Heading({ title, description, icon: Icon, actions }: { title: string; description: string; icon: typeof Cable; actions?: ReactNode }) { return <header className="ui-page-head"><span className="ui-page-icon"><Icon aria-hidden="true" /></span><div><h2>{title}</h2><p>{description}</p></div>{actions && <div className="ui-page-actions">{actions}</div>}</header>; }
 /** Explanation that would otherwise be a paragraph in a card: closed until asked for (docs/design/midnight, section 7). */
 /** An engine's mark, the one its channel tile shows. */
 function EngineGlyph({ engine }: { engine: keyof typeof ENGINE_NAMES }) { const Glyph = ENGINE_ICONS[engine]; return <Glyph />; }

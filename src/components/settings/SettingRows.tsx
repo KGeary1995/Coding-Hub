@@ -64,9 +64,9 @@ export function SettingsCard({ title, icon: Icon, badge, actions, caption, advan
 
 interface RowWords { label: string; hint?: ReactNode; applies?: string; help?: string; advanced?: boolean }
 /** A setting's words: its label, its Advanced mark and Saved, one line about it, when it reaches channels, and its error. */
-function Words({ id, label, hint, applies, advanced, saved, error, note, children }: RowWords & { id: string; saved: boolean; error: string; note?: string; children?: ReactNode }) {
+function Words({ id, label, hint, applies, advanced, saved, error, note, control = true, children }: RowWords & { id: string; saved: boolean; error: string; note?: string; control?: boolean; children?: ReactNode }) {
   return <div className="tr-setting-text">
-    <div className="tr-setting-line"><label htmlFor={id}>{label}</label>{advanced && <span className="ui-badge neutral">Advanced</span>}<SavedNote shown={saved} /></div>
+    <div className="tr-setting-line">{control ? <label htmlFor={id}>{label}</label> : label && <span className="tr-setting-name" id={id}>{label}</span>}{advanced && <span className="ui-badge neutral">Advanced</span>}<SavedNote shown={saved} /></div>
     {hint && <p className="tr-setting-hint" id={`${id}-hint`}>{hint}</p>}{applies && <p className="tr-setting-applies">{applies}</p>}
     {children}{note && <p className="tr-setting-note" role="status">{note}</p>}{error && <p className="error-message" role="alert">{error}</p>}
   </div>;
@@ -94,7 +94,7 @@ export function SwitchRow({ checked, onChange, disabled, restart, children, ...w
 /** Anything that is not one value (a list, facts, buttons) under a setting's label, found by search all the same. */
 export function BlockRow({ children, ...words }: RowWords & { children: ReactNode }) {
   const id = useId();
-  return <div className="tr-setting block" {...rowData(words)}><Words id={id} {...words} saved={false} error="">{children}</Words></div>;
+  return <div className="tr-setting block" {...rowData(words)}><Words id={id} {...words} saved={false} error="" control={false}>{children}</Words></div>;
 }
 
 /**
