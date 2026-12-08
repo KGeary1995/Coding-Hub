@@ -76,7 +76,7 @@ export interface ScreenServiceHost {
   /** Someone started (a name, with a way to disconnect them) or stopped (null) watching. */
   viewing(name: string | null, disconnect: () => void): void;
   /** Starts Trace here in the tray (it shows nothing if it already runs), for a linked computer that found it closed. */
-  openTrace?(): void;
+  openTrace?(from: string): void;
 }
 /** One start of Trace for linked computers at most this often: asking again while it opens does nothing more. */
 export const OPEN_TRACE_MS = 20000;
@@ -150,7 +150,7 @@ export class ScreenService {
     if (device.kind !== 'computer') return answer(403, { error: 'Only a linked computer can open Trace here.' });
     if (!startEnabled(this.root)) return answer(403, { error: `Let my other computers start Trace here is off on ${this.name()} (Settings → Other computers there), so Trace can't be started from here.` });
     if (!this.host.openTrace) return answer(404, { error: 'Not found.' });
-    const now = Date.now(); if (now - this.openedAt >= OPEN_TRACE_MS) { this.openedAt = now; try { this.host.openTrace(); } catch { this.openedAt = 0; return answer(500, { error: `Trace could not be started on ${this.name()}.` }); } }
+    const now = Date.now(); if (now - this.openedAt >= OPEN_TRACE_MS) { this.openedAt = now; try { this.host.openTrace(device.name); } catch { this.openedAt = 0; return answer(500, { error: `Trace could not be started on ${this.name()}.` }); } }
     return answer(200, { ok: true });
   }
   async close() { this.disconnect(); const server = this.server; this.server = null; if (server) await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }); }

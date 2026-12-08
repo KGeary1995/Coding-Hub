@@ -277,9 +277,12 @@ describe('an update another computer asks for (after 1.63.1)', () => {
     expect(await service.remoteUpdate(none)).toMatchObject({ state: 'installing', version: '1.3.0' }); expect(service.remoteNote).toBeNull();
   });
   it('passes on that a Mac\'s kept channels may stop, and installs what a check found and downloaded on its own', async () => {
-    vi.useFakeTimers(); const { service, prepareRestart } = fixture(true, 'darwin');
+    vi.useFakeTimers(); const { service, prepareRestart, updater, dependencies } = fixture(true, 'darwin'); const noted = vi.fn(); Object.assign(dependencies, { remoteInstalling: noted });
     await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); expect(service.status().phase).toBe('ready');
-    expect(await service.remoteUpdate(none, true)).toMatchObject({ state: 'installing' }); expect(prepareRestart).toHaveBeenCalledWith(true, true);
+    expect(await service.remoteUpdate(none, true, 'Laptop')).toMatchObject({ state: 'installing' }); expect(prepareRestart).toHaveBeenCalledWith(true, true);
+    // Who asked, and the version installing, are noted just before the installer starts, for the notice once Trace is back.
+    expect(noted).not.toHaveBeenCalled(); await vi.advanceTimersByTimeAsync(1500);
+    expect(noted).toHaveBeenCalledExactlyOnceWith('Laptop', '1.3.0'); expect(noted.mock.invocationCallOrder[0]).toBeLessThan(updater.quitAndInstall.mock.invocationCallOrder[0]);
   });
   it('asks again before installing one downloaded earlier, and downloads a newer one in its place', async () => {
     vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();

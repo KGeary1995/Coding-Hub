@@ -530,8 +530,9 @@ describe('restart and update from a linked computer (after 1.63.1)', () => {
   async function controlled() {
     const made = await remote(); const host = (made.server as unknown as { host: RemoteHost }).host; const quits: string[] = []; const updates: boolean[] = [];
     host.traceStatus = () => status;
-    host.restart = async () => ({ message: 'Restarting Trace there.', quit: () => { quits.push('quit'); } });
-    host.traceUpdate = async (stopKept) => { updates.push(stopKept); return stopKept ? { state: 'installing', version: '1.62.0', message: 'Installing.' } : { state: 'refused', reason: 'kept', version: '1.62.0', message: '1 channel there is kept running.' }; };
+    // `from`: the asking computer's name as it was linked, for the notice once Trace is back here.
+    host.restart = async (from) => ({ message: 'Restarting Trace there.', quit: () => { quits.push(`quit from ${from}`); } });
+    host.traceUpdate = async (stopKept, from) => { expect(from).toBe('Laptop'); updates.push(stopKept); return stopKept ? { state: 'installing', version: '1.62.0', message: 'Installing.' } : { state: 'refused', reason: 'kept', version: '1.62.0', message: '1 channel there is kept running.' }; };
     await made.server.setEnabled(true); return { ...made, host, quits, updates };
   }
   const post = (server: RemoteServer, pathname: string, token: string, body = '{}', headers: Record<string, string> = {}) => fetch(base(server) + pathname, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...headers }, body });
@@ -549,7 +550,7 @@ describe('restart and update from a linked computer (after 1.63.1)', () => {
     // Nothing but an empty body: no command, no path, nothing else rides along.
     expect((await post(server, '/api/trace-restart', laptop, '{"command":"rm -rf /"}')).status).toBe(400); expect(quits).toEqual([]);
     const answer = await post(server, '/api/trace-restart', laptop); expect(answer.status).toBe(200); expect(await answer.json()).toEqual({ message: 'Restarting Trace there.' });
-    for (let i = 0; i < 50 && !quits.length; i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(quits).toEqual(['quit']);
+    for (let i = 0; i < 50 && !quits.length; i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(quits).toEqual(['quit from Laptop']);
     const again = await post(server, '/api/trace-restart', laptop); expect(again.status).toBe(429); expect(quits).toHaveLength(1);
   });
   it('says why it will not restart', async () => {

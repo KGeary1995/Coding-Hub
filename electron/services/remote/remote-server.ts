@@ -62,17 +62,20 @@ export interface RemoteHost {
   /** Live coaching on a channel's last prompt, and its AI review on request (see LiveCoach). */
   coaching?(sessionId: string): import('../../../shared/coaching').LiveTip | null;
   askCoach?(id: string): Promise<unknown>;
-  /** Restart and install the latest version, for a linked computer; says what will happen. */
-  update?(): Promise<string>;
+  /** Restart and install the latest version, for a linked computer (`from`: its name, for the notice once Trace is back); says what will happen. */
+  update?(from: string): Promise<string>;
   /** This Trace's version, update and channels, for a linked computer's Restart and Update (after 1.63.1). */
   traceStatus?(): LinkedTraceStatus;
-  /** Checks for an update now and installs it for a linked computer (`stopKept`: it confirmed a Mac's kept channels stop); answers at once. */
-  traceUpdate?(stopKept: boolean): Promise<LinkedUpdateAnswer>;
+  /**
+   * Checks for an update now and installs it for a linked computer (`stopKept`: it confirmed a Mac's kept channels stop;
+   * `from`: its name, for the notice once Trace is back, trace-control-note.ts); answers at once.
+   */
+  traceUpdate?(stopKept: boolean, from: string): Promise<LinkedUpdateAnswer>;
   /**
    * Restarts this Trace for a linked computer: refuses (HubError) or says what will happen, and `quit` quits and starts
    * it again, called once the answer has gone so that computer gets it (`quit`; not `then`, which would make it a promise).
    */
-  restart?(): Promise<{ message: string; quit: () => void }>;
+  restart?(from: string): Promise<{ message: string; quit: () => void }>;
   /** Resizes a running CLI for a phone showing it (the desktop window resizes through its own route). */
   resize?(reference: RunReference, cols: number, rows: number): void;
   /** Seconds since the person last used this computer's keyboard or mouse; without it the computer counts as away. */
@@ -1254,7 +1257,7 @@ export class RemoteServer {
       if (kind !== 'computer') return this.send(response, 403, { error: 'Only a linked computer can update Trace here.' });
       if (!this.devices().some((item) => item.id === device.id)) return this.send(response, 401, { error: 'This computer is no longer linked.' });
       if (!this.host.update) return this.send(response, 409, { error: 'This computer cannot update Trace right now.' });
-      try { return this.send(response, 200, { message: await this.host.update() }); }
+      try { return this.send(response, 200, { message: await this.host.update(device.name) }); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Trace could not be updated there.' }); }
     }
     // Restart and Update from a linked computer's tab (after 1.63.1): its key only, never a phone's (nor a phone's key passed
@@ -1276,14 +1279,14 @@ export class RemoteServer {
       if (restart) {
         if (!this.host.restart) return this.send(response, 409, { error: 'This computer cannot restart Trace right now.' });
         let answer: { message: string; quit: () => void };
-        try { answer = await this.host.restart(); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Trace could not restart there.' }); }
+        try { answer = await this.host.restart(device.name); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Trace could not restart there.' }); }
         // It quits only once the answer has gone (or the asker has left), so the other computer hears what happens.
         this.controlledAt.restart = Date.now(); response.once('close', () => answer.quit());
         return this.send(response, 200, { message: answer.message });
       }
       if (!this.host.traceUpdate) return this.send(response, 409, { error: 'This computer cannot update Trace right now.' });
       try {
-        const answer = await this.host.traceUpdate((parsed.data as z.infer<typeof traceUpdateSchema>).stopKept === true);
+        const answer = await this.host.traceUpdate((parsed.data as z.infer<typeof traceUpdateSchema>).stopKept === true, device.name);
         // A refusal costs nothing, so the person can confirm and ask again at once.
         if (answer.state !== 'refused') this.controlledAt.update = Date.now();
         return this.send(response, 200, answer);

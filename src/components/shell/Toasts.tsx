@@ -8,6 +8,7 @@ import { CHANNEL_STATES, channelAlerts } from '../../state/channel-state';
 import { startSession } from '../../runtime/use-native-host';
 import { channelTile, jumpToChannel } from './StatusBar';
 import { RestartNotice } from './RestartNotice';
+import { ControlNotice } from './ControlNotice';
 import { ScaleNotice } from '../AccessibilityControls';
 import { channelKeyHint } from '../channel-key';
 
@@ -183,7 +184,7 @@ export function Toasts() {
   const isSilent = (key: string, shows: TileShows) => silent.current.get(key) ?? !noticeSpeaks(shows, heard.current.has(key));
   useEffect(() => { silent.current = new Map(keyed.map(({ key, shows }) => [key, isSilent(key, shows)])); heard.current = new Set(active.map(({ key }) => key)); });
   // The restart notice shares the column, so notices never sit on top of each other (an empty column takes no space).
-  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Channel notifications" aria-live="polite"><RestartNotice /><LoadNotice /><ScaleNotice />
+  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Channel notifications" aria-live="polite"><ControlNotice /><RestartNotice /><LoadNotice /><ScaleNotice />
     {keyed.map(({ alert, session, key, shows }) => {
       const meta = CHANNEL_STATES[alert.state]; const channel = `CH${alert.channel}`;
       // One line with an ellipsis, so the whole text is also its tooltip.

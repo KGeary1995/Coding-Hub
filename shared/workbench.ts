@@ -53,6 +53,8 @@ export type WorkbenchRequest = import('./bots').BotRequest | import('./remote').
  | { action: 'codex-models'; directory: string | null }
  | { action: 'gemini-models' }
  | { action: 'host-health' }
+ /** What another computer did to Trace here before this start ({ message }, once; trace-control-note.ts), or null. */
+ | { action: 'control-notice' }
  | { action: 'diagnose'; engine: 'claude' | 'codex'; directory: string | null; profileId?: string }
  | { action: 'native-list' } | { action: 'native-resume'; key: string; directory?: string } | { action: 'native-search'; query: string }
  | { action: 'experiment-list' } | { action: 'experiment-save'; name: string; hypothesis: string; criterion: string; promptA: string; promptB: string }

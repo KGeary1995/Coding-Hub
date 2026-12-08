@@ -33,11 +33,16 @@ interface Dependencies {
    */
   prepareRestart: (remote?: boolean, stopKept?: boolean) => Promise<boolean>;
   installationFailed?: () => void;
+  /**
+   * An update another computer asked for is about to install (`from`: its name, `version`: the one installing): main.ts
+   * notes it for the Trace that starts after (trace-control-note.ts). Called just before the installer starts.
+   */
+  remoteInstalling?: (from: string, version: string | null) => void;
   /** Opens the public downloads page, for editions that are updated by hand. */
   openDownloads?: () => Promise<void>;
 }
 /** An update another computer asked for: its rules, read again when it is ready to install, and whether a Mac's kept channels may stop. */
-type Asked = { refusal: () => Refusal | null; stopKept: boolean };
+type Asked = { refusal: () => Refusal | null; stopKept: boolean; from: string };
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['status', 'check', 'download', 'install', 'downloads']) }).strict(),
   z.object({ action: z.enum(['automatic', 'install-on-quit']), enabled: z.boolean() }).strict(),
@@ -124,7 +129,7 @@ export class UpdateService {
     catch (error) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${error instanceof HubError ? error.message : 'it could not get ready to restart.'}`; return { state: 'refused', reason: 'saving', version, message: this.note }; }
     this.note = null; this.set({ phase: 'installing', message: 'Restarting to install the update…' });
     // After the answer has gone; a throw here would otherwise leave Trace refusing everything as 'restarting'.
-    setTimeout(() => { try { this.dependencies.updater.quitAndInstall(false, true); } catch { this.fail(); } }, 1500);
+    setTimeout(() => { try { this.dependencies.remoteInstalling?.(asked.from, version); this.dependencies.updater.quitAndInstall(false, true); } catch { this.fail(); } }, 1500);
     return { state: 'installing', version, message: `Installing Trace ${version ?? 'update'} there. It restarts and is back in about a minute.` };
   }
   /**
@@ -132,7 +137,7 @@ export class UpdateService {
    * date, or starts the download and installs once it is ready (`refusal` is asked then, as for an update the person
    * starts here), or installs one already downloaded. The other computer follows the download in /api/trace-status.
    */
-  async remoteUpdate(refusal: () => Refusal | null, stopKept = false): Promise<LinkedUpdateAnswer> {
+  async remoteUpdate(refusal: () => Refusal | null, stopKept = false, from = 'another computer'): Promise<LinkedUpdateAnswer> {
     if (!this.dependencies.enabled) return { state: 'refused', reason: 'manual', version: null, message: this.state.message };
     let step = remoteStep(this.state.phase, this.recoveryPhase, this.busy); const version = () => this.state.availableVersion;
     if (step === 'busy') return { state: 'installing', version: version(), message: 'Trace there is already installing an update.' };
@@ -142,10 +147,10 @@ export class UpdateService {
       this.busy = true; try { await this.recheck(true); } finally { this.busy = false; }
       step = remoteStep(this.state.phase, this.recoveryPhase, this.busy);
     }
-    if (step === 'install') return this.installAsked({ refusal, stopKept });
+    if (step === 'install') return this.installAsked({ refusal, stopKept, from });
     // Refused before anything is downloaded, so the person hears it now rather than after the download.
     const refused = refusal(); if (refused) return { state: 'refused', ...refused, version: version() };
-    this.note = null; if (!this.installs) this.asked = { refusal, stopKept };
+    this.note = null; if (!this.installs) this.asked = { refusal, stopKept, from };
     if (step === 'wait') return this.state.phase === 'checking' ? { state: 'checking', version: null, message: 'Trace there is checking for an update.' } : { state: 'downloading', version: version(), message: `Trace there is downloading ${version() ?? 'the update'}; it installs once it is ready.` };
     this.busy = true;
     try {
@@ -224,7 +229,7 @@ export class UpdateService {
    * Restart and install, asked for from a linked computer: checks for and downloads the update first if needed, then
    * restarts shortly after answering, so the answer reaches that computer. Returns what will happen, in its words.
    */
-  async remoteInstall(): Promise<string> {
+  async remoteInstall(from = 'another computer'): Promise<string> {
     if (!this.dependencies.enabled) throw new HubError('UPDATES_DISABLED', this.state.message);
     if (this.busy) throw new HubError('UPDATE_BUSY', 'An update is already being checked or downloaded there. Try again in a minute.');
     if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop the channels running there first, then try again.');
@@ -244,7 +249,7 @@ export class UpdateService {
       const version = this.state.availableVersion;
       this.set({ phase: 'installing', message: 'Restarting to install the update…' });
       // A throw here would otherwise leave Trace refusing everything as 'restarting' until restarted by hand.
-      setTimeout(() => { try { this.dependencies.updater.quitAndInstall(false, true); } catch { this.fail(); } }, 1500);
+      setTimeout(() => { try { this.dependencies.remoteInstalling?.(from, version); this.dependencies.updater.quitAndInstall(false, true); } catch { this.fail(); } }, 1500);
       return `Installing Trace ${version ?? 'update'} there. It restarts and is back in about a minute.`;
     } catch (error) {
       if (error instanceof HubError) throw error;

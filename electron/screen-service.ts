@@ -9,6 +9,7 @@ import { ScreenService, serviceWanted, shareElevated, shareEnabled } from './ser
 import { pipeHelper, WindowsInput } from './services/remote/screen-input';
 import { REMOTE_PORT } from '../shared/remote';
 import { bundleOf, bundleVersion, MAC_OPEN, openTraceArgs, traceAnswers } from './services/remote/mac-start-agent';
+import { saveControlNote } from './services/remote/trace-control-note';
 
 /**
  * Trace started with --screen-service: shares this Windows computer's screen with linked computers, while Trace itself
@@ -35,6 +36,11 @@ const crashFile = !app.isPackaged ? process.env.CODING_HUB_TEST_SCREEN_SERVICE_C
  */
 const elevatedRun = process.argv.includes('--elevated');
 const wanted = () => !elevatedRun && !!root && serviceWanted(root);
+/**
+ * Starts Trace for a linked computer (`from`: its name) unless it already answers, noting who asked for the Trace that
+ * starts ("Started from Laptop.", trace-control-note.ts). `start` runs it.
+ */
+const startTrace = (from: string, start: () => void) => void traceAnswers(REMOTE_PORT).then((running) => { if (running) return; if (root) saveControlNote(root, 'start', from); start(); }).catch(() => {});
 
 // Its own profile, so it neither shares Trace's single-instance lock nor touches Trace's window state.
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'AI Coding Hub', 'screen-service'));
@@ -69,7 +75,7 @@ else {
   void app.whenReady().then(async () => {
     if (mac) {
       // Trace through Launch Services (/usr/bin/open), so it is not this job's child: launchd ends a job's own processes with it.
-      const service = new ScreenService(root, () => computer, { viewing: () => {}, openTrace: () => { void traceAnswers(REMOTE_PORT).then((running) => { if (!running) spawn(MAC_OPEN, openTraceArgs(bundleOf(process.execPath) ?? ''), { detached: true, stdio: 'ignore' }).unref(); }); } });
+      const service = new ScreenService(root, () => computer, { viewing: () => {}, openTrace: (from) => startTrace(from, () => spawn(MAC_OPEN, openTraceArgs(bundleOf(process.execPath) ?? ''), { detached: true, stdio: 'ignore' }).unref()) });
       service.version = app.getVersion();
       try { await service.listen(port); } catch { app.exit(0); return; }
       keep(() => service.close(), () => false);
@@ -88,7 +94,8 @@ else {
       },
       readClipboard: async () => String(await clipboard.readText()),
       // Trace itself, in the tray (--hidden), as the signed-in user this service runs as; a source run starts the same checkout.
-      openTrace: () => { spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--hidden'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...(app.isPackaged ? {} : { CODING_HUB_STORAGE_DIR: root }) } }).unref(); },
+      // Not when it already answers (it was only out of the linked computer's reach), as on a Mac.
+      openTrace: (from) => startTrace(from, () => spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--hidden'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...(app.isPackaged ? {} : { CODING_HUB_STORAGE_DIR: root }) } }).unref()),
       viewing: (name, disconnect) => {
         tray?.destroy(); tray = null; if (!name) return;
         tray = new Tray(icon);

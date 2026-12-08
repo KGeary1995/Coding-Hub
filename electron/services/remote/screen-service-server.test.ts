@@ -14,7 +14,7 @@ const until = async (check: () => boolean, what: string) => { for (let i = 0; i 
 const COMPUTER = 'c'.repeat(43); const PHONE = 'p'.repeat(43);
 const device = (name: string, token: string, kind: 'phone' | 'computer') => ({ id: crypto.randomUUID(), name, tokenHash: createHash('sha256').update(token).digest('hex'), createdAt: new Date().toISOString(), lastSeen: null, kind });
 
-async function service(enabled = true, options: { open?: () => Promise<never | { source: unknown }>; openTimeout?: number; openTrace?: () => void } = {}) {
+async function service(enabled = true, options: { open?: () => Promise<never | { source: unknown }>; openTimeout?: number; openTrace?: (from: string) => void } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-service-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'remote-devices.json'), JSON.stringify([device('MacBook-Air-2.local', COMPUTER, 'computer'), device('Phone', PHONE, 'phone')]));
   fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled }));
@@ -48,7 +48,8 @@ describe('the Windows screen service', () => {
   });
 
   it('opens Trace for a linked computer, at most once while it starts, and for nobody else', async () => {
-    let started = 0; const sharing = await service(true, { openTrace: () => { started++; } });
+    // Told who asked (the name it was linked by), for the notice in Trace once it has started.
+    let started = 0; const sharing = await service(true, { openTrace: (from) => { expect(from).toBe('MacBook-Air-2.local'); started++; } });
     const ask = (url: string, token: string, headers: Record<string, string> = {}) => fetch(url + 'api/screen/open-trace', { method: 'POST', headers: { Authorization: `Bearer ${token}`, ...headers } });
     expect((await ask(sharing.url, COMPUTER)).status).toBe(200); expect(started).toBe(1);
     // Asked again while it opens: answered, not started twice.
