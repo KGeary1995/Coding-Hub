@@ -11,7 +11,7 @@ import { heldNote, type HoldReason } from './drafts';
 /**
  * Channel tools (1.33.0, from herdr's agent automation): an agent in one channel can list this computer's channels,
  * read another's recent replies, send it a message, and wait for its turn to end. Off unless the person turns on
- * Settings → Preferences → "Let agents see and message other channels". Each agent run gets its own secret address here
+ * Settings → Agents → "Let agents see and message other channels". Each agent run gets its own secret address here
  * (loopback only), which says which run is asking; Trace's channel-tools MCP server calls it for the agent. The task tools
  * (task-tools.ts) ride the same server and address behind their own setting, "Let agents read and update Tasks".
  */
@@ -101,8 +101,8 @@ export class ChannelTools {
       // Which tools the server lists: each group only while its setting is on.
       if (action === 'tools') { answer(200, { channels: this.host.enabled(), tasks: this.tasksOn() }); return; }
       // Turned off since the run started: its tools stop working at once.
-      if (action.startsWith('task-')) { if (!this.tasksOn()) throw new HubError('TASK_TOOLS_OFF', 'Task tools are off. The person can turn them on in Trace: Settings → Preferences → Let agents read and update Tasks.'); }
-      else if (!this.host.enabled()) throw new HubError('CHANNEL_TOOLS_OFF', 'Channel tools are off. The person can turn them on in Trace: Settings → Preferences → Let agents see and message other channels.');
+      if (action.startsWith('task-')) { if (!this.tasksOn()) throw new HubError('TASK_TOOLS_OFF', 'Task tools are off. The person can turn them on in Trace: Settings → Agents → Let agents read and update Tasks.'); }
+      else if (!this.host.enabled()) throw new HubError('CHANNEL_TOOLS_OFF', 'Channel tools are off. The person can turn them on in Trace: Settings → Agents → Let agents see and message other channels.');
       answer(200, await this.run(match[1], action as Exclude<Action, 'tools'>, body));
     } catch (error) { answer(error instanceof HubError ? 409 : 400, { error: error instanceof HubError ? error.message : error instanceof z.ZodError ? `Invalid request: ${error.issues.slice(0, 3).map((issue) => `${issue.path.length ? `${issue.path.join('.')}: ` : ''}${issue.message}`).join('; ')}` : 'The request could not be read.' }); }
   }

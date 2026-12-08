@@ -42,7 +42,7 @@ If a channel says a CLI was not found, install it (or fix your PATH), then resta
 
 ## First steps
 
-1. **Connect accounts.** Open **Agent setup → Accounts & connections**. Trace detects existing sign-ins; **Connect** runs the CLI's own login if needed.
+1. **Connect accounts.** Open **Settings → Accounts** (the Settings button in the top bar). Trace detects existing sign-ins; **Connect** runs the CLI's own login if needed.
 2. **Open a project.** Click **Open project** and pick the folder you want the agents to work in.
 3. **Start channels.** The workspace opens with a Claude Code channel (CH1) and a Codex channel (CH2). Press **Start** on each. Click into a terminal to type.
 4. **Add more.** **+ Channel** adds up to eight channels. Each channel runs its own CLI, so more channels use more memory. Choose **Terminal** for a plain shell (zsh or bash on a Mac, PowerShell on Windows) in the project folder, for running tests or Git yourself.
@@ -60,11 +60,11 @@ Getting around:
 |---|---|
 | Tabs | **Workspace** (the channels), **Changes** (Git review), **Tasks**, **Projects** |
 | **Insight** | Usage, Session history, Files, and **More tools** (AI coaching, Verification profiles) |
-| **Agent setup** | Accounts & connections, Shared memory, Shared rules, MCP servers, Skills & plugins, Settings, Workflow center |
+| **Settings** | One list in three groups. Agents: Agents (a card for each agent, what they may do, Add an agent), Accounts, Memory and rules, Tools (MCP servers, Skills & plugins, VS Code, event hooks), Tasks and checks. Trace: Phone and computers, Alerts and budget, Appearance and keyboard, Starting and quitting. This computer: Updates and support, Backup and data. Every setting saves as you change it. |
 
 ## Use Trace from your phone
 
-You can read and type into running channels, answer approval prompts, and get an alert when a channel needs you. Phone access is off until you turn it on in **Settings → Phone access**.
+You can read and type into running channels, answer approval prompts, and get an alert when a channel needs you. Phone access is off until you turn it on in **Settings → Phone and computers → Phone access**.
 
 1. Install **[Tailscale](https://tailscale.com/download)** on the computer and the phone, signed in to the same account. Tailscale is a private network between your own devices; nothing is opened to the internet.
 2. Click **Set up Tailscale HTTPS**. If Tailscale needs HTTPS certificates turned on first, Trace shows the steps and opens the right Tailscale page. When you come back, it finishes setup by itself.

@@ -274,7 +274,7 @@ export async function resumeChannels(ids: string[], kept: string[] = [], interru
   const shown = channelsOf(useWorkspaceStore.getState().sessions).filter((session) => chosen.some((item) => item.id === session.id)).length;
   if (!started) return;
   const going = chosen.filter((session) => interrupted.includes(session.id) && useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)?.status === 'running').length;
-  const line = `${shown === 1 ? 'A channel' : `${shown} channels`} running when Trace closed ${shown === 1 ? 'was' : 'were'} started again on ${shown === 1 ? 'its' : 'their'} conversations${started < chosen.length ? ', and some could not be' : ''}.${going ? ` ${going === 1 ? 'A chat' : `${going} chats`} stopped in the middle of a reply ${going === 1 ? 'was' : 'were'} asked to go on.` : ''} Settings → Preferences can turn this off.`;
+  const line = `${shown === 1 ? 'A channel' : `${shown} channels`} running when Trace closed ${shown === 1 ? 'was' : 'were'} started again on ${shown === 1 ? 'its' : 'their'} conversations${started < chosen.length ? ', and some could not be' : ''}.${going ? ` ${going === 1 ? 'A chat' : `${going} chats`} stopped in the middle of a reply ${going === 1 ? 'was' : 'were'} asked to go on.` : ''} Settings → Starting and quitting can turn this off.`;
   useWorkspaceStore.setState((state) => ({ loadNotice: state.loadNotice ? `${state.loadNotice} ${line}` : line }));
 }
 

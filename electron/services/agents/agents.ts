@@ -276,7 +276,7 @@ export class CustomAgents implements SyncedAgents {
     const read = this.read(id);
     if (!read) throw new HubError('AGENT_MISSING', 'This channel’s agent was removed. Add it again under Settings → Agents, or close the channel.');
     if (!read.definition) throw new HubError('AGENT_INVALID', `${read.problem} Fix it under Settings → Agents.`);
-    if (this.confirmed()[id] !== definitionHash(read.definition)) throw new HubError('AGENT_NOT_CONFIRMED', `${read.definition.name} changed or came from another computer, so it needs your confirmation before it runs. Open Agent setup → Agents and choose Turn on.`);
+    if (this.confirmed()[id] !== definitionHash(read.definition)) throw new HubError('AGENT_NOT_CONFIRMED', `${read.definition.name} changed or came from another computer, so it needs your confirmation before it runs. Open Settings → Agents, open the agent and choose Turn on.`);
     return { definition: read.definition, executable: await findProgram(read.definition.program.command, env) };
   }
 

@@ -1056,7 +1056,7 @@ function handle<T>(channel: string, operation: (owner: number, payload: unknown)
 /**
  * Close to the tray (1.34.0): closing the window hides Trace, and its channels, the phone and alerts keep running until
  * Quit in the tray (Windows) or menu bar (Mac) menu, or the app menu's Quit on a Mac. Before, closing the window stopped
- * every channel. Settings → Preferences → "Keep running when the window is closed" turns it off.
+ * every channel. Settings → Starting and quitting → "Keep running when the window is closed" turns it off.
  */
 let tray: Tray | null = null; let toldAboutTray = false;
 const closeToTray = () => { try { return hub?.preferences().closeToTray !== false; } catch { return true; } };
