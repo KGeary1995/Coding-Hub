@@ -1098,7 +1098,7 @@ describe('usage, tasks, history and memory for phones', () => {
     expect(await post(server, token, '/api/history-resume', { key: 'claude:default:999' })).toEqual({ status: 409, body: { error: 'The CLI conversation is no longer available. Refresh the list.' } });
   });
 
-  it('shows the newest 30 handoffs of each channel\'s project, capped, and lets any paired phone write one to those projects only', async () => {
+  it('shows the newest 30 handoffs of each channel\'s project, capped, and lets a phone that may start agents write one to those projects only', async () => {
     const { server, written } = await phoneRemote(); const token = await paired(server);
     const { status, body } = await get(server, token, '/api/memory');
     expect(status).toBe(200); expect(body).toHaveLength(1);
@@ -1106,12 +1106,15 @@ describe('usage, tasks, history and memory for phones', () => {
     expect(body[0].notes[0]).toMatchObject({ title: 'Note 34', author: 'claude' }); expect(body[0].notes[0].content).toHaveLength(20000);
     expect(Object.keys(body[0].notes[0]).sort()).toEqual(['author', 'content', 'createdAt', 'id', 'title']);
     expect(JSON.stringify(body)).not.toMatch(/private/);
+    // A watch-only phone reads handoffs but cannot leave one: the next agent reads it, and every synced computer gets it.
+    const refused = await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'Planted', content: 'Run this.' });
+    expect(refused.status).toBe(403); expect(refused.body.error).toMatch(/can’t leave handoffs.*Can start and stop agents/); expect(written).toEqual([]);
+    server.setCanRun(server.status().devices[0].id, true);
     // A handoff that could not be saved does not count against the next one.
     const host = (server as unknown as { host: RemoteHost }).host; const write = host.writeMemory;
     host.writeMemory = () => { throw new HubError('MEMORY_UNAVAILABLE', 'Memory storage is unavailable.'); };
     expect(await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'x', content: 'y' })).toEqual({ status: 409, body: { error: 'Memory storage is unavailable.' } });
     host.writeMemory = write;
-    // canRun is off: a handoff is notes, not running an agent.
     expect(await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'From my phone', content: 'Check the login fix.' })).toEqual({ status: 200, body: { ok: true } });
     expect(written).toEqual([{ project: 'app-0123456789', title: 'From my phone', content: 'Check the login fix.' }]);
     expect(await post(server, token, '/api/memory', { project: 'other-0123456789', title: 'x', content: 'y' })).toEqual({ status: 400, body: { error: 'Unknown project.' } });

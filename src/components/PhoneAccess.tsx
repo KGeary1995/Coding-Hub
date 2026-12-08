@@ -107,7 +107,7 @@ export function PhoneAccessCard() {
       {/* Said once under the list, not in every phone's row: it is the same for each. */}
       {phones.length > 0 && <><div><p className="ui-hint">Any paired phone can type into channels and answer approvals. Remove locks it out at once.</p>
       <p className="ui-hint">Can start and stop agents also lets it add and stop channels and, on Windows, control this screen.</p></div>
-      <HowThisWorks><p>Can start and stop agents lets a phone start, stop, restart and add channels, and, on Windows with Share this screen on, see and control this screen (turning it off closes that at once). Either way, a paired phone can type into running channels, answer approvals, write handoff notes to shared memory and ask for a coaching review.</p></HowThisWorks></>}
+      <HowThisWorks><p>Can start and stop agents lets a phone start, stop, restart and add channels, write handoff notes to shared memory, ask for a coaching review and, on Windows with Share this screen on, see and control this screen (turning it off closes that at once). Either way, a paired phone can type into running channels and answer approvals.</p></HowThisWorks></>}
     </>}
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
   </article>;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotLearned, LimitNote, SettingResults, settingNumber } from './screens';
+import { BotLearned, LeaveHandoff, LimitNote, SettingResults, settingNumber } from './screens';
 
 describe('what a bot learned, on the phone', () => {
   it('lists it to read, with no buttons, and nothing when there is none', () => {
@@ -9,6 +9,14 @@ describe('what a bot learned, on the phone', () => {
     expect(html).toContain('Lesson · Deploy hook'); expect(html).toContain('waiting for you on the computer'); expect(html).toContain('&lt;i&gt;Use the branch name.&lt;/i&gt;');
     expect(html).toContain('Skill · Morning check'); expect(html).not.toContain('<button');
     expect(renderToStaticMarkup(<BotLearned bot={{ name: 'Ops' }} />)).toBe('');
+  });
+});
+describe('leaving a handoff from the phone', () => {
+  it('offers the form only to a phone that may start agents, and tells a watch-only one where to change that', () => {
+    const form = (canRun: boolean) => renderToStaticMarkup(<LeaveHandoff canRun={canRun} project="app-0123456789" onSaved={() => {}} />);
+    expect(form(true)).toContain('Save handoff'); expect(form(true)).toContain('<textarea');
+    expect(form(false)).not.toContain('Save handoff'); expect(form(false)).not.toContain('<textarea');
+    expect(form(false)).toContain('Leaving handoffs needs Can start and stop agents (Settings → Phone access on the computer).');
   });
 });
 describe('a plan-limits reading without windows on the phone', () => {

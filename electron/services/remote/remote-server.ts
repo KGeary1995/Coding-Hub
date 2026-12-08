@@ -197,6 +197,8 @@ const DROP_MAX = 64 * 1024 * 1024;
 const SCREEN_REFUSED = 'This phone can’t see or control this computer’s screen. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
 const SETTINGS_REFUSED = 'This phone can’t change channel settings. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
 const RUN_REFUSED = 'This phone can’t start or stop agents. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
+/** A handoff is read by the next agent and synced to every computer, so it steers agents as much as starting one does. */
+const HANDOFF_REFUSED = 'This phone can’t leave handoffs for the agents. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
 /** A bot routine's webhook body, at most (webhook.ts WEBHOOK_BODY). */
 const BOT_HOOK_BODY = 64 * 1024;
 const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict()]);
@@ -1209,9 +1211,11 @@ export class RemoteServer {
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Memory could not be read.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/memory') {
-      // A handoff is notes for the agents, not running one, so any paired device may write it.
+      // Reading memory is open to every paired device; a handoff steers the next agent, so it takes Can start and stop agents.
+      if (!this.me(device).canRun) return this.send(response, 403, { error: HANDOFF_REFUSED });
       const parsed = handoffSchema.safeParse(await this.body(request, 256 * 1024)); if (!parsed.success) return this.send(response, 400, { error: 'A handoff needs a title (up to 200 characters) and notes (up to 60,000).' });
-      if (!this.current(device.id)) return this.send(response, 401, { error: unpaired });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: HANDOFF_REFUSED });
       if (!this.host.memoryProjects || !this.host.writeMemory) return this.send(response, 409, { error: 'This computer cannot save handoffs right now.' });
       if (!this.host.memoryProjects().some((project) => project.project === parsed.data.project)) return this.send(response, 400, { error: 'Unknown project.' });
       if (Date.now() - (this.handoffs.get(device.id) ?? 0) < HANDOFF_INTERVAL) return this.send(response, 429, { error: 'A handoff was just saved from here. Wait a few seconds before saving another.' });
