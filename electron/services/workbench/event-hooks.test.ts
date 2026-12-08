@@ -1,8 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventHooks } from './event-hooks';
+/** A hook's process the test ends itself (`exit` with no code and a signal), as a kill from outside Trace would on a Mac or Linux. */
+const faked = vi.hoisted(() => ({ exit: null as null | [number | null, string | null] }));
+vi.mock('node:child_process', async (original) => { const real = await original<typeof import('node:child_process')>(); return { ...real, spawn: ((...args: Parameters<typeof real.spawn>) => {
+  if (!faked.exit) return real.spawn(...args); const [code, signal] = faked.exit; const child = Object.assign(new EventEmitter(), { pid: undefined }); setTimeout(() => child.emit('exit', code, signal), 10); return child; }) as typeof real.spawn }; });
 
 const roots: string[] = [];
 const fixture = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-hooks-')); roots.push(dir); return dir; };
@@ -41,6 +46,13 @@ describe('event hooks', () => {
     const tested = await hooks.execute({ action: 'hook-test', id: saved.id }) as { hooks: { lastRun?: { note: string } }[] };
     expect(fs.readFileSync(out, 'utf8')).toBe('test|0|Test from Trace|This is a test of the event hook.\n'); expect(tested.hooks[0].lastRun?.note).toBe('Test: Ran');
     await hooks.execute({ action: 'hook-delete', id: saved.id }); expect((await hooks.execute({ action: 'hook-list' }) as { hooks: unknown[] }).hooks).toHaveLength(0);
+  });
+  it('says a hook ended by a signal was stopped by it, not that it exited with code null', async () => {
+    const root = fixture(); const hooks = new EventHooks(root, async () => true);
+    const saved = await hooks.execute({ action: 'hook-save', event: 'turn-ended', program: process.execPath, args: ['-v'] }) as { id: string };
+    faked.exit = [null, 'SIGTERM'];
+    try { const tested = await hooks.execute({ action: 'hook-test', id: saved.id }) as { hooks: { lastRun?: { ok: boolean; note: string } }[] }; expect(tested.hooks[0].lastRun).toEqual(expect.objectContaining({ ok: false, note: 'Test: Stopped by SIGTERM' })); }
+    finally { faked.exit = null; }
   });
   it('stops a hook at its time limit with the program it started', async () => {
     // A hook that starts a long-lived program and waits; that program is detached on Windows, so a kill of the hook alone leaves it running.

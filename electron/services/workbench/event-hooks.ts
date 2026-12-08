@@ -70,7 +70,8 @@ export class EventHooks {
       let done = false; const end = (ok: boolean, note: string) => { if (done) return; done = true; clearTimeout(timer); this.running--; finish(ok, note); };
       child.once('error', (error) => end(false, `It could not start: ${error.message}`));
       // taskkill /F ends it with code 1 and no signal: the time limit, not the code, says it was stopped.
-      child.once('exit', (code) => end(code === 0 && !timedOut, timedOut ? `Stopped after ${Math.round(this.limitMs / 1000)} seconds` : code === 0 ? 'Ran' : `Exited with code ${code}`));
+      // Ended by a signal (from outside Trace), it has no code: the signal is said instead.
+      child.once('exit', (code, signal) => end(code === 0 && !timedOut, timedOut ? `Stopped after ${Math.round(this.limitMs / 1000)} seconds` : code === 0 ? 'Ran' : code === null ? `Stopped${signal ? ` by ${signal}` : ''}` : `Exited with code ${code}`));
     });
   }
 }
