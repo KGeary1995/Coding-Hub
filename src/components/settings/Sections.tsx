@@ -102,7 +102,7 @@ function AppearanceSection() {
     <SettingsCard title="Terminal" icon={TerminalSquare}>
       <PrefNumber field="terminalFontSize" label="Terminal font size" min={10} max={22} whole unit="px" />
       <PrefSwitch field="terminalFontFit" label="Smaller on a laptop's screen" hint="Left at 13, terminals show at 12 on a laptop's screen, for more lines. Turn this off to keep 13." />
-      {advanced && <PrefSwitch field="terminalWebGL" on={(value) => Boolean(value)} advanced restart label="Enable terminal WebGL acceleration" hint="Off (software rendering) is steadier." />}
+      {advanced && <PrefSwitch field="terminalWebGL" on={(value) => Boolean(value)} advanced restart applies="Applies when Trace restarts." label="Enable terminal WebGL acceleration" hint="Off (software rendering) is steadier." />}
     </SettingsCard>
   </>;
 }
@@ -114,7 +114,7 @@ function StartingSection() {
     <PrefSwitch field="openAtLogin" label="Open Trace when you sign in" hint="Starts in the tray so your devices reach it after a restart. Set on each computer." />
     <PrefSwitch field="quitWarning" label="Ask before quitting while other devices use this computer" hint="Quitting cuts off your phones and other computers until Trace opens again here." />
     <PrefSwitch field="backgroundRunner" label="Keep channels running after Trace quits" hint="Terminal channels, in the installed app." applies="New channels use this." />
-    {runner && <PrefSwitch field="chatsInRunner" on={(value) => value === true} label="Keep chats running after Trace quits too" hint="New Claude Code and Codex chats, not Round Tables. Trace picks each one up where it is when it opens again." />}
+    {runner && <PrefSwitch field="chatsInRunner" on={(value) => value === true} applies="New chats use this." label="Keep chats running after Trace quits too" hint="New Claude Code and Codex chats, not Round Tables. Trace picks each one up where it is when it opens again." />}
     <PrefSwitch field="resumeOnStart" label="Start channels again when Trace opens" hint="Agents resume their saved conversations; shells start afresh, without the programs in them." />
     <HowThisWorks><p>While Trace is in the tray, channels, the phone and alerts keep going. Quit in the tray, or with the app menu on a Mac, stops them; with that setting off, closing the window stops every channel. Trace asks before quitting and offers to stay in the tray.</p><p>Terminal channels can run in a small background part of Trace, so quitting, closing by mistake, a crash or an update does not stop them: Trace picks them up, with their screens, when it opens. Stop them with each channel's Stop, or Stop all channels and quit in the tray. Chat channels still stop when Trace quits.</p></HowThisWorks>
   </SettingsCard>;

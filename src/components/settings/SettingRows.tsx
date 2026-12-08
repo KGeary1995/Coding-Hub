@@ -77,15 +77,17 @@ const rowData = ({ label, help, applies }: RowWords) => ({ 'data-setting': label
 /** A switch before its words: a preference saved as it is pressed. `on` reads it (on unless false, by default). */
 export function PrefSwitch<K extends keyof HubPreferences>({ field, on = (value) => value !== false, disabled, restart, ...words }: RowWords & { field: K; on?: (value: HubPreferences[K]) => boolean; disabled?: boolean; restart?: boolean }) {
   const value = useHubStore((state) => state.preferences[field]); const checked = on(value);
-  return <SwitchRow {...words} checked={checked} disabled={disabled} restart={restart} onChange={(next) => savePreferences({ [field]: next } as Partial<HubPreferences>, words.label, next ? 'On' : 'Off')} />;
+  // A setting that needs a restart says so while it differs from what Trace started with, wherever Settings has been since.
+  const started = useHubStore((state) => state.startedWith ? on(state.startedWith[field]) : checked);
+  return <SwitchRow {...words} checked={checked} disabled={disabled} restart={restart ? started : undefined} onChange={(next) => savePreferences({ [field]: next } as Partial<HubPreferences>, words.label, next ? 'On' : 'Off')} />;
 }
-/** A switch row for any setting that saves itself (`onChange` saves it). `restart`: says so once it differs from how Trace started. */
+/** A switch row for any setting that saves itself (`onChange` saves it). `restart`: how Trace started; a restart is asked for while it differs. */
 export function SwitchRow({ checked, onChange, disabled, restart, children, ...words }: RowWords & { checked: boolean; onChange: (on: boolean) => Promise<unknown>; disabled?: boolean; restart?: boolean; children?: ReactNode }) {
-  const id = useId(); const save = useSave(); const started = useRef(checked);
+  const id = useId(); const save = useSave();
   return <div className="tr-setting switch" {...rowData(words)}>
     <Switch id={id} checked={checked} disabled={disabled || save.busy} describedBy={words.hint ? `${id}-hint` : undefined} onChange={(next) => void save.run(() => onChange(next))} />
     <Words id={id} {...words} saved={save.saved} error={save.error} note={save.note}>
-      {restart && checked !== started.current && <p className="tr-setting-restart" role="status"><TriangleAlert aria-hidden="true" />Restart Trace to use this.</p>}{children}
+      {restart !== undefined && checked !== restart && <p className="tr-setting-restart" role="status"><TriangleAlert aria-hidden="true" />Restart Trace to use this.</p>}{children}
     </Words>
   </div>;
 }
