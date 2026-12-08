@@ -76,9 +76,12 @@ export class Drafts {
     else { this.drafts.delete(sessionId); void this.flush(sessionId); }
   }
 
-  /** Sends at once, or holds the message while the person has a draft there (or earlier messages still wait). */
+  /**
+   * Sends at once, or holds the message while the person has a draft there, earlier messages still wait, or the channel
+   * waits for an approval: its Enter would answer that (usually Yes), so it goes in once the approval is answered (retry).
+   */
   async send(sessionId: string, text: string, dropped?: (reason: string) => void, bracketed?: boolean): Promise<MessageDelivery> {
-    if (this.typing(sessionId) || this.queues.has(sessionId) || this.flushing.has(sessionId)) {
+    if (this.typing(sessionId) || this.queues.has(sessionId) || this.flushing.has(sessionId) || !this.host.ready(sessionId)) {
       const queue = this.queues.get(sessionId) ?? []; queue.push({ text, ...(dropped ? { dropped } : {}), ...(bracketed === undefined ? {} : { bracketed }) }); this.queues.set(sessionId, queue);
       return 'held';
     }

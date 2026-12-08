@@ -57,6 +57,11 @@ describe('hold while typing', () => {
     vi.advanceTimersByTime(DRAFT_EXPIRY_MS - 1000); drafts.input('s1', '\x1b[D'); vi.advanceTimersByTime(DRAFT_EXPIRY_MS - 1000); await settle(); expect(typed).toEqual([]);
     vi.advanceTimersByTime(1000); await settle(); expect(typed).toEqual([['s1', 'one']]); expect(drafts.typing('s1')).toBe(false);
   });
+  it('holds a message sent while the channel waits for an approval, with no draft there, until it is answered', async () => {
+    vi.useFakeTimers(); const { drafts, typed, waiting } = setup();
+    waiting(true); expect(await drafts.send('s1', 'one')).toBe('held'); await settle(); expect(typed).toEqual([]);
+    waiting(false); drafts.retry('s1'); await settle(); expect(typed).toEqual([['s1', 'one']]);
+  });
   it('keeps them while the channel waits for an approval, and lets them go once it is answered', async () => {
     vi.useFakeTimers(); const { drafts, typed, waiting } = setup();
     drafts.input('s1', 'x'); await drafts.send('s1', 'one'); waiting(true); drafts.input('s1', '\r'); await settle(); expect(typed).toEqual([]);
