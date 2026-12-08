@@ -115,6 +115,8 @@ export class ReviewChains {
   constructor(private host: TableHost) {}
 
   has(leadRunId: string) { return this.chains.has(leadRunId); }
+  /** The run ids of a hierarchy's seats, its builder's included (none when it leads no hierarchy). */
+  seats(leadRunId: string) { return this.chains.get(leadRunId)?.seats.map((seat) => seat.runId) ?? []; }
   /** Whether a run sits at a hierarchy table (as its builder or another seat). */
   isSeated(runId: string) { return this.chainOf(runId) !== null; }
   private chainOf(runId: string): Chain | null {

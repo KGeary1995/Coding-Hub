@@ -148,6 +148,8 @@ export class RoundTables {
   isSeated(runId: string) { return this.tableOf(runId) !== null; }
   /** Whether a run leads an open discussion table. */
   leads(runId: string) { return this.tables.has(runId); }
+  /** The run ids of a table's seats, its lead's included (none when it leads no table). */
+  seats(leadRunId: string) { return this.tables.get(leadRunId)?.seats.map((seat) => seat.runId) ?? []; }
   /** The table a run sits at, as its leading run id. */
   private tableOf(runId: string): Table | null {
     const own = this.tables.get(runId); if (own) return own;

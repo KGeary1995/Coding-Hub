@@ -704,6 +704,25 @@ describe('Chat channels', () => {
     // An invalid share is refused before anything is sent.
     expect(() => manager.chat(1, { action: 'table-handoff', ...reference, seat: other, percent: 140 })).toThrow(/Invalid chat request/);
   });
+  it('runs every Round Table seat’s turn of a bot routine’s message at the routine level, each back to its own level when that turn ends', async () => {
+    const processes: (FakePty & { onStderr: () => void })[] = [];
+    const permitting = (engine: CLIEngine) => { const found = engines(engine); found.info.supportsPermissions = true; return found; };
+    const manager = new PtyManager(() => {}, { discover: async (engine) => permitting(engine as 'claude'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const full = (sessionId: string) => { const base = chatRequest(sessionId); return { ...base, config: { ...base.config, permissions: 'full' as const } }; };
+    const lead = await manager.start(1, full('lead')); const seat = await manager.start(1, full('seat'));
+    const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 0 });
+    const level = (runId: string) => (manager as unknown as { tableHost(): { run(runId: string): { permissions?: string } | null } }).tableHost().run(runId)?.permissions;
+    manager.capTurn(lead.sessionId, 'ask', '[Routine "Check" · webhook]');
+    manager.chat(1, { action: 'table-send', ...reference, text: '[Routine "Check" · webhook]\n\nCheck the build.', images: [] });
+    expect(processes[1].write.mock.calls.some((call) => String(call[0]).includes('Check the build.'))).toBe(true);
+    expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+    // The seat's turn ends: it goes back to Full access.
+    processes[1].data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Fine.' }) + '\n');
+    expect(level(seat.runId)).toBe('full');
+  });
   it('runs a read-only seat’s command at Full access without an approval card or alert, and asks at other levels', async () => {
     const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = []; const events: SessionEvent[] = [];
     const permitting = (engine: CLIEngine) => { const found = engines(engine); found.info.supportsPermissions = true; return found; };

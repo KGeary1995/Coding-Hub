@@ -748,6 +748,19 @@ export class PtyManager {
     run.restoreLevel ??= current; run.chat.setPermissions(live.level);
     this.tell(run, `This turn is a bot routine's: it runs at ${LEVEL_WORDS[live.level]}, the level the bot's routines may use. The chat goes back to ${LEVEL_WORDS[run.restoreLevel]} when it ends.`);
   }
+  /**
+   * A routine's message to a chat that leads a Round Table goes on to every seat: each seat's turn of it runs at no more
+   * than the routine level too (the table's send, through capSend), and ends its cap as the lead's does. A seat's own
+   * lower cap is kept.
+   */
+  private capSeats(lead: ManagedRun, leadRunId: string) {
+    const cap = this.caps.get(lead.session.sessionId); if (!cap) return;
+    for (const runId of (this.chains.has(leadRunId) ? this.chains : this.tables).seats(leadRunId)) {
+      const seat = this.chatRun(runId); if (!seat || seat === lead) continue;
+      const own = this.caps.get(seat.session.sessionId); if (own && LEVEL_RANK[own.level] <= LEVEL_RANK[cap.level]) continue;
+      this.caps.set(seat.session.sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false });
+    }
+  }
   /** A chat's turn ended: the routine's own turn ends its cap, and with no cap left the chat goes back to the person's level. */
   private turnCapEnded(run: ManagedRun) {
     const id = run.session.sessionId; if (this.caps.get(id)?.sent) this.caps.delete(id);
@@ -951,7 +964,7 @@ export class PtyManager {
     }
     else if (request.action === 'table-send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
-      this.capSend(run, request.text);
+      this.capSend(run, request.text); this.capSeats(run, request.runId);
       if (this.chains.has(request.runId)) this.chains.send(request.runId, request.text, request.images); else this.tables.send(request.runId, request.text, request.images);
       this.said(owner, request, request.text, request.images, remote);
     }
@@ -986,7 +999,7 @@ export class PtyManager {
   private readonly chains = new ReviewChains(this.tableHost());
   private tableHost(): TableHost { return {
     run: (runId) => { const run = this.chatRun(runId); return run ? { sessionId: run.session.sessionId, engine: run.session.engine as SeatEngine, ...(run.agentName ? { agentName: run.agentName } : {}), ...(run.agentId ? { agentId: run.agentId } : {}), cwd: run.session.cwd, owner: run.owner, permissions: run.chat!.permissions(), busy: run.turnOpen === true } : null; },
-    send: (runId, text, images) => { const run = this.chatRun(runId); if (!run?.chat) return; run.turnOpen = true; run.chat.send(text, images); },
+    send: (runId, text, images) => { const run = this.chatRun(runId); if (!run?.chat) return; this.capSend(run, text); run.turnOpen = true; run.chat.send(text, images); },
     setReadOnly: (runId, readOnly) => this.chatRun(runId)?.chat?.setReadOnly(readOnly),
     answer: (runId, requestId, allow) => { this.chatRun(runId)?.chat?.answer(requestId, allow); },
     interrupt: (runId) => this.chatRun(runId)?.chat?.interrupt(),
