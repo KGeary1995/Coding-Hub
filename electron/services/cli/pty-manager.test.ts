@@ -152,6 +152,12 @@ describe('PTY lifecycle and IPC ownership', () => {
     manager.write(7, { ...runReference(run), data: '' }); manager.writeRemote(runReference(run), ''); manager.write(7, { ...runReference(run), data: 'x' });
     expect(processes[0].write.mock.calls.map(([data]) => data)).toEqual(process.platform === 'win32' ? ['', '', 'x'] : ['x']);
   });
+  it('counts only an Enter typed on a phone as answering a prompt: an arrow or Tab there only moves the choice', async () => {
+    const { manager, events } = fixture(); const run = await manager.start(7, request()); const answered = () => events.filter((event) => event.type === 'answered').length;
+    for (const key of ['\x1b[B', '\t', '\x1b[A']) manager.writeRemote(runReference(run), key);
+    expect(answered()).toBe(0);
+    manager.writeRemote(runReference(run), '\r'); expect(answered()).toBe(1);
+  });
   it('types a request from the window as a bracketed paste when its terminal saw one asked for, and only into that window\'s own terminal', async () => {
     const { manager, processes } = fixture();
     const shell = await manager.start(7, { sessionId: 'shell-submit', cwd: process.cwd(), config: { engine: 'shell' }, cols: 80, rows: 24 });

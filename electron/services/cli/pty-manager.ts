@@ -391,7 +391,9 @@ export class PtyManager {
   }
   /**
    * Input typed on a paired phone. It reaches the run by its reference rather than through the owning window, and tells
-   * that window the person answered, so a waiting prompt clears on the desktop too.
+   * that window the person answered, so a waiting prompt clears on the desktop too. Only an Enter counts: an arrow or Tab
+   * at an approval only moves its choice, and an `answered` lets held messages go (drafts.ts), whose Enter would answer it.
+   * Answers without an Enter (a digit, y, Esc) are told by the CLI carrying on (notifyResolved).
    */
   writeRemote(reference: RunReference, data: string) {
     const run = this.runs.get(reference.sessionId);
@@ -402,7 +404,7 @@ export class PtyManager {
     try { run.pty.write(data); }
     catch { throw new HubError('WRITE_FAILED', 'Terminal input could not be delivered.'); }
     run.custom?.input(data);
-    if (isPersonInput(data)) this.send(run.owner, { type: 'answered', sessionId: run.session.sessionId, runId: run.session.runId, at: new Date().toISOString() });
+    if (data.includes('\r') && isPersonInput(data)) this.send(run.owner, { type: 'answered', sessionId: run.session.sessionId, runId: run.session.runId, at: new Date().toISOString() });
   }
 
   /** A paired phone drawing a channel at its own size; the desktop takes its size back (see RemoteServer phone sizes). */
