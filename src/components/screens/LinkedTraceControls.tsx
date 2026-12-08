@@ -12,7 +12,8 @@ const counted = (count: number) => `${count} ${count === 1 ? 'channel' : 'channe
  * Trace there too old to say (1.63.1 or before: Update then uses the older route, and there is no Restart).
  */
 export function traceControls(name: string, status: LinkedTraceStatus | null | undefined, running: number) {
-  const mac = status?.platform === 'darwin'; const kept = status?.kept ?? 0; const others = Math.max(0, (status?.running ?? running) - kept);
+  // Whether an update there stops its kept channels: as it says (a Mac in App Translocation); an earlier Trace's Mac did.
+  const stops = status?.keptStop ?? status?.platform === 'darwin'; const kept = status?.kept ?? 0; const others = Math.max(0, (status?.running ?? running) - kept);
   const available = status?.update.availableVersion && status.update.phase !== 'current' ? status.update.availableVersion : null;
   const stays = [kept ? `${counted(kept)} ${kept === 1 ? 'keeps' : 'keep'} running` : '', others ? `${counted(others)} ${others === 1 ? 'stops' : 'stop'} and ${others === 1 ? 'starts' : 'start'} again on ${others === 1 ? 'its conversation' : 'their conversations'}` : ''].filter(Boolean).join('; ');
   return {
@@ -21,10 +22,10 @@ export function traceControls(name: string, status: LinkedTraceStatus | null | u
     update: status?.update.canUpdate !== false,
     updateLabel: available ? `Update to ${available}` : 'Update',
     updateTitle: status?.update.canUpdate === false ? `Trace on ${name} is a source or portable copy, updated by hand there` : `Check for a newer Trace on ${name} now, then download and install it there`,
-    /** A Mac's kept channels stop with an update until its runner moves out of the app (planned): said plainly, and confirmed. */
-    stopsKept: mac && kept > 0,
-    updateConfirm: mac && kept > 0
-      ? `Updating Trace on ${name} stops its ${counted(kept)} kept running in the background: on a Mac they run from the app the update replaces. Agents start again on their conversations afterwards; whatever was running inside a terminal does not.`
+    /** Kept channels an update there stops (a Mac in App Translocation, or an earlier Trace's Mac): said plainly, and confirmed. */
+    stopsKept: stops && kept > 0,
+    updateConfirm: stops && kept > 0
+      ? `Updating Trace on ${name} stops its ${counted(kept)} kept running in the background${status?.keptStop ? ': Trace there runs from a copy macOS opened in App Translocation' : ': on a Mac they run from the app the update replaces'}. Agents start again on their conversations afterwards; whatever was running inside a terminal does not.`
       : kept + others > 0 ? `Install the latest Trace on ${name}? It restarts there. ${stays[0].toUpperCase()}${stays.slice(1)}.` : null,
   };
 }

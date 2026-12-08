@@ -69,7 +69,7 @@ import { saveResume, takeResume } from './services/storage/resume-list';
 import { BackgroundRunner } from './services/runner/background';
 import { HerdrTerminals } from './services/runner/herdr';
 import { Jobs } from './services/runner/jobs';
-import { readPorts, runnerPlace, writePorts } from './services/runner/kit';
+import { readPorts, runnerOutlivesUpdate, runnerPlace, writePorts } from './services/runner/kit';
 import { ChannelTools } from './services/cli/channel-tools';
 import { Drafts, type MessageDelivery } from './services/cli/drafts';
 import { EventHooks } from './services/workbench/event-hooks';
@@ -176,8 +176,13 @@ const runOwners = new Map<string, number>();
 const pictureThumbnails = (images: readonly { data: string }[]) => thumbnails((bytes) => nativeImage.createFromBuffer(bytes), images);
 /** Whether anything an update or backup would cut off is running: channels, sign-ins and the other long jobs (set once they exist). */
 let busyJobs = () => manager.hasSessions;
+/**
+ * Whether the channels the background runner keeps go on running through an update here (runnerOutlivesUpdate): Windows,
+ * and a Mac unless Trace or the runner runs from App Translocation. herdr-core's server is outside Trace altogether.
+ */
+const keptThroughUpdate = () => Boolean(background) && runnerOutlivesUpdate(process.platform, [process.execPath, background instanceof BackgroundRunner ? background.program : null]);
 /** What holds back a restart or update a linked computer asks for (remote-update.ts); everything, until the jobs exist. */
-let remoteGate = (): RemoteGate => ({ platform: process.platform, closing: true, blocked: true, kept: 0 });
+let remoteGate = (): RemoteGate => ({ keptStop: false, closing: true, blocked: true, kept: 0 });
 /** A linked computer restarted Trace: it starts again once quit (in the tray when its window was not showing). Kept Trace open: cleared. */
 let restartAfterQuit: { hidden: boolean } | null = null;
 /** Started by Windows' installer after the person's own quit (takeUpdateStart 'quiet'): in the tray, or minimized with no tray icon. */
@@ -835,7 +840,7 @@ async function macScriptUpdate(from: string): Promise<{ current: boolean; versio
  * the install script, which needs nothing running; a source or portable copy is refused.
  */
 async function remoteTraceUpdate(stopKept: boolean, from: string): Promise<LinkedUpdateAnswer> {
-  if (updates && updates.status().phase !== 'disabled') return updates.remoteUpdate(() => updateRefusal(remoteGate(), stopKept), stopKept && process.platform === 'darwin', from);
+  if (updates && updates.status().phase !== 'disabled') return updates.remoteUpdate(() => updateRefusal(remoteGate(), stopKept), stopKept && !keptThroughUpdate(), from);
   if (process.platform !== 'darwin' || !app.isPackaged) return { state: 'refused', reason: 'manual', version: null, message: 'This copy of Trace is updated by hand (a source or portable copy): install the latest version there.' };
   try { const done = await macScriptUpdate(from); return { state: done.current ? 'current' : 'installing', version: done.version, message: done.message }; }
   catch (error) {
@@ -872,7 +877,7 @@ function remoteInstalling(from: string, version: string | null) {
 /** This Trace for a linked computer's Restart and Update (GET /api/trace-status). */
 function traceStatus(): LinkedTraceStatus {
   const status = updates?.status(); const self = Boolean(status && status.phase !== 'disabled');
-  return { version: app.getVersion(), platform: process.platform, running: manager.running().length, kept: background ? manager.heldCount : 0,
+  return { version: app.getVersion(), platform: process.platform, running: manager.running().length, kept: background ? manager.heldCount : 0, keptStop: remoteGate().keptStop,
     update: { phase: status?.phase ?? 'disabled', availableVersion: status?.availableVersion ?? null, progress: status?.progress ?? null, message: (status?.message ?? '').slice(0, 400), canUpdate: self || (process.platform === 'darwin' && app.isPackaged), note: updates?.remoteNote ?? null } };
 }
 /**
@@ -1842,13 +1847,14 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const made = result as { directory?: string; branch?: string } | null; if ((payload as { action?: string })?.action === 'worktree-create' && made?.directory) plugins?.fire('worktree.created', made.directory, { project: storage?.load()?.rootDirectory ?? null, folder: made.directory, branch: made.branch ?? null });
     return result;
   });
-  // On Windows an update leaves the background runner's channels running (it runs outside the install folder), so they do
-  // not hold an update back. A Mac's runner still runs from the app an update replaces.
+  // An update leaves the background runner's channels running, so they do not hold one back: on Windows it runs outside
+  // the install folder, and a Mac's keeps running the program of the app an update replaced (runnerOutlivesUpdate; not
+  // from App Translocation, where they would stop).
   // A chat does not hold an update back while restarting channels is on: the updated Trace starts it again (and asks one cut off mid-reply to go on).
-  busyJobs = () => manager.blocksUpdate(Boolean(background) && process.platform === 'win32', preference((saved) => saved.resumeOnStart !== false, true)) || longJobs() || Boolean(backups?.busy);
+  busyJobs = () => manager.blocksUpdate(keptThroughUpdate(), preference((saved) => saved.resumeOnStart !== false, true)) || longJobs() || Boolean(backups?.busy);
   // For a linked computer's Restart and Update: the runner's channels counted apart (`kept`), since a quit leaves them
-  // running everywhere and only a Mac's update stops them (remote-update.ts).
-  remoteGate = () => ({ platform: process.platform, closing: quitting || updateRestart || scriptUpdate, blocked: manager.blocksUpdate(Boolean(background), preference((saved) => saved.resumeOnStart !== false, true)) || longJobs() || Boolean(backups?.busy), kept: background ? manager.heldCount : 0 });
+  // running everywhere and only an update from App Translocation stops them (remote-update.ts).
+  remoteGate = () => ({ keptStop: Boolean(background) && !keptThroughUpdate(), closing: quitting || updateRestart || scriptUpdate, blocked: manager.blocksUpdate(Boolean(background), preference((saved) => saved.resumeOnStart !== false, true)) || longJobs() || Boolean(backups?.busy), kept: background ? manager.heldCount : 0 });
   updates = new UpdateService({
     version: app.getVersion(),
     enabled: updatesEnabled(app.isPackaged, process.platform, process.resourcesPath, Boolean(process.env.PORTABLE_EXECUTABLE_DIR), macUpdates()),
@@ -2072,8 +2078,8 @@ app.on('before-quit', (event) => {
   if (first) try { const again = preference((saved) => saved.resumeOnStart !== false, true); saveResume(storageRoot, again ? manager.running().map((run) => run.sessionId) : [], again ? manager.interrupted() : []); } catch { hostHealth?.record('resume-list-failed'); }
   // Where today's usage was read to, so the next start reads only what the logs gain (never rejects).
   const savingUsage = dayUsage.save();
-  // Channels the background runner keeps running after this quit (read as they close to new starts): a Mac installs a
-  // downloaded update only without them.
+  // Channels the background runner keeps running after this quit (read as they close to new starts): an update installs
+  // with them, unless they would stop with it (keptThroughUpdate).
   let leftBehind = false;
   // Channels in the background runner keep running (Trace takes them up when it opens), unless the tray's Stop all
   // channels and quit was chosen. Bot routines too: the runner gets the final table before it is let go of. A retry finds none held (the first try let them go), so it keeps the first's answer.
@@ -2113,7 +2119,7 @@ app.on('before-quit', (event) => {
       // Trace starts it again, so Trace starts after the install, hidden in the tray. On a Mac the updater quits once
       // Squirrel has it; if it fails, or has not within a minute, Trace quits anyway, opening again if asked to meanwhile.
       const giveUp = () => { if (reopenAfterQuit && !relaunching) app.relaunch({ args: relaunchArgs(process.argv, false) }); app.quit(); };
-      let installing = false; try { installing = Boolean(updates?.quitting({ safe: !leftBehind && !reopening && !relaunching && !updateRestart && !scriptUpdate, kept: attempt.kept, giveUp, relaunch: Boolean(screenShare?.shared) })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
+      let installing = false; try { installing = Boolean(updates?.quitting({ safe: !leftBehind && !reopening && !relaunching && !updateRestart && !scriptUpdate, kept: attempt.kept && !keptThroughUpdate(), giveUp, relaunch: Boolean(screenShare?.shared) })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
       // Always its own arguments, --hidden only when it is to start hidden (relaunchArgs): never this start's --hidden.
       if (reopening) app.relaunch({ args: relaunchArgs(process.argv, hidden) });
       // Its windows go while Squirrel fetches the update: storage is closed, so nothing done in them would be kept.

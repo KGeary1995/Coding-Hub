@@ -6,7 +6,11 @@ import type { UpdatePhase } from '../../../shared/updates';
  * tested. main.ts reads the gate at the moment of asking; update-service.ts walks the steps.
  */
 export interface RemoteGate {
-  platform: string;
+  /**
+   * An update here stops the channels the background runner keeps (runnerOutlivesUpdate, kit.ts): only a Mac whose Trace
+   * or runner runs from App Translocation. Windows and other Macs keep them running through it.
+   */
+  keptStop: boolean;
   /** Trace here is already quitting, restarting or installing an update. */
   closing: boolean;
   /**
@@ -15,7 +19,7 @@ export interface RemoteGate {
    * delivery, worktree changes, a backup or restore.
    */
   blocked: boolean;
-  /** Channels the background runner keeps running through a quit (and on Windows through an update). */
+  /** Channels the background runner keeps running through a quit (and through an update, unless `keptStop`). */
   kept: number;
 }
 export interface Refusal { reason: LinkedRefusal; message: string }
@@ -28,13 +32,13 @@ export function restartRefusal(gate: RemoteGate): Refusal | null {
   return null;
 }
 /**
- * Why Trace here will not install an update now, or null. On Windows the background runner's channels keep running
- * through it (the runner runs outside the install folder). A Mac's runner runs from the app an update replaces, so its
- * channels stop: only once the person who asked has confirmed that (`stopKept`), and they start again afterwards.
+ * Why Trace here will not install an update now, or null. The background runner's channels keep running through it
+ * (on Windows its runner runs outside the install folder; a Mac's keeps running the replaced app's program). Where they
+ * would stop (`keptStop`), only once the person who asked has confirmed that (`stopKept`), and they start again afterwards.
  */
 export function updateRefusal(gate: RemoteGate, stopKept: boolean): Refusal | null {
   const refused = restartRefusal(gate); if (refused) return refused;
-  if (gate.platform === 'darwin' && gate.kept > 0 && !stopKept) return { reason: 'kept', message: `${counted(gate.kept)} there ${gate.kept === 1 ? 'is' : 'are'} kept running by the background runner, which on a Mac runs from the app an update replaces: updating stops ${gate.kept === 1 ? 'it' : 'them'}. Agents start again on their conversations after the update; what was running inside a terminal does not.` };
+  if (gate.keptStop && gate.kept > 0 && !stopKept) return { reason: 'kept', message: `${counted(gate.kept)} there ${gate.kept === 1 ? 'is' : 'are'} kept running by the background runner, which runs from a copy of Trace macOS opened in App Translocation (Trace.app was not moved to Applications): updating stops ${gate.kept === 1 ? 'it' : 'them'}. Agents start again on their conversations after the update; what was running inside a terminal does not.` };
   return null;
 }
 /**

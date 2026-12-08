@@ -67,7 +67,7 @@ export interface RemoteHost {
   /** This Trace's version, update and channels, for a linked computer's Restart and Update (after 1.63.1). */
   traceStatus?(): LinkedTraceStatus;
   /**
-   * Checks for an update now and installs it for a linked computer (`stopKept`: it confirmed a Mac's kept channels stop;
+   * Checks for an update now and installs it for a linked computer (`stopKept`: it confirmed that kept channels an update stops, from App Translocation on a Mac, may stop;
    * `from`: its name, for the notice once Trace is back, trace-control-note.ts); answers at once.
    */
   traceUpdate?(stopKept: boolean, from: string): Promise<LinkedUpdateAnswer>;
@@ -178,7 +178,7 @@ const ORPHAN_MS = 10000;
 const HANDOFF_INTERVAL = 5000;
 /** A restart or update another computer asked for, at most once in this long (as the screen service starts Trace, OPEN_TRACE_MS): asking again while it happens does nothing more. */
 const TRACE_CONTROL_MS = 20000;
-/** What Restart and Update take from a linked computer: nothing for a restart, and whether a Mac's kept channels may stop. */
+/** What Restart and Update take from a linked computer: nothing for a restart, and whether kept channels an update would stop may stop. */
 const restartSchema = z.object({}).strict(); const traceUpdateSchema = z.object({ stopKept: z.boolean().optional() }).strict();
 const phoneKeySchema = z.object({ name: z.string().max(200), relayKey: z.string().min(1).max(100) }).strict();
 const phoneKeyRevokeSchema = z.object({ relayKey: z.string().min(1).max(100) }).strict();

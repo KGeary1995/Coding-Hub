@@ -30,7 +30,17 @@ describe('Restart and Update on another computer\'s tab', () => {
     const html = line(controls, { confirm: 'restart', name: 'PC' });
     expect(html).toContain('ui-banner info'); expect(html).toContain('aria-label="Restart Trace on PC?"'); expect(html).toContain('>Restart</span>'); expect(html).toContain('>Cancel</span>');
   });
-  it('warns plainly that a Mac update stops its kept channels, and asks to confirm that', () => {
+  it('updates a Mac that keeps its channels through an update as Windows: no warning', () => {
+    const controls = traceControls('MacBook', status({ platform: 'darwin', running: 3, kept: 2, keptStop: false }), 3);
+    expect(controls.stopsKept).toBe(false); expect(controls.updateConfirm).toBe('Install the latest Trace on MacBook? It restarts there. 2 channels keep running; 1 channel stops and starts again on its conversation.');
+    expect(line(controls, { confirm: 'update' })).toContain('>Update</span>');
+  });
+  it('warns when an update there stops kept channels (App Translocation), and asks to confirm that', () => {
+    const controls = traceControls('MacBook', status({ platform: 'darwin', running: 1, kept: 1, keptStop: true }), 1);
+    expect(controls.stopsKept).toBe(true); expect(controls.updateConfirm).toMatch(/^Updating Trace on MacBook stops its 1 channel kept running in the background: Trace there runs from a copy macOS opened in App Translocation\./);
+    expect(line(controls, { confirm: 'update' })).toContain('>Update and stop them</span>');
+  });
+  it('warns plainly that a Mac on an earlier Trace (no keptStop) stops its kept channels with an update, and asks to confirm that', () => {
     const controls = traceControls('MacBook', status({ platform: 'darwin', running: 2, kept: 2 }), 2);
     expect(controls.stopsKept).toBe(true); expect(controls.updateConfirm).toMatch(/^Updating Trace on MacBook stops its 2 channels kept running in the background: on a Mac they run from the app the update replaces\./);
     const html = line(controls, { confirm: 'update' });

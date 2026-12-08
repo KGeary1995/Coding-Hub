@@ -139,6 +139,8 @@ describe('linked computers', () => {
     };
     const status = { version: '1.61.0', platform: 'darwin', running: 1, kept: 1, update: { phase: 'idle', availableVersion: null, progress: null, message: 'Ready.', canUpdate: true, note: null } };
     routes['/api/trace-status'] = { status: 200, body: { ...status, extra: 'dropped' } }; expect(await mac.traceStatus(PC)).toEqual(status);
+    // Whether an update there stops its kept channels: kept when said, absent from an earlier Trace.
+    routes['/api/trace-status'] = { status: 200, body: { ...status, keptStop: false } }; expect(await mac.traceStatus(PC)).toEqual({ ...status, keptStop: false });
     routes['/api/trace-status'] = { status: 200, body: { ...status, running: -1 } }; await expect(mac.traceStatus(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
     routes['/api/trace-restart'] = { status: 200, body: { message: 'Restarting Trace there.' } }; expect(await mac.restart(PC)).toEqual({ message: 'Restarting Trace there.' });
     routes['/api/trace-update'] = { status: 200, body: { state: 'refused', reason: 'kept', version: '1.62.0', message: 'Kept.' } }; expect(await mac.traceUpdate(PC)).toMatchObject({ state: 'refused', reason: 'kept' });

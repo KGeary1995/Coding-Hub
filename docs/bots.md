@@ -230,9 +230,10 @@ routines (`runnerArmed`: from the store, so from the start, before the runner wa
 start rebuilds the tray), and plain **Quit Trace** says which keep running. A quit called off (Keep Trace open) starts the
 clock again.
 
-**A Mac update:** a Mac's runner runs from the app bundle (background-runner.md, section 7, step 6), so an update stops
-it and routines with it until the updated Trace opens; the first tick catches up (4.3). A later release moves the Mac
-runner out of the bundle. On Windows the runner runs from its kit and keeps going through an update.
+**An update:** the runner keeps going through it, with its routines: on Windows it runs from its kit, and on a Mac it
+keeps running the program of the app the update replaced (background-runner.md, section 3). The one exception is a Mac
+running Trace from App Translocation, where an update stops it and its routines until the updated Trace opens; the first
+tick catches up (4.3).
 
 **A reboot:** nothing survives it (background-runner.md section 3). Routines catch up when Trace next opens.
 

@@ -101,6 +101,21 @@ export function removeOldKits(place: RunnerPlace, keep: string[]) {
   }
 }
 
+/**
+ * Whether channels the runner keeps go on running through an update of Trace (docs/background-runner.md, section 3).
+ * Windows: yes, its runner runs from the kit, outside the install folder. A Mac: yes (the owner's Mac, 2026-12-08: a
+ * runner ran from 30 Nov through many quits and an update that replaced Trace.app on 7 Dec; the old executable keeps
+ * running after the bundle is replaced, and the rest of its kit is in Trace's storage folder), unless any of `programs`
+ * (Trace's own, and the runner's as it said or as `ps` showed it) is inside App Translocation: a quarantined app macOS
+ * runs from a temporary read-only copy, whose runner is not trusted to outlive the copy. Elsewhere no.
+ */
+export function runnerOutlivesUpdate(platform: NodeJS.Platform, programs: (string | null | undefined)[]): boolean {
+  if (platform === 'win32') return true;
+  return platform === 'darwin' && !programs.some((program) => program && translocated(program));
+}
+/** A path inside macOS's App Translocation (/private/var/folders/…/AppTranslocation/<id>/d/Trace.app). */
+export const translocated = (program: string) => /\/AppTranslocation\//.test(program);
+
 /** Starts the runner from its kit, detached: it outlives this Trace and is never in its process tree's way. */
 export function startRunner(kit: Kit, place: RunnerPlace) {
   const child = spawn(kit.program, [kit.script], { cwd: kit.folder, detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CODING_HUB_RUNNER_ADDRESS: place.address, CODING_HUB_RUNNER_SECRET_FILE: place.secretFile } });

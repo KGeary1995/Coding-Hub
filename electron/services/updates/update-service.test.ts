@@ -197,11 +197,11 @@ describe('Windows update lifecycle', () => {
     noteHiddenStart(directory, '1.3.0', at); dropHiddenStart(directory); expect(existsSync(note)).toBe(false); dropHiddenStart(directory);
     expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
   });
-  it('on a Mac, installs on quit only with no channels kept running, and never through Squirrel on any quit', async () => {
+  it('on a Mac, installs on quit unless kept channels would stop with it (App Translocation), and never through Squirrel on any quit', async () => {
     const { service, updater } = fixture(true, 'darwin');
     expect(updater.autoInstallOnAppQuit).toBe(false);
     await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
-    expect(service.status().message).toBe('Update downloaded. It installs when you quit Trace with no channels left running, or restart now to install it.');
+    expect(service.status().message).toBe('Update downloaded. It installs when you quit Trace, or restart now to install it.');
     expect(service.quitting({ safe: true, kept: true })).toBe(false); expect(updater.quitAndInstall).not.toHaveBeenCalled();
     const giveUp = vi.fn(); expect(service.quitting({ safe: true, kept: false, giveUp })).toBe(true); expect(updater.autoRunAppAfterInstall).toBe(false); expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
     // Opened again meanwhile: it opens on the new version once installed.
@@ -279,7 +279,7 @@ describe('an update another computer asks for (after 1.63.1)', () => {
     // Asked again once it is free: the downloaded update installs at once.
     expect(await service.remoteUpdate(none)).toMatchObject({ state: 'installing', version: '1.3.0' }); expect(service.remoteNote).toBeNull();
   });
-  it('passes on that a Mac\'s kept channels may stop, and installs what a check found and downloaded on its own', async () => {
+  it('passes on that kept channels an update would stop may stop, and installs what a check found and downloaded on its own', async () => {
     vi.useFakeTimers(); const { service, prepareRestart, updater, dependencies } = fixture(true, 'darwin'); const noted = vi.fn(); Object.assign(dependencies, { remoteInstalling: noted });
     await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); expect(service.status().phase).toBe('ready');
     expect(await service.remoteUpdate(none, true, 'Laptop')).toMatchObject({ state: 'installing' }); expect(prepareRestart).toHaveBeenCalledWith(true, true);

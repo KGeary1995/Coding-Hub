@@ -34,6 +34,8 @@ const runner = new Runner(secret, {
   stop: async (pty) => { await jobs.kill(pty.pid); closeStoppedPty(pty); },
   // The kit's own folder: <kit>/app/dist-electron/electron/services/runner is where this file runs.
   home: path.resolve(__dirname, '..', '..', '..', '..', '..'),
+  // The program it runs as: on a Mac, Trace.app's own (kit.ts), which Trace checks before an update (runnerOutlivesUpdate).
+  program: process.execPath,
   exit: () => { jobs.close(); server.close(); if (process.platform !== 'win32') try { fs.unlinkSync(address); } catch { /* Gone already. */ } process.exit(0); },
 });
 

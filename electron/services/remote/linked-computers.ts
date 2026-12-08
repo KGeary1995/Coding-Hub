@@ -45,7 +45,7 @@ const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title:
   models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500),
   agent: z.object({ name: z.string().max(40), models: z.boolean(), permissions: z.boolean() }).optional() });
 /** Another computer's Trace and update (its GET /api/trace-status): fields it adds later are dropped, text cut. */
-const TRACE_STATUS_SCHEMA = z.object({ version: z.string().max(40), platform: z.string().max(20), running: z.number().int().min(0).max(1000), kept: z.number().int().min(0).max(1000),
+const TRACE_STATUS_SCHEMA = z.object({ version: z.string().max(40), platform: z.string().max(20), running: z.number().int().min(0).max(1000), kept: z.number().int().min(0).max(1000), keptStop: z.boolean().optional(),
   update: z.object({ phase: z.enum(['disabled', 'idle', 'checking', 'available', 'current', 'downloading', 'ready', 'installing', 'error']), availableVersion: z.string().max(40).nullable(), progress: z.number().min(0).max(100).nullable(),
     message: z.string().max(2000).transform((text) => text.slice(0, 400)), canUpdate: z.boolean(), note: z.string().max(2000).transform((text) => text.slice(0, 600)).nullable() }) });
 /** Its answer to Update (POST /api/trace-update). */

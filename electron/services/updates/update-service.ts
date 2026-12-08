@@ -29,7 +29,8 @@ interface Dependencies {
   hasSessions: () => boolean;
   /**
    * `remote`: asked for from a linked computer, so no one is here to answer a dialog. `stopKept`: that computer confirmed
-   * that a Mac's kept channels stop (remote-update.ts), so they do not hold it back and are stopped as Trace quits.
+   * that kept channels an update here would stop do stop (a Mac in App Translocation, remote-update.ts), so they do not
+   * hold it back and are stopped as Trace quits.
    */
   prepareRestart: (remote?: boolean, stopKept?: boolean) => Promise<boolean>;
   installationFailed?: () => void;
@@ -41,7 +42,7 @@ interface Dependencies {
   /** Opens the public downloads page, for editions that are updated by hand. */
   openDownloads?: () => Promise<void>;
 }
-/** An update another computer asked for: its rules, read again when it is ready to install, and whether a Mac's kept channels may stop. */
+/** An update another computer asked for: its rules, read again when it is ready to install, and whether kept channels it would stop may stop. */
 type Asked = { refusal: () => Refusal | null; stopKept: boolean; from: string };
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['status', 'check', 'download', 'install', 'downloads']) }).strict(),
@@ -97,7 +98,7 @@ export class UpdateService {
     updater.on('error', (error: unknown) => { if (this.late) this.unheard.push(error); else this.fail(); });
   }
   private get windows() { return (this.dependencies.platform ?? process.platform) === 'win32'; }
-  private readyMessage() { return this.state.installOnQuit ? `Update downloaded. It installs when you quit Trace${this.windows ? '' : ' with no channels left running'}, or restart now to install it.` : 'Update downloaded. Stop all channels, then restart to install.'; }
+  private readyMessage() { return this.state.installOnQuit ? 'Update downloaded. It installs when you quit Trace, or restart now to install it.' : 'Update downloaded. Stop all channels, then restart to install.'; }
   status(): UpdateStatus { return { ...this.state }; }
   /** Windows' quit handler is added when a download ends, and only while autoInstallOnAppQuit is on: on just for that. */
   private async download() {
@@ -176,7 +177,8 @@ export class UpdateService {
   /**
    * Trace is quitting (main.ts, once channels were stopped or left to the background runner and storage is saved):
    * whether a downloaded update installs now. `safe`: nothing was left running that the installer would meet; `kept`:
-   * channels keep running in the background runner, which on a Mac runs from the app an update replaces. On Windows
+   * channels keep running in the background runner that a Mac's update would stop (main.ts keptThroughUpdate: only from
+   * App Translocation; elsewhere they keep running the replaced app's program, and Squirrel installs). On Windows
    * the updater installs on its own quit handler (false returned: quit as usual); on a Mac true means quitAndInstall
    * was called and quits Trace itself once Squirrel has the update. `relaunch` (Windows): the screen service is wanted
    * (ScreenShare.shared), which the installer stops and only Trace starts again, so the installer starts Trace after
