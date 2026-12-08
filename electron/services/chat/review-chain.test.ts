@@ -429,6 +429,12 @@ describe('a follow-up once the final review is reached goes back to the planner'
     expect(after.last()).toMatchObject({ waiting: 'Also add a header.', waitingImages: [IMAGE(1)], waitingKept: true, chain: { step: 'needs-you' } }); expect(after.sent).toEqual([]);
     after.chains.waiting(BUILDER, false); expect(after.last().waiting).toBeUndefined();
   });
+  it('a kept message that was only images too large to keep is not held empty: the table takes a new task, and says so', () => {
+    const { chains, sent, last, events } = setup(); chains.open(1, BUILDER, legacySeats(REVIEWER, PLANNER), { findings: [], waiting: '' });
+    expect(last().waiting).toBeUndefined(); expect(last().waitingKept).toBeUndefined();
+    expect(events.some((e) => e.event.type === 'notice' && e.event.text.includes('only images'))).toBe(true);
+    chains.send(BUILDER, 'Add a footer.', []); expect(last().chain).toMatchObject({ step: 'planning', task: 'Add a footer.' }); expect(sent.at(-1)!.runId).toBe(PLANNER);
+  });
   it('a task from Tasks sent during the final review is not merged into this task: it starts as the next task once this one is approved (F3)', async () => {
     const { chains, sent, reply, last, tables } = await atFinal(`Task: Add a footer. ${SIGNAL_INSTRUCTION}`);
     chains.send(BUILDER, `Task: Add a header. ${SIGNAL_INSTRUCTION}`, []); const before = sent.length;

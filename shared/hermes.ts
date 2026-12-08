@@ -95,7 +95,7 @@ export function matchModel(name: string, offered: readonly string[], preferred: 
  * leading @name (as leadingMentions reads them), so an address later in the text never opens the model list.
  */
 export function typedMention(before: string): { token: string; start: number } | null {
-  const match = /^\s*(?:@[\p{L}\p{N}_.-]+(?:\s+and\s+|[\s,;:&]+))*@([\p{L}\p{N}_.-]*)$/u.exec(before); if (!match) return null;
+  const match = /^\s*(?:@[\p{L}\p{N}_.-]+(?:[ \t]+\d+(?![\p{L}\p{N}]))?(?:\s+and\s+|[\s,;:&]+))*@([\p{L}\p{N}_.-]*)$/u.exec(before); if (!match) return null;
   return { token: match[1], start: before.length - match[1].length };
 }
 /** The models to offer for what was typed after `@Hermes-` ("op", "opus-5"): those whose ID has its words in order, the first `limit`; all of them for nothing typed. */

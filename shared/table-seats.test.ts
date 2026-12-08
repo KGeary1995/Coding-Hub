@@ -128,6 +128,17 @@ describe('a Round Table message for some seats only (@names at its start)', () =
     const two = [{ engine: 'claude' as const }, { engine: 'claude' as const }]; expect(mentionedSeats('@ClaudeCode2 you', two, seatNames(two, 'discussion'))).toEqual({ seats: [1] });
     expect(to('@Claude and @Codex compare')).toEqual({ seats: [0, 1, 2] }); expect(to('@codex, @Reviewer: check')).toEqual({ seats: [1, 2] }); expect(to('  @Codex')).toEqual({ seats: [1] });
   });
+  it('reaches a numbered seat written as the window shows it ("@Reviewer 2"), and a number no seat has is just text', () => {
+    const reviewers = [{ engine: 'claude' as const }, { engine: 'codex' as const, name: 'Reviewer' }, { engine: 'claude' as const, name: 'Reviewer' }]; const named = seatNames(reviewers, 'discussion');
+    expect(named).toEqual(['Claude Code', 'Reviewer', 'Reviewer 2']);
+    expect(mentionedSeats('@Reviewer 2 check it', reviewers, named)).toEqual({ seats: [2] }); expect(mentionedSeats('@Reviewer2 check it', reviewers, named)).toEqual({ seats: [2] });
+    // Both seats the person called Reviewer answer to that name; a number no seat has is just text.
+    expect(mentionedSeats('@Reviewer check it', reviewers, named)).toEqual({ seats: [1, 2] }); expect(mentionedSeats('@Reviewer 3 issues are left', reviewers, named)).toEqual({ seats: [1, 2] });
+    expect(mentionedSeats('@Reviewer 2, @Claude: compare', reviewers, named)).toEqual({ seats: [0, 2] }); expect(mentionedSeats('@Reviewer 2nd look', reviewers, named)).toEqual({ seats: [1, 2] });
+    // An agent's name with a number reaches the agent's seats, as before; a numbered name picks the one seat.
+    expect(to('@Claude 3 tests fail')).toEqual({ seats: [0, 2] });
+    const two = [{ engine: 'claude' as const }, { engine: 'claude' as const }]; expect(mentionedSeats('@ClaudeCode 2 you', two, seatNames(two, 'discussion'))).toEqual({ seats: [1] });
+  });
   it('reads only the start of the message, and says which name no seat answers to', () => {
     expect(to('hello @Codex')).toBeNull(); expect(to('me@codex.com is the address')).toBeNull(); expect(to('no names')).toBeNull();
     expect(to('@everyone hi')).toEqual({ unknown: 'everyone' }); expect(to('@Codex @Gemini hi')).toEqual({ unknown: 'Gemini' });
