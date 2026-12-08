@@ -44,3 +44,11 @@
   /* The list is a menu here, so the section takes the window's width. */
   .ab .a-page { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 2560 and wider: no dead strip. The help column sits at the right edge and the middle takes the rest (option A alone
+   stops its middle at 1532 px). The Agents section's agents share that width; an agent's page, whose cards are short,
+   takes a third column. Each setting's words stay capped by .s-hint's 72ch. */
+@media (min-width: 2400px) {
+  .ab .a-page { grid-template-columns: minmax(0, 1fr) 420px; }
+  .ab .ab-agent .a-cards { columns: 3; }
+}
