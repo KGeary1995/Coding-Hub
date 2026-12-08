@@ -671,8 +671,9 @@ export class PtyManager {
       if (run.finished) return;
       if (change === 'working' || change === 'resolved') { run.workingAt = Date.now(); if (run.settle) { clearTimeout(run.settle); run.settle = undefined; } }
       if (change === 'resolved') { this.notifyResolved(run.session.runId); return; }
-      // A form declined, the idle box back: answered.
-      if (change === 'closed') { this.notifyResolved(run.session.runId); return; }
+      // A form declined, the idle box back: answered, and the turn ends once the run stays quiet (settledTurn), so the
+      // next Enter starts a turn and Undo takes its snapshot (midTurn).
+      if (change === 'closed') { this.notifyResolved(run.session.runId); this.settledTurn(run); return; }
       if (change === 'working') return;
       if (change === 'settled') { this.settledTurn(run); return; }
       this.flush(run); this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId: run.session.runId, message: message ?? 'Waiting for your answer', at: new Date().toISOString() });

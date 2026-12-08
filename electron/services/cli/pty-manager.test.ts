@@ -179,6 +179,17 @@ describe('PTY lifecycle and IPC ownership', () => {
     await vi.waitFor(() => { pump(); expect(typed).toEqual(['next task']); }, { timeout: 4000, interval: 100 });
     expect(tools.waitingOf(run.sessionId)).toBeNull();
   }, 12_000);
+  it('ends the turn once a declined approval leaves the run quiet, so the next Enter starts a turn (Undo)', async () => {
+    const { manager, processes, events } = fixture(); const run = await manager.start(7, request());
+    const draw = (title: string, lines: string[]) => processes[0].data(`\x1b]0;${title}\x07\x1b[2J\x1b[H${lines.join('\r\n')}`);
+    const keep = async (title: string, lines: string[], ms: number) => { for (let at = 0; at < ms; at += 300) { draw(title, lines); await new Promise((resolve) => setTimeout(resolve, 300)); } };
+    await keep('⠋ codex', ['› run the tests', '• Working'], 1800); expect(manager.midTurn(run.sessionId)).toBe(true);
+    await keep('codex', ['› run the tests', 'Allow command?', '  1. Yes', '  2. No', 'Press enter to confirm or esc to cancel'], 1800);
+    await keep('codex', ['─'.repeat(80), '› Ask Codex to do anything', '─'.repeat(80), '  ? for shortcuts'], 1800);
+    expect(events.some((event) => event.type === 'answered')).toBe(true); expect(manager.midTurn(run.sessionId)).toBe(true);
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'answered' && event.finished)).toBe(true), { timeout: 12_000, interval: 200 });
+    expect(manager.midTurn(run.sessionId)).toBe(false);
+  }, 25_000);
   it('types a request from the window as a bracketed paste when its terminal saw one asked for, and only into that window\'s own terminal', async () => {
     const { manager, processes } = fixture();
     const shell = await manager.start(7, { sessionId: 'shell-submit', cwd: process.cwd(), config: { engine: 'shell' }, cols: 80, rows: 24 });
