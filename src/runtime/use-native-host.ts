@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { openSettings } from '../state/settings-section';
 import type { ChannelControl, RemoteChannelChange, RemoteResumeRequest } from '../../shared/remote';
 import { permissionLevel } from '../../shared/schemas';
 import type { ChannelEngine, Session } from '../../shared/types';
@@ -189,7 +190,7 @@ export function useNativeHost() {
     // An agent (task tools) or a plugin changed the Tasks board: shown at once.
     const unsubscribeTasks = host.onTasksChanged(() => { void loadTasks().then(() => refreshTaskWatch()); });
     // A clicked desktop notification opens what it is about.
-    const unsubscribeAlerts = host.onAlertClick((target) => { if ('sessionId' in target) jumpToChannel(target.sessionId); else if ('computerId' in target) useWorkspaceStore.setState({ computerId: target.computerId, activeView: 'computer' }); else useWorkspaceStore.getState().setView(target.view); });
+    const unsubscribeAlerts = host.onAlertClick((target) => { if ('sessionId' in target) jumpToChannel(target.sessionId); else if ('computerId' in target) useWorkspaceStore.setState({ computerId: target.computerId, activeView: 'computer' }); else if (target.section) openSettings(target.section); else useWorkspaceStore.getState().setView(target.view); });
     // A phone resumed a conversation from its History: a channel for it here, as Session history's Resume makes.
     const unsubscribeResume = host.onRemoteResume((request) => { const error = remoteResume(request); host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) }); });
     // A bot task routine's run is due (docs/bots.md; scheduled jobs' from 1.39.0): its channel opens here, and its task is sent once the agent is ready.
