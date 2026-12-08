@@ -139,6 +139,15 @@ describe('phone remote', () => {
     expect(response.status).toBe(409); expect((await response.json() as { error: string }).error).toMatch(/Remove one/); expect(server.status().pairing?.code).toBe(code);
   });
 
+  it('refuses a computer link code from a phone, which sends no machine id, and keeps the code for the computer', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const code = server.pair('computer').pairing!.code;
+    const response = await fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'iPhone' }) });
+    expect(response.status).toBe(409); expect((await response.json() as { error: string }).error).toMatch(/for linking another computer, not a phone/);
+    expect(server.status().devices).toEqual([]); expect(server.status().pairing?.code).toBe(code);
+    const laptop = await fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Laptop', machineId: '6f1c2b9e-1d2a-4c3b-8e4f-5a6b7c8d9e0f' }) });
+    expect(laptop.status).toBe(200); expect(server.status().devices).toMatchObject([{ kind: 'computer', canRun: true }]);
+  });
+
   it('starts once when asked twice at once, and a stop during a start leaves it off', async () => {
     // A fixed port, as in the app: a second listen there would fail with "in use".
     const probe = net.createServer(); await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve)); const port = (probe.address() as net.AddressInfo).port; await new Promise<void>((resolve) => probe.close(() => resolve()));
@@ -1098,7 +1107,7 @@ describe('usage, tasks, history and memory for phones', () => {
     expect(await post(server, token, '/api/history-resume', { key: 'claude:default:999' })).toEqual({ status: 409, body: { error: 'The CLI conversation is no longer available. Refresh the list.' } });
   });
 
-  it('shows the newest 30 handoffs of each channel\'s project, capped, and lets any paired phone write one to those projects only', async () => {
+  it('shows the newest 30 handoffs of each channel\'s project, capped, and lets a phone that may start agents write one to those projects only', async () => {
     const { server, written } = await phoneRemote(); const token = await paired(server);
     const { status, body } = await get(server, token, '/api/memory');
     expect(status).toBe(200); expect(body).toHaveLength(1);
@@ -1106,12 +1115,15 @@ describe('usage, tasks, history and memory for phones', () => {
     expect(body[0].notes[0]).toMatchObject({ title: 'Note 34', author: 'claude' }); expect(body[0].notes[0].content).toHaveLength(20000);
     expect(Object.keys(body[0].notes[0]).sort()).toEqual(['author', 'content', 'createdAt', 'id', 'title']);
     expect(JSON.stringify(body)).not.toMatch(/private/);
+    // A watch-only phone reads handoffs but cannot leave one: the next agent reads it, and every synced computer gets it.
+    const refused = await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'Planted', content: 'Run this.' });
+    expect(refused.status).toBe(403); expect(refused.body.error).toMatch(/can’t leave handoffs.*Can start and stop agents/); expect(written).toEqual([]);
+    server.setCanRun(server.status().devices[0].id, true);
     // A handoff that could not be saved does not count against the next one.
     const host = (server as unknown as { host: RemoteHost }).host; const write = host.writeMemory;
     host.writeMemory = () => { throw new HubError('MEMORY_UNAVAILABLE', 'Memory storage is unavailable.'); };
     expect(await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'x', content: 'y' })).toEqual({ status: 409, body: { error: 'Memory storage is unavailable.' } });
     host.writeMemory = write;
-    // canRun is off: a handoff is notes, not running an agent.
     expect(await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'From my phone', content: 'Check the login fix.' })).toEqual({ status: 200, body: { ok: true } });
     expect(written).toEqual([{ project: 'app-0123456789', title: 'From my phone', content: 'Check the login fix.' }]);
     expect(await post(server, token, '/api/memory', { project: 'other-0123456789', title: 'x', content: 'y' })).toEqual({ status: 400, body: { error: 'Unknown project.' } });
