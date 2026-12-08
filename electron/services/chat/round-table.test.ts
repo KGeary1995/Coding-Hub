@@ -485,6 +485,12 @@ describe('a message for some seats only (@names at its start, from 1.59.1)', () 
     tables.send(CLAUDE, '@Claude fix the typo in the README', []);
     expect(modes[CLAUDE]).toBe(false); expect(modes[CODEX]).toBe(true);
   });
+  it('sends "@ClaudeCode 2", as the seat is numbered, to that seat alone, and lists numbered names so', () => {
+    const { tables, sent } = setup({ engines: ['claude', 'claude'] });
+    tables.open(1, CLAUDE, CODEX, 'claude', 0);
+    expect(() => tables.send(CLAUDE, '@Gemini hi', [])).toThrow(expect.objectContaining({ code: 'TABLE_NAME', message: expect.stringContaining('@ClaudeCode and @ClaudeCode 2;') }));
+    tables.send(CLAUDE, '@ClaudeCode 2 look at this', []); expect(sent.map((item) => item.runId)).toEqual([CODEX]);
+  });
   it('refuses a name no seat answers to, and does not merge a waiting message for other seats', () => {
     const { tables, sent } = setup();
     tables.open(1, CLAUDE, CODEX, 'claude', 0);
