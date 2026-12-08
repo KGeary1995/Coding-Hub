@@ -19,6 +19,14 @@ import type { MessageDelivery } from '../../../shared/ipc';
  */
 export const DRAFT_EXPIRY_MS = 60_000;
 export type { MessageDelivery };
+/** Why a message is held: the person's draft, an approval the channel waits on, or earlier messages still waiting there. */
+export type HoldReason = 'typing' | 'approval' | 'queue';
+/** What a sender is told about a message held for `channel` ("CH3"), by why it waits. */
+export function heldNote(reason: HoldReason, channel: string) {
+  if (reason === 'approval') return `${channel} is waiting for the person to answer an approval. The message goes in, in order, once that is answered or closed.`;
+  if (reason === 'queue') return `Earlier messages to ${channel} are going in first. The message goes in after them, in order.`;
+  return `The person is typing in ${channel}. The message goes in, in order, once they send or clear what they are typing, or 60 seconds after their last key.`;
+}
 export interface Draft { length: number; pasting: boolean }
 interface Held { text: string; dropped?: (reason: string) => void; bracketed?: boolean }
 export interface DraftsHost {
@@ -66,6 +74,8 @@ export class Drafts {
   typing(sessionId: string) { return (this.drafts.get(sessionId)?.length ?? 0) > 0; }
   /** Messages waiting for this channel. */
   held(sessionId: string) { return this.queues.get(sessionId)?.length ?? 0; }
+  /** Why messages for this channel wait now (heldNote): its draft first, then an approval, else the messages before. */
+  reason(sessionId: string): HoldReason { return this.typing(sessionId) ? 'typing' : !this.host.ready(sessionId) ? 'approval' : 'queue'; }
 
   /** The person typed in a channel (the window or a phone; never Trace's own typing). */
   input(sessionId: string, data: string) {
@@ -95,7 +105,7 @@ export class Drafts {
   ended(sessionId: string) {
     const draft = this.drafts.get(sessionId); if (draft?.timer) clearTimeout(draft.timer); this.drafts.delete(sessionId);
     const queue = this.queues.get(sessionId) ?? []; this.queues.delete(sessionId);
-    for (const item of queue) item.dropped?.('The channel stopped before the person finished typing there.');
+    for (const item of queue) item.dropped?.('The channel stopped before the message could go in.');
   }
 
   close() { for (const sessionId of [...this.drafts.keys(), ...this.queues.keys()]) this.ended(sessionId); }

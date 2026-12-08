@@ -272,7 +272,7 @@ const channelTools = new ChannelTools({
   channels: () => channelList(),
   sessionOf: (runId) => manager.running().find((run) => run.runId === runId)?.sessionId ?? null,
   replies: (sessionId, count) => channelReplies(sessionId, count),
-  send: (sessionId, text, dropped) => sendToChannel(sessionId, text, dropped),
+  send: (sessionId, text, dropped) => sendToChannel(sessionId, text, dropped), heldFor: (sessionId) => drafts.reason(sessionId),
 });
 /** Automatic project checks (1.38.0): the project's own checks after an agent's turn changes files; a failure goes back to that agent. */
 const autoChecks = new AutoChecks({
@@ -1358,7 +1358,7 @@ else app.whenReady().then(() => {
   pluginApi = new PluginApi({
     plugin: (id, token) => plugins?.pluginOfToken(id, token) ?? null,
     channels: () => channelList(), replies: (sessionId, count) => channelReplies(sessionId, count), waiting: (sessionId) => channelTools.waitingOf(sessionId), wait: (sessionId, timeout) => channelTools.waitFor(sessionId, timeout),
-    send: (sessionId, text) => sendToChannel(sessionId, text), control: (sessionId, control) => controlChannel(sessionId, control), add: (engine, chat) => addChannel(engine, chat),
+    send: (sessionId, text) => sendToChannel(sessionId, text), heldFor: (sessionId) => drafts.reason(sessionId), control: (sessionId, control) => controlChannel(sessionId, control), add: (engine, chat) => addChannel(engine, chat),
     tasks: () => { const shown = channelList(); return (tasks.list()).map((task) => ({ id: task.id, title: task.title, status: task.status, channel: shown.find((item) => item.sessionId === task.sessionId)?.channel ?? null })); },
     addTask: async (title, details, sessionId) => { refuseDataWrite(); const directory = storage?.load()?.rootDirectory; if (!directory) throw new HubError('PLUGIN_API_PROJECT', 'Open a project in Trace first: a task belongs to one.'); const saved = await tasks.execute({ action: 'task-save', title, ...(details ? { details } : {}), directory, sessionId, scope: ['**'], status: 'queued', notes: '', verificationId: null }) as { id: string }; tasksChanged(); return { id: saved.id }; },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'skills' } }, true),

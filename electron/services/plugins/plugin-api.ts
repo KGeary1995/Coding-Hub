@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { PluginPermission, PluginSummary } from '../../../shared/plugins';
 import type { ChannelSummary, WaitOutcome } from '../cli/channel-tools';
 import { HubError } from '../cli/engine-adapter';
+import { heldNote, type HoldReason } from '../cli/drafts';
 
 /**
  * The plugin API (docs/plugins.md, section 3): a loopback address per plugin, with its secret, that its programs (and
@@ -19,6 +20,8 @@ export interface PluginApiHost {
   waiting(sessionId: string): string | null;
   wait(sessionId: string, timeoutSeconds: number): Promise<WaitOutcome>;
   send(sessionId: string, text: string): Promise<'sent' | 'held' | void>;
+  /** Why a message just held for a channel waits (drafts.ts reason); typing when not told. */
+  heldFor?(sessionId: string): HoldReason;
   control(sessionId: string, control: 'start' | 'stop'): Promise<void>;
   add(engine: 'claude' | 'codex' | 'gemini' | 'shell', chat: boolean): Promise<void>;
   tasks(): { id: string; title: string; status: string; channel: number | null }[];
@@ -85,7 +88,7 @@ export class PluginApi {
         if (found.waiting) throw new HubError('PLUGIN_API_WAITING', `CH${found.channel} is waiting for the person to answer: ${found.waiting}.`);
         const delivery = await this.host.send(found.sessionId, `[Message from the plugin ${plugin.name}: not the person]\n${String(request.text)}`);
         // Held while the person is typing there (drafts.ts): answered at once, not after up to 60 s.
-        if (delivery === 'held') return { sent: false, held: true, channel: found.channel, message: `The person is typing in CH${found.channel}. The message goes in once they send or clear what they are typing, or 60 seconds after their last key; it is dropped if CH${found.channel} stops first.` };
+        if (delivery === 'held') return { sent: false, held: true, channel: found.channel, message: `${heldNote(this.host.heldFor?.(found.sessionId) ?? 'typing', `CH${found.channel}`)} It is dropped if CH${found.channel} stops first.` };
         return { sent: true, channel: found.channel };
       }
       case 'channels.start': case 'channels.stop': { const found = target(); await this.host.control(found.sessionId, op === 'channels.start' ? 'start' : 'stop'); return { channel: found.channel, [op === 'channels.start' ? 'started' : 'stopped']: true }; }
