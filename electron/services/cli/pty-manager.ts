@@ -238,14 +238,15 @@ export const TURN_CAP_MS = 5 * 60_000;
 /** A routine's cap on a chat (PtyManager.caps). `prior`: the cap a later routine's capTurn replaced, put back if that routine's message is not sent. */
 interface TurnCap { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string; prior?: TurnCap }
 /**
- * Whether a Round Table is at rest, so a routine's hold on it ends (settleTable): closed; a hierarchy stopped or needing
- * the person (what they do next is their own); or idle with no message waiting and no task from Tasks still to start. A
- * hierarchy's plan waiting for approval is not: approved, the routine's task goes on (build, review, fix, final review).
+ * Whether a Round Table is at rest, so a routine's hold on it ends (settleTable): closed, or done with the task: idle with
+ * no message waiting and no task from Tasks still to start, and a hierarchy idle or done. A hierarchy stopped, needing the
+ * person or with a plan to approve is not: an agent can stop it by itself (TASK BLOCKED, an answer Trace cannot read), and
+ * the routine's task goes on once the person answers, still at the routine's level (owner's rule: a routine never gets more).
  */
 export function atRest(table: RoundTableState | null) {
   if (!table) return true; if (table.phase !== 'idle') return false;
-  const step = table.chain?.step; if (step === 'stopped' || step === 'needs-you') return true;
-  return step !== 'plan-review' && table.waiting === undefined && !table.chain?.nextTasks?.length;
+  const step = table.chain?.step; if (step !== undefined && step !== 'idle' && step !== 'done') return false;
+  return table.waiting === undefined && !table.chain?.nextTasks?.length;
 }
 function askMessage(event: Extract<ChatEvent, { type: 'permission' }>) { const asked = askedQuestions(event.toolName, event.input)?.[0]; return cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`); }
 
@@ -1194,7 +1195,9 @@ export class PtyManager {
     if (run.chat) { try { this.tables.ended(run.session.runId); } catch { /* The table is gone with it. */ } try { this.chains.ended(run.session.runId); } catch { /* The table is gone with it. */ } }
     this.flush(run);
     if (this.runs.get(run.session.sessionId) === run) this.runs.delete(run.session.sessionId);
-    // A table's cap goes with its run whether or not the run took the routine's message (its table closed, above).
+    // A table's cap goes with its run whether or not the run took the routine's message; a lead's hold goes with it (its
+    // table closed above, and so here too, should no table have said so).
+    this.settleTable(run.session.runId);
     const cap = this.caps.get(run.session.sessionId); if ((cap?.sent || cap?.table) && cap.runId === run.session.runId) this.caps.delete(run.session.sessionId);
     const tail = exitTail(run.outputTail);
     // On POSIX a signalled exit reports code 0 plus the signal (OOM kill, crash); that is still a failure.

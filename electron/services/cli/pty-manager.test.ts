@@ -791,6 +791,22 @@ describe('Chat channels', () => {
     // The person's next task runs at their level.
     manager.chat(1, { action: 'table-send', ...reference, text: 'Now a header.', images: [] }); expect(level(planner.runId)).toBe('full');
   });
+  it('keeps a hierarchy’s routine hold when an agent stops the table by itself, through the person’s Continue, until the task is done', async () => {
+    const { manager, start, level, say, table, until } = await routineTables();
+    const builder = await start('builder'); const planner = await start('planner'); const reviewer = await start('reviewer');
+    const reference = { sessionId: builder.sessionId, runId: builder.runId }; const seat = (run: { sessionId: string; runId: string }) => ({ sessionId: run.sessionId, runId: run.runId });
+    manager.chat(1, { action: 'table-open', kind: 'hierarchy', ...reference, partner: seat(reviewer), seats: [{ ...seat(builder), duties: ['build'] }, { ...seat(planner), duties: ['plan', 'final'] }, { ...seat(reviewer), duties: ['review'] }], driver: 'claude', rounds: 2 });
+    manager.capTurn(builder.sessionId, 'ask', ROUTINE);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nAdd a footer.`, images: [] });
+    say(1, '1. Edit page.html\nPLAN READY'); await until(() => table()?.chain?.step === 'plan-review');
+    manager.chat(1, { action: 'table-plan', ...reference, approve: true, note: '' }); say(0, 'Changed page.html.'); await until(() => table()?.chain?.step === 'reviewing');
+    // The reviewer ends without findings or NO FINDINGS: the table stops by itself, and the hold stays.
+    say(2, 'Looks fine to me.'); await until(() => table()?.chain?.step === 'stopped');
+    expect([level(builder.runId), level(planner.runId), level(reviewer.runId)]).toEqual(['ask', 'ask', 'ask']);
+    manager.chat(1, { action: 'table-continue', ...reference }); expect(level(reviewer.runId)).toBe('ask');
+    say(2, 'NO FINDINGS'); await until(() => table()?.chain?.step === 'final'); say(1, 'APPROVED'); await until(() => table()?.chain?.step === 'done');
+    expect([level(builder.runId), level(planner.runId), level(reviewer.runId)]).toEqual(['full', 'full', 'full']);
+  });
   it('keeps a table’s routine hold when a later routine’s message is held or refused meanwhile', async () => {
     const { manager, start, level, say, table, until } = await routineTables();
     const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };
