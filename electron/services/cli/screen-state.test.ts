@@ -46,7 +46,13 @@ describe('reading an agent\'s state from its screen (herdr\'s rules, a subset)',
     // One reading of a form after the hook is not enough either; two are.
     const once = new ScreenWatch(); once.asked(); once.push({ state: 'blocked' }); once.push({ state: 'idle' }); expect(once.push({ state: 'idle' })).toBeNull();
     const twice = new ScreenWatch(); twice.asked(); twice.push({ state: 'blocked' }); twice.push({ state: 'blocked' }); twice.push({ state: 'idle' }); expect(twice.push({ state: 'idle' })).toBe('closed');
-    // A resize or a switch of screen buffer forgets the form.
+    // An earlier form, then a screen it cannot read, then a question only a hook announced: the idle box closes nothing.
+    const later = new ScreenWatch(); later.push({ state: 'blocked' }); later.push({ state: 'blocked' }); later.push({ state: 'unknown' }); later.push({ state: 'unknown' });
+    later.asked(); later.push({ state: 'idle' }); expect(later.push({ state: 'idle' })).toBeNull();
+    // A hook told while the form it read still shows keeps it: declined, the idle box closes it.
+    const same = new ScreenWatch(); same.push({ state: 'blocked' }); same.push({ state: 'blocked' }); same.asked(); same.push({ state: 'idle' }); expect(same.push({ state: 'idle' })).toBe('closed');
+    // A resize or a switch of screen buffer forgets the form, so a footer it wrapped, then the idle box, closes nothing.
+    const wrapped = new ScreenWatch(); wrapped.push({ state: 'blocked' }); wrapped.push({ state: 'blocked' }); wrapped.forget(); wrapped.push({ state: 'unknown' }); wrapped.push({ state: 'unknown' }); wrapped.push({ state: 'idle' }); expect(wrapped.push({ state: 'idle' })).toBeNull();
     const resized = new ScreenWatch(); resized.push({ state: 'blocked' }); resized.push({ state: 'blocked' }); resized.forget(); resized.push({ state: 'idle' }); expect(resized.push({ state: 'idle' })).toBeNull();
   });
   it('reads the idle input box strictly, as Claude Code 2.1.339 and codex-cli 0.174 draw it, and a form or a wrapped one as no idle box', () => {

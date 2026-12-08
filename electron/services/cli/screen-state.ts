@@ -89,8 +89,11 @@ export class ScreenWatch {
   }
   /** The screen was resized or switched buffers: what it showed is not known to be the same form, so it closes nothing. */
   forget() { this.shown = false; this.forms = 0; }
-  /** Trace was told by the CLI itself that it asks: a working screen after it clears that, too. */
-  asked() { this.stable = 'blocked'; this.pending = 'blocked'; this.seen = 2; }
+  /**
+   * Trace was told by the CLI itself that it asks: a working screen after it clears that, too. Unless the screen shows a
+   * form now, this is another question than the form it showed before, which closes nothing (only one it read does).
+   */
+  asked() { this.stable = 'blocked'; this.pending = 'blocked'; this.seen = 2; if (!this.forms) this.shown = false; }
   get state() { return this.stable; }
   get previous() { return this.last; }
 }
