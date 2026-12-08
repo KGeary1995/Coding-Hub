@@ -4,9 +4,15 @@ import { claudeAttentionSettings } from '../electron/services/cli/attention';
 
 describe('safe actions', () => {
   it('are Claude Code rules for commands that only look or run the project’s own checks', () => {
-    expect(safeActionRules()).toContain('Bash(npm test:*)'); expect(safeActionRules()).toContain('Bash(git diff:*)');
+    expect(safeActionRules()).toContain('Bash(npm test:*)'); expect(safeActionRules()).toContain('Bash(git status:*)');
     // Nothing that installs, deletes, rewrites history or reaches the network.
     for (const command of SAFE_COMMANDS) expect(command).not.toMatch(/\b(install|add|rm|del|push|pull|fetch|reset|checkout|clean|curl|wget)\b/);
+  });
+  it('leave out git commands whose options write a file, which a prefix rule cannot exclude', () => {
+    // `Bash(git log:*)` would let `git log -1 --output=.git/hooks/post-checkout` run without asking.
+    const allowed = (command: string) => safeActionRules().some((rule) => command.startsWith(rule.slice('Bash('.length, -':*)'.length)));
+    for (const command of ['git log -1 --output=.git/hooks/post-checkout', 'git diff --output=x', 'git show HEAD --output=x']) expect(allowed(command)).toBe(false);
+    expect(allowed('git status --short')).toBe(true);
   });
   it('join Trace’s hook settings only when given', () => {
     expect(JSON.parse(claudeAttentionSettings('http://127.0.0.1:1/a')).permissions).toBeUndefined();

@@ -1,12 +1,14 @@
 /**
  * Safe actions (1.39.0): commands a Claude Code channel at Allow edits may run without asking, as Claude Code permission
- * rules passed in its --settings (`Bash(prefix:*)` matches a command starting with prefix). They read the repository or
- * run the project's own checks and build, which Trace's automatic checks run anyway; edits were already allowed at this
- * level, and anything else (installing, deleting, pushing, the network) still asks. Not at Ask, where the person chose
- * to be asked; Full access needs none. Codex at Allow edits already runs commands in the project without asking.
+ * rules passed in its --settings (`Bash(prefix:*)` matches a command starting with prefix, whatever options follow). They
+ * look at the repository or run the project's own checks and build, which Trace's automatic checks run anyway; edits were
+ * already allowed at this level, and anything else (installing, deleting, pushing, the network) still asks. Not at Ask,
+ * where the person chose to be asked; Full access needs none. Codex at Allow edits already runs commands in the project
+ * without asking. No git diff, log or show: a prefix cannot leave out `--output=<file>`, which writes any file (a Git
+ * hook, outside Undo); Claude Code itself runs the forms of git it judges read-only without asking.
  */
 export const SAFE_COMMANDS: readonly string[] = [
-  'git status', 'git diff', 'git log', 'git show', 'pwd', 'ls',
+  'git status', 'pwd', 'ls',
   'npm test', 'npm run test', 'npm run typecheck', 'npm run type-check', 'npm run lint', 'npm run build',
   'pnpm test', 'pnpm run test', 'pnpm run typecheck', 'pnpm run lint', 'pnpm run build',
   'yarn test', 'yarn typecheck', 'yarn lint', 'yarn build',
