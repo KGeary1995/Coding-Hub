@@ -396,6 +396,13 @@ describe('Round Table after a restart', () => {
     big.tables.send(CLAUDE, 'Look at these.', [{ mediaType: 'image/png', data: 'A'.repeat(KEEP_IMAGES + 4) }]);
     expect(big.last().table).toMatchObject({ waiting: 'Look at these.', waitingImagesDropped: 1 }); expect(big.last().table!.waitingImages).toBeUndefined();
   });
+  it('a kept message that was only images too large to keep is not held empty: the table takes messages, and says so', () => {
+    const { tables, sent, last, events } = setup();
+    tables.open(1, CLAUDE, CODEX, 'claude', 2, { waiting: '' });
+    expect(last().table!.waiting).toBeUndefined(); expect(last().table!.waitingKept).toBeUndefined();
+    expect(events.some((envelope) => envelope.event.type === 'notice' && envelope.event.text.includes('only images'))).toBe(true);
+    tables.send(CLAUDE, 'Go on.', []); expect(sent.map((each) => each.runId)).toEqual([CLAUDE, CODEX]);
+  });
 });
 
 describe('a seat’s turn aside: its automatic handoff (1.47)', () => {

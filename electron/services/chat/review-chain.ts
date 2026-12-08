@@ -1,7 +1,7 @@
 import { late, MAX_FINAL_ROUNDS, type ChainStep, type ChatEnvelope, type ChatImage, type PlanChallenge, type RoundTableState, type SavedChain } from '../../../shared/chat';
 import { HubError } from '../cli/engine-adapter';
 import { apply, type Finding, findingsFor, makeRoomForFinding, MAX_FINDINGS, parseAnswers, parseChallengeAnswers, parseChallenges, parseFindings, unreadLines, unreadNotice } from '../../../shared/findings';
-import { allowAtFull, checkTable, checkWaiting, cut, instructionsFor, isEdit, KEEP_IMAGES, agentName, leadFirst, list, settings, type SeatInput, type TableHost } from './round-table';
+import { allowAtFull, checkTable, checkWaiting, cut, instructionsFor, isEdit, KEEP_IMAGES, KEPT_IMAGES_LOST, keptWaiting, agentName, leadFirst, list, settings, type SeatInput, type TableHost } from './round-table';
 import { BLOCKED_LINE, SIGNAL_INSTRUCTION, taskSignal } from '../../../shared/task-signal';
 import { defaultSeatName, LEGACY_DUTIES, seatNames, type SeatDuty } from '../../../shared/table-seats';
 import type { SeatEngine } from '../../../shared/types';
@@ -336,7 +336,8 @@ export class ReviewChains {
     else if (chain.step === 'stopped' && before?.blocked) chain.blocked = before.blocked === 'builder' ? builder : before.blocked === 'planner' ? this.planner(chain) : this.having(chain, 'review')[0] ?? this.having(chain, 'challenge')[0] ?? null;
     // Whose turn a challenge or review was, so Continue gives it to the same challenger or reviewer.
     if (before?.turnSeat) chain.turn = made.find((seat) => seat.sessionId === before.turnSeat) ?? null;
-    if (saved.waiting !== undefined || saved.waitingImages?.length) { chain.queued = { text: saved.waiting ?? '', images: (saved.waitingImages ?? []).slice(0, MAX_IMAGES) }; chain.kept = true; }
+    chain.queued = keptWaiting(saved); chain.kept = Boolean(chain.queued);
+    if (saved.waiting !== undefined && !chain.queued) this.host.emit(owner, { sessionId: builder.sessionId, runId: builder.runId, event: { type: 'notice', text: KEPT_IMAGES_LOST } });
     this.chains.set(leadRunId, chain);
     for (const seat of made) this.host.setReadOnly(seat.runId, seat !== builder);
     // A seat still at work from before is stopped; the table waits (Stopping…) until its old turn has ended.

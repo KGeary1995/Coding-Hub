@@ -69,6 +69,15 @@ export const KEEP_WAITING = 200_000;
 export function checkWaiting(queued: { text: string } | null, text: string) {
   if (queued && queued.text.length + 2 + text.length > KEEP_WAITING) throw new HubError('TABLE_WAITING_LONG', `The messages waiting for the agents would be longer than ${KEEP_WAITING.toLocaleString('en-US')} characters. Send this one after they finish.`);
 }
+/** Said on reopen when the message kept through a restart was only images, too large to keep (KEEP_IMAGES). */
+export const KEPT_IMAGES_LOST = 'The message waiting before Trace restarted had only images, and they were too large to keep. Send them again.';
+/**
+ * The message a saved table kept (open): with text or images. A saved '' with no images was a message of images too
+ * large to keep: held, it would be an empty kept message that blocks the table and sends nothing.
+ */
+export function keptWaiting(saved: { waiting?: string; waitingImages?: ChatImage[] }) {
+  return saved.waiting || saved.waitingImages?.length ? { text: saved.waiting ?? '', images: (saved.waitingImages ?? []).slice(0, MAX_IMAGES) } : null;
+}
 /** Tools a reviewer never gets to use: file edits, and leaving Claude's plan mode. */
 export const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'ExitPlanMode', 'File changes']);
 /** Whether a permission request is an edit, by the name shown or the tool's own name (Claude may show a display name). */
@@ -234,8 +243,8 @@ export class RoundTables {
     const runs = checkTable(this.host, owner, 'discussion', inputs);
     const made = inputs.map((input) => this.seat(input)); const lead = made[0];
     const table: Table = { owner, lead, seats: made, driver: this.driverOf(made, driver), rounds: Math.max(0, Math.min(5, rounds)), round: 0, phase: 'idle', agreed: false, act: false, queued: null, recent: [...(this.recent.get(leadRunId) ?? [])], cwd: runs[0].cwd, findings: (saved.findings ?? []).slice(0, MAX_FINDINGS).map((finding) => ({ ...finding })), turnStart: null, reviewing: false, kept: false, halted: false };
-    if (saved.waiting !== undefined || saved.waitingImages?.length) table.queued = { text: saved.waiting ?? '', images: (saved.waitingImages ?? []).slice(0, MAX_IMAGES) };
-    table.kept = Boolean(table.queued);
+    table.queued = keptWaiting(saved); table.kept = Boolean(table.queued);
+    if (saved.waiting !== undefined && !table.queued) this.notice(table, KEPT_IMAGES_LOST);
     // Catch-up notes kept through a restart go to their seats again, for their next message.
     for (const { session, notes } of saved.missed ?? []) { const seat = made.find((each) => each.sessionId === session); if (seat && notes.length) seat.missed = notes.slice(-MISSED).map(keepNote); }
     this.tables.set(leadRunId, table); this.roles(table);
