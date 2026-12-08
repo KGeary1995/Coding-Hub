@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trace: three ways to lay out Settings (December 2026)</title>
+<link rel="stylesheet" href="../../../src/fonts/fonts.css">
+<style>
+/* The comparison page itself (not a proposal): neutral and light, as the earlier proposals' page, so the three are judged on their own. */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: #e4e6e9; color: #1b1d21; font: 15px/1.5 "Instrument Sans", system-ui, "Segoe UI", sans-serif; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.doc { max-width: 1240px; margin: 0 auto; padding: 32px 24px 8px; }
+.doc h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+.doc p { margin: 0 0 12px; max-width: 86ch; }
+.doc a { color: #1846b8; }
+.doc ul { margin: 0 0 12px; padding-left: 20px; max-width: 86ch; }
+.pick { position: sticky; top: 0; z-index: 2; background: #e4e6e9; border-bottom: 1px solid #c4c8ce; }
+.pick-in { max-width: 1240px; margin: 0 auto; padding: 12px 24px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; }
+.seg { display: inline-flex; background: #d3d7dc; border-radius: 10px; padding: 3px; gap: 3px; flex-wrap: wrap; }
+.seg button { border: 0; background: none; border-radius: 8px; padding: 6px 12px; font-size: 14px; font-weight: 500; color: #33373d; }
+.seg button[aria-pressed=true] { background: #fff; color: #111; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+.seg button:focus-visible, a:focus-visible { outline: 2px solid #1846b8; outline-offset: 2px; }
+.pick label { font-size: 13px; color: #4a4f57; margin-right: 8px; }
+.about { max-width: 1240px; margin: 0 auto; padding: 20px 24px 8px; }
+.about h2 { font-size: 22px; margin: 0 0 6px; }
+.about p { margin: 0 0 8px; max-width: 92ch; }
+.about .links { font-size: 14px; color: #4a4f57; }
+.stages { max-width: 1240px; margin: 0 auto; padding: 8px 24px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.stage-label { font-size: 14px; color: #4a4f57; margin: 0 0 6px; display: flex; gap: 12px; flex-wrap: wrap; }
+.stage-wrap { overflow: hidden; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.25); background: #060a14; }
+.stage-wrap iframe { border: 0; display: block; transform-origin: top left; }
+.rec { background: #fff; border-radius: 10px; padding: 16px 20px; margin: 16px 0 8px; box-shadow: 0 1px 2px rgba(0,0,0,.1); }
+.rec h2 { font-size: 18px; margin: 0 0 6px; }
+table { border-collapse: collapse; font-size: 14px; margin: 4px 0 12px; }
+td, th { text-align: left; padding: 6px 16px 6px 0; border-bottom: 1px solid #c4c8ce; vertical-align: top; }
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>Settings, three ways (December 2026)</h1>
+  <p>You said Settings is badly laid out, doesn't scale and looks wrong at every size, and asked whether the separate Agent sections should be combined. They should: all three options below put Agent setup and Settings into <b>one Settings area</b>, reached from one <b>Settings</b> button in the top bar, with <b>one</b> Agents section instead of two. They keep Trace's look (Midnight refined: the same navy, blue, fonts and cards); they differ only in how the pages are arranged.</p>
+  <p>In all three: <b>every change saves at once</b> and says <b>Saved</b> beside itself (no Save bar), a setting that needs a restart says so beside itself, the words sit next to their switch, and the page uses a wide screen instead of leaving an empty band. Each mock works: switch sections, type in the search, flip the switches. What changed and why: <a href="inventory.md">inventory.md</a> (every page and setting today, and the new grouping).</p>
+</div>
+<div class="pick"><div class="pick-in">
+  <div><label id="l-opt">Option</label><span class="seg" role="group" aria-labelledby="l-opt" id="opts"><button type="button" data-o="A" aria-pressed="true">A · One list</button><button type="button" data-o="B" aria-pressed="false">B · Around the agents</button><button type="button" data-o="C" aria-pressed="false">C · One page</button></span></div>
+  <div><label id="l-size">Screen</label><span class="seg" role="group" aria-labelledby="l-size" id="sizes"><button type="button" data-s="1280x720" aria-pressed="false">1280 × 720</button><button type="button" data-s="1366x768" aria-pressed="true">1366 × 768</button><button type="button" data-s="1366x768@150" aria-pressed="false">1366 × 768 at 150%</button><button type="button" data-s="1920x1080" aria-pressed="false">1920 × 1080</button><button type="button" data-s="2560x1440" aria-pressed="false">2560 × 1440</button><button type="button" data-s="all" aria-pressed="false">All five</button></span></div>
+</div></div>
+<section class="about" id="about" aria-live="polite"></section>
+<div class="stages" id="stages"></div>
+<div class="doc">
+  <div class="rec">
+    <h2>Recommendation: A, with B's agent cards as its Agents section</h2>
+    <p><b>A</b> is the one that keeps working as Trace grows: a new kind of setting is one more line in one list, each page stays short enough for a 1366 × 768 laptop at 150%, and search reaches everything. It is also the closest to how the code is already built, so it is the safest to deliver well. What A lacks is B's best idea, so the recommendation is to use <b>B's agent cards and agent pages as A's Agents section</b>: open Settings, see Claude Code, Codex, Gemini CLI and Hermes Agent side by side, and click one to get everything about it. C is the best for "where is that setting?", but a page of about 60 settings is a lot for a first look, and its search does most of the work A's list does more calmly.</p>
+  </div>
+  <p><b>Before building, three choices are yours</b> (also in <a href="inventory.md">inventory.md</a>): a sliding switch instead of a check box for settings that act at once (a new part of the look); B's "Model for new channels" per agent, which does not exist today and is drawn only to show where it would go; and whether "Show advanced tools" stays (it moves into Appearance and keyboard in all three).</p>
+  <p>Screenshots of each option at every size, made with <code>capture.cjs</code>, are in <a href="shots/">shots/</a>.</p>
+</div>
+<script>
+const OPTIONS = {
+  A: { file: 'a-one-list.html', name: 'A · One list, one page per section',
+    text: ['Every part of Settings sits in one list down the left, grouped into Agents, Trace and This computer, with a search box on top that shrinks the list to the sections holding what you typed and marks the matching settings. You see one section at a time, at a comfortable reading width.', 'On a wide screen the section’s cards sit in two columns, and a panel at the right explains whichever setting you point at and lists what you changed, with Undo. On a small screen the list folds into a menu button at the top.', '<b>Trade-off:</b> the most familiar and the easiest to build from today’s code, but it is still a list of 11 places to learn, and your agents are one section among many.'] },
+  B: { file: 'b-agents.html', name: 'B · Organised around the agents',
+    text: ['Settings opens on your agents: a card each for Claude Code, Codex, Gemini CLI and Hermes Agent with its on/off switch, sign-in, plan limits and version, and one click to a page with everything about that agent (account and profiles, model, permissions, suggestions, and what it is doing now). Try "Claude Code settings".', 'Settings that apply to every agent, and Trace’s own, are tiles under the agents; each page has a trail back instead of a side list. Search lists every matching setting with its own switch, so you can change it right in the results.', '<b>Trade-off:</b> the clearest answer to "how are my agents set up", but a setting shared by several agents (safe commands, suggestions) shows on each of their pages, and it is the most new work.'] },
+  C: { file: 'c-one-page.html', name: 'C · One continuous page',
+    text: ['All settings are on one long page in the same groups. Each section’s title stays at the top while you scroll through it, and the contents list at the left follows where you are; click a name to jump there.', 'Typing in the search hides everything that doesn’t match, so the page becomes just the settings you were looking for. On a wide screen a column at the right says how each section stands right now (agents signed in, phone paired, last backup).', '<b>Trade-off:</b> nothing is ever "in another section", but the page is long (about 60 settings), and on a small screen you mostly rely on search and the Jump to menu.'] },
+};
+const SIZES = { '1280x720': [1280, 720, 1], '1366x768': [1366, 768, 1], '1366x768@150': [1366, 768, 1.5], '1920x1080': [1920, 1080, 1], '2560x1440': [2560, 1440, 1] };
+const state = { o: new URLSearchParams(location.search).get('option') || 'A', s: '1366x768' };
+function label(key) { const [w, h, k] = SIZES[key]; return k === 1 ? `${w} × ${h}` : `${w} × ${h} at ${k * 100}% (a page of ${Math.round(w / k)} × ${Math.round(h / k)})`; }
+function render() {
+  const o = OPTIONS[state.o];
+  document.getElementById('about').innerHTML = `<h2>${o.name}</h2>${o.text.map((t) => `<p>${t}</p>`).join('')}<p class="links"><a href="${o.file}" target="_blank" rel="noopener">Open ${state.o} on its own page</a> (then resize the window to see it adapt)</p>`;
+  const keys = state.s === 'all' ? Object.keys(SIZES) : [state.s];
+  document.getElementById('stages').innerHTML = keys.map((k) => { const [w, h, s] = SIZES[k]; const cw = Math.round(w / s), ch = Math.round(h / s);
+    return `<figure style="margin:0"><figcaption class="stage-label"><b>${label(k)}</b><span>Trace maximised on this screen</span></figcaption><div class="stage-wrap" data-w="${cw}" data-h="${ch}" data-k="${s}"><iframe title="Option ${state.o} at ${label(k)}" src="${o.file}" width="${cw}" height="${ch}" loading="lazy"></iframe></div></figure>`; }).join('');
+  fit();
+  document.querySelectorAll('#opts button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.o === state.o)));
+  document.querySelectorAll('#sizes button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.s === state.s)));
+}
+/* Each frame is drawn at its real size in CSS pixels, then scaled to the page's width (a 150% screen is drawn at its
+   CSS size, 911 × 512, and shown as large as the 1366 × 768 screen it stands for). */
+function fit() { document.querySelectorAll('.stage-wrap').forEach((wrap) => { const w = +wrap.dataset.w, h = +wrap.dataset.h, k = +wrap.dataset.k; const box = document.getElementById('stages'); const room = box.clientWidth - parseFloat(getComputedStyle(box).paddingLeft) - parseFloat(getComputedStyle(box).paddingRight); const scale = Math.min(room / w, k); wrap.style.width = `${w * scale}px`; wrap.style.height = `${h * scale}px`; wrap.firstElementChild.style.transform = `scale(${scale})`; }); }
+document.getElementById('opts').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { state.o = b.dataset.o; render(); } });
+document.getElementById('sizes').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { state.s = b.dataset.s; render(); } });
+addEventListener('resize', fit);
+render();
+</script>
+</body>
+</html>

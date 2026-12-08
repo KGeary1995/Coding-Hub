@@ -1,0 +1,102 @@
+/* Option B, "Around the agents": Settings opens on the agents, one card each with everything about it a step away;
+   the settings for every agent and Trace's own settings are tiles under them. No list at the side: a page is reached
+   from the home page or from search, and says where it is with a trail back. */
+.b { height: 100%; overflow: auto; scroll-behavior: smooth; }
+.b-top { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 12px; padding: 12px 32px; background: var(--tr-window); }
+.b-trail { display: flex; align-items: center; gap: 4px; min-width: 0; font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); white-space: nowrap; }
+.b-trail button { border: 0; background: none; padding: 4px 6px; border-radius: 6px; color: var(--tr-fg-muted); font: inherit; display: inline-flex; align-items: center; gap: 6px; }
+.b-trail button:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.b-trail .here { color: var(--tr-fg-strong); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.b-top .find { margin-left: auto; width: min(420px, 45%); }
+.b-page { padding: 8px 32px 48px; display: grid; gap: 24px; align-content: start; }
+.b-h { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.b-h h2 { font: var(--tr-t-section); color: var(--tr-fg-strong); }
+.b-h p { font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.b-h .b-h-end { margin-left: auto; display: flex; gap: 8px; }
+.b-title h1 { font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); }
+.b-title p { font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); margin-top: 4px; }
+
+/* Home: the agents, then the tiles */
+.b-agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.b-agent { display: grid; gap: 12px; align-content: start; position: relative; padding: 16px; border-radius: var(--tr-r-panel); background: var(--tr-card); border: 1px solid var(--tr-card-line); box-shadow: inset var(--tr-edge) 0 0 var(--c); }
+.b-agent.off { box-shadow: inset var(--tr-edge) 0 0 var(--tr-edge-idle); }
+.b-agent.off .avatar, .b-agent.off .b-agent-facts { opacity: .55; }
+.b-agent-head { display: flex; align-items: center; gap: 12px; }
+.b-agent-head strong { display: block; font: 600 15px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.b-agent-head small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.b-agent-head .b-on { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.b-agent-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 0; font: 400 13px/18px var(--tr-font-ui); }
+.b-agent-facts dt { color: var(--tr-fg-dim); } .b-agent-facts dd { margin: 0; color: var(--tr-fg); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.b-agent-facts .lim { display: inline-flex; align-items: center; gap: 6px; color: var(--tr-fg-muted); font-size: 12px; }
+.b-agent .b-open { justify-self: start; }
+.b-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+.b-tile { display: grid; grid-template-columns: 36px minmax(0, 1fr) 16px; gap: 2px 12px; align-items: center; padding: 14px 16px; text-align: left; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); color: var(--tr-fg); }
+.b-tile:hover { background: var(--tr-hover); }
+.b-tile .b-tile-icon { grid-row: span 2; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 12px; background: var(--tr-accent-soft); color: var(--tr-accent); }
+.b-tile strong { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.b-tile small { grid-column: 2; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b-tile > svg.i:last-child { grid-row: 1 / span 2; grid-column: 3; color: var(--tr-fg-dim); }
+
+/* An agent's page: its tabs, its settings, and what it is doing now */
+.b-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--tr-line-faint); overflow-x: auto; }
+.b-tabs button { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--tr-fg-dim); font: 500 13px/16px var(--tr-font-ui); white-space: nowrap; }
+.b-tabs button[aria-selected=true] { color: var(--tr-fg-strong); font-weight: 600; border-bottom-color: var(--tr-accent); }
+.b-tabs button:hover { color: var(--tr-fg-strong); }
+.b-tabs .off-word { font: var(--tr-t-micro); color: var(--tr-fg-faint); }
+.b-agent-page { display: grid; grid-template-columns: minmax(0, 760px) minmax(280px, 340px); gap: 24px; align-items: start; }
+.b-agent-title { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 16px; border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: inset var(--tr-edge) 0 0 var(--c); }
+.b-agent-title h1 { font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); display: flex; gap: 8px; align-items: center; }
+.b-agent-title p { font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.b-agent-title .b-on { margin-left: auto; display: flex; align-items: center; gap: 10px; font: 500 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.b-col { display: grid; gap: 12px; min-width: 0; }
+.b-cards { display: grid; gap: 12px; }
+.b-glance { position: sticky; top: 72px; display: grid; gap: 12px; }
+.b-glance .lims { display: grid; gap: 10px; margin-top: 8px; }
+.b-glance .lim-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: center; gap: 8px; font-size: 13px; color: var(--tr-fg-muted); }
+.b-glance .lim-row .level { width: 100%; display: grid; grid-auto-flow: column; }
+.b-glance .lim-row .level i { width: auto; }
+.b-glance .lim-row b { text-align: right; color: var(--tr-fg-strong); }
+.b-glance .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+.b-glance .stat small { display: block; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.b-glance .stat b { font: 600 22px/28px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.b-chan { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.fact-line { font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-muted); margin-top: 8px; }
+.shared-note { font: var(--tr-t-small); color: var(--tr-fg-faint); }
+
+/* A section's page: its cards at a reading width, two columns where there is room, the other places beside them */
+.b-sec-grid { display: grid; grid-template-columns: minmax(0, 760px) minmax(240px, 300px); gap: 24px; align-items: start; }
+.b-more { position: sticky; top: 72px; }
+.b-more ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; }
+.b-more button { width: 100%; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--tr-fg-muted); font: 500 13px/16px var(--tr-font-ui); text-align: left; }
+.b-more button svg.i { color: var(--tr-fg-dim); }
+.b-more button:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.b-more button[aria-current=page] { background: var(--tr-raised); color: var(--tr-fg-strong); font-weight: 600; box-shadow: inset 3px 0 0 var(--tr-accent); }
+
+/* Search: every match from every page, with its control, so it can be changed right there */
+.b-results { display: grid; gap: 16px; max-width: 900px; }
+.b-results h3 { font: 600 13px/16px var(--tr-font-ui); color: var(--tr-fg-dim); display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.b-results .card { padding-top: 8px; padding-bottom: 8px; }
+.b-results .card .s-row:first-child { border-top: 0; }
+.b-where { margin-left: auto; }
+.mini { display: inline-flex; align-items: center; gap: 8px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-muted); }
+body.simple .is-adv { display: none !important; }
+
+@media (min-width: 1860px) {
+  .b-agent-page { grid-template-columns: minmax(0, 1532px) minmax(320px, 380px); }
+  .b-sec-grid { grid-template-columns: minmax(0, 1532px) minmax(280px, 340px); }
+  .b-agent-page .b-cards, .b-section .b-cards { display: block; columns: 2; column-gap: 12px; }
+  .b-agent-page .b-cards > .card, .b-section .b-cards > .card { break-inside: avoid; margin-bottom: 12px; }
+}
+@media (min-width: 2400px) {
+  .b-page, .b-top { padding-left: 48px; padding-right: 48px; }
+  .b-sec-grid { grid-template-columns: minmax(0, 1fr) 360px; }
+  .b-section .b-cards:has(> .card:nth-child(3)) { columns: 3; }
+  .b-section .b-cards:not(:has(> .card:nth-child(3))) { max-width: 1532px; }
+}
+@media (max-width: 1239px) { .b-agent-page, .b-sec-grid { grid-template-columns: minmax(0, 760px); } .b-more { display: none; } .b-glance { position: static; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); } }
+@media (max-width: 999px) {
+  .b-top, .b-page { padding-left: 16px; padding-right: 16px; }
+  .b-top .find { width: min(320px, 50%); }
+  .b-agents { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .b-title h1, .b-agent-title h1 { font: var(--tr-t-section); }
+}

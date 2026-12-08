@@ -1,0 +1,60 @@
+/* Option A, "One list": every section of Settings in one grouped list at the left, with Find a setting on top; one
+   section at a time at a reading width; a column about the setting in hand where the window has room for it. */
+.a { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100%; }
+.a-nav { background: var(--tr-panel); padding: 16px 12px; overflow: auto; display: flex; flex-direction: column; gap: 16px; }
+.a-nav .find input { height: 32px; }
+.a-found { font: var(--tr-t-small); color: var(--tr-fg-dim); padding: 0 4px; margin-top: -8px; }
+.a-group h2 { font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); padding: 0 8px 6px; }
+.a-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.a-link { width: 100%; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--tr-fg-muted); font: 500 13px/16px var(--tr-font-ui); text-align: left; }
+.a-link:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.a-link[aria-current=page] { background: var(--tr-raised); color: var(--tr-fg-strong); font-weight: 600; box-shadow: inset 3px 0 0 var(--tr-accent); }
+.a-link > svg.i { color: var(--tr-fg-dim); }
+.a-link[aria-current=page] > svg.i { color: var(--tr-accent); }
+.a-link .a-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a-link .a-count { min-width: 22px; height: 18px; padding: 0 6px; border-radius: 999px; display: grid; place-items: center; background: var(--tr-accent-soft); color: var(--tr-accent); font: var(--tr-t-micro); }
+.a-nav .a-foot { margin-top: auto; font: var(--tr-t-small); color: var(--tr-fg-faint); padding: 0 8px; }
+.a.searching .a-link.miss { display: none; }
+.a.searching .a-group.empty { display: none; }
+
+.a-body { overflow: auto; scroll-behavior: smooth; }
+.a-sec { display: grid; gap: 16px; }
+.a-bar { display: none; }
+.a-page { display: grid; grid-template-columns: minmax(0, 760px) minmax(260px, 340px); gap: 24px; padding: 24px 32px 48px; align-items: start; }
+.a-content { min-width: 0; display: grid; gap: 16px; }
+.a-cards { display: grid; gap: 12px; }
+.a-help { position: sticky; top: 24px; display: grid; gap: 12px; }
+.a-help .card h3 { font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+.a-help .a-help-title { display: flex; align-items: center; gap: 8px; font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); margin-bottom: 8px; }
+.a-help .a-help-title svg.i { width: 14px; height: 14px; color: var(--tr-accent); }
+.a-help p { font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-muted); margin-top: 6px; }
+.a-help .a-applies { display: inline-flex; margin-top: 8px; }
+.a-changes { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.a-changes li { display: flex; gap: 8px; align-items: center; font: 400 13px/18px var(--tr-font-ui); padding: 6px 8px; border-radius: 8px; background: var(--tr-well); }
+.a-changes li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a-changes .none { color: var(--tr-fg-faint); background: none; padding: 0; }
+.a-sec-head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.a-sec-head .sec-head { flex: 1 1 320px; }
+body.simple .is-adv { display: none !important; }
+.s-row:hover, .s-row:focus-within { background: color-mix(in srgb, var(--tr-hover) 45%, transparent); border-radius: 8px; }
+.s-row { padding-left: 8px; padding-right: 8px; margin: 0 -8px; }
+.mini { display: inline-flex; align-items: center; gap: 8px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-muted); }
+
+/* A wide window: the section's cards in two columns beside the help column, so a 1920 or 2560 px screen holds a
+   section without a band of empty navy. Each card keeps a reading width (600 to 760 px). */
+@media (min-width: 1860px) { .a-page { grid-template-columns: minmax(0, 1532px) minmax(300px, 380px); } .a-cards { display: block; columns: 2; column-gap: 12px; } .a-cards > .card { break-inside: avoid; margin-bottom: 12px; } }
+@media (min-width: 2400px) { .a-page { grid-template-columns: 1532px 420px; padding: 32px 48px 48px; gap: 32px; } }
+/* A small window: no help column (each setting's line says enough), and under 1000 px the list becomes a menu. */
+@media (max-width: 1239px) { .a-page { grid-template-columns: minmax(0, 760px); } .a-help { display: none; } }
+@media (max-width: 999px) {
+  .a { grid-template-columns: minmax(0, 1fr); }
+  .a-nav { display: none; position: absolute; z-index: 5; top: 52px; left: 16px; width: 280px; max-height: calc(100% - 64px); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); }
+  .a.menu-open .a-nav { display: flex; }
+  .a-nav > .find, .a-nav > .a-found, .a-nav .a-foot { display: none; }
+  .a-bar { display: flex; gap: 8px; align-items: center; position: sticky; top: 0; z-index: 4; padding: 8px 16px; background: var(--tr-window); }
+  .a-bar .a-menu { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--tr-line-control); background: none; color: var(--tr-fg-strong); font: 600 13px/16px var(--tr-font-ui); white-space: nowrap; }
+  .a-bar .a-menu svg.i:first-child { color: var(--tr-accent); }
+  .a-bar .find { flex: 1; max-width: 420px; }
+  .a-page { padding: 8px 16px 32px; }
+  .a-sec-head h2 { font: var(--tr-t-section); }
+}
