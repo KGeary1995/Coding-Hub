@@ -26,8 +26,8 @@ import { BlockRow, FieldRow, PrefFolder, PrefNumber, PrefSwitch, SettingsCard, s
 /** A page moved here from Agent setup, as it was: its own heading names it inside the section (styles/settings.css). */
 function Embedded({ children, flat = false }: { children: ReactNode; flat?: boolean }) { return <div className={`tr-embed tr-wide${flat ? ' flat' : ''}`}>{children}</div>; }
 
-function MemorySection({ page }: { page: string | null }) {
-  const advanced = useAdvanced();
+function MemorySection({ page, asked }: { page: string | null; asked: boolean }) {
+  const advanced = useAdvanced() || asked;
   if (page === 'notes') return <><nav className="tr-crumb" aria-label="Where you are"><button type="button" onClick={() => openSettings('memory')}><ArrowLeft aria-hidden="true" />Memory and rules</button><ChevronRight aria-hidden="true" /><span aria-current="page">Shared memory notes</span></nav><Embedded><MemoryPanel /></Embedded></>;
   return <>
     <SettingsCard title="Shared memory" icon={BookOpen} caption="Decisions, checks and remaining work, carried between Claude Code and Codex channels.">
@@ -123,13 +123,16 @@ function StartingSection() {
 function AboutSection() { const runtime = useRuntimeBackup(); return <><UpdatesPanel /><RunningApplicationCard state={runtime} /><div className="workbench-page tr-wide"><Support /></div></>; }
 function DataSection() { const runtime = useRuntimeBackup(); return <><LocalBackupCard state={runtime} /><LocalStorageCard /></>; }
 
-/** A section's cards (and the page a step below it, where it has one). */
-export function SectionContent({ section, page }: { section: SettingsSectionId; page: string | null }) {
+/**
+ * A section's cards (and the page a step below it, where it has one). `asked`: the panel a view's own name opened it for
+ * (rules, connectors: G R, the command menu, a link), shown even while advanced tools are hidden.
+ */
+export function SectionContent({ section, page, asked = null }: { section: SettingsSectionId; page: string | null; asked?: 'rules' | 'connectors' | null }) {
   const advanced = useAdvanced();
   if (section === 'agents') return page?.startsWith('agent:') ? <AgentPage id={page.slice(6)} /> : <AgentsSection />;
   if (section === 'accounts') return <Embedded flat><AccountsPanel /></Embedded>;
-  if (section === 'memory') return <MemorySection page={page} />;
-  if (section === 'tools') return <>{advanced && <Embedded><ConfigurationPanel /></Embedded>}<Embedded><ConfigurationPanel skills /></Embedded><VSCodeCard />{advanced && <EventHooksCard />}</>;
+  if (section === 'memory') return <MemorySection page={page} asked={asked === 'rules'} />;
+  if (section === 'tools') return <>{(advanced || asked === 'connectors') && <Embedded><ConfigurationPanel /></Embedded>}<Embedded><ConfigurationPanel skills /></Embedded><VSCodeCard />{advanced && <EventHooksCard />}</>;
   if (section === 'tasks') return <TasksSection />;
   if (section === 'devices') return <DevicesSection />;
   if (section === 'alerts') return <AlertsSection />;

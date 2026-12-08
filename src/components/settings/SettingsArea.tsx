@@ -86,7 +86,7 @@ export function SettingsArea() {
           <div className="tr-settings-content" onMouseOver={point} onFocus={point} onMouseLeave={() => setAbout(null)}>
             {searching && !found.length ? <div className="ui-empty"><Search aria-hidden="true" /><h3>Nothing matches “{query.trim()}”</h3><p>Try another word for it, such as phone, update, budget or backup.</p></div> : <>
               {!shownPage && <header className="tr-section-head"><h2 id="settings-section-title" tabIndex={-1}>{current.title}</h2><p>{current.about}</p></header>}
-              <div className={`tr-settings-section${shownPage?.startsWith('agent:') ? ' agent-page' : ''}`}><div className="tr-settings-cards"><SectionContent key={`${shown}:${shownPage ?? ''}`} section={shown} page={shownPage} /></div></div>
+              <div className={`tr-settings-section${shownPage?.startsWith('agent:') ? ' agent-page' : ''}`}><div className="tr-settings-cards"><SectionContent key={`${shown}:${shownPage ?? ''}`} section={shown} page={shownPage} asked={view === 'rules' || view === 'connectors' ? view : null} /></div></div>
             </>}
           </div>
           <aside className="tr-settings-aside" aria-label="About this setting">
