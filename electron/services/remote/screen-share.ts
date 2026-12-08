@@ -9,7 +9,7 @@ import { app } from 'electron';
 import { HubError } from '../cli/engine-adapter';
 import { save } from '../workbench/local-store';
 import { INPUT_HELPER_FOLDER, inputPipeName, inputPipePath, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type ScreenShareStatus } from '../../../shared/screen';
-import { localScreenToken, SHARE_FILE, shareSetting } from './screen-service-server';
+import { linkedHere, localScreenToken, saveStartEnabled, SHARE_FILE, shareSetting, startEnabled } from './screen-service-server';
 import { POWERSHELL, windowsPowerShellEnv } from './screen-input';
 import type { RunTailscale } from './tailscale';
 
@@ -169,8 +169,25 @@ export class ScreenShare {
   /** Versions of a service already replaced once, so one that comes back the same is not ended every minute. */
   private replaced = new Set<string>();
   get supported() { return process.platform === 'win32'; }
-  /** Share this screen is on: its service runs from the install folder, which an installer stops (main.ts, install on quit). */
-  get shared() { return this.supported && shareSetting(this.root).enabled; }
+  /**
+   * The service runs (Share this screen, or Let my other computers start Trace here with a computer linked): from the
+   * install folder, which an installer stops, and only Trace starts it again (main.ts: an install on quit starts Trace after it).
+   */
+  get shared() { return this.supported && (shareSetting(this.root).enabled || this.starts); }
+  /**
+   * Let my other computers start Trace here is on and a computer is linked to this one: the service runs for that alone.
+   * On unless turned off, so only for an installed Trace on its own data folder, as Open Trace when you sign in: a source
+   * run or a smoke test with linked computers must not add a sign-in entry, a Tailscale path or a service (a stand-in for tests).
+   */
+  startsHere = () => app.isPackaged && !process.env.CODING_HUB_STORAGE_DIR;
+  private get starts() { return this.startsHere() && startEnabled(this.root) && linkedHere(this.root); }
+  /** Turns Let my other computers start Trace here on or off; the service, its sign-in entry and Tailscale path follow. */
+  async setStart(enabled: boolean) {
+    saveStartEnabled(this.root, enabled); if (!this.supported) return;
+    if (shareSetting(this.root).enabled || this.starts) { await this.ensure(); return; }
+    // Neither wanted: the service sees that and quits; nothing starts it at sign-in, and Tailscale passes nothing on.
+    this.login(false); await this.runTailscale(['serve', '--https=443', `--set-path=${SCREEN_SERVICE_PATH}`, 'off']).catch(() => {});
+  }
 
   async status(): Promise<ScreenShareStatus> {
     const setting = shareSetting(this.root);
@@ -188,11 +205,12 @@ export class ScreenShare {
       if (admin) { const helper = this.helper(); if (!helper) throw new HubError('SCREEN_HELPER', 'This copy of Trace has no administrator helper (it was built without the Windows C++ build tools), so apps running as administrator cannot be controlled.'); script = registerTaskScript(helper.file, helper.sha256, this.user()); }
       await this.elevate(script, admin);
     }
-    save(this.root, SHARE_FILE, { enabled, ...(admin ? { elevated: true } : {}) }); this.login(enabled);
+    // Sharing off still leaves the service for starting Trace, when that is on with a computer linked.
+    const starts = this.starts; save(this.root, SHARE_FILE, { enabled, ...(admin ? { elevated: true } : {}) }); this.login(enabled || starts);
     // An administrator service from before 1.28.1 holds the screen port: with its option off it quits by itself, and the ordinary one can start.
     // Turned on with the option kept from a setup before 1.46: that is replaced first, as at Trace's start.
     if (enabled) { if (!admin && before.elevated === true && this.outdated((await this.health())?.version)) await this.gone(); if (admin === (before.elevated === true)) await this.settleHelper(); await this.start(); }
-    else await this.runTailscale(['serve', '--https=443', `--set-path=${SCREEN_SERVICE_PATH}`, 'off']).catch(() => {});
+    else if (!starts) await this.runTailscale(['serve', '--https=443', `--set-path=${SCREEN_SERVICE_PATH}`, 'off']).catch(() => {});
     // Turned on, or the administrator option changed: does it capture, and is the administrator side there?
     await this.verify();
     return this.status();
@@ -204,7 +222,9 @@ export class ScreenShare {
    * nobody there after an update. Its task runs after, so the old relay is never started before it is replaced.
    */
   async ensure() {
-    const setting = shareSetting(this.root); if (!this.supported || !setting.enabled) return;
+    const setting = shareSetting(this.root); if (!this.supported) return;
+    // Only to start Trace for a linked computer: the service, its sign-in entry and its path; nothing about the screen.
+    if (!setting.enabled) { if (this.starts) { this.login(true); await this.serve().catch(() => {}); await this.start(false); } return; }
     this.login(true); await this.serve().catch(() => {}); await this.start(false); await this.settleHelper();
     if (shareSetting(this.root).elevated === true) await this.startInput();
     await this.verify();
@@ -279,8 +299,9 @@ export class ScreenShare {
   watch(every = WATCH_MS) {
     let checking = false;
     const timer = setInterval(() => {
-      if (checking || !this.supported || !shareSetting(this.root).enabled) return; checking = true;
-      void this.start().catch(() => {}).finally(() => { checking = false; });
+      if (checking || !this.supported || !this.shared) return; checking = true;
+      // For starting Trace only, set up in full once it is not running: so the first computer linked starts it within a minute.
+      void (shareSetting(this.root).enabled ? this.start() : this.running().then((running) => running ? undefined : this.ensure())).catch(() => {}).finally(() => { checking = false; });
     }, every);
     timer.unref?.(); return () => clearInterval(timer);
   }

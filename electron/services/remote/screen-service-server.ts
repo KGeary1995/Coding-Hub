@@ -49,6 +49,18 @@ export function protectLocalToken(root: string, run: RunSync = runSync, platform
 const viewerName = (value: string | string[] | undefined) => (typeof value === 'string' ? value.replace(/[^\p{L}\p{N} .'()_-]/gu, '').trim().slice(0, 80) : '') || 'A phone';
 export function shareEnabled(root: string) { return shareSetting(root).enabled; }
 export function shareElevated(root: string) { return shareSetting(root).elevated === true; }
+/**
+ * Let my other computers start Trace here (after 1.60): on unless turned off. Its own file, not screen-share.json, whose
+ * strict schema an older service would read as sharing off.
+ */
+export const START_FILE = 'trace-start.json';
+const startSchema = z.object({ enabled: z.boolean() }).strict();
+export function startEnabled(root: string) { try { return load(root, START_FILE, startSchema, { enabled: true }).enabled; } catch { return true; } }
+export function saveStartEnabled(root: string, enabled: boolean) { save(root, START_FILE, { enabled }); }
+/** Whether a computer is linked to this one (holds a key to it): without one, nobody could ask the service for anything. */
+export function linkedHere(root: string) { try { return load(root, 'remote-devices.json', devicesSchema, []).some((item) => item.kind === 'computer'); } catch { return false; } }
+/** The service runs for either switch: sharing the screen (Windows), or starting Trace for a linked computer. */
+export function serviceWanted(root: string) { return shareEnabled(root) || startEnabled(root) && linkedHere(root); }
 /** How long a capture may take to start before the viewer is told; it waits longer (ANSWER_TIMEOUT in screen-sharing.ts). */
 export const OPEN_TIMEOUT = 20000;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -58,8 +70,8 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 export interface ScreenCaptureSession { source: ScreenSource; input: ScreenInput & { close(): void }; stop(): void; displays?: number; display?: number }
 /** What the service needs from Electron: the capture and the input for one viewer, the clipboard, and a way to show who watches. */
 export interface ScreenServiceHost {
-  /** `display`: what the viewer asked to see, 0 for every display. */
-  open(display: number): Promise<ScreenCaptureSession>;
+  /** `display`: what the viewer asked to see, 0 for every display. None on a Mac, which shares its screen through macOS Screen Sharing. */
+  open?(display: number): Promise<ScreenCaptureSession>;
   readClipboard?(): Promise<string>;
   /** Someone started (a name, with a way to disconnect them) or stopped (null) watching. */
   viewing(name: string | null, disconnect: () => void): void;
@@ -109,9 +121,10 @@ export class ScreenService {
     request.resume();
     const header = request.headers.authorization; const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : ''; const local = localScreenToken(this.root);
     if (request.headers['tailscale-funnel-request'] !== undefined || !local || !/^[A-Za-z0-9_-]{43}$/.test(token) || !same(token, local)) return answer(401, { error: 'Only Trace on this computer checks its screen service.' });
+    const open = this.host.open; if (!open) return answer(404, { error: 'Not found.' });
     if (this.viewer) return answer(200, { ok: true });
     this.checking ??= (async () => {
-      const opening = this.host.open(0); let timer: ReturnType<typeof setTimeout> | undefined;
+      const opening = open(0); let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('the capture did not start in time')), this.openTimeout); });
       // Whenever it starts, it is closed again: nobody is watching.
       void opening.then((capture) => { capture.input.close(); capture.stop(); }, () => {});
@@ -122,8 +135,9 @@ export class ScreenService {
   private openedAt = 0;
   /**
    * A linked computer that cannot reach Trace here (it was quit, or this computer restarted without Trace opening) asks
-   * the service, which runs from sign-in, to start it: with its link key, as for the screen, and only while sharing is on.
-   * Phones' keys and Tailscale Funnel are refused. Trace starts in the tray, so nothing appears on this screen.
+   * the service, which runs from sign-in, to start it: with its link key, as for the screen, and only while Let my other
+   * computers start Trace here is on (before, only while sharing was on, so a Mac could not be started at all). Phones'
+   * keys and Tailscale Funnel are refused. Trace starts in the tray, so nothing appears on this screen.
    */
   private openTrace(request: http.IncomingMessage, response: http.ServerResponse) {
     const answer = (status: number, body: unknown) => { response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(body)); };
@@ -134,7 +148,7 @@ export class ScreenService {
     const device = /^[A-Za-z0-9_-]{43}$/.test(token) ? devices.find((item) => same(item.tokenHash, hash(token))) : undefined;
     if (!device) return answer(401, { error: `${this.name()} no longer accepts this computer. Link it again in Settings → Other computers.` });
     if (device.kind !== 'computer') return answer(403, { error: 'Only a linked computer can open Trace here.' });
-    if (!shareEnabled(this.root)) return answer(403, { error: `Share this screen is off on ${this.name()}, so Trace can't be opened from here.` });
+    if (!startEnabled(this.root)) return answer(403, { error: `Let my other computers start Trace here is off on ${this.name()} (Settings → Other computers there), so Trace can't be started from here.` });
     if (!this.host.openTrace) return answer(404, { error: 'Not found.' });
     const now = Date.now(); if (now - this.openedAt >= OPEN_TRACE_MS) { this.openedAt = now; try { this.host.openTrace(); } catch { this.openedAt = 0; return answer(500, { error: `Trace could not be started on ${this.name()}.` }); } }
     return answer(200, { ok: true });
@@ -165,6 +179,8 @@ export class ScreenService {
     // Tailscale Funnel would put this on the public internet; refuse rather than rely on the key alone.
     if (request.headers['tailscale-funnel-request'] !== undefined) return this.refuse(socket, 403, 'Screen sharing is not available through Tailscale Funnel.');
     if (request.headers.upgrade?.toLowerCase() !== 'trace-screen') return this.refuse(socket, 400, 'Not a screen connection.');
+    // No screen here (a Mac's service only starts Trace): not a refusal, so the viewer tries macOS Screen Sharing instead.
+    const open = this.host.open; if (!open) return this.refuse(socket, 404, 'Not found.');
     const header = request.headers.authorization; const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
     let devices: z.infer<typeof devicesSchema> = []; try { devices = load(this.root, 'remote-devices.json', devicesSchema, []); } catch { /* Unreadable: nobody is let in. */ }
     // Trace's own key: a phone Trace's remote let in with a ticket, named in X-Trace-Viewer. Phones' own keys stay refused.
@@ -180,7 +196,7 @@ export class ScreenService {
     // A capture that never starts (the hidden capture window hung, say) must not leave the viewer waiting with no reason.
     // ?display=N: one display (1 and up, from the left) rather than all of them side by side.
     const asked = Number(new URL(request.url ?? '/', 'http://localhost').searchParams.get('display') ?? 0); const display = Number.isInteger(asked) && asked >= 0 && asked <= MAX_DISPLAYS ? asked : 0;
-    const opening = this.host.open(display); let timer: ReturnType<typeof setTimeout> | undefined;
+    const opening = open(display); let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('it did not start in time. Try Reconnect; if it keeps happening, turn Share this screen off and on again there')), this.openTimeout); });
     try { viewer.capture = await Promise.race([opening, late]); }
     catch (error) {

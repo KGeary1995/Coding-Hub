@@ -2,7 +2,7 @@ import { HelpTip } from './HelpTip';
 import { useEffect, useState } from 'react';
 import { CircleAlert, Monitor, TriangleAlert, X } from 'lucide-react';
 import type { LinkedComputer, RemoteStatus } from '../../shared/remote';
-import type { ScreenShareStatus } from '../../shared/screen';
+import type { ScreenShareStatus, TraceStartStatus } from '../../shared/screen';
 import { screen } from '../runtime/screen-channel';
 import { workbench } from '../runtime/workbench';
 import { refreshLinked } from '../runtime/linked-terminals';
@@ -21,9 +21,9 @@ export function OtherComputersCard() {
   const computers = useLinkedStore((state) => state.computers);
   const [remote, setRemote] = useState<RemoteStatus | null>(null); const [codes, setCodes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [now, setNow] = useState(Date.now());
-  const [share, setShare] = useState<ScreenShareStatus | null>(null);
+  const [share, setShare] = useState<ScreenShareStatus | null>(null); const [start, setStart] = useState<TraceStartStatus | null>(null);
   const status = () => workbench<RemoteStatus>({ action: 'remote-status' }).then(setRemote).catch(() => {});
-  useEffect(() => { void screen<ScreenShareStatus>({ action: 'screen-share-status' }).then(setShare).catch(() => {}); }, []);
+  useEffect(() => { void screen<ScreenShareStatus>({ action: 'screen-share-status' }).then(setShare).catch(() => {}); void screen<TraceStartStatus>({ action: 'trace-start-status' }).then(setStart).catch(() => {}); }, []);
   useEffect(() => { void status(); void refreshLinked(); const poll = setInterval(() => { void refreshLinked(); }, 10000); return () => clearInterval(poll); }, []);
   const pairing = remote?.pairing?.kind === 'computer' ? remote.pairing : null;
   // While this computer's code shows, count down and watch for the other computer to use it.
@@ -70,6 +70,12 @@ export function OtherComputersCard() {
         <button className="button danger small" aria-label={`Remove ${device.name}`} disabled={busy} onClick={() => void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-revoke', id: device.id })))}><X size={16} />Remove</button>
       </li>)}</ul>}
     </section>
+    {start?.supported && <section className="link-this">
+      <div className="ui-help-line"><h4>Start Trace from your other computers</h4><HelpTip label="Help: starting Trace from elsewhere" text="When Trace is closed here, a linked computer starts it with Start Trace on this computer’s tab. Restart and Update there work while Trace runs." /></div>
+      <label className="ui-check"><input type="checkbox" checked={start.enabled} disabled={busy} onChange={(event) => { const enabled = event.target.checked; void act(async () => setStart(await screen<TraceStartStatus>({ action: 'trace-start-set', enabled }))); }} />Let my other computers start Trace here</label>
+      {/* What runs, and from when, stays in view: it runs while Trace is closed. */}
+      <p className="ui-hint">{start.enabled ? (start.linked ? `A small Trace service starts when you sign in${share?.supported ? ' to Windows' : ' (System Settings → General → Login Items lists Trace)'}, so it works while Trace is closed. Only a linked computer’s key is accepted, never a phone’s. ${start.running ? 'It is running.' : 'It is not running yet.'}` : 'It starts once a computer is linked to this one.') : 'Your other computers can’t start Trace here while it is closed.'}</p>
+    </section>}
     {share?.supported && <section className="link-this">
       <div className="ui-help-line"><h4>Share this screen</h4><HelpTip label="Help: opening this screen from elsewhere" text="A linked computer opens it with Screen on this computer’s tab, and a paired phone with Screen in its app." /></div>
       <label className="ui-check"><input type="checkbox" checked={share.enabled} disabled={busy || (!ready && !share.enabled)} onChange={(event) => { const enabled = event.target.checked; void act(async () => setShare(await screen<ScreenShareStatus>({ action: 'screen-share-set', enabled }))); }} />Let linked computers see and control this screen</label>

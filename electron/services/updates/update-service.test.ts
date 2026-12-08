@@ -1,9 +1,9 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UpdateService, updatesEnabled } from './update-service';
+import { startsHiddenAfterUpdate, UpdateService, updatesEnabled } from './update-service';
 
 const directories: string[] = [];
 class FakeUpdater extends EventEmitter {
@@ -169,6 +169,31 @@ describe('Windows update lifecycle', () => {
     await off.execute({ action: 'check' }); await off.execute({ action: 'download' }); expect(updater.quitHandler).toBe(true); expect(updater.autoInstallOnAppQuit).toBe(false);
     await off.execute({ action: 'install-on-quit', enabled: true }); off.quitting({ safe: true, kept: false }); expect(updater.autoInstallOnAppQuit).toBe(true);
   });
+  it('on Windows with the screen service wanted, installs on quit silently and starts Trace again, hidden in the tray', async () => {
+    const { service, updater, directory } = fixture(); const note = path.join(directory, 'update-start-hidden.json');
+    // Nothing downloaded, or a quit that is not safe (left running, reopening, a restart): nothing installs, nothing noted.
+    expect(service.quitting({ safe: true, kept: false, relaunch: true })).toBe(false); expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    expect(service.quitting({ safe: false, kept: false, relaunch: true })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(false); expect(updater.quitAndInstall).not.toHaveBeenCalled(); expect(existsSync(note)).toBe(false);
+    // Install on quit turned off: still nothing.
+    await service.execute({ action: 'install-on-quit', enabled: false }); service.quitting({ safe: true, kept: true, relaunch: true }); expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await service.execute({ action: 'install-on-quit', enabled: true });
+    // Kept channels do not hold it back on Windows. Not the quit handler (no relaunch): silent, run after, with the note.
+    expect(service.quitting({ safe: true, kept: true, relaunch: true })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(false);
+    expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, true); expect(JSON.parse(readFileSync(note, 'utf8'))).toMatchObject({ version: '1.3.0' });
+    // The Trace the installer starts reads it once.
+    expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(true); expect(existsSync(note)).toBe(false); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
+  });
+  it('starts hidden after an update only on the version installed, soon after, and only once', () => {
+    const { directory } = fixture(); const note = path.join(directory, 'update-start-hidden.json'); const at = 1_000_000;
+    const write = () => writeFileSync(note, JSON.stringify({ version: '1.3.0', at }));
+    // The install failed: the old Trace the person opens shows its window, and the note is gone.
+    write(); expect(startsHiddenAfterUpdate(directory, '1.2.0', at + 1000)).toBe(false); expect(existsSync(note)).toBe(false);
+    write(); expect(startsHiddenAfterUpdate(directory, '1.3.0', at + 10 * 60 * 1000)).toBe(false);
+    write(); expect(startsHiddenAfterUpdate(directory, '1.3.0', at + 60 * 1000)).toBe(true);
+    writeFileSync(note, 'not json'); expect(startsHiddenAfterUpdate(directory, '1.3.0', at)).toBe(false); expect(existsSync(note)).toBe(false);
+    expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
+  });
   it('on a Mac, installs on quit only with no channels kept running, and never through Squirrel on any quit', async () => {
     const { service, updater } = fixture(true, 'darwin');
     expect(updater.autoInstallOnAppQuit).toBe(false);
@@ -220,5 +245,45 @@ describe('Windows update lifecycle', () => {
       expect(openDownloads).toHaveBeenCalledOnce();
       await expect(service.execute({ action: 'downloads', url: 'https://example.com' })).rejects.toMatchObject({ code: 'INVALID_UPDATE_REQUEST' });
     }
+  });
+});
+
+describe('an update another computer asks for (after 1.60)', () => {
+  const none = () => null;
+  it('says it is up to date at once, after checking now', async () => {
+    const { service, updater } = fixture(); updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('update-not-available'); });
+    expect(await service.remoteUpdate(none)).toMatchObject({ state: 'current', message: expect.stringContaining('1.2.0 there is the latest') });
+    expect(updater.checkForUpdates).toHaveBeenCalledOnce(); expect(updater.downloadUpdate).not.toHaveBeenCalled();
+  });
+  it('answers "downloading" at once, then installs once it is ready, reading the rules again then', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    let release!: () => void; updater.downloadUpdate.mockImplementationOnce(() => new Promise<void>((resolve) => { release = () => { updater.emit('update-downloaded', { version: '1.3.0' }); resolve(); }; }));
+    const refusal = vi.fn(none);
+    expect(await service.remoteUpdate(refusal)).toMatchObject({ state: 'downloading', version: '1.3.0' }); expect(service.status().phase).toBe('downloading');
+    // Asked again while it downloads: the same answer, nothing started twice.
+    expect(await service.remoteUpdate(refusal)).toMatchObject({ state: 'downloading' }); expect(updater.downloadUpdate).toHaveBeenCalledOnce();
+    release(); await vi.advanceTimersByTimeAsync(0);
+    expect(refusal).toHaveBeenCalledTimes(3); expect(prepareRestart).toHaveBeenCalledWith(true, false); expect(service.status().phase).toBe('installing');
+    await vi.advanceTimersByTimeAsync(1500); expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+  });
+  it('is refused before anything downloads, and says why it was not installed when something started meanwhile', async () => {
+    vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
+    const busy = { reason: 'running' as const, message: 'Something is running there.' };
+    expect(await service.remoteUpdate(() => busy)).toMatchObject({ state: 'refused', reason: 'running' }); expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    let calls = 0; expect(await service.remoteUpdate(() => calls++ ? busy : null)).toMatchObject({ state: 'downloading' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(prepareRestart).not.toHaveBeenCalled(); expect(service.status().phase).toBe('ready'); expect(service.remoteNote).toMatch(/1\.3\.0 is downloaded there but not installed: Something is running there\./);
+    // Asked again once it is free: the downloaded update installs at once.
+    expect(await service.remoteUpdate(none)).toMatchObject({ state: 'installing', version: '1.3.0' }); expect(service.remoteNote).toBeNull();
+  });
+  it('passes on that a Mac\'s kept channels may stop, and installs what a check found and downloaded on its own', async () => {
+    vi.useFakeTimers(); const { service, prepareRestart } = fixture(true, 'darwin');
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); expect(service.status().phase).toBe('ready');
+    expect(await service.remoteUpdate(none, true)).toMatchObject({ state: 'installing' }); expect(prepareRestart).toHaveBeenCalledWith(true, true);
+  });
+  it('refuses a copy that cannot update itself, and says when it could not check', async () => {
+    expect(await fixture(false).service.remoteUpdate(none)).toMatchObject({ state: 'refused', reason: 'manual', message: 'Installed Windows edition required.' });
+    const { service, updater } = fixture(); updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('error', new Error('offline')); });
+    await expect(service.remoteUpdate(none)).rejects.toMatchObject({ code: 'UPDATE_FAILED' }); expect(service.status().phase).toBe('error');
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import GridLayout, { type Layout } from 'react-grid-layout';
 import { arrangeLinked, loadPlaces, ROW_HEIGHT, savePlaces } from '../../state/linked-layout';
-import { CircleAlert, Download, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, Settings2, Square, X } from 'lucide-react';
+import { CircleAlert, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, Settings2, Square, X } from 'lucide-react';
 import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedComputer, RemoteChannel } from '../../../shared/remote';
 import type { ChatRequest } from '../../../shared/chat';
 import { TranscriptView } from '../chat/TranscriptView';
@@ -14,41 +14,24 @@ import { CHANNEL_STATES } from '../../state/channel-state';
 import { LinkedScreen } from './LinkedScreen';
 import { LinkedHistory } from './LinkedHistory';
 import { LinkedSettings } from './LinkedSettings';
+import { useTraceControls } from './LinkedTraceControls';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 
 /**
- * Restart and install on another computer, after asking: Trace there saves its workspace, installs the latest version
- * and restarts (a Mac that cannot update itself puts the old version back if the new one does not start).
- */
-function UpdateThere({ computer }: { computer: LinkedComputer }) {
-  const [confirm, setConfirm] = useState(false); const [busy, setBusy] = useState(false); const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
-  async function update() {
-    setConfirm(false); setBusy(true); setNote(null);
-    try { setNote({ text: (await workbench<{ message: string }>({ action: 'linked-update', id: computer.id })).message, error: false }); }
-    catch (error) { setNote({ text: (error as Error).message, error: true }); }
-    finally { setBusy(false); }
-  }
-  return <>
-    {confirm ? <span className="linked-update-confirm">Restart Trace on {computer.name} to install the latest version?<button className="tr-detail-button stop" onClick={() => void update()}><span className="tr-detail-label">Restart and install</span></button><button className="tr-detail-button" onClick={() => setConfirm(false)}><span className="tr-detail-label">Cancel</span></button></span>
-      : <button className="tr-detail-button" disabled={busy || !computer.connected} title={`Install the latest Trace on ${computer.name} and restart it there`} onClick={() => setConfirm(true)}>{busy ? <LoaderCircle size={13} className="spin" /> : <Download size={13} className="tr-detail-icon" />}<span className="tr-detail-label">{busy ? 'Updating' : 'Update'}</span></button>}
-    {note && <span className={note.error ? 'error-message' : 'muted'} role="status">{note.text}</span>}
-  </>;
-}
-
-/**
- * Trace closed on that computer: its screen service (Windows, Share this screen) starts it in the tray, and the link
- * connects by itself. What went wrong, or what to do instead (a Mac, sharing off, asleep), is said beside the button.
+ * Trace closed on that computer: its start service (Let my other computers start Trace here: Windows' screen service, a
+ * Mac's LaunchAgent) starts it in the tray, and the link connects by itself. What went wrong, or what to do instead
+ * (the setting off, a Trace there from 1.60 or before, asleep), is said beside the button.
  */
 function OpenTraceThere({ computer }: { computer: LinkedComputer }) {
   const [busy, setBusy] = useState(false); const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   async function open() {
     setBusy(true); setNote(null);
-    try { await workbench({ action: 'linked-open-trace', id: computer.id }); setNote({ text: `Opening Trace on ${computer.name}. It connects here by itself in a moment.`, error: false }); }
+    try { await workbench({ action: 'linked-open-trace', id: computer.id }); setNote({ text: `Starting Trace on ${computer.name}. It connects here by itself in a moment.`, error: false }); }
     catch (error) { setNote({ text: (error as Error).message, error: true }); }
     finally { setBusy(false); }
   }
   return <>
-    <button className="button primary" disabled={busy} title={`Start Trace on ${computer.name} in its tray, through its screen sharing service`} onClick={() => void open()}>{busy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Play aria-hidden="true" />}Open Trace on {computer.name}</button>
+    <button className="button primary" disabled={busy} title={`Start Trace on ${computer.name} in its tray (or menu bar)`} onClick={() => void open()}>{busy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Play aria-hidden="true" />}Start Trace on {computer.name}</button>
     {note && <p className={note.error ? 'error-message' : 'muted'} role="status">{note.text}</p>}
   </>;
 }
@@ -154,15 +137,18 @@ export function LinkedComputerView() {
   useEffect(() => { if (computer?.connected) void workbench({ action: 'linked-watch', id: computer.id }).catch(() => {}); }, [computer?.id, computer?.connected, runs]);
   // Leaving the tab stops the other computer's live output reaching this window (phones still get it).
   useEffect(() => { const id = computer?.id; return () => { useLinkedStore.setState({ addError: '' }); if (id) void workbench({ action: 'linked-unwatch', id }).catch(() => {}); }; }, [computer?.id]);
+  // Restart and Update in the header, and what they did under it.
+  const trace = useTraceControls(computer);
   if (!computer) return <section className="linked-computer"><div className="ui-empty linked-empty"><MonitorOff aria-hidden="true" /><h3>That computer is no longer linked</h3><p>Open Settings → Other computers.</p></div></section>;
   return <section className="linked-computer" aria-labelledby="linked-computer-title">
     <header className="linked-computer-head"><h1 id="linked-computer-title"><Monitor size={16} aria-hidden="true" />{computer.name}</h1>
       <span className={`linked-computer-status ${!computer.connected && computer.error ? 'off' : ''}`}>{computer.connected ? `${computer.channels.length} ${computer.channels.length === 1 ? 'channel' : 'channels'}` : computer.error ?? 'Connecting…'}</span>
       <span className="tr-spacer" />
-      <UpdateThere computer={computer} />
+      {trace.buttons}
       <button className="tr-detail-button" aria-pressed={showHistory} disabled={!computer.connected && !showHistory} title={`${computer.name}'s Claude Code, Codex and Gemini conversations, to resume there`} onClick={() => { setScreenOf(null); setHistoryOf(showHistory ? null : computer.id); }}><History size={13} className="tr-detail-icon" /><span className="tr-detail-label">{showHistory ? 'Channels' : 'History'}</span></button>
       {/* Its own screen-sharing server answers even while Trace there is closed. */}
       <button className="tr-detail-button" aria-pressed={showScreen} title={`Show and control ${computer.name}'s screen (macOS Screen Sharing)`} onClick={() => { setHistoryOf(null); setScreenOf(showScreen ? null : computer.id); }}><MonitorPlay size={13} className="tr-detail-icon" /><span className="tr-detail-label">{showScreen ? 'Channels' : 'Screen'}</span></button></header>
+    {trace.line}
     {addError && <div className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{addError}</span><button className="icon-button small" aria-label="Dismiss this notice" onClick={() => useLinkedStore.setState({ addError: '' })}><X /></button></div>}
     {showScreen ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setScreenOf(null)} /> : showHistory ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setHistoryOf(null)} /> : <>
       {computer.connected && !computer.channels.length && <div className="ui-empty linked-empty"><Monitor aria-hidden="true" /><h3>No channels on {computer.name}</h3><p>Add one with + Channel.</p></div>}

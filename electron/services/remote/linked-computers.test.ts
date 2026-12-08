@@ -122,11 +122,33 @@ describe('linked computers', () => {
     answer(200, { ok: true }); await mac.openTrace(PC);
     expect(asked[0].url).toBe(new URL('api/screen/open-trace', pc.url).toString()); expect(asked[0].auth).toMatch(/^Bearer [A-Za-z0-9_-]{43}$/);
     // Nothing answers there (a Mac, sharing off, asleep), an older Trace, a refusal with its reason, a removed link.
-    answer(502, {}); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'OPEN_UNAVAILABLE', message: expect.stringContaining('Share this screen') });
+    answer(502, {}); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'OPEN_UNAVAILABLE', message: expect.stringContaining('Let my other computers start Trace here') });
     answer(404, { error: 'Not found.' }); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'LINK_OLD' });
     answer(403, { error: 'Share this screen is off on Obsidian-Halo, so Trace can\'t be opened from here.' }); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'OPEN_REFUSED', message: expect.stringContaining('Share this screen is off') });
     answer(401, {}); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'LINK_REVOKED' });
     (mac as unknown as { fetcher: unknown }).fetcher = async () => { throw new TypeError('fetch failed'); }; await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'LINK_UNREACHABLE' });
+  });
+  it('restarts and updates Trace there, checks what comes back, and falls back to the older Update', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const asked: { path: string; body?: string }[] = []; const routes: Record<string, { status: number; body: unknown }> = {};
+    (mac as unknown as { fetcher: unknown }).fetcher = async (input: string | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname; asked.push({ path, ...(init?.body ? { body: String(init.body) } : {}) });
+      const route = routes[path] ?? { status: 404, body: { error: 'Not found.' } }; return new Response(JSON.stringify(route.body), { status: route.status });
+    };
+    const status = { version: '1.61.0', platform: 'darwin', running: 1, kept: 1, update: { phase: 'idle', availableVersion: null, progress: null, message: 'Ready.', canUpdate: true, note: null } };
+    routes['/api/trace-status'] = { status: 200, body: { ...status, extra: 'dropped' } }; expect(await mac.traceStatus(PC)).toEqual(status);
+    routes['/api/trace-status'] = { status: 200, body: { ...status, running: -1 } }; await expect(mac.traceStatus(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    routes['/api/trace-restart'] = { status: 200, body: { message: 'Restarting Trace there.' } }; expect(await mac.restart(PC)).toEqual({ message: 'Restarting Trace there.' });
+    routes['/api/trace-update'] = { status: 200, body: { state: 'refused', reason: 'kept', version: '1.62.0', message: 'Kept.' } }; expect(await mac.traceUpdate(PC)).toMatchObject({ state: 'refused', reason: 'kept' });
+    await mac.traceUpdate(PC, true); expect(asked.filter((item) => item.path === '/api/trace-update').map((item) => item.body)).toEqual(['{}', '{"stopKept":true}']);
+    routes['/api/trace-update'] = { status: 200, body: { state: 'rebooting', version: null, message: 'x' } }; await expect(mac.traceUpdate(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // A Trace there from 1.60 or before: no status (null), no restart, and the older Update, which answers once it has downloaded.
+    for (const path of ['/api/trace-status', '/api/trace-restart', '/api/trace-update']) delete routes[path];
+    expect(await mac.traceStatus(PC)).toBeNull(); await expect(mac.restart(PC)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to restart it from here.' });
+    routes['/api/update'] = { status: 200, body: { message: 'Installing Trace 1.61.0 there.' } }; expect(await mac.traceUpdate(PC)).toEqual({ state: 'installing', version: null, message: 'Installing Trace 1.61.0 there.' });
+    routes['/api/trace-restart'] = { status: 409, body: { error: 'Something is running there.' } }; await expect(mac.restart(PC)).rejects.toMatchObject({ code: 'LINK_FAILED', message: 'Something is running there.' });
   });
   it('connects again at once when this computer wakes from sleep (1.35.1)', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
