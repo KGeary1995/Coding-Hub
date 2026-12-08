@@ -75,7 +75,7 @@ import { Drafts, type MessageDelivery } from './services/cli/drafts';
 import { EventHooks } from './services/workbench/event-hooks';
 import { AutoChecks } from './services/workbench/auto-checks';
 import { claudeLookOnlyRules, claudeMemoryRules, geminiSafeSettings, LOOK_ONLY_TOOLS, safeActionRules } from '../shared/safe-actions';
-import { TurnGate, TurnSnapshots } from './services/repository/turn-snapshots';
+import { heldInput as heldFailure, TurnGate, TurnSnapshots } from './services/repository/turn-snapshots';
 import { PreviewOffers } from './services/workbench/preview-offers';
 import { AppPreview } from './services/workbench/app-preview';
 import { EditorBridge, installVSCodeExtension, vscodeStatus } from './services/editor/editor-bridge';
@@ -336,11 +336,8 @@ const turnGate = new TurnGate({
   notStarted: (sessionId) => turnSnapshots.turnNotStarted(sessionId),
   problem: (kind) => hostHealth?.record(kind === 'slow' ? 'turn-snapshot-slow' : 'turn-snapshot-failed'),
 });
-/**
- * Keys that waited behind the turn gate: a failure there (the run ended meanwhile: STALE_SESSION) is still the sender's,
- * so the window or phone is not told they went in (and does not take them as an answer). Undefined when they went at once.
- */
-const heldInput = (held: void | Promise<void>) => held instanceof Promise ? held.catch((error: unknown) => { hostHealth?.record('held-input-failed'); throw error; }) : undefined;
+/** heldInput (turn-snapshots.ts), its failure kept in the health record. */
+const heldInput = (held: void | Promise<void>) => heldFailure(held, () => { hostHealth?.record('held-input-failed'); });
 /** Chat requests that start a turn. */
 const startsTurn = (request: unknown) => { const action = (request as { action?: unknown } | null)?.action; return action === 'send' || action === 'table-send'; };
 /** Passes an agent channel's start and turn ends to the automatic checks and Undo last turn, by its folder; a seat's turn counts only as its table's. */
