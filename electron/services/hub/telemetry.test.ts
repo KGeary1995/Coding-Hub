@@ -419,6 +419,19 @@ describe('Codex runs', () => {
       vi.advanceTimersByTime(60000); expect(looks() - first).toBeLessThanOrEqual(13);
     } finally { telemetry.close(); }
   });
+  it('end incomplete, not as zero tokens, when their rollouts are never told apart; a run that wrote none is not', async () => {
+    vi.useFakeTimers(); const { root, home } = setup(); const a = codexRun(); const b = { ...codexRun(), cwd: a.cwd }; const quiet = { ...codexRun(), cwd: '/elsewhere' }; const now = new Date();
+    const folder = path.join(root, 'codex', 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')); fs.mkdirSync(folder, { recursive: true });
+    const meta = (id: string) => JSON.stringify({ timestamp: new Date().toISOString(), type: 'session_meta', payload: { id, timestamp: new Date().toISOString(), cwd: a.cwd } }) + '\n';
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      telemetry.start(a, codex as never); telemetry.start(b, codex as never); telemetry.start(quiet, codex as never);
+      for (const id of [randomUUID(), randomUUID()]) fs.writeFileSync(path.join(folder, `rollout-${id}.jsonl`), meta(id) + codexTotal(1000, 100));
+      vi.advanceTimersByTime(750); await telemetry.end(a.runId); await telemetry.end(b.runId); await telemetry.end(quiet.runId);
+      expect(telemetry.runUsage(a.runId)).toMatchObject({ input: 0, incomplete: true }); expect(telemetry.runUsage(b.runId)).toMatchObject({ incomplete: true });
+      expect(telemetry.runUsage(quiet.runId)?.incomplete).toBeUndefined();
+    } finally { telemetry.close(); }
+  });
   it('leave no log folder behind after a restart', async () => {
     const { root, home } = setup(); const telemetryRoot = path.join(root, 'telemetry'); const left = path.join(telemetryRoot, randomUUID()); fs.mkdirSync(left, { recursive: true }); fs.writeFileSync(path.join(left, 'codex-tui.log'), 'x');
     const other = path.join(telemetryRoot, 'keep'); fs.mkdirSync(other);

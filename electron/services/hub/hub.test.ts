@@ -296,6 +296,18 @@ describe('structured telemetry', () => {
       expect(telemetry.backfillDays([home])).toBe(0);
     } finally { telemetry.close(); vi.useRealTimers(); }
   });
+  it('tries the day backfill again at the next start when no Claude home could be read', async () => {
+    vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const reply = (id: string, at?: string) => JSON.stringify({ type: 'assistant', ...(at ? { timestamp: at } : {}), message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 90 } } }) + '\n';
+      fs.writeFileSync(file, reply('only'));
+      telemetry.start(run, { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }); vi.advanceTimersByTime(750); await telemetry.end(run.runId);
+      fs.writeFileSync(file, reply('only', new Date(2026, 9, 26, 12).toISOString()));
+      expect(telemetry.backfillDays([path.join(root, 'offline')])).toBe(0);
+      expect(telemetry.backfillDays([home])).toBe(1); expect(telemetry.runUsage(run.runId)!.days).toEqual({ '2026-10-26': { tokens: 100, cost: null } });
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
   it('hands over a short run’s transcript found only by the last read, for its memory summary', async () => {
     vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
     const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
@@ -534,7 +546,7 @@ it('never guesses a rollout after overlapping same-directory Codex runs exit', (
  const a={runId:randomUUID(),sessionId:'a',engine:'codex' as const,cwd:project,pid:1};const b={...a,runId:randomUUID(),sessionId:'b'};const id=randomUUID();
  try {telemetry.start(a,{engine:'codex',model:'',reasoningEffort:null});telemetry.start(b,{engine:'codex',model:'',reasoningEffort:null});
  fs.writeFileSync(path.join(folder,`rollout-${id}.jsonl`),JSON.stringify({type:'session_meta',timestamp:now.toISOString(),payload:{id,cwd:project}})+'\n'+JSON.stringify({type:'event_msg',payload:{type:'token_count',info:{total_token_usage:{input_tokens:500,output_tokens:200}}}})+'\n');
- telemetry.end(a.runId);telemetry.end(b.runId);expect(telemetry.list()).toEqual([]);
+ telemetry.end(a.runId);telemetry.end(b.runId);expect(telemetry.list().map((r)=>[r.input,r.output,r.incomplete])).toEqual([[0,0,true],[0,0,true]]);
  }finally{telemetry.close();}
 });
 describe('telemetry regressions', () => {
@@ -647,5 +659,22 @@ describe('a project full of notes', () => {
     const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 2);
     memory.import(note('Open item: one', 1)); memory.import(note('Decision: two', 2));
     expect(() => memory.import(note('A handoff', 3))).toThrow(/Resolve or retire/);
+  });
+  it('still lists a project past its limit, and says how to bring it back when it is opened', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
+    for (const [title, minute] of [['One', 1], ['Two', 2], ['Three', 3], ['Four', 4]] as const) { const each = note(title, minute); fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each)); }
+    memory.write('other', 'Other', 'Body', 'human');
+    expect((await memory.projectsLater()).map((item) => [item.key, item.notes]).sort()).toEqual([['full', 4], ['other', 1]]);
+    await expect(memory.listLater('full')).rejects.toThrow(/Save a handoff to it/);
+    memory.write('full', 'Five', 'Body', 'human'); fs.utimesSync(dir, new Date(), new Date(Date.now() + 5000));
+    expect((await memory.projectsLater()).find((item) => item.key === 'full')?.notes).toBe(3);
+  });
+  it('moves no handoff to the archive when too few can move to take the note', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
+    // Past its limit by one, with a single handoff: the next note needs two places and only one can be made.
+    const handoff = note('Only handoff', 1);
+    for (const each of [handoff, note('Open item: one', 2), note('Open item: two', 3), note('Decision: three', 4)]) fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each));
+    expect(() => memory.write('full', 'Refused', 'Body', 'human')).toThrow(/Resolve or retire/);
+    expect((await memory.listing('full')).archived.size).toBe(0); expect(fs.existsSync(path.join(dir, handoff.id + '.json'))).toBe(true);
   });
 });

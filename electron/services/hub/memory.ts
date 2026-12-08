@@ -40,11 +40,21 @@ export class MemoryService {
       if (!entry.isDirectory() || !projectSchema.safeParse(entry.name).success) continue;
       try {
         const stamp = (await fs.promises.stat(path.join(this.root, entry.name))).mtimeMs; let known = this.counted.get(entry.name);
-        if (known?.stamp !== stamp) { const notes = await this.listLater(entry.name); known = { stamp, notes: notes.length, latest: notes[0]?.createdAt ?? '' }; this.counted.set(entry.name, known); }
+        if (known?.stamp !== stamp) { known = { stamp, ...await this.countLater(entry.name, stamp) }; this.counted.set(entry.name, known); }
         if (known.notes) out.push({ key: entry.name, notes: known.notes, latest: known.latest });
       } catch { /* Skipped. */ }
     }
     return out.sort((a, b) => b.latest.localeCompare(a.latest)).slice(0, 200);
+  }
+  /**
+   * A project's count and newest date. One past its limit is not read (listLater refuses it) but still listed, by its
+   * files and its folder's time, so it can be picked and the next note written to it brings it back under the limit.
+   */
+  private async countLater(project: string, stamp: number): Promise<{ notes: number; latest: string }> {
+    try { const notes = await this.listLater(project); return { notes: notes.length, latest: notes[0]?.createdAt ?? '' }; }
+    catch (error) { if ((error as HubError).code !== 'MEMORY_LIMIT') throw error; }
+    const files = (await fs.promises.readdir(path.join(this.root, project), { withFileTypes: true })).filter((e) => e.isFile() && NOTE_FILE.test(e.name));
+    return { notes: files.length, latest: new Date(stamp).toISOString() };
   }
   /** checkRoot() without holding the process on a slow folder such as Google Drive (lstat does not follow a link, so a linked root is no directory here). */
   private async checkRootLater() { if (!(await fs.promises.lstat(this.root)).isDirectory()) throw new HubError('MEMORY_PATH', 'Memory storage must be a real folder, not a symbolic link.'); }
@@ -87,16 +97,17 @@ export class MemoryService {
    */
   private makeRoom(project: string, dir: string, count: number) {
     const oldest = this.read(project, false).filter((note) => !isItemNote(note)).slice(-count);
-    if (oldest.length) fs.mkdirSync(path.join(dir, ARCHIVE), { recursive: true, mode: 0o700 });
-    for (const note of oldest) fs.renameSync(path.join(dir, note.id + '.json'), path.join(dir, ARCHIVE, note.id + '.json'));
+    // Checked before any move: a write refused anyway must not archive handoffs for nothing.
     if (oldest.length < count) throw new HubError('MEMORY_LIMIT', this.fullMessage());
+    fs.mkdirSync(path.join(dir, ARCHIVE), { recursive: true, mode: 0o700 });
+    for (const note of oldest) fs.renameSync(path.join(dir, note.id + '.json'), path.join(dir, ARCHIVE, note.id + '.json'));
   }
   list(project: string): MemoryNote[] { return this.read(project, true); }
   /** list(); `limited` false also reads a project past its limit, for making room in it. */
   private read(project: string, limited: boolean): MemoryNote[] {
     const dir = this.directory(project); if (!fs.existsSync(dir)) return [];
     const files = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && /^[0-9a-f-]{36}\.json$/.test(e.name));
-    if (limited && files.length > this.limit) throw new HubError('MEMORY_LIMIT', `This project exceeds ${this.limit.toLocaleString('en-US')} notes.`);
+    if (limited && files.length > this.limit) throw new HubError('MEMORY_LIMIT', this.overMessage());
     const notes: MemoryNote[] = [];
     // Invalid records are preserved, never executed. A file locked or archived since the listing is left out, as listLater does.
     for (const file of files) {
@@ -112,7 +123,7 @@ export class MemoryService {
     const dir = await this.directoryLater(project); let entries: fs.Dirent[];
     try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
     const ids = entries.filter((e) => e.isFile() && NOTE_FILE.test(e.name)).map((e) => e.name.slice(0, -5));
-    if (limited && ids.length > this.limit) throw new HubError('MEMORY_LIMIT', `This project exceeds ${this.limit.toLocaleString('en-US')} notes.`);
+    if (limited && ids.length > this.limit) throw new HubError('MEMORY_LIMIT', this.overMessage());
     return [...(await this.notesLater(project, ids, 32)).values()].filter((note): note is MemoryNote => note !== null).sort(newestFirst);
   }
   import(input: unknown): boolean {
@@ -176,6 +187,8 @@ export class MemoryService {
     for (const note of oldest) await fs.promises.rename(path.join(dir, note.id + '.json'), path.join(dir, ARCHIVE, note.id + '.json'));
     return oldest.length;
   }
+  /** Why a project past its limit is not read, and what brings it back: write() and import() make room in it. */
+  private overMessage() { return `This project exceeds ${this.limit.toLocaleString('en-US')} notes, so Trace does not read them. Save a handoff to it: its oldest handoffs move to the archive and its notes show again.`; }
   private fullMessage() { return `This project holds ${this.limit.toLocaleString('en-US')} notes and none can move to its archive: they are open items, decisions or files Trace cannot read. Resolve or retire some open items before adding more.`; }
   write(project: string, title: string, content: string, author: MemoryNote['author'], supersedes?: string): MemoryNote { if (supersedes && !this.note(project, supersedes)) throw new HubError('MEMORY_REVISION', 'The original handoff is unavailable. Refresh before saving a revision.'); const note = noteSchema.parse({ id: randomUUID(), project, title, content, author, createdAt: new Date().toISOString(), ...(supersedes ? { supersedes } : {}) }); this.import(note); return note; }
   install(directory: string, project: string, server: string, executable: string) {
