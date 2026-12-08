@@ -498,6 +498,27 @@ describe('Chat channels', () => {
     await until(() => chats.some((chat) => chat.event.type === 'done'));
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('ends a bot routine’s cap with its run: a chat stopped mid-routine starts again at the person’s level', async () => {
+    const chats: ChatEnvelope[] = []; const written: string[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: (file, args, options) => { const child = spawnChatProcess(file, args, options); const write = child.write.bind(child); child.write = (data: string) => { written.push(data); write(data); }; return child; } });
+    managers.push(manager);
+    const base = chatRequest('chat-routine-stopped'); const full = { ...base, config: { ...base.config, permissions: 'full' as const } };
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    const modes = () => written.flatMap((line) => line.split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { type: string; request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : line.type === 'user' ? ['message'] : []);
+    const first = await manager.start(1, full);
+    // The routine's turn waits on an approval when the chat is stopped: it never ends with a done.
+    manager.capTurn(first.sessionId, 'ask', '[Routine "Check" · webhook]');
+    manager.chat(1, { action: 'send', sessionId: first.sessionId, runId: first.runId, text: '[Routine "Check" · webhook]\n\nwrite the report', images: [] });
+    await until(() => chats.some((chat) => chat.event.type === 'permission'));
+    await manager.stop(1, { sessionId: first.sessionId, runId: first.runId });
+    written.length = 0; chats.length = 0;
+    const second = await manager.start(1, full);
+    manager.chat(1, { action: 'send', sessionId: second.sessionId, runId: second.runId, text: 'thanks', images: [] });
+    expect(modes()).toEqual(['message']); expect(chats.some((chat) => chat.event.type === 'notice' && /bot routine/.test(chat.event.text))).toBe(false);
+    await until(() => chats.some((chat) => chat.event.type === 'done'));
+    await manager.stop(1, { sessionId: second.sessionId, runId: second.runId });
+  });
   it('starts a side chat on a copy of the conversation, in plan mode, declining edits, and never lists it to go on after a restart', async () => {
     const chats: ChatEnvelope[] = []; let launched: string[] = []; const written: string[] = [];
     const forking = () => { const engine = chatEngine(); engine.info = { ...engine.info, supportsResume: true, supportsFork: true, supportsSessionId: true }; return engine; };

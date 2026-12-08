@@ -242,9 +242,10 @@ export class PtyManager {
   /**
    * Bot routine turns (docs/bots.md, section 7): every message sent to the chat from when a routine's message is asked
    * for runs at no more than the routine level, until the turn of the message that holds `marker` (its first line)
-   * ends, or the cap lapses unsent. The chat then goes back to the person's level.
+   * ends, or the cap lapses unsent. The chat then goes back to the person's level. `runId`: the run that took that
+   * message; if it ends first (Stop, a crash, a restart), so does the cap, or it would hold the person's next turn (finish).
    */
-  private caps = new Map<string, { level: PermissionLevel; marker: string; until: number; sent: boolean }>();
+  private caps = new Map<string, { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string }>();
   /**
    * Chats' output held while thumbnails are drawn (said, a resumed history), which yields between images: what the agents
    * say meanwhile goes out after the message or history it answers, in the order it came.
@@ -742,7 +743,7 @@ export class PtyManager {
     const id = run.session.sessionId; const cap = this.caps.get(id);
     if (cap && !cap.sent && Date.now() > cap.until) this.caps.delete(id);
     const live = this.caps.get(id); if (!live || !run.chat) { if (run.restoreLevel !== undefined && !run.turnOpen) this.restoreLevel(run); return; }
-    if (text.includes(live.marker)) live.sent = true;
+    if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
     run.restoreLevel ??= current; run.chat.setPermissions(live.level);
     this.tell(run, `This turn is a bot routine's: it runs at ${LEVEL_WORDS[live.level]}, the level the bot's routines may use. The chat goes back to ${LEVEL_WORDS[run.restoreLevel]} when it ends.`);
@@ -1133,6 +1134,7 @@ export class PtyManager {
     if (run.chat) { try { this.tables.ended(run.session.runId); } catch { /* The table is gone with it. */ } try { this.chains.ended(run.session.runId); } catch { /* The table is gone with it. */ } }
     this.flush(run);
     if (this.runs.get(run.session.sessionId) === run) this.runs.delete(run.session.sessionId);
+    const cap = this.caps.get(run.session.sessionId); if (cap?.sent && cap.runId === run.session.runId) this.caps.delete(run.session.sessionId);
     const tail = exitTail(run.outputTail);
     // On POSIX a signalled exit reports code 0 plus the signal (OOM kill, crash); that is still a failure.
     const failed = (exitCode !== 0 || Boolean(signal)) && !run.stopping;
