@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startsHiddenAfterUpdate, UpdateService, updatesEnabled } from './update-service';
+import { noteHiddenStart, startsHiddenAfterUpdate, UpdateService, updatesEnabled } from './update-service';
 
 const directories: string[] = [];
 class FakeUpdater extends EventEmitter {
@@ -307,6 +307,21 @@ describe('an update another computer asks for (after 1.63.1)', () => {
     const first = other.service.execute({ action: 'check' }); expect(await other.service.remoteUpdate(none)).toMatchObject({ state: 'checking' });
     done(); await first; await other.service.execute({ action: 'check' }); await other.service.execute({ action: 'download' }); await vi.advanceTimersByTimeAsync(0);
     expect(other.prepareRestart).not.toHaveBeenCalled(); expect(other.service.status().phase).toBe('ready');
+  });
+  it('comes back as it was, on Windows and on a Mac: hidden when noted so, and Squirrel on a Mac starts Trace again', async () => {
+    for (const platform of ['win32', 'darwin']) {
+      vi.useFakeTimers(); const { service, updater, dependencies, directory } = fixture(true, platform);
+      // main.ts notes a hidden start when the window was not showing (remoteInstalling); here, as it would.
+      Object.assign(dependencies, { remoteInstalling: (_from: string, version: string | null) => noteHiddenStart(directory, version) });
+      await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+      // A Mac's install on quit turned Squirrel's restart off earlier (and its quit was called off).
+      updater.autoRunAppAfterInstall = false;
+      expect(await service.remoteUpdate(() => null, false, 'Laptop')).toMatchObject({ state: 'installing' }); await vi.advanceTimersByTimeAsync(1500);
+      expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(false, true); expect(updater.autoRunAppAfterInstall).toBe(true);
+      // The Trace that starts on that version starts hidden in the tray, as after Restart; once.
+      expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(true); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
+      vi.useRealTimers();
+    }
   });
   it('refuses a copy that cannot update itself, and says when it could not check', async () => {
     expect(await fixture(false).service.remoteUpdate(none)).toMatchObject({ state: 'refused', reason: 'manual', message: 'Installed Windows edition required.' });

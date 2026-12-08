@@ -44,7 +44,7 @@ import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
 import { WorktreeSetup } from './services/repository/worktree-setup';
 import { autoUpdater } from 'electron-updater';
-import { startsHiddenAfterUpdate, UpdateService, updatesEnabled } from './services/updates/update-service';
+import { noteHiddenStart, startsHiddenAfterUpdate, UpdateService, updatesEnabled } from './services/updates/update-service';
 import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -817,7 +817,7 @@ async function macScriptUpdate(from: string): Promise<{ current: boolean; versio
   // Only new jobs are refused while the script downloads: Settings, usage and the status bar keep working.
   scriptUpdate = true; let script: unknown;
   // Noted first: the script quits Trace once the new version is in place. One that gives up leaves the note to age out.
-  saveControlNote(storageRoot, 'update', from, version);
+  remoteInstalling(from, version);
   try { script = startMacUpdate(storageRoot, version, REMOTE_PORT, release.sha512); } catch (error) { scriptUpdate = false; dropControlNote(storageRoot); throw error; }
   // A script that gives up (download or checksum failed) leaves Trace running: jobs can start again once it exits, or
   // after 15 minutes when Trace cannot see it exit.
@@ -853,7 +853,17 @@ async function remoteRestart(from: string): Promise<{ message: string; quit: () 
   const resume = preference((saved) => saved.resumeOnStart !== false, true);
   const message = ['Restarting Trace there; it is back in a few seconds.', gate.kept ? `${count(gate.kept)} keep running.` : '', others > 0 ? `${count(others)} stop${resume ? ' and start again on their conversations' : ''}.` : ''].filter(Boolean).join(' ');
   // Noted for the Trace that starts again (a quit called off removes it, quitAborted).
-  return { message, quit: () => { if (quitting) return; restartAfterQuit = { hidden: !(window && !window.isDestroyed() && window.isVisible()) }; saveControlNote(storageRoot, 'restart', from); app.quit(); } };
+  return { message, quit: () => { if (quitting) return; restartAfterQuit = { hidden: !windowShowing() }; saveControlNote(storageRoot, 'restart', from); app.quit(); } };
+}
+/** Whether Trace's window is showing now: Restart and Update from another computer bring Trace back as it was. */
+function windowShowing() { return Boolean(window && !window.isDestroyed() && window.isVisible()); }
+/**
+ * An update another computer asked for is installing (`version`): who asked, for the notice, and, with the window not
+ * showing, a start hidden in the tray, as Restart does (startsHiddenAfterUpdate; the installer or Squirrel starts Trace).
+ */
+function remoteInstalling(from: string, version: string | null) {
+  saveControlNote(storageRoot, 'update', from, version);
+  if (!windowShowing()) try { noteHiddenStart(storageRoot, version); } catch { hostHealth?.record('hidden-start-note-failed'); }
 }
 /** This Trace for a linked computer's Restart and Update (GET /api/trace-status). */
 function traceStatus(): LinkedTraceStatus {
@@ -1833,7 +1843,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     publish: (status) => { sendToRenderer(IPC_CHANNELS.updateStatus, status); },
     hasSessions: () => busyJobs(),
     installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); },
-    remoteInstalling: (from, version) => saveControlNote(storageRoot, 'update', from, version),
+    remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
       const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}` });
       if (answer.response !== 0) return false;

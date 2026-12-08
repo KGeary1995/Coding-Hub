@@ -115,6 +115,13 @@ export class UpdateService {
     if (this.state.phase === 'available') { setTimeout(() => void this.execute({ action: 'download' }).catch(() => {}), 0); return; }
     this.asked = null; if (this.state.phase === 'ready') setTimeout(() => void this.installAsked(asked), 0);
   }
+  /**
+   * Installs an update another computer asked for and starts Trace again: noted first (remoteInstalling, who asked and
+   * whether to start hidden). On a Mac, Squirrel starts it again only with autoRunAppAfterInstall, which quitting turns off.
+   */
+  private remoteQuitAndInstall(from: string, version: string | null) {
+    this.dependencies.remoteInstalling?.(from, version); this.dependencies.updater.autoRunAppAfterInstall = true; this.dependencies.updater.quitAndInstall(false, true);
+  }
   /** An update another computer asked for, to install once downloaded: its rules, read again then (remote-update.ts). */
   private asked: Asked | null = null;
   /** Restart to install, or the older update from a linked computer, is under way and installs by itself: nothing is asked beside it. */
@@ -129,7 +136,7 @@ export class UpdateService {
     catch (error) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${error instanceof HubError ? error.message : 'it could not get ready to restart.'}`; return { state: 'refused', reason: 'saving', version, message: this.note }; }
     this.note = null; this.set({ phase: 'installing', message: 'Restarting to install the update…' });
     // After the answer has gone; a throw here would otherwise leave Trace refusing everything as 'restarting'.
-    setTimeout(() => { try { this.dependencies.remoteInstalling?.(asked.from, version); this.dependencies.updater.quitAndInstall(false, true); } catch { this.fail(); } }, 1500);
+    setTimeout(() => { try { this.remoteQuitAndInstall(asked.from, version); } catch { this.fail(); } }, 1500);
     return { state: 'installing', version, message: `Installing Trace ${version ?? 'update'} there. It restarts and is back in about a minute.` };
   }
   /**
@@ -179,9 +186,8 @@ export class UpdateService {
     if (this.windows) {
       const updater = this.dependencies.updater; updater.autoInstallOnAppQuit = install && !relaunch; if (!install || !relaunch) return false;
       // Silent with --force-run: the installer starts Trace once done. It passes only --updated, so a note says to start hidden.
-      const note = path.join(this.dependencies.storageDirectory, HIDDEN_START_FILE);
-      try { writeFileSync(note, JSON.stringify({ version: this.state.availableVersion, at: Date.now() }), { mode: 0o600 }); updater.quitAndInstall(true, true); }
-      catch { rmSync(note, { force: true }); /* Quits as usual; the update stays for the next quit or Restart and install. */ }
+      try { noteHiddenStart(this.dependencies.storageDirectory, this.state.availableVersion); updater.quitAndInstall(true, true); }
+      catch { rmSync(path.join(this.dependencies.storageDirectory, HIDDEN_START_FILE), { force: true }); /* Quits as usual; the update stays for the next quit or Restart and install. */ }
       return false;
     }
     if (!install || kept) return false;
@@ -249,7 +255,7 @@ export class UpdateService {
       const version = this.state.availableVersion;
       this.set({ phase: 'installing', message: 'Restarting to install the update…' });
       // A throw here would otherwise leave Trace refusing everything as 'restarting' until restarted by hand.
-      setTimeout(() => { try { this.dependencies.remoteInstalling?.(from, version); this.dependencies.updater.quitAndInstall(false, true); } catch { this.fail(); } }, 1500);
+      setTimeout(() => { try { this.remoteQuitAndInstall(from, version); } catch { this.fail(); } }, 1500);
       return `Installing Trace ${version ?? 'update'} there. It restarts and is back in about a minute.`;
     } catch (error) {
       if (error instanceof HubError) throw error;
@@ -310,8 +316,15 @@ export class UpdateService {
   }
 }
 
-/** Written as Windows installs an update on quit and starts Trace again (UpdateService.quitting); read once at the next start. */
+/**
+ * Written as Windows installs an update on quit and starts Trace again (UpdateService.quitting), or as an update another
+ * computer asked for installs while Trace's window was not showing (main.ts, either system); read once at the next start.
+ */
 const HIDDEN_START_FILE = 'update-start-hidden.json';
+/** The Trace that starts on `version` (the one installing) starts hidden in the tray (startsHiddenAfterUpdate). Throws if it cannot be written. */
+export function noteHiddenStart(storageDirectory: string, version: string | null, now = Date.now()) {
+  writeFileSync(path.join(storageDirectory, HIDDEN_START_FILE), JSON.stringify({ version, at: now }), { mode: 0o600 });
+}
 /**
  * Started by the installer after an update installed on quit (UpdateService.quitting): start hidden in the tray. Only on
  * the version that was being installed, within ten minutes, so a failed install does not hide the window of the Trace
