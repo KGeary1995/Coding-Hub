@@ -235,6 +235,16 @@ const LEVEL_RANK: Record<PermissionLevel, number> = { ask: 0, edits: 1, auto: 2,
 const LEVEL_WORDS: Record<PermissionLevel, string> = { ask: 'Ask', edits: 'Allow edits', auto: 'Auto', full: 'Full access' };
 /** How long a routine's cap waits for its message (a chat that must start first: sendWhenReady waits up to 2 minutes). */
 export const TURN_CAP_MS = 5 * 60_000;
+/**
+ * Whether a Round Table is at rest, so a routine's hold on it ends (settleTable): closed; a hierarchy stopped or needing
+ * the person (what they do next is their own); or idle with no message waiting and no task from Tasks still to start. A
+ * hierarchy's plan waiting for approval is not: approved, the routine's task goes on (build, review, fix, final review).
+ */
+export function atRest(table: RoundTableState | null) {
+  if (!table) return true; if (table.phase !== 'idle') return false;
+  const step = table.chain?.step; if (step === 'stopped' || step === 'needs-you') return true;
+  return step !== 'plan-review' && table.waiting === undefined && !table.chain?.nextTasks?.length;
+}
 function askMessage(event: Extract<ChatEvent, { type: 'permission' }>) { const asked = askedQuestions(event.toolName, event.input)?.[0]; return cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`); }
 
 export class PtyManager {
@@ -244,8 +254,10 @@ export class PtyManager {
    * for runs at no more than the routine level, until the turn of the message that holds `marker` (its first line)
    * ends, or the cap lapses unsent. The chat then goes back to the person's level. `runId`: the run that took that
    * message; if it ends first (Stop, a crash, a restart), so does the cap, or it would hold the person's next turn (finish).
+   * `table`: the lead run of a Round Table the routine's message went to (capSeats); such a cap holds, for the lead and every
+   * seat, until that table settles (settleTable), not until a turn ends or a time passes.
    */
-  private caps = new Map<string, { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string }>();
+  private caps = new Map<string, { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string }>();
   /**
    * Chats' output held while thumbnails are drawn (said, a resumed history), which yields between images: what the agents
    * say meanwhile goes out after the message or history it answers, in the order it came.
@@ -740,11 +752,14 @@ export class PtyManager {
    */
   capTurn(sessionId: string, level: PermissionLevel, marker: string, ms = TURN_CAP_MS) { this.caps.set(sessionId, { level, marker, until: Date.now() + ms, sent: false }); }
   /** The routine's message was not sent (the chat was held, or could not open): the chat goes back to the person's level. */
-  uncapTurn(sessionId: string) { this.caps.delete(sessionId); const run = this.runs.get(sessionId); if (run && !run.turnOpen) this.restoreLevel(run); }
+  uncapTurn(sessionId: string) {
+    const table = this.caps.get(sessionId)?.table; if (table) { this.settleTable(table); return; }
+    this.caps.delete(sessionId); const run = this.runs.get(sessionId); if (run && !run.turnOpen) this.restoreLevel(run);
+  }
   /** Before a message goes to a chat: at most the routine level while a routine's cap holds; the person's level again once it lapsed. */
   private capSend(run: ManagedRun, text: string) {
     const id = run.session.sessionId; const cap = this.caps.get(id);
-    if (cap && !cap.sent && Date.now() > cap.until) this.caps.delete(id);
+    if (cap && !cap.sent && !cap.table && Date.now() > cap.until) this.caps.delete(id);
     const live = this.caps.get(id); if (!live || !run.chat) { if (run.restoreLevel !== undefined && !run.turnOpen) this.restoreLevel(run); return; }
     if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
@@ -752,21 +767,35 @@ export class PtyManager {
     this.tell(run, `This turn is a bot routine's: it runs at ${LEVEL_WORDS[live.level]}, the level the bot's routines may use. The chat goes back to ${LEVEL_WORDS[run.restoreLevel]} when it ends.`);
   }
   /**
-   * A routine's message to a chat that leads a Round Table goes on to every seat: each seat's turn of it runs at no more
-   * than the routine level too (the table's send, through capSend), and ends its cap as the lead's does. A seat's own
-   * lower cap is kept.
+   * A routine's message to a chat that leads a Round Table goes on to every seat, and the table works on it over many
+   * turns (discussion rounds and the carry-out, a hierarchy's steps one seat at a time). So the cap holds for the lead and
+   * every seat, on each of their turns, until the table settles (settleTable). A seat's own lower cap is kept. True when
+   * this send started the hold, so a send that fails lifts it (and only then: an earlier routine's hold stays).
    */
   private capSeats(lead: ManagedRun, leadRunId: string) {
-    const cap = this.caps.get(lead.session.sessionId); if (!cap) return;
+    const cap = this.caps.get(lead.session.sessionId); if (!cap) return false;
+    const began = ![...this.caps.values()].some((other) => other.table === leadRunId); cap.table = leadRunId; cap.runId = leadRunId;
     for (const runId of (this.chains.has(leadRunId) ? this.chains : this.tables).seats(leadRunId)) {
       const seat = this.chatRun(runId); if (!seat || seat === lead) continue;
-      const own = this.caps.get(seat.session.sessionId); if (own && LEVEL_RANK[own.level] <= LEVEL_RANK[cap.level]) continue;
-      this.caps.set(seat.session.sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false });
+      const own = this.caps.get(seat.session.sessionId); if (own && own.table !== leadRunId && LEVEL_RANK[own.level] <= LEVEL_RANK[cap.level]) continue;
+      this.caps.set(seat.session.sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false, runId, table: leadRunId });
+    }
+    return began;
+  }
+  /**
+   * A table is at rest (tableHost emit: idle with nothing waiting, waiting for the person, or closed), or its routine's
+   * message did not go: every cap it holds ends, and each chat not in a turn goes back to the person's level (one in a
+   * turn does when that turn ends, turnCapEnded).
+   */
+  private settleTable(leadRunId: string) {
+    for (const [sessionId, cap] of [...this.caps]) {
+      if (cap.table !== leadRunId) continue; this.caps.delete(sessionId);
+      const run = this.runs.get(sessionId); if (run && !run.turnOpen && run.restoreLevel !== undefined) this.restoreLevel(run);
     }
   }
-  /** A chat's turn ended: the routine's own turn ends its cap, and with no cap left the chat goes back to the person's level. */
+  /** A chat's turn ended: the routine's own turn ends its cap (not a table's: settleTable), and with no cap left the chat goes back to the person's level. */
   private turnCapEnded(run: ManagedRun) {
-    const id = run.session.sessionId; if (this.caps.get(id)?.sent) this.caps.delete(id);
+    const id = run.session.sessionId; const cap = this.caps.get(id); if (cap?.sent && !cap.table) this.caps.delete(id);
     if (!this.caps.has(id) && run.restoreLevel !== undefined) this.restoreLevel(run);
   }
   private restoreLevel(run: ManagedRun) { const level = run.restoreLevel; run.restoreLevel = undefined; if (level !== undefined && run.chat && !run.finished) run.chat.setPermissions(level); }
@@ -967,8 +996,10 @@ export class PtyManager {
     }
     else if (request.action === 'table-send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
-      this.capSend(run, request.text); this.capSeats(run, request.runId);
-      if (this.chains.has(request.runId)) this.chains.send(request.runId, request.text, request.images); else this.tables.send(request.runId, request.text, request.images);
+      this.capSend(run, request.text); const began = this.capSeats(run, request.runId);
+      // Refused (a message already waiting, too long): the routine's message did not go, so its hold ends here too.
+      try { if (this.chains.has(request.runId)) this.chains.send(request.runId, request.text, request.images); else this.tables.send(request.runId, request.text, request.images); }
+      catch (error) { if (began) this.settleTable(request.runId); throw error; }
       this.said(owner, request, request.text, request.images, remote);
     }
     else if (request.action === 'table-handoff' || request.action === 'table-compact') {
@@ -1007,7 +1038,7 @@ export class PtyManager {
     answer: (runId, requestId, allow) => { this.chatRun(runId)?.chat?.answer(requestId, allow); },
     interrupt: (runId) => this.chatRun(runId)?.chat?.interrupt(),
     compact: (runId) => { const run = this.chatRun(runId); if (!run?.chat?.compact || run.turnOpen) return false; run.turnOpen = true; if (run.chat.compact() !== false) return true; run.turnOpen = false; return false; },
-    emit: (owner, envelope) => { try { this.dependencies.onChat?.(owner, envelope); } catch { this.dependencies.onEventError?.(); } },
+    emit: (owner, envelope) => { if (envelope.event.type === 'table' && atRest(envelope.event.table)) this.settleTable(envelope.runId); try { this.dependencies.onChat?.(owner, envelope); } catch { this.dependencies.onEventError?.(); } },
     stateOf: (cwd) => repositoryState(cwd),
   }; }
   private chatRun(runId: string) { const run = [...this.runs.values()].find((candidate) => candidate.session.runId === runId); return run && run.chat && !run.finished ? run : null; }
@@ -1150,7 +1181,8 @@ export class PtyManager {
     if (run.chat) { try { this.tables.ended(run.session.runId); } catch { /* The table is gone with it. */ } try { this.chains.ended(run.session.runId); } catch { /* The table is gone with it. */ } }
     this.flush(run);
     if (this.runs.get(run.session.sessionId) === run) this.runs.delete(run.session.sessionId);
-    const cap = this.caps.get(run.session.sessionId); if (cap?.sent && cap.runId === run.session.runId) this.caps.delete(run.session.sessionId);
+    // A table's cap goes with its run whether or not the run took the routine's message (its table closed, above).
+    const cap = this.caps.get(run.session.sessionId); if ((cap?.sent || cap?.table) && cap.runId === run.session.runId) this.caps.delete(run.session.sessionId);
     const tail = exitTail(run.outputTail);
     // On POSIX a signalled exit reports code 0 plus the signal (OOM kill, crash); that is still a failure.
     const failed = (exitCode !== 0 || Boolean(signal)) && !run.stopping;

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IPty } from 'node-pty';
 import type { SessionEvent } from '../../../shared/ipc';
-import type { ChatEnvelope } from '../../../shared/chat';
+import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
 import { SUBMIT_DELAY_MS, submitDelay, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
@@ -725,24 +725,72 @@ describe('Chat channels', () => {
     // An invalid share is refused before anything is sent.
     expect(() => manager.chat(1, { action: 'table-handoff', ...reference, seat: other, percent: 140 })).toThrow(/Invalid chat request/);
   });
-  it('runs every Round Table seat’s turn of a bot routine’s message at the routine level, each back to its own level when that turn ends', async () => {
-    const processes: (FakePty & { onStderr: () => void })[] = [];
+  /** Chats at Full access whose turns the test ends (`say`); `level`: a run's level now. */
+  async function routineTables() {
+    const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = [];
     const permitting = (engine: CLIEngine) => { const found = engines(engine); found.info.supportsPermissions = true; return found; };
-    const manager = new PtyManager(() => {}, { discover: async (engine) => permitting(engine as 'claude'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+    const manager = new PtyManager(() => {}, { discover: async (engine) => permitting(engine as 'claude'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
       spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
     managers.push(manager);
-    const full = (sessionId: string) => { const base = chatRequest(sessionId); return { ...base, config: { ...base.config, permissions: 'full' as const } }; };
-    const lead = await manager.start(1, full('lead')); const seat = await manager.start(1, full('seat'));
-    const reference = { sessionId: lead.sessionId, runId: lead.runId };
-    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 0 });
+    const start = (sessionId: string) => { const base = chatRequest(sessionId); return manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } }); };
     const level = (runId: string) => (manager as unknown as { tableHost(): { run(runId: string): { permissions?: string } | null } }).tableHost().run(runId)?.permissions;
-    manager.capTurn(lead.sessionId, 'ask', '[Routine "Check" · webhook]');
-    manager.chat(1, { action: 'table-send', ...reference, text: '[Routine "Check" · webhook]\n\nCheck the build.', images: [] });
-    expect(processes[1].write.mock.calls.some((call) => String(call[0]).includes('Check the build.'))).toBe(true);
-    expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
-    // The seat's turn ends: it goes back to Full access.
-    processes[1].data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Fine.' }) + '\n');
-    expect(level(seat.runId)).toBe('full');
+    const say = (index: number, text: string) => { processes[index].data(JSON.stringify({ type: 'assistant', message: { id: `m-${Math.random()}`, content: [{ type: 'text', text }] } }) + '\n'); processes[index].data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text }) + '\n'); };
+    const sentTo = (index: number) => processes[index].write.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('"type":"user"'));
+    const table = () => (chats.filter((chat) => chat.event.type === 'table').at(-1)?.event as Extract<ChatEvent, { type: 'table' }> | undefined)?.table;
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    return { manager, start, level, say, sentTo, table, until };
+  }
+  const ROUTINE = '[Routine "Check" · webhook]';
+  it('runs every turn a discussion table takes over a bot routine’s message at the routine level, the carry-out too, until the table is at rest', async () => {
+    const { manager, start, level, say, sentTo, table, until } = await routineTables();
+    const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 1 });
+    manager.capTurn(lead.sessionId, 'ask', ROUTINE);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nCheck the build.`, images: [] });
+    expect(sentTo(1).some((line) => line.includes('Check the build.'))).toBe(true); expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+    // Each seat's first turn ends: the table goes on with a round of discussion, still at the routine level.
+    say(1, 'Seat first.'); expect(level(seat.runId)).toBe('ask'); say(0, 'Lead first.');
+    await until(() => table()?.phase === 'discussing'); expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+    say(1, 'AGREE'); say(0, 'AGREE');
+    // The driver's carry-out turn too.
+    await until(() => table()?.phase === 'acting'); expect(level(lead.runId)).toBe('ask'); expect(level(seat.runId)).toBe('ask');
+    say(0, 'Done.');
+    await until(() => table()?.phase === 'idle'); expect([level(lead.runId), level(seat.runId)]).toEqual(['full', 'full']);
+    // The person's next message, after the table is at rest, runs at their own level.
+    manager.chat(1, { action: 'table-send', ...reference, text: 'thanks', images: [] }); expect([level(lead.runId), level(seat.runId)]).toEqual(['full', 'full']);
+  });
+  it('runs a hierarchy’s every step of a bot routine’s task at the routine level, a late review and the builder’s fix too, until it is done', async () => {
+    const { manager, start, level, say, table, until } = await routineTables();
+    const builder = await start('builder'); const planner = await start('planner'); const reviewer = await start('reviewer');
+    const reference = { sessionId: builder.sessionId, runId: builder.runId }; const seat = (run: { sessionId: string; runId: string }) => ({ sessionId: run.sessionId, runId: run.runId });
+    manager.chat(1, { action: 'table-open', kind: 'hierarchy', ...reference, partner: seat(reviewer), seats: [{ ...seat(builder), duties: ['build'] }, { ...seat(planner), duties: ['plan', 'final'] }, { ...seat(reviewer), duties: ['review'] }], driver: 'claude', rounds: 2 });
+    // A cap that would have lapsed by the clock (1 ms) before the reviewer's first step.
+    manager.capTurn(builder.sessionId, 'ask', ROUTINE, 1);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nAdd a footer.`, images: [] });
+    expect(level(planner.runId)).toBe('ask');
+    say(1, '1. Edit page.html\nPLAN READY'); await until(() => table()?.chain?.step === 'plan-review');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    manager.chat(1, { action: 'table-plan', ...reference, approve: true, note: '' }); expect(level(builder.runId)).toBe('ask');
+    say(0, 'Changed page.html.'); await until(() => table()?.chain?.step === 'reviewing'); expect(level(reviewer.runId)).toBe('ask');
+    say(2, 'FINDING medium page.html:3 — footer not closed'); await until(() => table()?.chain?.step === 'fixing'); expect(level(builder.runId)).toBe('ask');
+    say(0, 'FIXED F1: closed the tag'); await until(() => table()?.chain?.reviewRound === 2); expect(level(reviewer.runId)).toBe('ask');
+    say(2, 'VERIFIED F1\nNO FINDINGS'); await until(() => table()?.chain?.step === 'final'); expect(level(planner.runId)).toBe('ask');
+    say(1, 'All good.\nAPPROVED'); await until(() => table()?.chain?.step === 'done');
+    expect([level(builder.runId), level(planner.runId), level(reviewer.runId)]).toEqual(['full', 'full', 'full']);
+    // The person's next task runs at their level.
+    manager.chat(1, { action: 'table-send', ...reference, text: 'Now a header.', images: [] }); expect(level(planner.runId)).toBe('full');
+  });
+  it('lifts every seat’s routine cap when the table refuses the routine’s message', async () => {
+    const { manager, start, level, say, sentTo, until } = await routineTables();
+    const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 0 });
+    // The agents are at work on the person's message, and another long one waits.
+    manager.chat(1, { action: 'table-send', ...reference, text: 'first', images: [] }); manager.chat(1, { action: 'table-send', ...reference, text: 'x'.repeat(150_000), images: [] });
+    manager.capTurn(lead.sessionId, 'ask', ROUTINE);
+    expect(() => manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\n${'y'.repeat(60_000)}`, images: [] })).toThrow(/longer than/);
+    // The person's waiting message goes once they finish: at their level, on every seat.
+    say(1, 'Seat.'); say(0, 'Lead.'); await until(() => sentTo(1).length === 2);
+    expect([level(lead.runId), level(seat.runId)]).toEqual(['full', 'full']);
   });
   it('runs a read-only seat’s command at Full access without an approval card or alert, and asks at other levels', async () => {
     const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = []; const events: SessionEvent[] = [];
