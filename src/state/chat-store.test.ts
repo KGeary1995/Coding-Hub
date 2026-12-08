@@ -84,6 +84,12 @@ describe('chat threads', () => {
     // A message Trace tries again later leaves the thread.
     const id = chatSent('s', '/compact', []); chatWithdrawn('s', id); expect(items().some((item) => item.kind === 'user' && item.text === '/compact')).toBe(false);
   });
+  it('takes a refused message out of the thread with its reason, so sending it again shows it once', () => {
+    const first = chatSent('s', 'fix it', []); chatFailed('s', 'The agent is busy.', true, first);
+    const again = chatSent('s', 'fix it', []); chatFailed('s', 'Still busy.', true, again); chatSent('s', 'fix it', []);
+    expect(items().filter((item) => item.kind === 'user').map((item) => item.kind === 'user' && item.text)).toEqual(['fix it']);
+    expect(items().filter((item) => item.kind === 'notice').map((item) => item.kind === 'notice' && item.text)).toEqual(['The agent is busy.', 'Still busy.']);
+  });
   it('streams a reply, then merges the per-block messages Claude sends under one id', () => {
     chatSent('s', 'hello', [{ mediaType: 'image/png', data: 'AAAA' }]);
     expect(items()[0]).toMatchObject({ kind: 'user', text: 'hello', images: ['data:image/png;base64,AAAA'] });

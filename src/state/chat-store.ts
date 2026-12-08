@@ -154,8 +154,9 @@ export function chatNotice(sessionId: string, text: string) { update(sessionId, 
 /**
  * A message that could not be delivered, as an error line. `settle`: whether that ends the working state, which only the
  * message itself began: a refusal while a reply is under way (a busy agent, a wrong @name) leaves that reply working.
+ * `sent`: the refused message's id (chatSent), which leaves the thread: it goes back in the box, so a retry shows once.
  */
-export function chatFailed(sessionId: string, text: string, settle = true) { update(sessionId, (current) => ({ ...current, busy: settle ? false : current.busy, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text, error: true }] })); }
+export function chatFailed(sessionId: string, text: string, settle = true, sent?: string) { update(sessionId, (current) => ({ ...current, busy: settle ? false : current.busy, items: [...current.items.filter((item) => !sent || item.id !== sent), { kind: 'notice', order: ++counter, id: nextId(), text, error: true }] })); }
 
 /**
  * The person's message as another device or the agent's transcript has it: the host's thumbnails of its images (only
