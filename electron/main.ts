@@ -1285,7 +1285,8 @@ let quitAttempt: { kept: boolean } | null = null;
  * read the last one), so a crash later does not start the channels of a quit that never happened.
  */
 function quitAborted() {
-  if (restartAfterQuit) dropControlNote(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; if (!quitAttempt) return; quitAttempt = null;
+  // A quit called off (a Restart's, or an update's) happens later or not at all: no notice, nothing to start hidden for.
+  dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
   // Stop all channels and quit stopped the bots' clock; kept open, it runs again (and sends the runner its table).

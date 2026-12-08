@@ -14,7 +14,7 @@ const until = async (check: () => boolean, what: string) => { for (let i = 0; i 
 const COMPUTER = 'c'.repeat(43); const PHONE = 'p'.repeat(43);
 const device = (name: string, token: string, kind: 'phone' | 'computer') => ({ id: crypto.randomUUID(), name, tokenHash: createHash('sha256').update(token).digest('hex'), createdAt: new Date().toISOString(), lastSeen: null, kind });
 
-async function service(enabled = true, options: { open?: () => Promise<never | { source: unknown }>; openTimeout?: number; openTrace?: (from: string) => void } = {}) {
+async function service(enabled = true, options: { open?: () => Promise<never | { source: unknown }>; openTimeout?: number; openTrace?: (from: string) => void | Promise<void> } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-service-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'remote-devices.json'), JSON.stringify([device('MacBook-Air-2.local', COMPUTER, 'computer'), device('Phone', PHONE, 'phone')]));
   fs.writeFileSync(path.join(root, SHARE_FILE), JSON.stringify({ enabled }));
@@ -57,6 +57,9 @@ describe('the Windows screen service', () => {
     // A phone's key, no key, a key it doesn't know, or Funnel: refused, and nothing started.
     expect((await ask(sharing.url, PHONE)).status).toBe(403); expect((await ask(sharing.url, '')).status).toBe(401); expect((await ask(sharing.url, 'x'.repeat(43))).status).toBe(401);
     expect((await ask(sharing.url, COMPUTER, { 'Tailscale-Funnel-Request': '?1' })).status).toBe(403); expect(started).toBe(1);
+    // A start that fails says so and does not hold the next one back.
+    let tries = 0; const failing = await service(true, { openTrace: async () => { tries++; if (tries === 1) throw new Error('spawn failed'); } });
+    expect((await ask(failing.url, COMPUTER)).status).toBe(500); expect((await ask(failing.url, COMPUTER)).status).toBe(200); expect(tries).toBe(2);
     // Sharing the screen has nothing to do with it (after 1.63.1): with sharing off, Trace still starts.
     let other = 0; const unshared = await service(false, { openTrace: () => { other++; } });
     expect((await ask(unshared.url, COMPUTER)).status).toBe(200); expect(other).toBe(1);

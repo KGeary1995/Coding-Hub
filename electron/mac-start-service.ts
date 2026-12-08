@@ -26,7 +26,7 @@ const installedVersion = (program: string) => { try { return bundleVersion(fs.re
 export async function macStartService(options: MacServiceOptions, exit: (code: number) => void, every = 3000) {
   const { root, program } = options; const version = installedVersion(program);
   const open = options.open ?? (() => { spawn(MAC_OPEN, openTraceArgs(bundleOf(program) ?? ''), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); });
-  const service = new ScreenService(root, () => options.name, { viewing: () => {}, openTrace: (from) => { void startTraceFor(root, from, open, options.answers).catch(() => {}); } });
+  const service = new ScreenService(root, () => options.name, { viewing: () => {}, openTrace: (from) => startTraceFor(root, from, open, options.answers) });
   service.version = version;
   let port: number; try { port = await service.listen(options.port); } catch { exit(0); return null; }
   // An update replaces Trace.app at the same path: once Info.plist has said another version for half a minute, launchd

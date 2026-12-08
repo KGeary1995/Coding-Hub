@@ -54,13 +54,18 @@ export function TraceButtons({ name, connected, controls, busy, restarting, onRe
     <button className="tr-detail-button" disabled={off || !controls.update} title={controls.updateTitle} onClick={onUpdate}>{busy === 'update' ? <LoaderCircle size={13} className="spin" /> : <Download size={13} className="tr-detail-icon" />}<span className="tr-detail-label">{busy === 'update' ? 'Updating' : controls.updateLabel}</span></button>
   </>;
 }
-export interface TraceLineProps { name: string; controls: ReturnType<typeof traceControls>; confirm: Confirm; note: { text: string; error: boolean } | null; onConfirm(): void; onCancel(): void }
+/**
+ * `kept`: Trace there refused the update because channels its runner keeps would stop (its words), asked here again:
+ * said even when its status could not be read again, and confirmed with stopKept.
+ */
+export interface TraceLineProps { name: string; controls: ReturnType<typeof traceControls>; confirm: Confirm; note: { text: string; error: boolean } | null; kept?: string | null; onConfirm(): void; onCancel(): void }
 /** Under the header: a confirmation, or what the last Restart or Update did there. */
-export function TraceLine({ name, controls, confirm, note, onConfirm, onCancel }: TraceLineProps) {
+export function TraceLine({ name, controls, confirm, note, kept = null, onConfirm, onCancel }: TraceLineProps) {
   if (confirm) {
-    const warn = confirm === 'update' && controls.stopsKept;
+    const warn = confirm === 'update' && (controls.stopsKept || kept !== null);
+    const text = confirm === 'restart' ? controls.restartConfirm : controls.stopsKept ? controls.updateConfirm : kept ?? controls.updateConfirm;
     return <div className={`ui-banner ${warn ? 'warning' : 'info'} linked-trace-confirm`} role="group" aria-label={confirm === 'restart' ? `Restart Trace on ${name}?` : `Update Trace on ${name}?`}>
-      {warn && <TriangleAlert aria-hidden="true" />}<span>{confirm === 'restart' ? controls.restartConfirm : controls.updateConfirm}</span>
+      {warn && <TriangleAlert aria-hidden="true" />}<span>{text}</span>
       <button className="tr-detail-button stop" onClick={onConfirm}><span className="tr-detail-label">{confirm === 'restart' ? 'Restart' : warn ? 'Update and stop them' : 'Update'}</span></button>
       <button className="tr-detail-button" onClick={onCancel}><span className="tr-detail-label">Cancel</span></button>
     </div>;
@@ -80,9 +85,11 @@ export function useTraceControls(shown: LinkedComputer | undefined) {
   const [confirm, setConfirm] = useState<Confirm>(null); const [busy, setBusy] = useState<'restart' | 'update' | null>(null);
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const [restarting, setRestarting] = useState<{ down: boolean } | null>(null); const [following, setFollowing] = useState(false);
+  /** Trace there refused because kept channels would stop (its message): the confirmation sends stopKept, whatever the status says. */
+  const [kept, setKept] = useState<string | null>(null);
   const name = computer.name; const running = computer.channels.filter((channel) => channel.running).length;
   const read = () => !computer.id ? Promise.resolve(undefined) : workbench<LinkedTraceStatus | null>({ action: 'linked-trace-status', id: computer.id }).then((next) => { setStatus(next); return next; }).catch(() => undefined);
-  useEffect(() => { setStatus(undefined); setNote(null); setConfirm(null); setRestarting(null); setFollowing(false); }, [computer.id]);
+  useEffect(() => { setStatus(undefined); setNote(null); setConfirm(null); setRestarting(null); setFollowing(false); setKept(null); }, [computer.id]);
   useEffect(() => { if (computer.connected && !restarting) void read(); }, [computer.id, computer.connected]);
   // A download there: its progress, until it installs (then it restarts) or stops with a reason.
   useEffect(() => {
@@ -117,11 +124,11 @@ export function useTraceControls(shown: LinkedComputer | undefined) {
     finally { setBusy(null); }
   }
   async function update(stopKept: boolean) {
-    setConfirm(null); setBusy('update'); setNote(null);
+    setConfirm(null); setKept(null); setBusy('update'); setNote(null);
     try {
       const answer = await workbench<LinkedUpdateAnswer>({ action: 'linked-trace-update', id: computer.id, ...(stopKept ? { stopKept } : {}) });
       // Its kept channels would stop (a Mac): asked here first, with the warning, then sent again.
-      if (answer.state === 'refused' && answer.reason === 'kept') { const next = await read(); if (next) setStatus({ ...next, kept: Math.max(next.kept, 1) }); setConfirm('update'); return; }
+      if (answer.state === 'refused' && answer.reason === 'kept') { setKept(answer.message); const next = await read(); if (next) setStatus({ ...next, kept: Math.max(next.kept, 1) }); setConfirm('update'); return; }
       setNote({ text: answer.message, error: answer.state === 'refused' });
       if (answer.state === 'downloading' || answer.state === 'checking') setFollowing(true);
       if (answer.state === 'installing') setRestarting({ down: false });
@@ -132,6 +139,6 @@ export function useTraceControls(shown: LinkedComputer | undefined) {
   const askUpdate = () => { if (controls.updateConfirm) setConfirm('update'); else void update(false); };
   return {
     buttons: <TraceButtons name={name} connected={computer.connected} controls={controls} busy={busy} restarting={Boolean(restarting)} onRestart={askRestart} onUpdate={askUpdate} />,
-    line: <TraceLine name={name} controls={controls} confirm={confirm} note={note} onCancel={() => setConfirm(null)} onConfirm={() => { if (confirm === 'restart') void restart(); else void update(controls.stopsKept); }} />,
+    line: <TraceLine name={name} controls={controls} confirm={confirm} note={note} kept={kept} onCancel={() => { setConfirm(null); setKept(null); }} onConfirm={() => { if (confirm === 'restart') void restart(); else void update(controls.stopsKept || kept !== null); }} />,
   };
 }

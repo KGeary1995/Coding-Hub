@@ -74,7 +74,7 @@ else {
       readClipboard: async () => String(await clipboard.readText()),
       // Trace itself, in the tray (--hidden), as the signed-in user this service runs as; a source run starts the same checkout.
       // Not when it already answers (it was only out of the linked computer's reach), as on a Mac.
-      openTrace: (from) => { void startTraceFor(root, from, () => spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--hidden'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...(app.isPackaged ? {} : { CODING_HUB_STORAGE_DIR: root }) } }).unref()).catch(() => {}); },
+      openTrace: (from) => startTraceFor(root, from, () => void spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--hidden'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...(app.isPackaged ? {} : { CODING_HUB_STORAGE_DIR: root }) } }).unref()),
       viewing: (name, disconnect) => {
         tray?.destroy(); tray = null; if (!name) return;
         tray = new Tray(icon);

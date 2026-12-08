@@ -75,8 +75,11 @@ export interface ScreenServiceHost {
   readClipboard?(): Promise<string>;
   /** Someone started (a name, with a way to disconnect them) or stopped (null) watching. */
   viewing(name: string | null, disconnect: () => void): void;
-  /** Starts Trace here in the tray (it shows nothing if it already runs), for a linked computer that found it closed. */
-  openTrace?(from: string): void;
+  /**
+   * Starts Trace here in the tray (it shows nothing if it already runs), for a linked computer that found it closed
+   * (`from`: its name); settles once Trace was started or found running, and fails if it could not be started.
+   */
+  openTrace?(from: string): void | Promise<void>;
 }
 /** One start of Trace for linked computers at most this often: asking again while it opens does nothing more. */
 export const OPEN_TRACE_MS = 20000;
@@ -100,7 +103,7 @@ export class ScreenService {
   async listen(port: number) {
     const server = http.createServer((request, response) => {
       if (request.method === 'POST' && request.url?.endsWith('/check')) { void this.check(request, response); return; }
-      if (request.method === 'POST' && request.url?.endsWith('/open-trace')) { this.openTrace(request, response); return; }
+      if (request.method === 'POST' && request.url?.endsWith('/open-trace')) { void this.openTrace(request, response); return; }
       const ok = request.method === 'GET' && (request.url === '/health' || request.url?.endsWith('/health'));
       response.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(ok ? { ok: true, ...(this.version ? { version: this.version } : {}) } : { error: 'Not found.' }));
     });
@@ -139,7 +142,7 @@ export class ScreenService {
    * computers start Trace here is on (before, only while sharing was on, so a Mac could not be started at all). Phones'
    * keys and Tailscale Funnel are refused. Trace starts in the tray, so nothing appears on this screen.
    */
-  private openTrace(request: http.IncomingMessage, response: http.ServerResponse) {
+  private async openTrace(request: http.IncomingMessage, response: http.ServerResponse) {
     const answer = (status: number, body: unknown) => { response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(body)); };
     request.resume();
     if (request.headers['tailscale-funnel-request'] !== undefined) return answer(403, { error: 'Trace cannot be opened through Tailscale Funnel.' });
@@ -150,7 +153,8 @@ export class ScreenService {
     if (device.kind !== 'computer') return answer(403, { error: 'Only a linked computer can open Trace here.' });
     if (!startEnabled(this.root)) return answer(403, { error: `Let my other computers start Trace here is off on ${this.name()} (Settings → Other computers there), so Trace can't be started from here.` });
     if (!this.host.openTrace) return answer(404, { error: 'Not found.' });
-    const now = Date.now(); if (now - this.openedAt >= OPEN_TRACE_MS) { this.openedAt = now; try { this.host.openTrace(device.name); } catch { this.openedAt = 0; return answer(500, { error: `Trace could not be started on ${this.name()}.` }); } }
+    // Waited on, so a start that failed says so (500) and does not hold the next one back for OPEN_TRACE_MS.
+    const now = Date.now(); if (now - this.openedAt >= OPEN_TRACE_MS) { this.openedAt = now; try { await this.host.openTrace(device.name); } catch { this.openedAt = 0; return answer(500, { error: `Trace could not be started on ${this.name()}.` }); } }
     return answer(200, { ok: true });
   }
   async close() { this.disconnect(); const server = this.server; this.server = null; if (server) await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }); }

@@ -43,6 +43,9 @@ describe('Restart and Update on another computer\'s tab', () => {
     expect(line(traceControls('PC', status(), 0), { note: { text: 'Restarting Trace there.', error: false } })).toBe('<p class="linked-trace-note muted" role="status">Restarting Trace there.</p>');
     expect(line(traceControls('PC', status(), 0), { note: { text: 'Something is running there.', error: true } })).toContain('class="linked-trace-note error-message"');
     expect(line(traceControls('PC', status(), 0))).toBe('');
+    // Refused because kept channels would stop, with its status not read again: its own words, warned, and the button says so.
+    const refused = line(traceControls('MacBook', undefined, 0), { confirm: 'update', kept: '1 channel there is kept running by the background runner.' });
+    expect(refused).toContain('ui-banner warning'); expect(refused).toContain('1 channel there is kept running by the background runner.'); expect(refused).toContain('>Update and stop them</span>');
   });
   it('follows a download there, and says why it was not installed', () => {
     expect(updateProgress('PC', status({}, { phase: 'downloading', availableVersion: '1.62.0', progress: 41.6 }))).toEqual({ text: 'Downloading 1.62.0 on PC: 42%…', error: false });
