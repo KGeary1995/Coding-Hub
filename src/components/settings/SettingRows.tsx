@@ -102,16 +102,19 @@ export function BlockRow({ children, ...words }: RowWords & { children: ReactNod
  * text into the value to save, or says what is wrong with it, beside the field. Escape puts the saved value back.
  */
 export function FieldRow({ value, commit, onSave, type = 'text', unit, placeholder, min, max, step, wide, mono, button, ...words }: RowWords & { value: string; commit: (text: string) => { error: string } | { value: unknown }; onSave: (value: unknown) => Promise<unknown>; type?: 'text' | 'number'; unit?: string; placeholder?: string; min?: number; max?: number; step?: number | 'any'; wide?: boolean; mono?: boolean; button?: ReactNode }) {
-  const id = useId(); const save = useSave(); const [text, setText] = useState(value); const editing = useRef(false);
+  const id = useId(); const save = useSave(); const [text, setText] = useState(value); const editing = useRef(false); const input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!editing.current) setText(value); }, [value]);
   const done = () => {
-    if (save.busy) return; editing.current = false; if (text === value) { save.setError(''); return; }
+    if (save.busy) return; editing.current = false;
+    // A number field with letters in it reads as empty: said so, not saved as "none".
+    if (input.current?.validity.badInput) { save.setError('Type a number.'); return; }
+    if (text === value) { save.setError(''); return; }
     const result = commit(text); if ('error' in result) { save.setError(result.error); return; }
     void save.run(() => onSave(result.value));
   };
   return <div className="tr-setting field" {...rowData(words)}>
     <Words id={id} {...words} saved={save.saved} error={save.error} note={save.note}>
-      <div className="tr-setting-control"><input id={id} type={type} className={`${wide ? 'wide' : ''}${mono ? ' mono' : ''}`} value={text} placeholder={placeholder} min={min} max={max} step={step} spellCheck={false} aria-invalid={save.error ? true : undefined} aria-describedby={words.hint ? `${id}-hint` : undefined} readOnly={save.busy} aria-busy={save.busy || undefined}
+      <div className="tr-setting-control"><input ref={input} id={id} type={type} className={`${wide ? 'wide' : ''}${mono ? ' mono' : ''}`} value={text} placeholder={placeholder} min={min} max={max} step={step} spellCheck={false} aria-invalid={save.error ? true : undefined} aria-describedby={words.hint ? `${id}-hint` : undefined} readOnly={save.busy} aria-busy={save.busy || undefined}
         onChange={(e) => { editing.current = true; setText(e.target.value); }} onBlur={done}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } else if (e.key === 'Escape' && text !== value) { e.preventDefault(); e.stopPropagation(); editing.current = false; setText(value); save.setError(''); } }} />
         {unit && <span className="tr-setting-unit">{unit}</span>}{button}</div>

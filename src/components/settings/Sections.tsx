@@ -62,7 +62,7 @@ function DevicesSection() {
     <SettingsCard title="Google Drive folder" icon={Cloud} caption="Settings, rules, templates, custom agents and usage follow you through this folder. Running channels and recorded output stay on each computer.">
       <PrefSwitch field="syncDevices" on={(value) => Boolean(value)} label="Sync settings, rules, templates and usage between computers" hint="Uses this Drive folder. Turn it on with the same folder on each computer." />
       <PrefFolder field="driveDirectory" label="Local Drive folder" hint="Trace mirrors handoff notes into a subfolder; Drive for desktop uploads them." placeholder={MAC ? '/Users/you/Library/CloudStorage/GoogleDrive-you/My Drive/Coding Hub' : 'G:\\My Drive\\Coding Hub'} />
-      {advanced && <FieldRow advanced label="Drive folder ID" hint="For reference only." wide mono value={folderId} commit={(text) => ({ value: text.trim() })} onSave={(next) => savePreferences({ folderId: next as string }, 'Drive folder ID', String(next) || 'None')} />}
+      {advanced && <FieldRow advanced label="Drive folder ID" hint="For reference only." wide mono value={folderId} commit={(text) => /^[A-Za-z0-9_-]{1,200}$/.test(text.trim()) ? { value: text.trim() } : { error: 'Use the ID in the folder’s Drive address: letters, digits, - and _.' }} onSave={(next) => savePreferences({ folderId: next as string }, 'Drive folder ID', String(next) || 'None')} />}
     </SettingsCard>
   </>;
 }
@@ -71,7 +71,7 @@ function DevicesSection() {
 function PricingCard() {
   const saved = useHubStore((state) => state.preferences.prices); const catalogDate = useHubStore((state) => state.catalog.asOf); const save = useSave();
   const [rates, setRates] = useState<PriceRate[] | null>(null); const shown = rates ?? saved;
-  const problem = (list: PriceRate[]) => list.some((rate) => !rate.model.trim()) ? 'Give each rate its model ID.' : list.some((rate) => [rate.input, rate.output, rate.cacheRead, rate.cacheWrite].some((price) => !Number.isFinite(price) || price < 0 || price > 10000)) ? 'Prices are from 0 to 10,000 USD per million tokens.' : '';
+  const problem = (list: PriceRate[]) => list.some((rate) => !rate.model.trim()) ? 'Give each rate its model ID.' : list.some((rate) => rate.model.length > 120) ? 'A model ID is at most 120 characters.' : list.some((rate) => [rate.input, rate.output, rate.cacheRead, rate.cacheWrite].some((price) => !Number.isFinite(price) || price < 0 || price > 10000)) ? 'Prices are from 0 to 10,000 USD per million tokens.' : '';
   const commit = (list: PriceRate[]) => { const wrong = problem(list); if (wrong) { save.setError(wrong); return; } if (JSON.stringify(list) === JSON.stringify(saved)) { setRates(null); save.setError(''); return; } void save.run(async () => { await savePreferences({ prices: list }, 'Model pricing', `${list.length} ${list.length === 1 ? 'rate' : 'rates'}`); setRates(null); }); };
   const left = (event: FocusEvent<HTMLDivElement>) => { if (rates && !event.currentTarget.contains(event.relatedTarget as Node | null)) commit(rates); };
   return <SettingsCard wide advanced title="Model pricing" icon={Coins} caption={`Your own rates, in USD per million tokens. Without them, costs come from Anthropic's, OpenAI's and Google's published prices (checked ${catalogDate}). Estimates exclude discounts and billing adjustments.`}>
@@ -84,8 +84,8 @@ function AlertsSection() {
   return <>
     <SettingsCard title="Alerts" icon={Bell}><PrefSwitch field="alerts" label="Desktop notifications" hint="When a channel needs you or fails while Trace is not in front, or a limit gets close." /></SettingsCard>
     <SettingsCard title="Daily budget" icon={Coins} caption="Plan limits are Claude's and Codex's own session and weekly limits, as shown in the status bar.">
-      <PrefNumber field="dailyTokens" label="Daily token budget" min={1} whole empty="none" step={1000} unit="tokens" placeholder="For example 2000000" hint="New tokens on this computer. Leave empty for none." />
-      <PrefNumber field="dailyCost" label="Daily cost budget in USD" min={0.01} empty="none" step={0.5} unit="USD" placeholder="For example 20" hint="Uses your model rates. Leave empty for none." />
+      <PrefNumber field="dailyTokens" label="Daily token budget" min={1} max={1e12} whole empty="none" step={1000} unit="tokens" placeholder="For example 2000000" hint="New tokens on this computer. Leave empty for none." />
+      <PrefNumber field="dailyCost" label="Daily cost budget in USD" min={0.01} max={1e6} empty="none" step={0.5} unit="USD" placeholder="For example 20" hint="Uses your model rates. Leave empty for none." />
       <PrefNumber field="limitWarning" label="Warn at this share of a budget or plan limit (%)" min={50} max={99} whole empty="unset" unit="%" placeholder="80" hint="Trace warns once at that share and again when it is reached. Leave empty for 80." />
     </SettingsCard>
     {advanced && <PricingCard />}

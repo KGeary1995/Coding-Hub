@@ -12,6 +12,9 @@ describe('a number setting', () => {
     expect(readNumber('0', { min: 0.01 })).toEqual({ error: 'Type 0.01 or more.' });
     expect(readNumber('abc', { min: 1 })).toEqual({ error: 'Type a number.' });
   });
+  it('keeps to the largest value the computer keeps, said readably', () => {
+    expect(readNumber('2000000000000', { min: 1, max: 1e12 })).toEqual({ error: 'Type a number from 1 to 1,000,000,000,000.' });
+  });
   it('lets an optional field be emptied, and no other', () => {
     expect(readNumber('  ', { min: 1, optional: true })).toEqual({ value: undefined });
     expect(readNumber('', { min: 10, max: 22 })).toEqual({ error: 'Type a number.' });

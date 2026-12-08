@@ -6,6 +6,6 @@ export function readNumber(text: string, { min, max, whole = false, optional = f
   if (!text.trim()) return optional ? { value: undefined } : { error: 'Type a number.' };
   const number = Number(text); if (!Number.isFinite(number)) return { error: 'Type a number.' };
   const value = whole ? Math.round(number) : number;
-  if (value < min || (max !== undefined && value > max)) return { error: max === undefined ? `Type ${min} or more.` : `Type a number from ${min} to ${max}.` };
+  if (value < min || (max !== undefined && value > max)) return { error: max === undefined ? `Type ${min.toLocaleString('en-US')} or more.` : `Type a number from ${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')}.` };
   return { value };
 }
