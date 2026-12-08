@@ -147,8 +147,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.deepEqual(await page.locator('#settings-sections .tr-settings-name').allTextContents(), ['Appearance and keyboard']);
     assert.equal(await page.locator('#settings-sections .ui-count').textContent(), '3'); await page.locator('.tr-hit').first().waitFor();
     await page.keyboard.press('Escape'); assert.equal(await find.inputValue(), ''); assert.equal(await page.locator('#settings-sections .tr-settings-name').count(), 11);
-    await find.fill('mcp'); await page.locator('#settings-section-title').filter({ hasText: /^Tools$/ }).waitFor();
-    await find.fill('crash'); await page.locator('#settings-section-title').filter({ hasText: /^Updates and support$/ }).waitFor(); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
+    await find.fill('connectors'); await page.locator('#settings-section-title').filter({ hasText: /^Tools$/ }).waitFor();
+    await find.fill('crash diagnostics'); await page.locator('#settings-section-title').filter({ hasText: /^Updates and support$/ }).waitFor(); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
     await page.getByLabel('Application lifecycle report', { exact: true }).waitFor(); await find.fill('');
     // Higher contrast keeps a focused field's accent border and an error's colour, and compact density leaves the cards
     // drawn edge to edge without padding (1.31.1: a rule for each outweighed them).
