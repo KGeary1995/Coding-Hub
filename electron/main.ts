@@ -96,6 +96,7 @@ import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEna
 import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
 import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
 import { dropControlNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
+import { relaunchArgs } from './relaunch-args';
 import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
 import { PlanLimitsService } from './services/hub/plan-limits';
@@ -1707,7 +1708,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'runtime') { z.object({ action: z.literal('runtime') }).strict().parse(payload); return { version: app.getVersion(), rendererVersion: app.getVersion(), edition: !app.isPackaged ? 'source' : process.env.PORTABLE_EXECUTABLE_DIR ? 'portable' : 'installed', executable: process.execPath, applicationPath: app.getAppPath(), storagePath: storageRoot, platform: process.platform, restartRequired: backups!.restartRequired }; }
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The application is restarting.');
     // Restart waits out every long job, as a backup does (and a backup itself, which readyForBackup runs inside).
-    if (action === 'restart') { z.object({ action: z.literal('restart') }).strict().parse(payload); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.'); if (delivery?.running || workflows?.running) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before restarting.'); await readyForBackup(); relaunching = true; app.relaunch(); app.quit(); return null; }
+    if (action === 'restart') { z.object({ action: z.literal('restart') }).strict().parse(payload); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.'); if (delivery?.running || workflows?.running) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before restarting.'); await readyForBackup(); relaunching = true; app.relaunch({ args: relaunchArgs(process.argv, false) }); app.quit(); return null; }
     if (action === 'codex-models') return modelCatalog.execute(payload);
     if (action === 'gemini-models') { z.object({ action: z.literal('gemini-models') }).strict().parse(payload); return geminiModels(); }
     if (action === 'host-health') { z.object({ action: z.literal('host-health') }).strict().parse(payload); return hostHealth!.report(); }
@@ -2094,9 +2095,10 @@ app.on('before-quit', (event) => {
       // or Let my other computers start Trace here with a computer linked), the installer stops that service and only
       // Trace starts it again, so Trace starts after the install, hidden in the tray. On a Mac the updater quits once
       // Squirrel has it; if it fails, or has not within a minute, Trace quits anyway, opening again if asked to meanwhile.
-      const giveUp = () => { if (reopenAfterQuit && !relaunching) app.relaunch(); app.quit(); };
+      const giveUp = () => { if (reopenAfterQuit && !relaunching) app.relaunch({ args: relaunchArgs(process.argv, false) }); app.quit(); };
       let installing = false; try { installing = Boolean(updates?.quitting({ safe: !leftBehind && !reopening && !relaunching && !updateRestart && !scriptUpdate, kept: attempt.kept, giveUp, relaunch: Boolean(screenShare?.shared) })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
-      if (reopening) app.relaunch(hidden ? { args: [...process.argv.slice(1).filter((arg) => arg !== '--hidden'), '--hidden'] } : undefined);
+      // Always its own arguments, --hidden only when it is to start hidden (relaunchArgs): never this start's --hidden.
+      if (reopening) app.relaunch({ args: relaunchArgs(process.argv, hidden) });
       // Its windows go while Squirrel fetches the update: storage is closed, so nothing done in them would be kept.
       if (installing) { for (const open of BrowserWindow.getAllWindows()) if (!open.isDestroyed()) open.destroy(); setTimeout(giveUp, 60_000); } else app.quit();
     }
