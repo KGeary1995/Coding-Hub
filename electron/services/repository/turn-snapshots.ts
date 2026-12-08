@@ -119,6 +119,12 @@ async function changes(repo: Repo, from: string, to: string) {
   }
   const names = new Set([...remove, ...write]); return { remove, write, names, count: names.size };
 }
+/** Whether two sets of changed paths meet: the same path, or a folder in one and a file under it in the other (a file and a folder that changed places). */
+function overlap(ours: Iterable<string>, theirs: Set<string>) {
+  const folders = (name: string) => name.split('/').slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join('/'));
+  const under = new Set([...theirs].flatMap(folders));
+  return [...ours].some((name) => theirs.has(name) || under.has(name) || folders(name).some((folder) => theirs.has(folder)));
+}
 
 /**
  * Refuses a restore that would delete a file Git does not track (one .gitignore lists): `checkout-index -f` puts a file
@@ -353,7 +359,7 @@ export class TurnSnapshots {
       // A file changed since the undo (by the person, another channel or a pull) that Redo would write or delete: refused, so
       // that work is kept. Files Redo already holds (an undo stopped halfway) are no change, so Redo can still finish it.
       const edited = (await changes(repo, from, now)).names;
-      if ([...(await changes(repo, now, tree)).names].some((name) => edited.has(name))) throw new HubError('REDO_CHANGED', 'Files changed after the undo, so Redo would overwrite them. Trace left every file as it is.');
+      if (overlap((await changes(repo, now, tree)).names, edited)) throw new HubError('REDO_CHANGED', 'Files changed after the undo, so Redo would overwrite them. Trace left every file as it is.');
       return { now, target: { commit: sha, tree }, drop: null, between: false };
     }
     const list = await entries(repo, sessionId); const last = list.at(-1);
@@ -379,7 +385,7 @@ export class TurnSnapshots {
       // would write or delete would be replaced by its old version, and kept nowhere. Other files saved meanwhile are left
       // alone, so another agent at work elsewhere in the project does not block it (as Redo's own check).
       const fresh = await currentTree(repo);
-      if (fresh !== plan.now) { const saved = (await changes(repo, plan.now, fresh)).names; if ([...diff.names].some((name) => saved.has(name))) throw new HubError('UNDO_CHANGED', `Files changed while Trace was getting ready to ${redo ? 'redo' : 'undo'}, so it left every file as it is. Wait until no agent is working in this project, then try again.`); }
+      if (fresh !== plan.now) { const saved = (await changes(repo, plan.now, fresh)).names; if (overlap(diff.names, saved)) throw new HubError('UNDO_CHANGED', `Files changed while Trace was getting ready to ${redo ? 'redo' : 'undo'}, so it left every file as it is. Wait until no agent is working in this project, then try again.`); }
       // Kept before a single file changes, so a restore stopped halfway can still be taken back. The files as now, with what
       // was saved meanwhile, so Redo does not take that save back.
       if (!redo) { await run(repo, ['update-ref', redoFromRef(channel.id), plan.target.commit]); await run(repo, ['update-ref', redoRef(channel.id), await commit(repo, fresh)]); }
