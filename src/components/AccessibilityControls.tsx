@@ -9,17 +9,24 @@ import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
 import { CHANNEL_KEYS, channelKey } from './channel-key';
 import { MOD_KEY } from './platform';
 import { INTERFACE_SCALES, stepScale, zoomKey, zoomKeyIsTrace } from './interface-scale';
-interface DisplaySettings { scale: number; density: 'comfortable' | 'compact'; contrast: boolean }
+export interface DisplaySettings { scale: number; density: 'comfortable' | 'compact'; contrast: boolean }
 const defaults: DisplaySettings = { scale: 100, density: 'comfortable', contrast: false };
 function load(): DisplaySettings { try { const value = JSON.parse(localStorage.getItem('coding-hub-display') ?? 'null'); return value && (INTERFACE_SCALES as readonly number[]).includes(value.scale) && ['comfortable', 'compact'].includes(value.density) && typeof value.contrast === 'boolean' ? value : defaults; } catch { return defaults; } }
 function apply(value: DisplaySettings) { document.documentElement.style.zoom = String(value.scale / 100); document.documentElement.style.setProperty('--display-scale', String(value.scale / 100)); document.documentElement.dataset.density = value.density; document.documentElement.dataset.contrast = value.contrast ? 'high' : 'normal'; }
 /** Who hears of new display settings: the Settings card, which shows them, and the notice a zoom key raises (`byKey`). */
 const listeners = new Set<(value: DisplaySettings, saved: boolean, byKey: boolean) => void>();
 /** Applies display settings at once and keeps them in this Electron profile; `saved` false when they could not be kept. */
-function store(next: DisplaySettings, byKey = false) {
+function store(next: DisplaySettings, byKey = false): boolean {
   apply(next); let saved = true; try { localStorage.setItem('coding-hub-display', JSON.stringify(next)); } catch { saved = false; }
   for (const listener of listeners) listener(next, saved, byKey);
+  return saved;
 }
+/** The one display setting a change made, as Settings lists it. */
+export function displayChange(before: DisplaySettings, next: DisplaySettings): { key: keyof DisplaySettings; label: string; shown: string } {
+  return next.scale !== before.scale ? { key: 'scale', label: 'Interface scale', shown: `${next.scale}%` } : next.density !== before.density ? { key: 'density', label: 'Information density', shown: next.density === 'compact' ? 'Compact' : 'Comfortable' } : { key: 'contrast', label: 'Higher contrast', shown: next.contrast ? 'On' : 'Off' };
+}
+/** Undo of one display setting: only that one goes back, on top of the settings now (a later change to another stays). */
+export const undoDisplay = (now: DisplaySettings, before: DisplaySettings, key: keyof DisplaySettings): DisplaySettings => ({ ...now, [key]: before[key] });
 export function useAccessibility() {
   useEffect(() => {
     apply(load());
@@ -66,9 +73,10 @@ export function AccessibilityControls() {
   // Each change says Saved in the card's head and goes in Settings' list of changes, with an Undo that puts it back.
   const [saved, setSaved] = useState(false); const timer = useRef<number | undefined>(undefined); useEffect(() => () => window.clearTimeout(timer.current), []);
   const update = (next: DisplaySettings) => {
-    const before = value; store(next); setSaved(true); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setSaved(false), 2500);
-    const [label, shown] = next.scale !== before.scale ? ['Interface scale', `${next.scale}%`] : next.density !== before.density ? ['Information density', next.density === 'compact' ? 'Compact' : 'Comfortable'] : ['Higher contrast', next.contrast ? 'On' : 'Off'];
-    recordChange(label, shown, async () => store(before));
+    const before = value; const { key, label, shown } = displayChange(before, next);
+    // Saved only when it was kept (the listener says so otherwise); Undo puts back this one setting.
+    if (!store(next)) return; setSaved(true); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setSaved(false), 2500);
+    recordChange(label, shown, async () => { if (!store(undoDisplay(load(), before, key))) throw new Error('Display settings could not be saved.'); });
   };
   return <article className="storage-card ui-card settings-card"><div className="ui-card-head"><Keyboard aria-hidden="true" /><h3>Display and keyboard</h3><HelpTip label="Help: display on a small window" text="On small windows, lower the scale or use compact density." /><SavedNote shown={saved} /></div>
     <div className="settings-fields"><label className="ui-field">Interface scale<select aria-label="Interface scale" value={value.scale} onChange={(e) => update({ ...value, scale: Number(e.target.value) })}>{INTERFACE_SCALES.map((scale) => <option key={scale} value={scale}>{scale}%</option>)}</select></label><label className="ui-field">Information density<select aria-label="Information density" value={value.density} onChange={(e) => update({ ...value, density: e.target.value as DisplaySettings['density'] })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label><span className="ui-switch-line"><Switch id="higher-contrast" checked={value.contrast} onChange={(on) => update({ ...value, contrast: on })} /><label htmlFor="higher-contrast">Higher contrast</label></span></div>
