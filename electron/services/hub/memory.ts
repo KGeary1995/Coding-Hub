@@ -87,9 +87,10 @@ export class MemoryService {
    */
   private makeRoom(project: string, dir: string, count: number) {
     const oldest = this.read(project, false).filter((note) => !isItemNote(note)).slice(-count);
-    if (oldest.length) fs.mkdirSync(path.join(dir, ARCHIVE), { recursive: true, mode: 0o700 });
-    for (const note of oldest) fs.renameSync(path.join(dir, note.id + '.json'), path.join(dir, ARCHIVE, note.id + '.json'));
+    // Checked before any move: a write refused anyway must not archive handoffs for nothing.
     if (oldest.length < count) throw new HubError('MEMORY_LIMIT', this.fullMessage());
+    fs.mkdirSync(path.join(dir, ARCHIVE), { recursive: true, mode: 0o700 });
+    for (const note of oldest) fs.renameSync(path.join(dir, note.id + '.json'), path.join(dir, ARCHIVE, note.id + '.json'));
   }
   list(project: string): MemoryNote[] { return this.read(project, true); }
   /** list(); `limited` false also reads a project past its limit, for making room in it. */
