@@ -534,7 +534,7 @@ it('never guesses a rollout after overlapping same-directory Codex runs exit', (
  const a={runId:randomUUID(),sessionId:'a',engine:'codex' as const,cwd:project,pid:1};const b={...a,runId:randomUUID(),sessionId:'b'};const id=randomUUID();
  try {telemetry.start(a,{engine:'codex',model:'',reasoningEffort:null});telemetry.start(b,{engine:'codex',model:'',reasoningEffort:null});
  fs.writeFileSync(path.join(folder,`rollout-${id}.jsonl`),JSON.stringify({type:'session_meta',timestamp:now.toISOString(),payload:{id,cwd:project}})+'\n'+JSON.stringify({type:'event_msg',payload:{type:'token_count',info:{total_token_usage:{input_tokens:500,output_tokens:200}}}})+'\n');
- telemetry.end(a.runId);telemetry.end(b.runId);expect(telemetry.list()).toEqual([]);
+ telemetry.end(a.runId);telemetry.end(b.runId);expect(telemetry.list().map((r)=>[r.input,r.output,r.incomplete])).toEqual([[0,0,true],[0,0,true]]);
  }finally{telemetry.close();}
 });
 describe('telemetry regressions', () => {

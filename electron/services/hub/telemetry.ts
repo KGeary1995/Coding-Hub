@@ -164,6 +164,8 @@ interface Watcher { requiresThread: boolean; baseline: Snapshot | null; claudeHo
   named?: string;
   /** While the CLI's log is not found: since when it has been looked for, and when to look next. */
   searching?: number; nextFind?: number;
+  /** The last look found Codex rollouts this run could be but could not tell apart: if none is ever chosen, its usage is unknown, not zero (finish). */
+  unmatched?: boolean;
   /** A resumed Codex rollout that was compressed: the `.jsonl` it would be written back to, looked for first. */
   resumed?: string }
 /** Totals of a run's recorded usage, kept between reads: `list()` runs every 30 s and grows with a year of history. */
@@ -492,8 +494,9 @@ export class TelemetryService {
     // Same-cwd sessions need an explicit thread association. Do not guess.
     // The exiting watcher still participates in ambiguity checks during its final
     // poll. A short run may not have created its rollout at the initial poll.
-    if (w.requiresThread || [...this.watches.values()].filter((other) => other.run.engine === 'codex' && other.run.cwd === w.run.cwd && (other === w || !other.stopped)).length > 1) return null;
-    return matches.length === 1 ? matches[0] : null;
+    const ambiguous = w.requiresThread || [...this.watches.values()].filter((other) => other.run.engine === 'codex' && other.run.cwd === w.run.cwd && (other === w || !other.stopped)).length > 1;
+    w.unmatched = matches.length > 0 && (ambiguous || matches.length > 1);
+    return !ambiguous && matches.length === 1 ? matches[0] : null;
   }
   private poll(w: Watcher) {
     if (w.polling) return; w.polling = true;
@@ -591,8 +594,9 @@ export class TelemetryService {
     // conversation's old subagent transcripts again. Codex keeps one running total per run, so it is never shared.
     const rows = this.database.prepare("SELECT snapshot FROM usage u WHERE run=? AND (event='cumulative' OR NOT EXISTS (SELECT 1 FROM usage o WHERE o.event=u.event AND o.run<>u.run AND o.rowid<u.rowid)) ORDER BY rowid").all(runId);
     const value = JSON.parse(String(meta.value)) as Json;
-    // A custom agent's run is listed with no usage rows too: it may report none.
-    const totals: RunTotals | null = rows.length || value.engine === 'custom' || value.engine === 'hermes' ? { meta: value, groups: new Map(), model: null, reasoning: null, context: null, events: rows.length } : null;
+    // A custom agent's run is listed with no usage rows too: it may report none. So is a run whose log could not be read
+    // (finish), so its usage shows as unknown rather than the run missing from Usage.
+    const totals: RunTotals | null = rows.length || value.incomplete || value.engine === 'custom' || value.engine === 'hermes' ? { meta: value, groups: new Map(), model: null, reasoning: null, context: null, events: rows.length } : null;
     if (totals) { const started = localDay(new Date(totals.meta.timestamp));
       for (const row of rows) { const snapshot = JSON.parse(String(row.snapshot)) as Snapshot;
         // A compaction: the context is what it kept (unknown when it did not say), until the next reply reports its own.
@@ -707,7 +711,8 @@ export class TelemetryService {
   }
   private size(w: Watcher) { try { return w.file ? fs.statSync(w.file).size : 0; } catch { return 0; } }
   private finish(w: Watcher, target: number) {
-    if (w.file && w.offset < target) try {
+    // Also a run whose log was never told apart from another's; one that wrote no log (stopped before a reply) is not.
+    if (w.file ? w.offset < target : w.unmatched) try {
       const record = this.database.prepare('SELECT value FROM metadata WHERE run=?').get(w.run.runId);
       if (record) { this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...JSON.parse(String(record.value)), incomplete: true }), w.run.runId); this.totals.delete(w.run.runId); }
       // The window shows the warning now, not only after its next reload of usage.
