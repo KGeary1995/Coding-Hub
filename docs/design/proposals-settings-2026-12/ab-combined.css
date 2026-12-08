@@ -1,0 +1,46 @@
+/* Option A+B (the owner's choice, 2026-12-08): option A's page (a-one-list.css) with option B's agent cards
+   (b-agents.css) as its Agents section, and an agent's own page a step below it. Only what the two sheets do not already
+   say is here. */
+
+/* The agent cards sit inside the "Your agents" card, on its well, so a card is never drawn on a card of the same colour. */
+#card-agents-list .b-agents { margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+#card-agents-list .b-agent { background: var(--tr-well); border-color: transparent; padding: 14px; }
+#card-agents-list .rows { display: block; }
+/* "Saved" shows under the switch, so while hidden it takes no room from the agent's name. */
+.b-agent-head .b-on { position: relative; }
+.b-agent-head .b-on .saved { position: absolute; top: 100%; right: 0; margin-top: 4px; }
+.b-agent-head > div { min-width: 0; }
+.b-agent-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* On a wide window the section's cards flow in two columns; the agents keep the whole width, side by side. */
+@media (min-width: 1860px) { .ab .a-cards > #card-agents-list { column-span: all; } }
+.b-agent.hit { outline: 2px solid var(--tr-accent); outline-offset: 2px; }
+.ab-flash { outline: 2px solid var(--tr-accent); outline-offset: 2px; transition: outline-color 1s; }
+
+/* An agent's page: the way back, its title with its on/off, the other agents as tabs, then its cards. */
+.ab-agent { gap: 12px; }
+.ab-crumb { display: flex; align-items: center; gap: 4px; font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.ab-crumb button { border: 0; background: none; padding: 4px 6px; margin-left: -6px; border-radius: 6px; color: var(--tr-fg-muted); font: inherit; display: inline-flex; align-items: center; gap: 6px; }
+.ab-crumb button:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.ab-crumb [aria-current] { color: var(--tr-fg-strong); font-weight: 600; }
+.ab-agent .b-agent-title h2 { font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); display: flex; gap: 8px; align-items: center; }
+.ab-agent .b-agent-title > div { flex: 1 1 260px; min-width: 0; }
+.ab-agent .b-tabs { margin-bottom: 4px; }
+
+/* "Now": today's use, the agent's channels and its plan limits (only where the agent reports a limit). */
+.ab-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+.ab-stats small { display: block; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.ab-stats b { font: 600 22px/28px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.ab-chans { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; }
+.ab-lims { display: grid; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+.ab-lim { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: center; gap: 8px; font-size: 13px; color: var(--tr-fg-muted); }
+.ab-lim .level { width: 100%; display: grid; grid-auto-flow: column; }
+.ab-lim .level i { width: auto; }
+.ab-lim b { text-align: right; color: var(--tr-fg-strong); }
+.ab-agent .facts dd .word { vertical-align: middle; }
+
+@media (max-width: 999px) {
+  .ab-agent .b-agent-title h2 { font: var(--tr-t-section); }
+  #card-agents-list .b-agents { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* The list is a menu here, so the section takes the window's width. */
+  .ab .a-page { grid-template-columns: minmax(0, 1fr); }
+}

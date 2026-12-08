@@ -297,5 +297,5 @@
   }
   const params = new URLSearchParams(location.search);
   function start(build) { document.body.insertAdjacentHTML('afterbegin', SPRITE); document.body.classList.toggle('shot', params.has('shot')); build(); }
-  window.TS = { I, esc, AGENTS, SECTIONS, GROUPS, card, sw, num, sel, seg, block, item, btn, avatar, level, agentItem, agentList, mayDo, memoryCard, rulesCard, accountRows, profilesCard, toolsCards, tasksCard, worktreesCard, frame, bind, flash, matches, mark, words, params, start };
+  window.TS = { I, esc, AGENTS, SECTIONS, GROUPS, card, sw, field, num, sel, seg, block, item, btn, avatar, level, agentItem, agentList, mayDo, memoryCard, rulesCard, accountRows, profilesCard, toolsCards, tasksCard, worktreesCard, frame, bind, flash, matches, mark, words, params, start };
 })();
