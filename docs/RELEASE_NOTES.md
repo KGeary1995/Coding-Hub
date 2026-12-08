@@ -1,5 +1,14 @@
 ## What's new
 
+1.64.0 lets your linked computers start, restart and update Trace on each other, and Mac updates now keep your channels running.
+
+- **Start, restart and update Trace on another computer.** On a linked computer's tab, **Start** opens Trace there even when it's closed, **Restart** quits and reopens it, and **Update** installs the latest version. It works both ways between Windows and a Mac. Start works through a small service that runs from sign-in (on Windows, the screen service; on a Mac, new in this release, so the Mac needs to run 1.64.0 once with a computer linked). Only your linked computers can do this; phones can't. Channels kept running in the background keep running through a restart or update, and Trace comes back the way it was, hidden in the tray if its window wasn't showing.
+- **A notice on the computer that was restarted.** When Trace comes back, it says "Restarted from <computer>", "Updated to <version> from <computer>" or "Started from <computer>", and says so if an update didn't install.
+- **Mac updates keep your channels running.** On a Mac, kept channels no longer hold back an update: it installs, Trace reopens, and the channels carry on, as on Windows. (A copy of Trace run straight from Downloads instead of Applications still asks first.)
+- **Quitting with an update downloaded, on Windows with a computer linked,** installs it and brings Trace back quietly in the tray (or minimized, without a tray icon), without starting your channels again; the window says so when you open it.
+- **Fixed: Mac install script.** On a Mac without the Developer ID signature, an update gave up after 90 seconds while channels or bot routines ran, because it mistook the background runner for Trace; and a failed update could stop kept channels. It now waits for Trace alone.
+- **Fixed: an update asked for from another computer** could be remembered and install days later; and the asking computer's tab now follows the update through to the restart.
+
 1.63.1 fixes problems found in an outside audit of Trace: approvals, bot routines' permissions, Undo, the phone, and several smaller ones.
 
 - **Fixed: a message could approve a prompt nobody approved.** A task, review comment or handoff request that arrived while an agent waited for your approval was typed into the prompt, and its Enter picked the highlighted option. Trace now holds it until the prompt is answered. A key pressed on your phone (an arrow, Tab) no longer counts as answering, and Trace sends held messages once it sees the agent's input box again after you answer or decline.
