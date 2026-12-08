@@ -1,9 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { macStartService } from './mac-start-service';
+import { MAC_OPEN } from './services/remote/mac-start-agent';
+// The real `open` is never run: what it would be started with is kept instead (screen-service-server's execFileSync stays real).
+const spawned = vi.hoisted(() => [] as { file: string; args: string[]; env: NodeJS.ProcessEnv | undefined }[]);
+vi.mock('node:child_process', async (actual) => ({ ...await actual<typeof import('node:child_process')>(), spawn: (file: string, args: string[], options: { env?: NodeJS.ProcessEnv }) => { spawned.push({ file, args, env: options.env }); return { on() { return this; }, unref() {} }; } }));
 import { START_FILE } from './services/remote/screen-service-server';
 import { CONTROL_NOTE_FILE } from './services/remote/trace-control-note';
 
@@ -42,6 +46,16 @@ describe('the Mac start service (plain Node, run by its LaunchAgent)', () => {
     expect(await until(() => off.exits.length > 0)).toBe(true); expect(off.exits).toEqual([0]);
     const updated = await started(); updated.plist('1.65.0');
     expect(await until(() => updated.exits.length > 0)).toBe(true); expect(updated.exits).toEqual([1]);
+  });
+  it('starts Trace through `open` without ELECTRON_RUN_AS_NODE, which `open` would pass on and Trace would run as plain Node', async () => {
+    const { root, program } = place(); const before = process.env.ELECTRON_RUN_AS_NODE; process.env.ELECTRON_RUN_AS_NODE = '1'; process.env.TRACE_TEST_KEPT = 'yes';
+    cleanup.push(() => { if (before === undefined) delete process.env.ELECTRON_RUN_AS_NODE; else process.env.ELECTRON_RUN_AS_NODE = before; delete process.env.TRACE_TEST_KEPT; });
+    const running = await macStartService({ root, name: 'MacBook', port: 0, program, answers: async () => false }, () => {}, 20); cleanup.push(() => running?.stop());
+    expect((await fetch(`http://127.0.0.1:${running!.port}/api/screen/open-trace`, { method: 'POST', headers: { Authorization: `Bearer ${COMPUTER}` } })).status).toBe(200);
+    expect(await until(() => spawned.length === 1)).toBe(true);
+    expect(spawned[0].file).toBe(MAC_OPEN); expect(spawned[0].args).toContain('--hidden');
+    expect(spawned[0].env).toBeDefined(); expect(spawned[0].env).not.toHaveProperty('ELECTRON_RUN_AS_NODE'); expect(spawned[0].env?.TRACE_TEST_KEPT).toBe('yes');
+    expect(process.env.ELECTRON_RUN_AS_NODE).toBe('1');
   });
   it('loads no Electron module, so macOS never counts Trace.app as open for it', () => {
     const seen = new Set<string>(); const outside = new Set<string>();

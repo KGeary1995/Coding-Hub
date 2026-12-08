@@ -21,11 +21,13 @@ export interface MacServiceOptions {
   open?: () => void;
   answers?: () => Promise<boolean>;
 }
+/** `open`'s environment: this service's own, less ELECTRON_RUN_AS_NODE, which `open` would pass on to the Trace it starts (run as plain Node, it would exit at once). */
+export const openEnvironment = (env: NodeJS.ProcessEnv) => { const copy = { ...env }; delete copy.ELECTRON_RUN_AS_NODE; return copy; };
 const installedVersion = (program: string) => { try { return bundleVersion(fs.readFileSync(path.join(bundleOf(program) ?? '', 'Contents', 'Info.plist'), 'utf8')); } catch { return null; } };
 /** Starts the service; `exit` is called with launchd's meaning: 0 stays stopped (turned off), 1 is started again (Trace updated). */
 export async function macStartService(options: MacServiceOptions, exit: (code: number) => void, every = 3000) {
   const { root, program } = options; const version = installedVersion(program);
-  const open = options.open ?? (() => { spawn(MAC_OPEN, openTraceArgs(bundleOf(program) ?? ''), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); });
+  const open = options.open ?? (() => { spawn(MAC_OPEN, openTraceArgs(bundleOf(program) ?? ''), { detached: true, stdio: 'ignore', env: openEnvironment(process.env) }).on('error', () => {}).unref(); });
   const service = new ScreenService(root, () => options.name, { viewing: () => {}, openTrace: (from) => startTraceFor(root, from, open, options.answers) });
   service.version = version;
   let port: number; try { port = await service.listen(options.port); } catch { exit(0); return null; }
