@@ -7,7 +7,7 @@ import { noHookGitOptions } from '../repository/git-safety';
 import { createPullRequest, deliveryCommand, pullRequestUrl, type Delivery } from './delivery';
 import { limited, matchesScope, type Tasks } from './tasks';
 
-/** Whether GitHub CLI is there and signed in (Accounts & connections). */
+/** Whether GitHub CLI is there and signed in (Settings → Accounts). */
 export type GitHubSignIn = 'signed-in' | 'signed-out' | 'missing' | 'unknown';
 export interface TaskPullRequestDeps {
   enabled(): boolean;
@@ -97,7 +97,7 @@ export class TaskPullRequests {
     for (const name of remotes) { const url = await this.git(root, ['remote', 'get-url', '--push', name]).catch(() => ''); if (isGitHub(url)) { remote = name; remoteUrl = url; break; } }
     if (!remote) throw new Refusal(`No pull request: this project is not on GitHub yet. Publish it to GitHub (GitHub Desktop or "gh repo create" can do it). ${AGAIN}`);
     const signIn = await this.deps.github();
-    if (signIn !== 'signed-in') throw new Refusal(signIn === 'missing' ? `No pull request: GitHub CLI is not installed. Install it and sign in to GitHub in Accounts & connections to have pull requests opened for you. ${AGAIN}` : signIn === 'signed-out' ? `No pull request: sign in to GitHub in Accounts & connections to have pull requests opened for you. ${AGAIN}` : `No pull request: Trace could not tell whether GitHub is signed in. Check Accounts & connections. ${AGAIN}`);
+    if (signIn !== 'signed-in') throw new Refusal(signIn === 'missing' ? `No pull request: GitHub CLI is not installed. Install it and sign in to GitHub in Settings → Accounts to have pull requests opened for you. ${AGAIN}` : signIn === 'signed-out' ? `No pull request: sign in to GitHub in Settings → Accounts to have pull requests opened for you. ${AGAIN}` : `No pull request: Trace could not tell whether GitHub is signed in. Check Settings → Accounts. ${AGAIN}`);
     const checks = task.sessionId ? await this.deps.checks(task.directory, task.sessionId) : null;
     if (checks && !checks.passed) throw new Refusal(`No pull request: the project's checks did not pass (${checks.summary.replace(/\.$/, '')}). Fix them, or ask the agent to. ${AGAIN}`);
     // The checks can take minutes: the person may have moved the task on, or the files changed, meanwhile.

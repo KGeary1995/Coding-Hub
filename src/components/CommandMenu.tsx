@@ -1,4 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
+import { openSettings } from '../state/settings-section';
 import { channelNameNow } from '../state/channel-names';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
@@ -120,7 +121,7 @@ export function CommandMenu() {
       { id: 'search', label: 'Search local workspace', run: go('search') },
       { id: 'recovery', label: 'Recover a failed channel', run: () => { useWorkspaceStore.setState({ historyMode: 'failed' }); setView('history'); } },
       { id: 'templates', label: 'Apply a project template', run: go('projects') },
-      { id: 'support', label: 'Export a diagnostic report', run: go('settings') },
+      { id: 'support', label: 'Export a diagnostic report', run: () => openSettings('about') },
       { id: 'grid', label: 'Arrange channels in grid', run: () => { setView('workspace'); arrange('grid'); } },
       // Each verification profile, run where its result shows (its confirmation still names the exact commands).
       ...checks.map((check) => ({ id: `check-${check.id}`, label: `Run verification: ${check.name}`, run: () => { useWorkspaceStore.setState({ runVerificationId: check.id }); setView('verification'); } })),

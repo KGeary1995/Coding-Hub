@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findSettings, SETTINGS_INDEX, SETTINGS_SECTIONS } from './settings-index';
+import { findSettings, SETTINGS_GROUPS, SETTINGS_INDEX, SETTINGS_SECTIONS } from './settings-index';
 
 const names = (query: string) => findSettings(query).map((entry) => entry.name);
 
@@ -22,7 +22,7 @@ describe('Find a setting', () => {
     expect(findSettings('phone and computers').every((entry) => entry.section === 'devices')).toBe(true);
   });
   it('finds advanced settings too, marked as advanced', () => {
-    expect(findSettings('hooks')).toEqual([expect.objectContaining({ name: 'Event hooks', section: 'agents', advanced: true })]);
+    expect(findSettings('event hooks')).toEqual([expect.objectContaining({ name: 'Event hooks', section: 'tools', advanced: true })]);
     expect(names('pricing')).toEqual(['Model pricing']);
     expect(names('advanced')).toEqual(['Show advanced tools']);
   });
@@ -30,10 +30,16 @@ describe('Find a setting', () => {
     expect(findSettings('')).toEqual([]); expect(findSettings('   ')).toEqual([]); expect(findSettings('no such thing')).toEqual([]);
     expect(findSettings('phone backup')).toEqual([]);
   });
+  it('finds what Agent setup held, now in Settings', () => {
+    expect(names('mcp')[0]).toBe('MCP servers'); expect(names('sign in')).toContain('Accounts & connections');
+    expect(findSettings('aider')).toEqual([expect.objectContaining({ name: 'Add an agent', section: 'agents' })]);
+    expect(names('rules')).toContain('Shared rules');
+  });
   it('names each setting once, in a section that exists, and each saved preference in one section', () => {
     const all = SETTINGS_INDEX.map((entry) => entry.name); expect(new Set(all).size).toBe(all.length);
     const ids: string[] = SETTINGS_SECTIONS.map((section) => section.id);
     for (const entry of SETTINGS_INDEX) if (entry.section) expect(ids).toContain(entry.section);
+    for (const section of SETTINGS_SECTIONS) expect(SETTINGS_GROUPS).toContain(section.group);
     const fields: string[] = SETTINGS_SECTIONS.flatMap((section) => [...section.fields]); expect(new Set(fields).size).toBe(fields.length);
   });
 });

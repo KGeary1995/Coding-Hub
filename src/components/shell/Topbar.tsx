@@ -6,11 +6,12 @@ import { seatRoom } from '../../runtime/round-table';
 import type { TableKind } from '../../../shared/table-seats';
 import { TableSetup } from '../chat/TableSetup';
 import { addLinkedChannel, refreshLinkedAgents, useLinkedStore, waitingOn } from '../../state/linked-store';
-import { Bot, BookOpen, Cable, Puzzle, ChartColumn, CircleHelp, CircleUserRound, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Search, UsersRound, type LucideIcon } from 'lucide-react';
+import { Puzzle, ChartColumn, CircleHelp, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, Search, UsersRound, type LucideIcon } from 'lucide-react';
 import { channelsFullNote, channelsOf, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
 import { CommandMenu } from '../CommandMenu';
 import { StartOrderButton } from './StartOrderButton';
 import { shownViews, useAdvanced } from '../../state/simple-mode';
+import { isSettingsView } from '../../state/settings-section';
 import { MenuButton, type MenuChoice, type MenuItem } from './MenuButton';
 import { TraceMark } from './TraceMark';
 import { ENGINE_ICONS } from '../tile/engine-icons';
@@ -28,10 +29,6 @@ export const INSIGHT_VIEWS: { view: NavigationView; label: string; icon: LucideI
   { view: 'usage', label: 'Usage', icon: ChartColumn }, { view: 'history', label: 'Session history', icon: History }, { view: 'files', label: 'Files', icon: Files }, { view: 'search', label: 'Search', icon: Search },
   // AI coaching and Verification sit here too (1.31.5): a More tools page that held only these two was one step more.
   { view: 'coaching', label: 'AI coaching', icon: GraduationCap }, { view: 'verification', label: 'Verification profiles', icon: ListChecks },
-];
-export const SETUP_VIEWS: { view: NavigationView; label: string; icon: LucideIcon }[] = [
-  { view: 'accounts', label: 'Accounts & connections', icon: CircleUserRound }, { view: 'agents', label: 'Agents', icon: Bot }, { view: 'memory', label: 'Shared memory', icon: BookOpen }, { view: 'rules', label: 'Shared rules', icon: ShieldCheck }, { view: 'connectors', label: 'MCP servers', icon: Cable },
-  { view: 'skills', label: 'Skills & plugins', icon: Sparkles }, { view: 'settings', label: 'Settings', icon: Settings2 },
 ];
 /** What + Channel adds, each with its avatar: an engine's is the one its tile shows. */
 const CHANNEL_KINDS = {
@@ -91,7 +88,7 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   const toItems = (views: { view: NavigationView; label: string; icon: LucideIcon }[]): MenuItem[] => views.map(({ view, label, icon: Icon }) => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => setView(view) }));
   const advanced = useAdvanced();
   const insight = INSIGHT_VIEWS.find((item) => item.view === activeView);
-  const setupActive = SETUP_VIEWS.some((item) => item.view === activeView);
+  const settingsActive = isSettingsView(activeView);
   // Each channel is its own CLI process; past four, say so where the next one is added.
   // On a linked computer's tab, + Channel adds the channel on that computer (chat channels are answered only there).
   // The order is the person's: Terminal, Claude Code, Codex, Gemini, the agents they added, then Round Table (on the phone
@@ -99,7 +96,7 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   const other = activeView === 'computer' ? linkedComputers.find((item) => item.id === computerId) : undefined;
   // The tiles of the plugins that are on (docs/plugins.md), read again when the view changes (after Skills & plugins).
   const [tiles, setTiles] = useState<{ plugin: string; tile: string; title: string; name: string }[]>([]);
-  // The custom agents turned on here (docs/custom-agents.md), read again the same way (after Agents).
+  // The custom agents turned on here (docs/custom-agents.md), read again the same way (after Settings → Agents).
   const agents = useAgentStore((state) => state.agents).filter((agent) => agent.active); const use = useEngineUse();
   useEffect(() => { void refreshAgents(); }, [activeView]);
   // On another computer's tab, its own agents (1.40 there and later), read when the tab opens or it connects again.
@@ -147,7 +144,8 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
     {activeView === 'workspace' && <StartOrderButton />}
     <CommandMenu />
     <button className="tr-icon icon-button" aria-label="Open help" title="Help & AI guide" onClick={() => setView('help')}><CircleHelp size={16} /></button>
-    <MenuButton ariaLabel="Agent setup" active={setupActive} label={<><SlidersHorizontal size={16} aria-hidden="true" /><span className="tr-wide-label">Agent setup</span></>} items={toItems(shownViews(SETUP_VIEWS, advanced))} />
+    {/* One Settings since 1.65: Agent setup's pages are its sections (src/components/settings). */}
+    <button className={`tr-menu-button tr-settings-entry ${settingsActive ? 'active' : ''}`} aria-label="Settings" title="Settings" aria-current={settingsActive ? 'page' : undefined} onClick={() => setView('settings')}><Settings2 size={16} aria-hidden="true" /><span className="tr-wide-label">Settings</span></button>
     {setup && <TableSetup mode={{ type: 'new', table: setup }} onFailure={tableFailed} onClose={() => { setSetup(null); document.querySelector<HTMLElement>('.tr-new-channel .tr-menu-button')?.focus(); }} />}
     <MenuButton className="tr-new-channel" buttonClassName="button primary" ariaLabel="New channel" title={!other && sessions.length >= MAX_CHANNELS ? channelsFullNote(sessions) ?? undefined : undefined} disabled={other ? !other.connected || other.channels.length >= MAX_CHANNELS : sessions.length >= MAX_CHANNELS} label={<><Plus size={16} aria-hidden="true" /><span className="tr-wide-label">Channel</span></>} items={channelMenu} />
   </header>;

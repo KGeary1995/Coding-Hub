@@ -1,7 +1,49 @@
 import { create } from 'zustand';
 import type { SettingsSectionId } from '../../shared/settings-index';
+import type { HubPreferences } from '../../shared/hub';
+import { useWorkspaceStore, type NavigationView } from './workspace-store';
+import { preferenceChanges } from './hub-store';
 
 /** The sections, the search's index and its matching are shared with the phone app (shared/settings-index.ts). */
-export { findSettings, SETTINGS_INDEX, SETTINGS_SECTIONS, type SettingEntry, type SettingsSectionId } from '../../shared/settings-index';
-/** The section Settings shows. It is kept while Trace runs, so coming back to Settings shows the section last used, and another screen can open Settings at a section (Getting started's "Set up the phone"). */
-export const useSettingsSection = create<{ section: SettingsSectionId }>(() => ({ section: 'general' }));
+export { findSettings, SETTINGS_GROUPS, SETTINGS_INDEX, SETTINGS_SECTIONS, type SettingEntry, type SettingsSectionId } from '../../shared/settings-index';
+/**
+ * Where Settings is: its section, and a page a step below it (`agent:<engine or agent id>` for one agent's page, `notes`
+ * for the shared memory notes). Kept while Trace runs, so coming back to Settings shows the place last used, and another
+ * screen can open Settings at a section (Getting started's "Set up the phone").
+ */
+export const useSettingsSection = create<{ section: SettingsSectionId; page: string | null }>(() => ({ section: 'agents', page: null }));
+/**
+ * The views Settings shows. Agent setup's views (until 1.65 its own menu) are kept as names, so the command menu, Needs
+ * you, desktop alerts, a channel's handoff button and a view saved by an earlier Trace still land in the right place.
+ */
+export const SETTINGS_VIEWS: readonly NavigationView[] = ['settings', 'accounts', 'agents', 'memory', 'rules', 'connectors', 'skills'];
+export const isSettingsView = (view: NavigationView) => SETTINGS_VIEWS.includes(view);
+/** Where each of those views lands: Shared memory is its notes' page, a step below Memory and rules. */
+export function settingsPlace(view: NavigationView, stored: { section: SettingsSectionId; page: string | null }): { section: SettingsSectionId; page: string | null } {
+  if (view === 'memory') return { section: 'memory', page: 'notes' };
+  const section = ({ accounts: 'accounts', agents: 'agents', rules: 'memory', connectors: 'tools', skills: 'tools' } as const satisfies Partial<Record<NavigationView, SettingsSectionId>>)[view as 'accounts'];
+  return section ? { section, page: null } : stored;
+}
+/** Opens Settings at a section (and a page in it). */
+export function openSettings(section: SettingsSectionId, page: string | null = null) {
+  useSettingsSection.setState({ section, page }); useWorkspaceStore.getState().setView('settings');
+}
+
+/** A change made in Settings, kept while Trace runs so it can be undone: the list beside the section shows the last few. */
+export interface SettingChange { id: number; label: string; value: string; undo: () => Promise<void> }
+export const useSettingChanges = create<{ changes: SettingChange[] }>(() => ({ changes: [] }));
+let nextChange = 0;
+export const MAX_CHANGES = 5;
+export function recordChange(label: string, value: string, undo: () => Promise<void>) {
+  const change = { id: ++nextChange, label, value, undo };
+  useSettingChanges.setState((state) => ({ changes: [change, ...state.changes.filter((item) => item.label !== label)].slice(0, MAX_CHANGES) }));
+}
+export const forgetChange = (id: number) => useSettingChanges.setState((state) => ({ changes: state.changes.filter((item) => item.id !== id) }));
+/**
+ * What puts `keys` back as they were in `before`, from the preferences now: their old values, and the optional ones that
+ * were not set then (unset), so Undo leaves a setting exactly as it found it.
+ */
+export function revertChanges(now: HubPreferences, before: HubPreferences, keys: (keyof HubPreferences)[]) {
+  const target = { ...now } as Record<string, unknown>; for (const key of keys) target[key] = before[key];
+  return preferenceChanges(now, target as unknown as HubPreferences);
+}

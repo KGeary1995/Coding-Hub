@@ -68,7 +68,7 @@ export class AccountLoginManager {
     try {
       const env = await profileEnvironment(request.profileId);
       const hermes = request.provider === 'hermes' && this.dependencies.hermes ? await this.hermesProgram(env) : undefined;
-      if (hermes === null) throw new HubError('LOGIN_UNAVAILABLE', 'Add Hermes Agent and turn it on in Agent setup → Agents first.');
+      if (hermes === null) throw new HubError('LOGIN_UNAVAILABLE', 'Add Hermes Agent and turn it on in Settings → Agents first.');
       const discovered = await inspect(request.provider, env, hermes);
       if (!discovered.executable || !discovered.connection.canLogin) throw new HubError('LOGIN_UNAVAILABLE', discovered.connection.message);
       if (reservation.cancelled || this.closing) throw new HubError('LOGIN_CANCELLED', 'Login was cancelled.');

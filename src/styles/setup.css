@@ -1,31 +1,6 @@
-/* Agent setup: accounts, engine health, shared memory, rules, MCP servers, skills and device sync. Built from the shared
+/* What was Agent setup, now sections of Settings: accounts, engine health, shared memory, rules, MCP servers, skills
+   and device sync. Built from the shared
    parts (src/ui.css); what is here is only the layout special to these pages. */
-
-/* Agent setup (docs/design/midnight, section 6): a 240 px list of the areas at the left, the area's page beside it. */
-.app-shell .main-shell:has(> .tr-setup) { padding: 0; overflow: hidden; }
-.tr-setup { height: 100%; display: grid; grid-template-columns: 240px minmax(0, 1fr); }
-.tr-setup-nav { min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 20px 12px 12px; border-right: 1px solid transparent; background: var(--tr-panel); overflow-y: auto; }
-.tr-setup-nav h2 { margin: 0 12px; }
-.tr-setup-nav .ui-list { gap: 4px; }
-/* An area is a row with no well until it is pointed at or chosen, so the list reads as navigation, not as content. */
-.tr-setup-nav .ui-row { --ring: var(--tr-panel); border-color: transparent; background: none; }
-.tr-setup-nav .ui-row:hover { --ring: var(--tr-hover); background: var(--tr-hover); }
-.tr-setup-nav .ui-row[aria-current="page"] { --ring: var(--tr-raised); background: var(--tr-raised); }
-.tr-setup-mark { position: relative; flex: none; display: flex; }
-.tr-setup-icon { flex: none; color: var(--tr-fg-dim); }
-.tr-setup-nav .ui-row[aria-current="page"] .tr-setup-icon { color: var(--tr-accent); }
-/* An area's known state: a dot on its icon, ringed in the row's fill, so a status adds no line and every row is one height.
-   Its words are the row's tooltip and are read out after the name. */
-.tr-setup-dot { --tone: var(--tr-fg-dim); position: absolute; top: -2px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 2px var(--ring); }
-.tr-setup-dot.success { --tone: var(--tr-success); }
-.tr-setup-dot.warning { --tone: var(--tr-warning); }
-.tr-setup-nav .ui-row-main > .tr-setup-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.tr-setup-nav footer { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding: 12px 12px 0; border-top: 1px solid var(--tr-line-faint); font: var(--tr-t-small); color: var(--tr-fg-faint); }
-.tr-setup-nav footer > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tr-setup-nav footer code { font: var(--tr-t-meta); }
-.tr-setup-content { min-width: 0; min-height: 0; overflow-y: auto; padding: 0 24px; }
-[data-contrast="high"] .tr-setup-nav footer { color: var(--tr-fg-dim); }
-[data-contrast="high"] .tr-setup-nav .ui-row[aria-current="page"] { border-color: var(--tr-line-strong); }
 
 /* An error among dim lines keeps the danger colour: `.ui-row small` (ui.css) and these pages' own dim lines outrank `.error-message`. */
 :is(.engine-diagnostic, .rules-target, .memory-connection) .error-message { color: var(--tr-danger); }

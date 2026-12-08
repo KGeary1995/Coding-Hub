@@ -1,5 +1,8 @@
 import { HelpTip } from './HelpTip';
-import { useEffect, useState } from 'react';
+import { Switch } from './Switch';
+import { useEffect, useRef, useState } from 'react';
+import { recordChange } from '../state/settings-section';
+import { SavedNote } from './settings/SettingRows';
 import { CircleAlert, Keyboard } from 'lucide-react';
 import { jumpToChannel } from './shell/StatusBar';
 import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
@@ -53,16 +56,22 @@ export function ScaleNotice() {
   if (!notice) return null;
   return <article className="tr-toast" aria-label="Interface scale">
     <header><strong>Interface scale {notice.scale}%</strong></header>
-    <p>{notice.saved ? `Kept, as in Settings → General. ${MOD_KEY}+0 goes back to 100%.` : 'Applies now but could not be saved.'}</p>
+    <p>{notice.saved ? `Kept, as in Settings → Appearance and keyboard. ${MOD_KEY}+0 goes back to 100%.` : 'Applies now but could not be saved.'}</p>
   </article>;
 }
 export function AccessibilityControls() {
   const [value, setValue] = useState(load); const [error, setError] = useState('');
   // A zoom key changes the scale while Settings is open too.
   useEffect(() => { const hear = (next: DisplaySettings, saved: boolean) => { setValue(next); setError(saved ? '' : 'Display settings apply now but could not be saved.'); }; listeners.add(hear); return () => { listeners.delete(hear); }; }, []);
-  const update = (next: DisplaySettings) => store(next);
-  return <article className="storage-card ui-card settings-card"><div className="ui-card-head"><Keyboard aria-hidden="true" /><h3>Display and keyboard</h3><HelpTip label="Help: display on a small window" text="On small windows, lower the scale or use compact density." /></div>
-    <div className="settings-fields"><label className="ui-field">Interface scale<select aria-label="Interface scale" value={value.scale} onChange={(e) => update({ ...value, scale: Number(e.target.value) })}>{INTERFACE_SCALES.map((scale) => <option key={scale} value={scale}>{scale}%</option>)}</select></label><label className="ui-field">Information density<select aria-label="Information density" value={value.density} onChange={(e) => update({ ...value, density: e.target.value as DisplaySettings['density'] })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label><label className="ui-check"><input type="checkbox" checked={value.contrast} onChange={(e) => update({ ...value, contrast: e.target.checked })} />Higher contrast</label></div>
+  // Each change says Saved in the card's head and goes in Settings' list of changes, with an Undo that puts it back.
+  const [saved, setSaved] = useState(false); const timer = useRef<number | undefined>(undefined); useEffect(() => () => window.clearTimeout(timer.current), []);
+  const update = (next: DisplaySettings) => {
+    const before = value; store(next); setSaved(true); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setSaved(false), 2500);
+    const [label, shown] = next.scale !== before.scale ? ['Interface scale', `${next.scale}%`] : next.density !== before.density ? ['Information density', next.density === 'compact' ? 'Compact' : 'Comfortable'] : ['Higher contrast', next.contrast ? 'On' : 'Off'];
+    recordChange(label, shown, async () => store(before));
+  };
+  return <article className="storage-card ui-card settings-card"><div className="ui-card-head"><Keyboard aria-hidden="true" /><h3>Display and keyboard</h3><HelpTip label="Help: display on a small window" text="On small windows, lower the scale or use compact density." /><SavedNote shown={saved} /></div>
+    <div className="settings-fields"><label className="ui-field">Interface scale<select aria-label="Interface scale" value={value.scale} onChange={(e) => update({ ...value, scale: Number(e.target.value) })}>{INTERFACE_SCALES.map((scale) => <option key={scale} value={scale}>{scale}%</option>)}</select></label><label className="ui-field">Information density<select aria-label="Information density" value={value.density} onChange={(e) => update({ ...value, density: e.target.value as DisplaySettings['density'] })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label><span className="ui-switch-line"><Switch id="higher-contrast" checked={value.contrast} onChange={(on) => update({ ...value, contrast: on })} /><label htmlFor="higher-contrast">Higher contrast</label></span></div>
     <p className="ui-hint">These apply at once and stay in this Electron profile. Terminal font size is below.</p>{error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
     <dl className="settings-facts settings-keys" aria-label="Keyboard shortcuts"><dt><kbd>{CHANNEL_KEYS}</kbd></dt><dd>Focuses a channel</dd><dt><kbd>F1</kbd></dt><dd>Opens help</dd><dt><kbd>{MOD_KEY}+=</kbd> <kbd>{MOD_KEY}+-</kbd></dt><dd>Makes all of Trace bigger or smaller (Interface scale); <kbd>{MOD_KEY}+0</kbd> goes back to 100%</dd><dt><kbd>{MOD_KEY}+Shift+F</kbd></dt><dd>Searches local context</dd><dt><kbd>{MOD_KEY}+Shift+P</kbd></dt><dd>Opens commands</dd><dt><kbd>Tab</kbd></dt><dd>Follows keyboard focus; inside a terminal it passes to the CLI</dd></dl></article>;
 }

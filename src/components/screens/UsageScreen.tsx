@@ -28,7 +28,7 @@ const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolea
 export function UsageScreen() {
   const usage = useHubStore((state) => state.usage); const setUsage = useHubStore((state) => state.setUsage);
   const sessions = useWorkspaceStore((state) => state.sessions);
-  // Agents added under Agent setup → Agents: their runs are in Sessions, with tokens and cost only when the agent reports them over ACP; said, not shown as zeros.
+  // Agents added under Settings → Agents: their runs are in Sessions, with tokens and cost only when the agent reports them over ACP; said, not shown as zeros.
   const customAgents = useAgentStore((state) => state.agents.some((agent) => agent.id !== HERMES_ID)) || sessions.some((session) => session.config.engine === 'custom' && session.config.agentId !== HERMES_ID);
   // Hermes Agent (docs/hermes.md) is an engine of its own here once it is added, or once any of its usage is listed.
   const hermesAdded = useAgentStore((state) => state.agents.some((agent) => agent.id === HERMES_ID));
@@ -115,7 +115,7 @@ export function UsageScreen() {
         <div className="ui-list">{byEngine.map((item) => <div key={item.name} className="ui-row tr-side-row"><span><i className={`tr-engine-square ${item.name}`} aria-hidden="true" />{ENGINE_LABEL[item.name]}</span><span className="tnum">{compact(item.tokens)} · {Math.round(item.tokens / engineTotal * 100)}%</span><span className="tnum">{dollars(item.cost)}</span></div>)}</div></>
           : <div className="ui-empty"><ChartPie aria-hidden="true" /><h3>No tokens in this window</h3><p>Each engine’s share shows once one reports its use.</p></div>}
         {claudePlan > 0 && <p className="ui-hint">{compact(claudePlan)} of Hermes' tokens ran on the Claude subscription through Hermes. They are not counted as spend, and they draw on the Claude plan's limits above, the same account as Claude Code's.</p>}
-        {customAgents && <p className="ui-hint">Agents you added under Agent setup → Agents{hermes ? ', other than Hermes,' : ''} are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them over ACP (a chat); the others say “not reported”.</p>}
+        {customAgents && <p className="ui-hint">Agents you added under Settings → Agents{hermes ? ', other than Hermes,' : ''} are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them over ACP (a chat); the others say “not reported”.</p>}
         <h3>Context at last report</h3>
         <div className="ui-list"><div className="ui-row tr-side-row"><span>Sessions at 80% or more</span><span className={`ui-count ${totals.overContext ? 'limit' : 'neutral'}`}>{totals.overContext}</span></div>
           <div className="ui-row tr-side-row"><span>Median</span><span className="tnum">{percent(median(contexts))}</span></div></div>

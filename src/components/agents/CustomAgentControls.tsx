@@ -29,12 +29,12 @@ export function CustomAgentControls({ config, directory = null, onChange }: { co
     try { const found = await workbench<AgentConversation[]>({ action: 'agent-conversations', id: config.agentId, ...(directory ? { directory } : {}) }); setListed(found); if (!found.length) setListError(`${agent?.look.name ?? 'The agent'} listed no conversations here. Type the ID instead.`); }
     catch (error) { setListError((error as Error).message); } finally { setListing(false); }
   };
-  if (!agent) return <p className="control-note" role="status">This channel’s agent was removed. Add it again under Agent setup → Agents, or close the channel.</p>;
+  if (!agent) return <p className="control-note" role="status">This channel’s agent was removed. Add it again under Settings → Agents, or close the channel.</p>;
   const known = config.model === '' || models.includes(config.model);
   // A chat (phase 2) runs over ACP: Trace keeps its level (modes and answers), asks for the model, and loads the conversation itself.
   const chat = config.chat === true;
   return <div className="engine-controls">
-    {!agent.active && <p className="control-note" role="status">{agent.look.name} is off on this computer. Open Agent setup → Agents and turn it on before starting.</p>}
+    {!agent.active && <p className="control-note" role="status">{agent.look.name} is off on this computer. Open Settings → Agents and turn it on before starting.</p>}
     {(definition?.permissions || chat) && <label className="model-control ui-field">Permissions
       <select aria-label={`${agent.look.name} permissions`} value={permissionLevel(config)} onChange={(event) => onChange({ ...config, permissions: event.target.value as PermissionLevel })}>
         {levelsFor('custom').map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}

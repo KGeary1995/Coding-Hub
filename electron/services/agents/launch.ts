@@ -65,7 +65,7 @@ export const takesTools = (definition: AgentDefinition) => Boolean(definition.mc
  */
 export function buildAcpLaunch(input: { definition: AgentDefinition; config: CustomChannelConfig; servers: Record<string, McpServer>; instructions: string | null }): { args: string[]; env: Record<string, string>; agent: AcpAgent } {
   const { definition, config } = input;
-  if (!definition.acp) throw new HubError('AGENT_NO_CHAT', `${definition.name} has no acp arguments in its definition, so it can’t run as a chat. Add acp under Agent setup → Agents, or add it as a terminal channel.`);
+  if (!definition.acp) throw new HubError('AGENT_NO_CHAT', `${definition.name} has no acp arguments in its definition, so it can’t run as a chat. Add acp under Settings → Agents, or add it as a terminal channel.`);
   if (config.model && !validModel(config.model)) throw new HubError('AGENT_MODEL', 'That model name can’t be used. Use letters, digits and . : / @ + - _ only.');
   if (config.resumeId && !validResumeId(config.resumeId)) throw new HubError('AGENT_RESUME', 'That conversation ID can’t be used.');
   const env: Record<string, string> = { ...definition.env };
