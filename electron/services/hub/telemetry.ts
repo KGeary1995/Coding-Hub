@@ -642,7 +642,9 @@ export class TelemetryService {
       if (totals.events) { usage.confidence = 'reported'; usage.days = Object.fromEntries(Object.entries(days).map(([day, used]) => [day, { tokens: used.tokens, cost: null }])); } else usage.unreported = true;
       return usage;
     }
-    usage.cost = priced ? cost : null; usage.source = usage.engine === 'claude' ? 'claude-session-jsonl' : usage.engine === 'gemini' ? 'cli-logs' : 'codex-rollout-jsonl'; usage.confidence = 'reported'; usage.costBasis = priced ? 'configured-model-rates' : 'unpriced'; usage.eventCount = totals.events; usage.days = days; return usage;
+    // An incomplete run with nothing read has no cost to tell: unknown, not $0.00.
+    const known = priced && (totals.events > 0 || !totals.meta.incomplete);
+    usage.cost = known ? cost : null; usage.source = usage.engine === 'claude' ? 'claude-session-jsonl' : usage.engine === 'gemini' ? 'cli-logs' : 'codex-rollout-jsonl'; usage.confidence = 'reported'; usage.costBasis = known ? 'configured-model-rates' : 'unpriced'; usage.eventCount = totals.events; usage.days = days; return usage;
   }
   list(): UsageRecord[] { const rates = this.safeRates(); return this.database.prepare('SELECT run FROM metadata ORDER BY rowid DESC LIMIT 2000').all().map((r) => this.runUsage(String(r.run), rates)).filter((r): r is UsageRecord => r !== null); }
   /**

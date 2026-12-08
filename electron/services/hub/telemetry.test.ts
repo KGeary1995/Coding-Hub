@@ -429,6 +429,8 @@ describe('Codex runs', () => {
       for (const id of [randomUUID(), randomUUID()]) fs.writeFileSync(path.join(folder, `rollout-${id}.jsonl`), meta(id) + codexTotal(1000, 100));
       vi.advanceTimersByTime(750); await telemetry.end(a.runId); await telemetry.end(b.runId); await telemetry.end(quiet.runId);
       expect(telemetry.runUsage(a.runId)).toMatchObject({ input: 0, incomplete: true }); expect(telemetry.runUsage(b.runId)).toMatchObject({ incomplete: true });
+      // Nothing read: its cost is unknown, not $0.00.
+      expect(telemetry.runUsage(a.runId)).toMatchObject({ cost: null, costBasis: 'unpriced' });
       expect(telemetry.runUsage(quiet.runId)?.incomplete).toBeUndefined();
     } finally { telemetry.close(); }
   });
