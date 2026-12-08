@@ -30,6 +30,7 @@ export const hubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('drive-conflicts'), project: projectSchema }).strict(),
   z.object({ action: z.literal('drive-resolve'), project: projectSchema, id, localHash: z.string().regex(/^[a-f0-9]{64}$/), remoteHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   z.object({ action: z.literal('memory-list'), project: projectSchema }).strict(),
+  z.object({ action: z.literal('memory-items'), project: projectSchema }).strict(),
   z.object({ action: z.literal('memory-key'), directory: dir }).strict(),
   z.object({ action: z.literal('memory-projects') }).strict(),
   z.object({ action: z.literal('memory-commits'), directory: dir, shas: z.array(z.string().regex(/^[0-9a-fA-F]{7,64}$/)).max(10) }).strict(),
@@ -119,6 +120,7 @@ export class HubService {
       // Only a project with notes here or on Drive joins the 30-second sync, not each partial key typed in the Memory panel.
       // While Drive cannot be read (not mounted yet), it joins, so its notes arrive when Drive does.
       case 'memory-list': { const notes = await this.memory.listLater(request.project); if (notes.length || await this.drive.hasProject(request.project) !== false) this.projects.add(request.project); return notes; }
+      case 'memory-items': return this.memory.itemsLater(request.project);
       case 'memory-projects': return this.memory.projectsLater();
       case 'drive-conflicts': return this.drive.conflicts(request.project);
       case 'drive-resolve': await this.drive.resolve(request.project, request.id, request.localHash, request.remoteHash); return null;
@@ -139,7 +141,7 @@ export class HubService {
       case 'add-server': this.configs.add(request); return null;
       case 'memory-key': return projectMemoryKey(request.directory);
       // Git and the Drive folder are read asynchronously: the IPC handler awaits them (see executeAsync).
-      case 'memory-commits': case 'memory-list': case 'memory-projects': case 'drive-conflicts': case 'drive-resolve': case 'drive-sync': case 'synced-projects': throw new HubError('HUB_ASYNC', `${request.action} is answered by executeAsync.`);
+      case 'memory-commits': case 'memory-list': case 'memory-items': case 'memory-projects': case 'drive-conflicts': case 'drive-resolve': case 'drive-sync': case 'synced-projects': throw new HubError('HUB_ASYNC', `${request.action} is answered by executeAsync.`);
       // The note is saved here at once; Drive gets it in the background (offline notes sync on the next retry).
       case 'memory-write': { const note = this.memory.write(request.project, request.title, request.content, request.author, request.supersedes); this.trackProject(request.project); return note; }
       // One Drive sync per project for the lot. Notes saved before a failure stay saved, and the message says how many.

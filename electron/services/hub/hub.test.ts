@@ -669,6 +669,42 @@ describe('a project full of notes', () => {
     memory.write('full', 'Five', 'Body', 'human'); fs.utimesSync(dir, new Date(), new Date(Date.now() + 5000));
     expect((await memory.projectsLater()).find((item) => item.key === 'full')?.notes).toBe(3);
   });
+  it('lets the open items of a project full of them be resolved, and resolving makes room for handoffs', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3);
+    const one = note('Open item: one', 1); const two = note('Open item: two', 2); const three = note('Decision: three', 3);
+    for (const each of [one, two, three]) memory.import(each);
+    expect(() => memory.write('full', 'A handoff', 'Body', 'human')).toThrow(/Resolve or retire/);
+    // Before: resolving was refused too, with the same advice. Now its item moves to the archive once it is resolved.
+    memory.write('full', resolvedTitle(one), 'Done', 'human', one.id);
+    expect(openItems(memory.list('full')).map((item) => item.id)).toEqual([two.id]); expect((await memory.listing('full')).archived).toEqual(new Set([one.id]));
+    // The resolution is no longer needed to keep its item closed, so it makes room for the next handoff.
+    memory.write('full', 'A handoff', 'Body', 'human');
+    expect(memory.list('full').map((n) => n.title).sort()).toEqual(['A handoff', 'Decision: three', 'Open item: two']);
+  });
+  it('shows and resolves the open items of a project past its limit, and brings it back under it', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
+    const items = [note('Open item: a', 1), note('Open item: b', 2), note('Open item: c', 3), note('Decision: d', 4)];
+    for (const each of items) fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each));
+    expect(() => memory.list('full')).toThrow('exceeds'); expect(() => memory.write('full', 'A handoff', 'Body', 'human')).toThrow(/Resolve or retire/);
+    expect(openItems(memory.items('full')).map((item) => item.text)).toEqual(['c', 'b', 'a']); expect(decisions(await memory.itemsLater('full')).map((item) => item.text)).toEqual(['d']);
+    memory.write('full', resolvedTitle(items[0]), 'Done', 'human', items[0].id);
+    expect(openItems(memory.items('full')).map((item) => item.text)).toEqual(['c', 'b']);
+    memory.write('full', retiredTitle({ text: 'd' }), 'Changed', 'human', items[3].id);
+    expect(decisions(memory.items('full'))).toEqual([]); expect(memory.list('full').map((n) => n.title).sort()).toEqual(['Open item: b', 'Open item: c', 'Retired decision: d']);
+    // Resolving the same item again is no way past the limit: it is archived, so not a revision that can be written.
+    expect(() => memory.write('full', resolvedTitle(items[0]), 'Again', 'human', items[0].id)).toThrow(/unavailable/);
+    // Twice the limit is not read at all.
+    for (let i = 0; i < 4; i++) { const each = note(`Open item: more ${i}`, 10 + i); fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each)); }
+    expect(() => memory.items('full')).toThrow('exceeds');
+  });
+  it('writes a resolution copied from Drive into a project full of open items', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 2);
+    const item = note('Open item: one', 1); memory.import(item); memory.import(note('Decision: two', 2));
+    const resolution = { ...note(resolvedTitle(item), 3), supersedes: item.id };
+    const result = await memory.importLater('full', [resolution, note('A handoff', 4)]);
+    expect(result.imported).toBe(1); expect(String(result.failure)).toMatch(/Resolve or retire/);
+    expect(openItems(memory.list('full'))).toEqual([]); expect((await memory.listing('full')).archived).toEqual(new Set([item.id])); expect(memory.list('full')).toHaveLength(2);
+  });
   it('moves no handoff to the archive when too few can move to take the note', async () => {
     const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
     // Past its limit by one, with a single handoff: the next note needs two places and only one can be made.

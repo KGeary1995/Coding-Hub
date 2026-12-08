@@ -14,6 +14,8 @@ export type HubRequest =
   | { action: 'drive-conflicts'; project: string }
   | { action: 'drive-resolve'; project: string; id: string; localHash: string; remoteHash: string }
   | { action: 'memory-list'; project: string }
+  /** The open items, decisions and revisions alone, read past the note limit too: a project too full to list still shows them to resolve. */
+  | { action: 'memory-items'; project: string }
   | { action: 'memory-key'; directory: string }
   /** Every memory project on this computer, with its note count and newest note, for choosing a channel's. */
   | { action: 'memory-projects' }

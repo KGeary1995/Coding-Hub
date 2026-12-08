@@ -1,5 +1,5 @@
 /** The hub's requests that only read: they go on during a backup or an update restart. Every other one changes something. */
-export const HUB_READS = ['usage', 'catalog', 'preferences', 'drive-status', 'drive-connect', 'device-sync-status', 'synced-projects', 'rules-read', 'inventory', 'drive-conflicts', 'memory-list', 'memory-key', 'memory-projects', 'memory-commits', 'memory-entries'];
+export const HUB_READS = ['usage', 'catalog', 'preferences', 'drive-status', 'drive-connect', 'device-sync-status', 'synced-projects', 'rules-read', 'inventory', 'drive-conflicts', 'memory-list', 'memory-items', 'memory-key', 'memory-projects', 'memory-commits', 'memory-entries'];
 
 /** Workbench families whose requests change Trace's local data, but for the reads below. */
 const WRITING = ['verification-', 'hook-', 'task-', 'agent-', 'bot-', 'plugin-', 'experiment-', 'trial-'];

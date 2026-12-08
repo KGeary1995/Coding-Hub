@@ -208,6 +208,13 @@ export class TurnGate {
   }
 }
 
+/**
+ * Keys that waited behind the turn gate (what TurnGate.deliver returned): a failure there (the run ended meanwhile:
+ * STALE_SESSION) is still the sender's, so the window or phone is not told they went in (and does not take them as an
+ * answer); `failed` notes it and the error is passed on. Undefined when they went at once.
+ */
+export const heldInput = (held: unknown, failed: () => void): Promise<void> | undefined => held instanceof Promise ? held.then(() => {}, (error: unknown) => { failed(); throw error; }) : undefined;
+
 /** How often a turn started by Enter is checked for having started at all (TurnSnapshots.watchOpen). */
 const OPEN_CHECK_MS = 5000;
 /**
