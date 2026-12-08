@@ -1,4 +1,5 @@
 import { HelpTip } from './HelpTip';
+import { SwitchField } from './Switch';
 import { useEffect, useState } from 'react';
 import { CircleAlert, Monitor, TriangleAlert, X } from 'lucide-react';
 import type { LinkedComputer, RemoteStatus } from '../../shared/remote';
@@ -72,14 +73,14 @@ export function OtherComputersCard() {
     </section>
     {start?.supported && <section className="link-this">
       <div className="ui-help-line"><h4>Start Trace from your other computers</h4><HelpTip label="Help: starting Trace from elsewhere" text="When Trace is closed here, a linked computer starts it with Start Trace on this computer’s tab. Restart and Update there work while Trace runs." /></div>
-      <label className="ui-check"><input type="checkbox" checked={start.enabled} disabled={busy} onChange={(event) => { const enabled = event.target.checked; void act(async () => setStart(await screen<TraceStartStatus>({ action: 'trace-start-set', enabled }))); }} />Let my other computers start Trace here</label>
+      <SwitchField checked={start.enabled} disabled={busy} onChange={(on) => { const enabled = on; void act(async () => setStart(await screen<TraceStartStatus>({ action: 'trace-start-set', enabled }))); }}>Let my other computers start Trace here</SwitchField>
       {/* What runs, and from when, stays in view: it runs while Trace is closed. */}
       <p className="ui-hint">{start.enabled ? (start.linked ? `A small Trace service starts when you sign in${share?.supported ? ' to Windows' : ' (System Settings → General → Login Items lists Trace)'}, so it works while Trace is closed. Only a linked computer’s key is accepted, never a phone’s. ${start.running ? 'It is running.' : 'It is not running yet.'}` : 'It starts once a computer is linked to this one.') : 'Your other computers can’t start Trace here while it is closed.'}</p>
     </section>}
     {share?.supported && <section className="link-this">
       <div className="ui-help-line"><h4>Share this screen</h4><HelpTip label="Help: opening this screen from elsewhere" text="A linked computer opens it with Screen on this computer’s tab, and a paired phone with Screen in its app." /></div>
-      <label className="ui-check"><input type="checkbox" checked={share.enabled} disabled={busy || (!ready && !share.enabled)} onChange={(event) => { const enabled = event.target.checked; void act(async () => setShare(await screen<ScreenShareStatus>({ action: 'screen-share-set', enabled }))); }} />Let linked computers see and control this screen</label>
-      {share.enabled && <label className="ui-check"><input type="checkbox" checked={share.elevated} disabled={busy} onChange={(event) => { const elevated = event.target.checked; void act(async () => setShare(await screen<ScreenShareStatus>({ action: 'screen-share-set', enabled: true, elevated }))); }} />Also control apps running as administrator</label>}
+      <SwitchField checked={share.enabled} disabled={busy || (!ready && !share.enabled)} onChange={(on) => { const enabled = on; void act(async () => setShare(await screen<ScreenShareStatus>({ action: 'screen-share-set', enabled }))); }}>Let linked computers see and control this screen</SwitchField>
+      {share.enabled && <SwitchField checked={share.elevated} disabled={busy} onChange={(on) => { const elevated = on; void act(async () => setShare(await screen<ScreenShareStatus>({ action: 'screen-share-set', enabled: true, elevated }))); }}>Also control apps running as administrator</SwitchField>}
       {share.enabled && share.problem && <p className="ui-banner danger" role="alert"><TriangleAlert aria-hidden="true" /><span>{share.problem}</span></p>}
       {/* Who else can see and control this screen, and that it runs with Trace closed, stay in view. */}
       <div><p className="ui-hint">A paired phone with <strong>Can start and stop agents</strong> on can see and control it too.</p>

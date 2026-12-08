@@ -1,4 +1,5 @@
 import { HelpTip } from './HelpTip';
+import { SwitchField } from './Switch';
 import { useEffect, useState } from 'react';
 import { AppWindow, ArchiveRestore, CircleAlert, CircleCheck, TriangleAlert } from 'lucide-react';
 import { APP_VERSION } from '../version';
@@ -37,7 +38,7 @@ export function LocalBackupCard({ state: { backups, loaded, includeLogs, setIncl
     <div><p className="ui-hint">Holds settings, history, usage, rules, memory, experiments, tasks and verification profiles.</p>
     <p className="ui-hint">Never CLI credentials or project files. Restore makes a new copy; current data stays.</p></div>
     <p className="ui-banner warning"><TriangleAlert aria-hidden="true" /><span>Stop channels and verification first. Backups are unencrypted, up to 64 MiB and 10,000 files, 50 kept. Named accounts sign in again after a restore; project files are not restored.</span></p>
-    <label className="ui-check"><input type="checkbox" aria-label="Include session output in backup" checked={includeLogs} onChange={(e) => setIncludeLogs(e.target.checked)} />Include session output logs</label>
+    <SwitchField label="Include session output in backup" checked={includeLogs} onChange={(on) => setIncludeLogs(on)}>Include session output logs</SwitchField>
     <div className="ui-actions"><button className="button secondary" disabled={busy} onClick={() => void run('backup-create')}>Create local backup</button><button className="button secondary" disabled={busy} onClick={() => void run('backup-import')}>Import and restore backup</button>{runtime?.restartRequired && <button className="button primary" disabled={busy} onClick={() => void run('restart')}>Restart with restored data</button>}</div>
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}{notice && <p role="status" className="ui-banner success"><CircleCheck aria-hidden="true" /><span>{notice}</span></p>}
     {backups.length > 0 ? <ul className="ui-list" aria-label="Local backups">{backups.map((backup) => <li className="ui-row" key={backup.id}><div className="ui-row-main"><strong>{new Date(backup.createdAt).toLocaleString()}</strong><small>v{backup.appVersion} · {backup.files} files · {(backup.bytes / 1048576).toFixed(1)} MiB {backup.includesLogs ? '· with logs' : ''}</small></div><div className="ui-actions"><button className="button secondary small" disabled={busy} onClick={() => void run('backup-export', backup.id)}>Export backup</button><button className="button secondary small" disabled={busy} onClick={() => void run('backup-restore', backup.id)}>Restore verified copy</button><button className="button danger small" disabled={busy} onClick={() => void run('backup-delete', backup.id)}>Delete backup</button></div></li>)}</ul>
