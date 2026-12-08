@@ -375,6 +375,9 @@ export class TurnSnapshots {
       const repo = await open(root); const plan = await this.plan(repo, channel.id, redo);
       // Refused (an ignored file in the way) before Redo is kept: a refused Undo leaves no Redo that would do nothing.
       const diff = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, diff.remove, diff.write);
+      // Read again just before writing: a file saved since `plan` read them (another channel's agent, the person) would be
+      // replaced by its old version, and kept nowhere (the Redo holds the files as `plan` read them).
+      if (await currentTree(repo) !== plan.now) throw new HubError('UNDO_CHANGED', `Files changed while Trace was getting ready to ${redo ? 'redo' : 'undo'}, so it left every file as it is. Wait until no agent is working in this project, then try again.`);
       // Kept before a single file changes, so a restore stopped halfway can still be taken back.
       if (!redo) { await run(repo, ['update-ref', redoFromRef(channel.id), plan.target.commit]); await run(repo, ['update-ref', redoRef(channel.id), await commit(repo, plan.now)]); }
       const files = await restoreFiles(repo, plan.target.tree, diff);
