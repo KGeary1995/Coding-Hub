@@ -62,6 +62,9 @@ describe('reading an agent\'s state from its screen (herdr\'s rules, a subset)',
     // The input box above an open form, or a form's text answer ("Other") with its own footer: not idle.
     expect(screenState('claude', [rule(80), '❯ ', rule(80), ' Which one?', ' ❯ 1. A', '   2. B', '   3. Other', ' Enter to submit'], 'Claude Code').state).toBe('unknown');
     expect(screenState('claude', [rule(80), ' Which one?', '   1. A', '   2. B', ' ❯ 3. Other: the second, with tests', rule(80), ' Enter to submit · Esc to go back'], 'Claude Code').state).toBe('unknown');
+    // A form drawn above the box, with no rule of its own: not idle.
+    expect(screenState('claude', [' Do you want to run npm test?', ' ❯ 1. Yes', '   2. No', ' Esc to cancel · Enter to confirm', rule(80), '❯ ', rule(80), '  ? for shortcuts'], 'Claude Code').state).toBe('unknown');
+    expect(screenState('codex', ['Allow command?', '  1. Yes', '  2. No', rule(80), '› ', rule(80), '  ? for shortcuts'], 'codex').state).toBe('unknown');
     // The prompt history line Codex keeps above its form is no input box.
     expect(screenState('codex', ['› run the tests', 'Allow command npm test', '  1. Yes', '  2. No'], 'codex').state).toBe('unknown');
   });

@@ -13,17 +13,20 @@ const CODEX_SPINNER = /(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)/;
 const RULE = /^\s*[─━]{3,}/;
 /** The non-empty lines at the bottom of the screen, last `count`. */
 const bottom = (lines: string[], count: number) => lines.filter((line) => line.trim()).slice(-count);
+/** The words of the approval and question forms the rules below read (Claude Code's and Codex's): any rules out the idle box. */
+const FORM_WORDS = /esc to cancel|enter to|to navigate|allow command\?|enter continue|esc back|enter review|esc close/;
 /**
  * The idle input box, read strictly: a rule, one line starting with the CLI's prompt mark, and a rule, the last rules on
- * the screen, with at most three lines after them and none of a form's words. As Claude Code 2.1.339 (❯) and codex-cli
+ * the screen, with at most three lines after them and none of a form's words there or in the dozen lines above (a form
+ * drawn above the box). As Claude Code 2.1.339 (❯) and codex-cli
  * 0.174 (›) draw it, seen 2026-12-07 at 28 to 100 columns. A form, a narrow screen that wraps it, or an older CLI's box
  * reads as unknown, never as idle: only idle says an approval form is gone (ScreenWatch `closed`).
  */
 function composer(lines: string[], mark: string) {
   const rules = lines.map((line, index) => RULE.test(line) ? index : -1).filter((index) => index >= 0); const top = rules.at(-2); const end = rules.at(-1);
   if (top === undefined || end === undefined || end !== top + 2 || !lines[top + 1].startsWith(mark)) return false;
-  const after = lines.slice(end + 1).filter((line) => line.trim()); const words = after.join(' ').toLowerCase();
-  return after.length <= 3 && !/esc to cancel|enter to|to navigate/.test(words);
+  const after = lines.slice(end + 1).filter((line) => line.trim()); const words = [...lines.slice(Math.max(0, top - 12), top), ...after].join(' ').toLowerCase();
+  return after.length <= 3 && !FORM_WORDS.test(words);
 }
 
 export function screenState(engine: string, lines: string[], title: string): { state: ScreenState; message?: string } {
