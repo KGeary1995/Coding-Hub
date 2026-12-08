@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { EventHook, EventHookData, EventHookEvent } from '../../../shared/workbench';
 import { load, save } from './local-store';
 import { HubError } from '../cli/engine-adapter';
+import { stopTree } from '../repository/process-tree';
 
 /**
  * Event hooks (1.33.1, from herdr's plugin event hooks): a program of the person's own that Trace runs when a channel
@@ -30,7 +31,7 @@ export class EventHooks {
   private last = new Map<string, number>();
   private lastRun = new Map<string, { at: string; ok: boolean; note: string }>();
   private running = 0;
-  constructor(private root: string, private confirm: (hook: { event: EventHookEvent; program: string; args: string[] }) => Promise<boolean>) {}
+  constructor(private root: string, private confirm: (hook: { event: EventHookEvent; program: string; args: string[] }) => Promise<boolean>, /** Tests stop sooner (RUN_LIMIT_MS). */ private limitMs = RUN_LIMIT_MS) {}
   private hooks() { return load(this.root, 'event-hooks.json', dataSchema, { hooks: [] }).hooks; }
   data(): EventHookData { return { hooks: this.hooks().map((item) => ({ ...item, ...(this.lastRun.has(item.id) ? { lastRun: this.lastRun.get(item.id)! } : {}) })) }; }
 
@@ -63,11 +64,13 @@ export class EventHooks {
       const finish = (ok: boolean, note: string) => { this.lastRun.set(item.id, { at: new Date().toISOString(), ok, note: (test ? 'Test: ' : '') + note }); resolve(); };
       let program: string; try { program = checkedProgram(item.program); } catch (error) { finish(false, error instanceof Error ? error.message : 'The program is not there.'); return; }
       this.running++;
-      const child = spawn(program, item.args, { shell: false, windowsHide: true, stdio: 'ignore', env: { ...process.env, TRACE_EVENT: test ? 'test' : item.event, TRACE_CHANNEL: String(details.channel), TRACE_CHANNEL_NAME: details.name, TRACE_MESSAGE: details.message.slice(0, 2000), TRACE_FOLDER: details.folder ?? '' } });
-      const timer = setTimeout(() => { child.kill(); }, RUN_LIMIT_MS);
+      // Its own process group on a Mac or Linux, so the time limit ends what it started too (stopTree), not only the program.
+      const child = spawn(program, item.args, { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: 'ignore', env: { ...process.env, TRACE_EVENT: test ? 'test' : item.event, TRACE_CHANNEL: String(details.channel), TRACE_CHANNEL_NAME: details.name, TRACE_MESSAGE: details.message.slice(0, 2000), TRACE_FOLDER: details.folder ?? '' } });
+      let timedOut = false; const timer = setTimeout(() => { timedOut = true; stopTree(child.pid); }, this.limitMs);
       let done = false; const end = (ok: boolean, note: string) => { if (done) return; done = true; clearTimeout(timer); this.running--; finish(ok, note); };
       child.once('error', (error) => end(false, `It could not start: ${error.message}`));
-      child.once('exit', (code, signal) => end(code === 0, code === 0 ? 'Ran' : signal ? 'Stopped after 30 seconds' : `Exited with code ${code}`));
+      // taskkill /F ends it with code 1 and no signal: the time limit, not the code, says it was stopped.
+      child.once('exit', (code) => end(code === 0 && !timedOut, timedOut ? `Stopped after ${Math.round(this.limitMs / 1000)} seconds` : code === 0 ? 'Ran' : `Exited with code ${code}`));
     });
   }
 }

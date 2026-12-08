@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { HubError } from '../cli/engine-adapter';
 import { nodeScriptCommand } from '../cli/discovery';
+import { onChildEnd, stopTree } from '../repository/process-tree';
 
 /** A command ready to start: the program, its arguments and its environment. */
 export interface Launch { file: string; args: string[]; env: Record<string, string> }
@@ -40,19 +41,23 @@ function program(file: string, args: string[], env: Record<string, string>, plat
 
 export interface RunResult { code: number | null; signal: string | null; output: string; timedOut: boolean; error?: string }
 const KEEP = 64 * 1024;
-/** Runs a launch to its end (or `timeoutMs`), keeping the last 64 KB of its output. `started` gets the process, to stop it. */
+/**
+ * Runs a launch to its end (or `timeoutMs`), keeping the last 64 KB of its output. `started` gets the process, to stop it
+ * with stopTree. The time limit ends the whole tree (a plugin's `npm test` and what it started), and the run ends with the
+ * program even while something it left running holds the output open (onChildEnd), so a run never waits for ever.
+ */
 export function runLaunch(launch: Launch, cwd: string, timeoutMs: number, started?: (child: ChildProcess) => void): Promise<RunResult> {
   return new Promise((resolve) => {
     let output = ''; let timedOut = false; let settled = false;
     const keep = (chunk: Buffer) => { output = (output + chunk.toString('utf8')).slice(-KEEP); };
     let child: ChildProcess;
-    try { child = spawn(launch.file, launch.args, { cwd, env: launch.env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    try { child = spawn(launch.file, launch.args, { cwd, env: launch.env, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (error) { resolve({ code: null, signal: null, output: '', timedOut: false, error: error instanceof Error ? error.message : 'It could not start.' }); return; }
     started?.(child);
     child.stdout?.on('data', keep); child.stderr?.on('data', keep);
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; stopTree(child.pid); }, timeoutMs);
     const end = (result: RunResult) => { if (settled) return; settled = true; clearTimeout(timer); resolve(result); };
     child.once('error', (error) => end({ code: null, signal: null, output, timedOut, error: `It could not start: ${error.message}` }));
-    child.once('close', (code, signal) => end({ code, signal, output, timedOut }));
+    onChildEnd(child, (code) => end({ code, signal: child.signalCode, output, timedOut }));
   });
 }

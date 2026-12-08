@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readManifest, commandsOf } from './manifest';
-import { resolveCommand } from './run';
+import { resolveCommand, runLaunch } from './run';
 import { Plugins, type PluginHost } from './plugins';
 import { PluginApi, type PluginApiHost } from './plugin-api';
 import type { PluginSummary } from '../../../shared/plugins';
@@ -19,6 +19,17 @@ function plugin(manifest: Record<string, unknown>) {
   return { folder, out };
 }
 const until = async (check: () => boolean) => { for (let i = 0; i < 100 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 50)); };
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/**
+ * A Node script that starts a long-lived child sharing its output (as `npm test` starts a server), writes that child's
+ * PID to argv[2], then waits (argv[3] `stay`) or exits. The child is detached on Windows, so it outlives a kill of the
+ * script alone, as the children of programs other than Node do there.
+ */
+function parentOfServer() {
+  const folder = fixture(); const script = path.join(folder, 'parent.js'); const pidFile = path.join(folder, 'child.pid');
+  fs.writeFileSync(script, `const kid = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit', detached: process.platform === 'win32' }); require('fs').writeFileSync(process.argv[2], String(kid.pid)); if (process.argv[3] === 'stay') setInterval(() => {}, 1000); else process.exit(0);`);
+  return { script, pidFile, child: () => Number(fs.readFileSync(pidFile, 'utf8')) };
+}
 
 describe('plugin manifests', () => {
   it('are read whole or refused with why, and leave out items for another system', () => {
@@ -86,6 +97,20 @@ describe('the plugins service', () => {
     await expect(plugins.execute({ action: 'plugin-run', id: 'test.plugin', actionId: 'go' })).rejects.toMatchObject({ code: 'PLUGIN_OFF' });
     plugins.fire('channel.needs-you', 's1', {}); await new Promise((resolve) => setTimeout(resolve, 300)); expect(fs.existsSync(out)).toBe(false);
   });
+});
+
+describe('running a plugin command', () => {
+  const env = { ...process.env } as Record<string, string>;
+  it('stops a command at its time limit with what it started, though that holds the output open', async () => {
+    const { script, pidFile, child } = parentOfServer();
+    const result = await runLaunch({ file: process.execPath, args: [script, pidFile, 'stay'], env }, os.tmpdir(), 1500);
+    try { expect(result).toMatchObject({ timedOut: true }); await until(() => !alive(child())); expect(alive(child())).toBe(false); } finally { try { process.kill(child()); } catch { /* Gone. */ } }
+  }, 30_000);
+  it('ends a run when its program exits, though a program it left running holds the output open', async () => {
+    const { script, pidFile, child } = parentOfServer();
+    const result = await runLaunch({ file: process.execPath, args: [script, pidFile], env }, os.tmpdir(), 60_000);
+    try { expect(result).toMatchObject({ code: 0, timedOut: false }); } finally { try { process.kill(child()); } catch { /* Gone. */ } }
+  }, 30_000);
 });
 
 describe('the plugin API', () => {
