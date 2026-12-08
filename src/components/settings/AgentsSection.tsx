@@ -50,7 +50,7 @@ const customState = (agent: AgentEntry) => agent.problem ? { word: 'Needs a fix'
 /** A built-in engine's on/off (Use Claude Code…), saved as it is pressed. */
 function EngineSwitch({ engine, withLabel = false }: { engine: CLIEngine; withLabel?: boolean }) {
   const on = useEngineUse()[engine]; const save = useSave(); const label = `Use ${ENGINE_TITLE[engine]}`; const id = `use-${engine}${withLabel ? '-page' : ''}`;
-  return <span className="tr-agent-on"><SavedNote shown={save.saved} />{withLabel && <label htmlFor={id}>{label}</label>}<Switch id={id} label={withLabel ? undefined : label} checked={on} disabled={save.busy} onChange={(next) => void save.run(() => savePreferences({ [ENGINE_PREFERENCE[engine]]: next }, label, next ? 'On' : 'Off'))} />{save.error && <span className="error-message" role="alert">{save.error}</span>}</span>;
+  return <span className="tr-agent-on"><SavedNote shown={save.saved} />{withLabel && <label htmlFor={id}>{label}</label>}<Switch id={id} label={withLabel ? undefined : label} checked={on} busy={save.busy} onChange={(next) => void save.run(() => savePreferences({ [ENGINE_PREFERENCE[engine]]: next }, label, next ? 'On' : 'Off'))} />{save.error && <span className="error-message" role="alert">{save.error}</span>}</span>;
 }
 function Limits({ limits, segments }: { limits: PlanLimits | null; segments: number }) {
   // Meters only where the CLI reports a share of a real limit (AGENTS.md rule 7).
@@ -173,5 +173,5 @@ export function AgentPage({ id }: { id: string }) {
 /** Turns on an added agent copied in or changed elsewhere: the host confirms the command it runs first. */
 function TurnOn({ id }: { id: string }) {
   const save = useSave();
-  return <><button type="button" className="button secondary small" disabled={save.busy} onClick={() => void save.run(async () => setAgents(await workbench<AgentList>({ action: 'agent-activate', id })))}><Power aria-hidden="true" />Turn on</button>{save.error && <span className="error-message" role="alert">{save.error}</span>}</>;
+  return <><button type="button" className="button secondary small" aria-disabled={save.busy || undefined} onClick={() => save.busy || void save.run(async () => setAgents(await workbench<AgentList>({ action: 'agent-activate', id })))}><Power aria-hidden="true" />Turn on</button>{save.error && <span className="error-message" role="alert">{save.error}</span>}</>;
 }

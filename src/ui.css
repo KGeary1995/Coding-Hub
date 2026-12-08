@@ -147,6 +147,8 @@ input[type="radio"]:checked::before { content: ""; width: 6px; height: 6px; bord
 .ui-switch:hover:not(:disabled) { border-color: var(--tr-line-strong); }
 .ui-switch[aria-checked="true"]:hover:not(:disabled) { background: var(--tr-accent-solid-hover); }
 .ui-switch:disabled { opacity: .45; cursor: default; }
+/* Saving: still focusable (aria-disabled), so the keyboard stays where it was. */
+.ui-switch[aria-busy="true"] { cursor: progress; }
 .ui-switch.small { width: 28px; height: 16px; }
 .ui-switch.small::after { width: 10px; height: 10px; }
 .ui-switch.small[aria-checked="true"]::after { transform: translateX(12px); }

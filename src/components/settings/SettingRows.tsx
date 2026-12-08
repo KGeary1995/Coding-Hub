@@ -85,7 +85,7 @@ export function PrefSwitch<K extends keyof HubPreferences>({ field, on = (value)
 export function SwitchRow({ checked, onChange, disabled, restart, children, ...words }: RowWords & { checked: boolean; onChange: (on: boolean) => Promise<unknown>; disabled?: boolean; restart?: boolean; children?: ReactNode }) {
   const id = useId(); const save = useSave();
   return <div className="tr-setting switch" {...rowData(words)}>
-    <Switch id={id} checked={checked} disabled={disabled || save.busy} describedBy={words.hint ? `${id}-hint` : undefined} onChange={(next) => void save.run(() => onChange(next))} />
+    <Switch id={id} checked={checked} disabled={disabled} busy={save.busy} describedBy={words.hint ? `${id}-hint` : undefined} onChange={(next) => void save.run(() => onChange(next))} />
     <Words id={id} {...words} saved={save.saved} error={save.error} note={save.note}>
       {restart !== undefined && checked !== restart && <p className="tr-setting-restart" role="status"><TriangleAlert aria-hidden="true" />Restart Trace to use this.</p>}{children}
     </Words>
@@ -105,13 +105,13 @@ export function FieldRow({ value, commit, onSave, type = 'text', unit, placehold
   const id = useId(); const save = useSave(); const [text, setText] = useState(value); const editing = useRef(false);
   useEffect(() => { if (!editing.current) setText(value); }, [value]);
   const done = () => {
-    editing.current = false; if (text === value) { save.setError(''); return; }
+    if (save.busy) return; editing.current = false; if (text === value) { save.setError(''); return; }
     const result = commit(text); if ('error' in result) { save.setError(result.error); return; }
     void save.run(() => onSave(result.value));
   };
   return <div className="tr-setting field" {...rowData(words)}>
     <Words id={id} {...words} saved={save.saved} error={save.error} note={save.note}>
-      <div className="tr-setting-control"><input id={id} type={type} className={`${wide ? 'wide' : ''}${mono ? ' mono' : ''}`} value={text} placeholder={placeholder} min={min} max={max} step={step} spellCheck={false} aria-invalid={save.error ? true : undefined} aria-describedby={words.hint ? `${id}-hint` : undefined} disabled={save.busy}
+      <div className="tr-setting-control"><input id={id} type={type} className={`${wide ? 'wide' : ''}${mono ? ' mono' : ''}`} value={text} placeholder={placeholder} min={min} max={max} step={step} spellCheck={false} aria-invalid={save.error ? true : undefined} aria-describedby={words.hint ? `${id}-hint` : undefined} readOnly={save.busy} aria-busy={save.busy || undefined}
         onChange={(e) => { editing.current = true; setText(e.target.value); }} onBlur={done}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } else if (e.key === 'Escape' && text !== value) { e.preventDefault(); e.stopPropagation(); editing.current = false; setText(value); save.setError(''); } }} />
         {unit && <span className="tr-setting-unit">{unit}</span>}{button}</div>
@@ -128,6 +128,6 @@ export function PrefNumber<K extends keyof HubPreferences>({ field, min, max, wh
 /** A folder: typed and saved when left, or chosen with the system's folder picker and saved at once. */
 export function PrefFolder({ field, ...rest }: RowWords & { field: 'driveDirectory'; placeholder?: string }) {
   const value = useHubStore((state) => state.preferences[field]); const save = useSave();
-  const choose = <button type="button" className="button secondary" disabled={save.busy || !window.codingHub} onClick={() => void save.run(async () => { const directory = await window.codingHub?.pickDirectory(); if (directory) await savePreferences({ [field]: directory }, rest.label, directory); })}><FolderOpen aria-hidden="true" />Choose folder</button>;
+  const choose = <button type="button" className="button secondary" disabled={!window.codingHub} aria-disabled={save.busy || undefined} onClick={() => save.busy || void save.run(async () => { const directory = await window.codingHub?.pickDirectory(); if (directory) await savePreferences({ [field]: directory }, rest.label, directory); })}><FolderOpen aria-hidden="true" />Choose folder</button>;
   return <>{save.error && <p className="error-message" role="alert">{save.error}</p>}{save.note && <p className="tr-setting-note" role="status">{save.note}</p>}<FieldRow {...rest} wide mono value={value} commit={(text) => ({ value: text.trim() })} onSave={(next) => savePreferences({ [field]: next as string }, rest.label, String(next) || 'None')} button={choose} /></>;
 }
