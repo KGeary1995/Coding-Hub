@@ -37,7 +37,8 @@ export interface RemoteHost {
   /** `seatedAt`: a Round Table's partner, which has no channel of its own; the lead it sits with carries the table. */
   sessions(): { id: string; title: string; engine: ChannelEngine; chat?: true; account?: AccountLabel; seatedAt?: string; agent?: AgentLook }[];
   running(): (RunningSession & { cols?: number; rows?: number; title?: string })[];
-  write(reference: RunReference, data: string): void;
+  /** A promise when the input waits for its turn's snapshot (main.ts turnGate): it rejects if it then cannot go in. */
+  write(reference: RunReference, data: string): void | Promise<void>;
   /** Starts, stops or restarts a channel for a linked computer, through the desktop window that runs it. */
   control?(sessionId: string, control: ChannelControl): Promise<void>;
   /** Adds a channel to this computer's workspace (a linked computer's + Channel); `chat` makes it a chat channel. */
@@ -968,7 +969,7 @@ export class RemoteServer {
       if (!this.devices().some((item) => item.id === device.id)) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
       try {
         if (kind === 'phone' && this.relay && !this.local(parsed.data.sessionId)) await this.relay.write(parsed.data.sessionId, parsed.data.runId, parsed.data.data);
-        else this.host.write({ sessionId: parsed.data.sessionId, runId: parsed.data.runId }, parsed.data.data);
+        else await this.host.write({ sessionId: parsed.data.sessionId, runId: parsed.data.runId }, parsed.data.data);
       } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Input could not be delivered.' }); }
       if (isPersonInput(parsed.data.data) && this.attention.delete(parsed.data.sessionId)) this.broadcastChannels();
       // Typing there is using that channel there: a viewer that only watched now leads (`used`).

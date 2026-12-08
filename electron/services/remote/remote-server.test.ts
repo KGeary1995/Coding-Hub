@@ -223,6 +223,15 @@ describe('phone remote', () => {
     expect((await send({ sessionId: 's1', runId: 'r1', data: 'x'.repeat(5000) })).status).toBe(400);
   });
 
+  it('says input failed when it waited for its turn’s snapshot and the run ended meanwhile, and keeps the prompt waiting', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const token = await paired(server);
+    (server as unknown as { host: RemoteHost }).host.write = () => Promise.reject(new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'));
+    server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', pid: 1, cwd: '/p', engine: 'claude' });
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Approval requested: npm test', at: new Date().toISOString() });
+    const response = await fetch(base(server) + '/api/input', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 's1', runId: 'r1', data: '\r' }) });
+    expect(response.status).toBe(409); expect(await response.json()).toEqual({ error: 'This process has ended or the channel reference is stale.' });
+    expect(server.channels()[0].attention).toBe('Approval requested: npm test');
+  });
   it('refuses input from a phone removed while its request was still arriving', async () => {
     const { server, writes } = await remote(); await server.setEnabled(true); const token = await paired(server);
     const result = new Promise<number>((resolve, reject) => {
