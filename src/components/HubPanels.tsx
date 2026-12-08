@@ -149,7 +149,9 @@ export function MemoryPanel() {
   const prefs = useHubStore((s) => s.preferences); const op = useOperation(); const note = notes.find((n) => n.id === selected);
   /** The notes' load for the key in use: the list waits for it, and a failure reads as one, not as "No handoffs yet". */
   const [notesLoad, setNotesLoad] = useState<{ state: 'loading' | 'ready' | 'failed'; error?: string }>({ state: 'loading' });
-  async function refresh() { setNotes(await hubCall<MemoryNote[]>({ action: 'memory-list', project })); setNotesLoad({ state: 'ready' }); }
+  /** The notes failed to read: the open items and decisions alone, which a project too full to list still gives, so they can be resolved. */
+  const itemsOnly = () => hubCall<MemoryNote[]>({ action: 'memory-items', project }).catch((): MemoryNote[] => []);
+  async function refresh() { try { setNotes(await hubCall<MemoryNote[]>({ action: 'memory-list', project })); setNotesLoad({ state: 'ready' }); } catch (e) { setNotes(await itemsOnly()); setNotesLoad({ state: 'failed', error: (e as Error).message }); } }
   /**
    * The key as typed. It is used once it is a valid key and typing pauses (or on Enter, or leaving the field): each key
    * used is listed and kept in Drive sync until Trace restarts, so partial keys are not.
@@ -173,7 +175,7 @@ export function MemoryPanel() {
   // earlier load (one that answered before React discarded it, as on a slow computer) neither takes it nor clears it.
   const requested = useWorkspaceStore((s) => s.openMemoryNote); const pendingNote = useRef<{ id: string; load: number } | null>(null); const loads = useRef(0); const [load, setLoad] = useState(0);
   useEffect(() => { if (!requested) return; const next = ++loads.current; pendingNote.current = { id: requested.id, load: next }; setQuery(''); setProject(requested.project); setLoad(next); useWorkspaceStore.setState({ openMemoryNote: null }); }, [requested]);
-  useEffect(() => { let active = true; setNotesLoad({ state: 'loading' }); hubCall<MemoryNote[]>({ action: 'memory-list', project }).then((value) => { if (!active) return; const pick = pendingNote.current?.load === load ? pendingNote.current.id : null; if (pick) pendingNote.current = null; setNotes(value); setNotesLoad({ state: 'ready' }); setSelected(pick); setHandoff((current) => keptHandoff(current, project)); setConflicts([]); }).catch((e) => { if (active) setNotesLoad({ state: 'failed', error: e.message }); }); return () => { active = false; }; }, [project, load]);
+  useEffect(() => { let active = true; setNotesLoad({ state: 'loading' }); hubCall<MemoryNote[]>({ action: 'memory-list', project }).then((value) => { if (!active) return; const pick = pendingNote.current?.load === load ? pendingNote.current.id : null; if (pick) pendingNote.current = null; setNotes(value); setNotesLoad({ state: 'ready' }); setSelected(pick); setHandoff((current) => keptHandoff(current, project)); setConflicts([]); }).catch((e) => { if (!active) return; setNotesLoad({ state: 'failed', error: e.message }); void itemsOnly().then((value) => { if (active) setNotes(value); }); }); return () => { active = false; }; }, [project, load]);
   const inspectConflicts = () => void op.run(async () => { const found = await hubCall<MemoryConflict[]>({ action: 'drive-conflicts', project }); setConflicts(found); if (!found.length) op.setNotice('No Drive conflicts for this project key.'); });
   return <section className="feature-panel hub-panel memory-panel"><Heading title="Shared memory" description="Decisions, checks and remaining work, carried between Claude Code and Codex channels." icon={BookOpen} actions={<button className="button secondary" disabled={op.busy} onClick={() => void op.run(refresh)}><RefreshCw size={15} />Refresh</button>} /><Feedback error={op.error} notice={op.notice} />
     <article className="ui-card memory-project"><div className="ui-card-head"><FolderSync aria-hidden="true" /><h2>Project and sync</h2></div>
