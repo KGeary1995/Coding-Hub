@@ -272,7 +272,7 @@ const channelTools = new ChannelTools({
   channels: () => channelList(),
   sessionOf: (runId) => manager.running().find((run) => run.runId === runId)?.sessionId ?? null,
   replies: (sessionId, count) => channelReplies(sessionId, count),
-  send: (sessionId, text, dropped) => sendToChannel(sessionId, text, dropped),
+  send: (sessionId, text, dropped) => sendToChannel(sessionId, text, dropped), heldFor: (sessionId) => drafts.reason(sessionId),
 });
 /** Automatic project checks (1.38.0): the project's own checks after an agent's turn changes files; a failure goes back to that agent. */
 const autoChecks = new AutoChecks({
@@ -317,6 +317,11 @@ const turnGate = new TurnGate({
   notStarted: (sessionId) => turnSnapshots.turnNotStarted(sessionId),
   problem: (kind) => hostHealth?.record(kind === 'slow' ? 'turn-snapshot-slow' : 'turn-snapshot-failed'),
 });
+/**
+ * Keys that waited behind the turn gate: a failure there (the run ended meanwhile: STALE_SESSION) is still the sender's,
+ * so the window or phone is not told they went in (and does not take them as an answer). Undefined when they went at once.
+ */
+const heldInput = (held: void | Promise<void>) => held instanceof Promise ? held.catch((error: unknown) => { hostHealth?.record('held-input-failed'); throw error; }) : undefined;
 /** Chat requests that start a turn. */
 const startsTurn = (request: unknown) => { const action = (request as { action?: unknown } | null)?.action; return action === 'send' || action === 'table-send'; };
 /** Passes an agent channel's start and turn ends to the automatic checks and Undo last turn, by its folder; a seat's turn counts only as its table's. */
@@ -1353,7 +1358,7 @@ else app.whenReady().then(() => {
   pluginApi = new PluginApi({
     plugin: (id, token) => plugins?.pluginOfToken(id, token) ?? null,
     channels: () => channelList(), replies: (sessionId, count) => channelReplies(sessionId, count), waiting: (sessionId) => channelTools.waitingOf(sessionId), wait: (sessionId, timeout) => channelTools.waitFor(sessionId, timeout),
-    send: (sessionId, text) => sendToChannel(sessionId, text), control: (sessionId, control) => controlChannel(sessionId, control), add: (engine, chat) => addChannel(engine, chat),
+    send: (sessionId, text) => sendToChannel(sessionId, text), heldFor: (sessionId) => drafts.reason(sessionId), control: (sessionId, control) => controlChannel(sessionId, control), add: (engine, chat) => addChannel(engine, chat),
     tasks: () => { const shown = channelList(); return (tasks.list()).map((task) => ({ id: task.id, title: task.title, status: task.status, channel: shown.find((item) => item.sessionId === task.sessionId)?.channel ?? null })); },
     addTask: async (title, details, sessionId) => { refuseDataWrite(); const directory = storage?.load()?.rootDirectory; if (!directory) throw new HubError('PLUGIN_API_PROJECT', 'Open a project in Trace first: a task belongs to one.'); const saved = await tasks.execute({ action: 'task-save', title, ...(details ? { details } : {}), directory, sessionId, scope: ['**'], status: 'queued', notes: '', verificationId: null }) as { id: string }; tasksChanged(); return { id: saved.id }; },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'skills' } }, true),
@@ -1413,7 +1418,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Channels still called by their engine's name are named after their folder, as on the desktop.
     sessions: () => workspaceChannels(),
     running: () => manager.running(),
-    write: (reference, data) => { const held = turnGate.deliver(reference.sessionId, data.includes('\r'), () => manager.writeRemote(reference, data)); if (held instanceof Promise) void held.catch(() => hostHealth?.record('held-input-failed')); drafts.input(reference.sessionId, data); },
+    write: (reference, data) => { const held = heldInput(turnGate.deliver(reference.sessionId, data.includes('\r'), () => manager.writeRemote(reference, data))); drafts.input(reference.sessionId, data); return held; },
     control: (sessionId, control) => controlChannel(sessionId, control),
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
@@ -1856,10 +1861,11 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.writeSession, (owner, payload) => {
     // Enter in a terminal that is not mid-turn starts a turn: it waits for Undo's snapshot (turnGate); other keys go at once.
     const typed = payload as { sessionId?: unknown; data?: unknown } | null;
+    let held: Promise<void> | undefined;
     if (typeof typed?.sessionId !== 'string') manager.write(owner, payload);
-    else { const held = turnGate.deliver(typed.sessionId, typeof typed.data === 'string' && typed.data.includes('\r'), () => manager.write(owner, payload)); if (held instanceof Promise) void held.catch(() => hostHealth?.record('held-input-failed')); }
+    else held = heldInput(turnGate.deliver(typed.sessionId, typeof typed.data === 'string' && typed.data.includes('\r'), () => manager.write(owner, payload)));
     const input = payload as { sessionId?: unknown; data?: unknown }; if (typeof input.sessionId === 'string' && typeof input.data === 'string') { remote?.personInput(input.sessionId, input.data); drafts.input(input.sessionId, input.data); }
-    return null;
+    return held ? held.then(() => null) : null;
   });
   /**
    * Trace's own request from the window (a task, a bot task routine's, the handoff request, review comments): held while the

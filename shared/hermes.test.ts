@@ -33,7 +33,7 @@ describe('Hermes model names', () => {
     expect(matchModel('zzz', OFFERED)).toEqual({ unknown: [] });
   });
   it('finds the @name being typed at a message’s start, offers the models it narrows to, and writes one back so it reads as that model', () => {
-    expect(typedMention('@Hermes-op')).toEqual({ token: 'Hermes-op', start: 1 }); expect(typedMention('@Codex @Hermes-')).toEqual({ token: 'Hermes-', start: 8 });
+    expect(typedMention('@Hermes-op')).toEqual({ token: 'Hermes-op', start: 1 }); expect(typedMention('@Codex @Hermes-')).toEqual({ token: 'Hermes-', start: 8 }); expect(typedMention('@Reviewer 2, @Hermes-')).toEqual({ token: 'Hermes-', start: 14 });
     expect(typedMention('ask @Hermes-op')).toBeNull(); expect(typedMention('@Hermes-opus and')).toBeNull();
     expect(modelOptions('opus 5.5', OFFERED)).toEqual(['nous:anthropic/claude-opus-5.5', 'anthropic:claude-opus-5-5', 'bedrock:us.anthropic.claude-opus-5-5']);
     expect(modelOptions('', OFFERED, 3)).toEqual(OFFERED.slice(0, 3));

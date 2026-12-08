@@ -9,6 +9,10 @@ describe('engine model settings', () => {
     expect(config('sonnet[1m]')).toBe(true); expect(config('claude-sonnet-4-5[1m]')).toBe(true);
     expect(config('--dangerously-skip-permissions')).toBe(false); expect(config('model & calc')).toBe(false);
   });
+  it('says why a custom agent\'s model text is refused, in plain text', () => {
+    const result = channelConfigSchema.safeParse({ engine: 'custom', agentId: 'aider', model: 'two words' });
+    expect(result.success).toBe(false); expect(result.error?.issues[0].message).toBe('Use a model name, or leave blank for the program’s default.');
+  });
   it('only lets the UI store model text the saved workspace accepts', () => {
     expect(modelValue(' gpt-5 ')).toBe('gpt-5'); expect(modelValue('')).toBe('');
     expect(modelValue('two words')).toBeNull(); expect(modelValue('-flag')).toBeNull(); expect(modelValue('x'.repeat(161))).toBeNull();

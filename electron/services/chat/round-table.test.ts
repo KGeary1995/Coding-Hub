@@ -396,6 +396,13 @@ describe('Round Table after a restart', () => {
     big.tables.send(CLAUDE, 'Look at these.', [{ mediaType: 'image/png', data: 'A'.repeat(KEEP_IMAGES + 4) }]);
     expect(big.last().table).toMatchObject({ waiting: 'Look at these.', waitingImagesDropped: 1 }); expect(big.last().table!.waitingImages).toBeUndefined();
   });
+  it('a kept message that was only images too large to keep is not held empty: the table takes messages, and says so', () => {
+    const { tables, sent, last, events } = setup();
+    tables.open(1, CLAUDE, CODEX, 'claude', 2, { waiting: '' });
+    expect(last().table!.waiting).toBeUndefined(); expect(last().table!.waitingKept).toBeUndefined();
+    expect(events.some((envelope) => envelope.event.type === 'notice' && envelope.event.text.includes('only images'))).toBe(true);
+    tables.send(CLAUDE, 'Go on.', []); expect(sent.map((each) => each.runId)).toEqual([CLAUDE, CODEX]);
+  });
 });
 
 describe('a seat’s turn aside: its automatic handoff (1.47)', () => {
@@ -477,6 +484,12 @@ describe('a message for some seats only (@names at its start, from 1.59.1)', () 
     tables.open(1, CLAUDE, CODEX, 'claude', 2);
     tables.send(CLAUDE, '@Claude fix the typo in the README', []);
     expect(modes[CLAUDE]).toBe(false); expect(modes[CODEX]).toBe(true);
+  });
+  it('sends "@ClaudeCode2" to that numbered seat alone, and lists numbered names so, which reads the same before any text', () => {
+    const { tables, sent } = setup({ engines: ['claude', 'claude'] });
+    tables.open(1, CLAUDE, CODEX, 'claude', 0);
+    expect(() => tables.send(CLAUDE, '@Gemini hi', [])).toThrow(expect.objectContaining({ code: 'TABLE_NAME', message: expect.stringContaining('@ClaudeCode and @ClaudeCode2;') }));
+    tables.send(CLAUDE, '@ClaudeCode2 look at this', []); expect(sent.map((item) => item.runId)).toEqual([CODEX]);
   });
   it('refuses a name no seat answers to, and does not merge a waiting message for other seats', () => {
     const { tables, sent } = setup();

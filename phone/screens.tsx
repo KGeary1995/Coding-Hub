@@ -108,22 +108,29 @@ function HistoryScreen({ canRun }: { canRun: boolean }) {
   </>;
 }
 
-function MemoryScreen() {
-  const [projects, error, reload] = useRoute<RemoteMemory[]>('/api/memory'); const [project, setProject] = useState(''); const [title, setTitle] = useState(''); const [content, setContent] = useState(''); const [note, setNote] = useState('');
+/** Leaving a handoff steers the next agent, so the computer takes it only from a phone that may start agents; a watch-only phone is told where to change that. */
+export function LeaveHandoff({ canRun, project, onSaved }: { canRun: boolean; project: string; onSaved: () => void }) {
+  const [title, setTitle] = useState(''); const [content, setContent] = useState(''); const [note, setNote] = useState('');
+  if (!canRun) return <Section title="Leave a handoff"><p className="dim setting-locked">Leaving handoffs needs Can start and stop agents (Settings → Phone access on the computer).</p></Section>;
+  const save = async () => { setNote(''); try { await post('/api/memory', { project, title: title.trim(), content: content.trim() }); setTitle(''); setContent(''); setNote('Handoff saved. Both agents see it in their next session.'); onSaved(); } catch (e) { setNote((e as Error).message); } };
+  return <Section title="Leave a handoff">
+    <label className="field">Title<input value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} /></label>
+    <label className="field">Note<textarea rows={4} value={content} maxLength={20000} onChange={(event) => setContent(event.target.value)} /></label>
+    <button type="button" className="primary" disabled={!title.trim() || !content.trim()} onClick={() => void save()}>Save handoff</button>
+    {note && <p className="dim" role="status">{note}</p>}
+  </Section>;
+}
+
+function MemoryScreen({ canRun }: { canRun: boolean }) {
+  const [projects, error, reload] = useRoute<RemoteMemory[]>('/api/memory'); const [project, setProject] = useState('');
   useEffect(() => { if (projects?.length && !projects.some((item) => item.project === project)) setProject(projects[0].project); }, [projects]);
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!projects) return <p className="dim">Loading…</p>;
   if (!projects.length) return <Empty title="No projects yet">Projects with channels on this computer show here.</Empty>;
   const shown = projects.find((item) => item.project === project) ?? projects[0];
-  const save = async () => { setNote(''); try { await post('/api/memory', { project: shown.project, title: title.trim(), content: content.trim() }); setTitle(''); setContent(''); setNote('Handoff saved. Both agents see it in their next session.'); reload(); } catch (e) { setNote((e as Error).message); } };
   return <>
     <label className="field">Project<select value={shown.project} onChange={(event) => setProject(event.target.value)}>{projects.map((item) => <option key={item.project} value={item.project}>{item.name}</option>)}</select></label>
-    <Section title="Leave a handoff">
-      <label className="field">Title<input value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} /></label>
-      <label className="field">Note<textarea rows={4} value={content} maxLength={20000} onChange={(event) => setContent(event.target.value)} /></label>
-      <button type="button" className="primary" disabled={!title.trim() || !content.trim()} onClick={() => void save()}>Save handoff</button>
-      {note && <p className="dim" role="status">{note}</p>}
-    </Section>
+    <LeaveHandoff canRun={canRun} project={shown.project} onSaved={reload} />
     {shown.notes.map((item) => <details key={item.id} className="phone-card note"><summary><strong>{item.title}</strong><span className="meta">{item.author} · {when(item.createdAt)}</span></summary><p className="note-body">{item.content}</p></details>)}
   </>;
 }
@@ -216,6 +223,6 @@ export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'bots' | 's
 /** Shows one of the phone's screens in `container`; returns the function that removes it. `openChannel`: a bot's chat. */
 export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}) {
   const root = createRoot(container);
-  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} /> : <MemoryScreen />);
+  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} /> : <MemoryScreen canRun={canRun} />);
   return () => root.unmount();
 }

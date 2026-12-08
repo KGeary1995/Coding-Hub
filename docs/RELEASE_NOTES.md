@@ -1,5 +1,19 @@
 ## What's new
 
+1.63.1 fixes problems found in an outside audit of Trace: approvals, bot routines' permissions, Undo, the phone, and several smaller ones.
+
+- **Fixed: a message could approve a prompt nobody approved.** A task, review comment or handoff request that arrived while an agent waited for your approval was typed into the prompt, and its Enter picked the highlighted option. Trace now holds it until the prompt is answered. A key pressed on your phone (an arrow, Tab) no longer counts as answering, and Trace sends held messages once it sees the agent's input box again after you answer or decline.
+- **Fixed: bot routines kept within their permission level.** A routine's level now covers every seat at a Round Table and every turn of its task, until the table finishes it or you close the table; a second routine can only lower it. It no longer outlives a routine that was stopped, so your own next message runs at your level.
+- **Fixed: Undo could replace another channel's newer work.** Undo and Redo now check your files again just before writing, and refuse, changing nothing, when a file they would restore was saved meanwhile.
+- **Fixed: a computer link code scanned on a phone** gave the phone a computer's full access. It's now refused, with how to pair a phone instead.
+- **Safer Allow edits for Claude.** `git log`, `git diff` and `git show` are no longer on Trace's list of commands Claude runs without asking, because an option of theirs can write a file.
+- **A phone that can't start agents** can no longer leave handoffs for them.
+- **Round Tables:** a table with a message whose images were too large to keep no longer gets stuck after a restart (Trace says to send the images again). `@Reviewer 2,` reaches that seat, as the window numbers it.
+- **Chats:** a message the agent refused leaves the thread, so sending it again shows it once, and a Stop that fails says so. A chat whose agent never answers a setup step stops after 20 seconds with the reason, instead of waiting forever.
+- **Plugins and event hooks** that start other programs are stopped together with them at their time limit, instead of hanging.
+- **Usage and memory:** a Codex run whose log Trace couldn't tell apart shows as incomplete instead of missing; per-day usage tries again when Claude's folders couldn't be read; a memory project past its note limit stays listed and says how to bring it back; and making room for a note no longer archives handoffs when the note is refused anyway.
+- **Fixed: two messages showed "Traceâ€™s"** instead of an apostrophe.
+
 1.63.0 lets bots learn from their runs, lets you write to Hermes while it works, and makes the project menu show only what you're working in.
 
 - **Bots learn from their runs.** At the end of each routine run, a bot notes up to three short lessons from what happened, kept in its memory. Lessons from a run that read outside text (a GitHub event, a web request) wait for you to approve them. Every lesson is checked for instructions planted to steer the bot and for secrets first: a suspicious one is dropped, and keys and passwords are masked. A bot's **Settings** list **What it learned**, with **Undo** for anything in effect. After three clean runs of a routine, the bot offers to save how it does it as a skill, which you review and edit before it's saved. A switch per bot turns learning off. On your phone you can read the list; approving and undoing are on the computer.

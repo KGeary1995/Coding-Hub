@@ -35,6 +35,45 @@ describe('reading an agent\'s state from its screen (herdr\'s rules, a subset)',
     // A flicker of one reading changes nothing.
     expect(watch.push({ state: 'blocked' })).toBeNull(); expect(watch.push({ state: 'working' })).toBeNull();
   });
+  it('says a form it showed is closed only once it reads the idle input box (declined), never on an unknown screen', () => {
+    const watch = new ScreenWatch();
+    watch.push({ state: 'blocked' }); expect(watch.push({ state: 'blocked' })).toBe('blocked');
+    // Unknown may be the same form, wrapped or drawn over: nothing is closed.
+    expect(watch.push({ state: 'unknown' })).toBeNull(); expect(watch.push({ state: 'unknown' })).toBeNull();
+    expect(watch.push({ state: 'idle' })).toBeNull(); expect(watch.push({ state: 'idle' })).toBe('closed');
+    // Told by the hook alone, the screen never read a form: the idle box does not close it.
+    const told = new ScreenWatch(); told.asked(); told.push({ state: 'idle' }); expect(told.push({ state: 'idle' })).toBeNull();
+    // One reading of a form after the hook is not enough either; two are.
+    const once = new ScreenWatch(); once.asked(); once.push({ state: 'blocked' }); once.push({ state: 'idle' }); expect(once.push({ state: 'idle' })).toBeNull();
+    const twice = new ScreenWatch(); twice.asked(); twice.push({ state: 'blocked' }); twice.push({ state: 'blocked' }); twice.push({ state: 'idle' }); expect(twice.push({ state: 'idle' })).toBe('closed');
+    // An earlier form, then a screen it cannot read, then a question only a hook announced: the idle box closes nothing.
+    const later = new ScreenWatch(); later.push({ state: 'blocked' }); later.push({ state: 'blocked' }); later.push({ state: 'unknown' }); later.push({ state: 'unknown' });
+    later.asked(); later.push({ state: 'idle' }); expect(later.push({ state: 'idle' })).toBeNull();
+    // A hook told while the form it read still shows keeps it: declined, the idle box closes it.
+    const same = new ScreenWatch(); same.push({ state: 'blocked' }); same.push({ state: 'blocked' }); same.asked(); same.push({ state: 'idle' }); expect(same.push({ state: 'idle' })).toBe('closed');
+    // A resize or a switch of screen buffer forgets the form, so a footer it wrapped, then the idle box, closes nothing.
+    const wrapped = new ScreenWatch(); wrapped.push({ state: 'blocked' }); wrapped.push({ state: 'blocked' }); wrapped.forget(); wrapped.push({ state: 'unknown' }); wrapped.push({ state: 'unknown' }); wrapped.push({ state: 'idle' }); expect(wrapped.push({ state: 'idle' })).toBeNull();
+    const resized = new ScreenWatch(); resized.push({ state: 'blocked' }); resized.push({ state: 'blocked' }); resized.forget(); resized.push({ state: 'idle' }); expect(resized.push({ state: 'idle' })).toBeNull();
+  });
+  it('reads the idle input box strictly, as Claude Code 2.1.339 and codex-cli 0.174 draw it, and a form or a wrapped one as no idle box', () => {
+    const rule = (width: number) => '─'.repeat(width);
+    const claude = ['', ' ▐▛███▛█   Claude Code v2.1.339', '', '   ◐ medium · /effort', rule(100), '❯\u00a0Try "fix lint errors"', rule(100), '  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents'];
+    expect(screenState('claude', claude, 'Claude Code')).toEqual({ state: 'idle' });
+    expect(screenState('claude', ['   ◐ medium · /effort', rule(28), '❯ Try "refactor <filepath>"', rule(28), '  ⏵⏵ auto mode on · ← for…'], 'Claude Code').state).toBe('idle');
+    const codex = ['  >_ OpenAI Codex (v0.174.0)', rule(40), '› Ask Codex to do anything', rule(40), '  GPT-6.2-Sol medium ·', '  ~\Claude\Projects\fix1631', '  ← for agents                 ⚠ 4 · f2'];
+    expect(screenState('codex', codex, 'codex').state).toBe('idle');
+    // A Claude form whose footer a narrow screen wrapped (40 columns): neither blocked nor idle.
+    const wrapped = [rule(40), ' Do you want to run npm test?', ' ❯ 1. Yes', '   2. No', ' Enter to select · Tab/Arrow keys to', ' navigate · Esc to cancel'];
+    expect(screenState('claude', wrapped, 'Claude Code').state).toBe('unknown');
+    // The input box above an open form, or a form's text answer ("Other") with its own footer: not idle.
+    expect(screenState('claude', [rule(80), '❯ ', rule(80), ' Which one?', ' ❯ 1. A', '   2. B', '   3. Other', ' Enter to submit'], 'Claude Code').state).toBe('unknown');
+    expect(screenState('claude', [rule(80), ' Which one?', '   1. A', '   2. B', ' ❯ 3. Other: the second, with tests', rule(80), ' Enter to submit · Esc to go back'], 'Claude Code').state).toBe('unknown');
+    // A form drawn above the box, with no rule of its own: not idle.
+    expect(screenState('claude', [' Do you want to run npm test?', ' ❯ 1. Yes', '   2. No', ' Esc to cancel · Enter to confirm', rule(80), '❯ ', rule(80), '  ? for shortcuts'], 'Claude Code').state).toBe('unknown');
+    expect(screenState('codex', ['Allow command?', '  1. Yes', '  2. No', rule(80), '› ', rule(80), '  ? for shortcuts'], 'codex').state).toBe('unknown');
+    // The prompt history line Codex keeps above its form is no input box.
+    expect(screenState('codex', ['› run the tests', 'Allow command npm test', '  1. Yes', '  2. No'], 'codex').state).toBe('unknown');
+  });
   it('says when the agent starts working, and when a working screen settles, each once it is read twice (1.43.0)', () => {
     const watch = new ScreenWatch();
     expect(watch.push({ state: 'working' })).toBeNull(); expect(watch.push({ state: 'working' })).toBe('working');

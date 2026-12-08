@@ -40,6 +40,11 @@ describe('channel tools', () => {
     drop!('The channel stopped before the person finished typing there.'); await Promise.resolve();
     expect(sent[1]).toEqual(['me', '[Message from Trace: not the person]\nYour message to CH2 (Codex) was not delivered. The channel stopped before the person finished typing there.']);
   });
+  it('says why a message is held: an approval it waits on is not the person typing', async () => {
+    const { item } = setup({ send: async () => 'held', heldFor: () => 'approval' });
+    const answer = await item.run(RUN, 'send', { channel: 2, text: 'Review the diff' }) as { message: string };
+    expect(answer.message).toMatch(/^CH2 is waiting for the person to answer an approval\./); expect(answer.message).not.toMatch(/typing|60 seconds/);
+  });
   it('reads a channel\'s last replies', async () => {
     expect(await setup().item.run(RUN, 'read', { channel: 2, replies: 2 })).toEqual({ channel: 2, name: 'Codex', replies: ['other:2'] });
   });

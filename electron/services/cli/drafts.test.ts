@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { afterInput, DRAFT_EXPIRY_MS, Drafts } from './drafts';
+import { afterInput, DRAFT_EXPIRY_MS, Drafts, heldNote } from './drafts';
 import { HubError } from './engine-adapter';
 
 const empty = { length: 0, pasting: false };
@@ -57,6 +57,14 @@ describe('hold while typing', () => {
     vi.advanceTimersByTime(DRAFT_EXPIRY_MS - 1000); drafts.input('s1', '\x1b[D'); vi.advanceTimersByTime(DRAFT_EXPIRY_MS - 1000); await settle(); expect(typed).toEqual([]);
     vi.advanceTimersByTime(1000); await settle(); expect(typed).toEqual([['s1', 'one']]); expect(drafts.typing('s1')).toBe(false);
   });
+  it('holds a message sent while the channel waits for an approval, with no draft there, until it is answered', async () => {
+    vi.useFakeTimers(); const { drafts, typed, waiting } = setup();
+    waiting(true); expect(await drafts.send('s1', 'one')).toBe('held'); await settle(); expect(typed).toEqual([]);
+    // The sender is told it waits on the approval, not on the person's typing.
+    expect(drafts.reason('s1')).toBe('approval'); expect(heldNote(drafts.reason('s1'), 'CH1')).toMatch(/^CH1 is waiting for the person to answer an approval/);
+    drafts.input('s1', 'x'); expect(drafts.reason('s1')).toBe('typing'); expect(heldNote('typing', 'CH1')).toMatch(/^The person is typing in CH1.*60 seconds/); drafts.input('s1', '\x7f');
+    waiting(false); drafts.retry('s1'); await settle(); expect(typed).toEqual([['s1', 'one']]);
+  });
   it('keeps them while the channel waits for an approval, and lets them go once it is answered', async () => {
     vi.useFakeTimers(); const { drafts, typed, waiting } = setup();
     drafts.input('s1', 'x'); await drafts.send('s1', 'one'); waiting(true); drafts.input('s1', '\r'); await settle(); expect(typed).toEqual([]);
@@ -65,7 +73,7 @@ describe('hold while typing', () => {
   it('drops them when the channel stops, telling each sender', async () => {
     vi.useFakeTimers(); const { drafts, typed } = setup(); const told: string[] = [];
     drafts.input('s1', 'x'); await drafts.send('s1', 'one', (reason) => told.push(`one: ${reason}`)); await drafts.send('s1', 'two', (reason) => told.push(`two: ${reason}`));
-    drafts.ended('s1'); expect(told).toEqual(['one: The channel stopped before the person finished typing there.', 'two: The channel stopped before the person finished typing there.']);
+    drafts.ended('s1'); expect(told).toEqual(['one: The channel stopped before the message could go in.', 'two: The channel stopped before the message could go in.']);
     expect(drafts.typing('s1')).toBe(false); vi.advanceTimersByTime(DRAFT_EXPIRY_MS); await settle(); expect(typed).toEqual([]);
   });
   it('tells the sender when a held message cannot be typed in after all', async () => {

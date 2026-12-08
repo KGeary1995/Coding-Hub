@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IPty } from 'node-pty';
 import type { SessionEvent } from '../../../shared/ipc';
-import type { ChatEnvelope } from '../../../shared/chat';
+import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
 import { SUBMIT_DELAY_MS, submitDelay, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
@@ -17,6 +17,8 @@ import path from 'node:path';
 import type { DiscoveredEngine } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
 import { canSymlink } from '../hub/symlink.fixture';
+import { Drafts } from './drafts';
+import { ChannelTools } from './channel-tools';
 
 class FakePty {
   pid = 99999999;
@@ -152,6 +154,42 @@ describe('PTY lifecycle and IPC ownership', () => {
     manager.write(7, { ...runReference(run), data: '' }); manager.writeRemote(runReference(run), ''); manager.write(7, { ...runReference(run), data: 'x' });
     expect(processes[0].write.mock.calls.map(([data]) => data)).toEqual(process.platform === 'win32' ? ['', '', 'x'] : ['x']);
   });
+  it('counts only an Enter typed on a phone as answering a prompt: an arrow or Tab there only moves the choice', async () => {
+    const { manager, events } = fixture(); const run = await manager.start(7, request()); const answered = () => events.filter((event) => event.type === 'answered').length;
+    for (const key of ['\x1b[B', '\t', '\x1b[A']) manager.writeRemote(runReference(run), key);
+    expect(answered()).toBe(0);
+    manager.writeRemote(runReference(run), '\r'); expect(answered()).toBe(1);
+  });
+  it('lets a request held behind an approval go once the screen shows it declined (Esc), and not on an arrow key', async () => {
+    // Wired as main.ts wires them: the drafts gate is open while channel tools see no waiting, and an `answered` retries it.
+    const { manager, processes, events } = fixture(); const run = await manager.start(7, request()); const typed: string[] = [];
+    const tools = new ChannelTools({ enabled: () => false, channels: () => [], sessionOf: () => null, replies: () => [], send: async () => undefined });
+    const drafts = new Drafts({ deliver: async (_sessionId, text) => { typed.push(text); }, ready: (sessionId) => !tools.waitingOf(sessionId) });
+    let seen = 0; const pump = () => { for (const event of events.slice(seen)) { tools.onSessionEvent(event); if (event.type === 'answered' || event.type === 'started') drafts.retry(event.sessionId); } seen = events.length; };
+    const draw = (lines: string[]) => processes[0].data(`\x1b[2J\x1b[H${lines.join('\r\n')}`);
+    const form = ['› run the tests', 'Allow command?', '  1. Yes', '  2. No', 'Press enter to confirm or esc to cancel'];
+    draw(form); await vi.waitFor(() => { pump(); expect(tools.waitingOf(run.sessionId)).not.toBeNull(); }, { timeout: 4000, interval: 100 });
+    // A task send (submitSession) while it asks is held: its Enter would answer the approval.
+    expect(await drafts.send(run.sessionId, 'next task')).toBe('held');
+    // An arrow key only moves the choice: the form is still there, nothing goes in.
+    manager.write(7, { ...runReference(run), data: '\x1b[B' }); draw(form); await new Promise((resolve) => setTimeout(resolve, 1600)); pump();
+    expect(typed).toEqual([]); expect(drafts.held(run.sessionId)).toBe(1);
+    // Declined with Esc: no hook reports it, but the idle input box is back.
+    manager.write(7, { ...runReference(run), data: '\x1b' }); draw(['─'.repeat(80), '› Ask Codex to do anything', '─'.repeat(80), '  ? for shortcuts']);
+    await vi.waitFor(() => { pump(); expect(typed).toEqual(['next task']); }, { timeout: 4000, interval: 100 });
+    expect(tools.waitingOf(run.sessionId)).toBeNull();
+  }, 12_000);
+  it('ends the turn once a declined approval leaves the run quiet, so the next Enter starts a turn (Undo)', async () => {
+    const { manager, processes, events } = fixture(); const run = await manager.start(7, request());
+    const draw = (title: string, lines: string[]) => processes[0].data(`\x1b]0;${title}\x07\x1b[2J\x1b[H${lines.join('\r\n')}`);
+    const keep = async (title: string, lines: string[], ms: number) => { for (let at = 0; at < ms; at += 300) { draw(title, lines); await new Promise((resolve) => setTimeout(resolve, 300)); } };
+    await keep('⠋ codex', ['› run the tests', '• Working'], 1800); expect(manager.midTurn(run.sessionId)).toBe(true);
+    await keep('codex', ['› run the tests', 'Allow command?', '  1. Yes', '  2. No', 'Press enter to confirm or esc to cancel'], 1800);
+    await keep('codex', ['─'.repeat(80), '› Ask Codex to do anything', '─'.repeat(80), '  ? for shortcuts'], 1800);
+    expect(events.some((event) => event.type === 'answered')).toBe(true); expect(manager.midTurn(run.sessionId)).toBe(true);
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'answered' && event.finished)).toBe(true), { timeout: 12_000, interval: 200 });
+    expect(manager.midTurn(run.sessionId)).toBe(false);
+  }, 25_000);
   it('types a request from the window as a bracketed paste when its terminal saw one asked for, and only into that window\'s own terminal', async () => {
     const { manager, processes } = fixture();
     const shell = await manager.start(7, { sessionId: 'shell-submit', cwd: process.cwd(), config: { engine: 'shell' }, cols: 80, rows: 24 });
@@ -492,6 +530,27 @@ describe('Chat channels', () => {
     await until(() => chats.some((chat) => chat.event.type === 'done'));
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('ends a bot routine’s cap with its run: a chat stopped mid-routine starts again at the person’s level', async () => {
+    const chats: ChatEnvelope[] = []; const written: string[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: (file, args, options) => { const child = spawnChatProcess(file, args, options); const write = child.write.bind(child); child.write = (data: string) => { written.push(data); write(data); }; return child; } });
+    managers.push(manager);
+    const base = chatRequest('chat-routine-stopped'); const full = { ...base, config: { ...base.config, permissions: 'full' as const } };
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    const modes = () => written.flatMap((line) => line.split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { type: string; request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : line.type === 'user' ? ['message'] : []);
+    const first = await manager.start(1, full);
+    // The routine's turn waits on an approval when the chat is stopped: it never ends with a done.
+    manager.capTurn(first.sessionId, 'ask', '[Routine "Check" · webhook]');
+    manager.chat(1, { action: 'send', sessionId: first.sessionId, runId: first.runId, text: '[Routine "Check" · webhook]\n\nwrite the report', images: [] });
+    await until(() => chats.some((chat) => chat.event.type === 'permission'));
+    await manager.stop(1, { sessionId: first.sessionId, runId: first.runId });
+    written.length = 0; chats.length = 0;
+    const second = await manager.start(1, full);
+    manager.chat(1, { action: 'send', sessionId: second.sessionId, runId: second.runId, text: 'thanks', images: [] });
+    expect(modes()).toEqual(['message']); expect(chats.some((chat) => chat.event.type === 'notice' && /bot routine/.test(chat.event.text))).toBe(false);
+    await until(() => chats.some((chat) => chat.event.type === 'done'));
+    await manager.stop(1, { sessionId: second.sessionId, runId: second.runId });
+  });
   it('starts a side chat on a copy of the conversation, in plan mode, declining edits, and never lists it to go on after a restart', async () => {
     const chats: ChatEnvelope[] = []; let launched: string[] = []; const written: string[] = [];
     const forking = () => { const engine = chatEngine(); engine.info = { ...engine.info, supportsResume: true, supportsFork: true, supportsSessionId: true }; return engine; };
@@ -676,6 +735,120 @@ describe('Chat channels', () => {
     expect(() => manager.chat(1, { action: 'table-handoff', ...other, seat: reference, percent: 90 })).toThrow(/discussion Round Table/);
     // An invalid share is refused before anything is sent.
     expect(() => manager.chat(1, { action: 'table-handoff', ...reference, seat: other, percent: 140 })).toThrow(/Invalid chat request/);
+  });
+  /** Chats at Full access whose turns the test ends (`say`); `level`: a run's level now. */
+  async function routineTables() {
+    const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = [];
+    const permitting = (engine: CLIEngine) => { const found = engines(engine); found.info.supportsPermissions = true; return found; };
+    const manager = new PtyManager(() => {}, { discover: async (engine) => permitting(engine as 'claude'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const start = (sessionId: string) => { const base = chatRequest(sessionId); return manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } }); };
+    const level = (runId: string) => (manager as unknown as { tableHost(): { run(runId: string): { permissions?: string } | null } }).tableHost().run(runId)?.permissions;
+    const say = (index: number, text: string) => { processes[index].data(JSON.stringify({ type: 'assistant', message: { id: `m-${Math.random()}`, content: [{ type: 'text', text }] } }) + '\n'); processes[index].data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text }) + '\n'); };
+    const sentTo = (index: number) => processes[index].write.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('"type":"user"'));
+    const table = () => (chats.filter((chat) => chat.event.type === 'table').at(-1)?.event as Extract<ChatEvent, { type: 'table' }> | undefined)?.table;
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    return { manager, start, level, say, sentTo, table, until };
+  }
+  const ROUTINE = '[Routine "Check" · webhook]';
+  it('runs every turn a discussion table takes over a bot routine’s message at the routine level, the carry-out too, until the table is at rest', async () => {
+    const { manager, start, level, say, sentTo, table, until } = await routineTables();
+    const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 1 });
+    manager.capTurn(lead.sessionId, 'ask', ROUTINE);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nCheck the build.`, images: [] });
+    expect(sentTo(1).some((line) => line.includes('Check the build.'))).toBe(true); expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+    // Each seat's first turn ends: the table goes on with a round of discussion, still at the routine level.
+    say(1, 'Seat first.'); expect(level(seat.runId)).toBe('ask'); say(0, 'Lead first.');
+    await until(() => table()?.phase === 'discussing'); expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+    say(1, 'AGREE'); say(0, 'AGREE');
+    // The driver's carry-out turn too.
+    await until(() => table()?.phase === 'acting'); expect(level(lead.runId)).toBe('ask'); expect(level(seat.runId)).toBe('ask');
+    say(0, 'Done.');
+    await until(() => table()?.phase === 'idle'); expect([level(lead.runId), level(seat.runId)]).toEqual(['full', 'full']);
+    // The person's next message, after the table is at rest, runs at their own level.
+    manager.chat(1, { action: 'table-send', ...reference, text: 'thanks', images: [] }); expect([level(lead.runId), level(seat.runId)]).toEqual(['full', 'full']);
+  });
+  it('runs a hierarchy’s every step of a bot routine’s task at the routine level, a late review and the builder’s fix too, until it is done', async () => {
+    const { manager, start, level, say, table, until } = await routineTables();
+    const builder = await start('builder'); const planner = await start('planner'); const reviewer = await start('reviewer');
+    const reference = { sessionId: builder.sessionId, runId: builder.runId }; const seat = (run: { sessionId: string; runId: string }) => ({ sessionId: run.sessionId, runId: run.runId });
+    manager.chat(1, { action: 'table-open', kind: 'hierarchy', ...reference, partner: seat(reviewer), seats: [{ ...seat(builder), duties: ['build'] }, { ...seat(planner), duties: ['plan', 'final'] }, { ...seat(reviewer), duties: ['review'] }], driver: 'claude', rounds: 2 });
+    // A cap that would have lapsed by the clock (1 ms) before the reviewer's first step.
+    manager.capTurn(builder.sessionId, 'ask', ROUTINE, 1);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nAdd a footer.`, images: [] });
+    expect(level(planner.runId)).toBe('ask');
+    say(1, '1. Edit page.html\nPLAN READY'); await until(() => table()?.chain?.step === 'plan-review');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    manager.chat(1, { action: 'table-plan', ...reference, approve: true, note: '' }); expect(level(builder.runId)).toBe('ask');
+    say(0, 'Changed page.html.'); await until(() => table()?.chain?.step === 'reviewing'); expect(level(reviewer.runId)).toBe('ask');
+    say(2, 'FINDING medium page.html:3 — footer not closed'); await until(() => table()?.chain?.step === 'fixing'); expect(level(builder.runId)).toBe('ask');
+    say(0, 'FIXED F1: closed the tag'); await until(() => table()?.chain?.reviewRound === 2); expect(level(reviewer.runId)).toBe('ask');
+    say(2, 'VERIFIED F1\nNO FINDINGS'); await until(() => table()?.chain?.step === 'final'); expect(level(planner.runId)).toBe('ask');
+    say(1, 'All good.\nAPPROVED'); await until(() => table()?.chain?.step === 'done');
+    expect([level(builder.runId), level(planner.runId), level(reviewer.runId)]).toEqual(['full', 'full', 'full']);
+    // The person's next task runs at their level.
+    manager.chat(1, { action: 'table-send', ...reference, text: 'Now a header.', images: [] }); expect(level(planner.runId)).toBe('full');
+  });
+  it('keeps a hierarchy’s routine hold when an agent stops the table by itself, through the person’s Continue, until the task is done', async () => {
+    const { manager, start, level, say, table, until } = await routineTables();
+    const builder = await start('builder'); const planner = await start('planner'); const reviewer = await start('reviewer');
+    const reference = { sessionId: builder.sessionId, runId: builder.runId }; const seat = (run: { sessionId: string; runId: string }) => ({ sessionId: run.sessionId, runId: run.runId });
+    manager.chat(1, { action: 'table-open', kind: 'hierarchy', ...reference, partner: seat(reviewer), seats: [{ ...seat(builder), duties: ['build'] }, { ...seat(planner), duties: ['plan', 'final'] }, { ...seat(reviewer), duties: ['review'] }], driver: 'claude', rounds: 2 });
+    manager.capTurn(builder.sessionId, 'ask', ROUTINE);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nAdd a footer.`, images: [] });
+    say(1, '1. Edit page.html\nPLAN READY'); await until(() => table()?.chain?.step === 'plan-review');
+    manager.chat(1, { action: 'table-plan', ...reference, approve: true, note: '' }); say(0, 'Changed page.html.'); await until(() => table()?.chain?.step === 'reviewing');
+    // The reviewer ends without findings or NO FINDINGS: the table stops by itself, and the hold stays.
+    say(2, 'Looks fine to me.'); await until(() => table()?.chain?.step === 'stopped');
+    expect([level(builder.runId), level(planner.runId), level(reviewer.runId)]).toEqual(['ask', 'ask', 'ask']);
+    manager.chat(1, { action: 'table-continue', ...reference }); expect(level(reviewer.runId)).toBe('ask');
+    say(2, 'NO FINDINGS'); await until(() => table()?.chain?.step === 'final'); say(1, 'APPROVED'); await until(() => table()?.chain?.step === 'done');
+    expect([level(builder.runId), level(planner.runId), level(reviewer.runId)]).toEqual(['full', 'full', 'full']);
+  });
+  it('keeps a table’s routine hold when a later routine’s message is held or refused meanwhile', async () => {
+    const { manager, start, level, say, table, until } = await routineTables();
+    const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 2 });
+    manager.capTurn(lead.sessionId, 'ask', ROUTINE);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nCheck the build.`, images: [] });
+    // The bot's next routine comes while the table works: the window holds it (the person is typing), so it is not sent.
+    manager.capTurn(lead.sessionId, 'ask', '[Routine "Later" · schedule]'); manager.uncapTurn(lead.sessionId);
+    say(1, 'Seat first.'); say(0, 'Lead first.'); await until(() => table()?.phase === 'discussing');
+    expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+    // Another is refused by the table (the messages waiting would be too long): main.ts lifts its cap, the hold stays.
+    manager.chat(1, { action: 'table-send', ...reference, text: 'x'.repeat(150_000), images: [] });
+    manager.capTurn(lead.sessionId, 'ask', '[Routine "Third" · webhook]');
+    expect(() => manager.chat(1, { action: 'table-send', ...reference, text: `[Routine "Third" · webhook]\n\n${'y'.repeat(60_000)}`, images: [] })).toThrow(/longer than/);
+    manager.uncapTurn(lead.sessionId);
+    // The waiting message goes next, still within the first routine's hold.
+    say(1, 'Seat again.'); say(0, 'Lead again.'); await until(() => table()?.round === 0 && table()?.phase === 'answering');
+    expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+  });
+  it('keeps a later routine’s cap when the table comes to rest before that routine’s message is sent', async () => {
+    const { manager, start, level, say, table, until } = await routineTables();
+    const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 0 });
+    manager.capTurn(lead.sessionId, 'ask', ROUTINE);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nCheck the build.`, images: [] });
+    // The next routine is on its way to the window while the table finishes the first.
+    manager.capTurn(lead.sessionId, 'ask', '[Routine "Later" · schedule]');
+    say(1, 'Seat.'); say(0, 'Lead.'); await until(() => table()?.phase === 'idle'); expect(level(seat.runId)).toBe('full');
+    manager.chat(1, { action: 'table-send', ...reference, text: '[Routine "Later" · schedule]\n\nCheck again.', images: [] });
+    expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+  });
+  it('lifts every seat’s routine cap when the table refuses the routine’s message', async () => {
+    const { manager, start, level, say, sentTo, until } = await routineTables();
+    const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 0 });
+    // The agents are at work on the person's message, and another long one waits.
+    manager.chat(1, { action: 'table-send', ...reference, text: 'first', images: [] }); manager.chat(1, { action: 'table-send', ...reference, text: 'x'.repeat(150_000), images: [] });
+    manager.capTurn(lead.sessionId, 'ask', ROUTINE);
+    expect(() => manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\n${'y'.repeat(60_000)}`, images: [] })).toThrow(/longer than/);
+    // The person's waiting message goes once they finish: at their level, on every seat.
+    say(1, 'Seat.'); say(0, 'Lead.'); await until(() => sentTo(1).length === 2);
+    expect([level(lead.runId), level(seat.runId)]).toEqual(['full', 'full']);
   });
   it('runs a read-only seat’s command at Full access without an approval card or alert, and asks at other levels', async () => {
     const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = []; const events: SessionEvent[] = [];
@@ -1008,7 +1181,7 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     await new Promise((resolve) => setTimeout(resolve, 300)); processes[0].data('Done.\r\n> '); await new Promise((resolve) => setTimeout(resolve, 450));
     expect(events.filter((event) => event.type === 'answered').map((event) => (event as { finished?: true }).finished ?? false)).toEqual([false, true]);
     const bare = new PtyManager(() => {}, { spawn, discover, environment: () => ({ PATH: '/bin' }) }); managers.push(bare);
-    await expect(bare.start(1, { sessionId: 'c2', cwd: process.cwd(), config, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'CUSTOM_AGENTS' });
+    await expect(bare.start(1, { sessionId: 'c2', cwd: process.cwd(), config, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'CUSTOM_AGENTS', message: 'Custom agents are unavailable: Trace’s storage could not be opened.' });
   });
   it('says a run started with its first request as arguments is mid-turn until that turn ends', async () => {
     const processes: FakePty[] = []; const spawn = vi.fn(() => { const pty = new FakePty(); processes.push(pty); return pty as unknown as IPty; });

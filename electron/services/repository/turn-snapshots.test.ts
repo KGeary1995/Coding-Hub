@@ -99,6 +99,48 @@ describe('Undo last turn', () => {
     expect(refs(git).filter((ref) => ref.includes('redo'))).toEqual([]);
   });
 
+  it('goes on with an Undo when only a file it does not touch is saved after it read the files, and Redo keeps that save', async () => {
+    const { repo, write, read, snapshots } = fixture();
+    await snapshots.started(agent, repo); write('src/edit.txt', 'agent edit\n'); await snapshots.turnEnded(agent, repo);
+    // Another channel's agent saves an unrelated file once Undo has read the files.
+    const real = fs.promises.lstat; let saved = false;
+    const lstat = vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof real>) => {
+      if (!saved && String(args[0]).replace(/\\/g, '/').endsWith('src/edit.txt')) { saved = true; write('keep.txt', 'other channel\n'); }
+      return real(...args);
+    });
+    try { expect(await snapshots.restore(agent, repo)).toMatchObject({ files: 1 }); } finally { lstat.mockRestore(); }
+    expect(saved).toBe(true); expect([read('src/edit.txt'), read('keep.txt')]).toEqual(['original\n', 'other channel\n']);
+    await snapshots.restore(agent, repo, true); expect([read('src/edit.txt'), read('keep.txt')]).toEqual(['agent edit\n', 'other channel\n']);
+  });
+
+  it('refuses an Undo when a folder is made meanwhile where it would put back a file, and keeps what is in it', async () => {
+    const { repo, read, snapshots } = fixture();
+    await snapshots.started(agent, repo); fs.rmSync(path.join(repo, 'src', 'gone.txt')); await snapshots.turnEnded(agent, repo);
+    // Another channel's agent makes a folder of that name once Undo has read and checked the files.
+    const real = fs.promises.lstat; let saved = false;
+    const lstat = vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof real>) => {
+      try { return await real(...args); }
+      finally { if (!saved && String(args[0]).replace(/\\/g, '/').endsWith('src/gone.txt')) { saved = true; fs.mkdirSync(path.join(repo, 'src', 'gone.txt')); fs.writeFileSync(path.join(repo, 'src', 'gone.txt', 'new.txt'), 'other channel\n'); } }
+    });
+    try { await expect(snapshots.restore(agent, repo)).rejects.toMatchObject({ code: 'UNDO_CHANGED' }); } finally { lstat.mockRestore(); }
+    expect(saved).toBe(true); expect(read('src/gone.txt/new.txt')).toBe('other channel\n');
+  });
+  it('refuses an Undo or Redo when a file is saved after it read the files, and keeps that file', async () => {
+    const { repo, git, write, read, snapshots } = fixture();
+    await snapshots.started(agent, repo); write('src/edit.txt', 'agent edit\n'); await snapshots.turnEnded(agent, repo);
+    // Another channel's agent saves the file once Undo has read the files and is checking what it would write.
+    const real = fs.promises.lstat; let saved = false;
+    const lstat = vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof real>) => {
+      if (!saved && String(args[0]).replace(/\\/g, '/').endsWith('src/edit.txt')) { saved = true; write('src/edit.txt', 'other channel\n'); }
+      return real(...args);
+    });
+    try { await expect(snapshots.restore(agent, repo)).rejects.toMatchObject({ code: 'UNDO_CHANGED' }); } finally { lstat.mockRestore(); }
+    expect(saved).toBe(true); expect(read('src/edit.txt')).toBe('other channel\n'); expect(refs(git).filter((ref) => ref.includes('redo'))).toEqual([]);
+    // Tried again, it puts back the last snapshot (that save came after it), and Redo brings the other channel's version back.
+    await snapshots.restore(agent, repo); expect(read('src/edit.txt')).toBe('agent edit\n');
+    await snapshots.restore(agent, repo, true); expect(read('src/edit.txt')).toBe('other channel\n');
+  });
+
   it('never deletes ignored files where a file and a folder swap places', async () => {
     const { repo, git, write, read, snapshots } = fixture();
     write('out', 'a file\n'); write('dist/a.txt', 'a\n');

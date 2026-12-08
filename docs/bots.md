@@ -357,7 +357,18 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   the person's level, and the thread says both. A level the person picks during that turn is what it goes back to (a
   lower one applies at once). A message not sent (held, or the chat could not open) lifts the cap at once, and an unsent
   cap lapses after 5 minutes. Without this, a chat at Full access with routines at Ask let a webhook or a GitHub comment
-  drive a turn at Full access. A chat kept in the runner and taken up during that turn keeps the lower level until the
+  drive a turn at Full access. When the bot's chat leads a Round Table, the cap holds for the lead and every seat, on
+  every turn the table takes over the routine's message (discussion rounds and the driver's carry-out; a hierarchy's
+  steps, the plan approved by the person included), until the table is done with the task: idle with nothing waiting (a
+  hierarchy idle or done), or closed, or its lead's run ends (`capSeats`, `settleTable`, `atRest` in `pty-manager.ts`). A
+  hierarchy stopped, needing the person or waiting for its plan's approval keeps the hold, since an agent can stop it by
+  itself; what the person sends or continues there runs capped too. Caps live in memory, so a Trace restart ends them;
+  a table taken up after a restart does not go on by itself (a hierarchy cut short comes back stopped for Continue, a
+  waiting message is the person's to send or drop, and a seat that sat at a table is started again, not taken up), so
+  the routine's task goes on after a restart only when the person chooses, at their level. Then every
+  seat goes back to its own level (one still in a turn when that turn ends). A message the person sends to the table
+  meanwhile runs capped too. A routine's message the table refuses lifts every seat's cap at once. A later routine fired during a hold runs at the lower of the two levels, and if its message is held or refused, the hold stays as it was (`capTurn` keeps the cap it replaced, and `uncapTurn` puts it back); if the table comes to rest before its message is sent, its own cap stays for it. A cap also ends when the run that took the routine's message ends
+  (Stop, a crash, a restart), so it never holds the person's next turn. A chat kept in the runner and taken up during that turn keeps the lower level until the
   person sets it again. In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:
   Claude Code's print mode and `codex exec` decline what they would have asked (not verified live, section 11), and the
   run record says so.

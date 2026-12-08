@@ -37,7 +37,8 @@ export interface RemoteHost {
   /** `seatedAt`: a Round Table's partner, which has no channel of its own; the lead it sits with carries the table. */
   sessions(): { id: string; title: string; engine: ChannelEngine; chat?: true; account?: AccountLabel; seatedAt?: string; agent?: AgentLook }[];
   running(): (RunningSession & { cols?: number; rows?: number; title?: string })[];
-  write(reference: RunReference, data: string): void;
+  /** A promise when the input waits for its turn's snapshot (main.ts turnGate): it rejects if it then cannot go in. */
+  write(reference: RunReference, data: string): void | Promise<void>;
   /** Starts, stops or restarts a channel for a linked computer, through the desktop window that runs it. */
   control?(sessionId: string, control: ChannelControl): Promise<void>;
   /** Adds a channel to this computer's workspace (a linked computer's + Channel); `chat` makes it a chat channel. */
@@ -197,6 +198,8 @@ const DROP_MAX = 64 * 1024 * 1024;
 const SCREEN_REFUSED = 'This phone can’t see or control this computer’s screen. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
 const SETTINGS_REFUSED = 'This phone can’t change channel settings. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
 const RUN_REFUSED = 'This phone can’t start or stop agents. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
+/** A handoff is read by the next agent and synced to every computer, so it steers agents as much as starting one does. */
+const HANDOFF_REFUSED = 'This phone can’t leave handoffs for the agents. On the computer, turn on Settings → Phone access → Can start and stop agents for it.';
 /** A bot routine's webhook body, at most (webhook.ts WEBHOOK_BODY). */
 const BOT_HOOK_BODY = 64 * 1024;
 const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict()]);
@@ -891,6 +894,9 @@ export class RemoteServer {
       if (++pairing.attempts > PAIRING_ATTEMPTS) { this.pairing = null; return this.send(response, 401, { error: 'Too many tries. Start pairing again on the computer.' }); }
       if (!same(hash(parsed.data.code.toUpperCase()), hash(pairing.code))) return this.send(response, 401, { error: 'That pairing code is not right.' });
       const machineId = pairing.kind === 'computer' ? parsed.data.machineId : undefined;
+      // Only Trace on another computer sends its machine id: a phone that scanned a link code would otherwise get a
+      // computer's key. The code is kept for the computer it was meant for (tries still count above).
+      if (pairing.kind === 'computer' && !machineId) return this.send(response, 409, { error: 'That code is for linking another computer, not a phone. To pair this phone, use Pair a phone in Settings → Phone and computers on the computer.' });
       // Full since the code was made: the code is kept, to use again once one is removed.
       if (this.devices().filter((item) => !(machineId && item.kind === 'computer' && item.machineId === machineId)).length >= 20) return this.send(response, 409, { error: 'Up to 20 phones and computers can be paired. Remove one on the computer, then enter the code again.' });
       this.pairing = null;
@@ -968,7 +974,7 @@ export class RemoteServer {
       if (!this.devices().some((item) => item.id === device.id)) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
       try {
         if (kind === 'phone' && this.relay && !this.local(parsed.data.sessionId)) await this.relay.write(parsed.data.sessionId, parsed.data.runId, parsed.data.data);
-        else this.host.write({ sessionId: parsed.data.sessionId, runId: parsed.data.runId }, parsed.data.data);
+        else await this.host.write({ sessionId: parsed.data.sessionId, runId: parsed.data.runId }, parsed.data.data);
       } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Input could not be delivered.' }); }
       if (isPersonInput(parsed.data.data) && this.attention.delete(parsed.data.sessionId)) this.broadcastChannels();
       // Typing there is using that channel there: a viewer that only watched now leads (`used`).
@@ -1206,9 +1212,11 @@ export class RemoteServer {
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Memory could not be read.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/memory') {
-      // A handoff is notes for the agents, not running one, so any paired device may write it.
+      // Reading memory is open to every paired device; a handoff steers the next agent, so it takes Can start and stop agents.
+      if (!this.me(device).canRun) return this.send(response, 403, { error: HANDOFF_REFUSED });
       const parsed = handoffSchema.safeParse(await this.body(request, 256 * 1024)); if (!parsed.success) return this.send(response, 400, { error: 'A handoff needs a title (up to 200 characters) and notes (up to 60,000).' });
-      if (!this.current(device.id)) return this.send(response, 401, { error: unpaired });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: HANDOFF_REFUSED });
       if (!this.host.memoryProjects || !this.host.writeMemory) return this.send(response, 409, { error: 'This computer cannot save handoffs right now.' });
       if (!this.host.memoryProjects().some((project) => project.project === parsed.data.project)) return this.send(response, 400, { error: 'Unknown project.' });
       if (Date.now() - (this.handoffs.get(device.id) ?? 0) < HANDOFF_INTERVAL) return this.send(response, 429, { error: 'A handoff was just saved from here. Wait a few seconds before saving another.' });

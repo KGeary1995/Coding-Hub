@@ -185,7 +185,9 @@ export class AcpStream implements ChatStream {
     if (!sessionId || this.failed || this.turn.busy || this.asked !== null) return;
     // Already in it (back to the mode it was in before the answer came), or no mode to ask for: the messages waiting go.
     if (mode === undefined || this.config.mode === mode) { this.check(); return; }
-    this.asked = mode;
+    this.asked = mode; clearTimeout(this.confirmTimer);
+    // Armed as the request goes: an agent that never answers would otherwise hold every message (asked stays set) for good.
+    this.confirmTimer = setTimeout(() => { if (this.failed || this.asked !== mode) return; this.asked = null; this.fail(`${name} did not answer when Trace set ${mode} mode, so Trace does not use it. Restart the channel.`); }, this.options.confirmMs ?? CONFIRM_MS);
     this.request('session/set_mode', { sessionId, modeId: mode }, (answer) => {
       this.asked = null;
       if (answer.error) return this.fail(`${name} would not switch to ${mode} mode (${this.errorText(answer)}).`);
@@ -270,6 +272,8 @@ export class AcpStream implements ChatStream {
   private open() { return this.ready && this.asked === null && this.confirmed(); }
   private fail(reason: string) {
     if (this.failed) return; this.failed = reason; clearTimeout(this.confirmTimer);
+    // A turn whose joined messages waited for the mode (settle) never starts: it ends for Hermes' record (a no-op if none is open).
+    if (this.sessionId) this.options.onTurn?.(this.sessionId, false);
     // Messages already waiting end at once, with the reason; it is said once (a notice too showed it twice, grey and red).
     const waiting = this.queued.splice(0).length + this.after.splice(0).length;
     if (!waiting) this.emit({ type: 'notice', text: reason });

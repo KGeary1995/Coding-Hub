@@ -7,12 +7,27 @@
  */
 import { CODEX_HOOK_QUESTION, CODEX_TRUST_QUESTION } from '../../../shared/start-order';
 
-export type ScreenState = 'working' | 'blocked' | 'unknown';
+export type ScreenState = 'working' | 'blocked' | 'idle' | 'unknown';
 const BRAILLE = /^[⠀-⣿◐-◓] /;
 const CODEX_SPINNER = /(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)/;
 const RULE = /^\s*[─━]{3,}/;
 /** The non-empty lines at the bottom of the screen, last `count`. */
 const bottom = (lines: string[], count: number) => lines.filter((line) => line.trim()).slice(-count);
+/** The words of the approval and question forms the rules below read (Claude Code's and Codex's): any rules out the idle box. */
+const FORM_WORDS = /esc to cancel|enter to|to navigate|allow command\?|enter continue|esc back|enter review|esc close/;
+/**
+ * The idle input box, read strictly: a rule, one line starting with the CLI's prompt mark, and a rule, the last rules on
+ * the screen, with at most three lines after them and none of a form's words there or in the dozen lines above (a form
+ * drawn above the box). As Claude Code 2.1.339 (❯) and codex-cli
+ * 0.174 (›) draw it, seen 2026-12-07 at 28 to 100 columns. A form, a narrow screen that wraps it, or an older CLI's box
+ * reads as unknown, never as idle: only idle says an approval form is gone (ScreenWatch `closed`).
+ */
+function composer(lines: string[], mark: string) {
+  const rules = lines.map((line, index) => RULE.test(line) ? index : -1).filter((index) => index >= 0); const top = rules.at(-2); const end = rules.at(-1);
+  if (top === undefined || end === undefined || end !== top + 2 || !lines[top + 1].startsWith(mark)) return false;
+  const after = lines.slice(end + 1).filter((line) => line.trim()); const words = [...lines.slice(Math.max(0, top - 12), top), ...after].join(' ').toLowerCase();
+  return after.length <= 3 && !FORM_WORDS.test(words);
+}
 
 export function screenState(engine: string, lines: string[], title: string): { state: ScreenState; message?: string } {
   const lower = (items: string[]) => items.join('\n').toLowerCase();
@@ -26,7 +41,7 @@ export function screenState(engine: string, lines: string[], title: string): { s
     }
     if (BRAILLE.test(title)) return { state: 'working' };
     if (bottom(lines, 12).some((line) => /^\s*[⏸⏵].*esc to interrupt(?:\s|·|$)/.test(line) || /^\s*[*·✢✳✶✻✽]\s+\S.*…(?:\s+\(\d+[smh](?:\s|·)|\s*$)/.test(line))) return { state: 'working' };
-    return { state: 'unknown' };
+    return { state: composer(lines, '❯') ? 'idle' : 'unknown' };
   }
   if (engine === 'codex') {
     if (title.includes('Action Required')) return { state: 'blocked', message: 'Codex is waiting for your approval' };
@@ -40,7 +55,7 @@ export function screenState(engine: string, lines: string[], title: string): { s
     if (after.includes('enter review') && after.includes('esc close') && lower(lines).includes('needs review')) return { state: 'blocked', message: CODEX_HOOK_QUESTION };
     if (['allow command?', 'press enter to confirm or esc to cancel', 'enter to submit answer', 'enter to submit all'].some((text) => after.includes(text))) return { state: 'blocked', message: lines.slice(at + 1).find((line) => /\?\s*$/.test(line.trim()))?.trim() ?? 'Codex is waiting for your answer' };
     if (CODEX_SPINNER.test(title)) return { state: 'working' };
-    return { state: 'unknown' };
+    return { state: composer(lines, '›') ? 'idle' : 'unknown' };
   }
   return { state: 'unknown' };
 }
@@ -50,21 +65,35 @@ export function screenState(engine: string, lines: string[], title: string): { s
  * before trusting a change). `blocked` is reported when the screen first shows an approval form; `resolved`, when a
  * screen that showed one, or a run Trace marked as asking, shows the agent working again; `working`, when it starts
  * working otherwise; and `settled` (1.43.0), when a working screen shows the agent working no more, the cross-check of
- * a turn's end that its own signal may have missed (pty-manager confirms it once the run has stayed quiet).
+ * a turn's end that its own signal may have missed (pty-manager confirms it once the run has stayed quiet); `closed`,
+ * when after a form the screen itself showed (read twice) it reads the idle input box: declined with Esc, n or a digit,
+ * on the desktop or a phone, which no hook reports. Only idle counts: unknown may be the same form wrapped by a narrow
+ * screen or drawn over, whose Enter would answer it. A form only a hook announced (asked) is not enough either, and a
+ * resize or a switch between the normal and alternate screen forgets the form (forget).
  */
 export class ScreenWatch {
   private last: ScreenState = 'unknown'; private pending: ScreenState = 'unknown'; private seen = 0; private stable: ScreenState = 'unknown';
-  push(reading: { state: ScreenState }): 'blocked' | 'resolved' | 'working' | 'settled' | null {
+  /** Readings of a form in a row, and whether the screen has shown the current one (twice in a row). */
+  private forms = 0; private shown = false;
+  push(reading: { state: ScreenState }): 'blocked' | 'resolved' | 'working' | 'settled' | 'closed' | null {
     if (reading.state === this.pending) this.seen++; else { this.pending = reading.state; this.seen = 1; }
+    this.forms = reading.state === 'blocked' ? this.forms + 1 : 0; if (this.forms >= 2) this.shown = true;
     if (this.seen < 2 || reading.state === this.stable) return null;
-    const before = this.stable; this.stable = reading.state; this.last = before;
+    // Kept through unknown readings (a wrapped form): only working or the idle box ends it.
+    const before = this.stable; const shown = this.shown; this.stable = reading.state; this.last = before;
     if (reading.state === 'blocked') return 'blocked';
-    if (reading.state === 'working') return before === 'blocked' ? 'resolved' : 'working';
+    if (reading.state === 'working') { this.shown = false; return before === 'blocked' ? 'resolved' : 'working'; }
     if (before === 'working') return 'settled';
+    if (reading.state === 'idle' && shown) { this.shown = false; return 'closed'; }
     return null;
   }
-  /** Trace was told by the CLI itself that it asks: a working screen after it clears that, too. */
-  asked() { this.stable = 'blocked'; this.pending = 'blocked'; this.seen = 2; }
+  /** The screen was resized or switched buffers: what it showed is not known to be the same form, so it closes nothing. */
+  forget() { this.shown = false; this.forms = 0; }
+  /**
+   * Trace was told by the CLI itself that it asks: a working screen after it clears that, too. Unless the screen shows a
+   * form now, this is another question than the form it showed before, which closes nothing (only one it read does).
+   */
+  asked() { this.stable = 'blocked'; this.pending = 'blocked'; this.seen = 2; if (!this.forms) this.shown = false; }
   get state() { return this.stable; }
   get previous() { return this.last; }
 }

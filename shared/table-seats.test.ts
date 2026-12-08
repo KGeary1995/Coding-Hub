@@ -128,6 +128,27 @@ describe('a Round Table message for some seats only (@names at its start)', () =
     const two = [{ engine: 'claude' as const }, { engine: 'claude' as const }]; expect(mentionedSeats('@ClaudeCode2 you', two, seatNames(two, 'discussion'))).toEqual({ seats: [1] });
     expect(to('@Claude and @Codex compare')).toEqual({ seats: [0, 1, 2] }); expect(to('@codex, @Reviewer: check')).toEqual({ seats: [1, 2] }); expect(to('  @Codex')).toEqual({ seats: [1] });
   });
+  it('reaches a numbered seat written as the window shows it ("@Reviewer 2"), and a number no seat has is just text', () => {
+    const reviewers = [{ engine: 'claude' as const }, { engine: 'codex' as const, name: 'Reviewer' }, { engine: 'claude' as const, name: 'Reviewer' }]; const named = seatNames(reviewers, 'discussion');
+    expect(named).toEqual(['Claude Code', 'Reviewer', 'Reviewer 2']);
+    expect(mentionedSeats('@Reviewer 2, check this', reviewers, named)).toEqual({ seats: [2] }); expect(mentionedSeats('@Reviewer 2: check', reviewers, named)).toEqual({ seats: [2] }); expect(mentionedSeats('@Reviewer 2', reviewers, named)).toEqual({ seats: [2] });
+    expect(mentionedSeats('@Reviewer2 check it', reviewers, named)).toEqual({ seats: [2] }); expect(mentionedSeats('@Reviewer 2 and @Claude compare', reviewers, named)).toEqual({ seats: [0, 2] });
+    // A number the text goes on from is the text's, not a seat's: both Reviewers are asked.
+    expect(mentionedSeats('@Reviewer 2 check it', reviewers, named)).toEqual({ seats: [1, 2] });
+    // The end of the name's line is as the end of the text: the request starts on the next line.
+    expect(mentionedSeats('@Reviewer 2\ncheck it', reviewers, named)).toEqual({ seats: [2] }); expect(mentionedSeats('@Reviewer 2 \r\ncheck it', reviewers, named)).toEqual({ seats: [2] });
+    // Both seats the person called Reviewer answer to that name; a number no seat has is just text.
+    expect(mentionedSeats('@Reviewer check it', reviewers, named)).toEqual({ seats: [1, 2] }); expect(mentionedSeats('@Reviewer 3 issues are left', reviewers, named)).toEqual({ seats: [1, 2] });
+    expect(mentionedSeats('@Reviewer 2, @Claude: compare', reviewers, named)).toEqual({ seats: [0, 2] }); expect(mentionedSeats('@Reviewer 2nd look', reviewers, named)).toEqual({ seats: [1, 2] });
+    // An agent's name with a number reaches the agent's seats, as before; a numbered name picks the one seat.
+    expect(to('@Claude 3 tests fail')).toEqual({ seats: [0, 2] });
+    const two = [{ engine: 'claude' as const }, { engine: 'claude' as const }]; expect(mentionedSeats('@ClaudeCode 2, you', two, seatNames(two, 'discussion'))).toEqual({ seats: [1] });
+    // "3.5" is no seat number, and "2 files" is the message: Codex and Codex 2 both get it.
+    const claudes = [{ engine: 'claude' as const, name: 'Claude' }, { engine: 'claude' as const, name: 'Claude' }, { engine: 'claude' as const, name: 'Claude' }];
+    expect(mentionedSeats('@Claude 3.5 is better', claudes, seatNames(claudes, 'discussion'))).toEqual({ seats: [0, 1, 2] }); expect(mentionedSeats('@Claude 3, is it better?', claudes, seatNames(claudes, 'discussion'))).toEqual({ seats: [2] });
+    const codexes = [{ engine: 'claude' as const }, { engine: 'codex' as const }, { engine: 'codex' as const }]; const codexNames = seatNames(codexes, 'discussion'); expect(codexNames.slice(1)).toEqual(['Codex', 'Codex 2']);
+    expect(mentionedSeats('@Codex 2 files changed, why?', codexes, codexNames)).toEqual({ seats: [1, 2] });
+  });
   it('reads only the start of the message, and says which name no seat answers to', () => {
     expect(to('hello @Codex')).toBeNull(); expect(to('me@codex.com is the address')).toBeNull(); expect(to('no names')).toBeNull();
     expect(to('@everyone hi')).toEqual({ unknown: 'everyone' }); expect(to('@Codex @Gemini hi')).toEqual({ unknown: 'Gemini' });
