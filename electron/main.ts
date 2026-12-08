@@ -44,7 +44,7 @@ import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
 import { WorktreeSetup } from './services/repository/worktree-setup';
 import { autoUpdater } from 'electron-updater';
-import { noteHiddenStart, startsHiddenAfterUpdate, UpdateService, updatesEnabled } from './services/updates/update-service';
+import { noteHiddenStart, takeUpdateStart, UpdateService, updatesEnabled } from './services/updates/update-service';
 import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -180,6 +180,8 @@ let busyJobs = () => manager.hasSessions;
 let remoteGate = (): RemoteGate => ({ platform: process.platform, closing: true, blocked: true, kept: 0 });
 /** A linked computer restarted Trace: it starts again once quit (in the tray when its window was not showing). Kept Trace open: cleared. */
 let restartAfterQuit: { hidden: boolean } | null = null;
+/** Started by Windows' installer after the person's own quit (takeUpdateStart 'quiet'): hidden even with no tray icon. */
+let quietStart = false;
 /** What another computer did to Trace before this start ("Restarted from Laptop."), for the window once shown; then null. */
 let controlNotice: string | null = null;
 /** A Mac's LaunchAgent for Let my other computers start Trace here (mac-start-agent.ts); null elsewhere and in source runs. */
@@ -1116,7 +1118,15 @@ if (TEST_HIDDEN) {
  */
 function startedHidden() {
   // Read first, so the installer's note is used up whatever the preference.
-  const updated = startsHiddenAfterUpdate(storageRoot, app.getVersion());
+  const updated = takeUpdateStart(storageRoot, app.getVersion());
+  // Started again by the installer after the person's own quit (with the start service wanted): hidden even with closing to
+  // the tray off (then with no icon, until Trace is opened again), and the quit's channels are not started again: their
+  // list is used up here, before the workspace loads, and the window says so once opened.
+  if (updated === 'quiet') {
+    quietStart = true; const listed = takeResume(storageRoot).sessions.length;
+    if (listed) controlNotice ??= `Trace was updated to ${app.getVersion()} when you quit. ${listed === 1 ? 'Its channel was' : `Its ${listed} channels were`} not started again.`;
+    return true;
+  }
   if (!closeToTray()) return false;
   if (updated || process.argv.includes('--hidden')) return true;
   try { return process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin; } catch { return false; }
@@ -2016,7 +2026,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // What another computer did before this start (Restart, Update, Start), read before the window asks for it.
   controlNotice = takeControlNote(storageRoot, app.getVersion());
   const hidden = startedHidden(); createWindow(hidden || TEST_HIDDEN);
-  if (TEST_HIDDEN) { if (process.platform === 'darwin') { app.dock?.hide(); app.setActivationPolicy?.('accessory'); } } else if (hidden) { try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } if (!tray) window?.show(); }
+  if (TEST_HIDDEN) { if (process.platform === 'darwin') { app.dock?.hide(); app.setActivationPolicy?.('accessory'); } } else if (hidden) { try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } if (!tray && !quietStart) window?.show(); }
   applyLoginItem();
   updates.start();
   // Today's usage against the budgets set in Settings, and the plan limits the CLIs last reported (Usage and the status

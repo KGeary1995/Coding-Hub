@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { noteHiddenStart, startsHiddenAfterUpdate, UpdateService, updatesEnabled } from './update-service';
+import { noteHiddenStart, startsHiddenAfterUpdate, takeUpdateStart, UpdateService, updatesEnabled } from './update-service';
 
 const directories: string[] = [];
 class FakeUpdater extends EventEmitter {
@@ -182,7 +182,8 @@ describe('Windows update lifecycle', () => {
     expect(service.quitting({ safe: true, kept: true, relaunch: true })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(false);
     expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, true); expect(JSON.parse(readFileSync(note, 'utf8'))).toMatchObject({ version: '1.3.0' });
     // The Trace the installer starts reads it once.
-    expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(true); expect(existsSync(note)).toBe(false); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
+    // After the person's own quit it is quiet: hidden even with closing to the tray off, and none of the quit's channels start again.
+    expect(takeUpdateStart(directory, '1.3.0')).toBe('quiet'); expect(existsSync(note)).toBe(false); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
   });
   it('starts hidden after an update only on the version installed, soon after, and only once', () => {
     const { directory } = fixture(); const note = path.join(directory, 'update-start-hidden.json'); const at = 1_000_000;
@@ -318,8 +319,8 @@ describe('an update another computer asks for (after 1.63.1)', () => {
       updater.autoRunAppAfterInstall = false;
       expect(await service.remoteUpdate(() => null, false, 'Laptop')).toMatchObject({ state: 'installing' }); await vi.advanceTimersByTimeAsync(1500);
       expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(false, true); expect(updater.autoRunAppAfterInstall).toBe(true);
-      // The Trace that starts on that version starts hidden in the tray, as after Restart; once.
-      expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(true); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
+      // The Trace that starts on that version starts hidden in the tray, as after Restart, once; not quiet: its channels resume as designed.
+      expect(takeUpdateStart(directory, '1.3.0')).toBe('hidden'); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
       vi.useRealTimers();
     }
   });

@@ -186,7 +186,8 @@ export class UpdateService {
     if (this.windows) {
       const updater = this.dependencies.updater; updater.autoInstallOnAppQuit = install && !relaunch; if (!install || !relaunch) return false;
       // Silent with --force-run: the installer starts Trace once done. It passes only --updated, so a note says to start hidden.
-      try { noteHiddenStart(this.dependencies.storageDirectory, this.state.availableVersion); updater.quitAndInstall(true, true); }
+      // Quiet: the person quit Trace; it comes back only for the start service, so nothing starts again unattended.
+      try { noteHiddenStart(this.dependencies.storageDirectory, this.state.availableVersion, Date.now(), true); updater.quitAndInstall(true, true); }
       catch { rmSync(path.join(this.dependencies.storageDirectory, HIDDEN_START_FILE), { force: true }); /* Quits as usual; the update stays for the next quit or Restart and install. */ }
       return false;
     }
@@ -321,20 +322,25 @@ export class UpdateService {
  * computer asked for installs while Trace's window was not showing (main.ts, either system); read once at the next start.
  */
 const HIDDEN_START_FILE = 'update-start-hidden.json';
-/** The Trace that starts on `version` (the one installing) starts hidden in the tray (startsHiddenAfterUpdate). Throws if it cannot be written. */
-export function noteHiddenStart(storageDirectory: string, version: string | null, now = Date.now()) {
-  writeFileSync(path.join(storageDirectory, HIDDEN_START_FILE), JSON.stringify({ version, at: now }), { mode: 0o600 });
+/**
+ * The Trace that starts on `version` (the one installing) starts hidden in the tray (takeUpdateStart). `quiet`: after
+ * the person's own quit (Windows' install on quit with the start service wanted), it also starts hidden with closing
+ * to the tray off, and starts none of the quit's channels again. Throws if it cannot be written.
+ */
+export function noteHiddenStart(storageDirectory: string, version: string | null, now = Date.now(), quiet = false) {
+  writeFileSync(path.join(storageDirectory, HIDDEN_START_FILE), JSON.stringify({ version, at: now, ...(quiet ? { quiet } : {}) }), { mode: 0o600 });
 }
 /**
  * Started by the installer after an update installed on quit (UpdateService.quitting): start hidden in the tray. Only on
  * the version that was being installed, within ten minutes, so a failed install does not hide the window of the Trace
  * the person opens next. The note is removed either way.
  */
-export function startsHiddenAfterUpdate(storageDirectory: string, version: string, now = Date.now()): boolean {
+export function takeUpdateStart(storageDirectory: string, version: string, now = Date.now()): 'hidden' | 'quiet' | null {
   const file = path.join(storageDirectory, HIDDEN_START_FILE);
-  try { const note = z.object({ version: z.string().nullable(), at: z.number() }).parse(JSON.parse(readFileSync(file, 'utf8'))); return note.version === version && now >= note.at && now - note.at < 10 * 60 * 1000; }
-  catch { return false; } finally { try { rmSync(file, { force: true }); } catch { /* Read again next start; the version check still holds. */ } }
+  try { const note = z.object({ version: z.string().nullable(), at: z.number(), quiet: z.boolean().optional() }).parse(JSON.parse(readFileSync(file, 'utf8'))); return note.version === version && now >= note.at && now - note.at < 10 * 60 * 1000 ? note.quiet ? 'quiet' : 'hidden' : null; }
+  catch { return null; } finally { try { rmSync(file, { force: true }); } catch { /* Read again next start; the version check still holds. */ } }
 }
+export const startsHiddenAfterUpdate = (storageDirectory: string, version: string, now = Date.now()) => takeUpdateStart(storageDirectory, version, now) !== null;
 
 /**
  * The installed Windows edition updates itself, and so does a Mac app built with a Developer ID (`macUpdates`, from
