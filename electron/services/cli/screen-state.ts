@@ -50,17 +50,25 @@ export function screenState(engine: string, lines: string[], title: string): { s
  * before trusting a change). `blocked` is reported when the screen first shows an approval form; `resolved`, when a
  * screen that showed one, or a run Trace marked as asking, shows the agent working again; `working`, when it starts
  * working otherwise; and `settled` (1.43.0), when a working screen shows the agent working no more, the cross-check of
- * a turn's end that its own signal may have missed (pty-manager confirms it once the run has stayed quiet).
+ * a turn's end that its own signal may have missed (pty-manager confirms it once the run has stayed quiet); `closed`,
+ * when a form the screen itself showed (read twice) is gone and the agent is not working: declined with Esc, n or a
+ * digit, on the desktop or a phone, which no hook reports. A form only a hook announced (asked) is not enough for
+ * `closed`, since the screen may not know its layout, and a gone form must not let held messages' Enter into it.
  */
 export class ScreenWatch {
   private last: ScreenState = 'unknown'; private pending: ScreenState = 'unknown'; private seen = 0; private stable: ScreenState = 'unknown';
-  push(reading: { state: ScreenState }): 'blocked' | 'resolved' | 'working' | 'settled' | null {
+  /** Readings of a form in a row, and whether the screen has shown the current one (twice in a row). */
+  private forms = 0; private shown = false;
+  push(reading: { state: ScreenState }): 'blocked' | 'resolved' | 'working' | 'settled' | 'closed' | null {
     if (reading.state === this.pending) this.seen++; else { this.pending = reading.state; this.seen = 1; }
+    this.forms = reading.state === 'blocked' ? this.forms + 1 : 0; if (this.forms >= 2) this.shown = true;
     if (this.seen < 2 || reading.state === this.stable) return null;
-    const before = this.stable; this.stable = reading.state; this.last = before;
+    const before = this.stable; const shown = this.shown; this.stable = reading.state; this.last = before;
     if (reading.state === 'blocked') return 'blocked';
+    this.shown = false;
     if (reading.state === 'working') return before === 'blocked' ? 'resolved' : 'working';
     if (before === 'working') return 'settled';
+    if (before === 'blocked' && shown) return 'closed';
     return null;
   }
   /** Trace was told by the CLI itself that it asks: a working screen after it clears that, too. */

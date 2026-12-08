@@ -17,6 +17,8 @@ import path from 'node:path';
 import type { DiscoveredEngine } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
 import { canSymlink } from '../hub/symlink.fixture';
+import { Drafts } from './drafts';
+import { ChannelTools } from './channel-tools';
 
 class FakePty {
   pid = 99999999;
@@ -158,6 +160,25 @@ describe('PTY lifecycle and IPC ownership', () => {
     expect(answered()).toBe(0);
     manager.writeRemote(runReference(run), '\r'); expect(answered()).toBe(1);
   });
+  it('lets a request held behind an approval go once the screen shows it declined (Esc), and not on an arrow key', async () => {
+    // Wired as main.ts wires them: the drafts gate is open while channel tools see no waiting, and an `answered` retries it.
+    const { manager, processes, events } = fixture(); const run = await manager.start(7, request()); const typed: string[] = [];
+    const tools = new ChannelTools({ enabled: () => false, channels: () => [], sessionOf: () => null, replies: () => [], send: async () => undefined });
+    const drafts = new Drafts({ deliver: async (_sessionId, text) => { typed.push(text); }, ready: (sessionId) => !tools.waitingOf(sessionId) });
+    let seen = 0; const pump = () => { for (const event of events.slice(seen)) { tools.onSessionEvent(event); if (event.type === 'answered' || event.type === 'started') drafts.retry(event.sessionId); } seen = events.length; };
+    const draw = (lines: string[]) => processes[0].data(`\x1b[2J\x1b[H${lines.join('\r\n')}`);
+    const form = ['› run the tests', 'Allow command?', '  1. Yes', '  2. No', 'Press enter to confirm or esc to cancel'];
+    draw(form); await vi.waitFor(() => { pump(); expect(tools.waitingOf(run.sessionId)).not.toBeNull(); }, { timeout: 4000, interval: 100 });
+    // A task send (submitSession) while it asks is held: its Enter would answer the approval.
+    expect(await drafts.send(run.sessionId, 'next task')).toBe('held');
+    // An arrow key only moves the choice: the form is still there, nothing goes in.
+    manager.write(7, { ...runReference(run), data: '\x1b[B' }); draw(form); await new Promise((resolve) => setTimeout(resolve, 1600)); pump();
+    expect(typed).toEqual([]); expect(drafts.held(run.sessionId)).toBe(1);
+    // Declined with Esc: no hook reports it, but the form is gone and the agent idle.
+    manager.write(7, { ...runReference(run), data: '\x1b' }); draw(['› ', '']);
+    await vi.waitFor(() => { pump(); expect(typed).toEqual(['next task']); }, { timeout: 4000, interval: 100 });
+    expect(tools.waitingOf(run.sessionId)).toBeNull();
+  }, 12_000);
   it('types a request from the window as a bracketed paste when its terminal saw one asked for, and only into that window\'s own terminal', async () => {
     const { manager, processes } = fixture();
     const shell = await manager.start(7, { sessionId: 'shell-submit', cwd: process.cwd(), config: { engine: 'shell' }, cols: 80, rows: 24 });

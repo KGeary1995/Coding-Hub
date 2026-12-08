@@ -35,6 +35,17 @@ describe('reading an agent\'s state from its screen (herdr\'s rules, a subset)',
     // A flicker of one reading changes nothing.
     expect(watch.push({ state: 'blocked' })).toBeNull(); expect(watch.push({ state: 'working' })).toBeNull();
   });
+  it('says a form it showed is closed once it is gone and the agent is idle (declined), but not one only a hook announced', () => {
+    const watch = new ScreenWatch();
+    watch.push({ state: 'blocked' }); expect(watch.push({ state: 'blocked' })).toBe('blocked');
+    expect(watch.push({ state: 'unknown' })).toBeNull(); expect(watch.push({ state: 'unknown' })).toBe('closed');
+    // Told by the hook alone, the screen never read a form: a quiet screen does not close it.
+    const told = new ScreenWatch(); told.asked();
+    told.push({ state: 'unknown' }); expect(told.push({ state: 'unknown' })).toBeNull();
+    // One reading of a form after the hook is not enough either; two are.
+    const once = new ScreenWatch(); once.asked(); once.push({ state: 'blocked' }); once.push({ state: 'unknown' }); expect(once.push({ state: 'unknown' })).toBeNull();
+    const twice = new ScreenWatch(); twice.asked(); twice.push({ state: 'blocked' }); twice.push({ state: 'blocked' }); twice.push({ state: 'unknown' }); expect(twice.push({ state: 'unknown' })).toBe('closed');
+  });
   it('says when the agent starts working, and when a working screen settles, each once it is read twice (1.43.0)', () => {
     const watch = new ScreenWatch();
     expect(watch.push({ state: 'working' })).toBeNull(); expect(watch.push({ state: 'working' })).toBe('working');

@@ -394,7 +394,9 @@ export class PtyManager {
    * Input typed on a paired phone. It reaches the run by its reference rather than through the owning window, and tells
    * that window the person answered, so a waiting prompt clears on the desktop too. Only an Enter counts: an arrow or Tab
    * at an approval only moves its choice, and an `answered` lets held messages go (drafts.ts), whose Enter would answer it.
-   * Answers without an Enter (a digit, y, Esc) are told by the CLI carrying on (notifyResolved).
+   * Answers without an Enter (a digit, y, Esc) are told by the CLI carrying on (notifyResolved), or by the screen once the
+   * form it showed is gone (ScreenWatch `closed`): a key alone cannot say that, since a digit in a form of several
+   * questions can move to the next one, and Codex's startup questions offer Esc as "back".
    */
   writeRemote(reference: RunReference, data: string) {
     const run = this.runs.get(reference.sessionId);
@@ -652,11 +654,12 @@ export class PtyManager {
       for (let offset = 0; offset < data.length; offset += 16 * 1024) this.send(run.owner, { type: 'data', sessionId: session.sessionId, runId: session.runId, data: data.slice(offset, offset + 16 * 1024), replay: true });
     });
     // Claude Code and Codex terminals: their screen is read too, to catch an approval their own signal missed and to
-    // clear a "needs you" once they work again (rules after herdr's).
+    // clear a "needs you" once they work again (rules after herdr's), or once the form they showed is gone (declined).
     if ((session.engine === 'claude' || session.engine === 'codex') && !process.env.CODING_HUB_NO_SCREEN_STATE) run.screen = new ScreenReader(session.engine, pty.cols, pty.rows, () => run.title ?? '', (change, message) => {
       if (run.finished) return;
       if (change === 'working' || change === 'resolved') { run.workingAt = Date.now(); if (run.settle) { clearTimeout(run.settle); run.settle = undefined; } }
-      if (change === 'resolved') { this.notifyResolved(run.session.runId); return; }
+      // Closed is answered but not working: the agent may be idle, so an Enter next still starts a turn (midTurn).
+      if (change === 'resolved' || change === 'closed') { this.notifyResolved(run.session.runId); return; }
       if (change === 'working') return;
       if (change === 'settled') { this.settledTurn(run); return; }
       this.flush(run); this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId: run.session.runId, message: message ?? 'Waiting for your answer', at: new Date().toISOString() });
