@@ -670,8 +670,9 @@ export class PtyManager {
     if ((session.engine === 'claude' || session.engine === 'codex') && !process.env.CODING_HUB_NO_SCREEN_STATE) run.screen = new ScreenReader(session.engine, pty.cols, pty.rows, () => run.title ?? '', (change, message) => {
       if (run.finished) return;
       if (change === 'working' || change === 'resolved') { run.workingAt = Date.now(); if (run.settle) { clearTimeout(run.settle); run.settle = undefined; } }
-      // Closed is answered but not working: the agent may be idle, so an Enter next still starts a turn (midTurn).
-      if (change === 'resolved' || change === 'closed') { this.notifyResolved(run.session.runId); return; }
+      if (change === 'resolved') { this.notifyResolved(run.session.runId); return; }
+      // A form declined, the idle box back: answered.
+      if (change === 'closed') { this.notifyResolved(run.session.runId); return; }
       if (change === 'working') return;
       if (change === 'settled') { this.settledTurn(run); return; }
       this.flush(run); this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId: run.session.runId, message: message ?? 'Waiting for your answer', at: new Date().toISOString() });

@@ -174,8 +174,8 @@ describe('PTY lifecycle and IPC ownership', () => {
     // An arrow key only moves the choice: the form is still there, nothing goes in.
     manager.write(7, { ...runReference(run), data: '\x1b[B' }); draw(form); await new Promise((resolve) => setTimeout(resolve, 1600)); pump();
     expect(typed).toEqual([]); expect(drafts.held(run.sessionId)).toBe(1);
-    // Declined with Esc: no hook reports it, but the form is gone and the agent idle.
-    manager.write(7, { ...runReference(run), data: '\x1b' }); draw(['› ', '']);
+    // Declined with Esc: no hook reports it, but the idle input box is back.
+    manager.write(7, { ...runReference(run), data: '\x1b' }); draw(['─'.repeat(80), '› Ask Codex to do anything', '─'.repeat(80), '  ? for shortcuts']);
     await vi.waitFor(() => { pump(); expect(typed).toEqual(['next task']); }, { timeout: 4000, interval: 100 });
     expect(tools.waitingOf(run.sessionId)).toBeNull();
   }, 12_000);
