@@ -96,7 +96,7 @@ import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEna
 import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
 import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
 import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
-import { relaunchArgs } from './relaunch-args';
+import { hiddenStartWindow, relaunchArgs } from './relaunch-args';
 import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
 import { PlanLimitsService } from './services/hub/plan-limits';
@@ -180,7 +180,7 @@ let busyJobs = () => manager.hasSessions;
 let remoteGate = (): RemoteGate => ({ platform: process.platform, closing: true, blocked: true, kept: 0 });
 /** A linked computer restarted Trace: it starts again once quit (in the tray when its window was not showing). Kept Trace open: cleared. */
 let restartAfterQuit: { hidden: boolean } | null = null;
-/** Started by Windows' installer after the person's own quit (takeUpdateStart 'quiet'): hidden even with no tray icon. */
+/** Started by Windows' installer after the person's own quit (takeUpdateStart 'quiet'): in the tray, or minimized with no tray icon. */
 let quietStart = false;
 /** What another computer did to Trace before this start ("Restarted from Laptop."), for the window once shown; then null. */
 let controlNotice: string | null = null;
@@ -1121,7 +1121,7 @@ function startedHidden() {
   // Read first, so the installer's note is used up whatever the preference.
   const updated = takeUpdateStart(storageRoot, app.getVersion());
   // Started again by the installer after the person's own quit (with the start service wanted): hidden even with closing to
-  // the tray off (then with no icon, until Trace is opened again), and the quit's channels are not started again: their
+  // the tray off (then minimized on the taskbar, hiddenStartWindow), and the quit's channels are not started again: their
   // list is used up here, before the workspace loads, and the window says so once opened.
   if (updated === 'quiet') {
     quietStart = true; const listed = takeResume(storageRoot).sessions.length;
@@ -2031,7 +2031,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // What another computer did before this start (Restart, Update, Start), read before the window asks for it.
   controlNotice = takeControlNote(storageRoot, app.getVersion());
   const hidden = startedHidden(); createWindow(hidden || TEST_HIDDEN);
-  if (TEST_HIDDEN) { if (process.platform === 'darwin') { app.dock?.hide(); app.setActivationPolicy?.('accessory'); } } else if (hidden) { try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } if (!tray && !quietStart) window?.show(); }
+  if (TEST_HIDDEN) { if (process.platform === 'darwin') { app.dock?.hide(); app.setActivationPolicy?.('accessory'); } } else if (hidden) { try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } const shown = hiddenStartWindow(Boolean(tray), quietStart); if (shown === 'show') window?.show(); else if (shown === 'minimized') window?.minimize(); }
   applyLoginItem();
   updates.start();
   // Today's usage against the budgets set in Settings, and the plan limits the CLIs last reported (Usage and the status
