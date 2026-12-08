@@ -12,7 +12,7 @@ const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, addChannel, startTable, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, startTable, tileControl } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { TEST_HIDDEN } = require('./lib/no-drive.cjs');
 const { makeProject, installFixtures } = require('./lib/tour-project.cjs');
@@ -26,9 +26,10 @@ const interfaceScale = Number(flag('interface') ?? 100);
 const wanted = (name) => !only.length || only.some((word) => name.includes(word));
 /** The views, by their navigation names; Settings' sections follow as settings-<part>. */
 const VIEWS = [['changes', 'Changes'], ['tasks', 'Tasks'], ['projects', 'Projects'], ['usage', 'Usage'], ['history', 'Session history'], ['files', 'Files'], ['search', 'Search'],
-  ['coaching', 'AI coaching'], ['verification', 'Verification profiles'], ['accounts', 'Accounts & connections'], ['agents', 'Agents'], ['memory', 'Shared memory'], ['rules', 'Shared rules'],
-  ['mcp', 'MCP servers'], ['skills', 'Skills & plugins'], ['help', 'Help & AI guide'], ['settings', 'Settings']];
-const SETTINGS = [['agents', 'Agents'], ['alerts', 'Alerts and budget'], ['devices', 'Phone and computers'], ['data', 'Backup and data'], ['about', 'Updates and support']];
+  ['coaching', 'AI coaching'], ['verification', 'Verification profiles'], ['help', 'Help & AI guide'], ['settings', 'Settings']];
+/** Settings' sections (Agent setup's pages among them since 1.65), and pages a step below one: [part, section, button that opens the page]. */
+const SETTINGS = [['agents', 'Agents'], ['agent-claude', 'Agents', 'Claude Code settings'], ['accounts', 'Accounts'], ['memory', 'Memory and rules'], ['memory-notes', 'Memory and rules', 'Open shared memory notes'], ['tools', 'Tools'], ['tasks', 'Tasks and checks'],
+  ['devices', 'Phone and computers'], ['alerts', 'Alerts and budget'], ['appearance', 'Appearance and keyboard'], ['starting', 'Starting and quitting'], ['about', 'Updates and support'], ['data', 'Backup and data']];
 
 /** Measures the view as it stands: what scrolls, how wide its content is against its room, the smallest text, buttons out of view. */
 function measure() {
@@ -121,8 +122,7 @@ function measure() {
           await openView(page, label); await page.waitForTimeout(800);
           await each(async (screen) => {
             await shot(screen, name);
-            if (name === 'settings') for (const [part, section] of SETTINGS) { await page.getByRole('tab', { name: section, exact: true }).click(); await page.getByRole('tabpanel', { name: section, exact: true }).waitFor(); await shot(screen, `settings-${part}`); }
-            if (name === 'settings') await page.getByRole('tab', { name: 'General', exact: true }).click();
+            if (name === 'settings') for (const [part, section, button] of SETTINGS) { if (only.length && !wanted(`settings-${part}`)) continue; await openSettings(page, section, false); if (button) await page.getByRole('button', { name: button, exact: true }).click(); await page.waitForTimeout(300); await shot(screen, `settings-${part}`); }
           });
         });
       }

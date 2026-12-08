@@ -1,30 +1,39 @@
-// Opens a view by its name through the Trace top bar: a primary tab, or an item in the Insight or Agent setup menus.
-/** Settings → Show advanced tools (simple mode, 1.38.0): the smokes test the views and settings it hides. */
+// Opens a view by its name through the Trace top bar: a primary tab, an item in the Insight menu, Help, or Settings. Agent
+// setup's pages (until 1.65 a menu of their own) are sections of Settings: their old names open their section.
+/** Agent setup's old pages: the Settings section each is in, and the button in it that opens its own page, if any. */
+const MOVED = { 'Accounts & connections': ['Accounts'], 'Agents': ['Agents'], 'Shared memory': ['Memory and rules', 'Open shared memory notes'], 'Shared rules': ['Memory and rules'], 'MCP servers': ['Tools'], 'Skills & plugins': ['Tools'] };
+/** Settings → Appearance and keyboard → Show advanced tools (simple mode, 1.38.0): the smokes test the views and settings it hides. */
 async function showAdvanced(page) {
-  await openView(page, 'Settings', false);
-  const box = page.getByLabel('Show advanced tools', { exact: true });
-  if (!await box.isChecked()) { await box.check(); await page.waitForFunction(() => document.querySelector('[aria-label="Show advanced tools"]')?.checked === true); }
+  await openSettings(page, 'Appearance and keyboard', false);
+  const box = page.getByRole('switch', { name: 'Show advanced tools', exact: true });
+  if (await box.getAttribute('aria-checked') !== 'true') { await box.click(); await page.getByRole('switch', { name: 'Show advanced tools', exact: true, checked: true }).waitFor(); }
 }
 async function openView(page, name, advanced = true) {
   const tab = page.locator('.tr-tabs').getByRole('button', { name, exact: true });
   if (await tab.count()) { await tab.click(); return; }
   if (name === 'Help & AI guide') { await page.getByRole('button', { name: 'Open help', exact: true }).click(); return; }
-  // Settings shows its advanced parts only with the switch on: a smoke opening it means to test them.
-  for (const menu of ['Insight views', 'Agent setup']) {
-    await page.getByRole('button', { name: menu, exact: true }).click();
-    const item = page.getByRole('menuitem', { name, exact: true });
-    if (await item.count()) { await item.click(); if (name === 'Settings' && advanced) await showAdvanced(page); return; }
-    await page.keyboard.press('Escape');
-  }
+  if (name === 'Settings') { await page.locator('.tr-topbar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.locator('.tr-settings').waitFor(); if (advanced) await showAdvanced(page); return; }
+  if (MOVED[name]) { const [section, button] = MOVED[name]; if (advanced) await showAdvanced(page); await openSettings(page, section, false); if (button) await page.getByRole('button', { name: button, exact: true }).click(); return; }
+  await page.getByRole('button', { name: 'Insight views', exact: true }).click();
+  const item = page.getByRole('menuitem', { name, exact: true });
+  if (await item.count()) { await item.click(); return; }
+  await page.keyboard.press('Escape');
   // A view simple mode leaves out of the menus: shown once advanced tools are on.
   if (advanced) { await showAdvanced(page); return openView(page, name, false); }
   throw new Error(`No navigation entry named ${name}`);
 }
 
-/** Settings shows one section at a time: opens Settings at the section with this name in its list (General, Agents, …). */
+/**
+ * Settings shows one section at a time: opens Settings at the section with this name in its list (Agents, Accounts, …).
+ * In a narrow window the list is behind the menu button at the top. `advanced`: Show advanced tools on first.
+ */
 async function openSettings(page, section, advanced = true) {
-  await openView(page, 'Settings', advanced);
-  await page.getByRole('tab', { name: section, exact: true }).click(); await page.getByRole('tabpanel', { name: section, exact: true }).waitFor();
+  if (!await page.locator('.tr-settings').count()) { await page.locator('.tr-topbar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.locator('.tr-settings').waitFor(); }
+  if (advanced) await showAdvanced(page);
+  const menu = page.locator('.tr-settings-menu');
+  if (await menu.isVisible() && await menu.getAttribute('aria-expanded') !== 'true') await menu.click();
+  await page.locator('#settings-sections .tr-settings-link').filter({ has: page.locator('.tr-settings-name').filter({ hasText: new RegExp(`^${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) }).click();
+  await page.locator('#settings-section-title').filter({ hasText: new RegExp(`^${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }).waitFor();
 }
 
 /** Adds a channel (session tile) for an engine through + Channel. */

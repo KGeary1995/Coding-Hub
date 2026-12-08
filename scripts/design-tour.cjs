@@ -31,7 +31,7 @@ const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, addChannel, startTable, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, startTable, tileControl } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { TEST_HIDDEN } = require('./lib/no-drive.cjs');
 const { makeProject, installFixtures } = require('./lib/tour-project.cjs');
@@ -41,13 +41,12 @@ const flag = (name) => flags.find((value) => value === `--${name}` || value.star
 const only = flag('only')?.split(',').map((word) => word.trim().toLowerCase()).filter(Boolean) ?? [];
 const [width, height] = (flag('size') ?? '1440x900').split('x').map(Number);
 const realUsage = flag('real-usage') !== undefined;
-/** Settings' sections after General, each shot as 30-settings-<part>. */
-const SETTINGS_SECTIONS = [['agents', 'Agents'], ['alerts', 'Alerts and budget'], ['devices', 'Phone and computers'], ['data', 'Backup and data'], ['about', 'Updates and support']];
+/** Settings' sections (Agent setup's pages among them since 1.65), each shot as 30-settings-<part>. */
+const SETTINGS_SECTIONS = [['agents', 'Agents'], ['accounts', 'Accounts'], ['memory', 'Memory and rules'], ['tools', 'Tools'], ['tasks', 'Tasks and checks'], ['devices', 'Phone and computers'], ['alerts', 'Alerts and budget'], ['appearance', 'Appearance and keyboard'], ['starting', 'Starting and quitting'], ['about', 'Updates and support'], ['data', 'Backup and data']];
 /** The letters a long view's shots end in, top to bottom. */
 const PARTS = 'abcdefghij';
 const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history', 'Session history'], ['23-usage', 'Usage'], ['24-projects', 'Projects'],
-  ['25-accounts', 'Accounts & connections'], ['26-shared-memory', 'Shared memory'], ['27-shared-rules', 'Shared rules'], ['28-mcp-servers', 'MCP servers'],
-  ['29-skills-plugins', 'Skills & plugins'], ['30-settings', 'Settings'], ['35-ai-coaching', 'AI coaching'], ['36-verification-profiles', 'Verification profiles']];
+  ['26-shared-memory', 'Shared memory'], ['30-settings', 'Settings'], ['35-ai-coaching', 'AI coaching'], ['36-verification-profiles', 'Verification profiles']];
 
 (async () => {
   const started = Date.now();
@@ -242,7 +241,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await tile(3).getByRole('button', { name: 'Keep', exact: true }).click(); await page.mouse.move(1, 1);
     });
 
-    for (const [name, menu] of [['13-menu-project', 'Project tour-project'], ['14-menu-insight', 'Insight views'], ['15-menu-agent-setup', 'Agent setup'], ['16-menu-new-channel', 'New channel']])
+    for (const [name, menu] of [['13-menu-project', 'Project tour-project'], ['14-menu-insight', 'Insight views'], ['16-menu-new-channel', 'New channel']])
       await view(name, async () => { await page.getByRole('button', { name: menu, exact: true }).click(); await page.getByRole('menu').waitFor(); await shot(name); await page.keyboard.press('Escape'); });
     await view(['17-command-menu', '18-command-menu-query'], async () => {
       await page.getByRole('button', { name: 'Search or run a command', exact: true }).click(); await page.getByRole('dialog', { name: 'Workspace commands' }).waitFor();
@@ -285,12 +284,12 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       }
       if (label === 'Usage') { await page.getByRole('button', { name: 'Refresh', exact: true }).first().click(); await page.waitForTimeout(1000); }
       await longShot(name);
-      // Settings shows one section at a time: 30-settings is General, and each other section and a search follow it.
+      // Settings shows one section at a time: each section, and a search, follow 30-settings.
       if (label === 'Settings') {
-        for (const [part, section] of SETTINGS_SECTIONS) { await page.getByRole('tab', { name: section, exact: true }).click(); await page.getByRole('tabpanel', { name: section, exact: true }).waitFor(); await longShot(name + '-' + part); }
+        for (const [part, section] of SETTINGS_SECTIONS) { await openSettings(page, section, false); await longShot(name + '-' + part); }
         await page.getByLabel('Find a setting', { exact: true }).fill('phone');
         // The pointer is moved off the list of sections: left on the section pressed last, it drew that one as hovered, which read as chosen.
-        await page.mouse.move(1, 1); await shot(name + '-search'); await page.getByLabel('Find a setting', { exact: true }).fill(''); await page.getByRole('tab', { name: 'General', exact: true }).click();
+        await page.mouse.move(1, 1); await shot(name + '-search'); await page.getByLabel('Find a setting', { exact: true }).fill('');
       }
     });
     // The Workflow center's tools in their homes (1.31): Failed runs in Session history, Search, Templates in Projects, Support in Settings.

@@ -52,7 +52,7 @@ ${terminalFixture}
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
     await openSettings(page, 'Phone and computers');
     const card = page.locator('.phone-access'); await card.scrollIntoViewIfNeeded();
-    await card.getByRole('checkbox', { name: 'Allow paired phones to read and type into channels', exact: true }).check();
+    await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).check();
     await card.locator('.storage-status').filter({ hasText: /Needs Tailscale|Ready/ }).waitFor();
     assert.match(await card.textContent(), /tailscale\.com\/download|Connected as/);
     await card.getByRole('button', { name: 'Pair a phone', exact: true }).click();
@@ -244,7 +244,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     assert.equal(await phone.locator('#add-channel').isVisible(), false, 'no + Channel on a phone that may not start agents');
     await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded();
     // The box follows the computer's answer (it is checked once the permission is saved), so wait for it rather than check().
-    const allow = card.getByRole('checkbox', { name: 'Can start and stop agents' }); await allow.click();
+    const allow = card.getByRole('switch', { name: 'Can start and stop agents' }); await allow.click();
     for (let i = 0; i < 100 && !(await allow.isChecked()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.ok(await allow.isChecked(), 'the phone is allowed to start agents');
     await phone.locator('#add-channel').waitFor({ state: 'visible' });
@@ -369,7 +369,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     for (let i = 0; i < 50 && (await saved()).dailyTokens !== 250000; i++) await new Promise((resolve) => setTimeout(resolve, 100));
     const kept = await saved(); assert.equal(kept.dailyTokens, 250000); assert.equal(kept.driveDirectory, before.driveDirectory, 'the phone changed no other preference'); assert.equal(kept.terminalFontSize, before.terminalFontSize);
     // The computer's window shows the change without being asked to: its Settings would otherwise save an older copy over it.
-    await openSettings(page, 'Agents'); await page.waitForFunction(() => document.querySelector('[aria-label="Let agents run safe commands without asking"]')?.checked === false);
+    await openSettings(page, 'Agents'); await page.getByRole('switch', { name: 'Let agents run safe commands without asking', exact: true, checked: false }).waitFor();
     const find = phone.getByRole('searchbox', { name: 'Find a setting', exact: true }); await find.fill('backup');
     await phone.locator('.setting-result').filter({ hasText: 'Local backup and recovery' }).getByText('Change this on your computer: Settings → Backup and data', { exact: true }).waitFor();
     assert.equal(await phone.locator('button.setting-result').count(), 0, 'a computer-only setting is not a button on the phone');
@@ -418,7 +418,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     // clicked: the button is then gone, and the click must not wait 20 s for it (about one run in ten failed that way).
     await phone.getByRole('button', { name: 'Back to channels' }).click({ timeout: 3000 }).catch(() => {});
     await phone.getByRole('heading', { name: 'Pair this phone', exact: true }).waitFor();
-    await card.getByRole('checkbox', { name: 'Allow paired phones to read and type into channels', exact: true }).uncheck();
+    await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).uncheck();
     await card.locator('.storage-status').filter({ hasText: 'Off' }).waitFor();
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
     console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
