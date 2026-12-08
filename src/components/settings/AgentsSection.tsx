@@ -143,7 +143,7 @@ export function AgentPage({ id }: { id: string }) {
   if (engine) {
     const account = accounts?.find((item) => item.provider === engine && !item.profileId); const state = accountWord(account); const info = engines.find((item) => item.engine === engine);
     return <>{back}
-      <header className="tr-agent-title" style={{ '--edge': `var(--tr-ch-${engine})` } as CSSProperties}><EngineAvatar engine={engine} size="large" /><div><h2 id="settings-section-title" tabIndex={-1}>{ENGINE_TITLE[engine]} <span className="ui-badge neutral">Built in</span></h2><p>{NOTE[engine]}</p></div><EngineSwitch engine={engine} withLabel /></header>
+      <header className="tr-agent-title" style={{ '--edge': `var(--tr-ch-${engine})` } as CSSProperties}><EngineAvatar engine={engine} size="large" /><div><h2 id="settings-page-title" tabIndex={-1}>{ENGINE_TITLE[engine]} <span className="ui-badge neutral">Built in</span></h2><p>{NOTE[engine]}</p></div><EngineSwitch engine={engine} withLabel /></header>
       <AgentTabs current={engine} />
       <div className="tr-settings-cards three">
         <SettingsCard title="Account" icon={CircleUserRound} actions={<button type="button" className="button secondary small" onClick={() => openSettings('accounts')}>{state.word === 'Signed in' ? 'Accounts' : 'Sign in'}</button>}>
@@ -161,7 +161,7 @@ export function AgentPage({ id }: { id: string }) {
   }
   const custom = agent!; const state = customState(custom);
   return <>{back}
-    <header className="tr-agent-title" style={{ '--edge': custom.look.color } as CSSProperties}><EngineAvatar engine="custom" agentId={custom.id} size="large" /><div><h2 id="settings-section-title" tabIndex={-1}>{custom.look.name} <span className="ui-badge neutral">Added</span></h2><p>{custom.problem ?? custom.program ?? 'An agent you added.'}</p></div>
+    <header className="tr-agent-title" style={{ '--edge': custom.look.color } as CSSProperties}><EngineAvatar engine="custom" agentId={custom.id} size="large" /><div><h2 id="settings-page-title" tabIndex={-1}>{custom.look.name} <span className="ui-badge neutral">Added</span></h2><p>{custom.problem ?? custom.program ?? 'An agent you added.'}</p></div>
       <span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span>{!custom.active && custom.definition && <TurnOn id={custom.id} />}</span></header>
     <AgentTabs current={custom.id} />
     <div className="tr-settings-cards three">

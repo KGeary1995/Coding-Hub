@@ -32,6 +32,8 @@ export function SettingsArea() {
   const searching = query.trim() !== ''; const all = findSettings(query); const found = advanced ? all : all.filter((entry) => !entry.advanced); const hidden = all.length - found.length;
   const counts = new Map<SettingsSectionId, number>(); for (const entry of found) counts.set(entry.section, (counts.get(entry.section) ?? 0) + 1);
   const shown = searching && found.length && !counts.has(section) ? SETTINGS_SECTIONS.find((item) => counts.has(item.id))!.id : section; const shownPage = searching ? null : page;
+  /** Searching shows something other than the place you were on (another section, the section over its page, or nothing). */
+  const away = searching && (!found.length || shown !== section || page !== null);
   const current = sectionOf(shown);
   const accounts = useAccountStatus((state) => state.accounts);
   const signedIn = accounts?.filter((item) => item.state === 'authenticated').length ?? 0;
@@ -50,8 +52,8 @@ export function SettingsArea() {
     let first: Element | null = null;
     for (const entry of found.filter((item) => item.section === shown)) {
       const words = entry.at ?? entry.name;
-      const target = [...root.querySelectorAll<HTMLElement>('[data-setting]')].find((element) => element.dataset.setting!.startsWith(words))
-        ?? [...root.querySelectorAll<HTMLElement>(':is(h1, h2, h3, h4, summary, label)')].find((element) => element.textContent?.trim().startsWith(words))?.closest('.tr-setting, .tr-agent-card, .ui-card, .storage-card, .tr-embed, details, section');
+      const target = [...root.querySelectorAll<HTMLElement>('[data-setting]')].filter((element) => !element.closest('[hidden]')).find((element) => element.dataset.setting!.startsWith(words))
+        ?? [...root.querySelectorAll<HTMLElement>(':is(h1, h2, h3, h4, summary, label)')].filter((element) => !element.closest('[hidden]')).find((element) => element.textContent?.trim().startsWith(words))?.closest('.tr-setting, .tr-agent-card, .ui-card, .storage-card, .tr-embed, details, section');
       if (target) { target.classList.add('tr-hit'); first ??= target; }
     }
     const key = `${query}|${shown}`; if (first && scrolledFor.current !== key) { scrolledFor.current = key; first.scrollIntoView({ block: 'center' }); }
@@ -84,10 +86,12 @@ export function SettingsArea() {
       <div className="tr-settings-body" ref={body}>
         <div className="tr-settings-page">
           <div className="tr-settings-content" onMouseOver={point} onFocus={point} onMouseLeave={() => setAbout(null)}>
-            {searching && !found.length ? <div className="ui-empty"><Search aria-hidden="true" /><h3>Nothing matches “{query.trim()}”</h3><p>Try another word for it, such as phone, update, budget or backup.</p></div> : <>
-              {!shownPage && <header className="tr-section-head"><h2 id="settings-section-title" tabIndex={-1}>{current.title}</h2><p>{current.about}</p></header>}
-              <div className={`tr-settings-section${shownPage?.startsWith('agent:') ? ' agent-page' : ''}`}><div className="tr-settings-cards"><SectionContent key={`${shown}:${shownPage ?? ''}`} section={shown} page={shownPage} asked={view === 'rules' || view === 'connectors' ? view : null} /></div></div>
-            </>}
+            {searching && !found.length ? <div className="ui-empty"><Search aria-hidden="true" /><h3>Nothing matches “{query.trim()}”</h3><p>Try another word for it, such as phone, update, budget or backup.</p></div>
+              : !shownPage && <header className="tr-section-head"><h2 id="settings-section-title" tabIndex={-1}>{current.title}</h2><p>{current.about}</p></header>}
+            {/* The section (or page) you were on stays mounted, hidden, while the search shows another: what is being written
+                there (shared rules, an agent's definition) is still there when the search is cleared. */}
+            <div className={`tr-settings-section${page?.startsWith('agent:') ? ' agent-page' : ''}`} hidden={away}><div className="tr-settings-cards"><SectionContent key={`${section}:${page ?? ''}`} section={section} page={page} asked={view === 'rules' || view === 'connectors' ? view : null} /></div></div>
+            {away && found.length > 0 && <div className="tr-settings-section"><div className="tr-settings-cards"><SectionContent key={`found:${shown}`} section={shown} page={null} /></div></div>}
           </div>
           <aside className="tr-settings-aside" aria-label="About this setting">
             <article className="ui-card" aria-live="polite">{about ? <><p className="tr-aside-title"><Info aria-hidden="true" />About this setting</p><h3>{about.label}</h3><span className="ui-badge accent">{about.applies}</span>{about.help && <p>{about.help}</p>}</>
