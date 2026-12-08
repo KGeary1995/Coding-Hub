@@ -389,9 +389,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'Enable memory for both CLIs', exact: false }).click();
     await page.getByRole('button', { name: 'Install local memory server', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Memory configured for both CLIs.' }).waitFor();
-    // MCP servers and Skills & plugins are both on Settings → Tools (1.65), each its own panel with its own Refresh.
-    await openView(page, 'MCP servers'); const panelOf = (name) => page.locator('.config-panel').filter({ has: page.getByRole('heading', { name, exact: true }) });
-    await panelOf('MCP servers').getByRole('button', { name: 'Refresh', exact: true }).click();
+    // MCP servers and Skills & plugins are both on Settings → Tools (1.65), each reading the configuration as it opens:
+    // a server is disabled from what its panel read, with no Refresh first, although the other panel read after it (each
+    // read used to void the other's handles, so this failed with "Refresh configuration before editing").
+    await openView(page, 'MCP servers');
     await page.waitForFunction(() => document.querySelectorAll('.server-card').length === 2);
     await page.locator('.server-card').first().getByRole('button', { name: 'Disable', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Configuration saved' }).waitFor();
@@ -399,7 +400,6 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(inventory.ok, true);
     assert.equal(inventory.value.servers.filter((s) => !s.enabled).length, 1);
     await openView(page, 'Skills & plugins');
-    await panelOf('Skills & plugins').getByRole('button', { name: 'Refresh', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.extension-row').length >= 2);
     // By name: rows from the CLIs' own folders (and a developer's ~/.agents skills) come before the project's.
     await page.locator('.extension-row').filter({ has: page.locator('strong', { hasText: /^CLAUDE\.md$/ }) }).filter({ hasText: 'memory · project' }).first().click();

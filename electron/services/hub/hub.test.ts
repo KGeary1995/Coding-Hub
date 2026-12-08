@@ -25,6 +25,16 @@ describe('native configuration management', () => {
   it('rejects stale inspection instead of overwriting CLI changes', () => {
     const { root, project } = setup(); const file = path.join(project, '.mcp.json'); fs.writeFileSync(file, '{"mcpServers":{"server":{"command":"old"}}}'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const server = service.inventory(project).servers[0]; fs.writeFileSync(file, '{"mcpServers":{"server":{"command":"new"}}}'); expect(() => service.mutate({ action: 'remove-server', id: server.id })).toThrow('changed'); expect(readConfig(file).data.mcpServers.server.command).toBe('new');
   });
+  it('keeps a handle while another panel reads the inventory, up to a few reads', () => {
+    // Settings → Tools shows MCP servers and Skills & plugins at once, each reading the inventory when it opens.
+    const { root, project } = setup(); const file = path.join(project, '.mcp.json'); fs.writeFileSync(file, '{"mcpServers":{"one":{"command":"a"},"two":{"command":"b"}}}');
+    const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const servers = service.inventory(project).servers; service.inventory(project);
+    service.mutate({ action: 'remove-server', id: servers.find((s) => s.name === 'one')!.id }); expect(Object.keys(readConfig(file).data.mcpServers)).toEqual(['two']);
+    // The file changed since that read: its other handle is refused, as any stale one is.
+    expect(() => service.mutate({ action: 'remove-server', id: servers.find((s) => s.name === 'two')!.id })).toThrow('changed');
+    const fresh = service.inventory(project).servers[0]; for (let read = 0; read < 4; read++) service.inventory(project);
+    expect(() => service.mutate({ action: 'remove-server', id: fresh.id })).toThrow('Refresh configuration');
+  });
   it('uses Claude project disable settings and user project-scoped disable lists', () => {
     const { root, project } = setup(); fs.writeFileSync(path.join(project, '.mcp.json'), '{"mcpServers":{"project-server":{"command":"x"}}}'); fs.writeFileSync(path.join(root, '.claude.json'), '{"mcpServers":{"user-server":{"command":"y"}},"unknown":true}'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project);
     service.mutate({ action: 'toggle-server', id: inventory.servers.find((s) => s.name === 'project-server')!.id, enabled: false }); expect(readConfig(path.join(project, '.claude', 'settings.local.json')).data.disabledMcpjsonServers).toEqual(['project-server']);

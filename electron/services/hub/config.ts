@@ -54,8 +54,18 @@ export function updateConfig(file: string, expectedHash: string | null, edit: (d
 function publicURL(raw: string) { try { const url = new URL(raw); url.username = ''; url.password = ''; for (const key of [...url.searchParams.keys()]) url.searchParams.set(key, '[redacted]'); return url.href; } catch { return '[invalid URL]'; } }
 function publicArgs(args: unknown): string[] { if (!Array.isArray(args)) return []; let hidden = false; return args.map((a) => { const s = String(a); if (hidden) { hidden = false; return '[redacted]'; } if (/token|password|secret|api[_-]?key|authorization/i.test(s)) { hidden = !s.includes('='); return s.split('=')[0] + (s.includes('=') ? '=[redacted]' : ''); } return s; }).slice(0, 100); }
 
+/** How many inventories' handles are kept: the panels that read it at once, and a refresh or two. */
+const KEPT_INVENTORIES = 4;
+
 export class ConfigService {
+  /**
+   * The handles of the last few inventories. Settings → Tools shows MCP servers and Skills & plugins together, and each
+   * reads the inventory on its own: clearing every handle on each read voided the other's, so its first Disable or Remove
+   * failed. Each handle still carries its file's hash, so one older than the file is refused all the same.
+   */
+  private generations: Map<string, Source>[] = [];
   private handles = new Map<string, Source>();
+  private source(id: string) { return this.generations.find((handles) => handles.has(id))?.get(id); }
   constructor(readonly home = homedir(), readonly claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), readonly codexHome = process.env.CODEX_HOME ?? path.join(home, '.codex')) {}
   private directory(directory: string | null) { if (directory !== null && (!path.isAbsolute(directory) || !fs.statSync(directory).isDirectory())) throw new HubError('PROJECT_PATH', 'Select an accessible absolute project folder.'); return directory === null ? null : fs.realpathSync(directory); }
   private file(engine: CLIEngine, scope: 'user' | 'project', directory: string | null) {
@@ -64,7 +74,7 @@ export class ConfigService {
     return engine === 'claude' ? scope === 'project' ? path.join(directory!, '.mcp.json') : fs.existsSync(path.join(this.claudeHome, '.config.json')) ? path.join(this.claudeHome, '.config.json') : path.join(claudeUser, '.claude.json') : scope === 'project' ? path.join(directory!, '.codex', 'config.toml') : path.join(this.codexHome, 'config.toml');
   }
   inventory(input: string | null): ConfigInventory {
-    const directory = this.directory(input); const result: ConfigInventory = { servers: [], extensions: [], warnings: [] }; this.handles.clear();
+    const directory = this.directory(input); const result: ConfigInventory = { servers: [], extensions: [], warnings: [] }; this.handles = new Map(); this.generations = [this.handles, ...this.generations].slice(0, KEPT_INVENTORIES);
     for (const engine of ['claude', 'codex'] as const) for (const scope of ['user', 'project'] as const) {
       if (scope === 'project' && !directory) continue;
       const file = this.file(engine, scope, directory);
@@ -122,7 +132,7 @@ export class ConfigService {
     for (const name of Object.keys(object(data.hooks))) result.extensions.push({ id: randomUUID(), engine, scope, kind: 'hook', name, path: file, enabled: null, preview: `Hook event: ${name}\nCommands are kept private and are never executed by discovery. Inspect the source file in your editor.` });
   }
   mutate(request: Extract<HubRequest, { action: 'toggle-server' | 'remove-server' | 'toggle-extension' }>) {
-    const source = this.handles.get(request.id); if (!source) throw new HubError('CONFIG_REFERENCE', 'Refresh configuration before editing.');
+    const source = this.source(request.id); if (!source) throw new HubError('CONFIG_REFERENCE', 'Refresh configuration before editing.');
     if (request.action === 'toggle-extension') {
       if (source.kind === 'server') throw new HubError('CONFIG_REFERENCE', 'Invalid extension reference.');
       updateConfig(source.file, source.hash, (data) => {
@@ -139,7 +149,7 @@ export class ConfigService {
       const target = source.scope === 'project' ? path.join(source.directory, '.claude', 'settings.local.json') : this.file('claude', 'user', source.directory);
       updateConfig(target, target === source.file ? source.hash : null, (data) => { let config = data; let key = 'disabledMcpjsonServers'; if (source.scope === 'user') { data.projects ??= {}; const project = claudeProjectKey(data.projects, source.directory!); data.projects[project] ??= {}; config = data.projects[project]; key = 'disabledMcpServers'; } const names = new Set<string>(config[key] ?? []); request.enabled ? names.delete(source.slot) : names.add(source.slot); config[key] = [...names]; });
     } else updateConfig(source.file, source.hash, (data) => { const key = source.engine === 'claude' ? 'mcpServers' : 'mcp_servers'; const servers = source.local && source.directory ? object(object(object(data.projects)[claudeProjectKey(data.projects, source.directory)]).mcpServers) : object(data[key]); if (request.action === 'remove-server') delete servers[source.slot]; else servers[source.slot].enabled = request.enabled; });
-    this.handles.delete(request.id);
+    for (const handles of this.generations) handles.delete(request.id);
   }
   add(request: Extract<HubRequest, { action: 'add-server' }>) {
     const directory = this.directory(request.directory); const file = this.file(request.engine, request.scope, directory);
