@@ -59,8 +59,10 @@
 /* ---- Settings' frame (1.65, option A+B in docs/design/proposals-settings-2026-12): Find a setting and the grouped list at
    the left, the section in the middle at a reading width, the panel about the setting in hand beside it. The sizes are
    the container's (the window less nothing: Settings takes the whole main area), so Interface scale moves them too:
-   1240 and wider has the panel; 1860 and wider lays a section's cards in two columns; 2400 and wider lets the middle
-   take all the room left of the panel (no band of empty navy at 2560); under 1000 the list folds into a menu button. */
+   1240 and wider has the panel; 1860 and wider lays a section's cards in two columns, 2400 and wider an agent's page in
+   three; under 1000 the list folds into a menu button. At every width the middle takes all the room left of the panel,
+   so no band of empty navy is left at the right (2560 x 1440 at 100% and 150% included); a setting's words stay within
+   72 characters whatever its card's width. */
 .app-shell .main-shell:has(> .tr-settings) { padding: 0; overflow: hidden; }
 .tr-settings { height: 100%; min-height: 0; container: settings / inline-size; }
 .tr-settings-frame { position: relative; height: 100%; display: grid; grid-template-columns: 248px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "find body" "nav body"; }
@@ -87,7 +89,7 @@
 .tr-settings-nav footer > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-settings-nav footer code { font: var(--tr-t-meta); }
 .tr-settings-body { grid-area: body; min-height: 0; overflow-y: auto; }
-.tr-settings-page { display: grid; grid-template-columns: minmax(0, 760px) minmax(260px, 340px); gap: 24px; align-items: start; padding: 24px 32px 48px; }
+.tr-settings-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); gap: 24px; align-items: start; padding: 24px 32px 48px; }
 .tr-settings-content { min-width: 0; display: grid; gap: 16px; align-content: start; }
 /* A grid item takes its content's narrowest width by default, and a column layout's is the sum of its columns': the
    section would then push past its column. */
@@ -109,7 +111,6 @@
 [data-contrast="high"] .tr-changes li { border: 1px solid var(--tr-line-strong); }
 
 @container settings (min-width: 1860px) {
-  .tr-settings-page { grid-template-columns: minmax(0, 1532px) minmax(300px, 380px); }
   .tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three { display: block; columns: 2; column-gap: 12px; }
   :is(.tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three) > * { break-inside: avoid; margin-bottom: 12px; }
   :is(.tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three) > .tr-wide { column-span: all; }
@@ -120,7 +121,7 @@
 }
 /* No room for the panel: only the changes, under the section, once there are any. */
 @container settings (max-width: 1239px) {
-  .tr-settings-page { grid-template-columns: minmax(0, 760px); }
+  .tr-settings-page { grid-template-columns: minmax(0, 1fr); }
   .tr-settings-aside { position: static; }
   .tr-settings-aside > :first-child { display: none; }
   .tr-settings-aside:not(:has(.tr-changes)) { display: none; }
@@ -211,6 +212,11 @@
 .tr-agent-open { justify-self: start; }
 @container settings (max-width: 999px) { .tr-agent-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 [data-contrast="high"] .tr-agent-card { border: 1px solid var(--tr-line-strong); }
+
+/* Add an agent, outside the page it was on: its words at the size of a card's, not of a page's body. */
+.agents-add > p { max-width: 72ch; margin: 12px 0 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.agents-add :is(.agents-ready, .agents-from-list) h3 { margin: 0 0 4px; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.agents-from-list { margin-top: 16px; }
 
 /* An agent's page: the way back, its title with its on/off, the agents as tabs, then its cards. */
 .tr-settings-section.agent-page > .tr-settings-cards { gap: 12px; }

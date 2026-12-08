@@ -56,6 +56,13 @@ export function SettingsArea() {
     }
     const key = `${query}|${shown}`; if (first && scrolledFor.current !== key) { scrolledFor.current = key; first.scrollIntoView({ block: 'center' }); }
   });
+  // The menu (a narrow window's list) takes the focus at the section in view, and closes on a click outside it.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return; nav.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+    const outside = (event: MouseEvent) => { if (!nav.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) setMenuOpen(false); };
+    document.addEventListener('mousedown', outside); return () => document.removeEventListener('mousedown', outside);
+  }, [menuOpen]);
   const go = (id: SettingsSectionId) => { openSettings(id); setMenuOpen(false); };
   const point = (event: ReactMouseEvent | ReactFocusEvent) => { const row = (event.target as HTMLElement).closest<HTMLElement>('[data-setting]'); if (!row) return; const help = row.dataset.help || row.querySelector('.tr-setting-hint')?.textContent || ''; setAbout({ label: row.dataset.setting!, help, applies: row.dataset.applies ?? 'At once' }); };
   const agentName = shownPage?.startsWith('agent:') ? (BUILT_IN_ENGINES as readonly string[]).includes(shownPage.slice(6)) ? ENGINE_TITLE[shownPage.slice(6) as 'claude'] : agents.find((item) => item.id === shownPage.slice(6))?.look.name ?? 'Agent' : null;
@@ -68,7 +75,7 @@ export function SettingsArea() {
     <div className="tr-settings-frame">
       <button ref={menu} type="button" className="tr-settings-menu" aria-expanded={menuOpen} aria-controls="settings-sections" onClick={() => setMenuOpen(!menuOpen)}><Icon aria-hidden="true" />{current.title}{agentName && ` › ${agentName}`}<ChevronDown aria-hidden="true" /></button>
       {searchBox}
-      <nav className="tr-settings-nav" id="settings-sections" aria-label="Settings sections">
+      <nav ref={nav} className="tr-settings-nav" id="settings-sections" aria-label="Settings sections">
         {SETTINGS_GROUPS.map((group) => { const items = SETTINGS_SECTIONS.filter((item) => item.group === group && (!searching || counts.has(item.id))); if (!items.length) return null;
           return <div key={group} className="tr-settings-group"><p id={`settings-group-${group}`}>{group}</p><ul aria-labelledby={`settings-group-${group}`}>{items.map((item) => { const ItemIcon = ICONS[item.id]; const status = item.id === 'accounts' && accounts ? `${signedIn} of ${accounts.length} signed in` : undefined;
             return <li key={item.id}><button type="button" className="tr-settings-link" aria-current={item.id === shown ? 'page' : undefined} title={status} onClick={() => go(item.id)}><span className="tr-settings-mark"><ItemIcon aria-hidden="true" />{status && <span className={`tr-settings-dot ${accountsOk ? 'success' : 'warning'}`} aria-hidden="true" />}</span><span className="tr-settings-name">{item.title}</span>{status && <span className="tr-sr">, {status}</span>}{searching && <span className="ui-count accent">{counts.get(item.id)}</span>}</button></li>; })}</ul></div>; })}
