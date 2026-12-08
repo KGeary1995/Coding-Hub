@@ -791,6 +791,25 @@ describe('Chat channels', () => {
     // The person's next task runs at their level.
     manager.chat(1, { action: 'table-send', ...reference, text: 'Now a header.', images: [] }); expect(level(planner.runId)).toBe('full');
   });
+  it('keeps a table’s routine hold when a later routine’s message is held or refused meanwhile', async () => {
+    const { manager, start, level, say, table, until } = await routineTables();
+    const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 2 });
+    manager.capTurn(lead.sessionId, 'ask', ROUTINE);
+    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nCheck the build.`, images: [] });
+    // The bot's next routine comes while the table works: the window holds it (the person is typing), so it is not sent.
+    manager.capTurn(lead.sessionId, 'ask', '[Routine "Later" · schedule]'); manager.uncapTurn(lead.sessionId);
+    say(1, 'Seat first.'); say(0, 'Lead first.'); await until(() => table()?.phase === 'discussing');
+    expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+    // Another is refused by the table (the messages waiting would be too long): main.ts lifts its cap, the hold stays.
+    manager.chat(1, { action: 'table-send', ...reference, text: 'x'.repeat(150_000), images: [] });
+    manager.capTurn(lead.sessionId, 'ask', '[Routine "Third" · webhook]');
+    expect(() => manager.chat(1, { action: 'table-send', ...reference, text: `[Routine "Third" · webhook]\n\n${'y'.repeat(60_000)}`, images: [] })).toThrow(/longer than/);
+    manager.uncapTurn(lead.sessionId);
+    // The waiting message goes next, still within the first routine's hold.
+    say(1, 'Seat again.'); say(0, 'Lead again.'); await until(() => table()?.round === 0 && table()?.phase === 'answering');
+    expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+  });
   it('lifts every seat’s routine cap when the table refuses the routine’s message', async () => {
     const { manager, start, level, say, sentTo, until } = await routineTables();
     const lead = await start('lead'); const seat = await start('seat'); const reference = { sessionId: lead.sessionId, runId: lead.runId };

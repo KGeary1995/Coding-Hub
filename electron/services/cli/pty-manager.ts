@@ -235,6 +235,8 @@ const LEVEL_RANK: Record<PermissionLevel, number> = { ask: 0, edits: 1, auto: 2,
 const LEVEL_WORDS: Record<PermissionLevel, string> = { ask: 'Ask', edits: 'Allow edits', auto: 'Auto', full: 'Full access' };
 /** How long a routine's cap waits for its message (a chat that must start first: sendWhenReady waits up to 2 minutes). */
 export const TURN_CAP_MS = 5 * 60_000;
+/** A routine's cap on a chat (PtyManager.caps). `prior`: the cap a later routine's capTurn replaced, put back if that routine's message is not sent. */
+interface TurnCap { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string; prior?: TurnCap }
 /**
  * Whether a Round Table is at rest, so a routine's hold on it ends (settleTable): closed; a hierarchy stopped or needing
  * the person (what they do next is their own); or idle with no message waiting and no task from Tasks still to start. A
@@ -257,7 +259,7 @@ export class PtyManager {
    * `table`: the lead run of a Round Table the routine's message went to (capSeats); such a cap holds, for the lead and every
    * seat, until that table settles (settleTable), not until a turn ends or a time passes.
    */
-  private caps = new Map<string, { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string }>();
+  private caps = new Map<string, TurnCap>();
   /**
    * Chats' output held while thumbnails are drawn (said, a resumed history), which yields between images: what the agents
    * say meanwhile goes out after the message or history it answers, in the order it came.
@@ -752,16 +754,25 @@ export class PtyManager {
    * A bot routine's message is about to be sent to this chat (docs/bots.md, section 7): until the turn of the message
    * holding `marker` ends, whatever is sent there runs at no more than `level`. Lapses unsent after `ms`.
    */
-  capTurn(sessionId: string, level: PermissionLevel, marker: string, ms = TURN_CAP_MS) { this.caps.set(sessionId, { level, marker, until: Date.now() + ms, sent: false }); }
-  /** The routine's message was not sent (the chat was held, or could not open): the chat goes back to the person's level. */
+  capTurn(sessionId: string, level: PermissionLevel, marker: string, ms = TURN_CAP_MS) {
+    // A cap still holding (an earlier routine's turn, or its table's hold) is kept under this one: the lower level of the
+    // two, the table's hold and its run, and put back if this routine's message is not sent (uncapTurn).
+    const prior = this.caps.get(sessionId);
+    this.caps.set(sessionId, { level: prior && LEVEL_RANK[prior.level] < LEVEL_RANK[level] ? prior.level : level, marker, until: Date.now() + ms, sent: false, ...(prior?.table ? { table: prior.table, runId: prior.runId } : {}), ...(prior ? { prior } : {}) });
+  }
+  /**
+   * The routine's message was not sent (the chat was held, or could not open): the cap before it comes back, or with none,
+   * the chat goes back to the person's level (a table's hold this routine began ends).
+   */
   uncapTurn(sessionId: string) {
-    const table = this.caps.get(sessionId)?.table; if (table) { this.settleTable(table); return; }
+    const cap = this.caps.get(sessionId); if (cap?.prior) { this.caps.set(sessionId, cap.prior); return; }
+    const table = cap?.table; if (table) { this.settleTable(table); return; }
     this.caps.delete(sessionId); const run = this.runs.get(sessionId); if (run && !run.turnOpen) this.restoreLevel(run);
   }
   /** Before a message goes to a chat: at most the routine level while a routine's cap holds; the person's level again once it lapsed. */
   private capSend(run: ManagedRun, text: string) {
     const id = run.session.sessionId; const cap = this.caps.get(id);
-    if (cap && !cap.sent && !cap.table && Date.now() > cap.until) this.caps.delete(id);
+    if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
     const live = this.caps.get(id); if (!live || !run.chat) { if (run.restoreLevel !== undefined && !run.turnOpen) this.restoreLevel(run); return; }
     if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;

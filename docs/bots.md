@@ -362,7 +362,7 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   steps, the plan approved by the person included), until the table is at rest: idle with nothing waiting, a hierarchy
   done, stopped or needing the person, or closed (`capSeats`, `settleTable`, `atRest` in `pty-manager.ts`). Then every
   seat goes back to its own level (one still in a turn when that turn ends). A message the person sends to the table
-  meanwhile runs capped too. A routine's message the table refuses lifts every seat's cap at once. A cap also ends when the run that took the routine's message ends
+  meanwhile runs capped too. A routine's message the table refuses lifts every seat's cap at once. A later routine fired during a hold runs at the lower of the two levels, and if its message is held or refused, the hold stays as it was (`capTurn` keeps the cap it replaced, and `uncapTurn` puts it back). A cap also ends when the run that took the routine's message ends
   (Stop, a crash, a restart), so it never holds the person's next turn. A chat kept in the runner and taken up during that turn keeps the lower level until the
   person sets it again. In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:
   Claude Code's print mode and `codex exec` decline what they would have asked (not verified live, section 11), and the
