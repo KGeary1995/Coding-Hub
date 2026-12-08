@@ -135,6 +135,8 @@ describe('a Round Table message for some seats only (@names at its start)', () =
     expect(mentionedSeats('@Reviewer2 check it', reviewers, named)).toEqual({ seats: [2] }); expect(mentionedSeats('@Reviewer 2 and @Claude compare', reviewers, named)).toEqual({ seats: [0, 2] });
     // A number the text goes on from is the text's, not a seat's: both Reviewers are asked.
     expect(mentionedSeats('@Reviewer 2 check it', reviewers, named)).toEqual({ seats: [1, 2] });
+    // The end of the name's line is as the end of the text: the request starts on the next line.
+    expect(mentionedSeats('@Reviewer 2\ncheck it', reviewers, named)).toEqual({ seats: [2] }); expect(mentionedSeats('@Reviewer 2 \r\ncheck it', reviewers, named)).toEqual({ seats: [2] });
     // Both seats the person called Reviewer answer to that name; a number no seat has is just text.
     expect(mentionedSeats('@Reviewer check it', reviewers, named)).toEqual({ seats: [1, 2] }); expect(mentionedSeats('@Reviewer 3 issues are left', reviewers, named)).toEqual({ seats: [1, 2] });
     expect(mentionedSeats('@Reviewer 2, @Claude: compare', reviewers, named)).toEqual({ seats: [0, 2] }); expect(mentionedSeats('@Reviewer 2nd look', reviewers, named)).toEqual({ seats: [1, 2] });

@@ -130,9 +130,10 @@ const agentKeys = (seat: { engine: SeatEngine; agentName?: string; agentId?: str
 /**
  * The seats a discussion table message is for, from the @names it starts with ("@Codex is this safe?", "@Claude @Gemini
  * compare these"): by index, in seat order; null when it starts with none. A name matches a seat's own name, its
- * numbered name from seatNames (written "@ClaudeCode2", or "@Reviewer 2" as the window shows it) or its agent (@Claude
- * reaches every Claude seat). Only a message's start is read, so an address later in the text, or an e-mail address, is
- * just text. `unknown`: a name no seat answers to.
+ * numbered name from seatNames (written "@ClaudeCode2", or "@Reviewer 2" as the window shows it, when the line ends or a
+ * comma, colon, semicolon or another @name follows: numberedMentions) or its agent (@Claude reaches every Claude seat).
+ * Only a message's start is read, so an address later in the text, or an e-mail address, is just text. `unknown`: a name
+ * no seat answers to.
  */
 export function mentionedSeats(text: string, seats: readonly { engine: SeatEngine; agentName?: string; agentId?: string; name?: string }[], names: readonly string[]): { seats: number[] } | { unknown: string } | null {
   const tokens = numberedMentions(text); if (!tokens.length) return null;
@@ -169,12 +170,12 @@ export function leadingMentions(text: string): string[] {
 }
 /**
  * leadingMentions, each with the number that may follow it on the line, as seatNames numbers a seat ("@Reviewer 2" →
- * "Reviewer 2"). Only a number that ends the names counts (the end follows, a comma, colon or semicolon, or another
- * @name, after "and" or "&" too): in "@Codex 2 files changed" or "@Claude 3.5 is better" it is the message's text.
+ * "Reviewer 2"). Only a number that ends the names counts (the line or text ends, a comma, colon or semicolon follows,
+ * or another @name, after "and" or "&" too): in "@Codex 2 files changed" or "@Claude 3.5 is better" it is the message's text.
  */
 export function numberedMentions(text: string): string[] {
   let rest = text;
-  return leadingMentions(text).map((token) => { rest = rest.slice(rest.indexOf(`@${token}`) + token.length + 1); const number = /^[ \t]+(\d+)(?=\s*(?:$|[,;:]|(?:and\s+|&\s*)?@))/u.exec(rest)?.[1]; return number ? `${token} ${number}` : token; });
+  return leadingMentions(text).map((token) => { rest = rest.slice(rest.indexOf(`@${token}`) + token.length + 1); const number = /^[ \t]+(\d+)(?=[ \t]*(?:\r?\n|$)|\s*(?:[,;:]|(?:and\s+|&\s*)?@))/u.exec(rest)?.[1]; return number ? `${token} ${number}` : token; });
 }
 /** The built-in agent an @name calls (@Claude, @ClaudeCode, @Codex, @Gemini), or null. */
 export function mentionedEngine(token: string): 'claude' | 'codex' | 'gemini' | null {
