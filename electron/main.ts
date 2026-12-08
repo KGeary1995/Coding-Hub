@@ -44,7 +44,7 @@ import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
 import { WorktreeSetup } from './services/repository/worktree-setup';
 import { autoUpdater } from 'electron-updater';
-import { noteHiddenStart, takeUpdateStart, UpdateService, updatesEnabled } from './services/updates/update-service';
+import { dropHiddenStart, noteHiddenStart, takeUpdateStart, UpdateService, updatesEnabled } from './services/updates/update-service';
 import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -95,7 +95,7 @@ import { openTraceScreen, ScreenSharing, screenHost } from './services/remote/sc
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
 import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
 import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
-import { dropControlNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
+import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { relaunchArgs } from './relaunch-args';
 import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
@@ -824,7 +824,8 @@ async function macScriptUpdate(from: string): Promise<{ current: boolean; versio
   try { script = startMacUpdate(storageRoot, version, REMOTE_PORT, release.sha512); } catch (error) { scriptUpdate = false; dropControlNote(storageRoot); throw error; }
   // A script that gives up (download or checksum failed) leaves Trace running: jobs can start again once it exits, or
   // after 15 minutes when Trace cannot see it exit.
-  let ended = false; const end = () => { if (!ended) { ended = true; scriptUpdate = false; } };
+  // Seen ending while Trace still runs: the script gave up, so there is no update to tell of or start hidden for.
+  let ended = false; const end = () => { if (!ended) { ended = true; scriptUpdate = false; dropControlNote(storageRoot); dropHiddenStart(storageRoot); } };
   if (script instanceof ChildProcess) script.once('exit', end); setTimeout(end, 15 * 60000).unref();
   return { current: false, version, message: `Installing Trace ${version} there. It quits, restarts and is back in about a minute; if the new version does not start, the old one is put back.` };
 }
@@ -1295,9 +1296,12 @@ let relaunching = false;
 // Opening Trace again (Start menu, shortcut, Dock) while it runs shows the window it already has, instead of nothing.
 // While it is quitting (saving memory summaries can take seconds after the window is gone), it opens again afterwards.
 app.on('second-instance', (_event, argv) => {
-  if (quitting) { if (!updateRestart && !scriptUpdate) { reopenAfterQuit = true; updates?.reopenAfterInstall(); } return; }
-  // Started hidden (at sign-in, or by another computer through the screen service) while Trace runs: nothing to show.
+  // Whatever started it met this Trace, so a start note the start service wrote for it is not this start's.
+  dropStartNote(storageRoot);
+  // Started hidden (at sign-in, or by another computer through the start service) while Trace runs or quits: nothing to
+  // show, and no reason to open again after quitting (before, it set reopenAfterQuit).
   if (argv.includes('--hidden')) return;
+  if (quitting) { if (!updateRestart && !scriptUpdate) { reopenAfterQuit = true; updates?.reopenAfterInstall(); } return; }
   if (!window || window.isDestroyed()) return; showWindow();
 });
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -2043,7 +2047,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     } catch { hostHealth?.record('usage-alerts-failed'); }
   })); }, 60000);
   // On a Mac, opening Trace from the Dock or Finder while it quits raises this, not second-instance: it opens afterwards.
-  app.on('activate', () => { if (TEST_HIDDEN) return; if (quitting) { if (!updateRestart && !scriptUpdate) { reopenAfterQuit = true; updates?.reopenAfterInstall(); } return; } if (BrowserWindow.getAllWindows().length === 0) createWindow(); else showWindow(); });
+  app.on('activate', () => { dropStartNote(storageRoot); if (TEST_HIDDEN) return; if (quitting) { if (!updateRestart && !scriptUpdate) { reopenAfterQuit = true; updates?.reopenAfterInstall(); } return; } if (BrowserWindow.getAllWindows().length === 0) createWindow(); else showWindow(); });
 }).catch(() => {
   // Without this, a failure while starting left Trace running with no window, and opening it again showed nothing.
   hostHealth?.record('host-start-failed');
@@ -2056,6 +2060,8 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !quitti
 app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
+  // A start note left by the start service while this Trace ran would be shown at some later start (dropStartNote).
+  dropStartNote(storageRoot);
   if (delivery?.running || workflows?.running || worktrees?.active) { quitAborted(); if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }
   quitting = true; editorBridge.stop();
   // Try stopping again runs this again with only the stuck runs left: the list, and whether channels were kept, are the first try's.

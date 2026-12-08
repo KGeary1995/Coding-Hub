@@ -31,6 +31,14 @@ export function startTraceFor(root: string, from: string, start: () => void, ans
 }
 /** A quit called off (Keep Trace open) or an install that failed to start: nothing to tell. */
 export function dropControlNote(root: string) { try { fs.rmSync(path.join(root, CONTROL_NOTE_FILE), { force: true }); } catch { /* Too old to show by the next start anyway. */ } }
+/**
+ * A "start" note while Trace runs: the start service found Trace running but not answering (phone access off, say),
+ * so what it started only met the running Trace, and the note would be shown at some later start. Called on a second
+ * start, on a Mac's reopen, and as Trace quits (a Restart's own note, written then, is kept).
+ */
+export function dropStartNote(root: string) {
+  try { if (load(root, CONTROL_NOTE_FILE, noteSchema.nullable(), null)?.kind === 'start') dropControlNote(root); } catch { dropControlNote(root); }
+}
 /** The notice for the Trace that starts (`version`: its own), or null; the note is removed either way. */
 export function takeControlNote(root: string, version: string, now = Date.now()): string | null {
   let note: z.infer<typeof noteSchema> | null = null;

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CONTROL_NOTE_FILE, CONTROL_NOTE_MS, dropControlNote, saveControlNote, takeControlNote } from './trace-control-note';
+import { CONTROL_NOTE_FILE, CONTROL_NOTE_MS, dropControlNote, dropStartNote, saveControlNote, startTraceFor, takeControlNote } from './trace-control-note';
 
 const roots: string[] = [];
 const root = () => { const made = fs.mkdtempSync(path.join(os.tmpdir(), 'control-note-')); roots.push(made); return made; };
@@ -22,6 +22,17 @@ describe('what another computer did, told once Trace is back', () => {
     saveControlNote(here, 'restart', 'Laptop', null, at); expect(takeControlNote(here, '1.64.0', at + CONTROL_NOTE_MS)).toBeNull();
     saveControlNote(here, 'restart', 'Laptop', null, at); expect(takeControlNote(here, '1.64.0', at - 1)).toBeNull();
     fs.writeFileSync(path.join(here, CONTROL_NOTE_FILE), 'not json'); expect(takeControlNote(here, '1.64.0', at)).toBeNull(); expect(fs.existsSync(path.join(here, CONTROL_NOTE_FILE))).toBe(false);
+  });
+  it('lets a running Trace drop a start note it did not use, and keeps the note of a Restart', () => {
+    const here = root(); const at = Date.now();
+    saveControlNote(here, 'start', 'Laptop', null, at); dropStartNote(here); expect(fs.existsSync(path.join(here, CONTROL_NOTE_FILE))).toBe(false);
+    saveControlNote(here, 'restart', 'Laptop', null, at); dropStartNote(here); expect(takeControlNote(here, '1.64.0', at)).toBe('Restarted from Laptop.');
+    dropStartNote(here); fs.writeFileSync(path.join(here, CONTROL_NOTE_FILE), '{'); dropStartNote(here); expect(fs.existsSync(path.join(here, CONTROL_NOTE_FILE))).toBe(false);
+  });
+  it('starts Trace through the start service only when it does not answer, noting who asked', async () => {
+    const here = root(); let started = 0;
+    await startTraceFor(here, 'Laptop', () => { started++; }, async () => true); expect(started).toBe(0); expect(fs.existsSync(path.join(here, CONTROL_NOTE_FILE))).toBe(false);
+    await startTraceFor(here, 'Laptop', () => { started++; }, async () => false); expect(started).toBe(1); expect(takeControlNote(here, '1.64.0')).toBe('Started from Laptop.');
   });
   it('is dropped when the quit is called off, and keeps a strange name to plain text', () => {
     const here = root(); const at = 1_000_000;

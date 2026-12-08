@@ -323,6 +323,8 @@ export class UpdateService {
  * computer asked for installs while Trace's window was not showing (main.ts, either system); read once at the next start.
  */
 const HIDDEN_START_FILE = 'update-start-hidden.json';
+/** An install that does not happen after all (called off, or the install script gave up): nothing to start hidden for. */
+export function dropHiddenStart(storageDirectory: string) { try { rmSync(path.join(storageDirectory, HIDDEN_START_FILE), { force: true }); } catch { /* The version check still holds. */ } }
 /**
  * The Trace that starts on `version` (the one installing) starts hidden in the tray (takeUpdateStart). `quiet`: after
  * the person's own quit (Windows' install on quit with the start service wanted), it also starts hidden with closing

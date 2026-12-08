@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { noteHiddenStart, startsHiddenAfterUpdate, takeUpdateStart, UpdateService, updatesEnabled } from './update-service';
+import { dropHiddenStart, noteHiddenStart, startsHiddenAfterUpdate, takeUpdateStart, UpdateService, updatesEnabled } from './update-service';
 
 const directories: string[] = [];
 class FakeUpdater extends EventEmitter {
@@ -193,6 +193,8 @@ describe('Windows update lifecycle', () => {
     write(); expect(startsHiddenAfterUpdate(directory, '1.3.0', at + 10 * 60 * 1000)).toBe(false);
     write(); expect(startsHiddenAfterUpdate(directory, '1.3.0', at + 60 * 1000)).toBe(true);
     writeFileSync(note, 'not json'); expect(startsHiddenAfterUpdate(directory, '1.3.0', at)).toBe(false); expect(existsSync(note)).toBe(false);
+    // An install that does not happen after all (called off, or the Mac install script gave up) leaves nothing to hide for.
+    noteHiddenStart(directory, '1.3.0', at); dropHiddenStart(directory); expect(existsSync(note)).toBe(false); dropHiddenStart(directory);
     expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
   });
   it('on a Mac, installs on quit only with no channels kept running, and never through Squirrel on any quit', async () => {
