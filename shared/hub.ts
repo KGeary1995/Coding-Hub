@@ -1,6 +1,7 @@
 import type { ChatEngine, CLIEngine, MCPConfig, LocalExtension } from './types';
 
-export interface ConfigInventory { servers: MCPConfig[]; extensions: (LocalExtension & { preview: string; enabled: boolean | null })[]; warnings: string[] }
+/** `notes`: lines about groups that are not items (connectors that live on claude.ai or in ChatGPT: shared/tool-sources.ts). */
+export interface ConfigInventory { servers: MCPConfig[]; extensions: (LocalExtension & { preview: string; enabled: boolean | null })[]; warnings: string[]; notes?: import('./tool-sources').ToolNote[] }
 export type HubRequest =
   | { action: 'rules-read'; directories: string[] }
   | { action: 'rules-save'; content: string; revision: string; targets: RulesTargetReference[] }

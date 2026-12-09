@@ -60,6 +60,28 @@ describe('native configuration management', () => {
   it('discovers instruction/skill files and disables a Codex skill without disturbing other settings', () => {
     const { root, project } = setup(); fs.writeFileSync(path.join(project, 'AGENTS.md'), 'Project instructions'); const skill = path.join(root, '.codex', 'skills', 'review'); fs.mkdirSync(skill, { recursive: true }); fs.writeFileSync(path.join(skill, 'SKILL.md'), '# Review skill'); fs.writeFileSync(path.join(root, '.codex', 'config.toml'), 'model="custom"\n'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project); expect(inventory.extensions.some((s) => s.kind === 'memory' && s.preview === 'Project instructions')).toBe(true); const found = inventory.extensions.find((s) => s.kind === 'skill')!; service.mutate({ action: 'toggle-extension', id: found.id, enabled: false }); const cfg = readConfig(path.join(root, '.codex', 'config.toml')).data; expect(cfg.model).toBe('custom'); expect(cfg.skills.config).toEqual([{ path: skill, enabled: false }]);
   });
+  it('says where each tool comes from: Trace, the project, this computer, plugins with their skills, Claude.ai and ChatGPT, with names only', () => {
+    const { root, project } = setup(); const claude = path.join(root, '.claude'); const codex = path.join(root, '.codex');
+    const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+    write(path.join(root, '.claude.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: 'x' }, mine: { command: 'y' } }, claudeAiMcpEverConnected: ['claude.ai Gmail', 'claude.ai Google Drive'], oauthAccount: { emailAddress: 'secret@example.com' } }));
+    write(path.join(project, '.mcp.json'), '{"mcpServers":{"db":{"command":"z"}}}');
+    write(path.join(claude, 'skills', 'mine', 'SKILL.md'), '---\nname: mine\ndescription: My own skill.\n---\nDo it.');
+    write(path.join(claude, 'skills', 'synced', 'acct', 'morning', 'SKILL.md'), '---\nname: morning\ndescription: A brief.\n---\nText.');
+    const synced = path.join(claude, 'plugins', 'synced', 'acct', '2ca4e30e'); write(path.join(synced, '.claude-plugin', 'plugin.json'), '{"name":"frontend-design","description":"Design help."}');
+    write(path.join(synced, 'skills', 'frontend-design', 'SKILL.md'), '---\nname: frontend-design\n---\nText.'); write(path.join(synced, '.mcp.json'), '{"mcpServers":{"design":{"url":"https://d.example/mcp","headers":{"Authorization":"Bearer hidden-token"}}}}');
+    const cached = path.join(claude, 'plugins', 'cache', 'market', 'linter', '1.2.0'); write(path.join(cached, '.claude-plugin', 'plugin.json'), '{"name":"linter"}');
+    write(path.join(codex, 'config.toml'), '[mcp_servers.aws]\ncommand = "a"\n[apps.connector_1.tools."github.create_commit"]\napproval_mode = "approve"\n');
+    write(path.join(root, '.agents', 'skills', 'synced', 'acct', 'morning', 'SKILL.md'), '---\nname: morning\n---\nText.');
+    const inventory = new ConfigService(root, claude, codex).inventory(project);
+    const origin = (name: string, kind?: string) => [...inventory.servers.map((item) => ({ ...item, kind: 'server' })), ...inventory.extensions].find((item) => item.name === name && (!kind || item.kind === kind))?.origin;
+    expect([origin('coding-hub-memory'), origin('mine', 'server'), origin('db'), origin('mine', 'skill'), origin('morning', 'skill'), origin('frontend-design', 'plugin'), origin('linter'), origin('aws')]).toEqual(['trace', 'claude-computer', 'claude-project', 'claude-computer', 'claude-account', 'claude-account', 'claude-plugins', 'codex-computer']);
+    const plugin = inventory.extensions.find((item) => item.name === 'frontend-design' && item.kind === 'plugin')!;
+    expect(plugin).toMatchObject({ description: 'Design help.', note: 'Its MCP servers: design' }); expect(inventory.extensions.find((item) => item.kind === 'skill' && item.parent === plugin.id)?.name).toBe('frontend-design');
+    expect(inventory.extensions.find((item) => item.engine === 'codex' && item.name === 'morning')).toMatchObject({ origin: 'codex-computer', note: 'Copied from your Claude.ai account' });
+    expect(inventory.notes?.find((note) => note.origin === 'claude-account')).toMatchObject({ names: ['Gmail', 'Google Drive'], link: { url: 'https://claude.ai/customize/connectors' } });
+    expect(inventory.notes?.find((note) => note.origin === 'codex-account')?.names).toEqual(['github']);
+    expect(JSON.stringify(inventory)).not.toMatch(/hidden-token|secret@example\.com/);
+  });
   it('validates IPC inputs, model rates, project keys, and protocol URLs', () => {
     expect(hubRequestSchema.safeParse({ action: 'memory-list', project: '../other' }).success).toBe(false); expect(hubRequestSchema.safeParse({ action: 'inventory', directory: '/tmp', executable: 'arbitrary' }).success).toBe(false); expect(hubRequestSchema.safeParse({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, prices: [{ model: 'x', input: -1, output: 1, cacheRead: 1, cacheWrite: 1 }] } }).success).toBe(false);
   });
