@@ -7,7 +7,8 @@ export type HubRequest =
   | { action: 'rules-save'; content: string; revision: string; targets: RulesTargetReference[] }
   /** Removes a registered project whose folder was deleted from the shared-rules registry; refused while the folder exists. */
   | { action: 'rules-forget'; directory: string }
-  | { action: 'inventory'; directory: string | null }
+  | { action: 'inventory'; directory: string | null; /** False: no file text (Settings → Tools reads one with extension-preview). */ previews?: boolean }
+  | { action: 'extension-preview'; id: string }
   | { action: 'toggle-server'; id: string; enabled: boolean }
   | { action: 'remove-server'; id: string }
   | { action: 'add-server'; directory: string | null; engine: CLIEngine; scope: 'user' | 'project'; name: string; command: string; args: string[]; envNames: string[]; url?: string }

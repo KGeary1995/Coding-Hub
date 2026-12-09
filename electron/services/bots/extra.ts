@@ -24,7 +24,8 @@ const MAX_ENTRIES = MAX_BOTS * MAX_ROUTINES;
 const extraSchema = z.object({
   routines: z.record(z.uuid(), z.object({ notify: notifyPolicySchema }).strict()).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many routines.'),
   quiet: quietHoursSchema.nullable(),
-  bots: z.record(z.uuid(), z.object({ outside: z.literal(true).optional(), profile: z.uuid().optional() }).strict()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
+  // An entry's keys this Trace does not know (a later Trace's) are dropped, not a reason to refuse the file.
+  bots: z.record(z.uuid(), z.object({ outside: z.boolean().optional(), profile: z.uuid().optional() }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
 }).strip();
 type Extra = z.infer<typeof extraSchema>;
 const EMPTY = (): Extra => ({ routines: {}, quiet: null, bots: {} });

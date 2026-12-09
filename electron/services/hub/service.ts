@@ -22,7 +22,8 @@ export const hubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('rules-read'), directories: z.array(dir).max(250) }).strict(),
   z.object({ action: z.literal('rules-forget'), directory: dir }).strict(),
   z.object({ action: z.literal('rules-save'), content: z.string().max(60000), revision: z.string().regex(/^[a-f0-9]{64}$/), targets: z.array(z.object({ directory: dir, claudeHash: z.string().regex(/^[a-f0-9]{64}$/), codexHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(250) }).strict(),
-  z.object({ action: z.literal('inventory'), directory: dir.nullable() }).strict(),
+  z.object({ action: z.literal('inventory'), directory: dir.nullable(), previews: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal('extension-preview'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('toggle-server'), id, enabled: z.boolean() }).strict(),
   z.object({ action: z.literal('remove-server'), id }).strict(),
   z.object({ action: z.literal('toggle-extension'), id, enabled: z.boolean() }).strict(),
@@ -136,7 +137,8 @@ export class HubService {
       case 'rules-read': return this.rules.read(request.directories);
       case 'rules-save': return this.rules.save(request.content, request.revision, request.targets);
       case 'rules-forget': this.rules.forget(request.directory); return null;
-      case 'inventory': return this.configs.inventory(request.directory);
+      case 'inventory': return this.configs.inventory(request.directory, request.previews !== false);
+      case 'extension-preview': return this.configs.preview(request.id);
       case 'toggle-server': case 'remove-server': case 'toggle-extension': this.configs.mutate(request); return null;
       case 'add-server': this.configs.add(request); return null;
       case 'memory-key': return projectMemoryKey(request.directory);

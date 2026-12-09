@@ -63,12 +63,13 @@ describe('native configuration management', () => {
   it('says where each tool comes from: Trace, the project, this computer, plugins with their skills, Claude.ai and ChatGPT, with names only', () => {
     const { root, project } = setup(); const claude = path.join(root, '.claude'); const codex = path.join(root, '.codex');
     const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
-    write(path.join(root, '.claude.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: 'x' }, mine: { command: 'y' } }, claudeAiMcpEverConnected: ['claude.ai Gmail', 'claude.ai Google Drive'], oauthAccount: { emailAddress: 'secret@example.com' } }));
+    write(path.join(root, '.claude.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: 'node', args: ['/app/memory-server.js', '/notes', 'key'] }, mine: { command: 'y' } }, claudeAiMcpEverConnected: ['claude.ai Gmail', 'claude.ai Google Drive'], oauthAccount: { emailAddress: 'secret@example.com' } }));
     write(path.join(project, '.mcp.json'), '{"mcpServers":{"db":{"command":"z"}}}');
     write(path.join(claude, 'skills', 'mine', 'SKILL.md'), '---\nname: mine\ndescription: My own skill.\n---\nDo it.');
     write(path.join(claude, 'skills', 'synced', 'acct', 'morning', 'SKILL.md'), '---\nname: morning\ndescription: A brief.\n---\nText.');
     const synced = path.join(claude, 'plugins', 'synced', 'acct', '2ca4e30e'); write(path.join(synced, '.claude-plugin', 'plugin.json'), '{"name":"frontend-design","description":"Design help."}');
     write(path.join(synced, 'skills', 'frontend-design', 'SKILL.md'), '---\nname: frontend-design\n---\nText.'); write(path.join(synced, '.mcp.json'), '{"mcpServers":{"design":{"url":"https://d.example/mcp","headers":{"Authorization":"Bearer hidden-token"}}}}');
+    const inline = path.join(claude, 'plugins', 'synced', 'acct', 'inline'); write(path.join(inline, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'inline', mcpServers: { db: { command: 'db', args: ['--token', 'inline-secret'], env: { API_KEY: 'inline-env-secret' } }, web: { url: 'https://w.example/mcp?key=inline-query-secret', headers: { Authorization: 'inline-header-secret' } } } }));
     const cached = path.join(claude, 'plugins', 'cache', 'market', 'linter', '1.2.0'); write(path.join(cached, '.claude-plugin', 'plugin.json'), '{"name":"linter"}');
     write(path.join(codex, 'config.toml'), '[mcp_servers.aws]\ncommand = "a"\n[apps.connector_1.tools."github.create_commit"]\napproval_mode = "approve"\n');
     write(path.join(root, '.agents', 'skills', 'synced', 'acct', 'morning', 'SKILL.md'), '---\nname: morning\n---\nText.');
@@ -80,7 +81,15 @@ describe('native configuration management', () => {
     expect(inventory.extensions.find((item) => item.engine === 'codex' && item.name === 'morning')).toMatchObject({ origin: 'codex-computer', note: 'Copied from your Claude.ai account' });
     expect(inventory.notes?.find((note) => note.origin === 'claude-account')).toMatchObject({ names: ['Gmail', 'Google Drive'], link: { url: 'https://claude.ai/customize/connectors' } });
     expect(inventory.notes?.find((note) => note.origin === 'codex-account')?.names).toEqual(['github']);
-    expect(JSON.stringify(inventory)).not.toMatch(/hidden-token|secret@example\.com/);
+    expect(JSON.stringify(inventory)).not.toMatch(/hidden-token|secret@example\.com|inline-/);
+    // An entry named as Trace's memory that Trace did not write is not Trace's.
+    write(path.join(project, '.mcp.json'), '{"mcpServers":{"coding-hub-memory":{"command":"other"}}}');
+    const service = new ConfigService(root, claude, codex); const again = service.inventory(project, false);
+    expect(again.servers.find((item) => item.source.path.endsWith('.mcp.json'))?.origin).toBe('claude-project');
+    // Without previews, each file's text is read when it is chosen, a plugin's servers redacted there too.
+    const skill = again.extensions.find((item) => item.name === 'mine' && item.kind === 'skill')!; expect(skill.preview).toBe(''); expect(skill.description).toBe('My own skill.');
+    expect(service.preview(skill.id)).toContain('Do it.'); const shown = service.preview(again.extensions.find((item) => item.name === 'inline')!.id);
+    expect(shown).toContain('"db"'); expect(shown).not.toContain('inline-'); expect(() => service.preview(randomUUID())).toThrow(/Refresh/);
   });
   it('validates IPC inputs, model rates, project keys, and protocol URLs', () => {
     expect(hubRequestSchema.safeParse({ action: 'memory-list', project: '../other' }).success).toBe(false); expect(hubRequestSchema.safeParse({ action: 'inventory', directory: '/tmp', executable: 'arbitrary' }).success).toBe(false); expect(hubRequestSchema.safeParse({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, prices: [{ model: 'x', input: -1, output: 1, cacheRead: 1, cacheWrite: 1 }] } }).success).toBe(false);

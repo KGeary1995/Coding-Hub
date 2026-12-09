@@ -57,8 +57,21 @@ export function updateConfig(file: string, expectedHash: string | null, edit: (d
 export function publicURL(raw: string) { try { const url = new URL(raw); url.username = ''; url.password = ''; for (const key of [...url.searchParams.keys()]) url.searchParams.set(key, '[redacted]'); return url.href; } catch { return '[invalid URL]'; } }
 function publicArgs(args: unknown): string[] { if (!Array.isArray(args)) return []; let hidden = false; return args.map((a) => { const s = String(a); if (hidden) { hidden = false; return '[redacted]'; } if (/token|password|secret|api[_-]?key|authorization/i.test(s)) { hidden = !s.includes('='); return s.split('=')[0] + (s.includes('=') ? '=[redacted]' : ''); } return s; }).slice(0, 100); }
 
-/** Trace's own servers, in the CLIs' configs when Trace set them up there: listed under Added in Trace. */
-const TRACE_SERVERS = new Set(['coding-hub-memory', 'trace-channels']);
+/** An entry Trace's own install wrote: a program, then memory-server.js, the memory folder and the key. */
+export const written = (entry: any): entry is { command: string; args: [string, string, string] } => typeof entry?.command === 'string' && Array.isArray(entry.args) && entry.args.length === 3 && entry.args.every((arg: unknown) => typeof arg === 'string') && path.basename(entry.args[0]) === 'memory-server.js';
+/** Trace's own server in a CLI's config (its shared memory, when Trace wrote the entry): listed under Added in Trace. */
+const traceServer = (name: string, entry: unknown) => name === 'coding-hub-memory' && written(entry);
+/**
+ * A plugin.json as the window may see it: an inlined `mcpServers` keeps its names and transport, its addresses as
+ * `publicURL` gives them, and each env and header value, and arguments that look like keys, as `[redacted]`.
+ */
+function publicPlugin(text: string): string {
+  let value: ObjectMap; try { value = object(JSON.parse(text)); } catch { return text; }
+  if (!value.mcpServers || typeof value.mcpServers !== 'object') return text;
+  const hidden = (map: unknown) => Object.fromEntries(Object.keys(object(map)).map((key) => [key, '[redacted]']));
+  const servers = Object.fromEntries(Object.entries(object(value.mcpServers)).slice(0, 50).map(([name, raw]) => { const server = object(raw); return [name.slice(0, 60), { ...(server.type ? { type: server.type } : {}), ...(server.url ? { url: publicURL(String(server.url)) } : {}), ...(server.command ? { command: String(server.command), args: publicArgs(server.args) } : {}), ...(server.env ? { env: hidden(server.env) } : {}), ...(server.headers ? { headers: hidden(server.headers) } : {}) }]; }));
+  return JSON.stringify({ ...value, mcpServers: servers }, null, 2);
+}
 /** The group a CLI's own entry is listed in (shared/tool-sources.ts). */
 const placeOf = (engine: CLIEngine, scope: 'user' | 'project'): ToolOrigin => `${engine === 'codex' ? 'codex' : 'claude'}-${scope === 'project' ? 'project' : 'computer'}`;
 /** A plugin.json's or SKILL.md's description, on one line, at most 300 characters. */
@@ -78,6 +91,14 @@ export class ConfigService {
    */
   private generations: Map<string, Source>[] = [];
   private handles = new Map<string, Source>();
+  /** Each listed file, by its id, for `preview` (the last few inventories, as the handles). */
+  private files = new Map<string, { file: string; kind: string }>(); private fileGenerations: Map<string, { file: string; kind: string }>[] = [];
+  /** A listed file's text (its first 32,000 characters; a plugin.json's servers as `publicPlugin` shows them). */
+  preview(id: string): string {
+    const found = this.fileGenerations.find((files) => files.has(id))?.get(id); if (!found) throw new HubError('CONFIG_REFERENCE', 'Refresh the list before opening this.');
+    checkFile(found.file); if (fs.statSync(found.file).size > 256 * 1024) throw new HubError('CONFIG_SIZE', 'This file is over the 256 KB inspection limit.');
+    const text = fs.readFileSync(found.file, 'utf8').slice(0, 32000); return found.kind === 'plugin' ? publicPlugin(text) : text;
+  }
   private source(id: string) { return this.generations.find((handles) => handles.has(id))?.get(id); }
   constructor(readonly home = homedir(), readonly claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), readonly codexHome = process.env.CODEX_HOME ?? path.join(home, '.codex')) {}
   private directory(directory: string | null) { if (directory !== null && (!path.isAbsolute(directory) || !fs.statSync(directory).isDirectory())) throw new HubError('PROJECT_PATH', 'Select an accessible absolute project folder.'); return directory === null ? null : fs.realpathSync(directory); }
@@ -86,8 +107,15 @@ export class ConfigService {
     const claudeUser = process.env.CLAUDE_CONFIG_DIR && this.home === homedir() ? this.claudeHome : this.home;
     return engine === 'claude' ? scope === 'project' ? path.join(directory!, '.mcp.json') : fs.existsSync(path.join(this.claudeHome, '.config.json')) ? path.join(this.claudeHome, '.config.json') : path.join(claudeUser, '.claude.json') : scope === 'project' ? path.join(directory!, '.codex', 'config.toml') : path.join(this.codexHome, 'config.toml');
   }
-  inventory(input: string | null): ConfigInventory {
+  /**
+   * `previews` false: each file's text is left out (Settings → Tools reads one when it is chosen: `preview`), as hundreds of
+   * skills' text is megabytes to send; the bot editor's skill picker asks for them, as it copies the text in.
+   */
+  inventory(input: string | null, previews = true): ConfigInventory {
     const directory = this.directory(input); const result: ConfigInventory = { servers: [], extensions: [], warnings: [] }; this.handles = new Map(); this.generations = [this.handles, ...this.generations].slice(0, KEPT_INVENTORIES);
+    this.files = new Map(); this.fileGenerations = [this.files, ...this.fileGenerations].slice(0, KEPT_INVENTORIES);
+    // Each config file is read once per inventory (a Codex skill's switch is in config.toml, read for every skill before).
+    const configs = new Map<string, ReturnType<typeof readConfig>>(); const read = (file: string) => { let found = configs.get(file); if (!found) { found = readConfig(file); configs.set(file, found); } return found; };
     for (const engine of ['claude', 'codex'] as const) for (const scope of ['user', 'project'] as const) {
       if (scope === 'project' && !directory) continue;
       const file = this.file(engine, scope, directory);
@@ -95,18 +123,18 @@ export class ConfigService {
         const { data, hash } = readConfig(file); const servers = object(engine === 'claude' ? data.mcpServers : data.mcp_servers);
         let disabled: string[] = [];
         if (engine === 'claude' && directory) {
-          const user = readConfig(this.file('claude', 'user', directory)).data;
+          const user = read(this.file('claude', 'user', directory)).data;
           disabled = scope === 'user' ? object(object(user.projects)[claudeProjectKey(user.projects, directory)]).disabledMcpServers ?? [] : readConfig(path.join(directory, '.claude', 'settings.local.json')).data.disabledMcpjsonServers ?? [];
         }
         for (const [name, value] of Object.entries(servers)) {
           const raw = object(value); const id = randomUUID(); this.handles.set(id, { file, engine, scope, directory, slot: name, hash, kind: 'server' });
           const transport: MCPConfig['transport'] = raw.url ? { type: raw.type === 'sse' ? 'sse' : 'http', url: publicURL(String(raw.url)), headerSecretNames: Object.keys(object(raw.headers ?? raw.http_headers)).concat(Object.keys(object(raw.env_http_headers)), typeof raw.bearer_token_env_var === 'string' ? ['Authorization'] : []) } : { type: 'stdio', command: String(raw.command ?? ''), args: publicArgs(raw.args), envVariableNames: [...new Set([...Object.keys(object(raw.env)), ...(Array.isArray(raw.env_vars) ? raw.env_vars.filter((s: unknown) => typeof s === 'string') : [])])] };
-          result.servers.push({ id, name, engine, enabled: engine === 'codex' ? raw.enabled !== false : !disabled.includes(name), transport, source: { path: file, scope, format: engine === 'codex' ? 'toml' : 'json' }, status: 'unknown', origin: TRACE_SERVERS.has(name) ? 'trace' : placeOf(engine, scope) });
+          result.servers.push({ id, name, engine, enabled: engine === 'codex' ? raw.enabled !== false : !disabled.includes(name), transport, source: { path: file, scope, format: engine === 'codex' ? 'toml' : 'json' }, status: 'unknown', origin: traceServer(name, raw) ? 'trace' : placeOf(engine, scope) });
         }
         if (engine === 'claude' && scope === 'user' && directory) {
           for (const [name, rawValue] of Object.entries(object(object(object(data.projects)[claudeProjectKey(data.projects, directory)]).mcpServers))) {
             const raw = object(rawValue); const id = randomUUID(); this.handles.set(id, { file, engine, scope, directory, slot: name, hash, kind: 'server', local: true });
-            result.servers.push({ id, name, engine, enabled: !disabled.includes(name), transport: raw.url ? { type: 'http', url: publicURL(String(raw.url)), headerSecretNames: Object.keys(object(raw.headers)) } : { type: 'stdio', command: String(raw.command ?? ''), args: publicArgs(raw.args), envVariableNames: Object.keys(object(raw.env)) }, source: { path: file, scope: 'project', format: 'json' }, status: 'unknown', origin: TRACE_SERVERS.has(name) ? 'trace' : 'claude-project' });
+            result.servers.push({ id, name, engine, enabled: !disabled.includes(name), transport: raw.url ? { type: 'http', url: publicURL(String(raw.url)), headerSecretNames: Object.keys(object(raw.headers)) } : { type: 'stdio', command: String(raw.command ?? ''), args: publicArgs(raw.args), envVariableNames: Object.keys(object(raw.env)) }, source: { path: file, scope: 'project', format: 'json' }, status: 'unknown', origin: traceServer(name, raw) ? 'trace' : 'claude-project' });
           }
         }
         this.configExtensions(data, file, engine, scope, directory, hash, result);
@@ -116,11 +144,12 @@ export class ConfigService {
     if (directory) roots.push({ root: path.join(directory, '.claude'), engine: 'claude', scope: 'project' }, { root: path.join(directory, '.codex'), engine: 'codex', scope: 'project' }, { root: path.join(directory, '.agents'), engine: 'codex', scope: 'project' });
     /** `at`: its group, the plugin it came with, and where it came from when the group does not say. Its id, once listed. */
     const inspect = (file: string, engine: CLIEngine, scope: 'user' | 'project', kind: 'memory' | 'skill' | 'plugin', name?: string, at: { origin?: ToolOrigin; parent?: string; note?: string } = {}): string | null => {
-      try { checkFile(file); if (!fs.statSync(file).isFile()) return null; const size = fs.statSync(file).size; if (size > 256 * 1024) { result.warnings.push(`Inspection limit: ${file}`); return null; } const preview = fs.readFileSync(file, 'utf8').slice(0, 32000); const id = randomUUID();
+      try { checkFile(file); if (!fs.statSync(file).isFile()) return null; const size = fs.statSync(file).size; if (size > 256 * 1024) { result.warnings.push(`Inspection limit: ${file}`); return null; } const text = fs.readFileSync(file, 'utf8').slice(0, 32000); const id = randomUUID();
+        const preview = kind === 'plugin' ? publicPlugin(text) : text; this.files.set(id, { file, kind });
         let enabled: boolean | null = null;
-        if (kind === 'skill' && engine === 'codex') { const target = this.file(engine, 'user', directory); const cfg = readConfig(target); const skillPath = path.dirname(file); const entry = (Array.isArray(cfg.data.skills?.config) ? cfg.data.skills.config : []).find((s: ObjectMap) => s.path === skillPath); enabled = entry?.enabled !== false; this.handles.set(id, { file: target, engine, scope: 'user', directory, hash: cfg.hash, slot: skillPath, kind: 'skill' }); }
+        if (kind === 'skill' && engine === 'codex') { const target = this.file(engine, 'user', directory); const cfg = read(target); const skillPath = path.dirname(file); const entry = (Array.isArray(cfg.data.skills?.config) ? cfg.data.skills.config : []).find((s: ObjectMap) => s.path === skillPath); enabled = entry?.enabled !== false; this.handles.set(id, { file: target, engine, scope: 'user', directory, hash: cfg.hash, slot: skillPath, kind: 'skill' }); }
         const origin = at.origin ?? (kind === 'plugin' && engine === 'claude' ? 'claude-plugins' : placeOf(engine, scope)); const description = describe(kind, preview);
-        result.extensions.push({ id, engine, scope, kind, name: name ?? path.basename(path.dirname(file)), path: file, preview, enabled, origin, ...(description ? { description } : {}), ...(at.parent ? { parent: at.parent } : {}), ...(at.note ? { note: at.note } : {}) });
+        result.extensions.push({ id, engine, scope, kind, name: name ?? path.basename(path.dirname(file)), path: file, preview: previews ? preview : '', enabled, origin, ...(description ? { description } : {}), ...(at.parent ? { parent: at.parent } : {}), ...(at.note ? { note: at.note } : {}) });
         return id;
       } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') result.warnings.push(`Cannot inspect ${file}.`); return null; }
     };
@@ -133,7 +162,7 @@ export class ConfigService {
     const plugin = (folder: string, marker: string, engine: CLIEngine, scope: 'user' | 'project', named?: string, origin?: ToolOrigin) => {
       const key = path.resolve(folder).toLowerCase(); if (listed.has(key)) return; listed.add(key);
       let name = named ?? path.basename(folder); if (!named) try { const value = readConfig(path.join(folder, marker, 'plugin.json')).data; if (typeof value.name === 'string' && value.name.trim()) name = value.name.trim().slice(0, 80); } catch { /* Its folder's name. */ }
-      let servers: string[] = []; try { const data = readConfig(path.join(folder, '.mcp.json')).data; servers = Object.keys(object(data.mcpServers ?? data)).slice(0, 20); } catch { /* None. */ }
+      let servers: string[] = []; try { const data = readConfig(path.join(folder, '.mcp.json')).data; servers = Object.keys(object(data.mcpServers ?? data)).slice(0, 20).map((server) => server.slice(0, 60)); } catch { /* None. */ }
       const id = inspect(path.join(folder, marker, 'plugin.json'), engine, scope, 'plugin', name, { origin, ...(servers.length ? { note: `Its MCP servers: ${servers.join(', ')}` } : {}) }); if (!id) return;
       try { for (const child of fs.readdirSync(path.join(folder, 'skills'), { withFileTypes: true }).slice(0, 100)) if (child.isDirectory()) inspect(path.join(folder, 'skills', child.name, 'SKILL.md'), engine, scope, 'skill', child.name, { origin: result.extensions.find((item) => item.id === id)!.origin, parent: id }); } catch { /* No skills. */ }
     };

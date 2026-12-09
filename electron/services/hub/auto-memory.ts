@@ -9,7 +9,7 @@ import type { MemoryNote } from '../../../shared/hub';
 import type { MemoryService } from './memory';
 import { decisions, isItemNote, openItems } from '../../../shared/memory-items';
 import { RETIRED_LESSON_PREFIX } from '../../../shared/bot-learning';
-import { readConfig, updateConfig } from './config';
+import { readConfig, updateConfig, written } from './config';
 import { readOnlyGitOptions } from '../repository/git-safety';
 import { HubError } from '../cli/engine-adapter';
 import { GEMINI_MEMORY_SERVER } from './gemini-plugin';
@@ -174,8 +174,8 @@ export function projectConfigRoot(directory: string) { return gitLocation(direct
 const samePath = (a: string, b: string) => { const norm = (p: string) => { const full = path.resolve(p); return process.platform === 'win32' ? full.toLowerCase() : full; }; return norm(a) === norm(b); };
 const slotOf = (engine: ChatEngine) => engine === 'claude' ? 'mcpServers' : 'mcp_servers';
 const configFile = (engine: ChatEngine, root: string) => engine === 'claude' ? path.join(root, '.mcp.json') : path.join(root, '.codex', 'config.toml');
-/** An entry Trace's own install wrote: a program, then memory-server.js, the memory folder and the key. */
-export const written = (entry: any): entry is { command: string; args: [string, string, string] } => typeof entry?.command === 'string' && Array.isArray(entry.args) && entry.args.length === 3 && entry.args.every((arg: unknown) => typeof arg === 'string') && path.basename(entry.args[0]) === 'memory-server.js';
+/** An entry Trace's own install wrote (config.ts `written`). */
+export { written };
 
 /**
  * The memory server entries a folder's project configuration has, for the Memory panel; `current` says whether one Trace

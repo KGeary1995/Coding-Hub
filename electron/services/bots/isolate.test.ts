@@ -79,5 +79,7 @@ describe('a bot keeps to its own skills and apps', () => {
     extra.setBot(id, { outside: true }); extra.forgetBot(id); expect(extra.outside(id)).toBe(false);
     fs.writeFileSync(path.join(root, 'bots-extra.json'), JSON.stringify({ routines: {}, quiet: null })); expect(extra.outside(id)).toBe(false);
     fs.writeFileSync(path.join(root, 'bots-extra.json'), '{'); expect(extra.outside(id)).toBe(false);
+    // A later Trace's key in an entry is dropped; `outside: false` reads as off.
+    fs.writeFileSync(path.join(root, 'bots-extra.json'), JSON.stringify({ routines: {}, quiet: null, bots: { [id]: { outside: true, later: 1 }, [profile]: { outside: false } } })); expect(extra.outside(id)).toBe(true); expect(extra.outside(profile)).toBe(false);
   });
 });
