@@ -10,7 +10,7 @@ feature like Hermes' Bot Mode and xAI's GrokBot, and chose for the first release
 Messaging apps (Telegram and others) and importing GrokBot or Hermes bots come later. The model below is shaped so both
 fit without a change of format (section 9).
 
-Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`).
+Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`).
 
 ## 1. What the others do, and what Trace takes
 
@@ -336,7 +336,8 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
 - **Bots** (`view: 'bots'`, a tab between Tasks and Projects; `BotsPanel.tsx`): a roster of cards, each with the
   avatar, name and title, engine and model, the last run (when and how it ended), the next run, its state (idle,
   queued, running, waiting for its chat, paused), and **Open chat**, **Pause**, **Settings**, **Runs** and delete; under
-  it, its routines, each with **Run now**, **Edit** and delete. At the top, **Pause all** (the one switch) and **New bot**.
+  it, its routines, each with **Run now**, **Edit** and delete. At the top, **Pause all** (the one switch) and **New bot**,
+  which opens the wizard (section 13); its **Start from scratch** opens the bot settings below.
 - **Bot settings:** name, title, avatar (initial and colour, or an image), engine and model, folder, permission level
   and routine level, budgets, instructions, facts, skills, apps, and delete (its chat channel and memory notes stay).
 - **Choosing in bot settings** (6.1 below).
@@ -509,6 +510,7 @@ task is on the board like any other, so they read and move it as before.
 | Bot chats (system prompt, apps, opening and the hold) | `electron/services/bots/launch.ts`, `main.ts` (`prepareLaunch`, `customLaunch`), `src/runtime/bot-run.ts` | `launch.test.ts`, `src/runtime/bot-run.test.ts` |
 | Choosing a model, skills and apps in bot settings (6.1) | `src/components/BotPickers.tsx`, `shared/bot-pickers.ts`, `modelChoices` in `shared/model-name.ts`, the model check in `store.ts` | `shared/bot-pickers.test.ts`, `shared/model-name.test.ts`, `store.test.ts`, `BotsPanel.test.tsx` |
 | The Bots page | `src/components/BotsPanel.tsx`, `src/styles/bots.css` | `BotsPanel.test.tsx` |
+| Templates and the New bot wizard (section 13) | `shared/bot-templates.ts`, `src/components/BotWizard.tsx`, Run now's `extra` in `service.ts`, `github-origin` in `electron/services/repository/project-setup.ts` | `electron/services/bots/templates.test.ts` (each template against the host's schemas, the answers, the steps), `service.test.ts` (the extra line in a chat, fresh and task run; refused empty or over 500), `project-setup.test.ts`, `BotsPanel.test.tsx` |
 | The phone | `phone/screens.tsx` (`BotsScreen`), `phone/main.ts` (More → Bots), `/api/bots`, `/api/bot-action`, `remoteBots` | `phone.test.ts` |
 | Task routines (scheduled jobs' runs) | `electron/services/bots/service.ts` (`taskRun`), `src/runtime/scheduled-run.ts` | `service.test.ts`, `src/runtime/scheduled-run.test.ts` |
 | Learning from runs (section 12; branch `feat-bot-learning`) | `shared/bot-learning.ts`, `electron/services/bots/learning.ts`, `threats.ts`, `BotService` (`learned`, `chatEvent`, `chatDenied`), `LearnedList` and `SkillOfferEditor` in `BotsPanel.tsx`, `BotLearned` in `phone/screens.tsx` | `shared/bot-learning.test.ts` (parsing, caps, the instruction), `learning.test.ts` (each run kind, the untrusted hold, the 10 cap, screening, undo with a retired note, the skill streak, cap, undo and dismiss), `threats.test.ts` (Hermes' strict pattern tests), `BotsPanel.test.tsx`, `phone/screens.test.tsx`, `phone.test.ts`, `auto-memory.test.ts` |
@@ -544,6 +546,10 @@ task is on the board like any other, so they read and move it as before.
 - Learning from runs (section 12): no routine run has yet ended with real `Lesson:` lines from Claude Code, Codex or a
   task channel; Claude Code's `permission_denials` in `claude -p --output-format json` is read as its SDK documents it,
   not checked against a real denial; the "What it learned" list, the card's skill offer and the phone's list by eye.
+- The wizard (section 13) was driven end to end with the stand-in CLIs only (screenshots at 1366 × 768 and 1920 × 1080):
+  their fresh runs end without an answer, and the stand-in Claude Code refuses to open a chat at Allow edits. No
+  template's first run has been made with real Claude Code, Codex or `gh`, so its instructions and first-run lines are
+  untested against real repositories.
 
 ## 12. Learning from runs
 
@@ -633,3 +639,57 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
 - Learned text is screened before it is saved or shown; text from outside input is saved only once the person approves.
 - Only note titles go into the bot's prompt, as before.
 - A learned skill changes the bot's prompt: the runner's sealed runs are sealed again, as after a settings change.
+
+## 13. Templates and a guided first run
+
+Bots v2, release 1 (the owner approved the plan on 2026-12-09; the later releases are reach-out, Discord one way,
+Discord both ways and handing work between bots). **New bot** opens a wizard (`src/components/BotWizard.tsx`) instead of
+an empty form; **Start from scratch** on its first screen opens the bot settings as before.
+
+### 13.1 The templates
+
+Pure data in `shared/bot-templates.ts`, with `fromTemplate(id, answers)`, which gives the bot and the routines to save
+through the usual `bot-save` and `bot-routine-save` (the host checks them as any other; a test checks each template
+against `botInputSchema` and `routineInputSchema`). Every bot made from one starts on Claude Code (or, when Claude Code
+is switched off or not installed, the first of Codex and Gemini CLI that is), its agent's default model, the chosen
+project folder, **Allow edits** in its chat and **Ask** for its routines, 24 runs a day and 30 minutes a run.
+
+| Template | Routine | Runs | First run (`extra`) |
+|---|---|---|---|
+| PR reviewer | GitHub: a pull request is opened, gets new commits | on its own | review only the most recently updated open pull request |
+| Daily standup | weekdays at 09:00 in your time zone | on its own | sum up yesterday |
+| Issue triager | GitHub: an issue is opened | on its own | triage only the most recently opened issue |
+| Failing checks explainer | GitHub: checks fail on a pull request | in its chat, so a fix asks first | explain the most recent failed run, if there is one |
+| Weekly dependency check | Mondays at 10:00 | on its own | check now, as on a Monday |
+| Assistant | none: its own folder, a chat to talk to | | its chat opens |
+
+The instructions are concrete (`gh pr diff`, `gh issue list --search`, `gh run view --log-failed`, `npm outdated` and
+`npm audit` or the project's equivalent), and every GitHub one says never to push, merge, approve, label, close or
+comment unless the person asks in its chat. A routine whose place the agent lacks runs where it can
+(`templateTarget`): in the chat for a custom agent, as a task for Gemini CLI.
+
+### 13.2 The wizard
+
+At most five screens, each with **Back**, **Next** (off until the screen is complete, with why) and **Cancel**:
+
+1. **What should the bot do?** Six cards, each a title and one line.
+2. **Which project?** This computer's recent projects (Projects' list) or **Choose folder**. For a project Trace lists,
+   its GitHub owner/name is read from its `origin` (`github-origin`, the projects channel; only folders Trace already
+   knows, as for their Git state; any other folder answers none and the repository is typed). A GitHub template checks
+   the GitHub CLI's sign-in from Settings → Accounts' status and says plainly when `gh` is missing or signed out, with
+   **Open Accounts**. The Assistant skips this screen and the next.
+3. **When should it run?** The repository and the events (the template's ticked), or the time (in the person's zone).
+4. **Name and agent:** the name and colour, prefilled, and the agent and model (`BotAgentField` and `BotModelField` from
+   `BotPickers.tsx`, the same as bot settings).
+5. **Check and create:** the bot, agent, folder, when and where it runs, and what it may do. **Create and try it**
+   (the Assistant: **Create and open its chat**) or **Create**. While every bot is paused only **Create** is offered.
+
+**Create and try it** saves the bot and its routine, then makes one **Run now** with the template's first-run line as
+`extra`: at most 500 characters, zod-checked, from the window only (the phone's Run now sends none), added after the
+routine's instruction for that run alone and not fenced (it is the person's, not outside text). It reaches every kind
+of run started from Trace: the chat message, a fresh run's stdin and a task's details; Run now never goes to the runner.
+A run interrupted by a quit is queued again without it. The last screen follows that run (`bot-runs`, read every 3
+seconds and when the bots change): waiting, then answering in its chat (with **Open chat**), running on its own, or a
+task opened; then its answer, and "That's what it will do on its own from now on." with when it runs, or what went
+wrong and that **Run now** on its card tries again.
+
