@@ -825,7 +825,10 @@ or null), with its own strict schema (`electron/services/bots/extra.ts`), writte
 Not in bots.json, whose schema is strict, so a Trace before this one still reads its bots. The window sends the choice
 with `bot-routine-save` (`notify`, outside the routine) and the quiet hours with `bot-quiet-hours`; both are checked
 with zod on the host. A file that cannot be read is left as it is: routines are told **Important things**, there are no
-quiet hours, and a change says it could not be read. A deleted routine's choice goes with it.
+quiet hours, and a change says it could not be read: a routine saved then is saved all the same, and its answer
+says the Tell me choice was not (`warning`), so the editor has its id and a second Save edits it rather than adding
+another. The window sends the choice only when it changed (a new routine's only when it is not Important things). A
+deleted routine's choice goes with it.
 
 ### 14.6 Outside text and the runner
 

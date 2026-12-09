@@ -261,8 +261,11 @@ export class BotService {
     if (request.action === 'bot-routine-save') {
       const saved = this.store.saveRoutine(request.botId, request.routine as never);
       // Its "Tell me" choice changes whether its message asks for a Notify line: sealed again below, with the routine.
-      if (request.notify) { try { this.extra.setNotify(saved.routine.id, request.notify); } catch (error) { this.reseal(request.botId); throw error instanceof HubError ? new HubError(error.code, `The routine was saved, but not its Tell me choice: ${error.message}`) : error; } }
-      this.reseal(request.botId); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}) }; }
+      // Not saved (bots-extra.json unreadable): the routine is, so the answer still carries it, with why, and a second
+      // press of Save edits it rather than adding another (the window sends the choice only when it changed).
+      let warning: string | undefined;
+      if (request.notify) { try { this.extra.setNotify(saved.routine.id, request.notify); } catch (error) { warning = `The routine was saved, but not its Tell me choice: ${error instanceof HubError ? error.message : 'it could not be written.'}`; } }
+      this.reseal(request.botId); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}), ...(warning ? { warning } : {}) }; }
     if (request.action === 'bot-routine-delete') { this.dropQueued((item) => item.routineId === request.routineId, 'Skipped: its routine was deleted.'); this.store.deleteRoutine(request.botId, request.routineId); this.extra.forget([request.routineId]); this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-secret') return { ...this.data(), secret: { routineId: request.routineId, secret: this.store.newSecret(request.botId, request.routineId), path: webhookPath(request.routineId) } };
     // Run now: a person's choice, so a paused routine or bot runs too; the one switch still holds everything.

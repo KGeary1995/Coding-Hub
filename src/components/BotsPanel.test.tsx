@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, SkillOfferEditor, triggerWords } from './BotsPanel';
+import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, routineSave, SkillOfferEditor, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
@@ -40,6 +40,15 @@ describe('the Bots page', () => {
     expect([...select.matchAll(/<option[^>]*>([^<]*)</g)].map((match) => match[1])).toEqual(['Important things', 'Every run', 'Never']); expect(NEW_ROUTINE().notify).toBe('important');
     expect(editor('important')).toContain('when a run flags something for you, fails, is blocked or had an approval declined');
     expect(editor('always')).toContain('Each run’s summary'); expect(editor('never')).toContain('its runs are only on this page');
+  });
+
+  it('sends a routine’s Tell me choice only when it changed, and a new routine’s only when it is not the default', () => {
+    const id = '44444444-4444-4444-8444-444444444444'; const bot = '55555555-5555-4555-8555-555555555555';
+    expect(routineSave(bot, NEW_ROUTINE(), 'claude')).not.toHaveProperty('notify'); expect(routineSave(bot, { ...NEW_ROUTINE(), notify: 'always' }, 'claude')).toMatchObject({ notify: 'always' });
+    const opened = { ...NEW_ROUTINE(), id, notify: 'always' as const, notifyWas: 'always' as const };
+    expect(routineSave(bot, opened, 'claude')).not.toHaveProperty('notify'); expect(routineSave(bot, { ...opened, notify: 'important' }, 'claude')).toMatchObject({ action: 'bot-routine-save', botId: bot, notify: 'important', routine: { id } });
+    // A place the agent lacks becomes the first it has.
+    expect(routineSave(bot, { ...NEW_ROUTINE(), target: 'fresh' }, 'gemini').routine.target).toBe('task');
   });
 
   it('shows a webhook routine’s address on this computer, and why it is not taken there', () => {

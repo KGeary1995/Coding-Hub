@@ -458,6 +458,17 @@ describe('bots reaching the person (docs/bots.md, section 14)', () => {
     await expect(service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput(), notify: 'loud' })).rejects.toThrow();
   });
 
+  it('saves a routine whose Tell me choice cannot be kept (bots-extra.json unreadable) once, with why, and its id', async () => {
+    const { service } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const file = path.join((service as unknown as { extra: { root: string } }).extra.root, 'bots-extra.json'); fs.writeFileSync(file, '{ broken');
+    const saved = await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput(), notify: 'always' }) as BotSaved;
+    expect(saved.warning).toMatch(/^The routine was saved, but not its Tell me choice: bots-extra\.json could not be read/); expect(saved.bots[0].routines).toHaveLength(1);
+    // The editor now has its id: saving again edits it.
+    const again = await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ name: 'Renamed' }), id: saved.bots[0].routines[0].id } }) as BotSaved;
+    expect(again.bots[0].routines.map((item) => item.name)).toEqual(['Renamed']); expect(again.warning).toBeUndefined(); expect(fs.readFileSync(file, 'utf8')).toBe('{ broken');
+  });
+
   it('marks what a runner’s run told with when it ran while Trace was closed', async () => {
     const { service, clock, runner, runnerOn, phone } = setup('2026-12-07T12:00:00Z'); runnerOn();
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

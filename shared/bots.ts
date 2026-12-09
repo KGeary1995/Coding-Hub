@@ -77,7 +77,8 @@ export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: 
   /** Where webhooks are taken on this computer (`url`, while some routine has one), or why not. */
   webhook?: { url: string | null; error: string | null } }
 /** What a save of a webhook routine answers once: its secret (docs/bots.md, section 5.3). */
-export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string } }
+export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string };
+  /** Saved, but something beside it was not (a routine's Tell me choice): said to the person. */ warning?: string }
 
 export type BotRequest =
   | { action: 'bot-list' }

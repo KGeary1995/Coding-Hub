@@ -42,14 +42,20 @@ export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'ava
 type BotForm = BotInput & { factsText: string };
 export const NEW_BOT = (): BotForm => ({ name: '', title: '', avatar: { kind: 'initial', color: BOT_COLORS[0] }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], factsText: '', skills: [], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } });
 type RoutineForm = { id?: string; name: string; instruction: string; kind: 'schedule' | 'github' | 'webhook'; pick: CronPick | null; cron: string; timezone: string; repos: string; events: GitHubEvent[]; target: RoutineTarget; paused: boolean;
-  /** Its "Tell me" choice (bots-extra.json, docs/bots.md section 14). */ notify: NotifyPolicy;
+  /** Its "Tell me" choice (bots-extra.json, docs/bots.md section 14), and the one it had when opened (sent only when changed). */ notify: NotifyPolicy; notifyWas?: NotifyPolicy;
   /** It had a template's read-only commands when opened (shared/bot-templates.ts `routineAllowance`). */ allowed?: boolean };
 export const NEW_ROUTINE = (): RoutineForm => ({ name: '', instruction: '', kind: 'schedule', pick: { kind: 'weekdays', time: '08:00' }, cron: '0 8 * * 1-5', timezone: localZone(), repos: '', events: ['checks-failed'], target: 'chat', paused: false, notify: DEFAULT_NOTIFY });
-const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY): RoutineForm => ({ ...NEW_ROUTINE(), notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
+const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY): RoutineForm => ({ ...NEW_ROUTINE(), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
 const routineInput = (form: RoutineForm): RoutineInput => ({ ...(form.id ? { id: form.id } : {}), name: form.name, instruction: form.instruction, target: form.target, paused: form.paused,
   trigger: form.kind === 'schedule' ? { kind: 'schedule', cron: form.pick ? cronOf(form.pick) : form.cron.trim(), timezone: form.timezone.trim() } : form.kind === 'github' ? { kind: 'github', repos: form.repos.split(/[\s,]+/).filter(Boolean), events: form.events } : { kind: 'webhook' } });
+
+/**
+ * A routine's save: in a place its agent can run it, and its Tell me choice only when it changed (a new routine's only when
+ * it is not the default), so bots-extra.json is written only for a real change (docs/bots.md, section 14.5).
+ */
+export const routineSave = (botId: string, form: RoutineForm, engine: BotEngine['engine']) => ({ action: 'bot-routine-save' as const, botId, routine: routineInput({ ...form, target: routineTargets(engine).includes(form.target) ? form.target : routineTargets(engine)[0] }), ...(form.notify !== (form.notifyWas ?? DEFAULT_NOTIFY) ? { notify: form.notify } : {}) });
 
 /**
  * Bots (docs/bots.md): named bots, each with a permanent chat, and their routines. The host keeps the bots, the clock and
@@ -83,7 +89,7 @@ export function BotsPanel() {
   const chatAgents = agents.filter((agent) => agent.active && agent.definition?.acp);
   // Only the fields a bot is saved with: a bot opened from the roster also carries its routines, state and next run.
   const saveBot = () => { if (!bot) return; const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText } = bot; void act({ action: 'bot-save', bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) } }, () => setBot(null)); };
-  const saveRoutine = () => { if (!routine) return; void act({ action: 'bot-routine-save', botId: routine.botId, routine: routineInput({ ...routine.form, target: routineTargets(routine.engine).includes(routine.form.target) ? routine.form.target : routineTargets(routine.engine)[0] }), notify: routine.form.notify }, (value) => { setRoutine(null); if (value.secret) setSecret(value.secret); }); };
+  const saveRoutine = () => { if (!routine) return; void act(routineSave(routine.botId, routine.form, routine.engine), (value) => { setRoutine(null); if (value.secret) setSecret(value.secret); if (value.warning) setError(value.warning); }); };
   const open = (view: BotView) => { setError(''); void openBotChat(view).then((why) => { if (why) setError(why); }); };
   const history = (view: BotView) => workbench<BotRun[]>({ action: 'bot-runs', botId: view.id }).then((list) => setRuns({ bot: view, runs: list })).catch((e: Error) => setError(e.message));
 
