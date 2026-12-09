@@ -58,8 +58,10 @@ Getting around:
 
 | Menu | What's in it |
 |---|---|
-| Tabs | **Workspace** (the channels), **Changes** (Git review), **Tasks**, **Projects** |
-| **Insight** | Usage, Session history, Files, and **More tools** (AI coaching, Verification profiles) |
+| Tabs | **Workspace** (the channels), **Changes** (Git review), **Files**, **Tasks**, **Bots** |
+| **Activity** | Usage and Session history (with Show advanced tools, AI coaching and Verification profiles) |
+| **Project menu** | Other projects with channels, Change project, and **Manage projects** (the Projects page) |
+| **Search or run a command** | Actions, channels, files and notes (Ctrl+Shift+P); Ctrl+Shift+F searches files, and **Search files and context** opens the Search page |
 | **Settings** | One list in three groups. Agents: Agents (a card for each agent, what they may do, Add an agent), Accounts, Memory and rules, Tools (MCP servers, Skills & plugins, VS Code, event hooks), Tasks and checks. Trace: Phone and computers, Alerts and budget, Appearance and keyboard, Starting and quitting. This computer: Updates and support, Backup and data. Every setting saves as you change it. |
 
 ## Use Trace from your phone
@@ -82,7 +84,7 @@ A paired phone can read and type into running channels and nothing else. Remove 
 2. Within a minute, each appears on the other under **Settings → Other computers**.
 3. On the computer you want to reach, click **Show link code**. On the other, type that code next to its name and click **Link**.
 
-The linked computer gets its own tab next to **Projects**, showing its channels live: type into them, answer prompts, and **Start**, **Stop**, **Restart** or **Interrupt** them. Link in both directions to do the same the other way. Running channels and sign-ins stay on the computer that runs them.
+The linked computer gets a button at the right of the top bar (a green dot while connected) that opens its own tab, showing its channels live: type into them, answer prompts, and **Start**, **Stop**, **Restart** or **Interrupt** them. Link in both directions to do the same the other way. Running channels and sign-ins stay on the computer that runs them.
 
 **One phone app for every computer:** pair your phone with one computer. Its channel list then shows every linked computer's channels too, with a switcher to show one computer at a time. If that computer is off, the app still opens and connects straight to your other computer, and switches back by itself. Alerts come from the computer you added the app from.
 

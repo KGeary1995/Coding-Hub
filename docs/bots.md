@@ -340,7 +340,7 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
 
 ## 6. The UI
 
-- **Bots** (`view: 'bots'`, a tab between Tasks and Projects; `BotsPanel.tsx`): a roster of cards, each with the
+- **Bots** (`view: 'bots'`, a tab after Tasks; `BotsPanel.tsx`): a roster of cards, each with the
   avatar, name and title, engine and model, the last run (when and how it ended), the next run, its state (idle,
   queued, running, waiting for its chat, paused), and **Open chat**, **Pause**, **Settings**, **Runs** and delete; under
   it, its routines, each with **Run now**, **Edit** and delete. At the top, **Pause all** (the one switch) and **New bot**,

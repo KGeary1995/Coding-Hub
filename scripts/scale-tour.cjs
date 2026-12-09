@@ -12,7 +12,7 @@ const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, openSettings, addChannel, startTable, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, startTable, tileControl, arrange } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { TEST_HIDDEN } = require('./lib/no-drive.cjs');
 const { makeProject, installFixtures } = require('./lib/tour-project.cjs');
@@ -111,7 +111,7 @@ function measure() {
         await addChannel(page, 'Terminal'); await startTable(page, 'Round Table');
         const box = tile(4).getByPlaceholder(/^Message /); await box.fill('What does greet() return for an empty name?', { timeout: 30_000 }); await page.keyboard.press('Enter');
         await tile(4).getByText('You said:', { exact: false }).first().waitFor({ timeout: 20_000 });
-        await page.getByRole('button', { name: 'Arrange in grid', exact: true }).click();
+        await arrange(page, 'Grid');
       });
       await step('grid4', () => each((screen) => shot(screen, 'grid4')));
       await step('single', async () => { await (await tileControl(tile(1), 'Isolate channel 1')).click(); await each((screen) => shot(screen, 'single')); await (await tileControl(tile(1), 'Restore grid')).click(); });
@@ -130,7 +130,7 @@ function measure() {
         // A Round Table's hidden partner takes a channel too: Terminals are added until + Channel is full.
         await openView(page, 'Workspace'); const add = page.getByRole('button', { name: 'New channel', exact: true });
         while (await add.isEnabled()) { const count = await page.locator('.session-tile').count(); await addChannel(page, 'Terminal'); await page.waitForFunction((before) => document.querySelectorAll('.session-tile').length > before, count); }
-        await page.getByRole('button', { name: 'Arrange in grid', exact: true }).click();
+        await arrange(page, 'Grid');
         await each((screen) => shot(screen, 'grid8'));
       });
     } finally {

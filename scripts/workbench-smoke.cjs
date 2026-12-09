@@ -32,7 +32,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await (await tileControl(page, 'Engine settings for channel 1')).click();
     assert.equal(await page.locator('.tr-empty').count(), 0);
     await page.evaluate(() => localStorage.removeItem('coding-hub-setup-complete'));
-    await page.getByRole('button', { name: 'Projects', exact: true }).click();
+    await openView(page, 'Projects');
     await page.getByRole('button', { name: 'Workspace', exact: true }).click();
     await page.waitForFunction(() => localStorage.getItem('coding-hub-setup-complete') === 'true');
     assert.equal(await page.locator('.tr-empty').count(), 0, 'An independent repository also completes project setup');
