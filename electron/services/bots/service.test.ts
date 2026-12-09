@@ -739,6 +739,18 @@ describe('bot-to-bot hand-off', () => {
     expect(env.service.data().bots.find((item) => item.id === target.id)!.handoff).toBeUndefined();
   });
 
+  it('does not take a waiting job up again after a quit once the receiver no longer takes jobs from outside text', async () => {
+    const env = setup(); const { sender, target } = await pair(env, { target: 'chat', acceptsOutside: true });
+    const hook = (await env.service.execute({ action: 'bot-routine-save', botId: sender.id, routine: routineInput({ name: 'Hook', trigger: { kind: 'webhook' } }) }) as BotData).bots.find((item) => item.id === sender.id)!.routines.find((item) => item.name === 'Hook')!;
+    await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: hook.id });
+    env.held('held'); await reply(env, sender.chatSessionId, 'Handoff: Reviewer: Check PR #6.');
+    const waiting = env.service.store.runs(target.id).at(-1)!; expect(waiting.result).toBe('queued');
+    await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Reviewer' }), id: target.id }, handoff: { acceptsFrom: [sender.id], instruction: 'Review what it names.', target: 'chat', paused: false, acceptsOutside: false } });
+    const again = new BotService(env.root, env.host, () => env.clock.now); again.start(); again.stop(); await flush();
+    const runs = again.store.runs(target.id); expect(runs.find((item) => item.id === waiting.id)).toMatchObject({ result: 'skipped', note: 'Interrupted: Trace quit before it ran.' });
+    expect(runs.filter((item) => item.result === 'queued')).toEqual([]);
+  });
+
   it('takes a waiting job up again after a quit, as the same hand-off', async () => {
     const env = setup(); const { sender, target, routine } = await pair(env, { target: 'chat' });
     await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id });

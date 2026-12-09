@@ -360,7 +360,8 @@ export class BotService {
   receiversOf(sender: Bot): Bot[] { let bots: Bot[]; try { bots = this.store.bots(); } catch { return []; } return bots.filter((bot) => { if (bot.id === sender.id || bot.paused || bot.engine.engine === 'gemini') return false; const settings = this.extra.handoff(bot.id); return Boolean(settings && !settings.paused && settings.acceptsFrom.includes(sender.id)); }); }
   /** A hand-off from the log as the receiver's run takes it again (after a quit), while the receiver still takes jobs from that bot. */
   private handoffContext(bot: Bot, sent: HandoffEntry): HandoffContext | undefined {
-    const settings = this.extra.handoff(bot.id); if (!settings || settings.paused || !settings.acceptsFrom.includes(sent.from)) return undefined;
+    // Every check a new hand-off gets that its settings decide: it takes jobs from that bot, is not paused, and takes a job from outside text only when it says so.
+    const settings = this.extra.handoff(bot.id); if (!settings || settings.paused || bot.paused || bot.engine.engine === 'gemini' || !settings.acceptsFrom.includes(sent.from) || sent.untrusted && !settings.acceptsOutside) return undefined;
     let fromName = 'another bot'; try { fromName = this.store.bot(sent.from).name; } catch { /* Deleted since: still its job. */ }
     return { chain: sent.chain, step: sent.step, from: sent.from, fromName, untrusted: sent.untrusted };
   }
