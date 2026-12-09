@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { WebhookPayload } from '../../../shared/bot-webhook';
+import { maskedUrl } from '../../../shared/bot-webhook';
 import { addressKind, checkUrl, resolveAddress, sendWebhook, WebhookSecrets } from './send';
 import { signatureMatches } from './webhook';
 import { allowed } from '../workbench/backups';
@@ -93,6 +94,13 @@ describe('sending a bot’s results', () => {
   });
 });
 
+describe('a web address as Trace shows it', () => {
+  it('is its origin and a masked path, never the path or query', () => {
+    expect(maskedUrl('https://hooks.slack.com/services/T1/B2/XYZ')).toBe('https://hooks.slack.com/…/•••'); expect(maskedUrl('https://discord.com/api/webhooks/1/abc')).toBe('https://discord.com/…/•••');
+    expect(maskedUrl('https://example.com/?key=1')).toBe('https://example.com/…/•••'); expect(maskedUrl('https://example.com/')).toBe('https://example.com'); expect(maskedUrl('http://localhost:8080')).toBe('http://localhost:8080'); expect(maskedUrl('nonsense')).toBe('•••');
+  });
+});
+
 describe('signing secrets', () => {
   it('are kept only encrypted, apart from bots.json and bots-extra.json, never in backups, and refused without encryption', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-send-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -101,7 +109,9 @@ describe('signing secrets', () => {
     const secret = secrets.create(id); expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/); expect(secrets.secret(id)).toBe(secret); expect(secrets.has(id)).toBe(true);
     const file = fs.readFileSync(path.join(root, 'bot-send-secrets.json'), 'utf8'); expect(file).not.toContain(secret);
     expect(allowed('bot-send-secrets.json', true)).toBe(false); expect(allowed('bots-extra.json', true)).toBe(false);
-    expect(secrets.create(id)).not.toBe(secret); secrets.drop([id]); expect(secrets.secret(id)).toBeNull();
+    // The address too: encrypted beside the secret.
+    secrets.setUrl(id, 'https://hooks.slack.com/services/T1/B2/SECRETPART'); expect(secrets.url(id)).toBe('https://hooks.slack.com/services/T1/B2/SECRETPART'); expect(fs.readFileSync(path.join(root, 'bot-send-secrets.json'), 'utf8')).not.toContain('SECRETPART');
+    expect(secrets.create(id)).not.toBe(secret); secrets.drop([id]); expect(secrets.secret(id)).toBeNull(); expect(secrets.url(id)).toBeNull();
     expect(() => new WebhookSecrets(root, { ...cipher, available: () => false }).create(id)).toThrow(/cannot encrypt secrets/); expect(() => new WebhookSecrets(root).create(id)).toThrow(/cannot encrypt/);
   });
 });

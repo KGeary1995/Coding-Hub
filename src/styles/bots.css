@@ -67,3 +67,8 @@
 .bot-handoff-pause { align-self: end; min-height: 32px; }
 /* A web address's hint (BotLinks.tsx, docs/bots.md section 17): a header name is not broken across lines. */
 .bot-send code { white-space: nowrap; }
+/* A saved web address shows masked (its start only), with Replace address and Remove beside it. */
+.bot-send-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.bot-send-saved code { overflow-wrap: anywhere; }
+.bot-send-label { flex-basis: 100%; font: var(--tr-t-small); color: var(--tr-fg-muted); }
+.bot-send-keep { align-self: flex-start; }

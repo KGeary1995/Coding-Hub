@@ -1131,8 +1131,18 @@ also sends its results to a web address the person sets, signed so the program t
 - **Where:** the routine editor's **Also send results to**, and a bot's **Send results to a web address** (its default:
   each of its routines without an address of its own, and its jobs from other bots, use it; a routine's own replaces it).
   `BotSendField`, `src/components/BotLinks.tsx`. Kept in `bots-extra.json` as `webhooks: { routines: { <id>: dest },
-  bots: { <id>: dest } }`, each `{ id, url, send, local }` (section 14.5), sent with `bot-routine-save` / `bot-save` only
+  bots: { <id>: dest } }`, each `{ id, shown, send, local }` (section 14.5), sent with `bot-routine-save` / `bot-save` only
   when changed, zod-checked on the host; deleting a routine or bot removes its address and secret.
+- **The address is a secret too** (1.68.0 review): Slack's and Discord's incoming webhook addresses carry their key in the
+  path. The address itself is kept only encrypted, beside the signing secret in `bot-send-secrets.json` (`urls`); the
+  window gets only `shown`, the origin and a masked path (`maskedUrl`: `https://hooks.slack.com/…/•••`), which is also what
+  the editor, the secret's card, the fallback hint and run notes say. A saved address shows masked with **Replace
+  address** (a box for a new one, **Keep the saved address** to go back) and **Remove**; a save with no new address sends
+  only the choices (`{ send, local }`), and the host checks the saved address again with them. An address saved before
+  1.68.0 (plain in `bots-extra.json`) is encrypted into the secrets file and masked when Trace starts, while the system can
+  encrypt; otherwise it stays as it was and still works (shown masked). `bots-extra.json` and the secrets file do not sync:
+  device sync's documents are the shared rules, the settings (`preferences.json`), project templates, agent definitions,
+  the projects list, usage and computers' addresses (`electron/services/hub/device-sync.ts`), none of them a bot file.
 - **What to send** (`send`): **Important things** or **Every run**, read exactly as Tell me reads them (`notifyMessage`,
   section 14.1), but chosen apart: an address gets what its own choice says whatever Tell me says (Never included).
 - **The text:** as the person's alert (`noteBody`), but up to 4,000 characters: Trace's rule sentence and the run's own
@@ -1172,8 +1182,8 @@ and **Send a test** shows that at once.
 - **Tries:** 10 s each, at most 3, after 1 s and 4 s, on no answer, a failed connection, a 5xx or a 429. A redirect is
   not followed (wherever it points: it fails, saying to use the address it points to); any other answer is not tried
   again. The answer's body is never read (the response is destroyed at its status).
-- **Its record:** the run's note gets ` Sent to <host>.`, ` Not sent to <host>: <why> (<n> tries).`, ` Not sent to <host>:
-  it had 60 this hour.` or ` Not sent to <host> again: an earlier run said the same.`
+- **Its record:** the run's note gets ` Sent to <address, masked>.`, ` Not sent to <address>: <why> (<n> tries).`, ` Not
+  sent to <address>: it had 60 this hour.` or ` Not sent to <address> again: an earlier run said the same.`
 
 ### 17.4 A sink of BotNotifier: dedupe and caps, never quiet hours
 
@@ -1204,5 +1214,4 @@ and says what came back ("Sent: it answered HTTP 200.", or why not).
 
 - A real receiver (a Slack or Discord incoming webhook, n8n, a small server) from the running app; the tests use a real
   HTTP server on 127.0.0.1 (`send.test.ts`) and a stand-in sender (`service.test.ts`). An https address was not sent to
-  in a test. A web address's own URL can be a secret (Slack's and Discord's are): it is kept plain in `bots-extra.json`,
-  shown in the editor, and kept off the phone.
+  in a test.

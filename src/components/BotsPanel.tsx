@@ -13,8 +13,8 @@ import { BotWizard } from './BotWizard';
 import { commandList, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
 import { HANDOFF_ROUTINE, type HandoffSettings } from '../../shared/bot-handoff';
-import { BotHandoffField, BotSendField } from './BotLinks';
-import type { WebhookInput } from '../../shared/bot-webhook';
+import { BotHandoffField, BotSendField, type HookValue } from './BotLinks';
+import type { WebhookInput, WebhookView } from '../../shared/bot-webhook';
 
 const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
 const ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2 };
@@ -47,12 +47,17 @@ type BotForm = BotInput & { factsText: string;
   /** A Claude Code bot's account profile ('' the default login), and what it was when opened (sent only when changed). */ profile?: string; profileWas?: string;
   /** Which bots may hand it work (bots-extra.json, docs/bots.md section 16), and what it was when opened, as JSON (sent only when changed). */ handoff?: HandoffSettings | null; handoffWas?: string } & HookForm;
 /** A web address results also go to (docs/bots.md, section 17), and what it was when opened, as JSON (sent only when changed). */
-type HookForm = { webhook?: WebhookInput | null; webhookWas?: string };
+type HookForm = { webhook?: HookValue | null; webhookWas?: string };
 /** The address's change for a save, or nothing when it is as it was (an empty address is none). */
-const hookChange = (form: HookForm) => { const webhook = form.webhook?.url.trim() ? form.webhook : null; return JSON.stringify(webhook) !== (form.webhookWas ?? 'null') ? { webhook } : {}; };
-const hookOf = (hook: WebhookInput | undefined): HookForm => { const webhook = hook ? { url: hook.url, send: hook.send, local: hook.local } : null; return { webhook, webhookWas: JSON.stringify(webhook) }; };
+const hookChange = (form: HookForm): { webhook?: WebhookInput | null } => {
+  const value = form.webhook ?? null; const was = form.webhookWas ?? 'null'; if (JSON.stringify(value) === was) return {};
+  // A new address goes as written; none written keeps the saved one (only its choices change); nothing at all is none.
+  const webhook = !value ? null : value.url.trim() ? { url: value.url.trim(), send: value.send, local: value.local } : value.shown ? { send: value.send, local: value.local } : null;
+  return webhook === null && was === 'null' ? {} : { webhook };
+};
+const hookOf = (hook: WebhookView | undefined): { webhook: HookValue | null; webhookWas: string } => { const webhook = hook ? { url: '', send: hook.send, local: hook.local, shown: hook.shown } : null; return { webhook, webhookWas: JSON.stringify(webhook) }; };
 /** Whether the form's address is the one saved (a test and a new secret go to that one). */
-const hookSaved = (form: HookForm & { id?: string }) => Boolean(form.id && form.webhook?.url.trim() && JSON.stringify(form.webhook) === form.webhookWas);
+const hookSaved = (form: HookForm & { id?: string }) => Boolean(form.id && form.webhook?.shown && !form.webhook.url.trim() && JSON.stringify(form.webhook) === form.webhookWas);
 export const NEW_BOT = (): BotForm => ({ name: '', title: '', avatar: { kind: 'initial', color: BOT_COLORS[0] }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], factsText: '', skills: [], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } });
 type RoutineForm = { id?: string; name: string; instruction: string; kind: 'schedule' | 'github' | 'webhook'; pick: CronPick | null; cron: string; timezone: string; repos: string; events: GitHubEvent[]; target: RoutineTarget; paused: boolean;
   /** Its "Tell me" choice (bots-extra.json, docs/bots.md section 14), and the one it had when opened (sent only when changed). */ notify: NotifyPolicy; notifyWas?: NotifyPolicy;
@@ -61,7 +66,7 @@ export const NEW_ROUTINE = (): RoutineForm => ({ name: '', instruction: '', kind
 /** A saved bot as its settings form: only the settings, with what each extra choice was when opened. */
 export const botForm = (view: BotView): BotForm => { const handoff: HandoffSettings | null = view.handoff ? { acceptsFrom: view.handoff.acceptsFrom, instruction: view.handoff.instruction, target: view.handoff.target, paused: view.handoff.paused, ...(view.handoff.acceptsOutside ? { acceptsOutside: true } : {}) } : null;
   return { ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '', handoff, handoffWas: JSON.stringify(handoff), ...hookOf(view.webhook) }; };
-const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY, hook?: WebhookInput): RoutineForm => ({ ...NEW_ROUTINE(), ...hookOf(hook), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
+const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY, hook?: WebhookView): RoutineForm => ({ ...NEW_ROUTINE(), ...hookOf(hook), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
 const routineInput = (form: RoutineForm): RoutineInput => ({ ...(form.id ? { id: form.id } : {}), name: form.name, instruction: form.instruction, target: form.target, paused: form.paused,
@@ -147,7 +152,7 @@ export function BotsPanel() {
       onDismiss={(item) => void learn(item.status === 'offered' ? { action: 'bot-skill-dismiss', botId: learned.botId, routineId: item.routineId } : { action: 'bot-learning-dismiss', botId: learned.botId, id: item.id })}
       onReview={(item) => { if (item.skill) review({ id: learned.botId, name: bot.name }, item.routineId, item.routine, item.skill); }} />}
     {routine && <RoutineEditor form={routine.form} engine={routine.engine} hook={data.webhook} setForm={(form) => setRoutine({ ...routine, form })} busy={busy} onSave={saveRoutine} onCancel={() => setRoutine(null)}
-      fallback={data.bots.find((item) => item.id === routine.botId)?.webhook?.url} onTest={() => routine.form.id ? hookTest(routine.botId, routine.form.id) : Promise.resolve(null)} onSecret={() => { if (routine.form.id) hookSecret(routine.botId, routine.form.id); }} />}
+      fallback={data.bots.find((item) => item.id === routine.botId)?.webhook?.shown} onTest={() => routine.form.id ? hookTest(routine.botId, routine.form.id) : Promise.resolve(null)} onSecret={() => { if (routine.form.id) hookSecret(routine.botId, routine.form.id); }} />}
     {!data.bots.length && !bot && !wizard && <p className="ui-hint">No bots yet. A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning.</p>}
     <div className="bots-roster">{data.bots.map((view) => <article key={view.id} className="ui-card bot-card" aria-label={view.name}>
       <div className="bot-card-head"><BotAvatar bot={view} /><div className="bot-card-name"><strong>{view.name}</strong>{view.title && <small>{view.title}</small>}

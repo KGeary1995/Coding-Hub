@@ -109,7 +109,7 @@ export async function sendWebhook(destination: { url: string; local: boolean }, 
 }
 
 const SECRETS = 'bot-send-secrets.json';
-const secretsSchema = z.object({ secrets: z.record(z.uuid(), z.string().min(1).max(16384)) }).strict();
+const secretsSchema = z.object({ secrets: z.record(z.uuid(), z.string().min(1).max(16384)), urls: z.record(z.uuid(), z.string().min(1).max(16384)).default({}) }).strict();
 /**
  * Each destination's signing secret, only as the system encrypts it (DPAPI on Windows, the Keychain on a Mac: Electron's
  * safeStorage, as for screen-sharing passwords), in `bot-send-secrets.json`: never in bots.json or bots-extra.json, never
@@ -117,14 +117,17 @@ const secretsSchema = z.object({ secrets: z.record(z.uuid(), z.string().min(1).m
  */
 export class WebhookSecrets {
   constructor(private root: string, private cipher?: SecretCipher) {}
-  private all() { return load(this.root, SECRETS, secretsSchema, { secrets: {} }).secrets; }
+  private file() { return load(this.root, SECRETS, secretsSchema, { secrets: {}, urls: {} }); }
+  private all() { return this.file().secrets; }
+  private ready(): SecretCipher { if (!this.cipher?.available()) throw new HubError('WEBHOOK_SECRET', 'This computer cannot encrypt secrets (its keychain or credential store is not available), so Trace cannot keep a signing secret for a web address here.'); return this.cipher; }
   /** A new secret for a destination, replacing its old one; the only time it is given out. */
-  create(id: string): string {
-    if (!this.cipher?.available()) throw new HubError('WEBHOOK_SECRET', 'This computer cannot encrypt secrets (its keychain or credential store is not available), so Trace cannot keep a signing secret for a web address here.');
-    const secret = randomBytes(32).toString('base64url'); save(this.root, SECRETS, { secrets: { ...this.all(), [id]: this.cipher.encrypt(secret) } }); return secret;
-  }
+  create(id: string): string { const cipher = this.ready(); const secret = randomBytes(32).toString('base64url'); const file = this.file(); save(this.root, SECRETS, { ...file, secrets: { ...file.secrets, [id]: cipher.encrypt(secret) } }); return secret; }
   /** The secret a request is signed with, or null (none, or it cannot be decrypted here: make a new one). */
   secret(id: string): string | null { try { const sealed = this.all()[id]; return sealed && this.cipher?.available() ? this.cipher.decrypt(sealed) : null; } catch { return null; } }
   has(id: string): boolean { try { return id in this.all(); } catch { return false; } }
-  drop(ids: string[]) { try { const all = this.all(); if (!ids.some((id) => id in all)) return; for (const id of ids) delete all[id]; save(this.root, SECRETS, { secrets: all }); } catch { /* A stray secret is never used. */ } }
+  /** A destination's address, encrypted as its secret is: an address can be a secret itself (Slack's, Discord's). */
+  setUrl(id: string, url: string) { const cipher = this.ready(); const file = this.file(); save(this.root, SECRETS, { ...file, urls: { ...file.urls, [id]: cipher.encrypt(url) } }); }
+  /** A destination's address, or null (none, or it cannot be decrypted here: replace it). */
+  url(id: string): string | null { try { const sealed = this.file().urls[id]; return sealed && this.cipher?.available() ? this.cipher.decrypt(sealed) : null; } catch { return null; } }
+  drop(ids: string[]) { try { const file = this.file(); if (!ids.some((id) => id in file.secrets || id in file.urls)) return; for (const id of ids) { delete file.secrets[id]; delete file.urls[id]; } save(this.root, SECRETS, file); } catch { /* A stray secret is never used. */ } }
 }

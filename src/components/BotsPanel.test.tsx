@@ -181,16 +181,20 @@ describe('the Bots page', () => {
     const empty = field(null, false, 'https://hooks.example.com/all'); expect(empty).toContain('https only. http only to this computer'); expect(empty).not.toContain('What to send'); expect(empty).toContain('its results go to the bot’s address, https://hooks.example.com/all');
     const written = field({ url: 'https://hooks.example.com/x', send: 'always', local: false }); expect(written).toContain('Allow a local network address'); expect(written).not.toContain('Send a test');
     expect([...written.match(/what to send"[\s\S]*?<\/select>/)![0].matchAll(/<option[^>]*>([^<]*)</g)].map((match) => match[1])).toEqual(['Important things', 'Every run']);
-    expect(field({ url: 'https://hooks.example.com/x', send: 'always', local: false }, true)).toMatch(/Send a test[\s\S]*New secret/);
+    // A saved address shows masked, with Replace address and Remove, and no box holding it.
+    const saved = field({ url: '', send: 'always', local: false, shown: 'https://hooks.slack.com/…/•••' }, true);
+    expect(saved).toContain('https://hooks.slack.com/…/•••'); expect(saved).toMatch(/Replace address[\s\S]*Remove/); expect(saved).not.toContain('type="url"'); expect(saved).toMatch(/Send a test[\s\S]*New secret/);
   });
 
   it('sends a web address only when it changed, and an emptied one as none', () => {
-    const bot = '55555555-5555-4555-8555-555555555555'; const hook = { url: 'https://hooks.example.com/x', send: 'important' as const, local: false };
+    const bot = '55555555-5555-4555-8555-555555555555'; const hook = { url: '', send: 'important' as const, local: false, shown: 'https://hooks.example.com/…/•••' };
     const opened = { ...NEW_ROUTINE(), id: '44444444-4444-4444-8444-444444444444', webhook: hook, webhookWas: JSON.stringify(hook) };
     expect(routineSave(bot, opened, 'claude')).not.toHaveProperty('webhook'); expect(routineSave(bot, { ...opened, webhook: null }, 'claude')).toMatchObject({ webhook: null });
-    expect(routineSave(bot, { ...opened, webhook: { ...hook, send: 'always' } }, 'claude')).toMatchObject({ webhook: { send: 'always' } });
-    expect(routineSave(bot, { ...NEW_ROUTINE(), webhook: { ...hook, url: '  ' } }, 'claude')).not.toHaveProperty('webhook');
-    const view = { ...NEW_BOT(), id: bot, routines: [], webhook: hook } as unknown as BotView; expect(botSave(botForm(view))).not.toHaveProperty('webhook');
+    // A choice changed keeps the saved address (none sent); a replaced one sends the new address.
+    expect(routineSave(bot, { ...opened, webhook: { ...hook, send: 'always' } }, 'claude').webhook).toEqual({ send: 'always', local: false });
+    expect(routineSave(bot, { ...opened, webhook: { ...hook, url: ' https://new.example.com/x ' } }, 'claude').webhook).toEqual({ url: 'https://new.example.com/x', send: 'important', local: false });
+    expect(routineSave(bot, { ...NEW_ROUTINE(), webhook: { url: '  ', send: 'important', local: false } }, 'claude')).not.toHaveProperty('webhook');
+    const view = { ...NEW_BOT(), id: bot, routines: [], webhook: { shown: hook.shown, send: 'important', local: false } } as unknown as BotView; expect(botSave(botForm(view))).not.toHaveProperty('webhook');
     expect(botSave({ ...botForm(view), webhook: { ...hook, local: true } })).toMatchObject({ webhook: { local: true } });
   });
 });

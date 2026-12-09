@@ -26,7 +26,7 @@ import { DEFAULT_NOTIFY, notifyInstruction, notifyMessage, type RunEnd } from '.
 import { BotExtra, handoffSchema, notifyPolicySchema, quietHoursSchema, webhookInputSchema, type WebhookOwner } from './extra';
 import { checkUrl, sendWebhook, WebhookSecrets } from './send';
 import type { SecretCipher } from '../remote/screen-sharing';
-import type { WebhookInput, WebhookPayload } from '../../../shared/bot-webhook';
+import { maskedUrl, type WebhookDestination, type WebhookInput, type WebhookPayload, type WebhookView } from '../../../shared/bot-webhook';
 import { BotNotifier } from './notify';
 import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, MAX_CHAIN_STEPS, MAX_JOB_CHARS, parseHandoff, type HandoffSettings } from '../../../shared/bot-handoff';
 import { chainOf, handoffRoutineId, HandoffLog, jobHash, type HandoffEntry, type HandoffRefusal } from './handoff';
@@ -128,7 +128,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
 type LearningRequest = Extract<z.infer<typeof botRequestSchema>, { action: `bot-learning${string}` | `bot-skill-${string}` }>;
 const learningRequest = (request: z.infer<typeof botRequestSchema>): request is LearningRequest => request.action.startsWith('bot-learning') || request.action.startsWith('bot-skill-');
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
-const shownHook = (hook: WebhookInput): WebhookInput => ({ url: hook.url, send: hook.send, local: hook.local });
+const shownHook = (hook: WebhookDestination): WebhookView => ({ shown: hook.url ? maskedUrl(hook.url) : hook.shown, send: hook.send, local: hook.local });
 const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string().max(200), z.number());
 
 /**
@@ -205,7 +205,7 @@ export class BotService {
     // The phone's alerts wait out quiet hours; desktop notifications are left out of them. Discord joins this list later.
     this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) ?? false }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) }], () => this.extra.quiet(), now);
     this.learning = new BotLearning(root, this.store, { write: (key, title, content, supersedes) => this.host.writeMemory(key, title, content, supersedes) }, now);
-    this.handoffs = new HandoffLog(root, now); this.secrets = new WebhookSecrets(root, host.cipher);
+    this.handoffs = new HandoffLog(root, now); this.secrets = new WebhookSecrets(root, host.cipher); this.moveAddresses();
     this.gate = new WebhookGate(() => this.now().getTime(), { load: () => load(root, SEEN_FILE, seenSchema, {}), save: (seen) => save(root, SEEN_FILE, seen) });
   }
   /** A run is being delivered or a fresh run goes on in Trace: updates and backups wait (AGENTS.md rule 9). */
@@ -370,7 +370,25 @@ export class BotService {
   /** Every bot's runner spawns are sealed again (their messages name whom they may hand work to). */
   private staleAll() { try { for (const bot of this.store.bots()) this.staleBots.add(bot.id); } catch { /* Sealed again at the next 10 minutes. */ } }
   /** A web address the window sends, before anything is saved: allowed as written, and a secret can be kept for it here. */
-  private checkWebhook(input: WebhookInput) { checkUrl(input.url, input.local); if (!this.host.cipher?.available()) throw new HubError('WEBHOOK_SECRET', 'This computer cannot encrypt secrets (its keychain or credential store is not available), so Trace cannot sign results sent from it.'); }
+  private checkWebhook(input: WebhookInput, owner?: WebhookOwner) {
+    if (!this.host.cipher?.available()) throw new HubError('WEBHOOK_SECRET', 'This computer cannot encrypt secrets (its keychain or credential store is not available), so Trace cannot sign results sent from it.');
+    // No new address: the saved one is kept, and checked again with the choices given (Allow a local network address).
+    const saved = input.url ? null : owner && this.extra.webhook(owner); const url = input.url ?? (saved ? this.addressOf(saved) : null);
+    if (!url) throw new HubError('WEBHOOK_ADDRESS', 'Write the web address.'); checkUrl(url, input.local);
+  }
+  /** A destination's address: from the secrets file, or an entry an earlier Trace saved plain (until it is moved); null when it cannot be read here. */
+  private addressOf(hook: WebhookDestination): string | null { return this.secrets.url(hook.id) ?? hook.url ?? null; }
+  /**
+   * Addresses saved before 1.68.0 sit plain in bots-extra.json: each is encrypted into the secrets file and left there masked
+   * (`shown`). Done when Trace starts, while the system can encrypt; otherwise they stay as they were and still work.
+   */
+  private moveAddresses() {
+    if (!this.host.cipher?.available()) return;
+    for (const { owner, destination } of this.extra.webhooks()) {
+      if (!destination.url) continue;
+      try { this.secrets.setUrl(destination.id, destination.url); this.extra.setWebhook(owner, { id: destination.id, shown: maskedUrl(destination.url), send: destination.send, local: destination.local }); } catch { /* Tried again at the next start. */ }
+    }
+  }
   /**
    * Saves (or removes, null) a routine's or a bot's web address; left as it was when not given. A new address gets its
    * signing secret, given back once; a changed one keeps its secret (the receiver has it), until New secret.
@@ -378,8 +396,10 @@ export class BotService {
   private setWebhook(owner: WebhookOwner, input: WebhookInput | null | undefined): string | undefined {
     if (input === undefined) return undefined; const was = this.extra.webhook(owner);
     if (!input) { this.extra.setWebhook(owner, null); if (was) this.secrets.drop([was.id]); return undefined; }
-    const id = was?.id ?? randomUUID(); const secret = this.secrets.has(id) ? undefined : this.secrets.create(id);
-    this.extra.setWebhook(owner, { id, url: input.url.trim(), send: input.send, local: input.local }); return secret;
+    const id = was?.id ?? randomUUID(); const url = input.url?.trim() ?? (was ? this.addressOf(was) : null); if (!url) throw new HubError('WEBHOOK_ADDRESS', 'Write the web address.');
+    // The address first (encrypted), then the secret, then the entry, so the entry never names an address that is not kept.
+    if (input.url || was?.url) this.secrets.setUrl(id, url); const secret = this.secrets.has(id) ? undefined : this.secrets.create(id);
+    this.extra.setWebhook(owner, { id, shown: maskedUrl(url), send: input.send, local: input.local }); return secret;
   }
   /**
    * A run's results to its web address (its routine's own, else its bot's), as the address's choice says (Every run or
@@ -388,11 +408,13 @@ export class BotService {
    */
   private post(bot: Bot, routine: Routine, runId: string, end: RunEnd & { closedAt?: string; untrusted: boolean }) {
     const hook = this.extra.webhookFor(routine.id, bot.id); if (!hook) return; const message = notifyMessage(hook.send, end); if (!message) return;
-    let host = hook.url; try { host = new URL(hook.url).host; } catch { /* Shown as saved. */ }
+    // Run notes name the address masked, as the window shows it.
+    const host = shownHook(hook).shown; const url = this.addressOf(hook);
     const send = this.host.sendWebhook ?? sendWebhook;
     const sink = { id: hook.id, send: async (text: string) => {
       const secret = this.secrets.secret(hook.id); if (!secret) return { ok: false as const, error: 'its signing secret could not be read on this computer (make a new secret)' };
-      const sent = await send(hook, { type: 'run', bot: { id: bot.id, name: bot.name }, routine: { id: routine.id, name: routine.name }, runId, result: end.result, at: this.now().toISOString(), text, untrusted: end.untrusted }, secret);
+      if (!url) return { ok: false as const, error: 'its address could not be read on this computer (replace it)' };
+      const sent = await send({ url, local: hook.local }, { type: 'run', bot: { id: bot.id, name: bot.name }, routine: { id: routine.id, name: routine.name }, runId, result: end.result, at: this.now().toISOString(), text, untrusted: end.untrusted }, secret);
       return sent.ok ? { ok: true as const } : { ok: false as const, error: `${sent.error}${sent.tries > 1 ? ` (${sent.tries} tries)` : ''}` };
     } };
     void this.notifier.post({ botId: bot.id, routineId: routine.id, title: `${bot.name}: ${routine.name}`, ...message, untrusted: end.untrusted, ...(end.closedAt ? { closedAt: end.closedAt } : {}) }, sink).then((posted) => {
@@ -400,6 +422,8 @@ export class BotService {
       if (said) { try { this.appendNote(bot.id, runId, said); this.host.changed(); } catch { /* The run record keeps how it ended. */ } }
     }, () => {});
   }
+  /** A saved destination's address as the window shows it (masked). */
+  private shownOf(owner: WebhookOwner): string { const hook = this.extra.webhook(owner); return hook ? shownHook(hook).shown : '•••'; }
   /** Adds a sentence to a run's note (what was told, a hand-off). */
   private appendNote(botId: string, runId: string, text: string) { const run = this.store.runs(botId).find((item) => item.id === runId); if (run) this.store.putRun({ ...run, note: `${run.note} ${text}`.slice(0, 1000) }); }
   /**
@@ -443,7 +467,7 @@ export class BotService {
       if (request.profile) { try { this.host.claudeHome?.(request.profile); } catch { throw new HubError('PROFILE_NOT_FOUND', 'That Claude account is not on this computer any more. Choose another in Account, or add it in Settings → Accounts.'); } }
       const before = request.bot.id ? (() => { try { const bot = this.store.bot(request.bot.id!); return this.launchStamp(bot); } catch { return null; } })() : null;
       const handoff = request.handoff ? this.handoffSettings(request.bot, request.handoff as HandoffSettings) : request.handoff;
-      if (request.webhook) this.checkWebhook(request.webhook);
+      if (request.webhook) this.checkWebhook(request.webhook, request.bot.id ? { kind: 'bot', id: request.bot.id } : undefined);
       const saved = this.store.saveBot(request.bot as never); let warning: string | undefined;
       let sendSecret: string | undefined; try { sendSecret = this.setWebhook({ kind: 'bot', id: saved.id }, request.webhook); } catch (error) { warning = `The bot was saved, but not its web address: ${error instanceof HubError ? error.message : 'it could not be written.'}`; }
       // Its runs' arguments and environment change with them: resealed below. A chat takes them when it next starts.
@@ -452,7 +476,7 @@ export class BotService {
       if (handoff !== undefined || this.extra.handoff(saved.id)) this.staleAll();
       // A changed switch or account: its running chat stops, to start again on the new ones (a kept one is not taken up: launchStamp).
       if (before !== null && before !== this.launchStamp(this.store.bot(saved.id))) this.host.stopChat?.(saved.chatSessionId);
-      this.reseal(saved.id); return { ...this.data(), ...(warning ? { warning } : {}), ...(sendSecret ? { sendSecret: { secret: sendSecret, url: request.webhook!.url.trim() } } : {}) };
+      this.reseal(saved.id); return { ...this.data(), ...(warning ? { warning } : {}), ...(sendSecret ? { sendSecret: { secret: sendSecret, url: this.shownOf({ kind: 'bot', id: saved.id }) } } : {}) };
     }
     if (request.action === 'bot-delete') {
       this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); let routines: string[] = []; try { routines = this.store.bot(request.id).routines.map((item) => item.id); } catch { /* Gone already. */ }
@@ -463,7 +487,7 @@ export class BotService {
     if (request.action === 'bot-pause') { this.store.setPaused(request.id, request.paused); if (request.paused) this.dropQueued((item) => item.botId === request.id && !item.manual, 'Skipped: the bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-save') {
-      if (request.webhook) this.checkWebhook(request.webhook);
+      if (request.webhook) this.checkWebhook(request.webhook, request.routine.id ? { kind: 'routine', id: request.routine.id } : undefined);
       const saved = this.store.saveRoutine(request.botId, request.routine as never);
       // Its "Tell me" choice changes whether its message asks for a Notify line: sealed again below, with the routine.
       // Not saved (bots-extra.json unreadable): the routine is, so the answer still carries it, with why, and a second
@@ -471,7 +495,7 @@ export class BotService {
       let warning: string | undefined;
       if (request.notify) { try { this.extra.setNotify(saved.routine.id, request.notify); } catch (error) { warning = `The routine was saved, but not its Tell me choice: ${error instanceof HubError ? error.message : 'it could not be written.'}`; } }
       let sendSecret: string | undefined; try { sendSecret = this.setWebhook({ kind: 'routine', id: saved.routine.id }, request.webhook); } catch (error) { warning = `The routine was saved, but not its web address: ${error instanceof HubError ? error.message : 'it could not be written.'}`; }
-      this.reseal(request.botId); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}), ...(sendSecret ? { sendSecret: { secret: sendSecret, url: request.webhook!.url.trim() } } : {}), ...(warning ? { warning } : {}) }; }
+      this.reseal(request.botId); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}), ...(sendSecret ? { sendSecret: { secret: sendSecret, url: this.shownOf({ kind: 'routine', id: saved.routine.id }) } } : {}), ...(warning ? { warning } : {}) }; }
     if (request.action === 'bot-routine-delete') { this.dropQueued((item) => item.routineId === request.routineId, 'Skipped: its routine was deleted.'); const hook = this.extra.webhook({ kind: 'routine', id: request.routineId }); this.store.deleteRoutine(request.botId, request.routineId); this.extra.forget([request.routineId]); if (hook) this.secrets.drop([hook.id]); this.reseal(); return this.data(); }
     if (request.action === 'bot-webhook-secret' || request.action === 'bot-webhook-test') {
       const bot = this.store.bot(request.botId); const routine = request.routineId ? bot.routines.find((item) => item.id === request.routineId) : undefined;
@@ -480,10 +504,11 @@ export class BotService {
       // A test goes where a run's results would: the routine's own address, else its bot's; a new secret only to an address of its own.
       const hook = request.action === 'bot-webhook-test' && routine ? this.extra.webhookFor(routine.id, bot.id) : this.extra.webhook(owner);
       if (!hook) throw new HubError('WEBHOOK_MISSING', 'Save a web address first.');
-      if (request.action === 'bot-webhook-secret') return { ...this.data(), sendSecret: { secret: this.secrets.create(hook.id), url: hook.url } };
+      if (request.action === 'bot-webhook-secret') return { ...this.data(), sendSecret: { secret: this.secrets.create(hook.id), url: shownHook(hook).shown } };
       const secret = this.secrets.secret(hook.id); if (!secret) return { ...this.data(), test: { ok: false, text: 'Not sent: its signing secret could not be read on this computer. Make a new secret.' } };
       const payload: WebhookPayload = { type: 'test', bot: { id: bot.id, name: bot.name }, routine: routine ? { id: routine.id, name: routine.name } : { id: bot.id, name: 'All its routines' }, runId: null, result: 'done', at: this.now().toISOString(), text: `A test from Trace: this address gets ${bot.name}’s results.`, untrusted: false };
-      const sent = await (this.host.sendWebhook ?? sendWebhook)(hook, payload, secret);
+      const url = this.addressOf(hook); if (!url) return { ...this.data(), test: { ok: false, text: 'Not sent: its address could not be read on this computer. Replace it.' } };
+      const sent = await (this.host.sendWebhook ?? sendWebhook)({ url, local: hook.local }, payload, secret);
       return { ...this.data(), test: sent.ok ? { ok: true, text: `Sent: it answered HTTP ${sent.status}.` } : { ok: false, text: `Not sent: ${sent.error}${sent.tries > 1 ? ` (${sent.tries} tries)` : ''}.` } };
     }
     if (request.action === 'bot-routine-secret') return { ...this.data(), secret: { routineId: request.routineId, secret: this.store.newSecret(request.botId, request.routineId), path: webhookPath(request.routineId) } };

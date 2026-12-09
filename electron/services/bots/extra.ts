@@ -22,8 +22,9 @@ export const quietHoursSchema = z.object({ from: clock, to: clock, timezone: z.s
 export const handoffSchema = z.object({ acceptsFrom: z.array(z.uuid()).max(MAX_BOTS), instruction: z.string().max(MAX_HANDOFF_INSTRUCTION), target: z.enum(['chat', 'fresh']), paused: z.boolean(), acceptsOutside: z.boolean().optional() }).strip();
 const MAX_ENTRIES = MAX_BOTS * MAX_ROUTINES;
 /** Where a routine's (or a bot's) results also go (docs/bots.md, section 17); its secret is kept apart, encrypted (send.ts). */
-export const webhookInputSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL), send: z.enum(SEND_POLICIES as [SendPolicy, ...SendPolicy[]]), local: z.boolean() }).strict();
-const destinationSchema = z.object({ id: z.uuid(), url: z.string().max(MAX_WEBHOOK_URL), send: z.enum(SEND_POLICIES as [SendPolicy, ...SendPolicy[]]), local: z.boolean() }).strip();
+export const webhookInputSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL).optional(), send: z.enum(SEND_POLICIES as [SendPolicy, ...SendPolicy[]]), local: z.boolean() }).strict();
+/** The address itself is in the secrets file, encrypted; `url` only on an entry an earlier Trace saved, until it is moved there (BotService.moveAddresses). */
+const destinationSchema = z.object({ id: z.uuid(), shown: z.string().max(MAX_WEBHOOK_URL).default('•••'), url: z.string().max(MAX_WEBHOOK_URL).optional(), send: z.enum(SEND_POLICIES as [SendPolicy, ...SendPolicy[]]), local: z.boolean() }).strip();
 /** A routine's destination, or a bot's for all its routines that have none of their own. */
 export type WebhookOwner = { kind: 'routine' | 'bot'; id: string };
 /**
@@ -93,6 +94,8 @@ export class BotExtra {
   webhook(owner: WebhookOwner): WebhookDestination | null { try { const hooks = this.data().webhooks; return (owner.kind === 'routine' ? hooks.routines : hooks.bots)[owner.id] ?? null; } catch { return null; } }
   /** Where a run's results also go: its routine's own address, else its bot's. */
   webhookFor(routineId: string, botId: string): WebhookDestination | null { return this.webhook({ kind: 'routine', id: routineId }) ?? this.webhook({ kind: 'bot', id: botId }); }
+  /** Every destination with its owner, for moving saved addresses into the secrets file. */
+  webhooks(): { owner: WebhookOwner; destination: WebhookDestination }[] { try { const hooks = this.data().webhooks; return [...Object.entries(hooks.routines).map(([id, destination]) => ({ owner: { kind: 'routine' as const, id }, destination })), ...Object.entries(hooks.bots).map(([id, destination]) => ({ owner: { kind: 'bot' as const, id }, destination }))]; } catch { return []; } }
   setWebhook(owner: WebhookOwner, destination: WebhookDestination | null) {
     const data = this.data(); const key = owner.kind === 'routine' ? 'routines' : 'bots'; const list = { ...data.webhooks[key] }; delete list[owner.id];
     this.write({ ...data, webhooks: { ...data.webhooks, [key]: destination ? { ...list, [owner.id]: destination } : list } });

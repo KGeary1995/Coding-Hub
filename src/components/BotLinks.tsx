@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { KeyRound, Send } from 'lucide-react';
+import { KeyRound, Replace, Send } from 'lucide-react';
 import type { BotEngine } from '../../shared/bots';
-import { MAX_WEBHOOK_URL, SEND_POLICIES, SEND_WORDS, WEBHOOK_RULE, type SendPolicy, type WebhookInput } from '../../shared/bot-webhook';
+import { MAX_WEBHOOK_URL, SEND_POLICIES, SEND_WORDS, WEBHOOK_RULE, type SendPolicy } from '../../shared/bot-webhook';
 import { MAX_CHAIN_STEPS, MAX_HANDOFF_INSTRUCTION, NO_HANDOFF, type HandoffSettings, type HandoffTarget } from '../../shared/bot-handoff';
 
 const TARGETS: Record<HandoffTarget, string> = { chat: 'In its chat', fresh: 'On its own, then reports in its chat' };
@@ -34,22 +34,33 @@ export function BotHandoffField({ id, engine, bots, value, onChange }: { id?: st
 }
 
 /**
- * "Also send results to" (a routine) or "Send results to a web address" (a bot, for its routines that have none of their
- * own): the address, what goes there, and whether a local network address is allowed (docs/bots.md, section 17). Once
- * saved: Send a test, and New secret, whose secret is shown once.
+ * A web address as a form holds it: `url` a new address being written; `shown` the saved one, masked (the window never has
+ * the address itself, which can be a secret: Slack's, Discord's), kept while no new one is written.
  */
-export function BotSendField({ legend, value, onChange, saved, fallback, busy, onTest, onSecret }: { legend: string; value: WebhookInput | null; onChange: (value: WebhookInput | null) => void; /** The address is saved as shown (a test and a new secret go to it). */ saved: boolean;
-  /** For a routine: the bot's address, used while it has none of its own. */ fallback?: string; busy: boolean; onTest: () => Promise<{ ok: boolean; text: string } | null>; onSecret: () => void }) {
-  const hook = value ?? { url: '', send: 'important' as SendPolicy, local: false }; const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null);
-  const set = (change: Partial<WebhookInput>) => { setTested(null); const next = { ...hook, ...change }; onChange(next.url.trim() ? next : null); };
+export interface HookValue { url: string; send: SendPolicy; local: boolean; shown?: string }
+/**
+ * "Also send results to" (a routine) or "Send results to a web address" (a bot, for its routines that have none of their
+ * own): the address, what goes there, and whether a local network address is allowed (docs/bots.md, section 17). A saved
+ * address shows masked, with Replace address and Remove; once saved, Send a test and New secret, whose secret is shown once.
+ */
+export function BotSendField({ legend, value, onChange, saved, fallback, busy, onTest, onSecret }: { legend: string; value: HookValue | null; onChange: (value: HookValue | null) => void; /** The address is saved as shown (a test and a new secret go to it). */ saved: boolean;
+  /** For a routine: the bot's address (masked), used while it has none of its own. */ fallback?: string; busy: boolean; onTest: () => Promise<{ ok: boolean; text: string } | null>; onSecret: () => void }) {
+  const hook = value ?? { url: '', send: 'important' as SendPolicy, local: false }; const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null); const [replacing, setReplacing] = useState(false);
+  // While a saved address is kept, an empty box keeps it; with none saved, an empty box is none.
+  const set = (change: Partial<HookValue>) => { setTested(null); const next = { ...hook, ...change }; onChange(next.url.trim() || next.shown ? next : null); };
+  const writing = !hook.shown || replacing; const any = Boolean(hook.url.trim() || hook.shown);
   return <fieldset className="bot-list-field bot-send"><legend>{legend}</legend>
-    <label className="ui-field">Web address<input aria-label={`${legend} address`} type="url" maxLength={MAX_WEBHOOK_URL} value={hook.url} placeholder="https://example.com/trace-hook" onChange={(e) => set({ url: e.target.value })} /></label>
-    {!hook.url.trim() && fallback && <small className="ui-hint">Empty: its results go to the bot’s address, {fallback}.</small>}
-    {hook.url.trim() && <div className="task-form-pair">
+    {!writing ? <div className="bot-send-saved"><span className="bot-send-label">Web address</span><code aria-label={`${legend} address`}>{hook.shown}</code>
+      <button type="button" className="quiet-button small" onClick={() => { setTested(null); setReplacing(true); }}><Replace aria-hidden="true" />Replace address</button>
+      <button type="button" className="quiet-button small" onClick={() => { setTested(null); onChange(null); }}>Remove</button></div>
+      : <label className="ui-field">{hook.shown ? `New web address (now ${hook.shown})` : 'Web address'}<input aria-label={`${legend} address`} type="url" maxLength={MAX_WEBHOOK_URL} value={hook.url} placeholder="https://example.com/trace-hook" onChange={(e) => set({ url: e.target.value })} /></label>}
+    {writing && hook.shown && <button type="button" className="quiet-button small bot-send-keep" onClick={() => { set({ url: '' }); setReplacing(false); }}>Keep the saved address</button>}
+    {!any && fallback && <small className="ui-hint">Empty: its results go to the bot’s address, {fallback}.</small>}
+    {any && <div className="task-form-pair">
       <label className="ui-field">What to send<select aria-label={`${legend} what to send`} value={hook.send} onChange={(e) => set({ send: e.target.value as SendPolicy })}>{SEND_POLICIES.map((policy) => <option key={policy} value={policy}>{SEND_WORDS[policy]}</option>)}</select></label>
       <label className="ui-check bot-handoff-pause"><input type="checkbox" checked={hook.local} onChange={(e) => set({ local: e.target.checked })} />Allow a local network address</label>
     </div>}
-    <small className="ui-hint">{WEBHOOK_RULE} Each request is a JSON POST signed with a secret Trace makes for this address and shows once: <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>, with <code>X-Trace-Timestamp</code>. Quiet hours do not hold it; the same words go once in 20 hours, and at most 60 an hour.</small>
+    <small className="ui-hint">{WEBHOOK_RULE} Each request is a JSON POST signed with a secret Trace makes for this address and shows once: <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>, with <code>X-Trace-Timestamp</code>. Trace keeps the address encrypted and shows only its start. Quiet hours do not hold it; the same words go once in 20 hours, and at most 60 an hour.</small>
     {saved && <div className="bot-pick-actions">
       <button type="button" className="button secondary small" disabled={busy} onClick={() => void onTest().then(setTested)}><Send aria-hidden="true" />Send a test</button>
       <button type="button" className="quiet-button small" disabled={busy} onClick={onSecret}><KeyRound aria-hidden="true" />New secret</button>
