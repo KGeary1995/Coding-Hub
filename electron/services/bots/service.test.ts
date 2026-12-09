@@ -142,6 +142,14 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
     expect(args[0].at(-1)).toContain('Bash(gh pr list:*)'); expect(args[1]).not.toContain('--settings');
   });
+  it('leaves the extra line out of a task whose details would pass 2,000 characters', async () => {
+    const { service, board } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const instruction = 'Check the board. '.repeat(110).trim();
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ instruction, target: 'task' }) }) as BotData).bots[0].routines[0];
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id, extra: 'x'.repeat(200) }); await flush();
+    expect(board.tasks[0].details.startsWith(instruction)).toBe(true); expect(board.tasks[0].details).not.toContain('xxxx'); expect(board.tasks[0].details.length).toBeLessThanOrEqual(2000);
+  });
   it('refuses an extra line that is empty or over 500 characters', async () => {
     const { service } = setup();
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

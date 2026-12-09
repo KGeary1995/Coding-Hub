@@ -425,7 +425,8 @@ export class BotService {
     // Claude Code and Codex task runs are chats, whose reply Trace reads (chatEvent): they are asked for lessons too,
     // before the task's signal line. A Gemini or custom agent task runs in a terminal, which Trace does not read for them.
     const readable = bot.engine.engine === 'claude' || bot.engine.engine === 'codex'; const closing = readable ? this.learning.closing(bot.id, true) : undefined;
-    const instruction = asked(routine, item.extra).instruction; const details = closing && instruction.length + closing.length + 2 <= TASK_DETAILS ? `${instruction}\n\n${closing}` : instruction;
+    // A Run now's extra line joins them only when it fits too, as the lesson instruction does.
+    const asks = asked(routine, item.extra).instruction; const instruction = asks.length <= TASK_DETAILS ? asks : routine.instruction; const details = closing && instruction.length + closing.length + 2 <= TASK_DETAILS ? `${instruction}\n\n${closing}` : instruction;
     const base = { title: routine.name, details, directory: this.store.folderOf(bot) };
     this.opening.add(routine.id);
     try {
