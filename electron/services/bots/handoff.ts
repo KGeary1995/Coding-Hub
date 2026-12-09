@@ -1,0 +1,57 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { HANDOFF_BURST, HANDOFF_COOLDOWN_MS, HANDOFF_WINDOW_MS, MAX_CHAIN_STEPS, MAX_HANDOFF_LOG } from '../../../shared/bot-handoff';
+import { load, save } from '../workbench/local-store';
+
+/**
+ * The host's side of bot-to-bot hand-off (docs/bots.md, section 16): the receiver's stable virtual routine id, and the log
+ * in `bots/handoffs.json` (the newest 500 hand-offs, sent and refused), from which the guards are read, so a restart keeps
+ * them: a chain's steps and loops, each sender's 20 in 300 s and its 600 s cooldown.
+ */
+const FILE = 'handoffs.json';
+/** A UUIDv5 (RFC 9562): the SHA-1 of the namespace's bytes and the name, with the version and variant bits set. */
+export function uuidV5(name: string, namespace: string): string {
+  const bytes = createHash('sha1').update(Buffer.from(namespace.replace(/-/g, ''), 'hex')).update(name, 'utf8').digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50; bytes[8] = (bytes[8] & 0x3f) | 0x80; const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+/** A receiver's jobs run as one routine that is never saved: its id, the same for good, so run records, the queue, budgets and learning work unchanged. */
+export const handoffRoutineId = (botId: string) => uuidV5('handoff', botId);
+/** A chain's id: the first 8 hex of the run that started it. */
+export const chainOf = (runId: string) => runId.replace(/-/g, '').slice(0, 8).toLowerCase();
+export const jobHash = (job: string) => createHash('sha256').update(job.toLowerCase().replace(/\s+/g, ' ').trim()).digest('hex');
+
+export type HandoffRefusal = 'paused-all' | 'chain' | 'self' | 'unknown' | 'ambiguous' | 'not-accepted' | 'paused' | 'loop' | 'rate' | 'cooldown' | 'empty' | 'too-long';
+const entrySchema = z.object({ chain: z.string().regex(/^[0-9a-f]{8}$/), step: z.number().int().min(1).max(MAX_CHAIN_STEPS + 1), from: z.uuid(), to: z.uuid().nullable(), toName: z.string().max(200), job: z.string().regex(/^[0-9a-f]{64}$/),
+  runIds: z.array(z.uuid()).min(1).max(2), at: z.iso.datetime(), result: z.enum(['sent', 'refused']), refusedWhy: z.string().max(300).optional(), code: z.string().max(40).optional(), untrusted: z.boolean() }).strict();
+export type HandoffEntry = z.infer<typeof entrySchema>;
+const logSchema = z.object({ entries: z.array(entrySchema).max(MAX_HANDOFF_LOG) }).strict();
+
+export class HandoffLog {
+  private folder: string;
+  constructor(root: string, private now = () => new Date()) { this.folder = path.join(root, 'bots'); }
+  /** An unreadable log counts as empty, and the next write replaces it (the guards then start again). */
+  entries(): HandoffEntry[] { try { return load(this.folder, FILE, logSchema, { entries: [] }).entries; } catch { return []; } }
+  add(entry: HandoffEntry) { fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 }); save(this.folder, FILE, { entries: [...this.entries(), entrySchema.parse(entry)].slice(-MAX_HANDOFF_LOG) }); }
+  /** The hand-off that queued a receiver's run, for a catch-up after a quit. */
+  byRun(runId: string): HandoffEntry | undefined { return this.entries().find((entry) => entry.result === 'sent' && entry.runIds[1] === runId); }
+  /**
+   * Why a hand-off from `from` to `to` (with this job) at `step` of `chain` is refused by the guards the log keeps, or
+   * null: past 4 steps; the same receiver and job already in this chain (a loop); the sender's 20 in 300 s, after which it
+   * waits 600 s from the refusal that started the wait.
+   */
+  guard(chain: string, step: number, from: string, to: string, job: string): HandoffRefusal | null {
+    if (step > MAX_CHAIN_STEPS) return 'chain';
+    const entries = this.entries(); const at = this.now().getTime(); const since = (iso: string) => at - Date.parse(iso);
+    if (entries.some((entry) => entry.chain === chain && entry.result === 'sent' && entry.to === to && entry.job === job)) return 'loop';
+    if (entries.some((entry) => entry.from === from && entry.code === 'rate' && since(entry.at) < HANDOFF_COOLDOWN_MS)) return 'cooldown';
+    if (entries.filter((entry) => entry.from === from && entry.result === 'sent' && since(entry.at) < HANDOFF_WINDOW_MS).length >= HANDOFF_BURST) return 'rate';
+    return null;
+  }
+  /** A hand-off run queued again (after a quit) under a new id: its entry follows it. */
+  moved(runId: string, next: string) { const entries = this.entries(); const at = entries.findIndex((entry) => entry.result === 'sent' && entry.runIds[1] === runId); if (at < 0) return; entries[at] = { ...entries[at], runIds: [entries[at].runIds[0], next] }; save(this.folder, FILE, { entries }); }
+  /** Whether this chain was refused before: a refusal is told to the person once per chain. */
+  refusedBefore(chain: string): boolean { return this.entries().some((entry) => entry.chain === chain && entry.result === 'refused'); }
+}

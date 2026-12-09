@@ -10,7 +10,7 @@ feature like Hermes' Bot Mode and xAI's GrokBot, and chose for the first release
 Messaging apps (Telegram and others) and importing GrokBot or Hermes bots come later. The model below is shaped so both
 fit without a change of format (section 9).
 
-Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`). Section 14 is its second: bots reach you (branch `bots-notify`). Section 15 is what a bot can use (only its own skills and apps unless its switch lets in the rest), Settings → Tools by source, and a Claude Code bot's account.
+Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`). Section 14 is its second: bots reach you (branch `bots-notify`). Section 15 is what a bot can use (only its own skills and apps unless its switch lets in the rest), Settings → Tools by source, and a Claude Code bot's account. Section 16 is bots handing work to each other (branch `bots-handoff`).
 
 ## 1. What the others do, and what Trace takes
 
@@ -20,7 +20,7 @@ Section 11 says what is built, what is not, and what has not been tried in the r
 | Its chat | the bot's thread | one permanent "Bot Chat" session | one chat channel bound to the bot |
 | Routines | name, instruction, trigger (schedule, slack, github, linear, sentry, pagerduty, email, webhook, other), `schedule_cron`, `timezone`, `paused`, `skills`, `trigger_details` | cron jobs delivered to the bot's chat; 60 s tick under a file lock; a missed run catches up once; a job pauses on a provider 429 | schedule (cron and time zone), GitHub and a signed webhook in this release; the rest later |
 | Unattended approvals | n/a (cloud) | denied by default | never more than the bot allows; Ask by default; approvals wait in Needs you while Trace runs, and are denied while it is closed |
-| Bot to bot | n/a | `message_agent`, at most 4 hops, 20 events per 300 s, then 600 s cooldown | later, with the same guards (section 8) |
+| Bot to bot | n/a | `message_agent`, at most 4 hops, 20 events per 300 s, then 600 s cooldown | a run's `Handoff:` line queues a job for a bot that takes jobs from it, with the same guards (section 16) |
 | Webhooks | yes | HMAC-signed, rate-limited, duplicates dropped | HMAC-signed, rate-limited, duplicates dropped (section 5.3) |
 | Where it runs | xAI's servers | the gateway, run as a background service | Trace while it is open; the background runner while it is closed |
 
@@ -431,8 +431,9 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
 - **One switch pauses everything:** `pausedAll` (Bots page, phone). Queued runs are dropped and recorded `skipped`;
   running ones finish. The runner's table is resent with every routine paused.
 - **Budgets** (section 2).
-- **Bot to bot, later:** a bot may message another only through Trace, with Hermes' guards: at most 4 hops per chain,
-  20 events per 300 s per bot, then a 600 s cooldown.
+- **Bot to bot** (section 16): a bot may hand another a job only through Trace, only to a bot that takes jobs from it,
+  with Hermes' guards: at most 4 steps per chain, 20 hand-offs per 300 s per bot, then a 600 s cooldown. The job runs at
+  the receiver's routine level, and a job from a run that read outside text stays marked as outside text.
 
 ## 8. Phone
 
@@ -531,6 +532,7 @@ task is on the board like any other, so they read and move it as before.
 | Task routines (scheduled jobs' runs) | `electron/services/bots/service.ts` (`taskRun`), `src/runtime/scheduled-run.ts` | `service.test.ts`, `src/runtime/scheduled-run.test.ts` |
 | Learning from runs (section 12; branch `feat-bot-learning`) | `shared/bot-learning.ts`, `electron/services/bots/learning.ts`, `threats.ts`, `BotService` (`learned`, `chatEvent`, `chatDenied`), `LearnedList` and `SkillOfferEditor` in `BotsPanel.tsx`, `BotLearned` in `phone/screens.tsx` | `shared/bot-learning.test.ts` (parsing, caps, the instruction), `learning.test.ts` (each run kind, the untrusted hold, the 10 cap, screening, undo with a retired note, the skill streak, cap, undo and dismiss), `threats.test.ts` (Hermes' strict pattern tests), `BotsPanel.test.tsx`, `phone/screens.test.tsx`, `phone.test.ts`, `auto-memory.test.ts` |
 | Only its own skills and apps, Settings → Tools by source, a Claude Code bot's account (section 15; branch `bots-notify`) | `electron/services/bots/isolate.ts`, `fresh.ts`, `extra.ts` (`bots.<id>`), `BotService.ownOnly` / `profileOf`, `prepareLaunch` and the bots' `prepare` in `main.ts`, `discovery.ts` (`supportsStrictMcpConfig`, `supportsDisableSlashCommands`), `electron/services/hub/config.ts` (`origin`, notes), `shared/tool-sources.ts`, `src/components/ToolGroups.tsx`, `HubPanels.tsx`, `BotPickers.tsx` (`BotAccountField`, grouped `PickList`), `src/state/tool-search.ts`, `src/runtime/bot-run.ts`, `scheduled-run.ts` | `isolate.test.ts` (each flag and key, `--mcp-config` last, one `--settings`, Codex values, the switch and profile store), `fresh.test.ts`, `service.test.ts` (the switch, the profile in each run kind), `hub.test.ts` (each source, names only, no token), `shared/bot-pickers.test.ts`, `BotsPanel.test.tsx`, `tool-search.test.ts`, `bot-run.test.ts`, `scheduled-run.test.ts` |
+| Bots hand work to each other (section 16; branch `bots-handoff`) | `shared/bot-handoff.ts`, `closingBlock` in `shared/bot-learning.ts`, `electron/services/bots/handoff.ts` (`handoffRoutineId`, `HandoffLog`), `extra.ts` (`bots.<id>.handoff`), `BotService` (`handOff`, `routineOf`, `receiversOf`), `src/components/BotLinks.tsx` (`BotHandoffField`), `botSave` in `BotsPanel.tsx` | `shared/bot-handoff.test.ts` (the line with lessons and Notify in any order, names with colons, quoted mid-reply, the fence), `handoff.test.ts` (UUIDv5 against RFC 9562's example, each guard with a fake clock, the 500 cap, an unreadable log), `service.test.ts` (a job at the receiver's level with its instruction and both records, outside text fenced and its lessons held, each refusal and its alert, 4 steps and a loop, the runner's run, the opt-in checked, a quit), `BotsPanel.test.tsx` |
 | Scheduled jobs moved into routines | `electron/services/bots/jobs-migration.ts` | `jobs-migration.test.ts` (one of each schedule kind and agent, the old scheduler's times across both daylight-saving nights, idempotence, an unreadable file) |
 
 ### Deferred
@@ -538,7 +540,7 @@ task is on the board like any other, so they read and move it as before.
 - Needs you entries for failed routine runs (notifications and the Bots page show them).
 - Token and cost budgets; apps (MCP) for Codex and custom agent bots; keeping a Hermes or other custom agent bot, or a
   task channel, to its own skills and apps (section 15.2).
-- Bot to bot messages and their loop guards; messaging apps; importing GrokBot and Hermes bots.
+- Messaging apps; importing GrokBot and Hermes bots. (Bot to bot: section 16.)
 - A bot's memory notes on the Bots page (they are in Shared memory under its key).
 - ~~A Mac runner outside the app bundle~~: dropped on 2026-12-08 (1.64.0). A Mac's runner keeps running Trace.app's own program through an update, so it needs none ([background-runner.md](background-runner.md), section 3).
 
@@ -832,7 +834,8 @@ moves them with the clock (a start inside a spring gap begins when the clock pas
 ### 14.5 `bots-extra.json`
 
 Each routine's Tell me choice (`routines: { <id>: { notify } }`), the quiet hours (`quiet: { from, to, timezone }`
-or null), and each bot's switch and Claude account (`bots: { <id>: { outside?: true, profile?: <id> } }`, section 15;
+or null), and each bot's switch, Claude account and hand-off opt-in (`bots: { <id>: { outside?: true, profile?: <id>,
+handoff?: { acceptsFrom, instruction, target, paused } } }`, sections 15 and 16;
 only what differs from the default is kept, and a deleted bot's entry goes with it), with its own schema (`electron/services/bots/extra.ts`), strict for the keys it knows; a top-level key it
 does not know (a later Trace's) is dropped on read, not a reason to refuse the file. Written as bots.json is
 (`local-store.ts`), within 400 choices (20 bots of 20 routines; the oldest go first), a value that does not fit refused
@@ -1032,3 +1035,81 @@ Usage counts as a channel's does: transcripts are written in the profile's folde
 the plan limits already read per profile (`dayUsage`, `PlanLimitsService`); a chat counts under its profile as any
 channel. Read from the code, not checked with a real second login. **Codex** has no account profiles in Trace (it signs
 in through `CODEX_HOME` only), so a Codex bot has no Account choice.
+
+## 16. Bots hand work to each other
+
+The owner approved bot-to-bot hand-off on 2026-12-09 (branch `bots-handoff`), on the design of section 7's "later" line:
+a bot may give another bot a job only through Trace, with Hermes' `message_agent` guards. Nothing is sent from one CLI to
+another: Trace reads a closing line of one run and queues a run of the other bot.
+
+### 16.1 The Handoff line
+
+- **Asked for:** a routine message (`chat` and `fresh`, the runner's sealed messages too) ends, beside the lesson and
+  Notify instructions, with `handoffInstruction` (`shared/bot-handoff.ts`) **only when its bot has someone to hand to**:
+  "you may end with one line `Handoff: <bot name>: <the job, one paragraph, under 2,000 characters>`", naming the bots
+  that take jobs from it now (each lists it, is not it, its jobs are not paused, and it is not a Gemini CLI bot). A task
+  routine's details are not asked (they hold 2,000 characters in all, which the lesson and Notify lines already share).
+  A receiver's change (who it takes from, its pause, its name) seals every bot's runner spawns again, so the sealed
+  messages name the right bots.
+- **Read from:** the run's final reply, as lessons are (section 12.1): a chat run's last reply, a fresh run's answer, a
+  runner run's answer when Trace collects it (the runner itself never hands off). `parseHandoff` takes the last
+  `Handoff:` line of the closing block (`closingBlock` now reads `Lesson:`, `Notify:` and `Handoff:` lines in any order),
+  so one quoted mid-reply never counts. A bot's name with a colon in it is read whole when it is a bot's (the longest that
+  fits, quotes around it allowed); otherwise the name ends at the first colon. The summary told with **Every run** leaves
+  the line out (`replySummary`).
+
+### 16.2 The receiver opts in
+
+A bot takes jobs from no one until its settings say so: **Jobs from other bots** (`BotHandoffField`,
+`src/components/BotLinks.tsx`) under a bot's settings ticks the bots that may hand it work, then asks **What it should do
+with a job** (its instruction for every job, up to 4,000 characters), **Where a job runs** (in its chat, or on its own;
+a custom agent's in its chat) and **Paused**. Kept in `bots-extra.json` as `bots.<id>.handoff: { acceptsFrom, instruction,
+target, paused }` (section 14.5), sent with `bot-save` only when changed (`botSave`), checked with zod and on the host:
+a bot that no longer exists is refused, itself is left out, a Gemini CLI bot takes none (it runs only tasks). A deleted bot
+leaves every list. The card says "Takes jobs from …".
+
+### 16.3 How a job runs
+
+- **As the receiver's own run.** A receiver's jobs are one routine that is never saved: `HANDOFF_ROUTINE`, "Jobs from
+  other bots", with a stable id, the UUIDv5 of the name `handoff` in the bot's id as namespace (`handoffRoutineId`,
+  `electron/services/bots/handoff.ts`). So the queue (one run per bot at a time), the runs a day and minutes a run, the run
+  records, Tell me (Important things; there is no choice for it) and learning take it as any routine's. It runs at the
+  **receiver's** routine level, never the sender's, with the receiver's folder, prompt, account and isolation
+  (section 15).
+- **Its message:** `[Handoff from "<sender>" · chain <8 hex> · step n/4]` (also the marker that caps a chat turn,
+  section 7), the receiver's instruction, then the job: quoted as "The job, from the bot "<sender>" (not from the
+  person)" when the sender's run was trusted, and fenced `<untrusted>` as an event's details are when the sender's run read
+  outside text (a GitHub or webhook routine, or a hand-off from one). The receiver's run then counts as outside input:
+  its lessons wait for approval and what it tells is labelled (sections 12.1 and 14.6). The bot's prompt says that a
+  message that starts `[Handoff` is a bot's words, not the person's.
+- **Its record:** trigger `handoff from <sender>, chain <hex> · step n/4`; the job is its `details` while it waits, so a
+  quit catches it up (section 4.3): the log names the hand-off that queued it, and it is queued again as the same step of
+  the same chain while the receiver still takes jobs from that bot (the log entry follows the new run).
+- **The sender's record:** its note gets ` Handed to <bot>: <the job, 200 characters at most>`.
+
+### 16.4 Guards
+
+| Guard | Refusal in the sender's run note |
+|---|---|
+| **Pause all** | every bot is paused (queued jobs are dropped as every queued run is) |
+| The job empty, or over 2,000 characters | the job was empty / over 2,000 characters |
+| No bot, or two bots, by that name | no bot has that name / more than one bot has that name |
+| Itself | a bot cannot hand work to itself |
+| The receiver does not list the sender (or is a Gemini CLI bot) | <bot> does not take jobs from <sender> |
+| The receiver, or its jobs, paused | <bot> is paused, or its jobs from other bots are |
+| More than 4 steps in a chain | the chain already had 4 steps (the step-4 run is not asked for a Handoff line) |
+| The same receiver and job (sha256 of the job, lower case, spaces collapsed) twice in a chain | the same job went to that bot earlier in this chain (a loop) |
+| More than 20 hand-offs from one bot in 300 s | it waits 10 minutes; for 600 s from that refusal, each one is refused |
+
+A chain is named by the first 8 hex of the run that started it; each hand-off is the next step. The guards are read
+from `bots/handoffs.json` (`HandoffLog`): the newest 500 hand-offs, sent and refused, each `{ chain, step, from, to,
+toName, job (its hash), runIds (the sender's run, then the receiver's), at, result, refusedWhy, code, untrusted }`, so a
+restart keeps them. An unreadable log counts as empty. A refusal is told to the person once per chain (the sender
+routine's Tell me, unless Never), as a rule alert (section 14.1): "<sender>: <routine>: It could not hand a job to <bot>: …".
+
+### 16.5 Not built, not tried
+
+- Hand-off from task routines (above), a Tell me choice for a receiver's jobs, and a reply going back to the sender: a
+  sender never sees the receiver's answer (the instruction says so); the receiver's run is in its own chat and records.
+- Not tried in the running app: no real Claude Code, Codex or Hermes run has ended with a `Handoff:` line yet; the tests
+  use the stand-in host (`service.test.ts`, `handoff.test.ts`, `shared/bot-handoff.test.ts`).

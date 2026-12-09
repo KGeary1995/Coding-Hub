@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, routineSave, SkillOfferEditor, triggerWords } from './BotsPanel';
+import { BotAvatar, BotEditor, botForm, botSave, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, routineSave, SkillOfferEditor, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
 import { BotWizard, firstRunAfter, firstRunWords } from './BotWizard';
 import { fromTemplate, templateAnswers } from '../../shared/bot-templates';
-import type { BotRun } from '../../shared/bots';
+import type { BotRun, BotView } from '../../shared/bots';
+import { BotHandoffField } from './BotLinks';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -154,5 +155,24 @@ describe('the Bots page', () => {
     const html = renderToStaticMarkup(<BotWizard bots={[]} pausedAll={false} agents={[]} onData={() => {}} onScratch={() => {}} onClose={() => {}} />);
     expect(html.match(/class="ui-row bot-template/g)).toHaveLength(6); for (const title of ['Reviews pull requests', 'Daily standup', 'Issue triage', 'Explains failing checks', 'Weekly dependency check', 'General helper']) expect(html).toContain(title);
     expect(html).toContain('Start from scratch'); expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Next/);
+  });
+
+  it('offers Jobs from other bots: the other bots to tick, then what to do with a job and where it runs', () => {
+    const bots = [{ id: 'a', name: 'Ops' }, { id: 'b', name: 'Reviewer' }];
+    const off = renderToStaticMarkup(<BotHandoffField id="b" engine="claude" bots={bots} value={null} onChange={() => {}} />);
+    expect(off).toContain('Bots that may hand it work'); expect(off).toContain('>Ops</label>'); expect(off).not.toContain('>Reviewer</label>'); expect(off).not.toContain('Handoff instruction');
+    const on = renderToStaticMarkup(<BotHandoffField id="b" engine="claude" bots={bots} value={{ acceptsFrom: ['a'], instruction: 'Review it.', target: 'fresh', paused: false }} onChange={() => {}} />);
+    expect(on).toContain('Review it.</textarea>'); expect(on.match(/aria-label="Handoff target"[\s\S]*?<\/select>/)![0].match(/<option/g)).toHaveLength(2);
+    // A custom agent takes jobs in its chat; a Gemini CLI bot none; a bot alone has no one to take from.
+    expect(renderToStaticMarkup(<BotHandoffField engine="custom" bots={bots} value={{ acceptsFrom: ['a'], instruction: '', target: 'fresh', paused: false }} onChange={() => {}} />)).toMatch(/<select[^>]*aria-label="Handoff target"[^>]*disabled=""/);
+    expect(renderToStaticMarkup(<BotHandoffField engine="gemini" bots={bots} value={null} onChange={() => {}} />)).toContain('cannot hand it work');
+    expect(renderToStaticMarkup(<BotHandoffField id="a" engine="claude" bots={[bots[0]]} value={null} onChange={() => {}} />)).toContain('Add another bot first');
+  });
+
+  it('sends a bot’s jobs from other bots only when they changed', () => {
+    const view = { ...NEW_BOT(), id: '55555555-5555-4555-8555-555555555555', routines: [], handoff: { acceptsFrom: ['a'], instruction: 'Review it.', target: 'chat', paused: false, routineId: 'r' } } as unknown as BotView;
+    const form = botForm(view); expect(botSave(form)).not.toHaveProperty('handoff'); expect(botSave(form).bot).not.toHaveProperty('routines');
+    expect(botSave({ ...form, handoff: { ...form.handoff!, paused: true } })).toMatchObject({ handoff: { acceptsFrom: ['a'], paused: true } });
+    expect(botSave({ ...NEW_BOT(), factsText: '' })).not.toHaveProperty('handoff');
   });
 });

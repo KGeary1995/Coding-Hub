@@ -63,3 +63,5 @@
 .bot-template[aria-pressed='true'], .bot-wizard-folders .ui-row[aria-pressed='true'] { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); }
 /* A wizard screen's fields keep a readable width on a wide window. */
 .bot-wizard > :is(.ui-field, .task-form-pair, .bot-wizard-review) { max-width: 760px; }
+/* Jobs from other bots (BotLinks.tsx, docs/bots.md section 16): Paused sits on the line of the select beside it. */
+.bot-handoff-pause { align-self: end; min-height: 32px; }

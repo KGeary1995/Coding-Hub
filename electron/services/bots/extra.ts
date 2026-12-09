@@ -2,13 +2,14 @@ import { z } from 'zod';
 import { MAX_BOTS, MAX_ROUTINES } from '../../../shared/bots';
 import { CLOCK_TIME, DEFAULT_NOTIFY, NOTIFY_POLICIES, type NotifyPolicy, type QuietHours } from '../../../shared/bot-notify';
 import { validZone } from '../../../shared/cron';
+import { MAX_HANDOFF_INSTRUCTION, type HandoffSettings } from '../../../shared/bot-handoff';
 import { load, save } from '../workbench/local-store';
 import { HubError } from '../cli/engine-adapter';
 
 /**
- * Bots' settings that came after bots.json (docs/bots.md, sections 14 and 15): each routine's "Tell me" choice, the quiet
- * hours, and each bot's "Use my Claude.ai connectors and plugins too" switch (`outside`) and Claude account profile
- * (`profile`), in `bots-extra.json`. Apart from bots.json, whose schema is strict, so a Trace before this one still reads its bots;
+ * Bots' settings that came after bots.json (docs/bots.md, sections 14 to 16): each routine's "Tell me" choice, the quiet
+ * hours, and each bot's "Use my Claude.ai connectors and plugins too" switch (`outside`), Claude account profile
+ * (`profile`) and hand-off opt-in (`handoff`), in `bots-extra.json`. Apart from bots.json, whose schema is strict, so a Trace before this one still reads its bots;
  * written as it is (local-store.ts: a temp file renamed, links refused). A routine with no entry is told `important`; a bot
  * with none uses only its own skills and apps, signed in as Claude Code's default login.
  */
@@ -16,6 +17,8 @@ const FILE = 'bots-extra.json';
 export const notifyPolicySchema = z.enum(NOTIFY_POLICIES as [NotifyPolicy, ...NotifyPolicy[]]);
 const clock = z.string().regex(CLOCK_TIME, 'Use a time such as 22:00.');
 export const quietHoursSchema = z.object({ from: clock, to: clock, timezone: z.string().max(64).refine(validZone, 'Choose a time zone such as Europe/London.') }).strict();
+/** A receiver's hand-off opt-in (docs/bots.md, section 16); keys a later Trace adds are dropped, not a reason to refuse the file. */
+export const handoffSchema = z.object({ acceptsFrom: z.array(z.uuid()).max(MAX_BOTS), instruction: z.string().max(MAX_HANDOFF_INSTRUCTION), target: z.enum(['chat', 'fresh']), paused: z.boolean() }).strip();
 const MAX_ENTRIES = MAX_BOTS * MAX_ROUTINES;
 /**
  * Known keys strictly; a top-level key this Trace does not know (a later Trace's) is dropped on read rather than making
@@ -25,7 +28,7 @@ const extraSchema = z.object({
   routines: z.record(z.uuid(), z.object({ notify: notifyPolicySchema }).strict()).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many routines.'),
   quiet: quietHoursSchema.nullable(),
   // An entry's keys this Trace does not know (a later Trace's) are dropped, not a reason to refuse the file.
-  bots: z.record(z.uuid(), z.object({ outside: z.boolean().optional(), profile: z.uuid().optional() }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
+  bots: z.record(z.uuid(), z.object({ outside: z.boolean().optional(), profile: z.uuid().optional(), handoff: handoffSchema.optional() }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
 }).strip();
 type Extra = z.infer<typeof extraSchema>;
 const EMPTY = (): Extra => ({ routines: {}, quiet: null, bots: {} });
@@ -52,18 +55,26 @@ export class BotExtra {
   outside(botId: string): boolean { try { return this.data().bots[botId]?.outside === true; } catch { return false; } }
   /** The Claude account profile a bot runs as (claude-profiles.ts), or null for the default login, also while the file cannot be read. */
   profile(botId: string): string | null { try { return this.data().bots[botId]?.profile ?? null; } catch { return null; } }
+  /** Which bots may hand this one work, and how it takes it; null (accepts from no one) when it has none, or the file cannot be read. */
+  handoff(botId: string): HandoffSettings | null { try { return this.data().bots[botId]?.handoff ?? null; } catch { return null; } }
   /**
-   * A bot's switch and profile, each left as it was when not given. Only what differs from the default is kept (switch on, a
-   * named profile): a bot with neither has no entry.
+   * A bot's switch, profile and hand-off opt-in, each left as it was when not given. Only what differs from the default is
+   * kept (switch on, a named profile, a hand-off that names a bot or says something): a bot with none has no entry.
    */
-  setBot(botId: string, change: { outside?: boolean; profile?: string | null }) {
+  setBot(botId: string, change: { outside?: boolean; profile?: string | null; handoff?: HandoffSettings | null }) {
     const data = this.data(); const bots = { ...data.bots }; const was = bots[botId] ?? {}; delete bots[botId];
     const outside = change.outside ?? was.outside === true; const profile = change.profile === undefined ? was.profile : change.profile ?? undefined;
-    const entry = { ...(outside ? { outside: true as const } : {}), ...(profile ? { profile } : {}) };
+    const given = change.handoff === undefined ? was.handoff : change.handoff ?? undefined; const handoff = given && (given.acceptsFrom.length || given.instruction.trim() || given.paused) ? given : undefined;
+    const entry = { ...(outside ? { outside: true as const } : {}), ...(profile ? { profile } : {}), ...(handoff ? { handoff } : {}) };
     this.write({ ...data, bots: Object.keys(entry).length ? { ...bots, [botId]: entry } : bots });
   }
-  /** A deleted bot's switch goes with it. */
-  forgetBot(botId: string) { let data: Extra; try { data = this.data(); } catch { return; } if (!(botId in data.bots)) return; const bots = { ...data.bots }; delete bots[botId]; try { this.write({ ...data, bots }); } catch { /* A stray entry is never read. */ } }
+  /** A deleted bot's entry goes with it, and so does its place in other bots' hand-off lists. */
+  forgetBot(botId: string) {
+    let data: Extra; try { data = this.data(); } catch { return; }
+    const listed = Object.values(data.bots).some((entry) => entry.handoff?.acceptsFrom.includes(botId)); if (!(botId in data.bots) && !listed) return;
+    const bots = Object.fromEntries(Object.entries(data.bots).filter(([id]) => id !== botId).map(([id, entry]) => [id, entry.handoff ? { ...entry, handoff: { ...entry.handoff, acceptsFrom: entry.handoff.acceptsFrom.filter((from) => from !== botId) } } : entry]));
+    try { this.write({ ...data, bots }); } catch { /* A stray entry is never read. */ }
+  }
   /** Routines deleted: their choices go too. */
   forget(routineIds: string[]) { let data: Extra; try { data = this.data(); } catch { return; } if (!routineIds.some((id) => id in data.routines)) return; const routines = { ...data.routines }; for (const id of routineIds) delete routines[id]; try { this.write({ ...data, routines }); } catch { /* A stray entry is never read. */ } }
   /** None while the file cannot be read. */
