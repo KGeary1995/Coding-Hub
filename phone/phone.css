@@ -345,6 +345,8 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .bot-tone-0 { background: var(--tr-avatar-0); } .bot-tone-1 { background: var(--tr-avatar-1); } .bot-tone-2 { background: var(--tr-avatar-2); } .bot-tone-3 { background: var(--tr-avatar-3); }
 .bot-tone-4 { background: var(--tr-avatar-4); } .bot-tone-5 { background: var(--tr-avatar-5); } .bot-tone-6 { background: var(--tr-avatar-6); }
 .bot .row { align-items: center; }
+/* The bot an alert was about (docs/bots.md, section 14). */
+.bot.focused { border-color: var(--tr-accent); }
 .bot-routine { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .note { padding: 0; }
 .note summary { display: grid; gap: 4px; padding: 16px; list-style: none; cursor: pointer; border-radius: var(--tr-r-panel); }

@@ -344,15 +344,16 @@ export class RemoteServer {
     if (push) device.push = push; else delete device.push; this.saveDevices(devices); return true;
   }
   /** Sends an alert to every phone that turned alerts on; a subscription the push service reports gone is forgotten. */
-  private async alert(sessionId: string, kind: 'waiting' | 'failed' | 'test', title: string, body: string, only?: string) {
-    const key = `${sessionId}:${kind}`; const now = Date.now();
-    if (kind !== 'test') { if (now - (this.alerted.get(key) ?? 0) < ALERT_INTERVAL) return; this.alerted.set(key, now); }
+  private async alert(sessionId: string, kind: 'waiting' | 'failed' | 'test' | 'bot', title: string, body: string, only?: string, data?: { view: 'bots'; botId: string | null }) {
+    // A bot's alert is keyed `bot:<id>` (its sessionId here), and its pace is the bots' own (bots/notify.ts: dedupe and hourly caps).
+    const key = kind === 'bot' ? sessionId : `${sessionId}:${kind}`; const now = Date.now();
+    if (kind !== 'test' && kind !== 'bot') { if (now - (this.alerted.get(key) ?? 0) < ALERT_INTERVAL) return; this.alerted.set(key, now); }
     const targets = this.devices().filter((device) => device.push && (!only || device.id === only));
     await Promise.all(targets.map(async (device) => {
       // A newer alert replaces one still queued for the phone only for the same channel and kind (RFC 8030 topics, at
       // most 32 URL-safe characters), so a phone that was offline still hears about every channel.
       const topic = kind[0] + createHash('sha256').update(sessionId).digest('base64url').slice(0, 24);
-      const result = await this.sender(device.push!, { title, body, sessionId: this.tileOf(sessionId), tag: key }, { topic });
+      const result = await this.sender(device.push!, data ? { title, body, tag: key, ...data } : { title, body, sessionId: this.tileOf(sessionId), tag: key }, { topic });
       if (result === 'gone') this.setPush(device.id, undefined);
     }));
   }
@@ -363,6 +364,15 @@ export class RemoteServer {
   }
   /** The channel a session is shown as: a Round Table's partner goes by the lead it sits with. */
   private tileOf(sessionId: string) { return this.host.sessions().find((session) => session.id === sessionId)?.seatedAt ?? sessionId; }
+  /**
+   * A bot's news for phones that turned alerts on (docs/bots.md, section 14), while Phone access is on: tapping it opens
+   * the phone's Bots page on that bot (`view`, `botId`; null: several bots). A newer one replaces the bot's last one still
+   * shown or queued (its tag and topic), as a channel's do; the Bots page keeps every run.
+   */
+  async botAlert(botId: string | null, title: string, body: string) {
+    if (!this.server) return;
+    await this.alert(`bot:${botId ?? 'all'}`, 'bot', title.slice(0, 200), body.slice(0, ALERT_BODY), undefined, { view: 'bots', botId });
+  }
   /** A test alert to one phone, from Settings on the computer. */
   async testAlert(id: string) {
     const device = this.devices().find((item) => item.id === id); if (!device) throw new HubError('REMOTE_DEVICE', 'That phone is no longer paired.');

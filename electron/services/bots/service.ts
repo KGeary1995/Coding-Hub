@@ -19,6 +19,9 @@ import { taskSignal } from '../../../shared/task-signal';
 import { routineAllowance } from '../../../shared/bot-templates';
 import { load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
+import { DEFAULT_NOTIFY, notifyInstruction, notifyText, type RunEnd } from '../../../shared/bot-notify';
+import { BotExtra, notifyPolicySchema, quietHoursSchema } from './extra';
+import { BotNotifier } from './notify';
 
 export interface SealedSpawn { file: string; args: string[]; cwd: string; env: Record<string, string>; stdin: string }
 /** What the bots need of Trace (main.ts); tests give their own. */
@@ -42,7 +45,10 @@ export interface BotHost {
   memoryTitles(key: string): string[];
   /** A new memory note (immutable: rule 6); `supersedes`: the note it replaces. Its id, when it was written. */
   writeMemory(key: string, title: string, content: string, supersedes?: string): string | void;
+  /** A desktop notification (Settings → Desktop notifications); clicking it opens the Bots page. */
   notify(title: string, body: string): void;
+  /** A phone alert about a bot (RemoteServer.botAlert); `botId` null: about several. */
+  botAlert?(botId: string | null, title: string, body: string): unknown;
   /** A line in the bot's chat thread, not sent to the agent (the chat event `notice`), when its chat runs. */
   notice(sessionId: string, text: string): void;
   /** The bots or their runs changed: the window reads them again. */
@@ -75,7 +81,9 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-delete'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-pause'), id: z.uuid(), paused: z.boolean() }).strict(),
   z.object({ action: z.literal('bot-pause-all'), paused: z.boolean() }).strict(),
-  z.object({ action: z.literal('bot-routine-save'), botId: z.uuid(), routine: routineInputSchema }).strict(),
+  // `notify`: the routine's "Tell me" choice, kept in bots-extra.json, not in the routine (docs/bots.md, section 14).
+  z.object({ action: z.literal('bot-routine-save'), botId: z.uuid(), routine: routineInputSchema, notify: notifyPolicySchema.optional() }).strict(),
+  z.object({ action: z.literal('bot-quiet-hours'), quiet: quietHoursSchema.nullable() }).strict(),
   z.object({ action: z.literal('bot-routine-delete'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-routine-secret'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   // `extra`: a line the window adds after the instruction for this run only (the New bot wizard's first run); the person's own words, so not fenced.
@@ -137,8 +145,13 @@ export class BotService {
   /** What each bot learned (learning.ts). */
   readonly learning: BotLearning;
   private taskReplies = new Map<string, TaskReply>();
+  /** Each routine's "Tell me" choice and the quiet hours (bots-extra.json), and what tells the person (docs/bots.md, section 14). */
+  readonly extra: BotExtra; readonly notifier: BotNotifier;
   constructor(root: string, private host: BotHost, private now = () => new Date()) {
     this.store = new BotStore(root, now);
+    this.extra = new BotExtra(root);
+    // The phone's alerts wait out quiet hours; desktop notifications are left out of them. Discord joins this list later.
+    this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) }], () => this.extra.quiet(), now);
     this.learning = new BotLearning(root, this.store, { write: (key, title, content, supersedes) => this.host.writeMemory(key, title, content, supersedes) }, now);
     this.gate = new WebhookGate(() => this.now().getTime(), { load: () => load(root, SEEN_FILE, seenSchema, {}), save: (seen) => save(root, SEEN_FILE, seen) });
   }
@@ -218,14 +231,17 @@ export class BotService {
     if (this.active.has(bot.id)) return 'running';
     const waiting = this.queue.filter((item) => item.botId === bot.id); return waiting.some((item) => item.heldSince) ? 'held' : waiting.length ? 'queued' : 'idle';
   }
-  view(bot: Bot): BotView {
+  view(bot: Bot, extra = this.extraData()): BotView {
     const now = this.now(); const routineNext: Record<string, string | null> = {};
     for (const routine of bot.routines) routineNext[routine.id] = routine.trigger.kind === 'schedule' && !routine.paused && !bot.paused ? nextRunOf({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now)?.toISOString() ?? null : null;
     const next = Object.values(routineNext).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
     let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
-    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, learning: this.learning.summary(bot) };
+    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, learning: this.learning.summary(bot),
+      notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])) };
   }
-  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), ...(webhook ? { webhook } : {}) }; }
+  /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
+  private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null }; } }
+  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), quiet: extra.quiet, ...(webhook ? { webhook } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
   botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
   /** A bot chat's system prompt, with its latest memory note titles. */
@@ -237,11 +253,16 @@ export class BotService {
     if (learningRequest(request)) return this.learn(request);
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
     if (request.action === 'bot-save') { const saved = this.store.saveBot(request.bot as never); this.reseal(saved.id); return this.data(); }
-    if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); this.store.deleteBot(request.id); this.learning.remove(request.id); this.reseal(); return this.data(); }
+    if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); let routines: string[] = []; try { routines = this.store.bot(request.id).routines.map((item) => item.id); } catch { /* Gone already. */ } this.store.deleteBot(request.id); this.learning.remove(request.id); this.extra.forget(routines); this.reseal(); return this.data(); }
+    if (request.action === 'bot-quiet-hours') { this.extra.setQuiet(request.quiet); this.host.changed(); return this.data(); }
     if (request.action === 'bot-pause') { this.store.setPaused(request.id, request.paused); if (request.paused) this.dropQueued((item) => item.botId === request.id && !item.manual, 'Skipped: the bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
-    if (request.action === 'bot-routine-save') { const saved = this.store.saveRoutine(request.botId, request.routine as never); this.reseal(request.botId); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}) }; }
-    if (request.action === 'bot-routine-delete') { this.dropQueued((item) => item.routineId === request.routineId, 'Skipped: its routine was deleted.'); this.store.deleteRoutine(request.botId, request.routineId); this.reseal(); return this.data(); }
+    if (request.action === 'bot-routine-save') {
+      const saved = this.store.saveRoutine(request.botId, request.routine as never);
+      // Its "Tell me" choice changes whether its message asks for a Notify line: sealed again below, with the routine.
+      if (request.notify) { try { this.extra.setNotify(saved.routine.id, request.notify); } catch (error) { this.reseal(request.botId); throw error instanceof HubError ? new HubError(error.code, `The routine was saved, but not its Tell me choice: ${error.message}`) : error; } }
+      this.reseal(request.botId); return { ...this.data(), ...(saved.secret ? { secret: { routineId: saved.routine.id, secret: saved.secret, path: webhookPath(saved.routine.id) } } : {}) }; }
+    if (request.action === 'bot-routine-delete') { this.dropQueued((item) => item.routineId === request.routineId, 'Skipped: its routine was deleted.'); this.store.deleteRoutine(request.botId, request.routineId); this.extra.forget([request.routineId]); this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-secret') return { ...this.data(), secret: { routineId: request.routineId, secret: this.store.newSecret(request.botId, request.routineId), path: webhookPath(request.routineId) } };
     // Run now: a person's choice, so a paused routine or bot runs too; the one switch still holds everything.
     if (this.store.data().pausedAll) throw new HubError('BOTS_PAUSED', 'Every bot is paused. Turn bots back on first.');
@@ -323,6 +344,8 @@ export class BotService {
   async tick() {
     if (this.ticking) return; this.ticking = true;
     try {
+      // Quiet hours over: phone alerts held through them go as one (notify.ts).
+      try { this.notifier.flush(); } catch { /* Tried again at the next tick. */ }
       await this.serial(() => this.collectFired());
       const due = this.host.ready() && !this.host.held(); if (due) this.queueDue();
       await this.serial(() => this.sendTable());
@@ -367,7 +390,7 @@ export class BotService {
     if (today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
     const where = this.whereOf(bot, routine);
     if (where === 'task') { this.queue.splice(this.queue.indexOf(item), 1); await this.taskRun(bot, routine, item); return; }
-    const message = routineMessage(asked(routine, item.extra), item.fired, item.details, bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined, this.learning.closing(bot.id));
+    const message = routineMessage(asked(routine, item.extra), item.fired, item.details, bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined, this.closing(bot, routine));
     const untrusted = untrustedRun(routine, item.details);
     if (where === 'chat') {
       this.delivering++;
@@ -377,7 +400,7 @@ export class BotService {
       finally { this.delivering--; }
       if (answer === 'held') {
         item.heldSince ??= this.now().getTime();
-        if (this.now().getTime() - item.heldSince > HOLD_LIMIT_MS) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }); this.host.notify(`${bot.name} did not run “${routine.name}”`, 'Its chat was busy for 30 minutes.'); }
+        if (this.now().getTime() - item.heldSince > HOLD_LIMIT_MS) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }); }
         else { this.record(item, { result: 'queued', note: 'Waiting: you are writing in the bot’s chat, or it is busy.' }); this.host.changed(); }
         return;
       }
@@ -404,6 +427,9 @@ export class BotService {
     let bot: Bot; try { bot = this.store.bot(botId); } catch { return false; } const since = this.now().getTime() - (bot.budgets.minutesPerRun + 1) * 60_000;
     return this.store.runs(botId).some((run) => run.result === 'running' && run.where === 'runner' && Date.parse(run.startedAt ?? run.at) > since);
   }
+  /** A routine message's closing instructions: the lesson one while the bot learns, and the Notify one unless the routine's Tell me is Never (docs/bots.md, sections 12 and 14). */
+  private closings(bot: Bot, routine: Routine, task = false): string[] { return [this.learning.closing(bot.id, task), this.extra.notify(routine.id) === 'never' ? undefined : notifyInstruction(task)].filter((text): text is string => Boolean(text)); }
+  private closing(bot: Bot, routine: Routine): string | undefined { return this.closings(bot, routine).join('\n\n') || undefined; }
   /** Where a routine runs: as it says, unless its agent cannot (routineTargets); a run never goes where its agent has no way. */
   private whereOf(bot: Bot, routine: Routine): 'chat' | 'fresh' | 'task' {
     if (routine.target === 'task' || bot.engine.engine === 'gemini') return 'task';
@@ -429,9 +455,11 @@ export class BotService {
     const replace = routine.active && (!previous || previous.status === 'review' || previous.status === 'done' || !tasks.channelRunning(routine.active.sessionId)) ? routine.active.sessionId : undefined;
     // Claude Code and Codex task runs are chats, whose reply Trace reads (chatEvent): they are asked for lessons too,
     // before the task's signal line. A Gemini or custom agent task runs in a terminal, which Trace does not read for them.
-    const readable = bot.engine.engine === 'claude' || bot.engine.engine === 'codex'; const closing = readable ? this.learning.closing(bot.id, true) : undefined;
+    // The Notify instruction likewise (docs/bots.md, section 14): both when they fit, else the one that does, lessons first.
+    const readable = bot.engine.engine === 'claude' || bot.engine.engine === 'codex'; const closings = readable ? this.closings(bot, routine, true) : [];
     // A Run now's extra line joins them only when it fits too, as the lesson instruction does.
-    const asks = asked(routine, item.extra).instruction; const instruction = asks.length <= TASK_DETAILS ? asks : routine.instruction; const details = closing && instruction.length + closing.length + 2 <= TASK_DETAILS ? `${instruction}\n\n${closing}` : instruction;
+    const asks = asked(routine, item.extra).instruction; const instruction = asks.length <= TASK_DETAILS ? asks : routine.instruction;
+    const closing = [closings.join('\n\n'), ...closings].find((text) => text && instruction.length + text.length + 2 <= TASK_DETAILS); const details = closing ? `${instruction}\n\n${closing}` : instruction;
     const base = { title: routine.name, details, directory: this.store.folderOf(bot) };
     this.opening.add(routine.id);
     try {
@@ -458,29 +486,35 @@ export class BotService {
       }
       // Followed until its first reply ends; a channel closed before then is forgotten after 20 more task runs.
       if (readable) { this.taskReplies.set(sessionId, { botId: bot.id, routineId: routine.id, runId: item.id, at: item.at.toISOString(), untrusted: untrustedRun(routine, item.details) }); for (const old of [...this.taskReplies.keys()].slice(0, -20)) this.taskReplies.delete(old); }
-      this.finish(item, { result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.', taskId: task.id, sessionId }); tasks.changed();
+      // A chat's first reply is told when it ends (chatEvent); a terminal's is not read, so its start is what Every run tells.
+      this.finish(item, { result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.', taskId: task.id, sessionId }, readable ? false : {}); tasks.changed();
     } finally { this.opening.delete(routine.id); }
   }
 
-  /** A fresh run's answer: its record, a line in the bot's chat, a memory note, and a notification on failure. */
-  private fresh(bot: Bot, routine: Routine, item: Pick<Queued, 'id' | 'botId' | 'routineId' | 'fired' | 'at'> & Partial<Queued>, result: FreshResult, timedOut: boolean) {
+  /**
+   * A fresh run's answer: its record, telling the person (its Notify line, a failure: section 14), a line in the bot's chat
+   * and a memory note. `closedAt`: the runner made it while Trace was closed, and it ended then.
+   */
+  private fresh(bot: Bot, routine: Routine, item: Pick<Queued, 'id' | 'botId' | 'routineId' | 'fired' | 'at'> & Partial<Queued>, result: FreshResult, timedOut: boolean, closedAt?: string) {
     const queued = { details: null, manual: false, ...item } as Queued;
     if (result.limited) { this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, pausedUntil: new Date(this.now().getTime() + RATE_LIMIT_PAUSE_MS).toISOString() })); }
     const failed = timedOut || Boolean(result.error) || !result.text;
     const note = timedOut ? `Stopped after ${bot.budgets.minutesPerRun} minutes.` : result.limited ? `Rate limited: ${result.error}. The routine waits an hour.` : result.error ? `Failed: ${result.error}` : result.text ? 'Done.' : 'It ended without an answer.';
-    this.finish(queued, { result: result.limited ? 'limited' : failed ? 'failed' : 'done', note, ...(result.text ? { summary: result.text } : {}), ...(result.usage ? { usage: result.usage } : {}) });
+    this.finish(queued, { result: result.limited ? 'limited' : failed ? 'failed' : 'done', note, ...(result.text ? { summary: result.text } : {}), ...(result.usage ? { usage: result.usage } : {}) }, { reply: result.ending ?? result.text, denied: Boolean(result.denied), ...(closedAt ? { closedAt } : {}) });
     // Its lessons (docs/bots.md, section 12): from the answer's end, which `text` may have cut; clean when done with no declined approval.
     if (!failed && !result.limited) this.learned(bot, routine, { id: item.id, at: item.at.toISOString() }, result.ending ?? result.text, !result.denied, untrustedRun(routine, queued.details));
     if (result.text) {
       this.host.notice(bot.chatSessionId, `Routine “${routine.name}” ran on its own:\n\n${result.text}`);
       try { this.host.writeMemory(botMemoryKey(bot.id), `Routine "${routine.name}" ${this.now().toISOString().slice(0, 16).replace('T', ' ')}`, result.text); } catch { /* The run record keeps it. */ }
     }
-    if (failed) this.host.notify(`${bot.name}: “${routine.name}” ${result.limited ? 'was rate limited' : 'failed'}`, note);
   }
 
-  private finish(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>) {
+  /** `end`: what telling the person reads of the run besides its record (section 14); false when its end is told later (a task run's reply). */
+  private finish(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>, end: Omit<RunEnd, 'result' | 'note'> & { closedAt?: string } | false = {}) {
     const active = this.active.get(item.botId); if (active?.runId === item.id) { if (active.timer) clearTimeout(active.timer); this.active.delete(item.botId); }
-    this.record(item, { ...change, endedAt: this.now().toISOString() }); this.host.changed();
+    this.record(item, { ...change, endedAt: this.now().toISOString() });
+    if (end) this.report(item.botId, item.routineId, item.id, { ...end, result: change.result, note: change.note });
+    this.host.changed();
     // A run that failed, was rate limited or was not sent breaks the routine's run of clean runs (the skill offer).
     if (change.result === 'failed' || change.result === 'limited' || change.result === 'held') this.outcome(item.botId, item.routineId, item.id, false);
     // On its own turn: a run that failed to start ends inside the pump that started it, which still holds its bot.
@@ -503,11 +537,14 @@ export class BotService {
       if (active.where !== 'chat' || active.sessionId !== sessionId) continue;
       const run = this.store.runs(botId).find((entry) => entry.id === active.runId); if (!run) { this.active.delete(botId); continue; }
       const reply = text ?? active.reply;
-      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: isError ? 'failed' : 'done', note: isError ? 'The bot’s reply ended with an error.' : 'Replied in the bot’s chat.', ...(reply ? { summary: reply.slice(0, 4000) } : {}) });
+      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: isError ? 'failed' : 'done', note: isError ? 'The bot’s reply ended with an error.' : 'Replied in the bot’s chat.', ...(reply ? { summary: reply.slice(0, 4000) } : {}) }, { reply: reply ?? null, denied: Boolean(active.denied) });
       if (!isError) this.learnedFor(botId, run.routineId, { id: run.id, at: run.at }, reply ?? null, !active.denied, Boolean(active.untrusted));
     }
     // A task run's first reply: clean when it ended with TASK COMPLETE, no error and no declined approval.
     const task = this.taskReplies.get(sessionId); if (!task) return; this.taskReplies.delete(sessionId);
+    // Told as its routine's Tell me says (section 14): its Notify line, an error, TASK BLOCKED or a declined approval.
+    const signal = taskSignal(task.reply ?? '');
+    this.report(task.botId, task.routineId, task.runId, isError ? { result: 'failed', note: 'Its task’s reply ended with an error.', reply: task.reply ?? null } : { result: 'done', note: 'Its task’s first reply ended.', reply: task.reply ?? null, denied: Boolean(task.denied), blocked: signal?.kind === 'blocked' ? signal.reason || 'it needs you.' : null });
     if (isError) { this.outcome(task.botId, task.routineId, task.runId, false); return; }
     this.learnedFor(task.botId, task.routineId, { id: task.runId, at: task.at }, task.reply ?? null, !task.denied && taskSignal(task.reply ?? '')?.kind === 'complete', Boolean(task.untrusted));
   }
@@ -515,6 +552,22 @@ export class BotService {
   chatDenied(sessionId: string) {
     for (const active of this.active.values()) if (active.where === 'chat' && active.sessionId === sessionId) active.denied = true;
     const task = this.taskReplies.get(sessionId); if (task) task.denied = true;
+  }
+  /**
+   * Tells the person about a run's end as its routine's Tell me says (docs/bots.md, section 14), and adds what was told to
+   * the run's note. Never throws: telling must not fail a run.
+   */
+  private report(botId: string, routineId: string, runId: string, end: RunEnd & { closedAt?: string }) {
+    try {
+      const bot = this.store.bot(botId); const routine = bot.routines.find((item) => item.id === routineId); if (!routine) return;
+      const text = notifyText(this.extra.notify(routine.id), end); if (!text) return;
+      const told = this.notifier.tell({ botId, routineId, title: `${bot.name}: ${routine.name}`, text, untrusted: untrustedRun(routine, null), ...(end.closedAt ? { closedAt: end.closedAt } : {}) });
+      if (!('told' in told)) return;
+      const run = this.store.runs(botId).find((item) => item.id === runId);
+      // The note itself told (a failure) is not repeated after it.
+      const how = told.held ? 'Told you after quiet hours' : 'Told you';
+      if (run) this.store.putRun({ ...run, note: `${run.note} ${text === end.note ? `${how}.` : `${how}: ${told.told}`}`.slice(0, 1000) });
+    } catch { /* Not told: the run record says how it ended. */ }
   }
   /** A run's end for learning: its outcome, then its lessons (learning.ts). Never throws: learning must not fail a run. */
   private learned(bot: Bot, routine: Routine, run: { id: string; at: string }, reply: string | null, clean: boolean, untrusted: boolean) {
@@ -579,7 +632,8 @@ export class BotService {
       if (!fired.endedAt) { this.record(item, { result: 'running', where: 'runner', startedAt: fired.startedAt, note: 'Running in the background runner.' }); continue; }
       if (fired.output === undefined) { this.record(item, { result: 'skipped', where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt, note: fired.error ?? 'Skipped.' }); saved.push(fired.id); continue; }
       const engine = bot.engine.engine === 'codex' ? 'codex' : 'claude';
-      this.fresh(bot, routine, item, readFresh(engine, fired.output, fired.error ?? '', fired.exitCode ?? 1), Boolean(fired.timedOut));
+      // What it tells is marked as made while Trace was closed, at the time it ended (section 14).
+      this.fresh(bot, routine, item, readFresh(engine, fired.output, fired.error ?? '', fired.exitCode ?? 1), Boolean(fired.timedOut), fired.endedAt);
       const kept = this.store.runs(bot.id).find((run) => run.id === fired.id); if (kept) this.record(item, { ...kept, where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt });
       saved.push(fired.id);
     }
@@ -594,7 +648,7 @@ export class BotService {
       const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
       for (const routine of bot.routines) {
         if (!runnerEligible(bot, routine)) continue;
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.learning.closing(bot.id))); } catch { continue; }
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch { continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }

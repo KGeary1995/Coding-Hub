@@ -92,7 +92,8 @@ function morePages(shown: MorePage) {
   return h('div', { className: 'more-pages', aria: { role: 'group', label: 'More' } }, ...MORE_PAGES.map(page));
 }
 /** Usage, Tasks, History or More: a screen of this computer's state (phone/screens.tsx) above the tabs. */
-function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory') {
+/** `bot`: the bot an alert was about, shown first on the Bots page (docs/bots.md, section 14). */
+function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory', bot: string | null = null) {
   leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
   const label = TABS.find((item) => item.id === tab)!.label;
   const screen = h('div', { className: 'screen-host' });
@@ -103,7 +104,7 @@ function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory') {
   if (tab === 'more' && page === 'memory') main.append(h('section', { className: 'phone-card' }, h('h2', {}, 'This computer'), h('button', { type: 'button', onclick: () => void showScreen() }, 'Screen')));
   app.replaceChildren(header(), main, tabBar(tab));
   // A bot's chat opens as any channel does, once the channel list has it.
-  unmountScreen = mountScreen(screen, tab !== 'more' ? tab : page, me?.canRun ?? false, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); });
+  unmountScreen = mountScreen(screen, tab !== 'more' ? tab : page, me?.canRun ?? false, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); }, bot);
   listen(null);
 }
 /** The chat shown, as it was when it was drawn: it is drawn again when that chat starts, stops or restarts. */
@@ -950,7 +951,10 @@ document.addEventListener('visibilitychange', wake); window.addEventListener('on
 // Alerts arrive through the service worker; tapping one opens its channel.
 if ('serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('message', (event) => { const id = (event.data as { open?: string }).open; if (id && token.get()) openChannel(id); });
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const data = event.data as { open?: string; view?: string; botId?: string | null }; if (!token.get()) return;
+    if (data.view === 'bots') showTab('more', 'bots', data.botId ?? null); else if (data.open) openChannel(data.open);
+  });
 }
 /**
  * The switcher in a channel's header (herdr's mobile switch): how many other channels need you, and a list with those
@@ -983,5 +987,8 @@ function openChannel(id: string) {
   opening = id; showList();
 }
 const linked = location.hash.startsWith('#channel=') ? decoded(location.hash.slice(9)) || null : null;
+/** A bot's alert opened the app: `#bots`, or `#bots=<bot id>` for one bot. */
+const botsLink = location.hash === '#bots' || location.hash.startsWith('#bots=') ? { bot: location.hash.startsWith('#bots=') ? decoded(location.hash.slice(6)) || null : null } : null;
 if (!token.get() || location.hash.startsWith(PAIRING_PREFIX)) showPair();
+else if (botsLink) { history.replaceState(null, '', '/'); showList(); showTab('more', 'bots', botsLink.bot); }
 else { if (linked) history.replaceState(null, '', '/'); showList(); if (linked) openChannel(linked); }

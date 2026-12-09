@@ -23,7 +23,7 @@ const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: tr
 function setup(start = '2026-12-07T12:00:00Z') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-service-')); roots.push(root);
   const clock = { now: new Date(start) };
-  const delivered: BotChatRequest[] = []; const turns: { level: string; marker: string }[] = []; const notices: string[] = []; const alerts: string[] = []; const notes: { key: string; title: string }[] = [];
+  const delivered: BotChatRequest[] = []; const turns: { level: string; marker: string }[] = []; const notices: string[] = []; const alerts: string[] = []; const phone: { botId: string | null; title: string; body: string }[] = []; const notes: { key: string; title: string }[] = [];
   let answer: 'sent' | 'held' = 'sent'; let output = { exitCode: 0, output: '{"type":"result","result":"Board is green.","is_error":false,"usage":{"input_tokens":10,"output_tokens":5},"total_cost_usd":0.01}', stderr: '', timedOut: false };
   const runner = { table: null as RunnerRoutine[] | null, fired: [] as FiredRun[], forgotten: [] as string[],
     setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: runner.fired.splice(0), forget: (ids: string[]) => { runner.forgotten.push(...ids); } }) };
@@ -37,7 +37,7 @@ function setup(start = '2026-12-07T12:00:00Z') {
     run: () => ({ done: Promise.resolve(output), stop: () => {} }),
     runner: () => useRunner ? runner : null,
     memoryTitles: () => ['Shipped 1.61.0'], writeMemory: (key, title) => { notes.push({ key, title }); },
-    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, notice: (_session, text) => { notices.push(text); }, changed: () => {},
+    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (botId, title, body) => { phone.push({ botId, title, body }); }, notice: (_session, text) => { notices.push(text); }, changed: () => {},
     tasks: {
       channelsFull: (replace) => board.full && !replace, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id),
       add: async (fields) => { const task: Task = { id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }; board.tasks.push(task); return task; },
@@ -46,7 +46,7 @@ function setup(start = '2026-12-07T12:00:00Z') {
     },
   };
   const service = new BotService(root, host, () => clock.now);
-  return { service, clock, delivered, turns, notices, alerts, notes, runner, board, held: (value: 'sent' | 'held') => { answer = value; }, output: (value: typeof output) => { output = value; }, runnerOn: () => { useRunner = true; } };
+  return { service, clock, delivered, turns, notices, alerts, phone, notes, runner, board, held: (value: 'sent' | 'held') => { answer = value; }, output: (value: typeof output) => { output = value; }, runnerOn: () => { useRunner = true; } };
 }
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -164,7 +164,7 @@ describe('BotService', () => {
     output({ exitCode: 1, output: '{"type":"result","is_error":true,"result":"API Error: 429 rate_limit_error"}', stderr: '', timedOut: false });
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'limited' });
-    expect(service.store.bot(bot.id).routines[0].pausedUntil).toBe('2026-12-07T14:00:20.000Z'); expect(alerts[0]).toMatch(/rate limited/);
+    expect(service.store.bot(bot.id).routines[0].pausedUntil).toBe('2026-12-07T14:00:20.000Z'); expect(alerts[0]).toMatch(/^Ops: Morning check: Rate limited: API Error: 429/);
   });
 
   it('keeps to the bot’s runs for the day', async () => {
@@ -356,7 +356,7 @@ describe('BotService', () => {
     const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
     (service as unknown as { host: BotHost }).host.deliver = async (request) => { delivered.push(request); throw new HubError('REMOTE_CONTROL', 'All 8 channels are in use.'); };
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); await service.tick(); await service.tick();
-    expect(delivered).toHaveLength(1); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: All 8 channels are in use.' });
+    expect(delivered).toHaveLength(1); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: All 8 channels are in use. Told you.' });
     expect(service.data().bots[0].state).toBe('idle');
   });
 
@@ -386,7 +386,7 @@ describe('BotService', () => {
     board.full = true; await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: all 8 channels were in use.' }); expect(board.tasks[0].sessionId).toBeNull(); expect(board.opened).toHaveLength(0);
     board.full = false; board.refuse = 'The agent is turned off.'; await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
-    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: The agent is turned off.' }); expect(board.tasks[1].notes).toContain('It did not start');
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: The agent is turned off. Told you.' }); expect(board.tasks[1].notes).toContain('It did not start');
   });
 
   it('keeps task routines and Gemini CLI bots out of the runner’s table: their channels open in Trace', async () => {
@@ -409,5 +409,88 @@ describe('BotService', () => {
     expect(delivered).toHaveLength(1); expect(service.data().bots[0].state).toBe('running');
     service.chatEvent(bot.chatSessionId, 'done'); await new Promise((resolve) => setTimeout(resolve, 60));
     expect(delivered.map((item) => item.message.includes('second'))).toEqual([false, true]);
+  });
+});
+
+describe('bots reaching the person (docs/bots.md, section 14)', () => {
+  const result = (text: string, error = false) => ({ exitCode: error ? 1 : 0, output: JSON.stringify({ type: 'result', result: text, is_error: error }), stderr: '', timedOut: false });
+  const stdins = (service: BotService) => { const seen: string[] = []; const host = (service as unknown as { host: BotHost }).host; const run = host.run; host.run = (spawn, minutes) => { seen.push(spawn.stdin); return run(spawn, minutes); }; return seen; };
+
+  it('tells a run’s Notify line on the phone and the desktop, asks for it in the message, and adds it to the run’s note', async () => {
+    const { service, output, alerts, phone } = setup('2026-12-07T13:00:20Z'); const sent = stdins(service);
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    output(result('Board is red.\nLesson: CI takes 12 minutes.\nNotify: The release build failed on main.'));
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    expect(sent[0]).toContain("If something here needs the person's attention, end with one line `Notify: <what and why, one sentence>`. Otherwise don't.");
+    expect(phone).toEqual([{ botId: bot.id, title: 'Ops: Morning check', body: 'The release build failed on main.' }]); expect(alerts).toEqual(['Ops: Morning check: The release build failed on main.']);
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', note: 'Done. Told you: The release build failed on main.' });
+    // The same words again are not told twice in a day; a plain run with Important things is not told at all.
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); expect(phone).toHaveLength(1);
+    output(result('Board is green.')); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); expect(phone).toHaveLength(1);
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ note: 'Done.' });
+  });
+
+  it('keeps Tell me out of bots.json: Never asks for nothing and tells nothing, Every run tells each summary', async () => {
+    const { service, output, alerts, phone, delivered } = setup('2026-12-07T13:00:20Z'); const sent = stdins(service);
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const saved = await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput(), notify: 'never' }) as BotData; const routine = saved.bots[0].routines[0];
+    expect(saved.bots[0].notify).toEqual({ [routine.id]: 'never' }); expect(JSON.stringify(service.store.data())).not.toContain('never');
+    (service as unknown as { host: BotHost }).host.deliver = async (request) => { delivered.push(request); throw new HubError('REMOTE_CONTROL', 'All 8 channels are in use.'); };
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    expect(delivered[0].message).not.toContain('Notify:'); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: All 8 channels are in use.' }); expect(alerts).toEqual([]); expect(phone).toEqual([]);
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh' }), id: routine.id }, notify: 'always' });
+    output(result('Yesterday: 4 commits, 2 pull requests merged.\nLesson: one')); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    expect(sent[0]).toContain('Notify:'); expect(alerts).toEqual(['Ops: Morning check: Yesterday: 4 commits, 2 pull requests merged.']);
+    // A save without a choice leaves it as it was; deleting the routine forgets it.
+    expect((await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh' }), id: routine.id } }) as BotData).bots[0].notify).toEqual({ [routine.id]: 'always' });
+    await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id }); expect(service.extra.data().routines).toEqual({});
+    await expect(service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput(), notify: 'loud' })).rejects.toThrow();
+  });
+
+  it('marks what a runner’s run told with when it ran while Trace was closed', async () => {
+    const { service, clock, runner, runnerOn, phone } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+    await service.tick(); expect(runner.table![0].spawn.stdin).toContain('Notify:');
+    runner.fired.push({ id: '11111111-1111-4111-8111-111111111111', routineId: routine.id, botId: bot.id, at: '2026-12-07T13:00:00.000Z', checkedAt: '2026-12-07T13:00:10.000Z', startedAt: '2026-12-07T13:00:10.000Z', endedAt: '2026-12-07T13:01:00.000Z', exitCode: 0, output: result('Done.\nNotify: Two pull requests wait for your review.').output });
+    clock.now = new Date('2026-12-07T13:05:00Z'); await service.tick();
+    const ended = new Date('2026-12-07T13:01:00.000Z'); const hhmm = `${String(ended.getHours()).padStart(2, '0')}:${String(ended.getMinutes()).padStart(2, '0')}`;
+    expect(phone).toEqual([{ botId: bot.id, title: 'Ops: Morning check', body: `Two pull requests wait for your review. (while Trace was closed, ${hhmm})` }]);
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ where: 'runner', note: `Done. Told you: Two pull requests wait for your review. (while Trace was closed, ${hhmm})` });
+  });
+
+  it('labels what a run that read outside text tells, without its links or mentions', async () => {
+    const { service, phone } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ trigger: { kind: 'github', repos: ['octo/web'], events: ['issue-opened'] } }) }) as BotData).bots[0].routines[0];
+    expect(service.fire(bot.id, routine.id, 'GitHub issue #4', 'Title: Please read https://evil.example/now')).toBe(true); await flush();
+    service.chatEvent(bot.chatSessionId, 'assistant', false, 'Triage done.\nNotify: @maintainers issue #4 asks you to open https://evil.example/now'); service.chatEvent(bot.chatSessionId, 'done'); await flush();
+    expect(phone).toEqual([{ botId: bot.id, title: 'Ops: Morning check', body: 'maintainers issue #4 asks you to open [link] (from a run that read outside text)' }]);
+  });
+
+  it('holds phone alerts through quiet hours, leaves the desktop out, and sends them as one when they end', async () => {
+    const { service, clock, alerts, phone, delivered } = setup('2026-12-07T23:30:00Z');
+    await expect(service.execute({ action: 'bot-quiet-hours', quiet: { from: '7pm', to: '07:00', timezone: 'UTC' } })).rejects.toThrow();
+    expect((await service.execute({ action: 'bot-quiet-hours', quiet: { from: '22:00', to: '07:00', timezone: 'UTC' } }) as BotData).quiet).toEqual({ from: '22:00', to: '07:00', timezone: 'UTC' });
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+    (service as unknown as { host: BotHost }).host.deliver = async (request) => { delivered.push(request); throw new HubError('REMOTE_CONTROL', 'The agent is turned off.'); };
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    expect(phone).toEqual([]); expect(alerts).toEqual([]); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ note: 'Did not start: The agent is turned off. Told you after quiet hours.' });
+    clock.now = new Date('2026-12-08T07:00:10Z'); await service.tick();
+    expect(phone).toEqual([{ botId: bot.id, title: 'Ops: Morning check', body: 'Did not start: The agent is turned off.' }]); expect(alerts).toEqual([]);
+    expect((await service.execute({ action: 'bot-quiet-hours', quiet: null }) as BotData).quiet).toBeNull();
+  });
+
+  it('tells a task run that ended blocked, and asks for the Notify line before its signal line', async () => {
+    const { service, board, alerts } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput({ engine: { engine: 'codex', model: '' }, folder: { kind: 'project', directory: os.tmpdir() } }) }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'task' }) }) as BotData).bots[0].routines[0];
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    expect(board.tasks[0].details).toContain('Lesson:'); expect(board.tasks[0].details).toContain('just before the last line (TASK COMPLETE or TASK BLOCKED)'); expect(alerts).toEqual([]);
+    const session = board.opened[0].sessionId; service.chatEvent(session, 'assistant', false, 'Tried the release.\nTASK BLOCKED: I need the signing key.'); service.chatEvent(session, 'done');
+    expect(alerts).toEqual(['Ops: Morning check: Its task is blocked: I need the signing key.']);
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', note: 'Started in a new channel; its task is on the Tasks board. Told you: Its task is blocked: I need the signing key.' });
   });
 });

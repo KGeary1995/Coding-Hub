@@ -851,6 +851,18 @@ describe('phone alerts', () => {
     expect((alerts[0].message.body as string).length).toBe(200);
     const attention = server.channels('computer')[0].attention!; expect(attention.length).toBe(1000); expect(attention.endsWith('…')).toBe(true);
   });
+  it('sends a bot’s news that opens the Bots page at that bot, each one (the bots pace their own), and nothing while Phone access is off', async () => {
+    const { server, alerts } = await remote(); const bot = '11111111-1111-4111-8111-111111111111';
+    await server.botAlert(bot, 'Ops: Morning check', 'Off: not sent.'); expect(alerts).toEqual([]);
+    await server.setEnabled(true); const token = await paired(server); await alertsApi(server, token, 'POST', subscription);
+    await server.botAlert(bot, 'Ops: Morning check', 'The build is red.'); await server.botAlert(bot, 'Ops: Morning check', 'And again.'); await server.botAlert(null, 'While you were away: 2 updates', 'Ops; Standup');
+    expect(alerts.map((item) => item.message)).toEqual([
+      { title: 'Ops: Morning check', body: 'The build is red.', tag: `bot:${bot}`, view: 'bots', botId: bot },
+      { title: 'Ops: Morning check', body: 'And again.', tag: `bot:${bot}`, view: 'bots', botId: bot },
+      { title: 'While you were away: 2 updates', body: 'Ops; Standup', tag: 'bot:all', view: 'bots', botId: null },
+    ]);
+    expect(alerts[0].topic).toMatch(/^b[A-Za-z0-9_-]{24}$/); expect(alerts[2].topic).not.toBe(alerts[0].topic);
+  });
 });
 
 describe('tailscale state', () => {

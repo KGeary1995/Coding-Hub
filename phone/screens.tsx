@@ -195,8 +195,10 @@ export function BotLearned({ bot }: { bot: Pick<RemoteBots['bots'][number], 'nam
     {bot.learned.map((item, index) => <div key={index} className="note-body"><p className="meta">{item.kind === 'skill' ? 'Skill' : 'Lesson'} · {item.routine} · {when(item.at)} · {LEARNED_STATUS[item.status]}</p>{item.text}</div>)}</details>;
 }
 /** Bots (docs/bots.md, section 8): see them, run a routine now, pause one or all, and open a bot's chat. */
-export function BotsScreen({ canRun, openChannel }: { canRun: boolean; openChannel: (sessionId: string) => void }) {
+/** `focus`: the bot an alert was about (docs/bots.md, section 14), scrolled to and marked once the list is read. */
+export function BotsScreen({ canRun, openChannel, focus = null }: { canRun: boolean; openChannel: (sessionId: string) => void; focus?: string | null }) {
   const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState('');
+  useEffect(() => { if (data && focus) document.getElementById(`bot-${focus}`)?.scrollIntoView({ block: 'start' }); }, [Boolean(data), focus]);
   const act = async (action: RemoteBotAction, done: string) => { setNote(''); try { await post('/api/bot-action', action); setNote(done); reload(); } catch (e) { setNote((e as Error).message); } };
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!data) return <p className="dim">Loading…</p>;
@@ -205,7 +207,7 @@ export function BotsScreen({ canRun, openChannel }: { canRun: boolean; openChann
     {!canRun && <p className="dim setting-locked">Running and pausing bots needs Can start and stop agents (Settings → Phone access on the computer).</p>}
     {canRun && data.bots.length > 0 && <div className="row"><button type="button" className="small" onClick={() => void act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}>{data.pausedAll ? 'Resume all' : 'Pause all'}</button></div>}
     {!data.bots.length && <Empty title="No bots">Make a bot on the computer (Bots).</Empty>}
-    <div className="rows">{data.bots.map((bot) => <article key={bot.id} className="task bot"><div>
+    <div className="rows">{data.bots.map((bot) => <article key={bot.id} id={`bot-${bot.id}`} className={`task bot${bot.id === focus ? ' focused' : ''}`} aria-current={bot.id === focus ? 'true' : undefined}><div>
       <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className={`bot-avatar ${botTone(bot.avatar.color)}`} aria-hidden="true">{bot.avatar.initial}</span>}
         <strong>{bot.name}</strong><span className="dim">{BOT_STATE[bot.state]}</span></div>
       <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun ? ` · Last run ${when(bot.lastRun.at)}: ${RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}` : ''}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
@@ -221,8 +223,8 @@ export function BotsScreen({ canRun, openChannel }: { canRun: boolean; openChann
 
 export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'bots' | 'settings';
 /** Shows one of the phone's screens in `container`; returns the function that removes it. `openChannel`: a bot's chat. */
-export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}) {
+export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}, focusBot: string | null = null) {
   const root = createRoot(container);
-  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} /> : <MemoryScreen canRun={canRun} />);
+  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} focus={focusBot} /> : <MemoryScreen canRun={canRun} />);
   return () => root.unmount();
 }
