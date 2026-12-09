@@ -106,6 +106,10 @@ describe('sending a bot’s results', () => {
     expect(await sendWebhook({ url: 'https://10.0.0.5/x', local: false }, payload, 's', quick)).toMatchObject({ ok: false, tries: 1, error: expect.stringMatching(/local network/) });
   });
 
+  it('says a Discord address that is not a webhook is not one, without sending', async () => {
+    expect(await sendWebhook({ url: 'https://discord.com/channels/1/%E0%A4%A', local: false }, payload, 's', quick)).toEqual({ ok: false, tries: 1, error: 'That Discord address isn’t a webhook address. Copy the webhook’s address from the channel’s Integrations settings.' });
+  });
+
   it('tries each checked address in turn when one cannot be reached, and no other', async () => {
     const hook = await server([200]); const port = new URL(hook.url).port; const tried: string[] = [];
     // The first answer cannot be reached (nothing listens on 127.0.0.2 here); the second is this server.
@@ -139,6 +143,9 @@ describe('Slack and Discord', () => {
     // Slack's mentions and links are written as text, so outside words cannot ping the channel.
     expect(JSON.parse(bodyFor('https://hooks.slack.com/services/T1/B2/X', { ...payload, text: 'Hi <!channel> and <@U123> see <https://x.test|here> & more' })).text).toBe('Ops · Morning check: Hi &lt;!channel&gt; and &lt;@U123&gt; see &lt;https://x.test|here&gt; &amp; more');
     expect(JSON.parse(bodyFor('https://example.com/hook', payload))).toEqual(payload);
+    // A bad percent-escape in a Discord path is not thrown: it is not a webhook address, which is said when it is checked or tested.
+    expect(() => bodyFor('https://discord.com/x/%E0%A4%A', payload)).not.toThrow(); expect(webhookShape('https://discord.com/x/%E0%A4%A')).toBe('trace');
+    expect(() => checkUrl('https://discord.com/x/%E0%A4%A', false)).toThrow('That Discord address isn’t a webhook address'); expect(() => checkUrl('https://discord.com/api/webhooks/1/abc', false)).not.toThrow();
     expect(['https://hooks.slack.com/services/a', 'https://discordapp.com/api/webhooks/1/a', 'https://ptb.discord.com/api/webhooks/1/a', 'https://discord.com/…/•••', 'https://discord.com/channels/1', 'http://hooks.slack.com/x', 'https://hooks.slack.com.evil.com/x'].map(webhookShape)).toEqual(['slack', 'discord', 'discord', 'discord', 'trace', 'trace', 'trace']);
   });
 });

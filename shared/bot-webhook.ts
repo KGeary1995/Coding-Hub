@@ -34,10 +34,15 @@ export const WEBHOOK_RULE = 'https only. http only to this computer (localhost, 
  * window can say it from the masked address too. Neither service can check Trace's signature.
  */
 export type WebhookShape = 'trace' | 'slack' | 'discord';
+export const DISCORD_HOST = /^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$/;
+/** A path as written, a bad percent-escape (`%E0%A4%A`) read as nothing rather than throwing. */
+const decoded = (path: string) => { try { return decodeURIComponent(path); } catch { return ''; } };
+/** Why a Discord address is not one Trace can send to (only its webhooks take messages), or null. */
+export function discordProblem(url: URL): string | null { return url.protocol === 'https:' && DISCORD_HOST.test(url.hostname.toLowerCase()) && !url.pathname.startsWith('/api/webhooks/') ? 'That Discord address isn’t a webhook address. Copy the webhook’s address from the channel’s Integrations settings.' : null; }
 export function webhookShape(value: string): WebhookShape {
   let url: URL; try { url = new URL(value.trim()); } catch { return 'trace'; } const host = url.hostname.toLowerCase();
   if (url.protocol === 'https:' && host === 'hooks.slack.com') return 'slack';
-  if (url.protocol === 'https:' && /^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$/.test(host) && (url.pathname.startsWith('/api/webhooks/') || decodeURIComponent(url.pathname) === '/…/•••')) return 'discord';
+  if (url.protocol === 'https:' && DISCORD_HOST.test(host) && (url.pathname.startsWith('/api/webhooks/') || decoded(url.pathname) === '/…/•••')) return 'discord';
   return 'trace';
 }
 export const SHAPE_WORDS: Record<Exclude<WebhookShape, 'trace'>, string> = { slack: 'Slack', discord: 'Discord' };

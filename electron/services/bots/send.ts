@@ -4,7 +4,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { MAX_WEBHOOK_URL, webhookShape, type WebhookPayload } from '../../../shared/bot-webhook';
+import { discordProblem, MAX_WEBHOOK_URL, webhookShape, type WebhookPayload } from '../../../shared/bot-webhook';
 import { HubError } from '../cli/engine-adapter';
 import type { SecretCipher } from '../remote/screen-sharing';
 import { load, save } from '../workbench/local-store';
@@ -71,6 +71,7 @@ export function checkUrl(value: string, local: boolean): URL {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new HubError('WEBHOOK_ADDRESS', 'Use an https address.');
   if (url.username || url.password) throw new HubError('WEBHOOK_ADDRESS', 'Leave the user name and password out of the address.');
   if (!url.hostname) throw new HubError('WEBHOOK_ADDRESS', 'The address has no host.');
+  const discord = discordProblem(url); if (discord) throw new HubError('WEBHOOK_ADDRESS', discord);
   const host = bare(url.hostname);
   if (net.isIP(host)) { const problem = addressProblem(addressKind(host), url.protocol, local); if (problem) throw new HubError('WEBHOOK_ADDRESS', problem); }
   else if (url.protocol === 'http:' && host !== 'localhost' && !host.endsWith('.ts.net')) throw new HubError('WEBHOOK_ADDRESS', 'Use https: http is only for this computer (localhost, 127.0.0.1) or a Tailscale address.');

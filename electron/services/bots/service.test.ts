@@ -871,6 +871,8 @@ describe('sending results to a web address', () => {
     env.clock.now = new Date(env.clock.now.getTime() + 5_000); expect((await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }) as BotSaved).test!.text).toMatch(/20 tests an hour/); expect(env.sent).toHaveLength(20);
     env.clock.now = new Date(env.clock.now.getTime() + 3_600_000); expect((await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }) as BotSaved).test!.text).toMatch(/^Not sent: nothing answered/);
     await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Renamed' }), id: bot.id }, webhook: null }); expect(env.service.data().bots[0].webhook).toBeUndefined();
+    // A Discord address that is not a webhook is refused as it is saved, with why.
+    await expect(save('https://discord.com/channels/1/%E0%A4%A')).rejects.toThrow('That Discord address isn’t a webhook address');
     // Without the system's encryption no secret can be kept, so no address is taken.
     const plain = setup(); const other = (await plain.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     await expect(plain.service.execute({ action: 'bot-save', bot: { ...botInput(), id: other.id }, webhook: { url: 'https://hooks.example.com/x', send: 'always', local: false } })).rejects.toThrow(/cannot encrypt secrets/);
