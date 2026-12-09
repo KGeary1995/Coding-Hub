@@ -26,6 +26,7 @@
 //   12-close-question    Close on a running channel            13-menu-project … 16-menu-new-channel   the top-bar menus
 //   17-command-menu, 18-command-menu-query                     19-changes          diff of a file, delivery column
 //   20-files … 30-settings (then each section, 30-settings-agents … -data, and -search), 31-34-workflow-*, 35-ai-coaching, 36-verification-profiles, 38-help-topic
+//   37-chat-commands (-query, -terminal, -grid)  a chat's slash commands under its message box (the Round Table chat, closed first)
 //   then 02, 19, 21, 23, 30 again with -1100 (unless --size) and -contrast (Higher contrast on)
 const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
@@ -302,6 +303,19 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await page.getByLabel('Search help topics', { exact: true }).fill('model context protocol');
       await page.getByRole('heading', { name: 'Model Context Protocol (MCP)', exact: true }).waitFor();
       await longShot('38-help-topic');
+    });
+
+    // A chat's slash commands (CommandMenu.tsx): the Round Table chat closed to a chat of its own, the list for a lone /, then narrowed.
+    await view(['37-chat-commands', '37-chat-commands-query', '37-chat-commands-terminal', '37-chat-commands-grid'], async () => {
+      await open('Workspace'); const chat = tile(4); const box = chat.getByPlaceholder(/^Message /);
+      await chat.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await chat.locator('.table-bar').waitFor({ state: 'detached', timeout: 20_000 });
+      await box.fill('/'); await chat.getByRole('listbox', { name: 'Commands' }).waitFor(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+      await shot('37-chat-commands-grid');
+      await (await tileControl(chat, 'Isolate channel 4')).click(); await box.focus(); await page.mouse.move(1, 1); await shot('37-chat-commands');
+      await box.fill('/co'); await chat.getByRole('option', { name: /\/compact/ }).waitFor(); await shot('37-chat-commands-query');
+      // A terminal-only one: greyed, and Enter on it says why instead of writing it.
+      await box.fill('/fo'); await chat.getByRole('option', { name: /\/focus/ }).waitFor(); await page.keyboard.press('Enter'); await chat.getByText('works only in', { exact: false }).waitFor(); await shot('37-chat-commands-terminal');
+      await box.fill(''); await (await tileControl(chat, 'Restore grid')).click(); await page.mouse.move(1, 1);
     });
 
     // The short list again: at the narrower common size, then with Higher contrast switched on in Settings.

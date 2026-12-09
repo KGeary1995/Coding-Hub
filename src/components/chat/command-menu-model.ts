@@ -36,7 +36,7 @@ const CLAUDE_BUILT_IN: ChatCommand[] = [
   { name: 'security-review', description: 'Complete a security review of the pending changes on the current branch', source: 'claude' },
 ];
 /** Claude's commands that do nothing in a chat (checked live, above). */
-const CLAUDE_TERMINAL: Record<string, string> = { focus: 'Claude Code answers that it is not available in a chat.', color: 'It colours the terminal’s prompt bar, which a chat does not have.' };
+const CLAUDE_TERMINAL: Record<string, string> = { focus: 'In a chat it answers that it is not available here.', color: 'It colours the terminal’s prompt bar, which a chat does not have.' };
 /** Claude's /clear and its aliases, which Trace's /clear replaces. */
 const CLAUDE_CLEAR = new Set(['clear', 'reset', 'new']);
 /** Codex's terminal commands people reach for most, worded as codex-cli 0.174 words them. */
@@ -58,8 +58,8 @@ const clearText = (agent: string) => `Start a new conversation in this channel; 
  * its common terminal commands greyed; an ACP agent's (Gemini, Hermes) are its own, as it listed them.
  */
 export function chatCommands({ engine, agent, reported, aside }: { engine: SeatEngine; agent: string; reported: ChatCommand[] | undefined; aside: boolean }): MenuCommand[] {
-  const list: MenuCommand[] = [];
-  const terminal = (name: string, description: string, note?: string): MenuCommand => ({ name, description, source: 'terminal', from: 'Terminal only', use: 'terminal', note: `/${name} works only in ${agent}’s terminal.${note ? ` ${note}` : ''}` });
+  const list: MenuCommand[] = []; const cli = engine === 'claude' ? 'Claude Code' : agent;
+  const terminal = (name: string, description: string, note?: string): MenuCommand => ({ name, description, source: 'terminal', from: 'Terminal only', use: 'terminal', note: `/${name} works only in ${cli}’s terminal.${note ? ` ${note}` : ''}` });
   if (aside) list.push({ name: 'btw', description: 'Ask a side question about this conversation without adding it', source: 'trace', from: 'Trace', use: 'trace', hint: '<question>' });
   if (engine === 'claude') {
     list.push({ name: 'clear', description: clearText('Claude Code'), source: 'trace', from: 'Trace', use: 'trace', aliases: ['new', 'reset'] });

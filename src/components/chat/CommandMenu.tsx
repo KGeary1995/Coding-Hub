@@ -48,7 +48,7 @@ export function useCommandMenu(text: string, setText: (text: string) => void, in
   };
   const combo = { 'aria-autocomplete': 'list' as const, ...(open ? { 'aria-controls': listId, 'aria-activedescendant': optionId(at) } : {}) };
   const list = open ? <ul id={listId} className="chat-commands" role="listbox" aria-label="Commands">
-    {shown.map((command, index) => <li key={`${command.source}:${command.name}`} id={optionId(index)} role="option" aria-selected={index === at} aria-disabled={command.use === 'terminal' || undefined} className={command.use === 'terminal' ? 'terminal-only' : undefined}
+    {shown.map((command, index) => <li key={`${command.source}:${command.name}`} id={optionId(index)} role="option" aria-selected={index === at} aria-disabled={command.use === 'terminal' || undefined} className={command.use === 'terminal' ? 'terminal-only' : command.source === 'trace' ? 'trace-command' : undefined}
       onMouseDown={(event) => { event.preventDefault(); pick(command); }} onMouseEnter={() => setActive(index)}>
       <span className="chat-command-name">/{command.name}{command.hint && <span className="chat-command-hint"> {command.hint}</span>}</span>
       <span className="chat-command-text">{command.description}</span>

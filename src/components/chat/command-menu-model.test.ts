@@ -24,7 +24,7 @@ describe('the commands a chat lists', () => {
       ['model', 'Claude Code', 'send'], ['code-review', 'Claude Code', 'send'], ['aws-cdk', 'Your skill', 'send'], ['searchfit-seo:seo-check', 'Plugin', 'send'], ['mcp__x__review', 'MCP prompt', 'send'],
     ]);
     expect(list.find((command) => command.name === 'clear')).toMatchObject({ aliases: ['new', 'reset'], description: 'Start a new conversation in this channel; the old one stays in Claude Code’s history' });
-    expect(list.find((command) => command.name === 'focus')?.note).toBe('/focus works only in Claude’s terminal. Claude Code answers that it is not available in a chat.');
+    expect(list.find((command) => command.name === 'focus')?.note).toBe('/focus works only in Claude Code’s terminal. In a chat it answers that it is not available here.');
     // No side questions here (a chat that cannot ask one): no /btw.
     expect(claude(CLAUDE, false).some((command) => command.name === 'btw')).toBe(false);
   });
@@ -77,7 +77,7 @@ describe('sending a message that starts with a command', () => {
     for (const message of ['/model sonnet', '/context', '/btw why?', '/unknown', 'hello']) expect(commandStep(message, list, false)).toEqual({ kind: 'send' });
   });
   it('keeps a terminal-only command in the box, saying why', () => {
-    expect(commandStep('/focus', list, false)).toEqual({ kind: 'refuse', why: '/focus works only in Claude’s terminal. Claude Code answers that it is not available in a chat.' });
+    expect(commandStep('/focus', list, false)).toEqual({ kind: 'refuse', why: '/focus works only in Claude Code’s terminal. In a chat it answers that it is not available here.' });
     expect(commandStep('/status', codex, false)).toMatchObject({ kind: 'refuse' });
   });
   it('/clear (or /new, /reset) starts a new conversation once the reply has ended', () => {
