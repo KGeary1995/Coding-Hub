@@ -36,13 +36,13 @@ or a CLI's configuration is written. At most 20 bots, 20 routines each.
 | `id` | UUID | |
 | `name`, `title` | "Ops", "Release manager" | GrokBot's `name` and `title` |
 | `avatar` | `{ kind: 'initial', color }` or `{ kind: 'image', data }` | The initial is the name's first letter. `color` is one of `BOT_COLORS` (`shared/bots.ts`), saved as an identifier and drawn by its token `--tr-avatar-<index>` under a dark initial (4.5:1 or more); a colour not in the list is drawn as the first. An image is a PNG, JPEG or WebP data URL of at most 96 KB, checked by its header bytes, drawn only as an `<img>` (the window's CSP allows `data:` images) |
-| `engine` | `{ engine: 'claude' \| 'codex' \| 'gemini', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists. Gemini CLI has no chat channel in Trace: a Gemini bot has no chat and runs only `task` routines (4.1), for the scheduled jobs that ran Gemini (section 10) |
+| `engine` | `{ engine: 'claude' \| 'codex' \| 'gemini', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists. The model is chosen by name (section 6.1) and saved as an ID a channel takes (`modelValue`, `shared/schemas.ts`: letters, digits and `. _ : / [ ] -`, at most 160 characters; the host refuses another on save, while a bot saved before still reads). Gemini CLI has no chat channel in Trace: a Gemini bot has no chat and runs only `task` routines (4.1), for the scheduled jobs that ran Gemini (section 10) |
 | `folder` | `{ kind: 'project', directory }` or `{ kind: 'own' }` | The bot's own folder is `<storage>/bots/<id>/home`, made on first use |
 | `instructions` | its role and lasting rules, up to 20,000 characters | given through the engine's system-prompt mechanism (section 3) |
 | `facts` | facts about the person, up to 50 lines | GrokBot's `user_facts`; part of the system prompt |
 | memories | Trace memory notes under the key `bot-<first 8 of id>` | immutable notes (rule 6); the bot reads and writes them with `read_memory` / `write_handoff` when its folder is its own; their titles go in the system prompt otherwise (section 3) |
-| `skills` | `{ name, description, instructions }`, up to 20 | GrokBot's shape: the skill's text is part of the system prompt. The CLI's own installed skills still load as usual; Trace cannot hide them from one channel |
-| `apps` | `{ name, url }` remote MCP servers (https only), up to 10 | GrokBot's `apps`. Claude Code bots get them in `--mcp-config` (`type: http`); other engines in this release: listed in the prompt only, not connected (section 11) |
+| `skills` | `{ name, description, instructions }`, up to 20 | GrokBot's shape: the skill's text is part of the system prompt. The CLI's own installed skills still load as usual; Trace cannot hide them from one channel. **Choose a skill** copies one in from the skills Trace lists (section 6.1) |
+| `apps` | `{ name, url }` remote MCP servers (https only), up to 10 | GrokBot's `apps`. Claude Code bots get them in `--mcp-config` (`type: http`); other engines in this release: listed in the prompt only, not connected (section 11). Only a name and an address are saved: no headers, keys or sign-in, so `bots.json` never holds a secret. **Choose an app** offers the MCP servers Claude Code and Codex have that fit (section 6.1) |
 | `permissions` | `ask`, `edits` or `full` | the bot chat's level, as any channel's |
 | `routineLevel` | `ask`, `edits` or `full`, never above `permissions` | the level unattended routine runs start at; `ask` unless changed. The host refuses a save that would raise it above `permissions`, and lowers it when `permissions` is lowered |
 | `budgets` | `runsPerDay` (1 to 200, default 24), `minutesPerRun` (1 to 120, default 30) | a routine past `runsPerDay` runs on this computer's day is recorded `skipped`, not caught up later (the runner counts down from what Trace counted when it last sent its table, and starts again from `runsPerDay` on each later day of this computer's, `RunnerRoutine.day`); a fresh run past `minutesPerRun` is stopped, and a chat run that has no reply by then is recorded failed and the chat left as it is. Token and cost budgets: later (section 11) |
@@ -339,6 +339,7 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   it, its routines, each with **Run now**, **Edit** and delete. At the top, **Pause all** (the one switch) and **New bot**.
 - **Bot settings:** name, title, avatar (initial and colour, or an image), engine and model, folder, permission level
   and routine level, budgets, instructions, facts, skills, apps, and delete (its chat channel and memory notes stay).
+- **Choosing in bot settings** (6.1 below).
 - **Routine editor:** name, instruction, trigger (schedule with the plain-words picker and time zone, GitHub repositories
   and events, or webhook with its address and the secret shown once), target (chat, fresh or task, as the agent allows),
   paused, **Run now**.
@@ -347,6 +348,39 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   and offers a skill after 3 clean runs of a routine.
 - The bot's chat opens as a channel tile (a Gemini CLI bot has none, so no **Open chat**).
 - **Tasks** says, where the Scheduled jobs card was, that a bot's routine can run as a task, with **Open Bots**.
+
+### 6.1 Choosing a model, skills and apps
+
+The owner reported (2026-12-09) that the model list did not load and that skills and apps were blank text boxes. The
+bot editor never had a model list before this: **Model** was a plain text box with the placeholder "The agent's
+default", which read as a list that never filled. It and the two lists now offer choices (`src/components/BotPickers.tsx`,
+the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts`):
+
+- **Model:** a list for the bot's agent, read where the rest of Trace reads it (`modelChoices`, which a phone's channel
+  settings use too): Claude Code's from the catalog (`catalog.claudeModels`, by name), Codex's from `codex-models` (in the
+  bot's project folder when it has one; its additional models only when chosen), Gemini CLI's from `gemini-models`, and
+  a custom agent's from `agent-models` (its definition's list or what its ACP server offers; Hermes' `provider:model`).
+  First is **The agent's default** (empty), last **Another model…** for an exact ID or alias. While the list is read it
+  says **Loading models…**; when it cannot be read, or is empty, it says why and the ID is typed, with **Read models
+  again**. A custom agent whose definition takes no model keeps its own. The ID is what each run passes on: Claude Code's
+  `--model` and Codex's `-m` in a fresh run (`fresh.ts`), the chat channel's model (`botChatConfig`), and a task
+  routine's channel.
+- **Skills:** **Choose a skill** lists the skills Settings → Tools → Skills & plugins lists (the hub's `inventory`: the
+  CLIs' skill folders, `~/.agents` and, for a bot in a project folder, the project's), searchable, each with its name,
+  description and where it is from. A bot's skills are part of its prompt (section 3), so **Add** copies the SKILL.md in:
+  the name from its front matter (or its folder), the description (cut to 500 characters) and the text after the front
+  matter as the instructions. Nothing new is read for it: the inventory already sends each SKILL.md's first 32,000
+  characters to show in Settings, and no path goes from the window to the host. One whose text is over 20,000
+  characters, or empty, is listed with why; one the bot has by that name shows **Added**; past 20 skills **Add** is off.
+  Files beside a SKILL.md are not copied, and a later change to the file does not reach the bot. **Write your own** adds
+  an empty skill as before; learned skills (section 12) are unchanged.
+- **Apps:** **Choose an app** lists the MCP servers of the same inventory (Claude Code's and Codex's, user and project).
+  A bot's app is a remote server at an https address, saved as a name and an address and given to a Claude Code bot as
+  `type: http` (`withBotApps`, `launch.ts`), so a server can be one only when it is that: one that runs a program on
+  this computer, uses SSE, is not at an https address, has a key in its address (the inventory shows it as
+  `[redacted]`), or signs in with headers is listed with why, in plain words, and cannot be added. Trace never copies a
+  key or header into `bots.json`; a server that signs in another way (OAuth in Claude Code) has not been tried as a bot's
+  app (section 11). The same address is listed once. **Add by address** adds one by hand as before.
 
 ## 7. Safety
 
@@ -473,6 +507,7 @@ task is on the board like any other, so they read and move it as before.
 | GitHub events | `electron/services/bots/github.ts` (with `gh` from `pr-watch.ts`) | `triggers.test.ts` |
 | Signed webhooks | `electron/services/bots/webhook.ts`, `/api/bot-hook/<id>` in `remote-server.ts` and on 127.0.0.1:47824 (`local-hook.ts`) | `triggers.test.ts`, `service.test.ts`, `local-hook.test.ts` (a real listener: signature, duplicate, rate limit, Host, Origin, Funnel, size, port taken) |
 | Bot chats (system prompt, apps, opening and the hold) | `electron/services/bots/launch.ts`, `main.ts` (`prepareLaunch`, `customLaunch`), `src/runtime/bot-run.ts` | `launch.test.ts`, `src/runtime/bot-run.test.ts` |
+| Choosing a model, skills and apps in bot settings (6.1) | `src/components/BotPickers.tsx`, `shared/bot-pickers.ts`, `modelChoices` in `shared/model-name.ts`, the model check in `store.ts` | `shared/bot-pickers.test.ts`, `shared/model-name.test.ts`, `store.test.ts`, `BotsPanel.test.tsx` |
 | The Bots page | `src/components/BotsPanel.tsx`, `src/styles/bots.css` | `BotsPanel.test.tsx` |
 | The phone | `phone/screens.tsx` (`BotsScreen`), `phone/main.ts` (More → Bots), `/api/bots`, `/api/bot-action`, `remoteBots` | `phone.test.ts` |
 | Task routines (scheduled jobs' runs) | `electron/services/bots/service.ts` (`taskRun`), `src/runtime/scheduled-run.ts` | `service.test.ts`, `src/runtime/scheduled-run.test.ts` |
@@ -492,6 +527,8 @@ task is on the board like any other, so they read and move it as before.
 
 - A bot chat's system prompt reaching Claude Code, Codex and Hermes on a real turn; a Claude Code bot's apps
   (`type: http` in `--mcp-config`) connecting.
+- The bot editor's pickers (6.1) with real lists: Codex's, Gemini CLI's and Hermes' models read live, and a server that
+  signs in with OAuth chosen as a bot's app (whether Claude Code reuses its sign-in under the bot's server name).
 - `claude -p` reading the message from stdin with `--output-format json`, and declining at Ask what it would have asked;
   `codex exec -` with `-s read-only` and `developer_instructions`. The parsing follows the shapes Trace already reads
   (`claude-stream.ts`, `suggest.ts`), but no real fresh run was made.
