@@ -26,6 +26,11 @@ describe('BotStore', () => {
     expect(() => bots.saveBot(botInput({ avatar: { kind: 'initial', color: 'red' } }))).toThrow();
     expect(() => bots.saveBot(botInput({ apps: [{ name: 'Linear', url: 'http://mcp.example.com' }] }))).toThrow();
     expect(() => bots.saveBot(botInput({ folder: { kind: 'project', directory: 'relative/folder' } }))).toThrow(/absolute/);
+    // A model as a channel takes it (the bot's chat and task channels get it): the pickers' IDs pass, free text does not.
+    for (const model of ['claude-opus-5-5', 'opus[1m]', 'gpt-6.1-sol', 'gemini-4-neon-high']) expect(() => bots.saveBot(botInput({ engine: { engine: 'claude', model } })), model).not.toThrow();
+    expect(() => bots.saveBot(botInput({ engine: { engine: 'custom', agent: 'hermes', model: 'nous:openai/gpt-5.5' } }))).not.toThrow();
+    for (const model of ['Opus 5.5', ' opus']) expect(() => bots.saveBot(botInput({ engine: { engine: 'claude', model } })), model).toThrow(/exact ID/);
+    expect(() => bots.saveBot(botInput({ engine: { engine: 'claude', model: 'x'.repeat(161) } }))).toThrow(); expect(() => bots.saveBot(botInput({ engine: { engine: 'custom', agent: 'hermes', model: 'x'.repeat(161) } }))).toThrow(/exact ID/);
     const made = bots.saveBot(botInput());
     expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'schedule', cron: '0 8 * *', timezone: 'Europe/London' } }))).toThrow();
     expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'Nowhere/Here' } }))).toThrow();

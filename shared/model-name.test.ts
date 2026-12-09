@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { modelLabel } from './model-name';
+import { modelChoices, modelLabel } from './model-name';
+import { MODEL_PATTERN } from './schemas';
 
 it('names models the way people say them', () => {
   expect(modelLabel('claude-opus-5-5')).toBe('Opus 5.5');
@@ -11,4 +12,17 @@ it('names models the way people say them', () => {
   expect(modelLabel('opus')).toBe('Opus');
   expect(modelLabel('opus[1m]')).toBe('Opus (1M)'); expect(modelLabel('Sonnet[1M]')).toBe('Sonnet (1M)'); expect(modelLabel('GPT-6.1-SOL')).toBe('GPT-6.1 Sol');
   expect(modelLabel('some-custom-model')).toBe('some-custom-model');
+});
+
+it('lists each engine’s models by name, with IDs a channel and a bot both take', () => {
+  expect(modelChoices({ engine: 'claude', ids: ['claude-opus-5-5', 'claude-haiku-5-5'] })).toEqual([{ id: 'claude-opus-5-5', name: 'Opus 5.5' }, { id: 'claude-haiku-5-5', name: 'Haiku 5.5' }]);
+  // Hermes' ACP IDs are provider:model, shown as they are.
+  const hermes = modelChoices({ engine: 'custom', ids: ['nous:openai/gpt-5.5', 'anthropic:claude-opus-5-5'] });
+  expect(hermes).toEqual([{ id: 'nous:openai/gpt-5.5', name: 'nous:openai/gpt-5.5' }, { id: 'anthropic:claude-opus-5-5', name: 'anthropic:claude-opus-5-5' }]);
+  const codex = [{ model: 'gpt-6.1-sol', displayName: '', description: '', hidden: false, isDefault: true, reasoningEfforts: ['low', 'high'] }, { model: 'gpt-6.1-mini', displayName: 'GPT-6.1 Mini', description: '', hidden: true, isDefault: false, reasoningEfforts: [] }];
+  // An additional (hidden) model only when it is the one chosen.
+  expect(modelChoices({ engine: 'codex', models: codex })).toEqual([{ id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', efforts: ['low', 'high'] }]);
+  expect(modelChoices({ engine: 'codex', models: codex }, 'gpt-6.1-mini').map((item) => item.id)).toEqual(['gpt-6.1-sol', 'gpt-6.1-mini']);
+  expect(modelChoices({ engine: 'gemini', models: [{ model: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' }, { model: 'gemini-4-neon-low', displayName: '' }] })).toEqual([{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }, { id: 'gemini-4-neon-low', name: 'gemini-4-neon-low' }]);
+  for (const id of ['claude-opus-5-5', 'opus[1m]', 'nous:openai/gpt-5.5', 'gpt-6.1-sol', 'gemini-4-neon-high']) expect(MODEL_PATTERN.test(id)).toBe(true);
 });

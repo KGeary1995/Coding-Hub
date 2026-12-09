@@ -29,3 +29,6 @@
 .bot-learned { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .bot-learned .ui-row { align-items: flex-start; flex-wrap: wrap; }
 .bot-learned-note p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+/* A bot's model (BotPickers.tsx): its list, and Read models again under it. */
+.bot-model { min-width: 0; }
+.bot-model > .quiet-button { justify-self: start; align-self: flex-start; }

@@ -10,6 +10,7 @@ import { useEngineUse } from '../state/engine-use';
 import { engineOffered } from '../../shared/engine-use';
 import { ConfirmStep } from './ConfirmStep';
 import { HowThisWorks } from './HowThisWorks';
+import { BotModelField } from './BotPickers';
 
 const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
 const ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2 };
@@ -183,6 +184,8 @@ export function SkillOfferEditor({ name, routine, skill, setSkill, busy, onSave,
 
 export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { form: BotForm; setForm: (form: BotForm) => void; agents: { id: string; name: string }[]; busy: boolean; onSave: () => void; onCancel: () => void }) {
   const [problem, setProblem] = useState('');
+  // Codex lists its models in the bot's project folder.
+  const directory = form.folder.kind === 'project' && form.folder.directory.trim() || null;
   const picture = (file: File | undefined) => { if (!file) return; if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 96 * 1024) { setProblem('Use a PNG, JPEG or WebP picture of at most 96 KB.'); return; } setProblem(''); const reader = new FileReader(); reader.onload = () => setForm({ ...form, avatar: { kind: 'image', data: String(reader.result) } }); reader.readAsDataURL(file); };
   const engineValue = form.engine.engine === 'custom' ? `custom:${form.engine.agent}` : form.engine.engine;
   // An engine switched off on this computer is not offered, unless the bot already has it (so it can be changed).
@@ -200,7 +203,7 @@ export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { f
     <div className="task-form-pair">
       <label className="ui-field">Agent<select aria-label="Bot agent" value={engineValue} onChange={(e) => { const value = e.target.value; setForm({ ...form, engine: value.startsWith('custom:') ? { engine: 'custom', agent: value.slice(7), model: '' } : { engine: value as 'claude' | 'codex' | 'gemini', model: '' } }); }}>
         {offered('claude') && <option value="claude">Claude Code chat</option>}{offered('codex') && <option value="codex">Codex chat</option>}{offered('gemini') && <option value="gemini">Gemini CLI (task routines only, no chat)</option>}{agents.map((agent) => <option key={agent.id} value={`custom:${agent.id}`}>{agent.name} chat</option>)}</select></label>
-      <label className="ui-field">Model<input aria-label="Bot model" maxLength={200} value={form.engine.model} onChange={(e) => setForm({ ...form, engine: { ...form.engine, model: e.target.value } })} placeholder="The agent’s default" /></label>
+      <BotModelField engine={form.engine} directory={directory} onChange={(model) => setForm({ ...form, engine: { ...form.engine, model } })} />
     </div>
     <label className="ui-field">Folder<select aria-label="Bot folder" value={form.folder.kind} onChange={(e) => setForm({ ...form, folder: e.target.value === 'own' ? { kind: 'own' } : { kind: 'project', directory: '' } })}><option value="own">Its own folder (its own memory)</option><option value="project">A project folder</option></select></label>
     {form.folder.kind === 'project' && <div className="input-with-button"><input aria-label="Bot project folder" required value={form.folder.directory} onChange={(e) => setForm({ ...form, folder: { kind: 'project', directory: e.target.value } })} /><button type="button" className="button secondary" onClick={() => void window.codingHub?.pickDirectory().then((value) => { if (value) setForm({ ...form, folder: { kind: 'project', directory: value } }); })}><FolderOpen aria-hidden="true" />Choose folder</button></div>}

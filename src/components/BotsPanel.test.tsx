@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, SkillOfferEditor, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
+import { BotModelField } from './BotPickers';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -67,5 +68,16 @@ describe('the Bots page', () => {
     const card = renderToStaticMarkup(<BotLearningNote view={{ name: 'Ops', learning: { on: true, pending: 2, offers: [{ routineId: 'r', routine: 'Morning check', skill }] } }} onOpen={() => {}} onReview={() => {}} />);
     expect(card).toContain('2 lessons wait for you to approve.'); expect(card).toContain('Save how Ops does “Morning check” as a skill?');
     expect(renderToStaticMarkup(<BotLearningNote view={{ name: 'Ops', learning: { on: true, pending: 0, offers: [] } }} onOpen={() => {}} onReview={() => {}} />)).toBe('');
+  });
+
+  it('chooses a bot’s model by name from its agent’s list, with the agent’s default first and a typed ID as the way out', () => {
+    const html = renderToStaticMarkup(<BotEditor form={NEW_BOT()} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    const model = html.match(/aria-label="Bot model"[\s\S]*?<\/select>/)![0];
+    expect(model).toMatch(/<option value="" selected="">The agent’s default<\/option><option value="claude-[a-z0-9-]+">[A-Z]/); expect(model).toContain('Another model…');
+    // A list read from the CLI says it is loading until it comes; a saved ID not listed shows in the ID field.
+    expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'gemini', model: '' }} directory={null} onChange={() => {}} />)).toContain('Loading Gemini CLI’s models…');
+    expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'claude', model: 'opus[1m]' }} directory={null} onChange={() => {}} />)).toMatch(/<option value="other" selected="">Another model…[\s\S]*aria-label="Bot model ID"[^>]*value="opus\[1m\]"/);
+    // A custom agent Trace does not know as taking models keeps its own.
+    expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'custom', agent: 'gone', model: '' }} directory={null} onChange={() => {}} />)).toContain('does not take a model from Trace');
   });
 });

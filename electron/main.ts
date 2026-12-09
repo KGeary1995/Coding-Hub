@@ -34,7 +34,7 @@ import type { ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
 import type { BotChatRequest } from '../shared/bots';
-import { CLAUDE_MODELS, modelLabel } from '../shared/model-name';
+import { CLAUDE_MODELS, modelChoices } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
 import { AccountLoginManager } from './services/cli/account-login-manager';
@@ -953,15 +953,15 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   if (!isAgentConfig(config)) return { ...base, models: [] };
   const within = <T>(work: Promise<T>): Promise<T | null> => Promise.race([work.catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 8000).unref(); })]);
   let models: RemoteChannelSettings['models'] = [];
-  if (config.engine === 'claude') models = (hub?.catalog.current().claudeModels ?? [...CLAUDE_MODELS]).map((id) => ({ id, name: modelLabel(id) }));
+  if (config.engine === 'claude') models = modelChoices({ engine: 'claude', ids: hub?.catalog.current().claudeModels ?? [...CLAUDE_MODELS] });
   // A custom agent: the models its definition lists, and those its program listed when the computer last asked (it is
   // not run for a phone).
-  else if (config.engine === 'custom') models = (customAgents?.choices(config.agentId) ?? []).map((id) => ({ id, name: id }));
+  else if (config.engine === 'custom') models = modelChoices({ engine: 'custom', ids: customAgents?.choices(config.agentId) ?? [] });
   else if (config.engine === 'codex') {
     const cwd = running?.cwd ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved.rootDirectory);
     const catalog = await within(Promise.resolve().then(() => modelCatalog.execute({ action: 'codex-models', directory: cwd ?? null })));
-    models = (catalog?.models ?? []).filter((item) => !item.hidden || item.model === config.model).map((item) => ({ id: item.model, name: item.displayName || modelLabel(item.model), ...(item.reasoningEfforts.length ? { efforts: item.reasoningEfforts } : {}) }));
-  } else models = ((await within(geminiModels()))?.models ?? []).map((item) => ({ id: item.model, name: item.displayName }));
+    models = modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model);
+  } else models = modelChoices({ engine: 'gemini', models: (await within(geminiModels()))?.models ?? [] });
   const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId, isChatRun(config)) ?? { models: false, permissions: false } } : null;
   return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : {}), models, ...(agent ? { agent } : {}) };
 }
