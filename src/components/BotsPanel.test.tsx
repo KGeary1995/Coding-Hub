@@ -67,7 +67,7 @@ describe('the Bots page', () => {
     const editor = (form: Parameters<typeof BotEditor>[0]['form']) => renderToStaticMarkup(<BotEditor form={form} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
     const off = editor(NEW_BOT()); expect(off).toContain('Use my Claude.ai connectors and plugins too'); expect(off).toContain('Off: this bot uses only the skills and apps you give it here.'); expect(off).not.toMatch(/type="checkbox" checked=""[^>]*\/>Use my Claude/);
     expect(editor({ ...NEW_BOT(), outside: true })).toMatch(/type="checkbox" checked=""[^>]*\/>Use my Claude/);
-    expect(editor({ ...NEW_BOT(), engine: { engine: 'custom', agentId: 'hermes', model: '' } })).not.toContain('Use my Claude.ai connectors');
+    expect(editor({ ...NEW_BOT(), engine: { engine: 'custom', agent: 'hermes', model: '' } })).not.toContain('Use my Claude.ai connectors');
   });
 
   it('lists what a bot learned with its kind, run and date, and the buttons each state allows', () => {
