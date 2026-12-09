@@ -134,7 +134,7 @@ describe('bots-extra.json', () => {
   it('reads a file with a key it does not know (a later Trace’s), dropping it, and trims to the caps rather than failing', () => {
     const { root } = setup(); const extra = new BotExtra(root); const file = path.join(root, 'bots-extra.json');
     fs.writeFileSync(file, JSON.stringify({ routines: { [ROUTINE]: { notify: 'always' } }, quiet: null, discord: { channel: 'x' } }));
-    expect(extra.data()).toEqual({ routines: { [ROUTINE]: { notify: 'always' } }, quiet: null, bots: {} }); expect(extra.notify(ROUTINE)).toBe('always');
+    expect(extra.data()).toEqual({ routines: { [ROUTINE]: { notify: 'always' } }, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } }); expect(extra.notify(ROUTINE)).toBe('always');
     extra.setQuiet({ from: '22:00', to: '07:00', timezone: 'UTC' }); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).not.toHaveProperty('discord');
     // 400 routines at most (20 bots of 20): the oldest choices go first; one saved again counts as new.
     const ids = Array.from({ length: 400 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);

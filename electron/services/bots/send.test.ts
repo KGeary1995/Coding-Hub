@@ -1,0 +1,107 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { WebhookPayload } from '../../../shared/bot-webhook';
+import { addressKind, checkUrl, resolveAddress, sendWebhook, WebhookSecrets } from './send';
+import { signatureMatches } from './webhook';
+import { allowed } from '../workbench/backups';
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); });
+const payload: WebhookPayload = { type: 'run', bot: { id: 'b', name: 'Ops' }, routine: { id: 'r', name: 'Morning check' }, runId: 'x', result: 'done', at: '2026-12-09T12:00:00.000Z', text: 'Board is green.', untrusted: false };
+/** A server on 127.0.0.1 answering each request with the next status (the last again when they run out); `hang` never answers. */
+async function server(statuses: (number | 'hang')[], headers: Record<string, string> = {}) {
+  const seen: { headers: http.IncomingHttpHeaders; body: string }[] = []; let at = 0;
+  const listener = http.createServer((request, response) => {
+    let body = ''; request.on('data', (chunk) => { body += chunk; }); request.on('end', () => {
+      seen.push({ headers: request.headers, body }); const status = statuses[Math.min(at++, statuses.length - 1)];
+      if (status === 'hang') return; response.writeHead(status, headers); response.end('a body Trace never reads');
+    });
+  });
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  cleanup.push(() => new Promise((resolve) => { listener.closeAllConnections(); listener.close(resolve); }));
+  return { url: `http://127.0.0.1:${(listener.address() as AddressInfo).port}/hook`, seen };
+}
+const quick = { backoff: [0, 0], timeoutMs: 300 };
+
+describe('where a bot’s results may go', () => {
+  it('knows this computer, Tailscale, the local network and addresses never sent to', () => {
+    expect(['127.0.0.1', '127.9.9.9', '::1', '[::1]', '::ffff:127.0.0.1', '::ffff:7f00:1'].map(addressKind)).toEqual(Array(6).fill('loopback'));
+    expect(['100.64.0.1', '100.101.102.103', '100.127.255.254', 'fd7a:115c:a1e0::1'].map(addressKind)).toEqual(Array(4).fill('tailscale'));
+    expect(['10.0.0.5', '172.16.0.1', '172.31.255.255', '192.168.1.20', 'fd00::1', '::ffff:192.168.1.20', '::ffff:c0a8:114'].map(addressKind)).toEqual(Array(7).fill('local'));
+    // Cloud metadata (169.254.169.254), unspecified, multicast, reserved, IPv6 link-local and IPv4 through a gateway: never.
+    expect(['169.254.169.254', '0.0.0.0', '224.0.0.1', '255.255.255.255', '::', 'fe80::1', 'ff02::1', '64:ff9b::a00:5', '2002:c0a8:101::1', 'not-an-ip'].map(addressKind)).toEqual(Array(10).fill('blocked'));
+    expect(['8.8.8.8', '100.128.0.1', '172.32.0.1', '2606:4700::1111'].map(addressKind)).toEqual(Array(4).fill('public'));
+  });
+
+  it('takes https, http only to this computer or Tailscale, a local address only when allowed, and no sign-in in the address', () => {
+    expect(checkUrl('https://example.com/hook?x=1', false).host).toBe('example.com');
+    for (const ok of ['http://localhost:8080/x', 'http://127.0.0.1/x', 'http://[::1]:9/x', 'http://100.100.1.1/x', 'http://box.tail1234.ts.net/x']) expect(() => checkUrl(ok, false)).not.toThrow();
+    expect(() => checkUrl('http://example.com/x', false)).toThrow(/Use https/); expect(() => checkUrl('http://100.128.0.1/x', false)).toThrow(/Use https/);
+    expect(() => checkUrl('https://192.168.1.20/x', false)).toThrow(/Tick Allow a local network address/); expect(() => checkUrl('https://192.168.1.20/x', true)).not.toThrow();
+    // A local address over http is refused even when allowed: http is for this computer and Tailscale only.
+    expect(() => checkUrl('http://192.168.1.20/x', true)).toThrow(/Use https/);
+    expect(() => checkUrl('https://169.254.169.254/latest', true)).toThrow(/does not send to that address/); expect(() => checkUrl('https://[::ffff:10.0.0.1]/', false)).toThrow(/local network/);
+    expect(() => checkUrl('https://me:pw@example.com/', false)).toThrow(/user name and password/); expect(() => checkUrl('ftp://example.com/', false)).toThrow(/https/); expect(() => checkUrl('example.com', false)).toThrow(/whole address/);
+  });
+
+  it('checks every address a name resolves to, so a name cannot point at the local network', async () => {
+    const lookup = (answers: string[]) => async () => answers.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+    await expect(resolveAddress(new URL('https://hook.example.com/'), false, lookup(['93.184.216.34']))).resolves.toEqual({ address: '93.184.216.34', family: 4 });
+    await expect(resolveAddress(new URL('https://intranet.example.com/'), false, lookup(['10.0.0.5']))).rejects.toThrow(/intranet\.example\.com is at 10\.0\.0\.5\. That address is on your local network/);
+    await expect(resolveAddress(new URL('https://mixed.example.com/'), true, lookup(['93.184.216.34', '169.254.169.254']))).rejects.toThrow(/169\.254\.169\.254/);
+    // A *.ts.net name over http must be a Tailscale address once resolved.
+    await expect(resolveAddress(new URL('http://box.tail1234.ts.net/'), false, lookup(['8.8.8.8']))).rejects.toThrow(/Use https/);
+    await expect(resolveAddress(new URL('http://box.tail1234.ts.net/'), false, lookup(['100.80.1.2']))).resolves.toMatchObject({ address: '100.80.1.2' });
+  });
+});
+
+describe('sending a bot’s results', () => {
+  it('posts the JSON signed over "<timestamp>.<body>", with a delivery id, and ignores the answer’s body', async () => {
+    const hook = await server([204]); const result = await sendWebhook({ url: hook.url, local: false }, payload, 'secret-1', { ...quick, now: () => 1_765_281_600_000 });
+    expect(result).toEqual({ ok: true, status: 204, tries: 1 });
+    const [request] = hook.seen; expect(JSON.parse(request.body)).toEqual(payload);
+    expect(request.headers).toMatchObject({ 'content-type': 'application/json; charset=utf-8', 'x-trace-event': 'run', 'x-trace-timestamp': '1765281600', 'user-agent': 'Trace bots' });
+    expect(request.headers['x-trace-delivery']).toMatch(/^[0-9a-f-]{36}$/);
+    expect(signatureMatches('secret-1', '1765281600', Buffer.from(request.body), String(request.headers['x-trace-signature']))).toBe(true);
+    expect(signatureMatches('another', '1765281600', Buffer.from(request.body), String(request.headers['x-trace-signature']))).toBe(false);
+  });
+
+  it('tries 3 times on a server error or no answer, the same delivery each time, and not again on a 4xx or a redirect', async () => {
+    const flaky = await server([500, 503, 200]); expect(await sendWebhook({ url: flaky.url, local: false }, payload, 's', quick)).toEqual({ ok: true, status: 200, tries: 3 });
+    expect(new Set(flaky.seen.map((item) => item.headers['x-trace-delivery'])).size).toBe(1);
+    const down = await server([500]); expect(await sendWebhook({ url: down.url, local: false }, payload, 's', quick)).toEqual({ ok: false, status: 500, tries: 3, error: 'it answered HTTP 500' });
+    const slow = await server(['hang']); expect(await sendWebhook({ url: slow.url, local: false }, payload, 's', { ...quick, timeoutMs: 150 })).toEqual({ ok: false, tries: 3, error: 'it did not answer within 0.15 seconds' });
+    const gone = await server([404]); expect(await sendWebhook({ url: gone.url, local: false }, payload, 's', quick)).toMatchObject({ ok: false, status: 404, tries: 1 });
+    // A redirect is not followed, wherever it points.
+    const moved = await server([302], { location: 'http://169.254.169.254/latest/meta-data' }); const redirected = await sendWebhook({ url: moved.url, local: false }, payload, 's', quick);
+    expect(redirected).toMatchObject({ ok: false, status: 302, tries: 1 }); expect(redirected.ok ? '' : redirected.error).toMatch(/does not follow redirects/); expect(moved.seen).toHaveLength(1);
+    // Nothing listening, and an address refused before any connection.
+    const closed = await server([200]); const port = new URL(closed.url).port; await cleanup.pop()!();
+    expect(await sendWebhook({ url: `http://127.0.0.1:${port}/x`, local: false }, payload, 's', quick)).toMatchObject({ ok: false, tries: 3, error: 'nothing answered at that address' });
+    expect(await sendWebhook({ url: 'https://10.0.0.5/x', local: false }, payload, 's', quick)).toMatchObject({ ok: false, tries: 1, error: expect.stringMatching(/local network/) });
+  });
+
+  it('connects to the address it checked, not to what the name says later', async () => {
+    const hook = await server([200]); const port = new URL(hook.url).port; let asked = 0;
+    // localhost resolves (once per try) to this computer; the request goes to that address.
+    const result = await sendWebhook({ url: `http://localhost:${port}/hook`, local: false }, payload, 's', { ...quick, lookup: async () => { asked++; return [{ address: '127.0.0.1', family: 4 }]; } });
+    expect(result).toMatchObject({ ok: true }); expect(asked).toBe(1); expect(hook.seen[0].headers.host).toBe(`localhost:${port}`);
+  });
+});
+
+describe('signing secrets', () => {
+  it('are kept only encrypted, apart from bots.json and bots-extra.json, never in backups, and refused without encryption', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-send-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const cipher = { available: () => true, encrypt: (text: string) => Buffer.from(`sealed:${text}`).toString('base64'), decrypt: (value: string) => Buffer.from(value, 'base64').toString().replace(/^sealed:/, '') };
+    const secrets = new WebhookSecrets(root, cipher); const id = '11111111-1111-4111-8111-111111111111';
+    const secret = secrets.create(id); expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/); expect(secrets.secret(id)).toBe(secret); expect(secrets.has(id)).toBe(true);
+    const file = fs.readFileSync(path.join(root, 'bot-send-secrets.json'), 'utf8'); expect(file).not.toContain(secret);
+    expect(allowed('bot-send-secrets.json', true)).toBe(false); expect(allowed('bots-extra.json', true)).toBe(false);
+    expect(secrets.create(id)).not.toBe(secret); secrets.drop([id]); expect(secrets.secret(id)).toBeNull();
+    expect(() => new WebhookSecrets(root, { ...cipher, available: () => false }).create(id)).toThrow(/cannot encrypt secrets/); expect(() => new WebhookSecrets(root).create(id)).toThrow(/cannot encrypt/);
+  });
+});

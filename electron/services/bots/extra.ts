@@ -3,13 +3,14 @@ import { MAX_BOTS, MAX_ROUTINES } from '../../../shared/bots';
 import { CLOCK_TIME, DEFAULT_NOTIFY, NOTIFY_POLICIES, type NotifyPolicy, type QuietHours } from '../../../shared/bot-notify';
 import { validZone } from '../../../shared/cron';
 import { MAX_HANDOFF_INSTRUCTION, type HandoffSettings } from '../../../shared/bot-handoff';
+import { MAX_WEBHOOK_URL, SEND_POLICIES, type SendPolicy, type WebhookDestination } from '../../../shared/bot-webhook';
 import { load, save } from '../workbench/local-store';
 import { HubError } from '../cli/engine-adapter';
 
 /**
- * Bots' settings that came after bots.json (docs/bots.md, sections 14 to 16): each routine's "Tell me" choice, the quiet
- * hours, and each bot's "Use my Claude.ai connectors and plugins too" switch (`outside`), Claude account profile
- * (`profile`) and hand-off opt-in (`handoff`), in `bots-extra.json`. Apart from bots.json, whose schema is strict, so a Trace before this one still reads its bots;
+ * Bots' settings that came after bots.json (docs/bots.md, sections 14 to 17): each routine's "Tell me" choice, the quiet
+ * hours, each bot's "Use my Claude.ai connectors and plugins too" switch (`outside`), Claude account profile
+ * (`profile`) and hand-off opt-in (`handoff`), and the web addresses results also go to (`webhooks`), in `bots-extra.json`. Apart from bots.json, whose schema is strict, so a Trace before this one still reads its bots;
  * written as it is (local-store.ts: a temp file renamed, links refused). A routine with no entry is told `important`; a bot
  * with none uses only its own skills and apps, signed in as Claude Code's default login.
  */
@@ -20,6 +21,11 @@ export const quietHoursSchema = z.object({ from: clock, to: clock, timezone: z.s
 /** A receiver's hand-off opt-in (docs/bots.md, section 16); keys a later Trace adds are dropped, not a reason to refuse the file. */
 export const handoffSchema = z.object({ acceptsFrom: z.array(z.uuid()).max(MAX_BOTS), instruction: z.string().max(MAX_HANDOFF_INSTRUCTION), target: z.enum(['chat', 'fresh']), paused: z.boolean() }).strip();
 const MAX_ENTRIES = MAX_BOTS * MAX_ROUTINES;
+/** Where a routine's (or a bot's) results also go (docs/bots.md, section 17); its secret is kept apart, encrypted (send.ts). */
+export const webhookInputSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL), send: z.enum(SEND_POLICIES as [SendPolicy, ...SendPolicy[]]), local: z.boolean() }).strict();
+const destinationSchema = z.object({ id: z.uuid(), url: z.string().max(MAX_WEBHOOK_URL), send: z.enum(SEND_POLICIES as [SendPolicy, ...SendPolicy[]]), local: z.boolean() }).strip();
+/** A routine's destination, or a bot's for all its routines that have none of their own. */
+export type WebhookOwner = { kind: 'routine' | 'bot'; id: string };
 /**
  * Known keys strictly; a top-level key this Trace does not know (a later Trace's) is dropped on read rather than making
  * the whole file unreadable.
@@ -29,9 +35,10 @@ const extraSchema = z.object({
   quiet: quietHoursSchema.nullable(),
   // An entry's keys this Trace does not know (a later Trace's) are dropped, not a reason to refuse the file.
   bots: z.record(z.uuid(), z.object({ outside: z.boolean().optional(), profile: z.uuid().optional(), handoff: handoffSchema.optional() }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
+  webhooks: z.object({ routines: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many web addresses.'), bots: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many web addresses.') }).strip().default({ routines: {}, bots: {} }),
 }).strip();
 type Extra = z.infer<typeof extraSchema>;
-const EMPTY = (): Extra => ({ routines: {}, quiet: null, bots: {} });
+const EMPTY = (): Extra => ({ routines: {}, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } });
 
 export class BotExtra {
   constructor(private root: string) {}
@@ -71,12 +78,25 @@ export class BotExtra {
   /** A deleted bot's entry goes with it, and so does its place in other bots' hand-off lists. */
   forgetBot(botId: string) {
     let data: Extra; try { data = this.data(); } catch { return; }
-    const listed = Object.values(data.bots).some((entry) => entry.handoff?.acceptsFrom.includes(botId)); if (!(botId in data.bots) && !listed) return;
+    const listed = Object.values(data.bots).some((entry) => entry.handoff?.acceptsFrom.includes(botId)); if (!(botId in data.bots) && !listed && !(botId in data.webhooks.bots)) return;
+    const hooks = { ...data.webhooks.bots }; delete hooks[botId];
     const bots = Object.fromEntries(Object.entries(data.bots).filter(([id]) => id !== botId).map(([id, entry]) => [id, entry.handoff ? { ...entry, handoff: { ...entry.handoff, acceptsFrom: entry.handoff.acceptsFrom.filter((from) => from !== botId) } } : entry]));
-    try { this.write({ ...data, bots }); } catch { /* A stray entry is never read. */ }
+    try { this.write({ ...data, bots, webhooks: { ...data.webhooks, bots: hooks } }); } catch { /* A stray entry is never read. */ }
   }
-  /** Routines deleted: their choices go too. */
-  forget(routineIds: string[]) { let data: Extra; try { data = this.data(); } catch { return; } if (!routineIds.some((id) => id in data.routines)) return; const routines = { ...data.routines }; for (const id of routineIds) delete routines[id]; try { this.write({ ...data, routines }); } catch { /* A stray entry is never read. */ } }
+  /** Routines deleted: their choices and web addresses go too. */
+  forget(routineIds: string[]) {
+    let data: Extra; try { data = this.data(); } catch { return; } if (!routineIds.some((id) => id in data.routines || id in data.webhooks.routines)) return;
+    const routines = { ...data.routines }; const hooks = { ...data.webhooks.routines }; for (const id of routineIds) { delete routines[id]; delete hooks[id]; }
+    try { this.write({ ...data, routines, webhooks: { ...data.webhooks, routines: hooks } }); } catch { /* A stray entry is never read. */ }
+  }
+  /** A routine's or a bot's own web address, or null (none, or the file cannot be read). */
+  webhook(owner: WebhookOwner): WebhookDestination | null { try { const hooks = this.data().webhooks; return (owner.kind === 'routine' ? hooks.routines : hooks.bots)[owner.id] ?? null; } catch { return null; } }
+  /** Where a run's results also go: its routine's own address, else its bot's. */
+  webhookFor(routineId: string, botId: string): WebhookDestination | null { return this.webhook({ kind: 'routine', id: routineId }) ?? this.webhook({ kind: 'bot', id: botId }); }
+  setWebhook(owner: WebhookOwner, destination: WebhookDestination | null) {
+    const data = this.data(); const key = owner.kind === 'routine' ? 'routines' : 'bots'; const list = { ...data.webhooks[key] }; delete list[owner.id];
+    this.write({ ...data, webhooks: { ...data.webhooks, [key]: destination ? { ...list, [owner.id]: destination } : list } });
+  }
   /** None while the file cannot be read. */
   quiet(): QuietHours | null { try { return this.data().quiet; } catch { return null; } }
   setQuiet(quiet: QuietHours | null) { this.write({ ...this.data(), quiet }); }

@@ -24,6 +24,15 @@ export const SEEN_MS = 20 * 3_600_000; export const PER_BOT = 6; export const PE
 /** What a phone and a desktop notification show of a body. */
 export const NOTE_BODY = 200;
 export const OUTSIDE_LABEL = '(from a run that read outside text)';
+/** What a web address gets of a run's text (send.ts), and how many requests one address takes an hour. */
+export const HOOK_BODY = 4000; export const HOOK_PER_HOUR = 60;
+/**
+ * A web address a routine's results go to (docs/bots.md, section 17): one more sink, but not a ping, so quiet hours never
+ * hold it; it has its own hourly cap per address and its own entries in the seen file (the person's alerts and an
+ * address's requests never stand for each other). `send` answers how the request went.
+ */
+export interface HookSink { id: string; send(body: string): Promise<{ ok: true } | { ok: false; error: string }> }
+export type Posted = { sent: true } | { failed: string } | { skipped: 'duplicate' | 'capped' | 'empty' };
 const seenSchema = z.record(z.string().regex(/^[a-f0-9]{64}$/), z.number());
 const noteSchema = z.object({ botId: z.uuid().nullable(), title: z.string().max(200), body: z.string().max(NOTE_BODY) }).strict();
 const pendingSchema = z.object({ notes: z.array(noteSchema).max(500) }).strict();
@@ -35,10 +44,10 @@ const clockOf = (iso: string) => { const at = new Date(iso); return `${String(at
  * (redactSecrets); from a run that read outside text, links and mentions neutralised and the text labelled; from the
  * runner, marked with when it ran. At most 200 characters: the marks kept whole, then the rule, then the run's words.
  */
-export function noteBody(tell: Pick<BotTell, 'rule' | 'said' | 'untrusted' | 'closedAt'>): string {
+export function noteBody(tell: Pick<BotTell, 'rule' | 'said' | 'untrusted' | 'closedAt'>, max = NOTE_BODY): string {
   const shown = (text: string | null | undefined) => { if (!text?.trim()) return ''; const masked = redactSecrets(text.replace(/\s+/g, ' ').trim()).text; return tell.untrusted ? neutralised(masked).replace(/\s+/g, ' ').trim() : masked; };
   const marks = [tell.untrusted ? OUTSIDE_LABEL : '', tell.closedAt ? `(while Trace was closed, ${clockOf(tell.closedAt)})` : ''].filter(Boolean).join(' ');
-  const room = NOTE_BODY - (marks ? marks.length + 1 : 0); const cut = (text: string, space: number) => text.length > space ? `${text.slice(0, Math.max(0, space - 1))}…` : text;
+  const room = max - (marks ? marks.length + 1 : 0); const cut = (text: string, space: number) => text.length > space ? `${text.slice(0, Math.max(0, space - 1))}…` : text;
   const rule = shown(tell.rule); const ruled = rule ? cut(sentence(rule), room) : ''; const said = shown(tell.said); const left = room - (ruled ? ruled.length + 1 : 0);
   const text = [ruled, said && left > 1 ? cut(said, left) : ''].filter(Boolean).join(' ');
   return text ? [text, marks].filter(Boolean).join(' ') : '';
@@ -53,18 +62,27 @@ export function noteBody(tell: Pick<BotTell, 'rule' | 'said' | 'untrusted' | 'cl
  */
 export class BotNotifier {
   private hour = { start: -1, total: 0, perBot: new Map<string, number>(), over: false };
+  /** Each web address's requests this clock hour. */
+  private hooks = { start: -1, counts: new Map<string, number>() };
   constructor(private root: string, private sinks: NotifySink[], private quiet: () => QuietHours | null, private now = () => new Date()) {}
 
-  tell(tell: BotTell): Told {
-    const body = noteBody(tell); if (!body) return { skipped: 'empty' };
-    const at = this.now().getTime();
-    // Trace's rule and the run's words are hashed apart, so a run's copy of a rule sentence never stands for the real alert.
-    const key = createHash('sha256').update(`${tell.botId}\n${tell.routineId}\nrule:${normal(tell.rule ?? '')}\nrun:${normal(tell.said ?? '')}`).digest('hex');
-    // A rule alert is never a duplicate: each failure, hold, block or declined approval is its own (the caps still hold).
-    const deduped = !tell.rule;
+  /**
+   * The seen file's key for what a tell says (`scope`: a web address's id, kept apart from the person's), and the file as
+   * it is now. Trace's rule and the run's words are hashed apart, so a run's copy of a rule sentence never stands for the
+   * real alert.
+   */
+  private seenFor(tell: BotTell, at: number, scope = ''): { key: string; seen: Record<string, number> } {
+    const key = createHash('sha256').update(`${scope ? `hook:${scope}\n` : ''}${tell.botId}\n${tell.routineId}\nrule:${normal(tell.rule ?? '')}\nrun:${normal(tell.said ?? '')}`).digest('hex');
     let seen: Record<string, number> = {}; try { seen = load(this.root, SEEN, seenSchema, {}); } catch { /* Unreadable: started again. */ }
     // A clock set back leaves entries in its future: kept, but none expires later than now plus the window (dated now at most).
     for (const [hash, when] of Object.entries(seen)) { if (at - when > SEEN_MS) delete seen[hash]; else if (when > at) seen[hash] = at; }
+    return { key, seen };
+  }
+  tell(tell: BotTell): Told {
+    const body = noteBody(tell); if (!body) return { skipped: 'empty' };
+    const at = this.now().getTime(); const { key, seen } = this.seenFor(tell, at);
+    // A rule alert is never a duplicate: each failure, hold, block or declined approval is its own (the caps still hold).
+    const deduped = !tell.rule;
     if (deduped && seen[key]) return { skipped: 'duplicate' };
     const hour = Math.floor(at / HOUR); if (hour !== this.hour.start) this.hour = { start: hour, total: 0, perBot: new Map(), over: false };
     const count = this.hour.perBot.get(tell.botId) ?? 0;
@@ -75,6 +93,23 @@ export class BotNotifier {
     this.hour.total++; this.hour.perBot.set(tell.botId, count + 1);
     if (deduped) { seen[key] = at; try { save(this.root, SEEN, seen); } catch { /* Told; a repeat may be told again. */ } }
     return { told: body, held: this.deliver({ botId: tell.botId, title: tell.title.slice(0, 200), body }) };
+  }
+
+  /**
+   * A run's text to a web address: up to 4,000 characters, masked and labelled as the person's alerts are; the same words
+   * once in 20 hours and a rule alert every time, as for the person; at most 60 an hour per address; never held for quiet
+   * hours. Marked seen only once it was sent, so a failed request may go with the next run that says the same.
+   */
+  async post(tell: BotTell, sink: HookSink): Promise<Posted> {
+    const body = noteBody(tell, HOOK_BODY); if (!body) return { skipped: 'empty' };
+    const at = this.now().getTime(); const { key, seen } = this.seenFor(tell, at, sink.id); const deduped = !tell.rule;
+    if (deduped && seen[key]) return { skipped: 'duplicate' };
+    const hour = Math.floor(at / HOUR); if (hour !== this.hooks.start) this.hooks = { start: hour, counts: new Map() };
+    const count = this.hooks.counts.get(sink.id) ?? 0; if (count >= HOOK_PER_HOUR) return { skipped: 'capped' }; this.hooks.counts.set(sink.id, count + 1);
+    const result = await sink.send(body).catch(() => ({ ok: false as const, error: 'the request could not be made' }));
+    if (!result.ok) return { failed: result.error };
+    if (deduped) { const { seen: now } = this.seenFor(tell, this.now().getTime(), sink.id); now[key] = at; try { save(this.root, SEEN, now); } catch { /* Sent; a repeat may be sent again. */ } }
+    return { sent: true };
   }
 
   /** To every sink, or held for the phone and left out of the desktop during quiet hours. Whether it was held. */

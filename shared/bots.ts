@@ -78,7 +78,9 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   /** Why a routine the runner should keep could not be prepared for it, by routine id: it will not run while Trace is closed. */
   runnerProblem?: Record<string, string>;
   /** Which bots may hand it work and how it takes it (bots-extra.json; docs/bots.md, section 16), with the id its jobs' runs are recorded under. */
-  handoff?: import('./bot-handoff').HandoffSettings & { routineId: string } }
+  handoff?: import('./bot-handoff').HandoffSettings & { routineId: string };
+  /** The web address its routines' results also go to, and each routine's own (bots-extra.json; docs/bots.md, section 17); never a secret. */
+  webhook?: import('./bot-webhook').WebhookInput; webhooks?: Record<string, import('./bot-webhook').WebhookInput> }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
   /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
   quiet?: import('./bot-notify').QuietHours | null;
@@ -86,17 +88,22 @@ export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: 
   webhook?: { url: string | null; error: string | null } }
 /** What a save of a webhook routine answers once: its secret (docs/bots.md, section 5.3). */
 export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string };
-  /** Saved, but something beside it was not (a routine's Tell me choice): said to the person. */ warning?: string }
+  /** Saved, but something beside it was not (a routine's Tell me choice): said to the person. */ warning?: string;
+  /** A web address's new signing secret, shown once (docs/bots.md, section 17); and how a test request to it went. */
+  sendSecret?: { secret: string; url: string }; test?: { ok: boolean; text: string } }
 
 export type BotRequest =
   | { action: 'bot-list' }
   | { action: 'bot-save'; bot: BotInput; /** "Use my Claude.ai connectors and plugins too" (bots-extra.json); left as it was when absent. */ outside?: boolean;
     /** A Claude Code bot's account profile, null for the default login (bots-extra.json); left as it was when absent. */ profile?: string | null;
-    /** Which bots may hand it work (bots-extra.json), null for none; left as it was when absent. */ handoff?: import('./bot-handoff').HandoffSettings | null }
+    /** Which bots may hand it work (bots-extra.json), null for none; left as it was when absent. */ handoff?: import('./bot-handoff').HandoffSettings | null;
+    /** The web address its routines' results also go to, null for none; left as it was when absent. */ webhook?: import('./bot-webhook').WebhookInput | null }
   | { action: 'bot-delete'; id: string }
   | { action: 'bot-pause'; id: string; paused: boolean }
   | { action: 'bot-pause-all'; paused: boolean }
-  | { action: 'bot-routine-save'; botId: string; routine: RoutineInput; /** Its "Tell me" choice (bots-extra.json); left as it was when absent. */ notify?: import('./bot-notify').NotifyPolicy }
+  | { action: 'bot-routine-save'; botId: string; routine: RoutineInput; /** Its "Tell me" choice (bots-extra.json); left as it was when absent. */ notify?: import('./bot-notify').NotifyPolicy;
+    /** Its own web address (bots-extra.json), null for none; left as it was when absent. */ webhook?: import('./bot-webhook').WebhookInput | null }
+  | { action: 'bot-webhook-secret' | 'bot-webhook-test'; botId: string; /** A routine's own address (a test: the one its results go to); none: the bot's. */ routineId?: string }
   | { action: 'bot-quiet-hours'; quiet: import('./bot-notify').QuietHours | null }
   | { action: 'bot-routine-delete'; botId: string; routineId: string }
   | { action: 'bot-routine-secret'; botId: string; routineId: string }

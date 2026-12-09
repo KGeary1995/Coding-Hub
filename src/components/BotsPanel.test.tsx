@@ -7,7 +7,7 @@ import { appChoices } from '../../shared/bot-pickers';
 import { BotWizard, firstRunAfter, firstRunWords } from './BotWizard';
 import { fromTemplate, templateAnswers } from '../../shared/bot-templates';
 import type { BotRun, BotView } from '../../shared/bots';
-import { BotHandoffField } from './BotLinks';
+import { BotHandoffField, BotSendField } from './BotLinks';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -174,5 +174,23 @@ describe('the Bots page', () => {
     const form = botForm(view); expect(botSave(form)).not.toHaveProperty('handoff'); expect(botSave(form).bot).not.toHaveProperty('routines');
     expect(botSave({ ...form, handoff: { ...form.handoff!, paused: true } })).toMatchObject({ handoff: { acceptsFrom: ['a'], paused: true } });
     expect(botSave({ ...NEW_BOT(), factsText: '' })).not.toHaveProperty('handoff');
+  });
+
+  it('offers a web address with the rule it must keep, its choice once written, and a test and new secret once saved', () => {
+    const field = (value: Parameters<typeof BotSendField>[0]['value'], saved = false, fallback?: string) => renderToStaticMarkup(<BotSendField legend="Also send results to" value={value} onChange={() => {}} saved={saved} fallback={fallback} busy={false} onTest={async () => null} onSecret={() => {}} />);
+    const empty = field(null, false, 'https://hooks.example.com/all'); expect(empty).toContain('https only. http only to this computer'); expect(empty).not.toContain('What to send'); expect(empty).toContain('its results go to the bot’s address, https://hooks.example.com/all');
+    const written = field({ url: 'https://hooks.example.com/x', send: 'always', local: false }); expect(written).toContain('Allow a local network address'); expect(written).not.toContain('Send a test');
+    expect([...written.match(/what to send"[\s\S]*?<\/select>/)![0].matchAll(/<option[^>]*>([^<]*)</g)].map((match) => match[1])).toEqual(['Important things', 'Every run']);
+    expect(field({ url: 'https://hooks.example.com/x', send: 'always', local: false }, true)).toMatch(/Send a test[\s\S]*New secret/);
+  });
+
+  it('sends a web address only when it changed, and an emptied one as none', () => {
+    const bot = '55555555-5555-4555-8555-555555555555'; const hook = { url: 'https://hooks.example.com/x', send: 'important' as const, local: false };
+    const opened = { ...NEW_ROUTINE(), id: '44444444-4444-4444-8444-444444444444', webhook: hook, webhookWas: JSON.stringify(hook) };
+    expect(routineSave(bot, opened, 'claude')).not.toHaveProperty('webhook'); expect(routineSave(bot, { ...opened, webhook: null }, 'claude')).toMatchObject({ webhook: null });
+    expect(routineSave(bot, { ...opened, webhook: { ...hook, send: 'always' } }, 'claude')).toMatchObject({ webhook: { send: 'always' } });
+    expect(routineSave(bot, { ...NEW_ROUTINE(), webhook: { ...hook, url: '  ' } }, 'claude')).not.toHaveProperty('webhook');
+    const view = { ...NEW_BOT(), id: bot, routines: [], webhook: hook } as unknown as BotView; expect(botSave(botForm(view))).not.toHaveProperty('webhook');
+    expect(botSave({ ...botForm(view), webhook: { ...hook, local: true } })).toMatchObject({ webhook: { local: true } });
   });
 });

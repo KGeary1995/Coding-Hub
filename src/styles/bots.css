@@ -65,3 +65,5 @@
 .bot-wizard > :is(.ui-field, .task-form-pair, .bot-wizard-review) { max-width: 760px; }
 /* Jobs from other bots (BotLinks.tsx, docs/bots.md section 16): Paused sits on the line of the select beside it. */
 .bot-handoff-pause { align-self: end; min-height: 32px; }
+/* A web address's hint (BotLinks.tsx, docs/bots.md section 17): a header name is not broken across lines. */
+.bot-send code { white-space: nowrap; }

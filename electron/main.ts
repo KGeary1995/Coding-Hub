@@ -92,7 +92,7 @@ import { HubService } from './services/hub/service';
 import { channelChangeSchema, RemoteServer } from './services/remote/remote-server';
 import { serveFailure, serveRemote, stopServing, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
-import { openTraceScreen, ScreenSharing, screenHost } from './services/remote/screen-sharing';
+import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
 import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
 import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
@@ -126,6 +126,8 @@ const storageBase = process.env.CODING_HUB_STORAGE_DIR ? path.resolve(process.en
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'AI Coding Hub'));
 const profileRoot = app.commandLine.getSwitchValue('user-data-dir') || app.getPath('userData');
 const storageRoot = resolveStorageRoot(storageBase, profileRoot);
+/** The system's encryption (DPAPI on Windows, the Keychain on a Mac) for secrets Trace keeps: screen-sharing passwords, outgoing webhooks' signing secrets. */
+const systemCipher: SecretCipher = { available: () => safeStorage.isEncryptionAvailable(), encrypt: (text) => safeStorage.encryptString(text).toString('base64'), decrypt: (value) => safeStorage.decryptString(Buffer.from(value, 'base64')) };
 // Backups of configuration and instruction files Trace edits go here, never beside the file.
 setBackupRoot(storageRoot);
 let hostHealth: HostHealth | null = null;
@@ -1456,6 +1458,8 @@ else app.whenReady().then(() => {
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
     claudeHome: (profileId) => claudeProfiles.directory(profileId),
+    // Outgoing webhooks' signing secrets are kept only as the system encrypts them (docs/bots.md, section 17).
+    cipher: systemCipher,
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
@@ -1699,8 +1703,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     screens = new ScreenSharing(storageRoot, (id) => {
       const access = linked?.access(id); if (!access) return null; const host = testScreen ? '127.0.0.1' : screenHost(access.url);
       return { name: access.name, trace: testScreen ? null : { url: access.url, token: access.token }, system: host ? { host, port: testScreen ?? SCREEN_PORT } : null };
-    }, (owner, event) => sendToRenderer(IPC_CHANNELS.screenEvent, event, owner),
-    { available: () => safeStorage.isEncryptionAvailable(), encrypt: (text) => safeStorage.encryptString(text).toString('base64'), decrypt: (value) => safeStorage.decryptString(Buffer.from(value, 'base64')) });
+    }, (owner, event) => sendToRenderer(IPC_CHANNELS.screenEvent, event, owner), systemCipher);
     // The phone app the other computer served may call this one directly while that one is off.
     // Only addresses on this computer's own tailnet: a Drive writer could list another tailnet's (Funnel) name.
     // Linked computers count too: one linked over the tailnet may not share this computer's Drive folder.

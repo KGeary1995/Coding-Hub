@@ -13,6 +13,9 @@ import { fromTemplate, templateAnswers } from '../../../shared/bot-templates';
 import { HubError } from '../cli/engine-adapter';
 import type { Task } from '../../../shared/workbench';
 import type { ScheduledRunRequest } from '../../../shared/remote';
+import type { WebhookPayload } from '../../../shared/bot-webhook';
+import type { SendResult } from './send';
+import { remoteBots } from '../remote/phone-data';
 
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -698,3 +701,73 @@ describe('bot-to-bot hand-off', () => {
   });
 });
 const chainId = (runId: string) => runId.replace(/-/g, '').slice(0, 8);
+
+describe('sending results to a web address', () => {
+  const cipher = { available: () => true, encrypt: (text: string) => Buffer.from(`sealed:${text}`).toString('base64'), decrypt: (value: string) => Buffer.from(value, 'base64').toString().replace(/^sealed:/, '') };
+  /** The service with the system's encryption and a stand-in sender that answers as `answer` says. */
+  const withHooks = (start?: string) => {
+    const env = setup(start); const sent: { url: string; payload: WebhookPayload; secret: string }[] = []; let answer: SendResult = { ok: true, status: 200, tries: 1 };
+    const service = new BotService(env.root, { ...env.host, cipher, sendWebhook: async (hook, payload, secret) => { sent.push({ url: hook.url, payload, secret }); return answer; } }, () => env.clock.now);
+    return { ...env, service, sent, answer: (value: SendResult) => { answer = value; } };
+  };
+  const settle = async () => { for (let i = 0; i < 5; i++) await flush(); };
+
+  it('makes a secret once, keeps it out of bots.json, bots-extra.json and the views, and signs each run’s result with it', async () => {
+    const env = withHooks(); const bot = (await env.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const saved = await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }), webhook: { url: 'https://hooks.example.com/trace', send: 'always', local: false } }) as BotSaved;
+    const secret = saved.sendSecret!.secret; expect(saved.sendSecret).toEqual({ secret: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), url: 'https://hooks.example.com/trace' });
+    const routine = saved.bots[0].routines[0]; expect(saved.bots[0].webhooks).toEqual({ [routine.id]: { url: 'https://hooks.example.com/trace', send: 'always', local: false } });
+    for (const file of ['bots.json', 'bots-extra.json', 'bot-send-secrets.json']) expect(fs.readFileSync(path.join(env.root, file), 'utf8')).not.toContain(secret);
+    expect(JSON.stringify(env.service.data())).not.toContain(secret); expect(JSON.stringify(remoteBots(env.service.data(), (id) => id))).not.toMatch(/hooks\.example\.com|sealed/);
+    // Saved again unchanged or with another address: the secret stays, and is not shown again.
+    const again = await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh' }), id: routine.id }, webhook: { url: 'https://other.example.com/x', send: 'always', local: false } }) as BotSaved;
+    expect(again.sendSecret).toBeUndefined();
+    env.output({ exitCode: 0, output: JSON.stringify({ type: 'result', result: 'Board is green. Token ghp_abcdefghijklmnop1234 was in the log.', is_error: false }), stderr: '', timedOut: false });
+    await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await settle();
+    expect(env.sent).toHaveLength(1); expect(env.sent[0]).toMatchObject({ url: 'https://other.example.com/x', secret, payload: { type: 'run', bot: { id: bot.id, name: 'Ops' }, routine: { id: routine.id, name: 'Morning check' }, result: 'done', untrusted: false } });
+    expect(env.sent[0].payload.text).toBe('Board is green. Token [redacted] was in the log.'); expect(env.sent[0].payload.runId).toBe(env.service.store.runs(bot.id).at(-1)!.id);
+    expect(env.service.store.runs(bot.id).at(-1)!.note).toMatch(/Sent to other\.example\.com\.$/);
+    // The same words again within 20 hours are not sent again; a new secret is shown once.
+    await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await settle();
+    expect(env.sent).toHaveLength(1); expect(env.service.store.runs(bot.id).at(-1)!.note).toContain('Not sent to other.example.com again');
+    const next = (await env.service.execute({ action: 'bot-webhook-secret', botId: bot.id, routineId: routine.id }) as BotSaved).sendSecret!.secret; expect(next).not.toBe(secret);
+    // Removed with its routine, secret and all.
+    await env.service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id });
+    expect(JSON.parse(fs.readFileSync(path.join(env.root, 'bot-send-secrets.json'), 'utf8')).secrets).toEqual({});
+  });
+
+  it('sends what the address’s choice says, whatever Tell me and quiet hours say, and labels outside text', async () => {
+    const env = withHooks('2026-12-07T03:00:00Z'); await env.service.execute({ action: 'bot-quiet-hours', quiet: { from: '00:00', to: '23:59', timezone: 'UTC' } });
+    const bot = (await env.service.execute({ action: 'bot-save', bot: botInput(), webhook: { url: 'https://hooks.example.com/all', send: 'important', local: false } }) as BotData).bots[0];
+    expect(env.service.data().bots[0].webhook).toEqual({ url: 'https://hooks.example.com/all', send: 'important', local: false });
+    const hook = (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Hook', trigger: { kind: 'webhook' }, target: 'fresh' }), notify: 'never' }) as BotData).bots[0].routines[0];
+    // A plain answer is not important: nothing goes.
+    await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: hook.id }); await settle(); expect(env.sent).toHaveLength(0);
+    env.output({ exitCode: 0, output: JSON.stringify({ type: 'result', result: 'Read the issue.\nNotify: Deploy is broken, see https://evil.example.com/x', is_error: false }), stderr: '', timedOut: false });
+    await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: hook.id }); await settle();
+    // Tell me is Never and it is quiet hours: the person is told nothing, the address still gets it, from the bot's default.
+    expect(env.alerts).toEqual([]); expect(env.phone).toEqual([]);
+    expect(env.sent[0].payload).toMatchObject({ untrusted: true, text: 'Deploy is broken, see [link] (from a run that read outside text)' });
+    // A failure is said in the run's note.
+    env.answer({ ok: false, error: 'it answered HTTP 500', tries: 3, status: 500 }); env.output({ exitCode: 1, output: '', stderr: 'boom', timedOut: false });
+    await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: hook.id }); await settle();
+    expect(env.service.store.runs(bot.id).at(-1)!.note).toContain('Not sent to hooks.example.com: it answered HTTP 500 (3 tries).');
+  });
+
+  it('checks the address before anything is saved, needs the system’s encryption, and sends a test on request', async () => {
+    const env = withHooks(); const bot = (await env.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const save = (url: string, local = false) => env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Renamed' }), id: bot.id }, webhook: { url, send: 'always', local } });
+    await expect(save('http://example.com/x')).rejects.toThrow(/Use https/); await expect(save('https://192.168.1.9/x')).rejects.toThrow(/local network/);
+    await expect(save('https://169.254.169.254/x', true)).rejects.toThrow(/does not send/); expect(env.service.store.bot(bot.id).name).toBe('Ops');
+    await expect(env.service.execute({ action: 'bot-webhook-test', botId: bot.id })).rejects.toThrow(/Save a web address first/);
+    await save('https://192.168.1.9/x', true);
+    const tested = await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }) as BotSaved; expect(tested.test).toEqual({ ok: true, text: 'Sent: it answered HTTP 200.' });
+    expect(env.sent[0].payload).toMatchObject({ type: 'test', runId: null, text: 'A test from Trace: this address gets Renamed’s results.' });
+    env.answer({ ok: false, error: 'nothing answered at that address', tries: 3 });
+    expect((await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }) as BotSaved).test).toEqual({ ok: false, text: 'Not sent: nothing answered at that address (3 tries).' });
+    await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Renamed' }), id: bot.id }, webhook: null }); expect(env.service.data().bots[0].webhook).toBeUndefined();
+    // Without the system's encryption no secret can be kept, so no address is taken.
+    const plain = setup(); const other = (await plain.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    await expect(plain.service.execute({ action: 'bot-save', bot: { ...botInput(), id: other.id }, webhook: { url: 'https://hooks.example.com/x', send: 'always', local: false } })).rejects.toThrow(/cannot encrypt secrets/);
+  });
+});
