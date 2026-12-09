@@ -155,17 +155,20 @@ export class BotStore {
   private canSeal() { try { return this.cipher?.available() === true; } catch { return false; } }
   /** A secret as it is kept: sealed where the system can encrypt, plain where it cannot (webhooks keep working). */
   private kept(botId: string, secret: string): SecretEntry { return this.canSeal() ? { botId, sealed: this.cipher!.encrypt(secret) } : { botId, secret }; }
+  /** A new secret as it is kept; plain when encrypting it throws, so the webhook still works (Settings says secrets are plain). */
+  private keptNew(botId: string, secret: string): SecretEntry { try { return this.kept(botId, secret); } catch { return { botId, secret }; } }
   /** The file, with any plain secret sealed as it is read (once the system can encrypt: one written before 1.68.0, or on a computer without a keychain then). */
   private secrets() {
     const file = load(this.root, SECRETS, secretsSchema, { routines: {} }); if (!this.canSeal() || !Object.values(file.routines).some((entry) => entry.secret)) return file;
-    const routines = Object.fromEntries(Object.entries(file.routines).map(([id, entry]) => [id, entry.secret ? this.kept(entry.botId, entry.secret) : entry]));
+    // The system says it can encrypt, but an encryption that throws leaves the file as read: plain secrets keep working.
+    let routines: typeof file.routines; try { routines = Object.fromEntries(Object.entries(file.routines).map(([id, entry]) => [id, entry.secret ? this.kept(entry.botId, entry.secret) : entry])); } catch { return file; }
     try { save(this.root, SECRETS, { routines }); } catch { /* Sealed again at the next read. */ } return { routines };
   }
   private dropSecrets(match: (entry: { botId: string }, routineId: string) => boolean) { const all = this.secrets(); const kept = Object.fromEntries(Object.entries(all.routines).filter(([id, entry]) => !match(entry, id))); if (Object.keys(kept).length !== Object.keys(all.routines).length) save(this.root, SECRETS, { routines: kept }); }
   /** A new secret for a webhook routine, replacing its old one; the only time it is given out. */
   newSecret(botId: string, routineId: string): string {
     const found = this.bot(botId).routines.find((item) => item.id === routineId); if (!found || found.trigger.kind !== 'webhook') throw new HubError('ROUTINE_MISSING', 'This webhook routine is no longer here.');
-    const secret = randomBytes(32).toString('base64url'); const all = this.secrets(); save(this.root, SECRETS, { routines: { ...all.routines, [routineId]: this.kept(botId, secret) } }); return secret;
+    const secret = randomBytes(32).toString('base64url'); const all = this.secrets(); save(this.root, SECRETS, { routines: { ...all.routines, [routineId]: this.keptNew(botId, secret) } }); return secret;
   }
   /** The secret a webhook's signature is checked with, or null (none, or sealed and not readable here). */
   secretOf(routineId: string): { botId: string; secret: string } | null {

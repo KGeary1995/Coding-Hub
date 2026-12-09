@@ -90,6 +90,16 @@ describe('BotStore', () => {
     available = true; expect(bots.secretOf(saved.routine.id)!.secret).toBe(fresh); expect(fs.readFileSync(file, 'utf8')).not.toContain(fresh); expect(bots.plainSecrets()).toBe(false);
   });
 
+  it('keeps plain secrets working when encrypting throws though the system says it can encrypt', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-')); roots.push(root);
+    const broken = { available: () => true, encrypt: (): string => { throw new Error('keychain locked'); }, decrypt: (value: string) => value };
+    const bots = new BotStore(root, () => new Date('2026-12-07T10:00:00Z'), broken); const made = bots.saveBot(botInput());
+    const saved = bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'webhook' } }));
+    expect(bots.secretOf(saved.routine.id)).toEqual({ botId: made.id, secret: saved.secret }); expect(bots.plainSecrets()).toBe(true);
+    const plain = 'q'.repeat(43); fs.writeFileSync(path.join(root, 'bot-secrets.json'), JSON.stringify({ routines: { [saved.routine.id]: { botId: made.id, secret: plain } } }));
+    expect(bots.secretOf(saved.routine.id)).toEqual({ botId: made.id, secret: plain }); expect(fs.readFileSync(path.join(root, 'bot-secrets.json'), 'utf8')).toContain(plain);
+  });
+
   it('keeps a routine’s checkedAt across edits that leave its trigger, and starts it again from now when the trigger changes', () => {
     let now = new Date('2026-12-07T10:00:00Z'); const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-')); roots.push(root);
     const bots = new BotStore(root, () => now); const made = bots.saveBot(botInput());
