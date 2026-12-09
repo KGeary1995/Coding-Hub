@@ -85,4 +85,13 @@ describe('outside text in what is told', () => {
     expect(neutralised('Ping @everyone, @here and @octocat <@123456> <@&42> <#99>; mail me at a@b.example')).toBe('Ping everyone, here and octocat   ; mail me at a@b.example');
     expect(neutralised('Edit src/notify.ts and shared/bots.ts')).toBe('Edit src/notify.ts and shared/bots.ts');
   });
+  it('takes out bare domains, multi-part ones too, and leaves versions, file names and sentences alone', () => {
+    expect(neutralised('Log in at evil.com, paypal-secure.co.uk or Login.Example.IO now; mail me@foo.com.')).toBe('Log in at [link], [link] or [link] now; mail me@[link].');
+    expect(neutralised('Visit shop.com.au and docs.dev.')).toBe('Visit [link] and [link].');
+    const plain = ['Bump to v1.2 and 1.2.3, then 2.0.0-rc.1.', 'Edit package.json, README.md, setup.py, install.sh, index.ts, main.go, Cargo.lock and config.yml.', 'Node.js and Vue.js work. It is done. Next, e.g. the tests, i.e. all of them.', 'Wait 2.5 hours; at 3 p.m. it ends. U.S. users too.', 'Open Makefile.in, lib.rs and app.module.ts.'];
+    for (const text of plain) expect(neutralised(text)).toBe(text);
+  });
+  it('keeps mentions and links handling as before', () => {
+    expect(neutralised('see example.com/path')).toBe('see [link]');
+  });
 });

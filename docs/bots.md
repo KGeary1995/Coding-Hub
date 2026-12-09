@@ -833,7 +833,9 @@ deleted routine's choice goes with it.
 ### 14.6 Outside text and the runner
 
 - **A run that read outside text** (a GitHub or webhook routine, a Run now of one included, as for lessons): its text
-  has links turned into `[link]` (no preview, nothing to tap), mentions without their `@` (`<@id>`-style ones removed),
+  has links turned into `[link]` (no preview, nothing to tap), bare domains included (`evil.com`, `shop.co.uk`:
+  common and country top-level domains, leaving out those that are also file extensions, such as md, sh and py, so
+  `README.md`, `package.json` and versions such as `v1.2` stay), mentions without their `@` (`<@id>`-style ones removed),
   and the label "(from a run that read outside text)". Every told text has keys and passwords masked (`redactSecrets`,
   `threats.ts`).
 - **The runner:** a run it made while Trace was closed is told when Trace collects it (4.4), marked "(while Trace was

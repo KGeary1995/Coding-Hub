@@ -71,10 +71,18 @@ export function inQuietHours(quiet: QuietHours | null | undefined, at: Date): bo
 }
 
 /**
- * Text from a run that read outside text, made safe to show: links become `[link]` (no preview, nothing to tap) and
- * mentions lose their `@` (so a later Discord channel pings no one).
+ * Top-level domains a bare `label.tld` is taken as a link for: the common generic ones and country codes, so `co.uk` and
+ * `com.au` are covered by their parts. Left out on purpose, because they are also file extensions a reply names: md, sh,
+ * py, pl, rs, ps, so, cc, in, zip and mov (`README.md` and `setup.py` stay as they are). Numbers are never a domain, so
+ * versions such as `v1.2` and `1.2.3` stay too, as do `package.json` and `index.ts` (json and ts are not domains).
+ */
+const BARE_TLDS = 'com|net|org|edu|gov|mil|int|info|biz|io|ai|app|dev|me|co|tv|ly|gg|xyz|site|online|top|link|click|live|shop|store|tech|cloud|page|email|news|blog|club|win|bid|icu|cfd|sbs|lol|fun|pro|uk|us|de|fr|nl|eu|ru|cn|jp|ca|au|ch|se|no|es|br|kr|nz|ie|be|at|dk|fi|pt|cz|hu|ro|ua|tr|mx|ar|za|sg|hk|tw|il';
+const BARE_DOMAIN = new RegExp(`(?<![\\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${BARE_TLDS})(?![\\w-]|\\.\\w)`, 'gi');
+/**
+ * Text from a run that read outside text, made safe to show: links become `[link]` (no preview, nothing to tap), bare
+ * domains included (`evil.example.com`, `shop.co.uk`), and mentions lose their `@` (so a later Discord channel pings no one).
  */
 export function neutralised(text: string): string {
   return text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[link]').replace(/\bwww\.\S+/gi, '[link]').replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S*/gi, '[link]')
-    .replace(/<(?:@[!&]?|#)\d+>/g, '').replace(/(^|[^\w])@(?=\w)/g, '$1');
+    .replace(BARE_DOMAIN, '[link]').replace(/<(?:@[!&]?|#)\d+>/g, '').replace(/(^|[^\w])@(?=\w)/g, '$1');
 }
