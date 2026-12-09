@@ -81,9 +81,12 @@ export class BotNotifier {
     const quiet = inQuietHours(this.quiet(), this.now());
     for (const sink of this.sinks) if (!quiet) { try { void Promise.resolve(sink.send(note)).catch(() => {}); } catch { /* One sink failing leaves the others. */ } }
     if (!quiet || !this.sinks.some((sink) => sink.quiet === 'hold')) return false;
-    try { const pending = load(this.root, PENDING, pendingSchema, { notes: [] }); save(this.root, PENDING, { notes: [...pending.notes, note].slice(-500) }); } catch { return false; }
+    try { save(this.root, PENDING, { notes: [...this.pending(), note].slice(-500) }); }
+    catch { for (const sink of this.sinks) if (sink.quiet === 'hold') { try { void Promise.resolve(sink.send(note)).catch(() => {}); } catch { /* As above. */ } } return false; }
     return true;
   }
+  /** What waits out quiet hours; an unreadable file counts as empty (as the seen file does), and the next save replaces it. */
+  private pending(): BotNote[] { try { return load(this.root, PENDING, pendingSchema, { notes: [] }).notes; } catch { return []; } }
 
   /**
    * At the clock's tick: once quiet hours are over, what waited goes as one "While you were away: N updates", to the
@@ -91,7 +94,11 @@ export class BotNotifier {
    */
   async flush() {
     if (inQuietHours(this.quiet(), this.now())) return;
-    let notes: BotNote[]; try { notes = load(this.root, PENDING, pendingSchema, { notes: [] }).notes; } catch { return; } if (!notes.length) return;
+    let readable = true; let notes: BotNote[] = [];
+    try { notes = load(this.root, PENDING, pendingSchema, { notes: [] }).notes; } catch { readable = false; }
+    // An unreadable file is replaced with an empty one, so it never blocks what waits after it.
+    if (!readable) { try { save(this.root, PENDING, { notes: [] }); } catch { /* Tried again at the next tick. */ } return; }
+    if (!notes.length) return;
     // Emptied first: a note is never told twice, even if a sink throws.
     try { save(this.root, PENDING, { notes: [] }); } catch { return; }
     const bots = new Set(notes.map((note) => note.botId));

@@ -68,6 +68,16 @@ describe('telling the person about bots', () => {
     expect(phone.at(-1)).toEqual({ botId: BOT, title: 'Ops: Morning check', body: 'Night news.' });
   });
 
+  it('treats an unreadable list of held alerts as empty and replaces it, so it never blocks what waits after it', async () => {
+    const { root, clock, phone, notifier } = setup('2026-12-08T23:30:00Z', { from: '22:00', to: '07:00', timezone: 'UTC' });
+    const file = path.join(root, 'bot-notify-pending.json'); fs.writeFileSync(file, '{ not json');
+    clock.now = new Date('2026-12-09T07:00:30Z'); await notifier.flush(); expect(phone).toEqual([]); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ notes: [] });
+    // Unreadable again while quiet hours hold an alert: the alert replaces it, and goes when they end.
+    fs.writeFileSync(file, JSON.stringify({ notes: [{ botId: 'x' }] })); clock.now = new Date('2026-12-09T23:00:00Z');
+    expect(notifier.tell(tell('Night news.'))).toMatchObject({ held: true }); clock.now = new Date('2026-12-10T07:30:00Z'); await notifier.flush();
+    expect(phone).toEqual([{ botId: BOT, title: 'Ops: Morning check', body: 'Night news.' }]);
+  });
+
   it('sends what waited to the desktop when no phone took it, so nothing held is lost', async () => {
     const { clock, phone, desktop, reach, notifier } = setup('2026-12-08T23:30:00Z', { from: '22:00', to: '07:00', timezone: 'UTC' });
     notifier.tell(tell('The build is red.')); notifier.tell(tell('Standup ready.', { botId: OTHER, title: 'Standup: Daily standup' })); expect(desktop).toEqual([]);
