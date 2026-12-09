@@ -63,6 +63,10 @@ it('reads the GitHub owner/name of a known project’s origin only', async () =>
   expect(await service.execute({ action: 'github-origin', directory: repository })).toEqual({ repository: null });
   execFileSync('git', ['-C', repository, 'remote', 'add', 'origin', 'git@github.com:Octo-Org/web.app.git'], { windowsHide: true });
   expect(await service.execute({ action: 'github-origin', directory: repository })).toEqual({ repository: 'Octo-Org/web.app' });
+  execFileSync('git', ['-C', repository, 'remote', 'set-url', 'origin', 'ssh://git@github.com:22/Octo-Org/api.git'], { windowsHide: true });
+  expect(await service.execute({ action: 'github-origin', directory: repository })).toEqual({ repository: 'Octo-Org/api' });
+  execFileSync('git', ['-C', repository, 'remote', 'set-url', 'origin', 'https://evil.example/github.com/Octo-Org/api.git'], { windowsHide: true });
+  expect(await service.execute({ action: 'github-origin', directory: repository })).toEqual({ repository: null });
   // Another folder is never read, and a non-GitHub origin has no owner/name.
   const origin = vi.fn(async () => 'https://github.com/a/b'); expect(await new ProjectSetup({ origin }).execute({ action: 'github-origin', directory: repository })).toEqual({ repository: null }); expect(origin).not.toHaveBeenCalled();
   expect(await new ProjectSetup({ known: () => true, origin: async () => 'https://gitlab.com/a/b.git' }).execute({ action: 'github-origin', directory: repository })).toEqual({ repository: null });

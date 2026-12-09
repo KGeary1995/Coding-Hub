@@ -368,20 +368,22 @@ describe('projects between computers (several projects; the owner’s choice of 
     expect(githubRepository('git@github.com:acme/web-app.git\n')).toBe('acme/web-app'); expect(githubRepository('https://github.com/acme/x')).toBe('acme/x');
     expect(githubRepository('https://gitlab.com/acme/x.git')).toBeNull(); expect(githubRepository('/local/bare.git')).toBeNull();
     // Only from the address's start: not github.com named inside another host's path or name.
-    for (const remote of ['https://evil.example/github.com/acme/x.git', 'https://notgithub.com/acme/x', 'git@evil.example:github.com/acme/x']) expect(githubRepository(remote), remote).toBeNull();
+    for (const remote of ['https://evil.example/github.com/acme/x.git', 'https://notgithub.com/acme/x', 'git@evil.example:github.com/acme/x', 'https://github.com.evil.example/acme/x', 'ftp://github.com/acme/x']) expect(githubRepository(remote), remote).toBeNull();
+    // Every form Git writes for GitHub: http, git://, www., a port, any SSH user.
+    for (const remote of ['http://github.com/acme/x', 'git://github.com/acme/x.git', 'https://www.github.com/acme/x', 'ssh://git@github.com:22/acme/x.git', 'ssh://deploy@github.com/acme/x', 'deploy@github.com:acme/x.git']) expect(githubRepository(remote), remote).toBe('acme/x');
     expect(githubRepository('https://user@github.com/acme/x')).toBe('acme/x'); expect(githubRepository('ssh://git@github.com/acme/x.git')).toBe('acme/x');
   });
   it('offers the other computer\'s projects with a GitHub remote, and not one this computer has opened', async () => {
     const drive = temporary(); const mac = computer(drive, 'Mac'); const pc = computer(drive, 'PC');
-    mac.preferences = { ...mac.preferences, recentProjects: [repo('https://github.com/acme/web-app.git'), repo(null), repo('https://gitlab.com/acme/other.git')] };
+    mac.preferences = { ...mac.preferences, recentProjects: [repo('https://github.com/acme/web-app.git'), repo(null), repo('https://gitlab.com/acme/other.git'), repo('ssh://git@github.com:22/acme/api.git'), repo('https://evil.example/github.com/acme/trap.git')] };
     // The origins are read in the background: shared from the sync after.
     mac.sync.sync(true); pc.sync.sync(true); expect(await pc.sync.syncedProjects()).toEqual([]);
     await mac.sync.remotesRead(); mac.sync.sync(true); pc.sync.sync(true);
-    expect(await pc.sync.syncedProjects()).toEqual([{ name: expect.any(String), repository: 'acme/web-app', machine: 'Mac' }]);
+    expect(await pc.sync.syncedProjects()).toEqual([{ name: expect.any(String), repository: 'acme/web-app', machine: 'Mac' }, { name: expect.any(String), repository: 'acme/api', machine: 'Mac' }]);
     // Sync turned off on the PC: nothing is offered.
     pc.preferences = { ...pc.preferences, syncDevices: false }; expect(await pc.sync.syncedProjects()).toEqual([]); pc.preferences = { ...pc.preferences, syncDevices: true };
     // Once the PC has its own clone of it, it is not offered there again.
-    pc.preferences = { ...pc.preferences, recentProjects: [repo('git@github.com:acme/web-app.git')] }; pc.sync.sync(true); await pc.sync.remotesRead();
+    pc.preferences = { ...pc.preferences, recentProjects: [repo('git@github.com:acme/web-app.git'), repo('git://github.com/acme/api')] }; pc.sync.sync(true); await pc.sync.remotesRead();
     expect(await pc.sync.syncedProjects()).toEqual([]);
     expect(await mac.sync.syncedProjects()).toEqual([]);
   });
