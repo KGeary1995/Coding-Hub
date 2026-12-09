@@ -136,6 +136,8 @@ describe('Slack and Discord', () => {
     expect(JSON.parse(bodyFor('https://hooks.slack.com/services/T1/B2/X', outside))).toEqual({ text: 'Ops · Morning check: Deploy broke [redacted] (from a run that read outside text)' });
     expect(JSON.parse(bodyFor('https://discord.com/api/webhooks/1/abc', outside))).toEqual({ content: 'Ops · Morning check: Deploy broke [redacted] (from a run that read outside text)', allowed_mentions: { parse: [] } });
     expect(JSON.parse(bodyFor('https://discord.com/api/webhooks/1/abc', { ...payload, text: 'x'.repeat(3000) })).content).toHaveLength(2000);
+    // Slack's mentions and links are written as text, so outside words cannot ping the channel.
+    expect(JSON.parse(bodyFor('https://hooks.slack.com/services/T1/B2/X', { ...payload, text: 'Hi <!channel> and <@U123> see <https://x.test|here> & more' })).text).toBe('Ops · Morning check: Hi &lt;!channel&gt; and &lt;@U123&gt; see &lt;https://x.test|here&gt; &amp; more');
     expect(JSON.parse(bodyFor('https://example.com/hook', payload))).toEqual(payload);
     expect(['https://hooks.slack.com/services/a', 'https://discordapp.com/api/webhooks/1/a', 'https://ptb.discord.com/api/webhooks/1/a', 'https://discord.com/…/•••', 'https://discord.com/channels/1', 'http://hooks.slack.com/x', 'https://hooks.slack.com.evil.com/x'].map(webhookShape)).toEqual(['slack', 'discord', 'discord', 'discord', 'trace', 'trace', 'trace']);
   });

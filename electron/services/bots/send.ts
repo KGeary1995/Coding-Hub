@@ -103,13 +103,18 @@ export async function resolveAddresses(url: URL, local: boolean, lookup: Lookup 
 /** Discord takes at most 2,000 characters a message. */
 const DISCORD_MAX = 2000;
 /**
- * The body for an address: Slack `{ text }`, Discord `{ content }` with no mention allowed to ping (`allowed_mentions`), each
- * "<bot> · <routine>: <text>" (the text masked and labelled as for any address); else Trace's own JSON.
+ * Slack's control characters escaped as Slack asks (`&amp;`, `&lt;`, `&gt;`), so no `<!channel>`, `<@U…>` or `<url|label>`
+ * in a bot's words or a run's outside text can ping anyone or make a link.
+ */
+const slackEscaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/**
+ * The body for an address: Slack `{ text }` (escaped), Discord `{ content }` with no mention allowed to ping
+ * (`allowed_mentions`), each "<bot> · <routine>: <text>" (the text masked and labelled as for any address); else Trace's own JSON.
  */
 export function bodyFor(url: string, payload: WebhookPayload): string {
   const shape = webhookShape(url); if (shape === 'trace') return JSON.stringify(payload);
   const line = `${payload.bot.name} · ${payload.routine.name}: ${payload.text}`;
-  return JSON.stringify(shape === 'slack' ? { text: line } : { content: line.length > DISCORD_MAX ? `${line.slice(0, DISCORD_MAX - 1)}…` : line, allowed_mentions: { parse: [] } });
+  return JSON.stringify(shape === 'slack' ? { text: slackEscaped(line) } : { content: line.length > DISCORD_MAX ? `${line.slice(0, DISCORD_MAX - 1)}…` : line, allowed_mentions: { parse: [] } });
 }
 
 export type SendResult = { ok: true; status: number; tries: number } | { ok: false; error: string; tries: number; status?: number };
