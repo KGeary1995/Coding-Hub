@@ -36,6 +36,9 @@ export interface EngineInfo {
   supportsAppendSystemPrompt?: boolean;
   supportsMcpConfig?: boolean;
   supportsSettings?: boolean;
+  /** Claude's --strict-mcp-config (only the --mcp-config servers) and --disable-slash-commands (no skills or commands): a bot keeps to its own (docs/bots.md, section 15). */
+  supportsStrictMcpConfig?: boolean;
+  supportsDisableSlashCommands?: boolean;
   /** Claude's --permission-mode and --allow-dangerously-skip-permissions; Codex's -a and -s. */
   supportsPermissions?: boolean;
   /** Claude's --chrome (Claude in Chrome). */
@@ -55,6 +58,8 @@ export interface StartSessionRequest {
 }
 export interface RunReference { sessionId: string; runId: string }
 export interface RunningSession extends RunReference { accountProfileId?: string; pid: number; cwd: string; engine: ChannelEngine;
+  /** The account and conversation the host started it with instead of the window's (a bot chat's: docs/bots.md, 15.5); absent fields: none. */
+  imposed?: { accountProfileId?: string; resumeId?: string };
   /** The start request's `firstRequest` went to the program as arguments, so it is not typed after. */
   prompted?: true }
 /** A run of an agent (Claude Code, Codex, Gemini CLI or a custom agent), which history follows; Terminal channels never reach them. */

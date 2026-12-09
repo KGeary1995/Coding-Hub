@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, SkillOfferEditor, triggerWords } from './BotsPanel';
+import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, routineSave, SkillOfferEditor, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
@@ -34,6 +34,23 @@ describe('the Bots page', () => {
     expect(renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), pick: null, cron: '0 8 * *' }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('Use a five-field cron');
   });
 
+  it('offers Tell me with its three choices, Important things first, and says what each tells', () => {
+    const editor = (notify: 'important' | 'always' | 'never') => renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), notify }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    const select = editor('important').match(/aria-label="Routine tell me"[\s\S]*?<\/select>/)![0];
+    expect([...select.matchAll(/<option[^>]*>([^<]*)</g)].map((match) => match[1])).toEqual(['Important things', 'Every run', 'Never']); expect(NEW_ROUTINE().notify).toBe('important');
+    expect(editor('important')).toContain('when a run flags something for you, fails, is blocked or had an approval declined');
+    expect(editor('always')).toContain('Each run’s summary'); expect(editor('never')).toContain('its runs are only on this page');
+  });
+
+  it('sends a routine’s Tell me choice only when it changed, and a new routine’s only when it is not the default', () => {
+    const id = '44444444-4444-4444-8444-444444444444'; const bot = '55555555-5555-4555-8555-555555555555';
+    expect(routineSave(bot, NEW_ROUTINE(), 'claude')).not.toHaveProperty('notify'); expect(routineSave(bot, { ...NEW_ROUTINE(), notify: 'always' }, 'claude')).toMatchObject({ notify: 'always' });
+    const opened = { ...NEW_ROUTINE(), id, notify: 'always' as const, notifyWas: 'always' as const };
+    expect(routineSave(bot, opened, 'claude')).not.toHaveProperty('notify'); expect(routineSave(bot, { ...opened, notify: 'important' }, 'claude')).toMatchObject({ action: 'bot-routine-save', botId: bot, notify: 'important', routine: { id } });
+    // A place the agent lacks becomes the first it has.
+    expect(routineSave(bot, { ...NEW_ROUTINE(), target: 'fresh' }, 'gemini').routine.target).toBe('task');
+  });
+
   it('shows a webhook routine’s address on this computer, and why it is not taken there', () => {
     const form = { ...NEW_ROUTINE(), id: '44444444-4444-4444-8444-444444444444', kind: 'webhook' as const };
     expect(renderToStaticMarkup(<RoutineEditor form={form} engine="claude" hook={{ url: 'http://127.0.0.1:47824', error: null }} setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('<code>http://127.0.0.1:47824/api/bot-hook/44444444-4444-4444-8444-444444444444</code>');
@@ -44,6 +61,22 @@ describe('the Bots page', () => {
     const html = renderToStaticMarkup(<BotEditor form={{ ...NEW_BOT(), permissions: 'edits' }} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
     const routines = html.match(/aria-label="Routine permission"[\s\S]*?<\/select>/)![0];
     expect(routines).toContain('Allow edits'); expect(routines).not.toContain('Full access');
+  });
+
+  it('offers Claude Code and Codex bots the switch for Claude.ai connectors and plugins, off unless turned on, and no other agent', () => {
+    const editor = (form: Parameters<typeof BotEditor>[0]['form']) => renderToStaticMarkup(<BotEditor form={form} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    const off = editor(NEW_BOT()); expect(off).toContain('Use my Claude.ai connectors and plugins too'); expect(off).toContain('Off: this bot uses only the skills and apps you give it here.'); expect(off).not.toMatch(/type="checkbox" checked=""[^>]*\/>Use my Claude/);
+    expect(editor({ ...NEW_BOT(), outside: true })).toMatch(/type="checkbox" checked=""[^>]*\/>Use my Claude/);
+    expect(editor({ ...NEW_BOT(), engine: { engine: 'custom', agent: 'hermes', model: '' } })).not.toContain('Use my Claude.ai connectors');
+    // A Claude Code bot chooses its Claude account, Default first; no other agent has one.
+    expect(off).toMatch(/aria-label="Bot Claude account"[^>]*><option value="" selected="">Default · existing CLI login/); expect(editor({ ...NEW_BOT(), engine: { engine: 'codex', model: '' } })).not.toContain('Bot Claude account');
+  });
+
+  it('groups a picker’s choices as Settings → Tools does, the bot’s agent’s groups first', () => {
+    const choices = [{ key: 'a', name: 'From Claude', detail: '', where: '', origin: 'claude-computer' as const, value: 1 }, { key: 'b', name: 'From Codex', detail: '', where: '', origin: 'codex-computer' as const, value: 2 }];
+    const html = renderToStaticMarkup(<PickList label="Skills" find="Find" loaded={{ state: 'ready', inventory: { servers: [], extensions: [], warnings: [] } }} choices={choices} empty="" full={null} note="" engine="codex" onPick={() => {}} onClose={() => {}} />);
+    expect(html.indexOf('Codex: this computer')).toBeGreaterThan(-1); expect(html.indexOf('Codex: this computer')).toBeLessThan(html.indexOf('This computer (Claude Code)'));
+    expect(html).toContain('<details'); expect(html).toContain('<span class="tr-visually-hidden">1 item</span>');
   });
 
   it('lists what a bot learned with its kind, run and date, and the buttons each state allows', () => {

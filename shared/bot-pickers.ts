@@ -7,6 +7,7 @@ import type { BotApp, BotEngine, BotSkill } from './bots';
 import { validModel } from './agent-definition';
 import { modelValue } from './schemas';
 import type { CLIEngine, LocalExtension, MCPConfig } from './types';
+import type { ToolOrigin } from './tool-sources';
 
 export const MAX_BOT_SKILLS = 20; export const MAX_BOT_APPS = 10;
 /** A bot skill's text, at most; the inventory reads the first 32,000 characters of a SKILL.md, so a longer file is too long anyway. */
@@ -24,7 +25,8 @@ export function validBotModel(engine: BotEngine['engine'], model: string): boole
 /** What to fix in a model that cannot be saved, in words. */
 export const botModelRule = (engine: BotEngine['engine']) => engine === 'custom' ? 'Use the model’s name as the agent lists it (letters, digits and . _ : / @ + -, starting with a letter or digit, at most 120 characters), or leave it blank for the agent’s default.' : 'Use a model’s exact ID (letters, digits and . _ : / [ ] -, at most 160 characters), or leave it blank for the agent’s default.';
 /** One to choose: `value` when it can be added, `added` when the bot has it, `problem` (why not) otherwise. */
-export interface Choice<T> { key: string; name: string; detail: string; where: string; value?: T; added?: true; problem?: string }
+export interface Choice<T> { key: string; name: string; detail: string; where: string; value?: T; added?: true; problem?: string;
+  /** The Settings → Tools group it is listed in (shared/tool-sources.ts), so the picker groups the same way. */ origin?: ToolOrigin }
 /** Those that can be added first, then those added, then those that cannot be; by name within each. */
 const ordered = <T>(list: Choice<T>[]) => { const rank = (choice: Choice<T>) => choice.problem ? 2 : choice.added ? 1 : 0; return list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)); };
 
@@ -64,7 +66,8 @@ export function skillChoices(extensions: readonly (LocalExtension & { preview: s
   const names = new Set(have.map((skill) => skill.name.trim().toLowerCase()));
   return ordered(extensions.filter((item) => item.kind === 'skill').map((item): Choice<BotSkill> => {
     const file = readSkillFile(item.preview); const name = cut((file.name || item.name).trim(), MAX_SKILL_NAME); const description = cut(file.description.replace(/\s+/g, ' ').trim(), MAX_SKILL_USE);
-    const base = { key: item.id, name, detail: description, where: skillPlace(item) };
+    const plugin = item.parent ? extensions.find((other) => other.id === item.parent)?.name : undefined;
+    const base = { key: item.id, name, detail: description, where: plugin ? `${ENGINE[item.engine]}, plugin ${plugin}` : item.note ? `${skillPlace(item)} · ${item.note}` : skillPlace(item), ...(item.origin ? { origin: item.origin } : {}) };
     if (names.has(name.toLowerCase())) return { ...base, added: true as const };
     if (item.preview.length >= INVENTORY_PREVIEW || file.body.length > MAX_SKILL_TEXT) return { ...base, problem: `Too long for a bot: its instructions are over ${MAX_SKILL_TEXT.toLocaleString('en-US')} characters.` };
     if (!file.body) return { ...base, problem: 'Its SKILL.md has no instructions.' };
@@ -86,7 +89,7 @@ export function appChoices(servers: readonly MCPConfig[], have: readonly BotApp[
     const transport = server.transport; const where = `${ENGINE[server.engine]}, ${server.source.scope === 'project' ? 'this project' : 'on this computer'}`;
     const address = transport.type === 'stdio' ? '' : transport.url; const name = cut(server.name.trim() || 'App', MAX_SKILL_NAME);
     if (address) { if (seen.has(address)) return []; seen.add(address); }
-    const base = { key: server.id, name, detail: transport.type === 'stdio' ? 'Runs a program on this computer' : address, where };
+    const base = { key: server.id, name, detail: transport.type === 'stdio' ? 'Runs a program on this computer' : address, where, ...(server.origin ? { origin: server.origin } : {}) };
     if (transport.type === 'stdio') return [{ ...base, problem: 'Not for bots: it runs a program on this computer, and a bot connects only to a remote server at an https address.' }];
     if (added.has(address)) return [{ ...base, added: true }];
     if (!/^https:\/\//i.test(address) || address.length > 500) return [{ ...base, problem: 'Not for bots: its address is not https, and a bot connects only over https.' }];

@@ -179,6 +179,8 @@ export interface MCPConfig {
     format: 'json' | 'toml';
   };
   status: 'unknown' | 'connected' | 'disconnected' | 'error';
+  /** The Settings → Tools group it is listed in (shared/tool-sources.ts). */
+  origin?: import('./tool-sources').ToolOrigin;
   /** Discovery must retain unknown fields when a later adapter edits the file. */
   extra?: Record<string, unknown>;
 }
@@ -216,6 +218,10 @@ export interface LocalExtension {
   path: string;
   kind: 'memory' | 'skill' | 'plugin' | 'hook';
   scope: 'user' | 'project';
+  /** The Settings → Tools group it is listed in (shared/tool-sources.ts); its SKILL.md's or plugin.json's description. */
+  origin?: import('./tool-sources').ToolOrigin; description?: string;
+  /** A plugin's skill: the plugin's id in the same inventory. `note`: where it came from, when its group does not say (a skill copied from Claude.ai into ~/.agents). */
+  parent?: string; note?: string;
 }
 
 /** Settings only: process references are never trusted across application restarts. */

@@ -23,21 +23,33 @@ export function lessonInstruction(task = false): string {
   return `${task ? 'Just before the last line of your reply (TASK COMPLETE or TASK BLOCKED), you may add' : 'You may end your reply with'} at most ${MAX_LESSONS} lines that start with "${LESSON_PREFIX}", each under ${MAX_LESSON_CHARS} characters: something this run showed that will help the next run of this routine (a result you checked, a correction, a step that worked). Each must rest on something that happened in this run. Never a missing tool, a setup or sign-in problem, or an error that went away; never "this tool is broken"; never the story of this one run; never attempts that failed, written up as a method. No lesson is better than a guess.`;
 }
 
-const LESSON_LINE = /^(?:[-*•]\s+)?(?:\*\*|__)?lesson:(?:\*\*|__)?\s*(.*?)(?:\*\*|__)?\s*$/i;
+export const LESSON_LINE = /^(?:[-*•]\s+)?(?:\*\*|__)?lesson:(?:\*\*|__)?\s*(.*?)(?:\*\*|__)?\s*$/i;
+/** A `Notify:` line (shared/bot-notify.ts, docs/bots.md section 14): it shares the closing block with the lessons, before or after them. */
+export const NOTIFY_LINE = /^(?:[-*•]\s+)?(?:\*\*|__)?notify:(?:\*\*|__)?\s*(.*?)(?:\*\*|__)?\s*$/i;
 /**
- * The lessons at the end of a reply: the run of `Lesson:` lines that ends it (a task's signal line and blank lines after
- * them are passed over), so one quoted mid-reply never counts. At most 3, in order; a line over 300 characters, or empty,
- * is dropped rather than cut, and repeats count once.
+ * A reply's closing block: the `Lesson:` and `Notify:` lines that end it, in order, in either order, blank lines between
+ * them passed over (and a task's signal line and blank lines after them), so a line quoted mid-reply never counts.
  */
-export function parseLessons(reply: string | null | undefined): string[] {
+export function closingBlock(reply: string | null | undefined): { kind: 'lesson' | 'notify'; text: string }[] {
   if (!reply) return [];
   const lines = reply.split(/\r?\n/); let at = lines.length - 1;
   const blank = () => { while (at >= 0 && !lines[at].trim()) at--; };
   blank(); if (at >= 0 && taskSignal(lines[at])) { at--; blank(); }
-  const found: string[] = [];
-  for (; at >= 0; at--) { const match = LESSON_LINE.exec(lines[at].trim()); if (!match) break; found.unshift(match[1].replace(/\s+/g, ' ').trim()); }
+  const found: { kind: 'lesson' | 'notify'; text: string }[] = [];
+  for (; at >= 0; at--) {
+    const line = lines[at].trim(); if (!line) continue;
+    const lesson = LESSON_LINE.exec(line); const notify = lesson ? null : NOTIFY_LINE.exec(line); if (!lesson && !notify) break;
+    found.unshift({ kind: lesson ? 'lesson' : 'notify', text: (lesson ?? notify)![1].replace(/\s+/g, ' ').trim() });
+  }
+  return found;
+}
+/**
+ * The lessons at the end of a reply: the `Lesson:` lines of its closing block (a `Notify:` line among them is passed over).
+ * At most 3, in order; a line over 300 characters, or empty, is dropped rather than cut, and repeats count once.
+ */
+export function parseLessons(reply: string | null | undefined): string[] {
   const kept: string[] = [];
-  for (const lesson of found) if (lesson && lesson.length < MAX_LESSON_CHARS && !kept.includes(lesson)) kept.push(lesson);
+  for (const { kind, text: lesson } of closingBlock(reply)) if (kind === 'lesson' && lesson && lesson.length < MAX_LESSON_CHARS && !kept.includes(lesson)) kept.push(lesson);
   return kept.slice(0, MAX_LESSONS);
 }
 

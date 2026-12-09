@@ -31,7 +31,7 @@ describe('Find a setting', () => {
     expect(findSettings('phone backup')).toEqual([]);
   });
   it('finds what Agent setup held, now in Settings', () => {
-    expect(names('mcp')[0]).toBe('MCP servers'); expect(names('sign in')).toContain('Accounts & connections');
+    expect(names('mcp')[0]).toBe('What your agents can use'); expect(names('sign in')).toContain('Accounts & connections');
     expect(findSettings('aider')).toEqual([expect.objectContaining({ name: 'Add an agent', section: 'agents' })]);
     expect(names('rules')).toContain('Shared rules');
   });

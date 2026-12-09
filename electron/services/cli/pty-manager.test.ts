@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IPty } from 'node-pty';
 import type { SessionEvent } from '../../../shared/ipc';
 import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
-import { SUBMIT_DELAY_MS, submitDelay, type CLIEngine } from '../../../shared/types';
+import { SUBMIT_DELAY_MS, submitDelay, type ChannelConfig, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import { HERMES_STEER } from '../../../shared/hermes';
@@ -981,6 +981,17 @@ describe('Gemini CLI terminal runs', () => {
     pty.exit({ exitCode: 0 });
     expect(looked).toEqual([[meta!.geminiSince, []]]);
     expect(events.find((event) => event.type === 'conversation')).toMatchObject({ sessionId: 'gem', conversationId: id });
+  });
+  it('starts a kept run again, rather than take it up, when how it was set up changed (a bot’s switch or account), and starts with the config the host imposes', async () => {
+    const old = new FakePty(); const fresh = new FakePty(); let meta: HeldMeta | undefined; const spawned: HeldMeta[] = []; let stamp = 'own|default';
+    const held = { spawn: async (_file: string, _args: string[], _options: unknown, given: HeldMeta) => { spawned.push(given); meta ??= given; return (spawned.length === 1 ? old : fresh) as unknown as IPty; }, take: async () => meta ? { pty: old as unknown as IPty, meta, tail: '' } : null };
+    const dependencies = { stopDependencies: { platform: 'linux' as const, signalGroup: () => {} }, spawn: () => new FakePty() as unknown as IPty, discover: async (engine: CLIEngine) => engines(engine), environment: () => ({ PATH: '/bin' }), held, geminiKnown: () => [], launchStamp: () => stamp, launchConfig: (_id: string, config: ChannelConfig) => ({ ...config, model: 'imposed' }) as ChannelConfig };
+    const first = new PtyManager(() => {}, dependencies); managers.push(first);
+    await first.start(1, { sessionId: 'gem', cwd: process.cwd(), config: { engine: 'gemini', model: '' }, cols: 80, rows: 24 });
+    expect(meta).toMatchObject({ launchStamp: 'own|default', config: { model: 'imposed' } });
+    stamp = 'outside|work'; const next = new PtyManager(() => {}, dependencies); managers.push(next);
+    await next.start(1, { sessionId: 'gem', cwd: process.cwd(), config: { engine: 'gemini', model: '' }, cols: 80, rows: 24 });
+    expect(old.kill).toHaveBeenCalled(); expect(spawned).toHaveLength(2); expect(spawned[1].launchStamp).toBe('outside|work');
   });
   it('takes the conversation agy prints as it quits, before the exit, without looking it up', async () => {
     const { processes, events, looked, start } = geminiFixture(); await start();

@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CircleCheck, FolderOpen, MessageSquare, Play, Sparkles, TriangleAlert } from 'lucide-react';
-import { BOT_COLORS, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotView, type RoutineInput } from '../../shared/bots';
+import { BOT_COLORS, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotSaved, type BotView, type RoutineInput } from '../../shared/bots';
 import { BOT_TEMPLATES, botTemplate, defaultEngine, routineAllowance, routineMay, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
 import type { ProjectResponse } from '../../shared/projects';
+import { localZone } from '../../shared/cron';
 import { workbench } from '../runtime/workbench';
 import { openBotChat } from '../runtime/bot-run';
 import { useHubStore } from '../state/hub-store';
 import { useEngineUse } from '../state/engine-use';
 import { openSettings } from '../state/settings-section';
 import { refreshAccountStatus, useAccountStatus } from './settings/AgentsSection';
-import { BotAgentField, BotModelField } from './BotPickers';
+import { BotAccountField, BotAgentField, BotModelField } from './BotPickers';
 import { BotAvatar, triggerWords } from './BotsPanel';
 
 /** No recent projects (a stable empty list: a new one in the store's selector would draw again without end). */
 const NONE: string[] = [];
-const localZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 const folderName = (directory: string) => directory.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || directory;
 const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as const;
 const TITLES: Record<WizardStep, string> = { template: 'What should the bot do?', project: 'Which project?', details: 'When should it run?', look: 'Name and agent', review: 'Check and create' };
@@ -34,6 +34,8 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
   const [origin, setOrigin] = useState<string | null | undefined>(null);
   /** Whether the person typed the repository (a folder change keeps it then), and the latest origin read (an older answer is dropped). */
   const typed = useRef(false); const asking = useRef(0);
+  /** A Claude Code bot's account profile ('' the default login, as new channels use), saved beside the bot (bots-extra.json). */
+  const [profile, setProfile] = useState('');
   useEffect(() => { if (!accounts) refreshAccountStatus(); }, []);
   const steps = wizardSteps(id); const step = steps[at]; const problem = stepProblem(step, id, answers);
   const set = (change: Partial<TemplateAnswers>) => setAnswers((current) => current && { ...current, ...change });
@@ -47,11 +49,11 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
   const create = async (tryIt: boolean) => {
     if (!id || !answers) return; const made = fromTemplate(id, answers); const before = new Set(bots.map((item) => item.id)); setBusy(true); setError('');
     let saved: BotView | undefined;
-    try { const data = await workbench<BotData>({ action: 'bot-save', bot: made.bot }); onData(data); saved = data.bots.find((item) => !before.has(item.id)); if (!saved) throw new Error('The bot was saved, but Trace could not find it. Look for it in the list.'); }
+    try { const data = await workbench<BotData>({ action: 'bot-save', bot: made.bot, ...(profile && made.bot.engine.engine === 'claude' ? { profile } : {}) }); onData(data); saved = data.bots.find((item) => !before.has(item.id)); if (!saved) throw new Error('The bot was saved, but Trace could not find it. Look for it in the list.'); }
     catch (e) { setError((e as Error).message); setBusy(false); return; }
-    let view: BotView = saved; let routineId: string | null = null; let problem: string | undefined;
-    for (const routine of made.routines as RoutineInput[]) {
-      try { const data: BotData = await workbench<BotData>({ action: 'bot-routine-save', botId: view.id, routine }); onData(data); const botId = view.id; view = data.bots.find((item) => item.id === botId) ?? view; routineId = view.routines.at(-1)?.id ?? null; }
+    let view: BotView = saved; let routineId: string | null = null; let problem: string | undefined; let warning: string | undefined;
+    for (const [index, routine] of (made.routines as RoutineInput[]).entries()) {
+      try { const data = await workbench<BotSaved>({ action: 'bot-routine-save', botId: view.id, routine, ...(made.notify[index] !== 'important' ? { notify: made.notify[index] } : {}) }); onData(data); if (data.warning) warning = data.warning; const botId = view.id; view = data.bots.find((item) => item.id === botId) ?? view; routineId = view.routines.at(-1)?.id ?? null; }
       catch (e) { problem = `${view.name} was added, but its routine was not: ${(e as Error).message} Open its settings to add one.`; }
     }
     const startedAt = Date.now(); const template = botTemplate(id); let tried = false;
@@ -60,7 +62,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
       catch (e) { problem = `${view.name} was added, but its first run did not start: ${(e as Error).message}`; }
     }
     let opened = false; if (tryIt && !template.routine && botHasChat(view.engine.engine)) { const why = await openBotChat(view); if (why) problem = `${view.name} was added, but its chat did not open: ${why}`; else opened = true; }
-    setResult({ view, routineId, tried, startedAt, opened, ...(problem ? { problem } : {}) }); setBusy(false);
+    setResult({ view, routineId, tried, startedAt, opened, ...(problem ?? warning ? { problem: problem ?? warning } : {}) }); setBusy(false);
   };
 
   if (result) return <BotWizardResult result={result} onClose={onClose} />;
@@ -96,8 +98,10 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
         {BOT_COLORS.map((color) => <button key={color} type="button" className={`bot-color ${botTone(color)}`} aria-label={`Colour ${color}`} aria-pressed={answers.color === color} onClick={() => set({ color })} />)}</fieldset>
       <div className="task-form-pair"><BotAgentField engine={answers.engine} agents={agents} onChange={(engine) => set({ engine })} />
         <BotModelField engine={answers.engine} directory={template?.routine ? answers.directory : null} onChange={(model) => set({ engine: { ...answers.engine, model } })} /></div>
+      <BotAccountField engine={answers.engine} profile={profile} onChange={setProfile} />
       {!template?.routine && !botHasChat(answers.engine.engine) && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>Gemini CLI has no chat in Trace. Choose another agent to talk to this bot.</span></p>}</>}
     {step === 'review' && answers && id && <WizardReview id={id} answers={answers} agents={agents} />}
+    {step === 'review' && answers && (answers.engine.engine === 'claude' || answers.engine.engine === 'codex') && <p className="ui-hint">It uses only the skills and apps it comes with, not your Claude.ai connectors or plugins. To let it use those too, turn on Use my Claude.ai connectors and plugins too in its settings.</p>}
     {step === 'review' && pausedAll && template?.routine && <p className="ui-hint">Every bot is paused, so it cannot try a run now. Create it, then resume bots.</p>}
     {error && <p className="error-message" role="alert">{error}</p>}
     {problem && step !== 'template' && <small className="ui-hint" role="status">{problem}</small>}
@@ -122,6 +126,7 @@ function WizardReview({ id, answers, agents }: { id: BotTemplateId; answers: Tem
     {routine && <><dt>Runs</dt><dd>{triggerWords(routine)}, {WHERE[routine.target]}</dd></>}
     <dt>Its chat</dt><dd>Allow edits: it changes files in its folder without asking.</dd>
     {routine && <><dt>Its routine</dt><dd>{routineMay(routine.target, engine.engine, routineAllowance(routine))}</dd></>}
+    {routine && <><dt>Tells you</dt><dd>{made.notify[0] === 'always' ? 'Each run’s summary on your phone and this computer, and anything important.' : 'Only what needs you: what a run flags, or a run that fails.'} You can change this in the routine.</dd></>}
   </dl>;
 }
 

@@ -19,6 +19,18 @@ describe('a routine’s fresh run', () => {
     expect(freshArgs('claude', '', 'full', 'p', info, allow)).not.toContain('--settings'); expect(freshArgs('claude', '', 'ask', 'p', { ...info, supportsSettings: false }, allow)).not.toContain('--settings');
     expect(freshArgs('codex', '', 'ask', 'p', info, allow)).toEqual(freshArgs('codex', '', 'ask', 'p', info));
   });
+  it('keeps to the bot’s own skills and apps when given what does, and leaves the run as it was without', () => {
+    const own = { ...info, supportsStrictMcpConfig: true, supportsDisableSlashCommands: true };
+    const claude = freshArgs('claude', '', 'ask', 'p', own, ['Bash(npm audit)'], { settings: { disableClaudeAiConnectors: true } });
+    expect(claude).toEqual(expect.arrayContaining(['--strict-mcp-config', '--disable-slash-commands'])); expect(claude.filter((arg) => arg === '--settings')).toHaveLength(1);
+    expect(JSON.parse(claude[claude.indexOf('--settings') + 1])).toEqual({ permissions: { allow: ['Bash(npm audit)'] }, disableClaudeAiConnectors: true });
+    expect(freshArgs('claude', '', 'ask', 'p', own)).not.toContain('--strict-mcp-config');
+    // Its shared memory server comes as --mcp-config, which stays last after the own-only flags.
+    const memory = freshArgs('claude', '', 'ask', 'p', { ...own, supportsMcpConfig: true }, [], { settings: {} }, '/bots/b/memory.mcp.json');
+    expect(memory.slice(-2)).toEqual(['--mcp-config', '/bots/b/memory.mcp.json']); expect(memory.indexOf('--strict-mcp-config')).toBeLessThan(memory.indexOf('--mcp-config'));
+    expect(freshArgs('codex', '', 'ask', 'p', info, [], { config: ['features.apps=false'] }).slice(-3)).toEqual(['--config', 'features.apps=false', '-']);
+    expect(freshArgs('codex', '', 'ask', 'p', { ...info, supportsConfig: false }, [], { config: ['features.apps=false'] })).not.toContain('features.apps=false');
+  });
 
   it('reads Claude Code’s result and Codex’s answer, usage and failures', () => {
     expect(readFresh('claude', '{"type":"result","subtype":"success","is_error":false,"result":"Fine.","usage":{"input_tokens":3,"cache_read_input_tokens":7,"output_tokens":2},"total_cost_usd":0.002}\n', '', 0)).toEqual({ text: 'Fine.', error: null, limited: false, usage: { input: 10, output: 2, costUsd: 0.002 } });

@@ -10,7 +10,7 @@ feature like Hermes' Bot Mode and xAI's GrokBot, and chose for the first release
 Messaging apps (Telegram and others) and importing GrokBot or Hermes bots come later. The model below is shaped so both
 fit without a change of format (section 9).
 
-Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`).
+Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`). Section 14 is its second: bots reach you (branch `bots-notify`). Section 15 is what a bot can use (only its own skills and apps unless its switch lets in the rest), Settings → Tools by source, and a Claude Code bot's account.
 
 ## 1. What the others do, and what Trace takes
 
@@ -90,6 +90,10 @@ any chat. When Trace starts a channel whose session id is a bot's chat (`PtyMana
     message starts with the bot's prompt (for one whose definition does take instructions, that repeats them), and the
     bot editor says the person's own messages go without them.
 - **Its apps** (Claude Code): one more file in the `--mcp-config` list.
+- **Only its own** (section 15): unless its **Use my Claude.ai connectors and plugins too** switch is on, a Claude Code
+  chat also gets `--strict-mcp-config` and settings that keep out Claude.ai connectors, synced and installed plugins and
+  the person's and project's skills; a Codex chat `--config` values that do the same.
+- **Its account** (Claude Code, section 15.5): the channel's `accountProfileId`.
 - **Its level:** the channel's own permission setting is the bot's `permissions`. A routine's turn in it runs at no more
   than `routineLevel` (section 7).
 
@@ -111,8 +115,10 @@ the bot's agent, that does not fit):
   the chat's own level (section 7). Approvals show in the chat and in **Needs you**, as for any chat.
 - **`fresh`:** a one-shot run in the bot's folder, at `routineLevel`, with the bot's system prompt and no
   conversation: Claude Code as `claude -p <message> --output-format json --append-system-prompt <prompt>
-  [--permission-mode acceptEdits|bypassPermissions] [--model]`, Codex as `codex exec --json --skip-git-repo-check -s
-  read-only|workspace-write|danger-full-access [-m] --config developer_instructions=… <message>`. Its answer is the
+  [--permission-mode acceptEdits|bypassPermissions] [--model]` (and, unless the bot's switch is on, `--strict-mcp-config
+  --disable-slash-commands` and the own-only keys in `--settings`; signed in as its account: section 15), Codex as `codex exec --json --skip-git-repo-check -s
+  read-only|workspace-write|danger-full-access [-m] --config developer_instructions=… <message>` (with the own-only
+  `--config` values of section 15.2 unless the switch is on). Its answer is the
   `result` of Claude's JSON, or the last `agent_message` of Codex's (parsed as `chat/suggest.ts` parses it). Custom
   agents have no one-shot mode Trace knows, so their routines go to the chat or run as a task.
 - **`task`:** a scheduled job's run (section 10): a task on the Tasks board with the routine's name as its title and its
@@ -134,8 +140,9 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
 - **The bot's chat:** a `chat` run is its reply. A `fresh` run's answer is shown in the bot's chat as a notice line
   (the chat event `notice`, not sent to the agent, so it costs no turn) when the chat is open, and saved as a memory note
   under the bot's key (title `Routine "<name>" <date>`), so the bot knows of it in its next turn.
-- **A notification** (Settings → Desktop notifications) when a run fails, is rate limited, or not sent because
-  its chat stayed busy; clicking it opens the Bots page.
+- **Telling the person** (section 14): a run's `Notify:` line, and a run that fails, is rate limited, is not sent
+  because its chat stayed busy, had an approval declined or whose task is blocked, on the phone and as a desktop
+  notification (Settings → Desktop notifications; clicking it opens the Bots page), as the routine's **Tell me** says.
 - **Needs you:** approvals of a `chat` run are the chat's own, so they are in Needs you as any chat's. A failed
   routine run is not a Needs you entry in this release (the notification and the Bots page show it; section 11).
 
@@ -338,8 +345,10 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   queued, running, waiting for its chat, paused), and **Open chat**, **Pause**, **Settings**, **Runs** and delete; under
   it, its routines, each with **Run now**, **Edit** and delete. At the top, **Pause all** (the one switch) and **New bot**,
   which opens the wizard (section 13); its **Start from scratch** opens the bot settings below.
-- **Bot settings:** name, title, avatar (initial and colour, or an image), engine and model, folder, permission level
-  and routine level, budgets, instructions, facts, skills, apps, and delete (its chat channel and memory notes stay).
+- **Bot settings:** name, title, avatar (initial and colour, or an image), engine and model, a Claude Code bot's
+  account (section 15.5), folder, permission level and routine level, budgets, instructions, facts, skills, apps,
+  **Use my Claude.ai connectors and plugins too** (Claude Code and Codex; section 15), and delete (its chat channel and
+  memory notes stay).
 - **Choosing in bot settings** (6.1 below).
 - **Routine editor:** name, instruction, trigger (schedule with the plain-words picker and time zone, GitHub repositories
   and events, or webhook with its address and the secret shown once), target (chat, fresh or task, as the agent allows),
@@ -517,16 +526,18 @@ task is on the board like any other, so they read and move it as before.
 | Choosing a model, skills and apps in bot settings (6.1) | `src/components/BotPickers.tsx`, `shared/bot-pickers.ts`, `modelChoices` in `shared/model-name.ts`, the model check in `store.ts` | `shared/bot-pickers.test.ts`, `shared/model-name.test.ts`, `store.test.ts`, `BotsPanel.test.tsx` |
 | The Bots page | `src/components/BotsPanel.tsx`, `src/styles/bots.css` | `BotsPanel.test.tsx` |
 | Templates and the New bot wizard (section 13) | `shared/bot-templates.ts`, `src/components/BotWizard.tsx`, Run now's `extra` in `service.ts`, `github-origin` in `electron/services/repository/project-setup.ts` | `electron/services/bots/templates.test.ts` (each template against the host's schemas, the answers, the steps), `service.test.ts` (the extra line in a chat, fresh and task run; refused empty or over 500), `project-setup.test.ts`, `BotsPanel.test.tsx` |
+| Telling the person (section 14; branch `bots-notify`) | `shared/bot-notify.ts`, `closingBlock` in `shared/bot-learning.ts`, `electron/services/bots/notify.ts` (`BotNotifier`), `extra.ts` (`bots-extra.json`), `BotService.report`, `RemoteServer.botAlert`, `phone/public/sw.js`, Tell me in `BotsPanel.tsx`, quiet hours in `src/components/settings/Sections.tsx` | `shared/bot-notify.test.ts` (the Notify line with lessons in either order and its limits, each Tell me choice, quiet hours past midnight and across New York's daylight-saving days, links and mentions), `notify.test.ts` (dedupe across a restart, the hourly caps with a fake clock, held and batched delivery across a restart, the outside-text label, redaction, the runner's mark, `bots-extra.json` round trip and bad data), `service.test.ts` (each kind of run told, Never and Every run, the runner, outside text, quiet hours, a blocked task), `remote-server.test.ts` (`botAlert`'s payload), `templates.test.ts`, `BotsPanel.test.tsx`, `settings/Sections.test.tsx` (quiet hours saved with Undo) |
 | The phone | `phone/screens.tsx` (`BotsScreen`), `phone/main.ts` (More → Bots), `/api/bots`, `/api/bot-action`, `remoteBots` | `phone.test.ts` |
 | Task routines (scheduled jobs' runs) | `electron/services/bots/service.ts` (`taskRun`), `src/runtime/scheduled-run.ts` | `service.test.ts`, `src/runtime/scheduled-run.test.ts` |
 | Learning from runs (section 12; branch `feat-bot-learning`) | `shared/bot-learning.ts`, `electron/services/bots/learning.ts`, `threats.ts`, `BotService` (`learned`, `chatEvent`, `chatDenied`), `LearnedList` and `SkillOfferEditor` in `BotsPanel.tsx`, `BotLearned` in `phone/screens.tsx` | `shared/bot-learning.test.ts` (parsing, caps, the instruction), `learning.test.ts` (each run kind, the untrusted hold, the 10 cap, screening, undo with a retired note, the skill streak, cap, undo and dismiss), `threats.test.ts` (Hermes' strict pattern tests), `BotsPanel.test.tsx`, `phone/screens.test.tsx`, `phone.test.ts`, `auto-memory.test.ts` |
+| Only its own skills and apps, Settings → Tools by source, a Claude Code bot's account (section 15; branch `bots-notify`) | `electron/services/bots/isolate.ts`, `fresh.ts`, `extra.ts` (`bots.<id>`), `BotService.ownOnly` / `profileOf`, `prepareLaunch` and the bots' `prepare` in `main.ts`, `discovery.ts` (`supportsStrictMcpConfig`, `supportsDisableSlashCommands`), `electron/services/hub/config.ts` (`origin`, notes), `shared/tool-sources.ts`, `src/components/ToolGroups.tsx`, `HubPanels.tsx`, `BotPickers.tsx` (`BotAccountField`, grouped `PickList`), `src/state/tool-search.ts`, `src/runtime/bot-run.ts`, `scheduled-run.ts` | `isolate.test.ts` (each flag and key, `--mcp-config` last, one `--settings`, Codex values, the switch and profile store), `fresh.test.ts`, `service.test.ts` (the switch, the profile in each run kind), `hub.test.ts` (each source, names only, no token), `shared/bot-pickers.test.ts`, `BotsPanel.test.tsx`, `tool-search.test.ts`, `bot-run.test.ts`, `scheduled-run.test.ts` |
 | Scheduled jobs moved into routines | `electron/services/bots/jobs-migration.ts` | `jobs-migration.test.ts` (one of each schedule kind and agent, the old scheduler's times across both daylight-saving nights, idempotence, an unreadable file) |
 
 ### Deferred
 
 - Needs you entries for failed routine runs (notifications and the Bots page show them).
-- Token and cost budgets; apps (MCP) for Codex and custom agent bots; skills limited to a bot (the CLI's installed
-  skills still load).
+- Token and cost budgets; apps (MCP) for Codex and custom agent bots; keeping a Hermes or other custom agent bot, or a
+  task channel, to its own skills and apps (section 15.2).
 - Bot to bot messages and their loop guards; messaging apps; importing GrokBot and Hermes bots.
 - A bot's memory notes on the Bots page (they are in Shared memory under its key).
 - ~~A Mac runner outside the app bundle~~: dropped on 2026-12-08 (1.64.0). A Mac's runner keeps running Trace.app's own program through an update, so it needs none ([background-runner.md](background-runner.md), section 3).
@@ -552,6 +563,9 @@ task is on the board like any other, so they read and move it as before.
 - Learning from runs (section 12): no routine run has yet ended with real `Lesson:` lines from Claude Code, Codex or a
   task channel; Claude Code's `permission_denials` in `claude -p --output-format json` is read as its SDK documents it,
   not checked against a real denial; the "What it learned" list, the card's skill offer and the phone's list by eye.
+- Telling the person (section 14): no real run has yet ended with a `Notify:` line from Claude Code, Codex or a task
+  channel; a bot alert reaching a real phone through a push service, its tap opening the Bots page there, and the
+  desktop notification were not seen; quiet hours were checked with a fake clock only.
 - The wizard (section 13) was driven end to end with the stand-in CLIs only (screenshots at 1366 × 768 and 1920 × 1080):
   their fresh runs end without an answer, and the stand-in Claude Code refuses to open a chat at Allow edits.
 - Live first runs (2026-12-09, Claude Code 2.1.339, this repository, the same arguments and message as Trace's fresh run
@@ -580,8 +594,9 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
   Claude Code or Codex `task` routine's task details (asked to go just before the TASK COMPLETE line, and only when the
   instruction and it fit a task's 2,000 characters). A Gemini CLI or custom agent task runs in a terminal, whose reply
   Trace does not read, so it is not asked.
-- **Read from:** the run's final reply. `parseLessons` takes only the run of `Lesson:` lines that ends it (a task's
-  signal line and blank lines after them are passed over), so one quoted mid-reply never counts; at most 3, a line of 300
+- **Read from:** the run's final reply. `parseLessons` takes only the `Lesson:` lines of the closing block that ends
+  it (with a `Notify:` line, section 14, in either order and blank lines between them; a task's signal line and blank
+  lines after them are passed over), so one quoted mid-reply never counts; at most 3, a line of 300
   characters or more is dropped, not cut. Where each reply comes from:
   - `chat`: the chat's last `assistant` event before the routine turn's `done` (main.ts hands the text to
     `BotService.chatEvent`; it is also the run record's `summary` now);
@@ -743,3 +758,277 @@ seconds and when the bots change): waiting, then answering in its chat (with **O
 task opened; then its answer, and "That's what it will do on its own from now on." with when it runs, or what went
 wrong and that **Run now** on its card tries again.
 
+## 14. Bots reach you
+
+Bots v2, release 2 (the owner approved the design on 2026-12-09). A bot tells the person what matters on their phone
+and as a desktop notification, and holds it through quiet hours. Discord comes in release 3: the delivery is a list of
+sinks (`NotifySink`, `electron/services/bots/notify.ts`), so Discord is one more entry, and nothing of it is built yet.
+
+### 14.1 What a run tells
+
+- **The run asks.** Every routine message ends, beside the lesson instruction (section 12), with `notifyInstruction`
+  (`shared/bot-notify.ts`): "If something here needs the person's attention, end with one line `Notify: <what and why,
+  one sentence>`. Otherwise don't." A task's version asks for it just before TASK COMPLETE or TASK BLOCKED. It is in
+  `chat` and `fresh` messages, the runner's sealed messages, and a Claude Code or Codex task's details when it fits the
+  2,000 characters (both instructions when they fit, else the lesson one, else this one). A routine told **Never** is
+  not asked.
+- **Trace reads it** with `parseNotify`: at most one `Notify:` line (the last, if there are more) from the reply's closing
+  block, the run of `Lesson:` and `Notify:` lines that ends it in either order, blank lines between them passed over
+  (`closingBlock` in `shared/bot-learning.ts`, which `parseLessons` now reads too); under 300 characters or none. A line
+  quoted mid-reply never counts.
+- **Trace's own rules** (`notifyMessage`): a run that failed, was rate limited or was not sent (`held`) is told with its
+  record's note; a task whose first reply ends `TASK BLOCKED` with its reason; a run with a declined approval (a chat's
+  or task channel's declined answer, a Claude Code fresh run's `permission_denials`) says so. A run's own `Notify:` line
+  never replaces the rule: it follows it as a second sentence (labelled as outside text when the run read some), and
+  the two are kept apart (`rule`, `said`) so the rule is hashed apart from the run's words: a run that writes a copy of
+  a rule sentence cannot stand for the real alert. Skipped, missed and waiting runs are never told.
+- **The routine's "Tell me"** (the routine editor; `important` unless chosen): **Important things** tells the above;
+  **Every run** also tells each finished run's summary (its reply without the closing block, or its note); **Never**
+  tells nothing, failures included (the Bots page still lists every run). The New bot templates choose **Every run** for
+  the Daily standup and **Important things** for the others.
+- **Where each run's end is read:** a chat run when its reply ends (`chatEvent`), a fresh run and the runner's when
+  their answer is read (`fresh`), a Claude Code or Codex task run when its first reply ends; a Gemini CLI or custom agent
+  task run is told when its channel opens (its terminal is not read), which only **Every run** tells.
+- **The record:** the run's note gets ` Told you: <text>` (` Told you.` when the text was the note itself;
+  ` Held for quiet hours: <text>` when it waits for them to end). No field is added to the run records.
+
+### 14.2 Where it goes
+
+- **The phone:** `RemoteServer.botAlert(botId, title, body)` reuses the channel alerts' `alert()` with the kind `bot` and
+  the key `bot:<id>` (`bot:all` for several bots), to every phone that turned alerts on, while Phone access is on. The
+  push carries `{ view: 'bots', botId }` instead of a channel. Its pace is the bots' own (below), not the channel alerts'
+  20 seconds. Its tag and topic are the bot's, so on the phone a bot's newer alert replaces its older one still shown or
+  queued, as a channel's does; the Bots page keeps every run. Tapping it opens `/#bots=<id>` (`sw.js`; `/#bots` for
+  several bots, or a message to an open app), and the phone app opens More → Bots scrolled to that bot and marked.
+- **The desktop:** the notification the bots already used (`desktopAlert`, under Settings → Desktop notifications),
+  shown even while Trace is in front; clicking it opens the Bots page.
+- **Title and body:** `<bot>: <routine>` and the text, at most 200 characters.
+
+### 14.3 Not too much
+
+- **Not twice:** the sha256 of the bot, the routine and the run's words (lower case, spaces collapsed) is remembered for
+  20 hours in `bot-notify-seen.json`, so a restart does not tell it again. 20, not 24: with a day, a daily routine's
+  same report the next morning was told or not by a few seconds of its run time. A rule alert (failed, rate limited,
+  not sent, blocked, an approval declined) is never held back as a repeat: each is told; the caps below still apply.
+  A clock set back keeps what was told: an entry dated in its future is dated now, so it lasts the window from now at
+  most.
+- **Caps:** at most 6 a bot and 20 in all each clock hour; past either, one "More updates on the Bots page" (once an
+  hour), then nothing more for that bot (or for any, past 20) until the hour rolls. A capped text was not told, so it
+  may be told in a later hour. The counts are kept in memory: a restart starts them again.
+
+### 14.4 Quiet hours
+
+One setting for all bots, in Settings → Alerts and budget: **Quiet hours for bots**, a switch (22:00 to 07:00 in this
+computer's time zone when turned on) and the two times, each saved as soon as it is changed and listed with an Undo, as
+other settings are. They are kept with the Tell me choices (14.5), not in Trace's preferences. During them phone alerts
+wait in `bot-notify-pending.json` (so a restart keeps them), and desktop notifications are left out. At the bots' first
+30-second tick after they end, what waited goes to the phone as one: "While you were away: N updates" with the titles
+(one alert alone goes as it was). `RemoteServer.botAlert` answers whether a phone's push service took it; when none
+did (no phone with alerts on, Phone access off, the push service failing), it goes to the desktop instead, so nothing
+held is lost. The times are on the wall clock of the saved zone (`inQuietHours`, with `zoneOffset`
+from `shared/cron.ts`): `from` after `to` runs past midnight, equal times mean none, and a daylight-saving change
+moves them with the clock (a start inside a spring gap begins when the clock passes it; both autumn 01:30s are quiet).
+
+### 14.5 `bots-extra.json`
+
+Each routine's Tell me choice (`routines: { <id>: { notify } }`), the quiet hours (`quiet: { from, to, timezone }`
+or null), and each bot's switch and Claude account (`bots: { <id>: { outside?: true, profile?: <id> } }`, section 15;
+only what differs from the default is kept, and a deleted bot's entry goes with it), with its own schema (`electron/services/bots/extra.ts`), strict for the keys it knows; a top-level key it
+does not know (a later Trace's) is dropped on read, not a reason to refuse the file. Written as bots.json is
+(`local-store.ts`), within 400 choices (20 bots of 20 routines; the oldest go first), a value that does not fit refused
+with why.
+Not in bots.json, whose schema is strict, so a Trace before this one still reads its bots. The window sends the choice
+with `bot-routine-save` (`notify`, outside the routine) and the quiet hours with `bot-quiet-hours`; both are checked
+with zod on the host. A file that cannot be read is left as it is: routines are told **Important things**, there are no
+quiet hours, and a change says it could not be read: a routine saved then is saved all the same, and its answer
+says the Tell me choice was not (`warning`), so the editor has its id and a second Save edits it rather than adding
+another. The window sends the choice only when it changed (a new routine's only when it is not Important things). A
+deleted routine's choice goes with it.
+
+### 14.6 Outside text and the runner
+
+- **A run that read outside text** (a GitHub or webhook routine, a Run now of one included, as for lessons): its text
+  has links turned into `[link]` (no preview, nothing to tap), bare domains included (`evil.com`, `shop.co.uk`:
+  common and country top-level domains, leaving out those that are also file extensions, such as md, sh and py, so
+  `README.md`, `package.json` and versions such as `v1.2` stay), mentions without their `@` (`<@id>`-style ones removed),
+  and the label "(from a run that read outside text)". Every told text has keys and passwords masked (`redactSecrets`,
+  `threats.ts`).
+- **The runner:** a run it made while Trace was closed is told when Trace collects it (4.4), marked "(while Trace was
+  closed, HH:MM)" with the time it ended on this computer's clock. A record collected twice is not told twice.
+
+## 15. What a bot can use, and the account it uses
+
+The owner reported (2026-12-09) that a bot used skills Trace did not show. Claude Code loads far more than Trace had
+listed: the skills in `~/.claude/skills`, the plugins and skills synced from the Claude.ai account
+(`~/.claude/plugins/synced`, `~/.claude/skills/synced`), installed plugins with their own MCP servers, the MCP servers
+in `~/.claude.json` and the project's `.mcp.json`, and the Claude.ai connectors (Gmail, Drive, Microsoft 365, Figma,
+Canva and so on: remote MCP servers that live in the account, not on this computer). Codex likewise loads
+`~/.codex/config.toml`'s MCP servers, its plugins, the ChatGPT apps (connectors) of a ChatGPT sign-in, and the skills in
+`~/.agents/skills` (which holds a copy of the Claude.ai skills under `synced/`), `~/.codex/skills` and the project's
+`.agents/skills`. A bot's own skills (in its prompt, section 3) and apps (`--mcp-config`) came on top of all that.
+
+The owner's decisions (2026-12-09):
+
+1. A bot uses **only its own skills and apps** by default. A per-bot switch, **Use my Claude.ai connectors and plugins
+   too** (off by default), lets in the rest. It is kept in `bots-extra.json` (`bots.<id>.outside`), not in `bots.json`,
+   whose schema is strict.
+2. Settings → Tools lists what comes from outside Trace too, grouped by source (15.4), so what is listed matches what
+   the CLIs load.
+3. A Claude Code bot chooses the **Claude account profile** it signs in with (15.5).
+
+**What changes for bots made before this release:** they have no entry, so the switch is off for them too. From this
+release a Claude Code or Codex bot's chat, its runs on its own, the runner's runs and nothing else (not its task
+channels: 15.2) no longer see the person's Claude.ai connectors, Claude.ai skills and plugins, installed plugins,
+`~/.claude/skills`, the project's `.claude/skills`, or MCP servers from `~/.claude.json` or the project's `.mcp.json`
+(Codex: its ChatGPT apps, plugins, skills and every MCP server in `config.toml` other than Trace's shared memory). A bot
+whose routine relied on one of them (for example a Gmail connector) needs the switch turned on, or the tool added as
+one of its own apps or skills. Its account stays Claude Code's default login until a profile is chosen.
+
+### 15.1 Claude Code
+
+Checked against Claude Code 2.1.339 (`claude --help`, the settings documentation and its program's own messages), then
+live (15.3):
+
+| What | How it is kept out | Evidence |
+|---|---|---|
+| MCP servers from `~/.claude.json`, `.mcp.json`, plugins and Claude.ai connectors | `--strict-mcp-config`: only the servers in `--mcp-config` (Trace's shared memory, the channel tools, the bot's apps) | help: "Only use MCP servers from --mcp-config, ignoring all other MCP configurations"; live: 63 servers become 0, or only the `--mcp-config` ones |
+| Claude.ai connectors (again, and their account sign-up offers) | `disableClaudeAiConnectors: true` in `--settings` | the settings documentation; the program's message "disableClaudeAiConnectors setting or ENABLE_CLAUDEAI_MCP_SERVERS env var"; live: alone it drops the 21 `claude.ai …` servers |
+| The account's synced skills and plugins | `syncClaudeAiSkills: false`, `syncClaudeAiPlugins: false` in `--settings` ("Stop loading the skills/plugins enabled on your claude.ai account"; a `false` from `--settings` is honoured, per "Exceptions to managed settings precedence") | live: 22 synced plugins and their 147 skills go |
+| Plugins the person or the project turned on | `enabledPlugins: { "<plugin>@<marketplace>": false }` for each one `true` in `~/.claude/settings.json`, the project's `.claude/settings.json` and `settings.local.json` | live: `{"ponytail@synced": false}` in `--settings` removes that plugin |
+| The person's and the project's own skills | a one-shot run: `--disable-slash-commands` ("Disable all skills and commands"); a chat: `skillOverrides: { <name>: "off" }` for each folder in `~/.claude/skills` (not `synced`) and the project's `.claude/skills`, by front-matter name and folder name ("off": hidden from Claude and the menu; plugin skills ignore it, hence `enabledPlugins`) | live: a one-shot run lists 0 skills; a chat lists only Claude Code's 20 built-in ones |
+
+A chat keeps commands because Trace sends it `/compact`; Claude Code's built-in skills (such as `code-review`) stay in a
+chat. A bot's own skills are in its system prompt, so turning skills off does not touch them. The keys join the launch's
+one `--settings` JSON (with the attention hooks or a template's read-only commands: whether Claude Code takes two
+`--settings` was not checked), and the new flags go before `--mcp-config`, which takes a list and stays last (AGENTS.md
+rule 4; `withClaudeOwn` in `electron/services/bots/isolate.ts`). A Claude Code that does not advertise a flag runs
+without it. The bot's folder's `CLAUDE.md` (and the person's) still load, and so do the sign-in and `~/.claude/settings.json`:
+`--setting-sources`, `--bare`, `--safe-mode` and `--restricted` were rejected because they also drop the person's
+settings, the sign-in (`--bare` reads only `ANTHROPIC_API_KEY`), `CLAUDE.md`, or Trace's own hooks.
+
+Not kept out: `~/.claude/agents` (subagents) and `~/.claude/commands` in a chat, and Claude Code's own built-in plugins
+(`cc-plugin-*@builtin`, part of Claude Code).
+
+**Shared memory stays.** `--strict-mcp-config` also drops the project's `.mcp.json`, where a project may start Trace's
+memory server itself (Trace then leaves out its own). A bot kept to its own therefore always gets Trace's own memory
+`--mcp-config` file (with the project's entry's arguments when Trace wrote that entry, so its key; Trace's otherwise:
+`AutoMemory.prepare`'s `ownOnly`). Its runs on their own and the runner's, which had no `--mcp-config` before, get a kept
+file, `bots/<id>/memory.mcp.json` (the bot's key for its own folder, else the project's), as the last `--mcp-config`
+(`AutoMemory.botServer`). With the switch on, a run on its own gets it only when the project does not start the server.
+
+**Fails closed** (`isolate.ts`): settings files are read as the CLI reads them, links followed (not with the editor's
+`readConfig`, which refuses links and files over 2 MiB); not valid JSON or TOML is nothing, as for the CLI; one that cannot
+be read, or is over 16 MB, refuses the run with why. Linked or junctioned skill folders count. More than 2,000 skills to
+turn off refuses the run with what to do (remove skills, or turn on the switch); so does a Codex server whose name has a
+dot, and a Claude Code or Codex command over 32,000 characters on Windows (its 32,767 limit, counted as Windows quotes
+arguments: only quotes and the backslashes before them are escaped). A run is never started half kept to its own. A
+routine the runner should keep that cannot be prepared says why on its bot's card ("Won't run while Trace is closed: …");
+what keeps a bot to its own is read once per bot each time the runner's table is sealed. Trace's memory file is added
+beside a project's own entry only when the CLI has `--strict-mcp-config` to drop the project's.
+
+**When the switch or the account changes:** saving it stops the bot's chat if it runs (it starts again on the new ones),
+and the runner's spawns are sealed again. A chat the runner kept while Trace was closed carries a stamp of how it was set
+up (`launchStamp`: switch and account); one with another stamp (set up before a change, or before this release) is
+stopped and started again rather than taken up. A **side chat** copied from a bot chat is kept to the bot's own too
+(found by its conversation among the running runs, the saved channels and the conversations bot chats ran on this Trace,
+or by running in a bot's own folder); it gets no memory or channel tools, as any side chat. A side chat in a project
+folder whose conversation no bot chat ran here is an ordinary one.
+
+**Older Trace on this computer:** a Trace before this one drops the `bots` key of `bots-extra.json` when it reads the file
+(unknown top-level keys are dropped) and does not keep bots to their own; if it writes the file (a Tell me choice or quiet
+hours saved), each bot's switch and account are lost: switches off, accounts Default. Back on this Trace, a bot then uses
+only its own and the default login until they are set again.
+
+### 15.2 Codex, Hermes, Gemini CLI, task channels
+
+**Codex** (checked against codex-cli 0.174.0: `codex --help`, `codex features list`, the skills documentation, then
+live): `--config features.apps=false`, `features.plugins=false`, `features.remote_plugin=false` (`--disable <feature>`
+is "Equivalent to `-c features.<name>=false`"); `mcp_servers.<name>.enabled=false` for each server in
+`~/.codex/config.toml` and the project's `.codex/config.toml` except Trace's: `coding-hub-memory` only when Trace wrote the
+entry (`written`: its own program and memory-server.js; one by that name that Trace did not write is turned off), and
+`trace-channels`, whose program a launch with the channel tools sets itself (a name with a dot refuses the run);
+`skills.config=[{path=<SKILL.md>,enabled=false},…]` for every SKILL.md under `~/.agents/skills`, `~/.codex/skills` and
+the project's `.agents/skills` (up to 2,000, six folders deep, links followed); and
+`skills.bundled.enabled=false`. Added before a closing `-` (`withCodexOwn`). `--ignore-user-config` was rejected: it
+also drops shared memory, the model and the person's sandbox settings.
+
+**Hermes and other custom agents:** unchanged. Hermes loads its own tools and skills from its own configuration; Trace
+knows no verified switch to keep them out, so the switch is not offered for them.
+
+**Gemini CLI:** unchanged (a Gemini CLI bot runs only task routines). agy 1.5.25 cannot leave out the person's MCP
+servers or plugins (`--settings` refuses `mcpServers` and `plugins`; reference.md, suggested replies).
+
+**Task routines** open an ordinary channel with no bot prompt (section 4.1), so it loads what any channel loads; only
+its account follows the bot (15.5).
+
+### 15.3 Live check (2026-12-09)
+
+In an empty temporary folder whose `CLAUDE.md` named a secret word, with Claude Haiku, a prompt asking for the MCP
+servers and skills it had and the secret word, and the arguments built by Trace's own functions (`freshArgs`,
+`withClaudeOwn`, `codexOwnConfig`), read from each run's `init` event:
+
+| Run | MCP servers | Skills | Plugins | `CLAUDE.md` |
+|---|---|---|---|---|
+| Claude Code, before (no isolation) | 63: 41 from plugins, 21 Claude.ai connectors, `aws-mcp` | 205 | 27 (22 synced, 5 built in) | read |
+| A bot's run on its own (`claude -p`, isolated) | 0 | 0 | 5 built in | read |
+| A bot's chat arguments (isolated, one `--mcp-config` server) | 1 (that one) | 20 built in | 5 built in | read |
+| Switch on (no isolation, one `--mcp-config` server) | 64, the Claude.ai connectors among them | 205 | 27 | read |
+| Codex, before, also the switch on (`codex exec`, asked) | 13: ChatGPT apps and plugin servers (automations, github, google_drive, microsoft_outlook_email, sites and others) and `coding_hub_memory` | about 90, the Claude.ai copies among them | | |
+| Codex, isolated | `coding_hub_memory` only | none | | |
+
+Each Claude Code run cost under $0.01 (the switch-on one about $0.01); the Codex ones about 24,000 and 23,000 input
+tokens. A real bot chat or runner run from the app was not tried.
+
+### 15.4 Settings → Tools by source
+
+The page (from this release): **What your agents can use** first, one panel with one **Project context**, **Refresh**
+and **Add server** (there with no servers too); then **Trace plugins**, its own card (add-ons for Trace, which the agents
+do not load); then VS Code and event hooks. Each source group holds that source's MCP servers, skills, plugins (a
+plugin's skills under it), instructions and hooks, each with a kind badge (MCP server, Skill, Plugin, Instructions, Hook)
+and a source badge, and its account's connectors line once. Choosing an item opens the inspector beside the list on a wide
+page and right under the item on a narrow one (one column at 1366 × 768 at 150%); a file's text is read when it is chosen
+(`inventory` with `previews: false`, then `extension-preview`), a plugin.json's inlined servers with env and header
+values, keys in arguments and address queries redacted. The bot pickers ask for the text, as they copy it in. A server
+counts as Added in Trace only when Trace wrote it. Each config file is read once per inventory.
+
+The inventory (`ConfigService.inventory`, `electron/services/hub/config.ts`) gives each server and extension its group
+(`origin`, `shared/tool-sources.ts`), each SKILL.md and plugin.json its description, a plugin's skills their plugin
+(`parent`) and a plugin its MCP servers' names (`note`). It now also reads the Claude.ai skills (`~/.claude/skills/synced/<account>/`)
+and plugins (`~/.claude/plugins/synced/<account>/<plugin>/`), and the copy under `~/.agents/skills/synced` (Codex,
+"Copied from your Claude.ai account"). The groups, in order: **Added in Trace** (its shared memory server where the CLIs'
+configs have it, and a line on the channel tools and bots), **This project**, **This computer (Claude Code)**,
+**Installed plugins**, **From your Claude.ai account**, **Codex: this project**, **Codex: this computer**, **Codex: from
+your ChatGPT account**. Each is a collapsible heading with its count and one plain line; a group of up to 12 starts open.
+Each item has a source badge; a plugin's skills are under it. Claude.ai's connectors exist only in the account: the
+group says so, links to `https://claude.ai/customize/connectors`, and names the ones Claude Code wrote in
+`~/.claude.json`'s `claudeAiMcpEverConnected` (those that connected on this computer before; only the names are read).
+Codex's: a line with `https://chatgpt.com/#settings`, naming the apps its `config.toml` has settings for (`[apps.<id>]`,
+named by their tools' prefix, such as `github`). Find a setting finds servers, skills, plugins and connectors by name
+and opens their group (`src/state/tool-search.ts`). Editing (Enable, Disable, Remove) is as before. **Choose a skill**
+and **Choose an app** in a bot's settings use the same groups, the bot's agent's first.
+
+### 15.5 A Claude Code bot's account
+
+The bot editor and the wizard's name-and-agent step have **Account** for a Claude Code bot: Default (Claude Code's
+existing login, as new channels use) and the Claude account profiles of Settings → Accounts. It is kept in
+`bots-extra.json` (`bots.<id>.profile`, a profile id; none for Default) and sent with `bot-save` only when changed. It
+reaches every launch:
+
+- **Its chat:** the channel's `accountProfileId` (`botChatConfig`), so it starts as a channel on that profile does
+  (`CLAUDE_CONFIG_DIR`, the profile's sign-in checked). A different profile cannot resume the conversation, so a changed
+  account starts the chat afresh. The host imposes the account on the bot's chat whatever the window sent
+  (`launchConfig`, pty-manager), so isolation and the launch read the same Claude folder; it keeps the conversation when
+  that account's folder has it, and sends what it used back with `started` (`imposed`), which the workspace saves, so a
+  restart or a reopened workspace is not stale. Saving a change stops the chat (and a reply in progress), and a kept one
+  set up before it is started again, not taken up.
+- **Its runs on their own and the runner's:** the sealed spawn's environment is `claudeProfiles.environment(env, profile)`
+  (`CLAUDE_CONFIG_DIR`, the sign-in overrides cleared). A save seals the runner's spawns again. A save with an account
+  that is not one of this computer's is refused. Trace has no way to remove a profile; one removed from its registry by
+  hand refuses the bot's runs, which say so, and leaves the runner's table at its next seal (every 10 minutes).
+- **Its task channels:** the `scheduled-run` request's `profile`, the channel's `accountProfileId`.
+- **Its own-only isolation** reads that profile's folder: its `settings.json` plugins and its `skills`.
+
+Usage counts as a channel's does: transcripts are written in the profile's folder, which Today, the Usage page and
+the plan limits already read per profile (`dayUsage`, `PlanLimitsService`); a chat counts under its profile as any
+channel. Read from the code, not checked with a real second login. **Codex** has no account profiles in Trace (it signs
+in through `CODEX_HOME` only), so a Codex bot has no Account choice.

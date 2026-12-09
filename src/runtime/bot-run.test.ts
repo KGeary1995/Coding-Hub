@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotRunRequest } from '../../shared/bots';
 import { arrangeTiles, createSession, useWorkspaceStore } from '../state/workspace-store';
 import { chatDrafts, chatSent, useChatStore } from '../state/chat-store';
-import { botRun, chatOccupied } from './bot-run';
+import { botChatConfig, botRun, chatOccupied } from './bot-run';
 
 vi.mock('./terminals', () => ({ focusTerminal: () => {}, routeTerminalEvent: () => {}, terminalDimensions: () => ({ cols: 100, rows: 24 }), releaseRemovedTerminals: () => {}, watchOutput: () => () => {}, writeTerminal: async () => true, submitTerminal: async () => true }));
 afterEach(() => { vi.unstubAllGlobals(); chatDrafts.clear(); useChatStore.setState({ threads: {} }); });
@@ -28,6 +28,16 @@ describe('a bot routine in the window', () => {
     const chat = find(CHAT)!;
     expect(chat).toMatchObject({ title: 'Ops', binding: { mode: 'independent', cwd: '/storage/bots/b/home' }, config: { engine: 'claude', chat: true, model: 'sonnet', permissions: 'edits', memoryKey: 'bot-66666666' } });
     expect(codingHub.startSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs a Claude Code bot’s chat in as its account profile, and starts it afresh when the profile changed', () => {
+    const profile = '88888888-8888-4888-8888-888888888888'; const base = createSession('claude').config;
+    expect(botChatConfig(request({ profile }), base)).toMatchObject({ engine: 'claude', accountProfileId: profile });
+    expect(botChatConfig(request(), base)).not.toHaveProperty('accountProfileId');
+    const resumed = { ...base, resumeId: '99999999-9999-4999-8999-999999999999', accountProfileId: profile } as typeof base;
+    expect(botChatConfig(request({ profile }), resumed)).toMatchObject({ resumeId: resumed.engine === 'claude' ? resumed.resumeId : '' });
+    expect(botChatConfig(request(), resumed)).not.toHaveProperty('resumeId');
+    expect(botChatConfig(request({ engine: { engine: 'codex', model: '' }, profile }), createSession('codex').config)).not.toHaveProperty('accountProfileId');
   });
 
   it('sends into a running chat, and holds while the person writes there, it replies, or an approval waits', async () => {

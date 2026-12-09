@@ -14,6 +14,13 @@ describe('the bot editor’s skill picker', () => {
     expect(readSkillFile('No front matter here.')).toEqual({ name: '', description: '', body: 'No front matter here.' });
   });
 
+  it('keeps each skill’s and app’s group, and says which plugin a skill came with or that it was copied from Claude.ai', () => {
+    const plugin = skill('codesign', '{"name":"codesign"}', { kind: 'plugin', origin: 'claude-account' });
+    const list = skillChoices([plugin, skill('animate', '---\nname: animate\n---\nBody', { parent: plugin.id, origin: 'claude-account' }), skill('morning', '---\nname: morning\n---\nBody', { engine: 'codex', path: '/home/me/.agents/skills/synced/a/morning/SKILL.md', origin: 'codex-computer', note: 'Copied from your Claude.ai account' })], []);
+    expect(list.map((choice) => [choice.name, choice.origin, choice.where])).toEqual([['animate', 'claude-account', 'Claude Code, plugin codesign'], ['morning', 'codex-computer', 'Your .agents folder (~/.agents) · Copied from your Claude.ai account']]);
+    expect(appChoices([server('memory', http('https://m.example/mcp'), { origin: 'trace' })], [])[0].origin).toBe('trace');
+  });
+
   it('copies a skill in, and says why one cannot be: too long, empty or added already', () => {
     const long = `---\nname: big\n---\n${'x'.repeat(MAX_SKILL_TEXT + 1)}`;
     const list = skillChoices([

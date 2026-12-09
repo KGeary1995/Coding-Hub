@@ -2,6 +2,7 @@ import { BOT_COLORS, githubRepo, routineTargets, type BotEngine, type BotInput, 
 import { cronOf } from './cron';
 import type { AccountConnection } from './accounts';
 import { engineOffered, type EngineUse } from './engine-use';
+import type { NotifyPolicy } from './bot-notify';
 
 /**
  * Ready-made bots (docs/bots.md, section 13): what the New bot wizard (src/components/BotWizard.tsx) starts from. Pure
@@ -18,7 +19,8 @@ type TemplateWhen = { kind: 'github'; events: GitHubEvent[] } | { kind: 'schedul
  * browser; `--watch` waits, within the run's minutes); `gh api` writes and is never here; `npm audit` is exact, since
  * `npm audit:*` would take `npm audit fix`. Claude Code checks each part of a command joined by `&&`, `;` or `|`.
  */
-export interface TemplateRoutine { name: string; instruction: string; target: RoutineTarget; when: TemplateWhen; allow: readonly string[] }
+/** `notify`: its "Tell me" choice (docs/bots.md, section 14): `important` unless said; a standup is told every run, as it is a summary. */
+export interface TemplateRoutine { name: string; instruction: string; target: RoutineTarget; when: TemplateWhen; allow: readonly string[]; notify?: NotifyPolicy }
 export interface BotTemplate {
   id: BotTemplateId; name: string; title: string; summary: string; color: string; instructions: string;
   /** None: a bot to talk to in its chat, in its own folder. */
@@ -37,7 +39,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
     firstRun: 'First run: review only the most recently updated open pull request (`gh pr list --state open --search "sort:updated-desc" --limit 1`).' },
   { id: 'daily-standup', name: 'Standup', title: 'Daily standup', summary: 'Every weekday morning, sums up the last working day and what needs you today.', color: BOT_COLORS[2],
     instructions: `You write the person's daily standup for this project: short, factual, in plain sentences. Read what happened with Git (\`git log\`) and the GitHub CLI (\`gh pr list\`, \`gh pr checks\`). ${NEVER_PUBLISH} Do not change files.`,
-    routine: { name: 'Daily standup', target: 'fresh', when: { kind: 'schedule', days: 'weekdays', time: '09:00' }, allow: [...GH_PR, 'Bash(gh run list:*)'],
+    routine: { name: 'Daily standup', target: 'fresh', notify: 'always', when: { kind: 'schedule', days: 'weekdays', time: '09:00' }, allow: [...GH_PR, 'Bash(gh run list:*)'],
       instruction: 'Sum up the last working day in this project in at most 10 lines: commits, pull requests opened and merged, checks that are failing, and tasks on the Tasks board that wait in review or are blocked, if you can see the board. End with what needs the person today.' },
     firstRun: 'First run: sum up yesterday.' },
   { id: 'issue-triager', name: 'Triager', title: 'Issue triage', summary: 'Sorts each new issue, looks for duplicates and drafts a first reply for you.', color: BOT_COLORS[3],
@@ -108,16 +110,17 @@ export const commandList = (rules: readonly string[]) => [...new Set(allowedComm
 export const allowedCommands = (rules: readonly string[]) => rules.map((rule) => rule.replace(/^Bash\((.*?)(?::\*)?\)$/, '$1'));
 
 /** A template and the answers as the bot and the routines to save. Its permissions are Allow edits; routines run at Ask. */
-export function fromTemplate(id: BotTemplateId, answers: TemplateAnswers): { bot: BotInput; routines: RoutineInput[] } {
+/** `notify`: each routine's Tell me choice, in the same order (saved with it: bot-routine-save's `notify`). */
+export function fromTemplate(id: BotTemplateId, answers: TemplateAnswers): { bot: BotInput; routines: RoutineInput[]; notify: NotifyPolicy[] } {
   const template = botTemplate(id); const routine = template.routine;
   const bot: BotInput = { name: answers.name.trim() || template.name, title: template.title, avatar: { kind: 'initial', color: answers.color }, engine: answers.engine,
     folder: routine && answers.directory ? { kind: 'project', directory: answers.directory } : { kind: 'own' }, instructions: template.instructions, facts: [], skills: [], apps: [],
     permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } };
-  if (!routine) return { bot, routines: [] };
+  if (!routine) return { bot, routines: [], notify: [] };
   const when = routine.when;
   const trigger: RoutineInput['trigger'] = when.kind === 'github' ? { kind: 'github', repos: [answers.repo.trim()], events: answers.events }
     : { kind: 'schedule', cron: cronOf(when.days === 'weekdays' ? { kind: 'weekdays', time: answers.time } : { kind: 'days', time: answers.time, days: when.days }), timezone: answers.timezone };
-  return { bot, routines: [{ name: routine.name, instruction: routine.instruction, trigger, target: templateTarget(routine.target, answers.engine.engine, routine.allow.length > 0), paused: false }] };
+  return { bot, routines: [{ name: routine.name, instruction: routine.instruction, trigger, target: templateTarget(routine.target, answers.engine.engine, routine.allow.length > 0), paused: false }], notify: [routine.notify ?? 'important'] };
 }
 
 /** The wizard's screens: a template with a routine asks for its project and details; the Assistant does not. */

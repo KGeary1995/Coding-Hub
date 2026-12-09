@@ -1,12 +1,14 @@
 import type { ChatEngine, CLIEngine, MCPConfig, LocalExtension } from './types';
 
-export interface ConfigInventory { servers: MCPConfig[]; extensions: (LocalExtension & { preview: string; enabled: boolean | null })[]; warnings: string[] }
+/** `notes`: lines about groups that are not items (connectors that live on claude.ai or in ChatGPT: shared/tool-sources.ts). */
+export interface ConfigInventory { servers: MCPConfig[]; extensions: (LocalExtension & { preview: string; enabled: boolean | null })[]; warnings: string[]; notes?: import('./tool-sources').ToolNote[] }
 export type HubRequest =
   | { action: 'rules-read'; directories: string[] }
   | { action: 'rules-save'; content: string; revision: string; targets: RulesTargetReference[] }
   /** Removes a registered project whose folder was deleted from the shared-rules registry; refused while the folder exists. */
   | { action: 'rules-forget'; directory: string }
-  | { action: 'inventory'; directory: string | null }
+  | { action: 'inventory'; directory: string | null; /** False: no file text (Settings → Tools reads one with extension-preview). */ previews?: boolean }
+  | { action: 'extension-preview'; id: string }
   | { action: 'toggle-server'; id: string; enabled: boolean }
   | { action: 'remove-server'; id: string }
   | { action: 'add-server'; directory: string | null; engine: CLIEngine; scope: 'user' | 'project'; name: string; command: string; args: string[]; envNames: string[]; url?: string }

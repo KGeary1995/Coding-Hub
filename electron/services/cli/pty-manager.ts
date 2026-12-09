@@ -298,6 +298,13 @@ export class PtyManager {
       sudoMode?: () => Promise<number>;
       /** A launch that was prepared but did not start: what prepareLaunch set up for it is released. */
       abandonLaunch?: (session: AgentRunningSession) => void;
+      /**
+       * What a channel must start with whatever the window sent (a bot chat's Claude account: docs/bots.md, section 15.5),
+       * and a stamp of how it was set up: a chat the runner kept with another stamp (launched before the bot changed) is
+       * stopped and started again rather than taken up.
+       */
+      launchConfig?: (sessionId: string, config: ChannelConfig) => ChannelConfig;
+      launchStamp?: (sessionId: string, config: ChannelConfig) => string | undefined;
       /** Runs just seated at a Round Table without a tile of their own (partner, reviewer, planner). */
       onSeated?: (runIds: string[]) => void; /** The person declined an approval in a chat (a bot routine's run is then not clean: docs/bots.md, section 12). */ onDenied?: (sessionId: string) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
       /** Whether chats suggest the person's next message: Claude Code's own, and (`others`) one Trace asks for in Codex and Gemini chats. */
@@ -494,7 +501,10 @@ export class PtyManager {
   async start(owner: number, payload: unknown): Promise<RunningSession> {
     const parsed = startSessionSchema.safeParse(payload);
     if (!parsed.success) throw new HubError('INVALID_REQUEST', parsed.error.issues.map((issue) => issue.message).join(' '));
-    const request = parsed.data;
+    const request = { ...parsed.data, config: this.dependencies.launchConfig?.(parsed.data.sessionId, parsed.data.config) ?? parsed.data.config };
+    // What the host changed is sent back with `started`, so the window's saved config is no longer stale (a bot chat's account).
+    const sentConfig = parsed.data.config as { accountProfileId?: string; resumeId?: string }; const usedConfig = request.config as { accountProfileId?: string; resumeId?: string };
+    const imposed = request.config !== parsed.data.config && (sentConfig.accountProfileId !== usedConfig.accountProfileId || sentConfig.resumeId !== usedConfig.resumeId) ? { ...(usedConfig.accountProfileId ? { accountProfileId: usedConfig.accountProfileId } : {}), ...(usedConfig.resumeId ? { resumeId: usedConfig.resumeId } : {}) } : undefined;
     if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
     if (this.runs.has(request.sessionId) || this.pending.has(request.sessionId)) throw new HubError('ALREADY_RUNNING', 'This channel is already starting or running.');
     if (this.runs.size + this.pending.size >= MAX_CHANNELS) throw new HubError('SESSION_LIMIT', `At most ${MAX_CHANNELS} CLI processes can run simultaneously.`);
@@ -514,11 +524,11 @@ export class PtyManager {
         // Cancelled meanwhile (the window closed, Trace quitting): the terminal goes back to the runner, still running, so
         // the next start (or the next Trace) takes it up rather than run unseen beside a second copy.
         if (reservation.cancelled || this.closing) { this.dependencies.held?.giveBack?.(request.sessionId); throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); }
-        if (kept.journal === undefined) return this.adopt(owner, kept);
+        const stale = Boolean(this.dependencies.launchStamp) && kept.meta.launchStamp !== this.dependencies.launchStamp!(request.sessionId, request.config);
+        if (stale) { await this.discard(kept.pty); notice = 'Its settings changed while it ran on its own, so it started again on the new ones.'; }
+        else if (kept.journal === undefined) return this.adopt(owner, kept);
         // A chat: taken up by replaying its journal, or else stopped, and started again on its conversation as after a quit.
-        const taken = await this.adoptChat(owner, kept);
-        if (typeof taken !== 'string') return taken;
-        notice = taken;
+        if (!stale) { const taken = await this.adoptChat(owner, kept); if (typeof taken !== 'string') return taken; notice = taken; }
         if (reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.');
       }
       if (!path.isAbsolute(request.cwd)) throw new HubError('INVALID_DIRECTORY', 'Choose an absolute local working folder.');
@@ -570,7 +580,7 @@ export class PtyManager {
         const launch = codexChat ? { args: [] as string[], env: {} as Record<string, string> } : geminiSeat ? buildGeminiSeatLaunch(engine.info) : buildLaunch(request.config, engine.info);
         if (!engine.executable) throw new HubError('ENGINE_UNAVAILABLE', 'The CLI executable is unavailable.');
         if (reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.');
-        const agent: BuiltInRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: request.config.engine, pid: 0, cwd, ...(profileId ? { accountProfileId: profileId } : {}) };
+        const agent: BuiltInRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: request.config.engine, pid: 0, cwd, ...(profileId ? { accountProfileId: profileId } : {}), ...(imposed ? { imposed } : {}) };
         prepared = agent; this.dependencies.prepareLaunch?.(agent, request.config, engine.info, launch); session = agent;
         const mergedEnvironment = { ...discoveryEnvironment, ...engine.executable.extraEnv, ...launch.env };
         env = { ...(profileEnvironment ? profileEnvironment(mergedEnvironment, profileId) : mergedEnvironment), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
@@ -585,7 +595,8 @@ export class PtyManager {
       // A Claude Code or Codex chat starts there too when the person turned that on (docs/background-runner.md, section
       // 10); not a side chat, which has no channel of its own. Gemini and custom agents' chats are not kept (section 10).
       const keptChat: HeldChat | null = chat && (session.engine === 'claude' || session.engine === 'codex') && !isSideConfig(request.config) && this.dependencies.held?.spawnChat && this.dependencies.chatsHeld?.() === true ? { seed: randomUUID(), level, ...(codex ? { codex } : {}) } : null;
-      const meta: HeldMeta = { session: { ...session }, ...(nativeKey ? { nativeKey } : {}), config: request.config };
+      const stamp = this.dependencies.launchStamp?.(request.sessionId, request.config);
+      const meta: HeldMeta = { session: { ...session }, ...(nativeKey ? { nativeKey } : {}), config: request.config, ...(stamp ? { launchStamp: stamp } : {}) };
       const held = !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { ...meta, ...(geminiTerminal ? { geminiSince: since } : {}) }).catch(() => null)
         : keptChat ? await this.dependencies.held!.spawnChat!(file, args, options, { ...meta, chat: keptChat }).catch(() => null) : null;
       if (reservation.cancelled || this.closing) { if (held) try { held.kill(); } catch { /* Gone. */ } throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); }

@@ -9,12 +9,19 @@ import { sendToChannel } from './send-to-channel';
 
 const sessionOf = (id: string) => useWorkspaceStore.getState().sessions.find((item) => item.id === id);
 
-/** The bot's chat channel's settings: its engine, model and level, chat on, and its memory key when its folder is its own. */
-export function botChatConfig(request: Pick<BotRunRequest, 'engine' | 'permissions' | 'memoryKey'>, base: ChannelConfig): ChannelConfig {
+/**
+ * The bot's chat channel's settings: its engine, model and level, chat on, its memory key when its folder is its own, and
+ * a Claude Code bot's account profile. Another profile cannot resume the conversation (each keeps its own), so a changed
+ * profile starts the chat afresh, as a channel's account change does.
+ */
+export function botChatConfig(request: Pick<BotRunRequest, 'engine' | 'permissions' | 'memoryKey' | 'profile'>, base: ChannelConfig): ChannelConfig {
   const engine = request.engine;
   const shared = { chat: true, permissions: request.permissions, model: engine.model };
   if (engine.engine === 'custom') return { ...(base as Extract<ChannelConfig, { engine: 'custom' }>), agentId: engine.agent, ...shared };
-  return { ...(base as Extract<ChannelConfig, { engine: 'claude' | 'codex' }>), ...shared, ...(request.memoryKey ? { memoryKey: request.memoryKey } : {}) } as ChannelConfig;
+  const config = { ...(base as Extract<ChannelConfig, { engine: 'claude' | 'codex' }>), ...shared, ...(request.memoryKey ? { memoryKey: request.memoryKey } : {}) } as ChannelConfig;
+  if (config.engine !== 'claude') return config;
+  const { accountProfileId: was, resumeId, ...rest } = config;
+  return { ...rest, ...(request.profile ? { accountProfileId: request.profile } : {}), ...(resumeId && (was ?? null) === (request.profile ?? null) ? { resumeId } : {}) };
 }
 
 /** Whether the person is writing in that chat, it is replying, or it waits on an approval: a routine waits then (the hold). */
@@ -28,14 +35,14 @@ export function chatOccupied(sessionId: string) {
 export async function openBotChat(bot: BotView): Promise<string | null> {
   const session = sessionOf(bot.chatSessionId);
   if (!session || session.status !== 'running' && session.status !== 'starting') {
-    const result = await prepareChat({ sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: bot.directory, permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: bot.memoryKey } : {}) });
+    const result = await prepareChat({ sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: bot.directory, permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: bot.memoryKey } : {}), ...(bot.profile && bot.engine.engine === 'claude' ? { profile: bot.profile } : {}) });
     if (result) return result;
   }
   jumpToChannel(bot.chatSessionId); return null;
 }
 
 /** Makes the bot's chat channel when it is not there, or sets a stopped one to the bot's settings, and starts it; why not, or null. */
-async function prepareChat(request: Pick<BotRunRequest, 'sessionId' | 'title' | 'engine' | 'directory' | 'permissions' | 'memoryKey'>): Promise<string | null> {
+async function prepareChat(request: Pick<BotRunRequest, 'sessionId' | 'title' | 'engine' | 'directory' | 'permissions' | 'memoryKey' | 'profile'>): Promise<string | null> {
   const state = useWorkspaceStore.getState(); if (!state.persistenceReady) return 'Trace was still opening its workspace.';
   const session = sessionOf(request.sessionId);
   if (!session) {

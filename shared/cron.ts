@@ -34,6 +34,8 @@ export function parseCron(text: string): Cron | null {
 
 /** Whether the zone is one this computer's Intl knows (an IANA name). */
 export function validZone(zone: string): boolean { try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); return zone.length > 0 && zone.length <= 64; } catch { return false; } }
+/** This computer's IANA time zone, or UTC when Intl does not say. */
+export const localZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 
 const formats = new Map<string, Intl.DateTimeFormat>();
 /** The zone's offset from UTC at an instant, in milliseconds (local wall clock minus UTC). */

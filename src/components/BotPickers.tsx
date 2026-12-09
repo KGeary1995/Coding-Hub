@@ -11,6 +11,9 @@ import { hubCall, useHubStore } from '../state/hub-store';
 import { workbench } from '../runtime/workbench';
 import { useEngineUse } from '../state/engine-use';
 import { engineOffered } from '../../shared/engine-use';
+import { groupByOrigin, TOOL_SOURCES, type ToolOrigin } from '../../shared/tool-sources';
+import { ToolGroup } from './ToolGroups';
+import { refreshClaudeProfiles, useAccountStore } from '../state/account-store';
 
 const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as const;
 
@@ -19,6 +22,16 @@ export function BotAgentField({ engine, agents, onChange }: { engine: BotEngine;
   const use = useEngineUse(); const offered = (name: 'claude' | 'codex' | 'gemini') => engineOffered(use, name) || engine.engine === name;
   return <label className="ui-field">Agent<select aria-label="Bot agent" value={engine.engine === 'custom' ? `custom:${engine.agent}` : engine.engine} onChange={(e) => { const value = e.target.value; onChange(value.startsWith('custom:') ? { engine: 'custom', agent: value.slice(7), model: '' } : { engine: value as 'claude' | 'codex' | 'gemini', model: '' }); }}>
     {offered('claude') && <option value="claude">Claude Code chat</option>}{offered('codex') && <option value="codex">Codex chat</option>}{offered('gemini') && <option value="gemini">Gemini CLI (task routines only, no chat)</option>}{agents.map((agent) => <option key={agent.id} value={`custom:${agent.id}`}>{agent.name} chat</option>)}</select></label>;
+}
+/**
+ * A Claude Code bot's account: the Claude account profiles a channel offers (Settings → Accounts), Default first, as new
+ * channels use it. Its chat, its runs on their own, the runner's and its task channels sign in as it (docs/bots.md, 15).
+ */
+export function BotAccountField({ engine, profile, onChange }: { engine: BotEngine; profile: string; onChange: (profile: string) => void }) {
+  const profiles = useAccountStore((state) => state.profiles); useEffect(() => { void refreshClaudeProfiles(); }, []);
+  if (engine.engine !== 'claude') return null;
+  return <label className="ui-field">Account<select aria-label="Bot Claude account" value={profile} onChange={(e) => onChange(e.target.value)}><option value="">Default · existing CLI login</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}{profile && !profiles.some((item) => item.id === profile) && <option value={profile}>Saved profile · unavailable</option>}</select>
+    <small className="ui-hint">The Claude login its chat, runs and task channels use. Add logins in Settings → Accounts. Saving a change stops its chat, and any reply in progress; it then starts a new conversation on that login.</small></label>;
 }
 type Listed = { state: 'loading' } | { state: 'ready'; choices: ModelChoice[] } | { state: 'failed'; error: string };
 
@@ -79,9 +92,20 @@ function useInventory(directory: string | null): Loaded {
   return loaded;
 }
 
-/** A searchable list to choose from: each with its name, description or address, and where it is from; why one cannot be added. */
-export function PickList<T>({ label, find, loaded, choices, empty, full, note, onPick, onClose }: { label: string; find: string; loaded: Loaded; choices: Choice<T>[]; empty: string; full: string | null; note: string; onPick: (value: T) => void; onClose: () => void }) {
+/**
+ * A searchable list to choose from: each with its name, description or address, and where it is from; why one cannot be
+ * added. Grouped as Settings → Tools groups them (shared/tool-sources.ts), the bot's agent's groups first; a group of up to
+ * 12, or one a search finds something in, starts open.
+ */
+export function PickList<T>({ label, find, loaded, choices, empty, full, note, engine, onPick, onClose }: { label: string; find: string; loaded: Loaded; choices: Choice<T>[]; empty: string; full: string | null; note: string; engine?: BotEngine['engine']; onPick: (value: T) => void; onClose: () => void }) {
   const [query, setQuery] = useState(''); const shown = findChoices(choices, query);
+  const rank = (origin: ToolOrigin) => origin === 'trace' ? 0 : TOOL_SOURCES[origin].engine === engine ? 1 : 2;
+  const groups = groupByOrigin(shown, (choice) => choice.origin ?? 'claude-computer').sort((a, b) => rank(a.origin) - rank(b.origin));
+  const row = (choice: Choice<T>) => <li key={choice.key} className="ui-row">
+    <span className="ui-row-main"><strong>{choice.name}</strong>{choice.detail && <small className="bot-pick-detail">{choice.detail}</small>}<small>{choice.where}</small>{choice.problem && <small className="ui-hint">{choice.problem}</small>}</span>
+    {choice.value !== undefined ? <button type="button" className="button secondary small" disabled={Boolean(full)} aria-label={`Add ${choice.name}`} onClick={() => onPick(choice.value as T)}><Plus aria-hidden="true" />Add</button>
+      : <span className={`ui-badge ${choice.added ? 'success' : 'neutral'}`}>{choice.added ? 'Added' : 'Can’t add'}</span>}
+  </li>;
   return <div className="bot-pick" role="group" aria-label={label}>
     <div className="bot-pick-head"><label className="help-search"><Search size={16} aria-hidden="true" /><input type="search" aria-label={find} placeholder="Search by name or description" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
       <button type="button" className="quiet-button small" onClick={onClose}>Done</button></div>
@@ -89,29 +113,26 @@ export function PickList<T>({ label, find, loaded, choices, empty, full, note, o
       : loaded.state === 'failed' ? <p className="error-message" role="alert">Could not read the list: {loaded.error}</p>
         : !choices.length ? <p className="ui-hint">{empty}</p>
           : !shown.length ? <p className="ui-hint">Nothing matches “{query}”.</p>
-            : <ul className="ui-list bot-pick-list">{shown.map((choice) => <li key={choice.key} className="ui-row">
-              <span className="ui-row-main"><strong>{choice.name}</strong>{choice.detail && <small className="bot-pick-detail">{choice.detail}</small>}<small>{choice.where}</small>{choice.problem && <small className="ui-hint">{choice.problem}</small>}</span>
-              {choice.value !== undefined ? <button type="button" className="button secondary small" disabled={Boolean(full)} aria-label={`Add ${choice.name}`} onClick={() => onPick(choice.value as T)}><Plus aria-hidden="true" />Add</button>
-                : <span className={`ui-badge ${choice.added ? 'success' : 'neutral'}`}>{choice.added ? 'Added' : 'Can’t add'}</span>}
-            </li>)}</ul>}
+            : shown.some((choice) => choice.origin) ? <div className="tool-groups bot-pick-groups">{groups.map((group) => <ToolGroup key={`${group.origin}${query}`} origin={group.origin} count={group.items.length} open={Boolean(query) || group.items.length <= 12}><ul className="ui-list bot-pick-list">{group.items.map(row)}</ul></ToolGroup>)}</div>
+              : <ul className="ui-list bot-pick-list">{shown.map(row)}</ul>}
     {full && <small className="ui-hint" role="status">{full}</small>}
     <small className="ui-hint">{note}</small>
   </div>;
 }
 
 /** The skills on this computer and in the bot's project, to copy into the bot (a bot's skills are part of its prompt). */
-export function SkillPicker({ directory, have, onPick, onClose }: { directory: string | null; have: BotSkill[]; onPick: (skill: BotSkill) => void; onClose: () => void }) {
+export function SkillPicker({ directory, engine, have, onPick, onClose }: { directory: string | null; engine?: BotEngine['engine']; have: BotSkill[]; onPick: (skill: BotSkill) => void; onClose: () => void }) {
   const loaded = useInventory(directory); const choices = loaded.state === 'ready' ? skillChoices(loaded.inventory.extensions, have) : [];
-  return <PickList label="Skills on this computer" find="Find a skill" loaded={loaded} choices={choices} onPick={onPick} onClose={onClose}
+  return <PickList label="Skills on this computer" find="Find a skill" loaded={loaded} choices={choices} engine={engine} onPick={onPick} onClose={onClose}
     empty={directory ? 'No skills found on this computer or in this project.' : 'No skills found on this computer. Choose a project folder to see its skills too.'}
     full={have.length >= MAX_BOT_SKILLS ? `A bot holds ${MAX_BOT_SKILLS} skills. Remove one to add another.` : null}
     note="Adding copies the skill’s SKILL.md text into the bot, where you can change it. Files beside it, such as scripts, are not copied, and a later change to the file does not reach the bot." />;
 }
 
 /** The MCP servers Claude Code and Codex know, those a bot can connect to (remote, https) first. */
-export function AppPicker({ directory, have, onPick, onClose }: { directory: string | null; have: BotApp[]; onPick: (app: BotApp) => void; onClose: () => void }) {
+export function AppPicker({ directory, engine, have, onPick, onClose }: { directory: string | null; engine?: BotEngine['engine']; have: BotApp[]; onPick: (app: BotApp) => void; onClose: () => void }) {
   const loaded = useInventory(directory); const choices = loaded.state === 'ready' ? appChoices(loaded.inventory.servers, have) : [];
-  return <PickList label="MCP servers on this computer" find="Find an app" loaded={loaded} choices={choices} onPick={onPick} onClose={onClose}
+  return <PickList label="MCP servers on this computer" find="Find an app" loaded={loaded} choices={choices} engine={engine} onPick={onPick} onClose={onClose}
     empty="Claude Code and Codex have no MCP servers set up here. Add one by its address instead."
     full={have.length >= MAX_BOT_APPS ? `A bot holds ${MAX_BOT_APPS} apps. Remove one to add another.` : null}
     note="Only a remote server at an https address can be a bot’s app. Its name and address are copied, never a header it signs in with. Trace leaves out keys it can see; check the address has none." />;

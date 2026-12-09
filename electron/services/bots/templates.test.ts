@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { allowedCommands, BOT_TEMPLATES, defaultEngine, fromTemplate, routineAllowance, routineMay, stepProblem, templateAnswers, templateTarget, wizardSteps, type BotTemplateId, type TemplateAnswers } from '../../../shared/bot-templates';
 import { parseCron } from '../../../shared/cron';
 import { botInputSchema, routineInputSchema } from './store';
+import { notifyPolicySchema } from './extra';
 
 const answers = (id: BotTemplateId, change: Partial<TemplateAnswers> = {}) => templateAnswers(id, { timezone: 'Europe/London', engine: { engine: 'claude', model: '' }, directory: '/work/app', repo: 'octo/app', ...change });
 
@@ -23,6 +24,12 @@ describe('bot templates', () => {
     expect(standup.routines[0].trigger).toEqual({ kind: 'schedule', cron: '30 8 * * 1-5', timezone: 'America/New_York' });
     const weekly = fromTemplate('dependency-check', answers('dependency-check')).routines[0].trigger;
     expect(weekly).toEqual({ kind: 'schedule', cron: '0 10 * * 1', timezone: 'Europe/London' }); expect(parseCron((weekly as { cron: string }).cron)).toBeTruthy();
+  });
+
+  it('tells every standup and only important things of the others (section 14), one choice per routine', () => {
+    for (const template of BOT_TEMPLATES) { const made = fromTemplate(template.id, answers(template.id)); expect(made.notify).toHaveLength(made.routines.length); expect(made.notify.every((policy) => notifyPolicySchema.safeParse(policy).success)).toBe(true); }
+    expect(fromTemplate('daily-standup', answers('daily-standup')).notify).toEqual(['always']);
+    for (const id of ['pr-reviewer', 'issue-triager', 'checks-explainer', 'dependency-check'] as const) expect(fromTemplate(id, answers(id)).notify).toEqual(['important']);
   });
 
   it('starts from the template’s own answers', () => {

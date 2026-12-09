@@ -2,6 +2,7 @@ import type { BotLevel } from '../../../shared/bots';
 import type { EngineInfo } from '../../../shared/ipc';
 import { HubError } from '../cli/engine-adapter';
 import { rateLimited } from '../../../shared/routine-clock';
+import { withClaudeOwn, withCodexOwn } from './isolate';
 
 /**
  * A routine's fresh run (docs/bots.md, section 4.1): a one-shot run of the bot's CLI in its folder, at the routine level,
@@ -14,17 +15,22 @@ export const MAX_PROMPT = 24_000;
  * shared/bot-templates.ts `routineAllowance`), given in --settings as a chat's safe actions are; not at Full access, which
  * needs none, nor to a Claude Code that takes no --settings (as for a chat, main.ts). Codex has no such list (its sandbox is the level).
  */
-export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = []): string[] {
+/** `own`: what keeps the run to the bot's own skills and apps (isolate.ts), unless its switch lets in the rest: Claude Code's settings or Codex's config values. */
+export interface OwnOnly { settings?: Record<string, unknown>; config?: string[] }
+/** `memory`: a Claude Code run's shared memory server file (AutoMemory.botServer), given as `--mcp-config`, which stays last. */
+export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = [], own?: OwnOnly, memory?: string | null): string[] {
   if (!info.available) throw new HubError('ENGINE_UNAVAILABLE', info.error ?? 'The bot’s CLI is unavailable.');
   const system = prompt.slice(0, MAX_PROMPT);
   if (engine === 'claude') {
     // As a chat's levels (engine-adapter.ts permissionArgs): Ask keeps Claude's default mode, in which print mode declines what it would ask.
     const levels = level === 'edits' ? ['--permission-mode', 'acceptEdits'] : level === 'full' ? ['--allow-dangerously-skip-permissions', '--permission-mode', 'bypassPermissions'] : [];
-    return ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...levels, ...(allow.length && level !== 'full' && info.supportsSettings ? ['--settings', JSON.stringify({ permissions: { allow } })] : [])];
+    const args = ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...levels, ...(allow.length && level !== 'full' && info.supportsSettings ? ['--settings', JSON.stringify({ permissions: { allow } })] : []), ...(memory && info.supportsMcpConfig ? ['--mcp-config', memory] : [])];
+    return own?.settings ? withClaudeOwn(args, own.settings, info, true) : args;
   }
   // codex exec never asks (it is not interactive): the sandbox is what holds it to the level.
   const sandbox = level === 'edits' ? 'workspace-write' : level === 'full' ? 'danger-full-access' : 'read-only';
-  return ['exec', '--json', '--skip-git-repo-check', '-s', sandbox, ...(model ? ['-m', model] : []), ...(info.supportsConfig ? ['--config', `developer_instructions=${JSON.stringify(system)}`] : []), '-'];
+  const args = ['exec', '--json', '--skip-git-repo-check', '-s', sandbox, ...(model ? ['-m', model] : []), ...(info.supportsConfig ? ['--config', `developer_instructions=${JSON.stringify(system)}`] : []), '-'];
+  return own?.config && info.supportsConfig ? withCodexOwn(args, own.config) : args;
 }
 
 /**

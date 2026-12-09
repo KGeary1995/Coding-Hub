@@ -58,6 +58,39 @@
 .config-panel .extension-row > .muted { grid-column: 2 / -1; font-size: 12px; }
 .hub-inspector { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; min-height: 400px; }
 @container shell (max-width: 1180px) { .hub-inspector { grid-template-columns: 248px minmax(0, 1fr); } }
+/* Tools grouped by where each comes from (ToolGroups.tsx): a heading with its count and one line, which collapses; a
+   plugin's skills indented under it; a line for connectors that live on claude.ai or in ChatGPT. */
+.tool-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* The list takes the page; choosing an item opens the inspector beside it (under it where the page is narrow). */
+.tool-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.tool-layout.inspecting { grid-template-columns: minmax(0, 1fr) minmax(360px, 520px); }
+.tool-layout .tool-inspector { position: sticky; top: 0; max-height: calc(100vh - 160px); overflow: auto; }
+.tool-inspector > header { display: flex; align-items: center; gap: 8px; }
+.tool-inspector > header > div { flex: 1; min-width: 0; }
+.tool-inspector.inline { display: none; }
+@container shell (max-width: 1180px) { .tool-layout.inspecting { grid-template-columns: minmax(0, 1fr); } .tool-inspector.side { display: none; } .tool-inspector.inline { display: block; position: static; max-height: none; margin: 4px 0 8px; } }
+/* A server's row: its name opens it, its switch is at hand. */
+.config-panel .server-card.extension-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 8px 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); }
+.config-panel .server-card.selected { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); }
+.tool-row-name { min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-kind { font-weight: 500; }
+.tool-group { min-width: 0; border: 1px solid var(--tr-line); border-radius: var(--tr-r-inset); background: var(--tr-surface); }
+.tool-group > summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.tool-group > summary::-webkit-details-marker { display: none; }
+.tool-group > summary:hover { background: var(--tr-hover); }
+.tool-group-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tool-group-title strong { color: var(--tr-fg-strong); font: var(--tr-t-control); font-weight: 600; }
+.tool-group-title small { color: var(--tr-fg-dim); font: var(--tr-t-small); }
+.tool-group-body { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 8px; min-width: 0; }
+.tool-group:not([open]) > summary { border-radius: var(--tr-r-inset); }
+.tool-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.config-panel .extension-row .tool-row-badges { display: inline-flex; gap: 4px; }
+.config-panel .extension-row > .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.config-panel .extension-row.nested { margin-left: 20px; width: calc(100% - 20px); }
+.tool-note { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg-muted); font: var(--tr-t-small); }
+.tool-note p { margin: 0; }
+.tool-note-names { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.tool-preview-about { margin: 0 0 8px; color: var(--tr-fg-muted); }
 
 /* Shared memory: the Drive folder, the decisions and open items, then the handoff form beside the notes. */
 .memory-connection { display: flex; align-items: center; gap: 16px; }

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { AgentConfig, ChannelEngine, CLIEngine, CLIEngineConfig, GridTile, LayoutBackup, Session, WorkspaceBinding, SavedWorkspace, StorageInfo, SessionHistoryRun } from '../../shared/types';
-import type { EngineInfo, SessionEvent } from '../../shared/ipc';
+import type { EngineInfo, RunningSession, SessionEvent } from '../../shared/ipc';
 import { MAX_CHANNELS, type LegacySavedWorkspace } from '../../shared/schemas';
 import { isAgentConfig } from '../../shared/types';
 import { DEFAULT_TITLES } from '../../shared/channel-name';
@@ -180,10 +180,15 @@ interface WorkspaceState {
   markSeen: (id: string) => void;
 }
 
+/** A Claude channel's config with the account and conversation the host started it with (a bot chat's account, docs/bots.md 15.5). */
+function imposedConfig(config: Extract<Session['config'], { engine: 'claude' }>, imposed: NonNullable<RunningSession['imposed']>): Session['config'] {
+  const { accountProfileId: _account, resumeId: _resume, ...rest } = config;
+  return { ...rest, ...(imposed.accountProfileId ? { accountProfileId: imposed.accountProfileId } : {}), ...(imposed.resumeId ? { resumeId: imposed.resumeId } : {}) };
+}
 /** A session after one of its events; the same object when the event changes nothing. */
 function applied(session: Session, event: Exclude<SessionEvent, { type: 'data' }>): Session {
   if (session.id !== event.sessionId) return session;
-  if (event.type === 'started') return session.status === 'starting' ? { ...session, status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false } : session;
+  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine === 'claude' ? { config: imposedConfig(session.config, event.imposed) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false } : session;
   if (event.runId !== session.runId) return session;
   if (event.type === 'answered') return session.attention && session.attention.at <= event.at ? { ...session, attention: null } : session;
   if (event.type === 'attention') return session.status === 'running' ? { ...session, attention: { message: event.message, at: event.at } } : session;

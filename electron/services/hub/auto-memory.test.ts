@@ -104,6 +104,28 @@ describe('launch context', () => {
     expect(codex.args).toContain(`mcp_servers.coding-hub-memory.command=${JSON.stringify('/kit/Trace Runner.exe')}`);
     expect(auto.customMemory(project)?.server.command).toBe('/kit/Trace Runner.exe');
   });
+  it('always gives a bot kept to its own its memory file, which --strict-mcp-config would otherwise drop with the project’s .mcp.json', () => {
+    const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
+    fs.writeFileSync(path.join(root, 'memory-server.js'), ''); fs.writeFileSync(path.join(root, 'electron'), '');
+    const server = path.join(root, 'memory-server.js'); const executable = path.join(root, 'electron');
+    const auto = track(new AutoMemory({ memory, enabled: () => true, server, executable, scratch: path.join(root, 'scratch') }));
+    // The project's .mcp.json has the entry Trace wrote: a channel leaves it to the project; a bot kept to its own gets its own file with that entry's key.
+    fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: executable, args: [server, memory.root, 'project-key'] } } }));
+    const channel = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), channel); expect(channel.args).not.toContain('--mcp-config');
+    const strict = { ...info('claude'), supportsStrictMcpConfig: true };
+    // A Claude Code without --strict-mcp-config keeps the project's entry, so no second one is added.
+    const loose = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), loose, undefined, true); expect(loose.args).not.toContain('--mcp-config');
+    const bot = { args: [] as string[] }; auto.prepare(run('claude', project), '', strict, bot, undefined, true);
+    expect(bot.args.at(-2)).toBe('--mcp-config'); expect(JSON.parse(fs.readFileSync(bot.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].args).toEqual([server, memory.root, 'project-key']);
+    // An entry Trace did not write: the bot gets Trace's own server (the other one is dropped by --strict-mcp-config, so they do not clash).
+    fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: 'other', args: [] } } }));
+    const foreign = { args: [] as string[] }; auto.prepare(run('claude', project), '', strict, foreign, undefined, true);
+    expect(JSON.parse(fs.readFileSync(foreign.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].args.slice(0, 3)).toEqual([server, memory.root, projectMemoryKey(project)]);
+    // A run on its own: a kept file; none when the bot lets in the project's own and the project has one.
+    const file = path.join(root, 'bots', 'b', 'memory.mcp.json');
+    expect(auto.botServer(file, 'bot-1', project, true)).toBe(file); expect(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers['coding-hub-memory'].args.slice(0, 3)).toEqual([server, memory.root, 'bot-1']);
+    expect(auto.botServer(file, 'bot-1', project, false)).toBeNull();
+  });
   it('gives a Gemini launch the run’s notes in its environment, for Trace’s agy plugin, with no arguments', () => {
     const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
     const key = projectMemoryKey(project); memory.write(key, 'Earlier decision', 'Use the existing router.', 'codex');

@@ -1,5 +1,16 @@
 ## What's new
 
+1.67.0 lets your bots reach you when something needs you, keeps each bot to what you give it, and shows everything your agents can use.
+
+- **Bots tell you what matters.** A routine run that finds something needing your attention ends with a one-line note, and you get an alert on your paired phone and on this computer; tapping it on the phone opens that bot. A run that fails, hits a limit, is held, is blocked, or had an approval declined always tells you, and a bot's own note can't hide that.
+- **Tell me, per routine.** Each routine has **Tell me**: **Important things** (the default), **Every run** (each run's summary; the Daily standup template starts on this), or **Never**.
+- **Quiet hours.** Under **Settings → Alerts and budget**: during them nothing pings you; alerts wait and arrive as one "While you were away" message when they end (on the computer if no phone takes it).
+- **Not too many.** The same alert isn't repeated within a day (failures are always told), and at most 6 an hour come from one bot and 20 an hour in all.
+- **Outside text stays harmless.** An alert from a routine that read a GitHub event or a web request is marked as such, its links are made plain text, and any keys are hidden.
+- **Bots use only what you give them.** A Claude Code or Codex bot now runs with just its own skills and apps (plus Trace's shared memory): not your Claude.ai connectors such as Gmail or Drive, not your synced or installed plugins, and not the skills and MCP servers set up on this computer. Turn on **Use my Claude.ai connectors and plugins too** in a bot's settings for one that needs them. **This applies to your existing bots too**: if one relied on a connector or plugin, turn its switch on or give it that tool as one of its own apps or skills. Side questions in a bot's chat follow the same rule, and if Trace can't fully limit a bot it refuses to run it and says why.
+- **Work or personal: an account per bot.** Claude Code bots have an **Account** choice (Default, Work…), used by every run of the bot. Changing it, or the switch above, restarts the bot's chat.
+- **See everything your agents can use.** **Settings → Tools** now lists every server, skill and plugin Claude Code and Codex can reach, grouped by where it comes from (added in Trace, this project, this computer, installed plugins, your Claude.ai account, Codex), each labelled, with counts and search. The bot's **Choose a skill** and **Choose an app** lists use the same groups.
+
 1.66.0 makes a new bot do something useful from the start: ready-made bots, a first run you can watch, and real choices for its model, skills and apps.
 
 - **Ready-made bots.** **New bot** opens a short guide with six to start from: **PR reviewer** (reviews each pull request as it opens or changes), **Daily standup** (a weekday morning summary of what happened and what needs you), **Issue triager** (sorts each new issue and suggests labels and a reply), **Failing checks explainer** (explains a failed check and offers a fix, asking before it changes anything), **Weekly dependency check**, and **Assistant** (a helper to chat with). Pick one, choose the project, check the details, and press **Create and try it**: the bot runs once straight away and shows you what it does. **Start from scratch** is still there.

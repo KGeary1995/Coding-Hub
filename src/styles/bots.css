@@ -35,6 +35,9 @@
 .bot-pick-head { display: flex; align-items: center; gap: 8px; }
 .bot-pick-head .help-search { flex: 1; min-width: 0; min-height: 32px; margin: 0; }
 .bot-pick-list { max-height: 320px; overflow-y: auto; }
+/* Grouped as Settings → Tools groups them: the groups scroll together, not each list on its own. */
+.bot-pick-groups { max-height: 480px; overflow-y: auto; }
+.bot-pick-groups .bot-pick-list { max-height: none; overflow: visible; }
 /* In the list's scrolling height, a row keeps its own height rather than shrinking over its text. */
 .bot-pick-list .ui-row { flex: none; align-items: flex-start; }
 .bot-pick-list .ui-row-main > small { white-space: normal; overflow-wrap: anywhere; }

@@ -68,20 +68,33 @@ export interface BotRun {
 /** A bot as the Bots page and the phone see it: the next run and the state, never a webhook's secret. */
 export interface BotView extends Bot { memoryKey: string; /** The folder its chat and runs work in. */ directory: string; nextAt: string | null; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; lastRun: BotRun | null; routineNext: Record<string, string | null>;
   /** Whether it learns from its runs, lessons waiting for the person, and skills offered (docs/bots.md, section 12). */
-  learning?: import('./bot-learning').BotLearningSummary }
+  learning?: import('./bot-learning').BotLearningSummary;
+  /** Each routine's "Tell me" choice, from bots-extra.json (docs/bots.md, section 14). */
+  notify?: Record<string, import('./bot-notify').NotifyPolicy>;
+  /** "Use my Claude.ai connectors and plugins too" (bots-extra.json; docs/bots.md, section 15): off unless set. */
+  outside?: boolean;
+  /** A Claude Code bot's account profile (bots-extra.json; docs/bots.md, section 15), or none: Claude Code's default login. */
+  profile?: string;
+  /** Why a routine the runner should keep could not be prepared for it, by routine id: it will not run while Trace is closed. */
+  runnerProblem?: Record<string, string> }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
+  /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
+  quiet?: import('./bot-notify').QuietHours | null;
   /** Where webhooks are taken on this computer (`url`, while some routine has one), or why not. */
   webhook?: { url: string | null; error: string | null } }
 /** What a save of a webhook routine answers once: its secret (docs/bots.md, section 5.3). */
-export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string } }
+export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string };
+  /** Saved, but something beside it was not (a routine's Tell me choice): said to the person. */ warning?: string }
 
 export type BotRequest =
   | { action: 'bot-list' }
-  | { action: 'bot-save'; bot: BotInput }
+  | { action: 'bot-save'; bot: BotInput; /** "Use my Claude.ai connectors and plugins too" (bots-extra.json); left as it was when absent. */ outside?: boolean;
+    /** A Claude Code bot's account profile, null for the default login (bots-extra.json); left as it was when absent. */ profile?: string | null }
   | { action: 'bot-delete'; id: string }
   | { action: 'bot-pause'; id: string; paused: boolean }
   | { action: 'bot-pause-all'; paused: boolean }
-  | { action: 'bot-routine-save'; botId: string; routine: RoutineInput }
+  | { action: 'bot-routine-save'; botId: string; routine: RoutineInput; /** Its "Tell me" choice (bots-extra.json); left as it was when absent. */ notify?: import('./bot-notify').NotifyPolicy }
+  | { action: 'bot-quiet-hours'; quiet: import('./bot-notify').QuietHours | null }
   | { action: 'bot-routine-delete'; botId: string; routineId: string }
   | { action: 'bot-routine-secret'; botId: string; routineId: string }
   | { action: 'bot-run-now'; botId: string; routineId: string; /** A line after the instruction, for this run only (at most MAX_RUN_EXTRA characters; the wizard's first run). */ extra?: string }
@@ -91,7 +104,8 @@ export type BotInput = Omit<Bot, 'id' | 'routines' | 'createdAt' | 'chatSessionI
 export type RoutineInput = Omit<Routine, 'id' | 'checkedAt' | 'pausedUntil' | 'active'> & { id?: string };
 
 /** A routine's message for the bot's chat: the host asks the window (`bot-run`), which opens the chat if it must. */
-export interface BotChatRequest { botId: string; sessionId: string; title: string; engine: BotEngine; directory: string; permissions: BotLevel; memoryKey?: string; message: string }
+export interface BotChatRequest { botId: string; sessionId: string; title: string; engine: BotEngine; directory: string; permissions: BotLevel; memoryKey?: string;
+  /** A Claude Code bot's account profile: its chat channel's `accountProfileId`. */ profile?: string; message: string }
 export type BotRunRequest = BotChatRequest & { requestId: string };
 
 /** A bot's memory key: its notes are Trace memory notes under it (docs/bots.md, section 2). */
