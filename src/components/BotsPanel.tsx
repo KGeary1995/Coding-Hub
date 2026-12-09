@@ -111,11 +111,11 @@ export function BotsPanel() {
         <small>{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
         <span className={`ui-badge ${view.state === 'running' ? 'accent' : view.state === 'paused' ? 'neutral' : view.state === 'held' ? 'warning' : 'success'}`}>{STATE[view.state]}</span></div>
       <p className="ui-hint">{view.lastRun ? `Last run ${when(view.lastRun.endedAt ?? view.lastRun.at)}: ${RESULT[view.lastRun.result]}.` : 'No runs yet.'} {view.nextAt ? `Next: ${when(view.nextAt)}.` : ''}</p>
-      <BotLearningNote view={view} onOpen={() => { setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
+      <BotLearningNote view={view} onOpen={() => { if (wizard) return; setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
       <div className="bot-card-actions">
         {botHasChat(view.engine.engine) && <button type="button" className="button primary small" onClick={() => open(view)}><MessageSquare aria-hidden="true" />Open chat</button>}
         <button type="button" className="quiet-button small" disabled={busy} onClick={() => void act({ action: 'bot-pause', id: view.id, paused: !view.paused })}>{view.paused ? <><Play aria-hidden="true" />Resume</> : <><Pause aria-hidden="true" />Pause</>}</button>
-        <button type="button" className="quiet-button small" onClick={() => { setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }}><Settings2 aria-hidden="true" />Settings</button>
+        <button type="button" className="quiet-button small" disabled={wizard} onClick={() => { setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }}><Settings2 aria-hidden="true" />Settings</button>
         <button type="button" className="quiet-button small" onClick={() => void history(view)}><History aria-hidden="true" />Runs</button>
         {removing === view.id ? <ConfirmStep question="Delete this bot and its routines? Its chat channel and memory notes stay." action="Delete bot" busy={busy} onCancel={() => setRemoving(null)} onConfirm={() => { setRemoving(null); void act({ action: 'bot-delete', id: view.id }); }} />
           : <button type="button" className="icon-button" aria-label={`Delete ${view.name}`} disabled={busy} onClick={() => setRemoving(view.id)}><Trash2 size={14} aria-hidden="true" /></button>}
