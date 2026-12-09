@@ -10,7 +10,7 @@ feature like Hermes' Bot Mode and xAI's GrokBot, and chose for the first release
 Messaging apps (Telegram and others) and importing GrokBot or Hermes bots come later. The model below is shaped so both
 fit without a change of format (section 9).
 
-Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`).
+Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`). Section 14 is its second: bots reach you (branch `bots-notify`).
 
 ## 1. What the others do, and what Trace takes
 
@@ -134,8 +134,9 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
 - **The bot's chat:** a `chat` run is its reply. A `fresh` run's answer is shown in the bot's chat as a notice line
   (the chat event `notice`, not sent to the agent, so it costs no turn) when the chat is open, and saved as a memory note
   under the bot's key (title `Routine "<name>" <date>`), so the bot knows of it in its next turn.
-- **A notification** (Settings → Desktop notifications) when a run fails, is rate limited, or not sent because
-  its chat stayed busy; clicking it opens the Bots page.
+- **Telling the person** (section 14): a run's `Notify:` line, and a run that fails, is rate limited, is not sent
+  because its chat stayed busy, had an approval declined or whose task is blocked, on the phone and as a desktop
+  notification (Settings → Desktop notifications; clicking it opens the Bots page), as the routine's **Tell me** says.
 - **Needs you:** approvals of a `chat` run are the chat's own, so they are in Needs you as any chat's. A failed
   routine run is not a Needs you entry in this release (the notification and the Bots page show it; section 11).
 
@@ -517,6 +518,7 @@ task is on the board like any other, so they read and move it as before.
 | Choosing a model, skills and apps in bot settings (6.1) | `src/components/BotPickers.tsx`, `shared/bot-pickers.ts`, `modelChoices` in `shared/model-name.ts`, the model check in `store.ts` | `shared/bot-pickers.test.ts`, `shared/model-name.test.ts`, `store.test.ts`, `BotsPanel.test.tsx` |
 | The Bots page | `src/components/BotsPanel.tsx`, `src/styles/bots.css` | `BotsPanel.test.tsx` |
 | Templates and the New bot wizard (section 13) | `shared/bot-templates.ts`, `src/components/BotWizard.tsx`, Run now's `extra` in `service.ts`, `github-origin` in `electron/services/repository/project-setup.ts` | `electron/services/bots/templates.test.ts` (each template against the host's schemas, the answers, the steps), `service.test.ts` (the extra line in a chat, fresh and task run; refused empty or over 500), `project-setup.test.ts`, `BotsPanel.test.tsx` |
+| Telling the person (section 14; branch `bots-notify`) | `shared/bot-notify.ts`, `closingBlock` in `shared/bot-learning.ts`, `electron/services/bots/notify.ts` (`BotNotifier`), `extra.ts` (`bots-extra.json`), `BotService.report`, `RemoteServer.botAlert`, `phone/public/sw.js`, Tell me in `BotsPanel.tsx`, quiet hours in `src/components/settings/Sections.tsx` | `shared/bot-notify.test.ts` (the Notify line with lessons in either order and its limits, each Tell me choice, quiet hours past midnight and across New York's daylight-saving days, links and mentions), `notify.test.ts` (dedupe across a restart, the hourly caps with a fake clock, held and batched delivery across a restart, the outside-text label, redaction, the runner's mark, `bots-extra.json` round trip and bad data), `service.test.ts` (each kind of run told, Never and Every run, the runner, outside text, quiet hours, a blocked task), `remote-server.test.ts` (`botAlert`'s payload), `templates.test.ts`, `BotsPanel.test.tsx`, `settings/Sections.test.tsx` (quiet hours saved with Undo) |
 | The phone | `phone/screens.tsx` (`BotsScreen`), `phone/main.ts` (More → Bots), `/api/bots`, `/api/bot-action`, `remoteBots` | `phone.test.ts` |
 | Task routines (scheduled jobs' runs) | `electron/services/bots/service.ts` (`taskRun`), `src/runtime/scheduled-run.ts` | `service.test.ts`, `src/runtime/scheduled-run.test.ts` |
 | Learning from runs (section 12; branch `feat-bot-learning`) | `shared/bot-learning.ts`, `electron/services/bots/learning.ts`, `threats.ts`, `BotService` (`learned`, `chatEvent`, `chatDenied`), `LearnedList` and `SkillOfferEditor` in `BotsPanel.tsx`, `BotLearned` in `phone/screens.tsx` | `shared/bot-learning.test.ts` (parsing, caps, the instruction), `learning.test.ts` (each run kind, the untrusted hold, the 10 cap, screening, undo with a retired note, the skill streak, cap, undo and dismiss), `threats.test.ts` (Hermes' strict pattern tests), `BotsPanel.test.tsx`, `phone/screens.test.tsx`, `phone.test.ts`, `auto-memory.test.ts` |
@@ -552,6 +554,9 @@ task is on the board like any other, so they read and move it as before.
 - Learning from runs (section 12): no routine run has yet ended with real `Lesson:` lines from Claude Code, Codex or a
   task channel; Claude Code's `permission_denials` in `claude -p --output-format json` is read as its SDK documents it,
   not checked against a real denial; the "What it learned" list, the card's skill offer and the phone's list by eye.
+- Telling the person (section 14): no real run has yet ended with a `Notify:` line from Claude Code, Codex or a task
+  channel; a bot alert reaching a real phone through a push service, its tap opening the Bots page there, and the
+  desktop notification were not seen; quiet hours were checked with a fake clock only.
 - The wizard (section 13) was driven end to end with the stand-in CLIs only (screenshots at 1366 × 768 and 1920 × 1080):
   their fresh runs end without an answer, and the stand-in Claude Code refuses to open a chat at Allow edits.
 - Live first runs (2026-12-09, Claude Code 2.1.339, this repository, the same arguments and message as Trace's fresh run
@@ -580,8 +585,9 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
   Claude Code or Codex `task` routine's task details (asked to go just before the TASK COMPLETE line, and only when the
   instruction and it fit a task's 2,000 characters). A Gemini CLI or custom agent task runs in a terminal, whose reply
   Trace does not read, so it is not asked.
-- **Read from:** the run's final reply. `parseLessons` takes only the run of `Lesson:` lines that ends it (a task's
-  signal line and blank lines after them are passed over), so one quoted mid-reply never counts; at most 3, a line of 300
+- **Read from:** the run's final reply. `parseLessons` takes only the `Lesson:` lines of the closing block that ends
+  it (with a `Notify:` line, section 14, in either order and blank lines between them; a task's signal line and blank
+  lines after them are passed over), so one quoted mid-reply never counts; at most 3, a line of 300
   characters or more is dropped, not cut. Where each reply comes from:
   - `chat`: the chat's last `assistant` event before the routine turn's `done` (main.ts hands the text to
     `BotService.chatEvent`; it is also the run record's `summary` now);
@@ -743,3 +749,83 @@ seconds and when the bots change): waiting, then answering in its chat (with **O
 task opened; then its answer, and "That's what it will do on its own from now on." with when it runs, or what went
 wrong and that **Run now** on its card tries again.
 
+## 14. Bots reach you
+
+Bots v2, release 2 (the owner approved the design on 2026-12-09). A bot tells the person what matters on their phone
+and as a desktop notification, and holds it through quiet hours. Discord comes in release 3: the delivery is a list of
+sinks (`NotifySink`, `electron/services/bots/notify.ts`), so Discord is one more entry, and nothing of it is built yet.
+
+### 14.1 What a run tells
+
+- **The run asks.** Every routine message ends, beside the lesson instruction (section 12), with `notifyInstruction`
+  (`shared/bot-notify.ts`): "If something here needs the person's attention, end with one line `Notify: <what and why,
+  one sentence>`. Otherwise don't." A task's version asks for it just before TASK COMPLETE or TASK BLOCKED. It is in
+  `chat` and `fresh` messages, the runner's sealed messages, and a Claude Code or Codex task's details when it fits the
+  2,000 characters (both instructions when they fit, else the lesson one, else this one). A routine told **Never** is
+  not asked.
+- **Trace reads it** with `parseNotify`: at most one `Notify:` line (the last, if there are more) from the reply's closing
+  block, the run of `Lesson:` and `Notify:` lines that ends it in either order, blank lines between them passed over
+  (`closingBlock` in `shared/bot-learning.ts`, which `parseLessons` now reads too); under 300 characters or none. A line
+  quoted mid-reply never counts.
+- **Trace's own rules** (`notifyText`): a run that failed, was rate limited or was not sent (`held`) is told with its
+  record's note; a task whose first reply ends `TASK BLOCKED` with its reason; a run with a declined approval (a chat's
+  or task channel's declined answer, a Claude Code fresh run's `permission_denials`) says so. The run's own `Notify:`
+  line comes first when it has one. Skipped, missed and waiting runs are never told.
+- **The routine's "Tell me"** (the routine editor; `important` unless chosen): **Important things** tells the above;
+  **Every run** also tells each finished run's summary (its reply without the closing block, or its note); **Never**
+  tells nothing, failures included (the Bots page still lists every run). The New bot templates choose **Every run** for
+  the Daily standup and **Important things** for the others.
+- **Where each run's end is read:** a chat run when its reply ends (`chatEvent`), a fresh run and the runner's when
+  their answer is read (`fresh`), a Claude Code or Codex task run when its first reply ends; a Gemini CLI or custom agent
+  task run is told when its channel opens (its terminal is not read), which only **Every run** tells.
+- **The record:** the run's note gets ` Told you: <text>` (` Told you.` when the text was the note itself; "after
+  quiet hours" when it was held). No field is added to the run records.
+
+### 14.2 Where it goes
+
+- **The phone:** `RemoteServer.botAlert(botId, title, body)` reuses the channel alerts' `alert()` with the kind `bot` and
+  the key `bot:<id>` (`bot:all` for several bots), to every phone that turned alerts on, while Phone access is on. The
+  push carries `{ view: 'bots', botId }` instead of a channel. Its pace is the bots' own (below), not the channel alerts'
+  20 seconds. Its tag and topic are the bot's, so on the phone a bot's newer alert replaces its older one still shown or
+  queued, as a channel's does; the Bots page keeps every run. Tapping it opens `/#bots=<id>` (`sw.js`; `/#bots` for
+  several bots, or a message to an open app), and the phone app opens More → Bots scrolled to that bot and marked.
+- **The desktop:** the notification the bots already used (`desktopAlert`, under Settings → Desktop notifications),
+  shown even while Trace is in front; clicking it opens the Bots page.
+- **Title and body:** `<bot>: <routine>` and the text, at most 200 characters.
+
+### 14.3 Not too much
+
+- **Once a day:** the sha256 of the bot, the routine and the text (lower case, spaces collapsed) is remembered for 24
+  hours in `bot-notify-seen.json`, so a restart does not tell it again.
+- **Caps:** at most 6 a bot and 20 in all each clock hour; past either, one "More updates on the Bots page" (once an
+  hour), then nothing more for that bot (or for any, past 20) until the hour rolls. A capped text was not told, so it
+  may be told in a later hour. The counts are kept in memory: a restart starts them again.
+
+### 14.4 Quiet hours
+
+One setting for all bots, in Settings → Alerts and budget: **Quiet hours for bots**, a switch (22:00 to 07:00 in this
+computer's time zone when turned on) and the two times, each saved as soon as it is changed and listed with an Undo, as
+other settings are. They are kept with the Tell me choices (14.5), not in Trace's preferences. During them phone alerts
+wait in `bot-notify-pending.json` (so a restart keeps them), and desktop notifications are left out. At the bots' first
+30-second tick after they end, what waited goes to the phone as one: "While you were away: N updates" with the titles
+(one alert alone goes as it was). The times are on the wall clock of the saved zone (`inQuietHours`, with `zoneOffset`
+from `shared/cron.ts`): `from` after `to` runs past midnight, equal times mean none, and a daylight-saving change
+moves them with the clock (a start inside a spring gap begins when the clock passes it; both autumn 01:30s are quiet).
+
+### 14.5 `bots-extra.json`
+
+Each routine's Tell me choice (`routines: { <id>: { notify } }`) and the quiet hours (`quiet: { from, to, timezone }`
+or null), with its own strict schema (`electron/services/bots/extra.ts`), written as bots.json is (`local-store.ts`).
+Not in bots.json, whose schema is strict, so a Trace before this one still reads its bots. The window sends the choice
+with `bot-routine-save` (`notify`, outside the routine) and the quiet hours with `bot-quiet-hours`; both are checked
+with zod on the host. A file that cannot be read is left as it is: routines are told **Important things**, there are no
+quiet hours, and a change says it could not be read. A deleted routine's choice goes with it.
+
+### 14.6 Outside text and the runner
+
+- **A run that read outside text** (a GitHub or webhook routine, a Run now of one included, as for lessons): its text
+  has links turned into `[link]` (no preview, nothing to tap), mentions without their `@` (`<@id>`-style ones removed),
+  and the label "(from a run that read outside text)". Every told text has keys and passwords masked (`redactSecrets`,
+  `threats.ts`).
+- **The runner:** a run it made while Trace was closed is told when Trace collects it (4.4), marked "(while Trace was
+  closed, HH:MM)" with the time it ended on this computer's clock. A record collected twice is not told twice.
