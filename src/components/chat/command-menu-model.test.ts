@@ -81,8 +81,14 @@ describe('sending a message that starts with a command', () => {
     expect(commandStep('/status', codex, false)).toMatchObject({ kind: 'refuse' });
   });
   it('/clear (or /new, /reset) starts a new conversation once the reply has ended', () => {
-    for (const message of ['/clear', '/new', '/reset', '/clear old']) expect(commandStep(message, list, false)).toEqual({ kind: 'clear' });
+    for (const message of ['/clear', '/new', '/reset', ' /clear ']) expect(commandStep(message, list, false)).toEqual({ kind: 'clear' });
     expect(commandStep('/clear', list, true)).toMatchObject({ kind: 'refuse' }); expect(commandStep('/new', codex, false)).toEqual({ kind: 'clear' });
+    // Words or pictures after it are refused, as /compact's words are: the agent's own /clear would start a conversation Trace does not follow.
+    expect(commandStep('/clear old', list, false)).toEqual({ kind: 'refuse', why: '/clear starts a new conversation and takes no words: send it alone, then write your message once the chat has started again.' });
+    expect(commandStep('/reset and then fix the bug', list, false)).toMatchObject({ kind: 'refuse', why: expect.stringMatching(/^\/reset starts a new conversation and takes no words/) });
+    expect(commandStep('/new please', codex, false)).toMatchObject({ kind: 'refuse' });
+    expect(commandStep('/clear', list, false, true)).toEqual({ kind: 'refuse', why: '/clear starts a new conversation and takes no pictures: send it alone, then attach them to your first message.' });
+    expect(commandStep('/compact', codex, false, true)).toMatchObject({ kind: 'refuse' }); expect(commandStep('/context', list, false, true)).toEqual({ kind: 'send' });
   });
   it('Codex’s /compact is Trace’s, alone and between replies; Claude’s goes to Claude', () => {
     expect(commandStep('/compact', codex, false)).toEqual({ kind: 'compact' });

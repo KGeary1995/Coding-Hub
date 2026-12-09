@@ -33,6 +33,13 @@ describe('/clear: a new conversation in the chat', () => {
     expect(await newConversation(session.id)).toBe('Trace could not stop this chat to start a new conversation. Try /clear again.');
     expect(host.calls).toEqual(['stop']);
   });
+  it('keeps the old conversation when the chat does not start again, so it can resume it', async () => {
+    const session = chat('22222222-2222-4222-8222-222222222222');
+    const { startSession } = await import('./use-native-host');
+    vi.mocked(startSession).mockImplementationOnce(async () => { host.calls.push('start'); return false; });
+    expect(await newConversation(session.id)).toMatch(/did not start again, so it keeps its conversation/);
+    const config = useWorkspaceStore.getState().sessions[0].config; expect(config).toMatchObject({ resumeId: '22222222-2222-4222-8222-222222222222' });
+  });
   it('refuses a channel that is gone', async () => {
     chat(); expect(await newConversation('nope')).toBe('This channel cannot start a new conversation.'); expect(host.calls).toEqual([]);
   });

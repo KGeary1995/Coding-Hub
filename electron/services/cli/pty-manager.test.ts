@@ -483,6 +483,11 @@ describe('Chat channels', () => {
     expect(() => manager.writeRemote({ sessionId: session.sessionId, runId: session.runId }, 'y')).toThrow(/chat channel/);
     expect(() => manager.chat(2, { action: 'interrupt', sessionId: session.sessionId, runId: session.runId })).toThrow();
     expect(() => manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '  ', images: [] })).toThrow(/Write a message/);
+    // /clear (/new, /reset) is Trace's, from the chat's own box: sent from anywhere else (a phone, another agent) it is refused, words or pictures and all.
+    const said = chats.filter((chat) => chat.event.type === 'user').length;
+    for (const text of ['/clear', '/new now', ' /RESET']) expect(() => manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text, images: [] })).toThrow(/starts a new conversation only from this chat on the computer/);
+    expect(() => manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '/clear', images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }] })).toThrow(/It was not sent/);
+    expect(chats.filter((chat) => chat.event.type === 'user')).toHaveLength(said);
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
     expect(events.at(-1)).toMatchObject({ type: 'exit' });
   });
@@ -706,6 +711,7 @@ describe('Chat channels', () => {
     expect(seated).toEqual([[codex.runId]]);
     expect(table()).toMatchObject({ owner: 1, envelope: { sessionId: 'lead', event: { table: { driver: 'claude', rounds: 1, partner: { sessionId: 'partner' } } } } });
     const written = processes[0].write.mock.calls.length;
+    expect(() => manager.chatRemote({ action: 'table-send', ...lead, text: '/clear', images: [] })).toThrow(/not sent at a Round Table/);
     manager.chatRemote({ action: 'table-send', ...lead, text: 'How should phones start channels?', images: [] });
     expect(processes[0].write.mock.calls.length).toBeGreaterThan(written); expect(String(processes[0].write.mock.calls.at(-1)![0])).toContain('How should phones start channels?');
     expect(chats.some((chat) => chat.envelope.event.type === 'user' && chat.owner === 1)).toBe(true);

@@ -115,11 +115,18 @@ export function commandOf(message: string, list: MenuCommand[]): { command: Menu
  * command), `refuse` it with why (it stays in the box), or one of Trace's: `clear` (a new conversation) or `compact` (Codex's).
  */
 export type CommandStep = { kind: 'send' } | { kind: 'refuse'; why: string } | { kind: 'clear' } | { kind: 'compact' };
-export function commandStep(message: string, list: MenuCommand[], busy: boolean): CommandStep {
+/**
+ * `images`: the message has pictures attached. Trace's commands take neither words nor pictures after them, so /clear
+ * (/new, /reset) with either is refused, as /compact with words is: sent as a message, the agent's own /clear would start a
+ * conversation the thread, its resume and its usage do not follow.
+ */
+export function commandStep(message: string, list: MenuCommand[], busy: boolean, images = false): CommandStep {
   const found = commandOf(message, list); if (!found || found.command.use === 'send') return { kind: 'send' };
-  const { command, rest } = found;
+  const { command, rest } = found; const typed = message.trim().split(/\s+/)[0];
   if (command.use === 'terminal') return { kind: 'refuse', why: command.note ?? `/${command.name} works only in the terminal.` };
-  if (command.name === 'clear') return busy ? { kind: 'refuse', why: 'Send /clear once the reply has ended, or stop it first.' } : { kind: 'clear' };
-  if (command.name === 'compact') return rest ? { kind: 'refuse', why: 'Codex compacts without instructions: send /compact alone.' } : busy ? { kind: 'refuse', why: 'Send /compact once the reply has ended.' } : { kind: 'compact' };
+  if (command.name === 'clear') return rest ? { kind: 'refuse', why: `${typed} starts a new conversation and takes no words: send it alone, then write your message once the chat has started again.` }
+    : images ? { kind: 'refuse', why: `${typed} starts a new conversation and takes no pictures: send it alone, then attach them to your first message.` }
+    : busy ? { kind: 'refuse', why: `Send ${typed} once the reply has ended, or stop it first.` } : { kind: 'clear' };
+  if (command.name === 'compact') return rest ? { kind: 'refuse', why: 'Codex compacts without instructions: send /compact alone.' } : images ? { kind: 'refuse', why: 'Send /compact alone, without pictures.' } : busy ? { kind: 'refuse', why: 'Send /compact once the reply has ended.' } : { kind: 'compact' };
   return { kind: 'send' };
 }

@@ -955,6 +955,17 @@ export class PtyManager {
     const draw = this.dependencies.thumbnails; if (!images.length || !draw) { void this.inOrder(() => tell([])); return; }
     void this.inOrder(async () => { let thumbnails: string[] = []; try { thumbnails = await draw(images); } catch { thumbnails = []; } tell(thumbnails); }, true);
   }
+  /**
+   * `/clear` (and `/new`, Claude Code's `/reset`) is Trace's, done from the chat's own box on the computer
+   * (src/runtime/new-conversation.ts): sent to the agent as a message it would start a conversation the thread, its resume
+   * and its usage do not follow. So it is refused wherever else it comes from (a phone, a linked computer, another agent's
+   * channel tools, a Round Table), with what to do. Hermes' and Gemini's own `/reset` and `/new` go as written outside a table.
+   */
+  private clearRefused(engine: string, text: string, table: boolean) {
+    const word = /^\s*(\/(?:clear|new|reset))(?=\s|$)/i.exec(text)?.[1]; if (!word) return;
+    if (table) throw new HubError('CLEAR_HERE', `${word} is not sent at a Round Table: each seat keeps its own conversation. Close the table, then send ${word} in a chat on this computer.`);
+    if (engine === 'claude' || engine === 'codex' && !/^\/reset$/i.test(word)) throw new HubError('CLEAR_HERE', `${word} starts a new conversation only from this chat on the computer it runs on, sent on its own (no words or pictures). It was not sent.`);
+  }
   /** `remote`: from a phone or linked computer, so the person's message is marked for the window to add (it did not send it). */
   private chatRequest(payload: unknown, remote: boolean, find: (reference: { sessionId: string; runId: string }) => ManagedRun) {
     const parsed = chatRequestSchema.safeParse(payload);
@@ -965,6 +976,7 @@ export class PtyManager {
     const request = parsed.data;
     if (request.action === 'send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
+      this.clearRefused(run.session.engine, request.text, false);
       // Gemini and other custom agents answer one message at a time (ChatParts joinsReply): one sent during a reply (from Tasks,
       // a review comment) is refused, so the run's turn and its reply stay one. Hermes takes it into the reply (AcpStream.joining).
       if (run.turnOpen && run.session.engine !== 'claude' && run.session.engine !== 'codex' && run.agentId !== HERMES_ID) throw new HubError('CHAT_BUSY', `${run.agentName ?? 'Gemini'} answers one message at a time. Send this once its reply has finished.`);
@@ -1027,6 +1039,7 @@ export class PtyManager {
     }
     else if (request.action === 'table-send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
+      this.clearRefused(run.session.engine, request.text, true);
       this.capSend(run, request.text); const began = this.capSeats(run, request.runId);
       // Refused (a message already waiting, too long): the routine's message did not go, so its hold ends here too.
       try { if (this.chains.has(request.runId)) this.chains.send(request.runId, request.text, request.images); else this.tables.send(request.runId, request.text, request.images); }

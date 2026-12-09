@@ -140,7 +140,7 @@ export function ChatView({ session }: { session: Session }) {
     const detachedWhy = hierarchyDetached(session.id); if (detachedWhy) { setError(detachedWhy); return; }
     const message = text.trim(); const attached = images;
     // Trace's commands (/clear, Codex's /compact) and the terminal's, which stay in the box with why; the rest go as written.
-    const step = commanding && !attached.length ? commandStep(message, commands, chat.busy) : { kind: 'send' as const };
+    const step = commanding ? commandStep(message, commands, chat.busy, attached.length > 0) : { kind: 'send' as const };
     if (step.kind === 'refuse') { setError(step.why); return; }
     if (step.kind === 'clear') { setError(''); setText(''); const why = await newConversation(session.id); if (why) { setError(why); setText((current) => current || message); } return; }
     if (step.kind === 'compact') {
