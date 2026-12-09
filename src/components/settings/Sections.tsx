@@ -1,10 +1,14 @@
-import { useState, type FocusEvent, type ReactNode } from 'react';
+import { useEffect, useId, useState, type FocusEvent, type ReactNode } from 'react';
 import { ArrowLeft, Bell, BookOpen, ChevronRight, Cloud, Coins, Eye, GitPullRequest, Power, TerminalSquare } from 'lucide-react';
 import type { PriceRate } from '../../../shared/hub';
 import type { SettingsSectionId } from '../../../shared/settings-index';
+import type { BotData } from '../../../shared/bots';
+import { CLOCK_TIME, type QuietHours } from '../../../shared/bot-notify';
+import { localZone } from '../../../shared/cron';
 import { useHubStore } from '../../state/hub-store';
 import { useAdvanced } from '../../state/simple-mode';
-import { openSettings } from '../../state/settings-section';
+import { openSettings, recordChange } from '../../state/settings-section';
+import { workbench } from '../../runtime/workbench';
 import { MAC } from '../platform';
 import { HowThisWorks } from '../HowThisWorks';
 import { AccessibilityControls } from '../AccessibilityControls';
@@ -21,7 +25,7 @@ import { UpdatesPanel } from '../UpdatesPanel';
 import { LocalBackupCard, RunningApplicationCard, useRuntimeBackup } from '../RuntimeBackupPanel';
 import { Support } from '../WorkflowCenter';
 import { AgentPage, AgentsSection } from './AgentsSection';
-import { BlockRow, FieldRow, PrefFolder, PrefNumber, PrefSwitch, SettingsCard, savePreferences, useSave, useSyncKey } from './SettingRows';
+import { BlockRow, FieldRow, PrefFolder, PrefNumber, PrefSwitch, SavedNote, SettingsCard, SwitchRow, savePreferences, useSave, useSyncKey } from './SettingRows';
 
 /** A page moved here from Agent setup, as it was: its own heading names it inside the section (styles/settings.css). */
 function Embedded({ children, flat = false }: { children: ReactNode; flat?: boolean }) { return <div className={`tr-embed tr-wide${flat ? ' flat' : ''}`}>{children}</div>; }
@@ -81,10 +85,46 @@ function PricingCard() {
       <span className="tr-setting-line"><span className="tr-saved" role="status">{save.saved && 'Saved'}</span></span>{save.note && <p className="tr-setting-note" role="status">{save.note}</p>}{save.error && <p className="error-message" role="alert">{save.error}</p>}</div>
   </SettingsCard>;
 }
+/** Quiet hours as the list of changes says them. */
+export const quietWords = (quiet: QuietHours | null) => quiet ? `${quiet.from} to ${quiet.to}` : 'Off';
+/**
+ * Saves bots' quiet hours at once (bot-quiet-hours, kept in bots-extra.json: docs/bots.md, section 14) and lists the
+ * change with an Undo that puts back what was there, as a preference's is.
+ */
+export async function saveQuietHours(next: QuietHours | null, before: QuietHours | null): Promise<QuietHours | null> {
+  const data = await workbench<BotData>({ action: 'bot-quiet-hours', quiet: next });
+  recordChange('Quiet hours for bots', quietWords(next), async () => { await workbench<BotData>({ action: 'bot-quiet-hours', quiet: before }); });
+  return data.quiet ?? null;
+}
+/** Quiet hours for bots: a switch, then the two times, each saved when it is left. Read again when the bots change (an Undo). */
+function QuietHoursRows() {
+  const [quiet, setQuiet] = useState<QuietHours | null | undefined>(undefined); const [times, setTimes] = useState({ from: '', to: '' }); const save = useSave(); const id = useId();
+  const show = (value: QuietHours | null) => { setQuiet(value); setTimes({ from: value?.from ?? '', to: value?.to ?? '' }); };
+  useEffect(() => { const read = () => void workbench<BotData>({ action: 'bot-list' }).then((data) => show(data.quiet ?? null), () => setQuiet(null)); read(); return window.codingHub?.onBotsChanged?.(read); }, []);
+  const left = (field: 'from' | 'to') => {
+    if (!quiet || save.busy || times[field] === quiet[field]) return;
+    if (!CLOCK_TIME.test(times[field])) { save.setError('Choose a time such as 22:00.'); return; }
+    const next = { ...quiet, [field]: times[field] }; if (next.from === next.to) { save.setError('Choose two different times.'); return; }
+    void save.run(async () => show(await saveQuietHours(next, quiet)));
+  };
+  const field = (which: 'from' | 'to', label: string) => <input type="time" aria-label={label} value={times[which]} readOnly={save.busy} onChange={(e) => setTimes({ ...times, [which]: e.target.value })} onBlur={() => left(which)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); left(which); } }} />;
+  return <>
+    <SwitchRow label="Quiet hours for bots" checked={Boolean(quiet)} disabled={quiet === undefined} hint="Bots’ phone alerts wait and come as one when quiet hours end; their desktop notifications are left out."
+      onChange={async (on) => show(await saveQuietHours(on ? { from: '22:00', to: '07:00', timezone: localZone() } : null, quiet ?? null))} />
+    {quiet && <div className="tr-setting field" data-setting="Quiet from and to" data-applies="At once">
+      <div className="tr-setting-text">
+        <div className="tr-setting-line"><span className="tr-setting-name" id={id}>Quiet from and to</span><SavedNote shown={save.saved} /></div>
+        <p className="tr-setting-hint">In {quiet.timezone}, past midnight too.</p>
+        <div className="tr-setting-control" role="group" aria-labelledby={id}>{field('from', 'Quiet hours start')}<span className="tr-setting-unit">to</span>{field('to', 'Quiet hours end')}</div>
+        {save.error && <p className="error-message" role="alert">{save.error}</p>}
+      </div>
+    </div>}
+  </>;
+}
 function AlertsSection() {
   const advanced = useAdvanced();
   return <>
-    <SettingsCard title="Alerts" icon={Bell}><PrefSwitch field="alerts" label="Desktop notifications" hint="When a channel needs you or fails while Trace is not in front, or a limit gets close." /></SettingsCard>
+    <SettingsCard title="Alerts" icon={Bell}><PrefSwitch field="alerts" label="Desktop notifications" hint="When a channel needs you or fails while Trace is not in front, or a limit gets close." /><QuietHoursRows /></SettingsCard>
     <SettingsCard title="Daily budget" icon={Coins} caption="Plan limits are Claude's and Codex's own session and weekly limits, as shown in the status bar.">
       <PrefNumber field="dailyTokens" label="Daily token budget" min={1} max={1e12} whole empty="none" step={1000} unit="tokens" placeholder="For example 2000000" hint="New tokens on this computer. Leave empty for none." />
       <PrefNumber field="dailyCost" label="Daily cost budget in USD" min={0.01} max={1e6} empty="none" step={0.5} unit="USD" placeholder="For example 20" hint="Uses your model rates. Leave empty for none." />

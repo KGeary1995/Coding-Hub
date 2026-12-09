@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, CircleCheck, FolderOpen, MessageSquare, Play, Sp
 import { BOT_COLORS, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotView, type RoutineInput } from '../../shared/bots';
 import { BOT_TEMPLATES, botTemplate, defaultEngine, routineAllowance, routineMay, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
 import type { ProjectResponse } from '../../shared/projects';
+import { localZone } from '../../shared/cron';
 import { workbench } from '../runtime/workbench';
 import { openBotChat } from '../runtime/bot-run';
 import { useHubStore } from '../state/hub-store';
@@ -14,7 +15,6 @@ import { BotAvatar, triggerWords } from './BotsPanel';
 
 /** No recent projects (a stable empty list: a new one in the store's selector would draw again without end). */
 const NONE: string[] = [];
-const localZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 const folderName = (directory: string) => directory.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || directory;
 const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as const;
 const TITLES: Record<WizardStep, string> = { template: 'What should the bot do?', project: 'Which project?', details: 'When should it run?', look: 'Name and agent', review: 'Check and create' };
@@ -50,8 +50,8 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
     try { const data = await workbench<BotData>({ action: 'bot-save', bot: made.bot }); onData(data); saved = data.bots.find((item) => !before.has(item.id)); if (!saved) throw new Error('The bot was saved, but Trace could not find it. Look for it in the list.'); }
     catch (e) { setError((e as Error).message); setBusy(false); return; }
     let view: BotView = saved; let routineId: string | null = null; let problem: string | undefined;
-    for (const routine of made.routines as RoutineInput[]) {
-      try { const data: BotData = await workbench<BotData>({ action: 'bot-routine-save', botId: view.id, routine }); onData(data); const botId = view.id; view = data.bots.find((item) => item.id === botId) ?? view; routineId = view.routines.at(-1)?.id ?? null; }
+    for (const [index, routine] of (made.routines as RoutineInput[]).entries()) {
+      try { const data: BotData = await workbench<BotData>({ action: 'bot-routine-save', botId: view.id, routine, notify: made.notify[index] }); onData(data); const botId = view.id; view = data.bots.find((item) => item.id === botId) ?? view; routineId = view.routines.at(-1)?.id ?? null; }
       catch (e) { problem = `${view.name} was added, but its routine was not: ${(e as Error).message} Open its settings to add one.`; }
     }
     const startedAt = Date.now(); const template = botTemplate(id); let tried = false;
@@ -122,6 +122,7 @@ function WizardReview({ id, answers, agents }: { id: BotTemplateId; answers: Tem
     {routine && <><dt>Runs</dt><dd>{triggerWords(routine)}, {WHERE[routine.target]}</dd></>}
     <dt>Its chat</dt><dd>Allow edits: it changes files in its folder without asking.</dd>
     {routine && <><dt>Its routine</dt><dd>{routineMay(routine.target, engine.engine, routineAllowance(routine))}</dd></>}
+    {routine && <><dt>Tells you</dt><dd>{made.notify[0] === 'always' ? 'Each run’s summary on your phone and this computer, and anything important.' : 'Only what needs you: what a run flags, or a run that fails.'} You can change this in the routine.</dd></>}
   </dl>;
 }
 

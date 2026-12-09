@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Bot as BotIcon, FolderOpen, History, MessageSquare, Pause, Play, Plug, Plus, Settings2, Sparkles, Trash2 } from 'lucide-react';
 import { BOT_COLORS, BOT_HOOK_PORT, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
 import type { BotLearningView, LearnedItem } from '../../shared/bot-learning';
-import { cronOf, describeCron, nextCron, parseCron, pickOf, validZone, type CronPick } from '../../shared/cron';
+import { cronOf, describeCron, localZone, nextCron, parseCron, pickOf, validZone, type CronPick } from '../../shared/cron';
 import { workbench } from '../runtime/workbench';
 import { openBotChat } from '../runtime/bot-run';
 import { useAgentStore } from '../state/agent-store';
@@ -11,18 +11,20 @@ import { HowThisWorks } from './HowThisWorks';
 import { AppPicker, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
 import { BotWizard } from './BotWizard';
 import { commandList, routineAllowance } from '../../shared/bot-templates';
+import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
 
 const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
 const ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2 };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const localZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 const zones = (() => { try { return (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ?? []; } catch { return []; } })();
 const RESULT: Record<BotRun['result'], string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped', missed: 'Missed', held: 'Not sent (chat busy)', limited: 'Rate limited' };
 const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as const;
 const WHERE: Record<RoutineTarget, string> = { chat: 'In the bot’s chat', fresh: 'On its own, then reports in the chat', task: 'As a task in a new channel (on the Tasks board)' };
 const WHERE_SHORT: Record<RoutineTarget, string> = { chat: 'in its chat', fresh: 'runs on its own', task: 'as a task in a new channel' };
-const STATE: Record<BotView['state'], string> = { idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
+/** What each "Tell me" choice tells, on the phone (with its alerts on) and as a desktop notification (docs/bots.md, section 14). */
+const TELL: Record<NotifyPolicy, string> = { important: 'On your phone and this computer when a run flags something for you, fails, is blocked or had an approval declined.', always: 'Each run’s summary, and anything important, on your phone and this computer.', never: 'Nothing: its runs are only on this page.' };
+const STATE: Record<BotView['state'], string> ={ idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
 
 /** A routine's trigger in words: its schedule, its repositories and events, or its webhook. */
 export function triggerWords(routine: Pick<Routine, 'trigger'>): string {
@@ -40,9 +42,10 @@ export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'ava
 type BotForm = BotInput & { factsText: string };
 export const NEW_BOT = (): BotForm => ({ name: '', title: '', avatar: { kind: 'initial', color: BOT_COLORS[0] }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], factsText: '', skills: [], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } });
 type RoutineForm = { id?: string; name: string; instruction: string; kind: 'schedule' | 'github' | 'webhook'; pick: CronPick | null; cron: string; timezone: string; repos: string; events: GitHubEvent[]; target: RoutineTarget; paused: boolean;
+  /** Its "Tell me" choice (bots-extra.json, docs/bots.md section 14). */ notify: NotifyPolicy;
   /** It had a template's read-only commands when opened (shared/bot-templates.ts `routineAllowance`). */ allowed?: boolean };
-export const NEW_ROUTINE = (): RoutineForm => ({ name: '', instruction: '', kind: 'schedule', pick: { kind: 'weekdays', time: '08:00' }, cron: '0 8 * * 1-5', timezone: localZone(), repos: '', events: ['checks-failed'], target: 'chat', paused: false });
-const routineForm = (routine: Routine): RoutineForm => ({ ...NEW_ROUTINE(), id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
+export const NEW_ROUTINE = (): RoutineForm => ({ name: '', instruction: '', kind: 'schedule', pick: { kind: 'weekdays', time: '08:00' }, cron: '0 8 * * 1-5', timezone: localZone(), repos: '', events: ['checks-failed'], target: 'chat', paused: false, notify: DEFAULT_NOTIFY });
+const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY): RoutineForm => ({ ...NEW_ROUTINE(), notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
 const routineInput = (form: RoutineForm): RoutineInput => ({ ...(form.id ? { id: form.id } : {}), name: form.name, instruction: form.instruction, target: form.target, paused: form.paused,
@@ -80,7 +83,7 @@ export function BotsPanel() {
   const chatAgents = agents.filter((agent) => agent.active && agent.definition?.acp);
   // Only the fields a bot is saved with: a bot opened from the roster also carries its routines, state and next run.
   const saveBot = () => { if (!bot) return; const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText } = bot; void act({ action: 'bot-save', bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) } }, () => setBot(null)); };
-  const saveRoutine = () => { if (!routine) return; void act({ action: 'bot-routine-save', botId: routine.botId, routine: routineInput({ ...routine.form, target: routineTargets(routine.engine).includes(routine.form.target) ? routine.form.target : routineTargets(routine.engine)[0] }) }, (value) => { setRoutine(null); if (value.secret) setSecret(value.secret); }); };
+  const saveRoutine = () => { if (!routine) return; void act({ action: 'bot-routine-save', botId: routine.botId, routine: routineInput({ ...routine.form, target: routineTargets(routine.engine).includes(routine.form.target) ? routine.form.target : routineTargets(routine.engine)[0] }), notify: routine.form.notify }, (value) => { setRoutine(null); if (value.secret) setSecret(value.secret); }); };
   const open = (view: BotView) => { setError(''); void openBotChat(view).then((why) => { if (why) setError(why); }); };
   const history = (view: BotView) => workbench<BotRun[]>({ action: 'bot-runs', botId: view.id }).then((list) => setRuns({ bot: view, runs: list })).catch((e: Error) => setError(e.message));
 
@@ -127,7 +130,7 @@ export function BotsPanel() {
           {view.routineNext[item.id] && <small>Next: {when(view.routineNext[item.id]!)}</small>}</span>
         <span className="scheduled-job-actions">
           <button type="button" className="button secondary small" disabled={busy || data.pausedAll} onClick={() => void act({ action: 'bot-run-now', botId: view.id, routineId: item.id })}><Play aria-hidden="true" />Run now</button>
-          <button type="button" className="quiet-button small" onClick={() => setRoutine({ botId: view.id, form: routineForm(item), engine: view.engine.engine })}>Edit</button>
+          <button type="button" className="quiet-button small" onClick={() => setRoutine({ botId: view.id, form: routineForm(item, view.notify?.[item.id]), engine: view.engine.engine })}>Edit</button>
           {item.trigger.kind === 'webhook' && <button type="button" className="quiet-button small" disabled={busy} onClick={() => void act({ action: 'bot-routine-secret', botId: view.id, routineId: item.id }, (value) => { if (value.secret) setSecret(value.secret); })}>New secret</button>}
           <button type="button" className="icon-button" aria-label={`Delete routine ${item.name}`} disabled={busy} onClick={() => void act({ action: 'bot-routine-delete', botId: view.id, routineId: item.id })}><Trash2 size={14} aria-hidden="true" /></button>
         </span></li>)}</ul>
@@ -266,6 +269,8 @@ export function RoutineEditor({ form, engine, hook, setForm, busy, onSave, onCan
     {form.kind === 'webhook' && <small className="ui-hint">{form.id ? <>On this computer: <code>{hook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}/api/bot-hook/{form.id}</code>. </> : 'Saving shows the webhook’s address and secret once. '}It is reachable only from this computer (127.0.0.1), and from your tailnet while Phone access is on; never from the internet.</small>}
     {form.kind === 'webhook' && hook?.error && <small className="error-message">{hook.error}</small>}
     <label className="ui-field">Where it runs<select aria-label="Routine target" value={targets.includes(form.target) ? form.target : targets[0]} disabled={targets.length < 2} onChange={(e) => setForm({ ...form, target: e.target.value as RoutineTarget })}>{targets.map((target) => <option key={target} value={target}>{WHERE[target]}</option>)}</select></label>
+    <label className="ui-field">Tell me<select aria-label="Routine tell me" value={form.notify} onChange={(e) => setForm({ ...form, notify: e.target.value as NotifyPolicy })}>{NOTIFY_POLICIES.map((policy) => <option key={policy} value={policy}>{NOTIFY_WORDS[policy]}</option>)}</select></label>
+    <small className="ui-hint">{TELL[form.notify]}</small>
     {form.allowed && (routineAllowance({ instruction: form.instruction, trigger: { kind: form.kind } }).length ? <small className="ui-hint">On its own it may run {commandList(routineAllowance({ instruction: form.instruction, trigger: { kind: form.kind } }))} without asking, as its template allows. Edits to this instruction remove the read-only commands it may run.</small>
       : <small className="ui-hint" role="status">Changed from its template: it no longer has the read-only commands it may run on its own (Cancel keeps them). Anything that needs your approval is declined.</small>)}
     {form.target === 'task' && <small className="ui-hint">Each run adds a task with this instruction to the Tasks board and opens a new channel for it, at the bot’s routine level, as scheduled jobs did. It is skipped while the last run’s task is still open.</small>}

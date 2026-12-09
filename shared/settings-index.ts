@@ -58,6 +58,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { section: 'devices', name: 'Local Drive folder', words: 'google drive choose folder memory sync' },
   { section: 'devices', name: 'Drive folder ID', words: 'google drive', advanced: true },
   { section: 'alerts', name: 'Desktop notifications', words: 'alerts notify needs you' },
+  { section: 'alerts', name: 'Quiet hours for bots', words: 'night sleep do not disturb mute phone alerts notify' },
   { section: 'alerts', name: 'Daily token budget', words: 'limit usage spend' },
   { section: 'alerts', name: 'Daily cost budget in USD', words: 'money dollars limit spend price' },
   { section: 'alerts', name: 'Warn at this share of a budget or plan limit (%)', words: 'warning percent alert' },

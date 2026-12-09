@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { SectionContent } from './Sections';
+import { SectionContent, saveQuietHours } from './Sections';
+import { useSettingChanges } from '../../state/settings-section';
+import type { QuietHours } from '../../../shared/bot-notify';
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('a section opened by an old view name', () => {
   // Advanced tools are off by default (simple mode): G R or a link to Shared rules still shows the rules.
@@ -9,5 +13,29 @@ describe('a section opened by an old view name', () => {
     expect(renderToStaticMarkup(<SectionContent section="memory" page={null} asked="rules" />)).toContain('Shared rules');
     expect(renderToStaticMarkup(<SectionContent section="tools" page={null} />)).not.toContain('MCP servers');
     expect(renderToStaticMarkup(<SectionContent section="tools" page={null} asked="connectors" />)).toContain('MCP servers');
+  });
+});
+
+describe('quiet hours for bots (Alerts and budget)', () => {
+  it('shows the switch in the Alerts card, off until the bots are read', () => {
+    const html = renderToStaticMarkup(<SectionContent section="alerts" page={null} />);
+    expect(html).toContain('data-setting="Quiet hours for bots"'); expect(html).toContain('phone alerts wait and come as one when quiet hours end');
+  });
+  it('saves at once and lists the change with an Undo that puts back what was there', async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal('window', { codingHub: { workbench: async (request: { quiet: QuietHours | null }) => { sent.push(request); return { ok: true, value: { bots: [], pausedAll: false, runnerRoutines: false, quiet: request.quiet } }; } } });
+    const before = { from: '22:00', to: '07:00', timezone: 'Europe/London' }; const next = { ...before, to: '06:30' };
+    expect(await saveQuietHours(next, before)).toEqual(next);
+    const change = useSettingChanges.getState().changes[0]; expect(change).toMatchObject({ label: 'Quiet hours for bots', value: '22:00 to 06:30' });
+    await change.undo(); expect(sent).toEqual([{ action: 'bot-quiet-hours', quiet: next }, { action: 'bot-quiet-hours', quiet: before }]);
+    expect(await saveQuietHours(null, before)).toBeNull(); expect(useSettingChanges.getState().changes[0]).toMatchObject({ label: 'Quiet hours for bots', value: 'Off' });
+    // One entry for the setting: the latest change replaces the earlier one in the list.
+    expect(useSettingChanges.getState().changes.filter((item) => item.label === 'Quiet hours for bots')).toHaveLength(1);
+  });
+  it('says why the host refused a change, and lists nothing then', async () => {
+    vi.stubGlobal('window', { codingHub: { workbench: async () => ({ ok: false, error: { code: 'LOCAL_DATA', message: 'bots-extra.json could not be read. Existing data was preserved.' } }) } });
+    const listed = useSettingChanges.getState().changes.length;
+    await expect(saveQuietHours({ from: '22:00', to: '07:00', timezone: 'UTC' }, null)).rejects.toThrow(/bots-extra.json could not be read/);
+    expect(useSettingChanges.getState().changes).toHaveLength(listed);
   });
 });

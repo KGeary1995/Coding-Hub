@@ -34,6 +34,14 @@ describe('the Bots page', () => {
     expect(renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), pick: null, cron: '0 8 * *' }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('Use a five-field cron');
   });
 
+  it('offers Tell me with its three choices, Important things first, and says what each tells', () => {
+    const editor = (notify: 'important' | 'always' | 'never') => renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), notify }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    const select = editor('important').match(/aria-label="Routine tell me"[\s\S]*?<\/select>/)![0];
+    expect([...select.matchAll(/<option[^>]*>([^<]*)</g)].map((match) => match[1])).toEqual(['Important things', 'Every run', 'Never']); expect(NEW_ROUTINE().notify).toBe('important');
+    expect(editor('important')).toContain('when a run flags something for you, fails, is blocked or had an approval declined');
+    expect(editor('always')).toContain('Each run’s summary'); expect(editor('never')).toContain('its runs are only on this page');
+  });
+
   it('shows a webhook routine’s address on this computer, and why it is not taken there', () => {
     const form = { ...NEW_ROUTINE(), id: '44444444-4444-4444-8444-444444444444', kind: 'webhook' as const };
     expect(renderToStaticMarkup(<RoutineEditor form={form} engine="claude" hook={{ url: 'http://127.0.0.1:47824', error: null }} setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('<code>http://127.0.0.1:47824/api/bot-hook/44444444-4444-4444-8444-444444444444</code>');
