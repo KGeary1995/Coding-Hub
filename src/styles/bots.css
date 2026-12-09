@@ -29,6 +29,17 @@
 .bot-learned { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .bot-learned .ui-row { align-items: flex-start; flex-wrap: wrap; }
 .bot-learned-note p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
-/* A bot's model (BotPickers.tsx): its list, and Read models again under it. */
+/* The bot editor's pickers (BotPickers.tsx): skills and apps chosen from this computer's lists, beside writing one. */
+.bot-pick-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bot-pick { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.bot-pick-head { display: flex; align-items: center; gap: 8px; }
+.bot-pick-head .help-search { flex: 1; min-width: 0; min-height: 32px; margin: 0; }
+.bot-pick-list { max-height: 320px; overflow-y: auto; }
+/* In the list's scrolling height, a row keeps its own height rather than shrinking over its text. */
+.bot-pick-list .ui-row { flex: none; align-items: flex-start; }
+.bot-pick-list .ui-row-main > small { white-space: normal; overflow-wrap: anywhere; }
+.bot-pick-list .ui-row-main > small:not(.ui-hint) { color: var(--tr-fg-dim); }
+.bot-pick-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bot-pick-list .ui-row > :is(button, .ui-badge) { flex: none; }
 .bot-model { min-width: 0; }
 .bot-model > .quiet-button { justify-self: start; align-self: flex-start; }

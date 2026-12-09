@@ -74,6 +74,7 @@ describe('the Bots page', () => {
     const html = renderToStaticMarkup(<BotEditor form={NEW_BOT()} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
     const model = html.match(/aria-label="Bot model"[\s\S]*?<\/select>/)![0];
     expect(model).toMatch(/<option value="" selected="">The agent’s default<\/option><option value="claude-[a-z0-9-]+">[A-Z]/); expect(model).toContain('Another model…');
+    expect(html).toContain('Choose a skill'); expect(html).toContain('Write your own');
     // A list read from the CLI says it is loading until it comes; a saved ID not listed shows in the ID field.
     expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'gemini', model: '' }} directory={null} onChange={() => {}} />)).toContain('Loading Gemini CLI’s models…');
     expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'claude', model: 'opus[1m]' }} directory={null} onChange={() => {}} />)).toMatch(/<option value="other" selected="">Another model…[\s\S]*aria-label="Bot model ID"[^>]*value="opus\[1m\]"/);

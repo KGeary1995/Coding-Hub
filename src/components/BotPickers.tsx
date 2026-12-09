@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
-import type { BotEngine } from '../../shared/bots';
+import { Plus, RefreshCw, Search } from 'lucide-react';
+import type { BotEngine, BotSkill } from '../../shared/bots';
+import type { ConfigInventory } from '../../shared/hub';
 import type { CodexModelCatalog, GeminiModelCatalog } from '../../shared/workbench';
+import { findChoices, MAX_BOT_SKILLS, skillChoices, type Choice } from '../../shared/bot-pickers';
 import { modelChoices, type ModelChoice } from '../../shared/model-name';
 import { MAX_MODEL_LENGTH, modelValue } from '../../shared/schemas';
 import { agentModels, choosesModels, useAgentStore } from '../state/agent-store';
-import { useHubStore } from '../state/hub-store';
+import { hubCall, useHubStore } from '../state/hub-store';
 import { workbench } from '../runtime/workbench';
 
 const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as const;
@@ -57,4 +59,41 @@ export function BotModelField({ engine, directory, onChange }: { engine: BotEngi
           : engine.engine === 'claude' ? 'Claude Code’s current models. Another model… takes an exact ID or an alias.' : `${choices.length} ${choices.length === 1 ? 'model' : 'models'} ${name} offers.`}</small>
     {again}
   </label>;
+}
+
+type Loaded = { state: 'loading' } | { state: 'ready'; inventory: ConfigInventory } | { state: 'failed'; error: string };
+/** The skills Settings → Tools lists (the hub's `inventory`), for the bot's folder when it is a project's. */
+function useInventory(directory: string | null): Loaded {
+  const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
+  useEffect(() => { let active = true; setLoaded({ state: 'loading' }); hubCall<ConfigInventory>({ action: 'inventory', directory }).then((inventory) => { if (active) setLoaded({ state: 'ready', inventory }); }).catch((failure: Error) => { if (active) setLoaded({ state: 'failed', error: failure.message }); }); return () => { active = false; }; }, [directory]);
+  return loaded;
+}
+
+/** A searchable list to choose from: each with its name, description and where it is from; why one cannot be added. */
+export function PickList<T>({ label, find, loaded, choices, empty, full, note, onPick, onClose }: { label: string; find: string; loaded: Loaded; choices: Choice<T>[]; empty: string; full: string | null; note: string; onPick: (value: T) => void; onClose: () => void }) {
+  const [query, setQuery] = useState(''); const shown = findChoices(choices, query);
+  return <div className="bot-pick" role="group" aria-label={label}>
+    <div className="bot-pick-head"><label className="help-search"><Search size={16} aria-hidden="true" /><input type="search" aria-label={find} placeholder="Search by name or description" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+      <button type="button" className="quiet-button small" onClick={onClose}>Done</button></div>
+    {loaded.state === 'loading' ? <p className="ui-hint" role="status">Reading this computer’s list…</p>
+      : loaded.state === 'failed' ? <p className="error-message" role="alert">Could not read the list: {loaded.error}</p>
+        : !choices.length ? <p className="ui-hint">{empty}</p>
+          : !shown.length ? <p className="ui-hint">Nothing matches “{query}”.</p>
+            : <ul className="ui-list bot-pick-list">{shown.map((choice) => <li key={choice.key} className="ui-row">
+              <span className="ui-row-main"><strong>{choice.name}</strong>{choice.detail && <small className="bot-pick-detail">{choice.detail}</small>}<small>{choice.where}</small>{choice.problem && <small className="ui-hint">{choice.problem}</small>}</span>
+              {choice.value !== undefined ? <button type="button" className="button secondary small" disabled={Boolean(full)} aria-label={`Add ${choice.name}`} onClick={() => onPick(choice.value as T)}><Plus aria-hidden="true" />Add</button>
+                : <span className={`ui-badge ${choice.added ? 'success' : 'neutral'}`}>{choice.added ? 'Added' : 'Can’t add'}</span>}
+            </li>)}</ul>}
+    {full && <small className="ui-hint" role="status">{full}</small>}
+    <small className="ui-hint">{note}</small>
+  </div>;
+}
+
+/** The skills on this computer and in the bot's project, to copy into the bot (a bot's skills are part of its prompt). */
+export function SkillPicker({ directory, have, onPick, onClose }: { directory: string | null; have: BotSkill[]; onPick: (skill: BotSkill) => void; onClose: () => void }) {
+  const loaded = useInventory(directory); const choices = loaded.state === 'ready' ? skillChoices(loaded.inventory.extensions, have) : [];
+  return <PickList label="Skills on this computer" find="Find a skill" loaded={loaded} choices={choices} onPick={onPick} onClose={onClose}
+    empty={directory ? 'No skills found on this computer or in this project.' : 'No skills found on this computer. Choose a project folder to see its skills too.'}
+    full={have.length >= MAX_BOT_SKILLS ? `A bot holds ${MAX_BOT_SKILLS} skills. Remove one to add another.` : null}
+    note="Adding copies the skill’s SKILL.md text into the bot, where you can change it. Files beside it, such as scripts, are not copied, and a later change to the file does not reach the bot." />;
 }
