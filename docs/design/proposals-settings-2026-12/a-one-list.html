@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings, option A: one list</title>
+<!-- Trace's own tokens and bundled fonts, so the mock is drawn exactly as the app draws (and works offline). -->
+<link rel="stylesheet" href="../../../src/fonts/fonts.css">
+<link rel="stylesheet" href="../../../src/tokens.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="a-one-list.css">
+</head>
+<body>
+<script src="settings-data.js"></script>
+<script>
+TS.start(() => {
+  const { SECTIONS, GROUPS, I, frame, params } = TS;
+  const nav = `<nav class="a-nav" id="a-nav" aria-label="Settings sections">
+    <div class="find">${I('search')}<input type="search" class="find-input" placeholder="Find a setting" aria-label="Find a setting"></div><p class="a-found" aria-live="polite"></p>
+    ${GROUPS.map((g) => `<div class="a-group"><h2>${g}</h2><ul>${SECTIONS.filter((s) => s.group === g).map((s) => `<li><button type="button" class="a-link" data-go="${s.id}">${I(s.icon)}<span class="a-name">${s.title}</span><span class="a-count" hidden></span></button></li>`).join('')}</ul></div>`).join('')}
+    <p class="a-foot">Trace 1.64.0</p></nav>`;
+  const pages = SECTIONS.map((s) => `<section class="a-sec" data-sec="${s.id}" aria-labelledby="h-${s.id}" hidden><div class="a-sec-head"><header class="sec-head"><h2 id="h-${s.id}">${s.title}</h2><p>${s.about}</p></header></div><div class="a-cards">${s.cards().join('')}</div></section>`).join('');
+  const help = `<aside class="a-help" aria-label="About this setting"><div class="card" id="a-about" aria-live="polite"></div>
+    <div class="card"><div class="a-help-title">${I('check')}Changed while Settings was open</div><ul class="a-changes" id="a-changes"><li class="none">Nothing yet. Every change saves at once; you can undo it here.</li></ul></div></aside>`;
+  document.body.insertAdjacentHTML('beforeend', frame(`<div class="a" id="a">${nav}<div class="a-body" id="a-body">
+    <div class="a-bar"><button type="button" class="a-menu" id="a-menu" aria-expanded="false" aria-controls="a-nav"></button><div class="find">${I('search')}<input type="search" class="find-input" placeholder="Find a setting" aria-label="Find a setting"></div></div>
+    <div class="a-page"><div class="a-content" id="a-content">${pages}<div class="nothing" id="a-nothing" hidden><span class="ring">${I('search')}</span><strong></strong><span>Try another word for it, such as phone, update, budget or backup.</span></div></div>${help}</div></div></div>`));
+
+  const root = document.getElementById('a'); const about = document.getElementById('a-about'); const menu = document.getElementById('a-menu');
+  let current = params.get('section') || 'agents';
+  const section = (id) => SECTIONS.find((s) => s.id === id);
+  function aboutSection() { const s = section(current); about.innerHTML = `<div class="a-help-title">${I('info')}About this section</div><h3>${s.title}</h3><p>${s.about}</p><p>Every setting here saves as soon as you change it and says <b>Saved</b> beside itself. One that needs Trace to restart says so.</p><p>Point at a setting, or move to it with Tab, to read more about it here.</p>`; }
+  function aboutRow(row) { const help = row.dataset.help || row.querySelector('.s-hint')?.textContent || ''; about.innerHTML = `<div class="a-help-title">${I('info')}About this setting</div><h3>${row.dataset.label || ''}</h3><span class="badge ${/restart/i.test(row.textContent) && row.querySelector('[data-restart]') ? 'warning' : 'accent'} a-applies">${row.querySelector('[data-restart]') ? 'Needs a restart' : row.dataset.applies || 'At once'}</span>${help ? `<p>${help}</p>` : ''}`; }
+  function show(id, { focus = false } = {}) {
+    current = id; document.querySelectorAll('.a-sec').forEach((s) => { s.hidden = s.dataset.sec !== id; });
+    document.querySelectorAll('.a-link').forEach((l) => l.toggleAttribute('aria-current', l.dataset.go === id)); document.querySelectorAll('.a-link[aria-current]').forEach((l) => l.setAttribute('aria-current', 'page'));
+    const s = section(id); menu.innerHTML = `${I(s.icon)}${s.title}${I('chev')}`; aboutSection(); root.classList.remove('menu-open'); menu.setAttribute('aria-expanded', 'false');
+    document.getElementById('a-nothing').hidden = true; if (focus) document.getElementById(`h-${id}`).focus?.();
+  }
+  root.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) { show(go.dataset.go); document.getElementById('a-body').scrollTop = 0; } });
+  menu.addEventListener('click', () => { const open = !root.classList.contains('menu-open'); root.classList.toggle('menu-open', open); menu.setAttribute('aria-expanded', String(open)); if (open) root.querySelector('.a-link[aria-current]')?.focus(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && root.classList.contains('menu-open')) { root.classList.remove('menu-open'); menu.focus(); } });
+  root.addEventListener('mouseover', (e) => { const row = e.target.closest('.s-row'); if (row && row.dataset.label) aboutRow(row); });
+  root.addEventListener('focusin', (e) => { const row = e.target.closest('.s-row'); if (row && row.dataset.label) aboutRow(row); });
+  root.addEventListener('mouseleave', aboutSection);
+
+  /* Changes made here, each with Undo: what saving at once gives back for the Save bar it removes. */
+  const changes = document.getElementById('a-changes');
+  function record(label, value, undo) { changes.querySelector('.none')?.remove(); const li = document.createElement('li'); li.innerHTML = `<span><b>${label}</b> · ${value}</span><button type="button" class="quiet">Undo</button>`; li.querySelector('button').onclick = () => { undo(); li.remove(); }; changes.prepend(li); while (changes.children.length > 4) changes.lastChild.remove(); }
+  TS.bind(root, { change: (k, on) => { const sw = root.querySelector(`.sw[data-k="${k}"]`); const label = sw.closest('.s-row')?.dataset.label || sw.closest('.item')?.dataset.label || sw.getAttribute('aria-label'); record(label, on ? 'On' : 'Off', () => sw.click()); } });
+  root.addEventListener('change', (e) => { const row = e.target.closest('.s-row'); if (row && e.target.matches('input, select')) { const was = e.target.defaultValue; record(row.dataset.label, e.target.value, () => { e.target.value = was; TS.flash(e.target); }); } });
+
+  /* Find a setting: the list keeps only the sections that hold a match, with how many; the matches are marked. */
+  const inputs = [...document.querySelectorAll('.find-input')]; const found = document.querySelector('.a-found');
+  function find(q) {
+    inputs.forEach((i) => { if (i.value !== q) i.value = q; });
+    const rows = [...document.querySelectorAll('.a-sec .s-row')]; rows.forEach((r) => { r.classList.remove('hit'); TS.mark(r, ''); }); document.querySelectorAll('.item.hit').forEach((i) => i.classList.remove('hit'));
+    root.classList.toggle('searching', !!q.trim());
+    if (!q.trim()) { document.querySelectorAll('.a-count').forEach((c) => { c.hidden = true; }); document.querySelectorAll('.a-link, .a-group').forEach((l) => l.classList.remove('miss', 'empty')); found.textContent = ''; show(current); return; }
+    let total = 0; let first = null; let sections = 0;
+    SECTIONS.forEach((s) => {
+      const hits = rows.filter((r) => r.closest('.a-sec').dataset.sec === s.id && TS.matches(r, q));
+      hits.forEach((r) => { r.classList.add('hit'); TS.mark(r, q); r.querySelectorAll('.item[data-s]').forEach((i) => { if (TS.matches(i, q)) { i.classList.add('hit'); TS.mark(i, q); } }); });
+      const link = document.querySelector(`.a-link[data-go="${s.id}"]`); const count = link.querySelector('.a-count'); count.hidden = !hits.length; count.textContent = hits.length; link.classList.toggle('miss', !hits.length);
+      // The section in view stays when it holds a match; otherwise the first section that does opens.
+      if (hits.length) { total += hits.length; sections++; if (!first || s.id === current) first = s; }
+    });
+    document.querySelectorAll('.a-group').forEach((g) => g.classList.toggle('empty', !g.querySelector('.a-link:not(.miss)')));
+    found.textContent = total ? `${total} ${total === 1 ? 'setting' : 'settings'} in ${sections} ${sections === 1 ? 'section' : 'sections'}` : 'No setting found';
+    if (total) { show(first.id); const hit = document.querySelector(`.a-sec[data-sec="${first.id}"] .s-row.hit`); hit && hit.scrollIntoView({ block: 'center', behavior: 'instant' }); }
+    else { document.querySelectorAll('.a-sec').forEach((s) => { s.hidden = true; }); const n = document.getElementById('a-nothing'); n.hidden = false; n.querySelector('strong').textContent = `Nothing matches “${q.trim()}”`; }
+  }
+  inputs.forEach((i) => { i.addEventListener('input', () => find(i.value)); i.addEventListener('keydown', (e) => { if (e.key === 'Escape') { find(''); } if (e.key === 'Enter') { const hit = document.querySelector('.a-sec:not([hidden]) .s-row.hit'); hit?.querySelector('.sw, input, select, button')?.focus(); } }); });
+
+  show(current);
+  if (params.get('simple')) root.querySelector('.sw[data-k="advanced"]').click();
+  if (params.get('q')) find(params.get('q'));
+  if (params.get('menu')) menu.click();
+  if (params.get('focus')) { const row = document.getElementById(`row-${params.get('focus')}`); if (row) { row.scrollIntoView({ block: 'center' }); aboutRow(row); } }
+  if (params.get('toggle')) params.get('toggle').split(',').forEach((k) => document.querySelector(`.a-sec:not([hidden]) .sw[data-k="${k}"]`)?.click());
+});
+</script>
+</body>
+</html>

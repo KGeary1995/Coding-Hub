@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings, option C: one page</title>
+<link rel="stylesheet" href="../../../src/fonts/fonts.css">
+<link rel="stylesheet" href="../../../src/tokens.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="c-one-page.css">
+</head>
+<body>
+<script src="settings-data.js"></script>
+<script>
+TS.start(() => {
+  const { SECTIONS, GROUPS, I, frame, params } = TS;
+  const toc = `<nav class="c-toc" id="c-toc" aria-label="On this page"><div class="find">${I('search')}<input type="search" class="find-input" placeholder="Find a setting" aria-label="Find a setting"></div><p class="c-found" aria-live="polite"></p>
+    ${GROUPS.map((g) => `<div><h2>${g}</h2><ul>${SECTIONS.filter((s) => s.group === g).map((s) => `<li><button type="button" class="c-link" data-jump="${s.id}">${s.title}<span class="c-count" hidden></span></button></li>`).join('')}</ul></div>`).join('')}</nav>`;
+  const flow = `<div class="c-flow" id="c-flow"><div class="c-intro"><h1>Settings</h1><p>Everything on one page: scroll, jump from the list, or type what you are looking for. Every change saves at once.</p><div class="c-filter" id="c-filter" hidden>${I('search')}<span></span><button type="button" class="button secondary small" id="c-clear">Show every setting</button></div></div>
+    ${SECTIONS.map((s) => `<section class="c-sec" id="sec-${s.id}" data-sec="${s.id}" aria-labelledby="h-${s.id}"><header><h2 id="h-${s.id}">${I(s.icon)}${s.title}</h2><p>${s.about}</p></header><div class="c-cards">${s.cards().join('')}</div></section>`).join('')}
+    <div class="nothing" id="c-nothing" hidden><span class="ring">${I('search')}</span><strong></strong><span>Try another word for it, such as phone, update, budget or backup.</span></div></div>`;
+  const glance = `<aside class="c-glance" aria-label="How things stand"><div class="card"><div class="card-head">${I('info')}<h3>How things stand</h3></div><ul>${SECTIONS.map((s) => `<li><button type="button" data-jump="${s.id}">${I(s.icon)}<strong>${s.title}</strong><small>${s.glance}</small></button></li>`).join('')}</ul></div></aside>`;
+  document.body.insertAdjacentHTML('beforeend', frame(`<div class="c" id="c">${toc}<div class="c-bar"><button type="button" class="c-jump" id="c-jump" aria-expanded="false" aria-controls="c-toc"></button><div class="find">${I('search')}<input type="search" class="find-input" placeholder="Find a setting" aria-label="Find a setting"></div></div><div class="c-body" id="c-body">${flow}${glance}</div></div>`));
+
+  const root = document.getElementById('c'); const body = document.getElementById('c-body'); const jumpBtn = document.getElementById('c-jump');
+  const section = (id) => SECTIONS.find((s) => s.id === id);
+  /* The list follows the scroll: the section whose title is held at the top is the one marked. */
+  function spy() {
+    const top = body.getBoundingClientRect().top + 72; let at = SECTIONS[0].id;
+    document.querySelectorAll('.c-sec:not(.miss)').forEach((s) => { if (s.getBoundingClientRect().top <= top) at = s.dataset.sec; });
+    document.querySelectorAll('.c-link').forEach((l) => l.setAttribute('aria-current', String(l.dataset.jump === at)));
+    const s = section(at); jumpBtn.innerHTML = `${I(s.icon)}${s.title}${I('chev')}`;
+  }
+  body.addEventListener('scroll', spy, { passive: true });
+  function jump(id) { const el = document.getElementById(`sec-${id}`); body.scrollTo({ top: el.offsetTop - (innerWidth < 1000 ? 48 : 0), behavior: 'instant' }); root.classList.remove('toc-open'); jumpBtn.setAttribute('aria-expanded', 'false'); spy(); }
+  root.addEventListener('click', (e) => { const j = e.target.closest('[data-jump]'); if (j) jump(j.dataset.jump); });
+  jumpBtn.addEventListener('click', () => { const open = !root.classList.contains('toc-open'); root.classList.toggle('toc-open', open); jumpBtn.setAttribute('aria-expanded', String(open)); if (open) root.querySelector('.c-link[aria-current=true]')?.focus(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && root.classList.contains('toc-open')) { root.classList.remove('toc-open'); jumpBtn.focus(); } });
+  TS.bind(root);
+
+  /* Find a setting: the page keeps only what matches, section by section, and the list says how many are in each. */
+  const inputs = [...document.querySelectorAll('.find-input')]; const found = document.querySelector('.c-found'); const filter = document.getElementById('c-filter');
+  function find(q) {
+    inputs.forEach((i) => { if (i.value !== q) i.value = q; });
+    const on = !!q.trim(); root.classList.toggle('searching', on);
+    document.querySelectorAll('.s-row, .card, .c-sec').forEach((el) => el.classList.remove('miss', 'hit')); document.querySelectorAll('.s-row').forEach((r) => TS.mark(r, ''));
+    let total = 0; let first = null;
+    SECTIONS.forEach((s) => {
+      const sec = document.getElementById(`sec-${s.id}`); let n = 0;
+      if (on) sec.querySelectorAll('.card').forEach((c) => { let k = 0; c.querySelectorAll('.s-row').forEach((r) => { if (TS.matches(r, q)) { r.classList.add('hit'); TS.mark(r, q); r.querySelectorAll('.item[data-s]').forEach((i) => { if (TS.matches(i, q)) TS.mark(i, q); }); k++; } else r.classList.add('miss'); }); c.classList.toggle('miss', !k); n += k; });
+      sec.classList.toggle('miss', on && !n); const link = document.querySelector(`.c-link[data-jump="${s.id}"]`); link.classList.toggle('miss', on && !n); const count = link.querySelector('.c-count'); count.hidden = !on || !n; count.textContent = n;
+      total += n; if (n && !first) first = s.id;
+    });
+    found.textContent = on ? (total ? `${total} ${total === 1 ? 'setting' : 'settings'} found` : 'No setting found') : '';
+    filter.hidden = !on || !total; filter.querySelector('span').textContent = `Showing only the ${total} ${total === 1 ? 'setting' : 'settings'} that match “${q.trim()}”.`;
+    const none = document.getElementById('c-nothing'); none.hidden = !on || !!total; none.querySelector('strong').textContent = `Nothing matches “${q.trim()}”`;
+    body.scrollTop = 0; spy();
+  }
+  inputs.forEach((i) => { i.addEventListener('input', () => find(i.value)); i.addEventListener('keydown', (e) => { if (e.key === 'Escape') find(''); }); });
+  document.getElementById('c-clear').addEventListener('click', () => find(''));
+
+  spy();
+  if (params.get('simple')) root.querySelector('.sw[data-k="advanced"]').click();
+  if (params.get('q')) find(params.get('q'));
+  if (params.get('at')) jump(params.get('at'));
+  if (params.get('toc')) jumpBtn.click();
+});
+</script>
+</body>
+</html>

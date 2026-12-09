@@ -65,11 +65,11 @@ const checks = []; const check = (name, ok, detail) => { checks.push({ name, ok:
     const formText = (await form.innerText()).replace(/\s+/g, ' ');
     check('fetched', /From KGeary1995\/trace-agent-test|From .*trace-agent-test/.test(formText) && await page.getByLabel('Agent program', { exact: true }).inputValue() === 'claude-agent-acp', formText.slice(0, 400));
     check('modes-in-form', await page.getByLabel('Ask mode', { exact: true }).inputValue() === 'plan' && await page.getByLabel('Full access mode', { exact: true }).inputValue() === 'bypassPermissions', null);
-    check('nothing-saved-on-fetch', !(await page.locator('.agents-panel .ui-row').filter({ hasText: 'Claude ACP' }).count()), null);
+    check('nothing-saved-on-fetch', !(await page.locator('.tr-agent-card').filter({ hasText: 'Claude ACP' }).count()), null);
     await form.getByRole('button', { name: 'Test start', exact: true }).click(); await page.waitForTimeout(4000);
-    note('test-start', { text: (await page.locator('.agents-panel').innerText()).replace(/\s+/g, ' ').match(/.{0,80}0\.112\.0.{0,80}/)?.[0] ?? null });
+    note('test-start', { text: (await page.locator('.tr-settings').innerText()).replace(/\s+/g, ' ').match(/.{0,80}0\.112\.0.{0,80}/)?.[0] ?? null });
     await form.getByRole('button', { name: 'Save agent', exact: true }).click();
-    await page.locator('.agents-panel .ui-row').filter({ hasText: 'Claude ACP' }).filter({ hasText: 'On' }).waitFor({ timeout: 30000 }); await shot(page, '02-saved');
+    await page.locator('.tr-agent-card').filter({ hasText: 'Claude ACP' }).locator('.ui-badge').filter({ hasText: /^On$/ }).waitFor({ timeout: 30000 }); await shot(page, '02-saved');
     check('saved-on', true, null);
     // 2. A chat from + Channel, with Trace's shared memory over ACP.
     await openView(page, 'Workspace'); await addChannel(page, 'Claude ACP chat');

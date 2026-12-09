@@ -11,3 +11,12 @@ describe('saving the Settings form', () => {
     expect(preferenceChanges(before, { ...before })).toEqual({ changes: {}, unset: [] });
   });
 });
+
+describe('the preferences Trace started with', () => {
+  it('are the first saved ones to arrive, kept while later ones change', async () => {
+    const { useHubStore } = await import('./hub-store');
+    useHubStore.getState().setPreferences({ ...DEFAULT_PREFERENCES, terminalWebGL: false });
+    useHubStore.getState().setPreferences({ ...DEFAULT_PREFERENCES, terminalWebGL: true });
+    expect(useHubStore.getState().startedWith?.terminalWebGL).toBe(false); expect(useHubStore.getState().preferences.terminalWebGL).toBe(true);
+  });
+});

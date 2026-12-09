@@ -141,7 +141,7 @@ describe('when something is missing, nothing changes and the task says why', () 
   it('GitHub not signed in', async () => {
     const { work, service, opened, task, id } = await setup({ signIn: 'signed-out' }); fs.writeFileSync(path.join(work, 'x.ts'), 'x\n');
     await service.ready(id); untouched(work, opened);
-    expect(task().notes).toContain('Trace: No pull request: sign in to GitHub in Accounts & connections to have pull requests opened for you.');
+    expect(task().notes).toContain('Trace: No pull request: sign in to GitHub in Settings → Accounts to have pull requests opened for you.');
   });
   it('the checks failed', async () => {
     const { work, service, opened, task, id } = await setup({ checks: { passed: false, summary: 'npm test failed.' } }); fs.writeFileSync(path.join(work, 'x.ts'), 'x\n');

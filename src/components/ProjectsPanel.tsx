@@ -13,7 +13,7 @@ import { clean, folderName, openProject, refreshWorktrees, useWorktrees } from '
 import { buildProjects, finishedWorktrees, matchesProject, type ProjectCard } from '../state/project-list';
 import { dollars, useHubStore } from '../state/hub-store';
 import { loadTasks, useTaskStore } from '../state/task-store';
-import { useSettingsSection } from '../state/settings-section';
+import { openSettings } from '../state/settings-section';
 import { cloneSyncedProject, useSyncedProjects } from '../runtime/recent-projects';
 import { addProject, cleanUpWorktrees, findMissing, hideProject, loadProjectGit, revealProject, showProject, useProjectGit, type CleanupResult } from '../runtime/project-actions';
 import { ConfirmStep } from './ConfirmStep';
@@ -177,8 +177,8 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
       {cleanup && <div className="tr-project-cleanup" role="status"><p className="control-note">{cleanup.removed.length ? `Removed ${plural(cleanup.removed.length, 'worktree')}.` : 'No worktree was removed.'}{cleanup.kept.length ? ` Kept ${cleanup.kept.length}:` : ''}</p>{cleanup.kept.length > 0 && <ul>{cleanup.kept.map(({ tree, reason }) => <li key={tree.id}><code>{tree.branch}</code>: {reason}</li>)}</ul>}</div>}
     </div>}
     {usable && desktop && settings && <div className="tr-project-settings"><h4>New worktrees</h4><ProjectSetup directory={directory!} />
-      <h4>Automatic checks</h4><p className="control-note">After an agent's turn changes files, Trace runs this project's own typecheck and test scripts (or cargo test, or go test). There is no command to set per project; turn the checks on or off for every project in Settings, under Agents.</p>
-      <div className="ui-actions"><button className="button secondary small" onClick={() => { useSettingsSection.setState({ section: 'agents' }); useWorkspaceStore.getState().setView('settings'); }}><Settings2 size={16} aria-hidden="true" />Open Settings</button></div></div>}
+      <h4>Automatic checks</h4><p className="control-note">After an agent's turn changes files, Trace runs this project's own typecheck and test scripts (or cargo test, or go test). There is no command to set per project; turn the checks on or off for every project in Settings, under Tasks and checks.</p>
+      <div className="ui-actions"><button className="button secondary small" onClick={() => openSettings('tasks')}><Settings2 size={16} aria-hidden="true" />Open Settings</button></div></div>}
     {error && <p className="error-message" role="alert">{error}</p>}
     <div className="ui-actions tr-project-actions">
       {usable && desktop && <button className="button secondary small" aria-expanded={settings} onClick={() => setSettings(!settings)}><Settings2 size={16} aria-hidden="true" />Project settings</button>}

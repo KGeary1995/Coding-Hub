@@ -1,5 +1,14 @@
 ## What's new
 
+1.65.0 brings a new Settings: Agent setup and Settings are one place, every change saves at once, and it fits every screen.
+
+- **One Settings.** Agent setup and Settings are now one area, opened from **Settings** in the top bar, with one list on the left in three groups: your agents (Agents, Accounts, Memory and rules, Tools, Tasks and checks), Trace (Phone and computers, Alerts and budget, Appearance and keyboard, Starting and quitting) and this computer (Updates and support, Backup and data). **Find a setting** searches all of it, narrows the list and marks what matches. Links from elsewhere in Trace still land in the right place.
+- **Your agents in one place.** Agents opens on a card for each agent (Claude Code, Codex, Gemini CLI, and ones you added such as Hermes) with its switch, sign-in, running channels, plan limits and version. Each card leads to that agent's own page: its account, today's use, its profiles and what it may do. The two separate "Agents" pages are gone; adding an agent is in the same section.
+- **Every change saves at once.** There's no Save button any more: each setting says **Saved** beside itself, and the panel at the side lists what you changed while Settings was open, with **Undo**. A setting that needs Trace to restart says so until you do. Switches are now sliding switches.
+- **Fits every screen.** A readable column with labels beside their switches; wide screens use two or three columns and a help panel that explains the setting you point at; small screens fold the list into a menu.
+- **Fixed: a full shared-memory project** (5,000 notes) can always be tidied: resolving open items frees room, and the Memory page and agents can still see and resolve its open items.
+- **Prices:** GPT-5.6 Sol is now $5 / $30 per million input / output tokens (its offer price ended 30 November).
+
 1.64.0 lets your linked computers start, restart and update Trace on each other, and Mac updates now keep your channels running.
 
 - **Start, restart and update Trace on another computer.** On a linked computer's tab, **Start** opens Trace there even when it's closed, **Restart** quits and reopens it, and **Update** installs the latest version. It works both ways between Windows and a Mac. Start works through a small service that runs from sign-in (on Windows, the screen service; on a Mac, new in this release, so the Mac needs to run 1.64.0 once with a computer linked). Only your linked computers can do this; phones can't. Channels kept running in the background keep running through a restart or update, and Trace comes back the way it was, hidden in the tray if its window wasn't showing.

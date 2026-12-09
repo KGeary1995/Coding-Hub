@@ -85,7 +85,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // Account login works before selecting a project; fixture output is never saved as a coding run.
     await openView(page, 'Accounts & connections');
     await page.waitForFunction(() => document.querySelectorAll('.account-card button.button.primary:not(:disabled)').length >= 2);
-    await page.getByRole('heading', { name: 'Accounts & connections', exact: true }).waitFor();
+    await page.locator('#settings-section-title').filter({ hasText: /^Accounts$/ }).waitFor();
     const initialAccounts = await page.evaluate(() => window.codingHub.accounts({ action: 'status' }));
     assert.equal(initialAccounts.ok, true); assert.equal(initialAccounts.value.find((item) => item.provider === 'claude').state, 'not-authenticated');
     for (const provider of ['claude', 'codex']) {
@@ -325,27 +325,28 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.keyboard.press('Control+Shift+P');
     await page.getByLabel('Search commands', { exact: true }).fill('settings');
     await page.keyboard.press('Enter');
-    await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
+    await page.locator('.tr-settings').waitFor();
     // Settings shows one section at a time: each card is looked for in its section.
-    await page.getByRole('tab', { name: 'Updates and support', exact: true }).click(); await page.getByRole('heading', { name: 'Application updates', exact: true }).waitFor();
+    await openSettings(page, 'Updates and support', false); await page.getByRole('heading', { name: 'Application updates', exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.codingHub.updates({ action: 'status' }))).value.phase, 'disabled');
-    // Model pricing and the other advanced settings show with Settings → Show advanced tools (simple mode, 1.38.0).
+    // Model pricing and the other advanced settings show with Show advanced tools (simple mode, 1.38.0).
     await showAdvanced(page);
     assert.equal((await page.evaluate(() => window.codingHub.updates({ action: 'check' }))).error.code, 'UPDATES_DISABLED');
     assert.equal((await page.evaluate(() => window.codingHub.updates({ action: 'check', url: 'https://untrusted.invalid' }))).error.code, 'INVALID_UPDATE_REQUEST');
-    await page.getByRole('tab', { name: 'Alerts and budget', exact: true }).click();
+    // Every setting saves as it is changed (1.65): your own rate once the table is left with the row filled in.
+    await openSettings(page, 'Alerts and budget', false);
     await page.getByRole('button', { name: 'Add my own rate', exact: true }).click();
     await page.getByLabel('Rate model 1', { exact: true }).fill('fixture-model');
     await page.getByLabel('input price 1', { exact: true }).fill('2');
     await page.getByLabel('output price 1', { exact: true }).fill('10');
     await page.getByLabel('cacheRead price 1', { exact: true }).fill('1');
     await page.getByLabel('cacheWrite price 1', { exact: true }).fill('2');
-    // A change made in one section is kept, unsaved, in the next: one Save preferences saves both.
-    await page.getByRole('tab', { name: 'Phone and computers', exact: true }).click(); await page.getByLabel('Local Drive folder', { exact: true }).fill(driveFolder);
-    await page.getByRole('checkbox', { name: 'Sync settings, rules, templates and usage between computers', exact: true }).check();
-    await page.getByText('Also in Alerts and budget.', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: 'Preferences saved locally.' }).waitFor();
+    await page.locator('#settings-section-title').focus();
+    await waitForPage(page, async () => (await window.codingHub.hub({ action: 'preferences' })).value.prices.some((rate) => rate.model === 'fixture-model'), undefined, 'Your own rate was not saved when the table was left.');
+    await openSettings(page, 'Phone and computers', false); const folderField = page.getByLabel('Local Drive folder', { exact: true }); await folderField.fill(driveFolder); await folderField.press('Enter');
+    await waitForPage(page, async (folder) => (await window.codingHub.hub({ action: 'preferences' })).value.driveDirectory === folder, driveFolder, 'The Local Drive folder was not saved on Enter.');
+    await page.getByRole('switch', { name: 'Sync settings, rules, templates and usage between computers', exact: true }).click();
+    await page.locator('.tr-setting').filter({ hasText: 'Sync settings, rules, templates and usage between computers' }).getByText('Saved', { exact: true }).waitFor();
     // Sync between computers publishes this computer's settings to the Drive folder and shows the card as on.
     await page.locator('.device-sync .storage-status').filter({ hasText: 'On' }).waitFor();
     const syncedSettings = JSON.parse(await readFile(path.join(driveFolder, 'AI-Coding-Hub-Sync', 'settings.json'), 'utf8'));
@@ -388,8 +389,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'Enable memory for both CLIs', exact: false }).click();
     await page.getByRole('button', { name: 'Install local memory server', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Memory configured for both CLIs.' }).waitFor();
+    // MCP servers and Skills & plugins are both on Settings → Tools (1.65), each reading the configuration as it opens:
+    // a server is disabled from what its panel read, with no Refresh first, although the other panel read after it (each
+    // read used to void the other's handles, so this failed with "Refresh configuration before editing").
     await openView(page, 'MCP servers');
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.server-card').length === 2);
     await page.locator('.server-card').first().getByRole('button', { name: 'Disable', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Configuration saved' }).waitFor();
@@ -397,7 +400,6 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(inventory.ok, true);
     assert.equal(inventory.value.servers.filter((s) => !s.enabled).length, 1);
     await openView(page, 'Skills & plugins');
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.extension-row').length >= 2);
     // By name: rows from the CLIs' own folders (and a developer's ~/.agents skills) come before the project's.
     await page.locator('.extension-row').filter({ has: page.locator('strong', { hasText: /^CLAUDE\.md$/ }) }).filter({ hasText: 'memory · project' }).first().click();
@@ -568,10 +570,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await restored.getByRole('button', { name: 'Start channel', exact: true }).count(), 3);
     await restored.keyboard.press('F1');
     await restored.getByRole('heading', { name: 'Help & AI guide', exact: true }).waitFor();
-    await openSettings(restored, 'General');
+    await openSettings(restored, 'Appearance and keyboard');
     await restored.getByLabel('Interface scale', { exact: true }).selectOption('110');
     await restored.getByLabel('Information density', { exact: true }).selectOption('compact');
-    await restored.getByLabel('Higher contrast', { exact: true }).check();
+    await restored.getByRole('switch', { name: 'Higher contrast', exact: true }).click();
     assert.equal(await restored.evaluate(() => document.documentElement.dataset.density), 'compact');
     assert.equal(await restored.evaluate(() => document.documentElement.dataset.contrast), 'high');
     await restored.getByLabel('Interface scale', { exact: true }).selectOption('100');

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SwitchField } from './Switch';
 import { CircleAlert, Download, ExternalLink, RefreshCw } from 'lucide-react';
 import type { UpdatePhase, UpdateRequest, UpdateStatus } from '../../shared/updates';
 
@@ -38,9 +39,9 @@ export function UpdatesPanel() {
     {(status || !error) && <p role="status" className={status?.phase === 'error' ? 'ui-banner danger' : undefined}>{status?.phase === 'error' && <CircleAlert aria-hidden="true" />}<span>{status?.message ?? (window.codingHub ? 'Checking how this copy is updated…' : 'Update controls are available in the desktop app.')}</span></p>}
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
     {!disabled && <>
-      <label className="ui-check"><input type="checkbox" checked={status!.automaticChecks} disabled={working} onChange={(event) => void run({ action: 'automatic', enabled: event.target.checked })} />Automatically check for and download stable releases</label>
+      <SwitchField checked={status!.automaticChecks} disabled={working} onChange={(on) => void run({ action: 'automatic', enabled: on })}>Automatically check for and download stable releases</SwitchField>
       <p className="ui-hint">Checks contact GitHub every four hours, without your files or channels.</p>
-      <label className="ui-check"><input type="checkbox" checked={status!.installOnQuit} disabled={working} onChange={(event) => void run({ action: 'install-on-quit', enabled: event.target.checked })} />Install a downloaded update when Trace quits</label>
+      <SwitchField checked={status!.installOnQuit} disabled={working} onChange={(on) => void run({ action: 'install-on-quit', enabled: on })}>Install a downloaded update when Trace quits</SwitchField>
       {status?.lastChecked && <small className="ui-hint">Last check: {new Date(status.lastChecked).toLocaleString()}</small>}
       {status?.phase === 'downloading' && <progress className="ui-meter accent" aria-label="Update download progress" max={100} value={status.progress ?? undefined} />}
     </>}

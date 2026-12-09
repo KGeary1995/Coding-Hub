@@ -1,76 +1,88 @@
 import type { HubPreferences } from './hub';
 
 /**
- * Settings shows one section at a time, grouped by what a person wants to do, the everyday ones first (until 1.57.1 it
- * was one long page of eight sections). `fields`: the saved preferences a section edits, so the Save bar can say where
- * unsaved changes are.
+ * Settings: one area for every setting, Agent setup's pages included (until 1.65 two lists and a menu), in three groups,
+ * one section at a time. `fields`: the saved preferences a section edits (each in one section; the phone draws its
+ * settings under the same sections). Every setting saves as soon as it is changed, so there is no Save bar.
  */
+export const SETTINGS_GROUPS = ['Agents', 'Trace', 'This computer'] as const;
 export const SETTINGS_SECTIONS = [
-  { id: 'general', title: 'General', about: 'How Trace looks, and what it does when it opens and closes.', fields: ['terminalFontSize', 'terminalFontFit', 'terminalWebGL', 'closeToTray', 'openAtLogin', 'quitWarning', 'backgroundRunner', 'chatsInRunner', 'resumeOnStart'] },
-  { id: 'agents', title: 'Agents', about: 'What agents may do by themselves, and the tools Trace gives them.', fields: ['useClaude', 'useCodex', 'useGemini', 'safeActions', 'suggestReplies', 'suggestRepliesOthers', 'autoChecks', 'worktreeSetup', 'taskPullRequests', 'watchPullRequests', 'autoCleanup', 'taskTools', 'channelTools', 'automaticMemory'] },
-  { id: 'alerts', title: 'Alerts and budget', about: 'When Trace tells you something, and how much you want to spend in a day.', fields: ['alerts', 'dailyTokens', 'dailyCost', 'limitWarning', 'prices'] },
-  { id: 'devices', title: 'Phone and computers', about: 'Use Trace from your phone, and share settings and channels between your computers.', fields: ['driveDirectory', 'folderId', 'syncDevices'] },
-  { id: 'data', title: 'Backup and data', about: 'Copies of what Trace keeps on this computer, and where it keeps it.', fields: [] },
-  { id: 'about', title: 'Updates and support', about: 'This copy of Trace: its version, its updates, and reports for when something goes wrong.', fields: [] },
-] as const satisfies readonly { id: string; title: string; about: string; fields: readonly (keyof HubPreferences)[] }[];
+  { id: 'agents', group: 'Agents', title: 'Agents', about: 'The coding agents your channels run, and what they may do by themselves.', fields: ['useClaude', 'useCodex', 'useGemini', 'safeActions', 'suggestReplies', 'suggestRepliesOthers', 'taskTools', 'channelTools'] },
+  { id: 'accounts', group: 'Agents', title: 'Accounts', about: 'Sign in to the CLIs, and choose a Claude account for each channel.', fields: [] },
+  { id: 'memory', group: 'Agents', title: 'Memory and rules', about: 'What every agent remembers between channels, and the instructions they all follow.', fields: ['automaticMemory'] },
+  { id: 'tools', group: 'Agents', title: 'Tools', about: 'MCP servers, skills, plugins, VS Code and event hooks: what your agents can reach.', fields: [] },
+  { id: 'tasks', group: 'Agents', title: 'Tasks and checks', about: 'Checks after each turn, pull requests, and tidying up when work is merged.', fields: ['autoChecks', 'worktreeSetup', 'taskPullRequests', 'watchPullRequests', 'autoCleanup'] },
+  { id: 'devices', group: 'Trace', title: 'Phone and computers', about: 'Use Trace from your phone, and share settings and channels between your computers.', fields: ['driveDirectory', 'folderId', 'syncDevices'] },
+  { id: 'alerts', group: 'Trace', title: 'Alerts and budget', about: 'When Trace tells you something, and how much you want to spend in a day.', fields: ['alerts', 'dailyTokens', 'dailyCost', 'limitWarning', 'prices'] },
+  { id: 'appearance', group: 'Trace', title: 'Appearance and keyboard', about: 'How big Trace draws, its terminals, its keys, and how much it shows.', fields: ['terminalFontSize', 'terminalFontFit', 'terminalWebGL', 'advancedTools'] },
+  { id: 'starting', group: 'Trace', title: 'Starting and quitting', about: 'What Trace does when it opens, when its window closes, and when it quits.', fields: ['closeToTray', 'openAtLogin', 'quitWarning', 'backgroundRunner', 'chatsInRunner', 'resumeOnStart'] },
+  { id: 'about', group: 'This computer', title: 'Updates and support', about: 'This copy of Trace: its version, its updates, and reports for when something goes wrong.', fields: [] },
+  { id: 'data', group: 'This computer', title: 'Backup and data', about: 'Copies of what Trace keeps on this computer, and where it keeps it.', fields: [] },
+] as const satisfies readonly { id: string; group: (typeof SETTINGS_GROUPS)[number]; title: string; about: string; fields: readonly (keyof HubPreferences)[] }[];
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 /**
  * One line of "Find a setting". `name` is the setting's own words on screen: the start of its label or its card's
- * heading, which is how the page finds it to jump to (`at` where the words to look for differ from the name shown).
- * `words`: what else a person may type for it. No `section`: it is on every section (the switch beside the tabs).
+ * heading, which is how the page finds it to mark (`at` where the words to look for differ from the name shown).
+ * `words`: what else a person may type for it. `advanced`: shown only with Show advanced tools.
  */
-export interface SettingEntry { name: string; section?: SettingsSectionId; words?: string; at?: string; advanced?: true }
+export interface SettingEntry { name: string; section: SettingsSectionId; words?: string; at?: string; advanced?: true }
 export const SETTINGS_INDEX: SettingEntry[] = [
-  { name: 'Show advanced tools', words: 'simple mode hidden more settings coaching verification memory rules mcp' },
-  { section: 'general', name: 'Interface scale', words: 'zoom size bigger smaller display text theme appearance look' },
-  { section: 'general', name: 'Information density', words: 'compact comfortable spacing display theme appearance look' },
-  { section: 'general', name: 'Higher contrast', words: 'accessibility colour color display theme dark appearance look' },
-  { section: 'general', name: 'Keyboard shortcuts', at: 'Display and keyboard', words: 'keys hotkeys' },
-  { section: 'general', name: 'Terminal font size', words: 'text size letters' },
-  { section: 'general', name: 'Smaller on a laptop\'s screen', words: 'terminal font size' },
-  { section: 'general', name: 'Enable terminal WebGL acceleration', words: 'gpu graphics rendering', advanced: true },
-  { section: 'general', name: 'Keep running when the window is closed', words: 'tray menu bar background close hide' },
-  { section: 'general', name: 'Open Trace when you sign in', words: 'startup start login boot autostart' },
-  { section: 'general', name: 'Ask before quitting while other devices use this computer', words: 'quit exit warning confirm' },
-  { section: 'general', name: 'Keep channels running after Trace quits', words: 'background quit exit crash' },
-  { section: 'general', name: 'Keep chats running after Trace quits too', words: 'background quit exit crash chat' },
-  { section: 'general', name: 'Start channels again when Trace opens', words: 'resume restore restart conversations' },
-  { section: 'agents', name: 'Use Claude Code', words: 'engines switch off turn off hide disable unused subscription' },
-  { section: 'agents', name: 'Use Codex', words: 'engines switch off turn off hide disable unused subscription openai' },
-  { section: 'agents', name: 'Use Gemini CLI', words: 'engines switch off turn off hide disable unused subscription google agy' },
+  { section: 'agents', name: 'Use Claude Code', words: 'engines agents switch off turn off hide disable unused subscription' },
+  { section: 'agents', name: 'Use Codex', words: 'engines agents switch off turn off hide disable unused subscription openai' },
+  { section: 'agents', name: 'Use Gemini CLI', words: 'engines agents switch off turn off hide disable unused subscription google agy' },
   { section: 'agents', name: 'Let agents run safe commands without asking', words: 'permissions approvals prompts allow' },
   { section: 'agents', name: 'Suggest your next message after each reply', words: 'suggestions predicted prompt reply chat tab autocomplete' },
   { section: 'agents', name: 'Also in Codex and Gemini chats', words: 'suggestions predicted prompt reply small model cost' },
-  { section: 'agents', name: 'Check the project after each agent turn', words: 'tests typecheck automatic checks build' },
-  { section: 'agents', name: 'Set up new worktrees before their agent starts', words: 'install dependencies npm ci pnpm yarn bun node_modules lockfile' },
-  { section: 'agents', name: 'Open a pull request when a task is ready for review', words: 'github pr push commit branch' },
-  { section: 'agents', name: 'Watch each task\'s pull request', words: 'github pr checks ci review merge notify' },
-  { section: 'agents', name: 'Clean up finished work by itself', words: 'cleanup tidy worktree remove merged done archive' },
   { section: 'agents', name: 'Let agents read and update Tasks', words: 'task board tools' },
   { section: 'agents', name: 'Let agents see and message other channels', words: 'channel tools talk', advanced: true },
-  { section: 'agents', name: 'Automatic shared memory for every project', words: 'handoff notes remember' },
-  { section: 'agents', name: 'VS Code', words: 'editor extension visual studio code send' },
-  { section: 'agents', name: 'Event hooks', words: 'script program run notify sound webhook', advanced: true },
-  { section: 'agents', name: 'Local engines', words: 'claude codex gemini cli installed version detection', advanced: true },
-  { section: 'agents', name: 'Managed Git worktrees', words: 'branch worktree remove', advanced: true },
+  { section: 'agents', name: 'Add an agent', words: 'custom agents program aider goose hermes ready-made github definition' },
+  { section: 'accounts', name: 'Accounts & connections', words: 'sign in login connect cli github claude codex gemini credentials' },
+  { section: 'accounts', name: 'Claude account profiles', words: 'profiles several logins work personal' },
+  { section: 'memory', name: 'Automatic shared memory for every project', words: 'handoff notes remember' },
+  { section: 'memory', name: 'Shared memory notes', words: 'handoffs decisions open items project key drive install' },
+  { section: 'memory', name: 'Shared rules', words: 'instructions claude.md agents.md apply projects', advanced: true },
+  { section: 'tools', name: 'MCP servers', words: 'mcp connectors stdio http server', advanced: true },
+  { section: 'tools', name: 'Skills & plugins', words: 'skills extensions plugins trace plugins hooks install github' },
+  { section: 'tools', name: 'VS Code', words: 'editor extension visual studio code send' },
+  { section: 'tools', name: 'Event hooks', words: 'script program run notify sound webhook', advanced: true },
+  { section: 'tasks', name: 'Check the project after each agent turn', words: 'tests typecheck automatic checks build' },
+  { section: 'tasks', name: 'Set up new worktrees before their agent starts', words: 'install dependencies npm ci pnpm yarn bun node_modules lockfile' },
+  { section: 'tasks', name: 'Open a pull request when a task is ready for review', words: 'github pr push commit branch' },
+  { section: 'tasks', name: 'Watch each task\'s pull request', words: 'github pr checks ci review merge notify' },
+  { section: 'tasks', name: 'Clean up finished work by itself', words: 'cleanup tidy worktree remove merged done archive' },
+  { section: 'tasks', name: 'Managed Git worktrees', words: 'branch worktree remove', advanced: true },
+  { section: 'devices', name: 'Phone access', words: 'mobile iphone android pair qr code tailscale remote' },
+  { section: 'devices', name: 'Other computers', words: 'link mac pc laptop remote share this screen screen sharing administrator' },
+  { section: 'devices', name: 'Sync between computers', words: 'google drive sync now status' },
+  { section: 'devices', name: 'Sync settings, rules, templates and usage between computers', words: 'google drive' },
+  { section: 'devices', name: 'Local Drive folder', words: 'google drive choose folder memory sync' },
+  { section: 'devices', name: 'Drive folder ID', words: 'google drive', advanced: true },
   { section: 'alerts', name: 'Desktop notifications', words: 'alerts notify needs you' },
   { section: 'alerts', name: 'Daily token budget', words: 'limit usage spend' },
   { section: 'alerts', name: 'Daily cost budget in USD', words: 'money dollars limit spend price' },
   { section: 'alerts', name: 'Warn at this share of a budget or plan limit (%)', words: 'warning percent alert' },
   { section: 'alerts', name: 'Model pricing', words: 'rates price cost per million tokens', advanced: true },
-  { section: 'devices', name: 'Phone access', words: 'mobile iphone android pair qr code tailscale remote' },
-  { section: 'devices', name: 'Local Drive folder', words: 'google drive choose folder memory sync' },
-  { section: 'devices', name: 'Drive folder ID', words: 'google drive' },
-  { section: 'devices', name: 'Sync settings, rules, templates and usage between computers', words: 'google drive' },
-  { section: 'devices', name: 'Sync between computers', words: 'google drive sync now status' },
-  { section: 'devices', name: 'Other computers', words: 'link mac pc laptop remote share this screen screen sharing administrator' },
-  { section: 'data', name: 'Local backup and recovery', words: 'backups restore export import copy' },
-  { section: 'data', name: 'Local storage', words: 'database sqlite logs session output retention where data folder' },
+  { section: 'appearance', name: 'Interface scale', words: 'zoom size bigger smaller display text theme appearance look' },
+  { section: 'appearance', name: 'Information density', words: 'compact comfortable spacing display theme appearance look' },
+  { section: 'appearance', name: 'Higher contrast', words: 'accessibility colour color display theme dark appearance look' },
+  { section: 'appearance', name: 'Show advanced tools', words: 'simple mode hidden more settings coaching verification memory rules mcp' },
+  { section: 'appearance', name: 'Keyboard shortcuts', at: 'Display and keyboard', words: 'keys hotkeys' },
+  { section: 'appearance', name: 'Terminal font size', words: 'text size letters' },
+  { section: 'appearance', name: 'Smaller on a laptop\'s screen', words: 'terminal font size' },
+  { section: 'appearance', name: 'Enable terminal WebGL acceleration', words: 'gpu graphics rendering', advanced: true },
+  { section: 'starting', name: 'Keep running when the window is closed', words: 'tray menu bar background close hide' },
+  { section: 'starting', name: 'Open Trace when you sign in', words: 'startup start login boot autostart' },
+  { section: 'starting', name: 'Ask before quitting while other devices use this computer', words: 'quit exit warning confirm' },
+  { section: 'starting', name: 'Keep channels running after Trace quits', words: 'background quit exit crash' },
+  { section: 'starting', name: 'Keep chats running after Trace quits too', words: 'background quit exit crash chat' },
+  { section: 'starting', name: 'Start channels again when Trace opens', words: 'resume restore restart conversations' },
   { section: 'about', name: 'Application updates', words: 'updates version upgrade download automatic install new release' },
   { section: 'about', name: 'Running application', words: 'version executable folder edition about' },
   { section: 'about', name: 'Application stability & crash diagnostics', words: 'crashes stalls freeze hang lifecycle' },
   { section: 'about', name: 'Export a support report', words: 'diagnostic help problem' },
   { section: 'about', name: 'Release integrity', words: 'signature publisher signed installer' },
+  { section: 'data', name: 'Local backup and recovery', words: 'backups restore export import copy' },
+  { section: 'data', name: 'Local storage', words: 'database sqlite logs session output retention where data folder' },
 ];
 /**
  * The settings a search finds, from every section: those with every typed word in their name, their other words or

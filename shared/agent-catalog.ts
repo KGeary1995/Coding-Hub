@@ -2,7 +2,7 @@ import type { AgentDefinition } from './agent-definition';
 import { HERMES_MODEL_ARG } from './hermes';
 
 /**
- * Ready-made agents (Agent setup → Agents → Ready-made; docs/custom-agents.md): definitions Trace ships for agents it was
+ * Ready-made agents (Settings → Agents → Add an agent → Ready-made; docs/custom-agents.md): definitions Trace ships for agents it was
  * checked against, so one click adds one. Saving still shows the native confirmation that names the exact command, as for
  * any definition, and the host finds the program (`CustomAgents.addReady`).
  */

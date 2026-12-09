@@ -125,17 +125,31 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const help = page.getByRole('button', { name: 'Help: verification profiles', exact: true }); await help.focus(); await page.keyboard.press('Enter');
     await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor(); assert.equal(await help.getAttribute('aria-expanded'), 'true');
     await page.keyboard.press('Escape'); await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor({ state: 'detached' });
-    // Settings says when the form holds changes not saved yet, and Discard puts them back (1.31.5).
-    await openSettings(page, 'General'); const font = page.getByLabel('Terminal font size', { exact: true }); const fontBefore = await font.inputValue();
-    assert.equal(await page.getByText('Unsaved changes', { exact: true }).count(), 0); await font.fill(String(Number(fontBefore) + 1));
-    await page.getByText('Unsaved changes', { exact: true }).waitFor(); await page.getByRole('button', { name: 'Discard', exact: true }).click();
-    await page.getByText('Unsaved changes', { exact: true }).waitFor({ state: 'detached' }); assert.equal(await font.inputValue(), fontBefore);
-    // Find a setting lists what matches what is typed, from every section, and Enter goes to the first: its section opens,
-    // and so does a folded part (crash diagnostics reads its report when opened). Escape clears the field.
-    const find = page.getByLabel('Find a setting', { exact: true }); await find.fill('theme'); assert.deepEqual(await page.locator('#settings-found .ui-row strong').allTextContents(), ['Interface scale', 'Information density', 'Higher contrast']);
-    await page.keyboard.press('Escape'); assert.equal(await find.inputValue(), ''); await page.getByRole('tabpanel', { name: 'General', exact: true }).waitFor();
-    await find.fill('crash'); await page.locator('#settings-found .ui-row').filter({ hasText: 'Application stability & crash diagnostics' }).waitFor(); await page.keyboard.press('Enter');
-    await page.getByRole('tabpanel', { name: 'Updates and support', exact: true }).waitFor(); await page.getByLabel('Application lifecycle report', { exact: true }).waitFor(); assert.equal(await find.inputValue(), '');
+    // Settings (1.65): a setting saves as soon as it is changed and says Saved beside itself; a field saves when it is left
+    // or Enter is pressed, says beside itself what is wrong, and Escape puts the saved value back; Undo, beside the
+    // section, puts a change back. There is no Save bar.
+    await openSettings(page, 'Appearance and keyboard'); const font = page.getByLabel('Terminal font size', { exact: true }); const fontBefore = await font.inputValue(); const fontId = await font.getAttribute('id');
+    const fontIs = (value) => page.waitForFunction(([id, wanted]) => document.getElementById(id)?.value === wanted, [fontId, value]);
+    assert.equal(await page.getByRole('button', { name: 'Save preferences' }).count(), 0);
+    await font.fill('99'); await font.press('Enter'); await page.getByRole('alert').filter({ hasText: 'Type a number from 10 to 22.' }).waitFor();
+    await font.press('Escape'); await fontIs(fontBefore); await page.getByRole('alert').filter({ hasText: 'Type a number from 10 to 22.' }).waitFor({ state: 'detached' });
+    await font.fill(String(Number(fontBefore) + 1)); await font.press('Enter');
+    await page.locator('.tr-setting').filter({ has: font }).getByText('Saved', { exact: true }).waitFor();
+    assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'preferences' }))).value.terminalFontSize, Number(fontBefore) + 1);
+    await page.getByRole('button', { name: 'Undo Terminal font size', exact: true }).click(); await fontIs(fontBefore);
+    // A switch is a switch: Space presses it, it is read as on or off, and it saves at once.
+    const fit = page.getByRole('switch', { name: "Smaller on a laptop's screen", exact: true }); const fitBefore = await fit.getAttribute('aria-checked');
+    await fit.focus(); await page.keyboard.press('Space'); await page.waitForFunction(([id, was]) => document.getElementById(id)?.getAttribute('aria-checked') !== was, [await fit.getAttribute('id'), fitBefore]);
+    await page.getByRole('button', { name: "Undo Smaller on a laptop's screen", exact: true }).click(); await page.waitForFunction(([id, was]) => document.getElementById(id)?.getAttribute('aria-checked') === was, [await fit.getAttribute('id'), fitBefore]);
+    // Find a setting keeps the sections that hold a match, with how many, and marks them; Enter goes to the first match
+    // (crash diagnostics: its summary, which opens it). Escape clears the field. Agent setup's pages are found too.
+    const find = page.getByLabel('Find a setting', { exact: true }); await find.fill('theme');
+    assert.deepEqual(await page.locator('#settings-sections .tr-settings-name').allTextContents(), ['Appearance and keyboard']);
+    assert.equal(await page.locator('#settings-sections .ui-count').textContent(), '3'); await page.locator('.tr-hit').first().waitFor();
+    await page.keyboard.press('Escape'); assert.equal(await find.inputValue(), ''); assert.equal(await page.locator('#settings-sections .tr-settings-name').count(), 11);
+    await find.fill('connectors'); await page.locator('#settings-section-title').filter({ hasText: /^Tools$/ }).waitFor();
+    await find.fill('crash diagnostics'); await page.locator('#settings-section-title').filter({ hasText: /^Updates and support$/ }).waitFor(); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
+    await page.getByLabel('Application lifecycle report', { exact: true }).waitFor(); await find.fill('');
     // Higher contrast keeps a focused field's accent border and an error's colour, and compact density leaves the cards
     // drawn edge to edge without padding (1.31.1: a rule for each outweighed them).
     // Search loads when first opened: the field is waited for before it is measured (a slower machine had none yet).

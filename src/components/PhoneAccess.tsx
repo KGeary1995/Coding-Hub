@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SwitchField } from './Switch';
 import qrcode from 'qrcode-generator';
 import { CircleAlert, Smartphone, X } from 'lucide-react';
 import type { RemoteRequest, RemoteStatus, ServeProblem } from '../../shared/remote';
@@ -74,7 +75,7 @@ export function PhoneAccessCard() {
     {head(!status.enabled ? 'Off' : ready ? 'Ready' : status.listening ? 'Needs Tailscale' : 'Not running', tone)}
     <p>Read and type into your channels from your phone, answer approvals, and get alerts.</p>
     <p className="ui-hint ui-help-line">Phones connect through Tailscale, your private network; nothing is opened to the internet.<HelpTip label="Help: how a phone connects" text="Tailscale is a private network for your own devices. Each phone must also be paired here, and can be removed at any time." /></p>
-    <label className="ui-check"><input type="checkbox" checked={status.enabled} disabled={busy} onChange={(event) => { const enabled = event.target.checked; setStatus({ ...status, enabled }); void run({ action: 'remote-enable', enabled }); }} />Allow paired phones to read and type into channels</label>
+    <SwitchField checked={status.enabled} disabled={busy} onChange={(on) => { const enabled = on; setStatus({ ...status, enabled }); void run({ action: 'remote-enable', enabled }); }}>Allow paired phones to read and type into channels</SwitchField>
     {status.error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{status.error}</span></p>}
     {status.enabled && <>
       <ol className="phone-steps">
@@ -102,7 +103,7 @@ export function PhoneAccessCard() {
       {phones.length > 0 && <ul className="ui-list phone-devices" aria-label="Paired phones">{phones.map((device) => <li key={device.id} className="ui-row">
         <div className="ui-row-main"><strong>{device.name}</strong><small>Paired {new Date(device.createdAt).toLocaleDateString()} · {device.lastSeen ? `last used ${new Date(device.lastSeen).toLocaleString()}` : 'not used yet'} · {device.notifications ? 'alerts on' : 'alerts off'}</small></div>
         <div className="ui-actions">{device.notifications && <button className="button secondary small" disabled={busy} onClick={() => void run({ action: 'remote-test-alert', id: device.id })}>Send test alert</button>}<button className="button danger small" aria-label={`Remove ${device.name}`} disabled={busy} onClick={() => void run({ action: 'remote-revoke', id: device.id })}><X size={16} />Remove</button></div>
-        <label className="ui-check"><input type="checkbox" checked={device.canRun} disabled={busy} onChange={(event) => void run({ action: 'remote-can-run', id: device.id, canRun: event.target.checked })} />Can start and stop agents</label>
+        <SwitchField checked={device.canRun} disabled={busy} onChange={(on) => void run({ action: 'remote-can-run', id: device.id, canRun: on })}>Can start and stop agents</SwitchField>
       </li>)}</ul>}
       {/* Said once under the list, not in every phone's row: it is the same for each. */}
       {phones.length > 0 && <><div><p className="ui-hint">Any paired phone can type into channels and answer approvals. Remove locks it out at once.</p>

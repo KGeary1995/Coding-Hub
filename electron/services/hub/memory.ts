@@ -6,7 +6,7 @@ import type { MemoryNote } from '../../../shared/hub';
 import { HubError } from '../cli/engine-adapter';
 import { readConfig, updateConfig } from './config';
 import { keepBackup } from './file-backups';
-import { isItemNote } from '../../../shared/memory-items';
+import { decisions, DECISION_PREFIX, isItemNote, OPEN_PREFIX, openItems } from '../../../shared/memory-items';
 
 /** Notes a project keeps listed; past it, the oldest handoffs move to its archive folder. */
 export const MAX_NOTES = 5000;
@@ -22,6 +22,19 @@ const newestFirst = (a: MemoryNote, b: MemoryNote) => b.createdAt.localeCompare(
 /** A note file's text as the note `id` of `project`, or null when list() would leave it out. */
 function parseNote(text: string, project: string, id: string): MemoryNote | null { try { const note = noteSchema.parse(JSON.parse(text)); return note.project === project && note.id === id ? note : null; } catch { return null; } }
 async function readNote(file: string, project: string, id: string): Promise<MemoryNote | null> { try { if ((await fs.promises.stat(file)).size > MAX_NOTE_BYTES) return null; return parseNote(await fs.promises.readFile(file, 'utf8'), project, id); } catch { return null; } }
+/** The open items and decisions in effect among `notes`, by id. */
+const inEffect = (notes: MemoryNote[]) => new Set([...openItems(notes), ...decisions(notes)].map((item) => item.id));
+/**
+ * The notes that can move to the archive, newest first: all but the open items and decisions in effect and the notes
+ * that close one still listed (moved first, the item would open again). A resolved item moves, and then its resolution,
+ * so resolving open items makes room in a full project.
+ */
+function movable(notes: MemoryNote[]): MemoryNote[] {
+  const held = inEffect(notes); const listed = new Map(notes.map((note) => [note.id, note]));
+  return notes.filter((note) => { const closed = note.supersedes === undefined ? undefined : listed.get(note.supersedes); return !held.has(note.id) && !(closed && (closed.title.startsWith(OPEN_PREFIX) || closed.title.startsWith(DECISION_PREFIX))); });
+}
+/** An open item, decision or note that closes one, or any note replacing another: what openItems() and decisions() read. */
+const itemOrRevision = (note: MemoryNote) => isItemNote(note) || note.supersedes !== undefined;
 export class MemoryService {
   /** `limit`: notes a project keeps listed (MAX_NOTES; smaller in tests). */
   constructor(readonly root: string, private readonly limit = MAX_NOTES) { fs.mkdirSync(root, { recursive: true, mode: 0o700 }); this.checkRoot(); }
@@ -91,23 +104,34 @@ export class MemoryService {
     return notes;
   }
   /**
-   * Room for `count` more notes in a full project: the oldest handoffs or summaries (never an open item or decision, which
-   * stay in effect until resolved or retired) move to the project's archive folder. Nothing is deleted. A project past
-   * its limit (another writer added a note while Drive sync copied some) is read anyway, so the next write brings it back.
+   * Room for `count` more notes in a full project: the oldest handoffs, summaries and closed items (never an open item or
+   * decision in effect) move to the project's archive folder. Nothing is deleted. A project past its limit (another
+   * writer added a note while Drive sync copied some) is read anyway, so the next write brings it back. A note that
+   * resolves an open item or retires a decision is written even without room, so a project full of them can be cleared:
+   * the id of its item, to move to the archive once the note is written, is returned.
    */
-  private makeRoom(project: string, dir: string, count: number) {
-    const oldest = this.read(project, false).filter((note) => !isItemNote(note)).slice(-count);
+  private makeRoom(project: string, dir: string, count: number, adding: MemoryNote): string | null {
+    const notes = this.read(project, Infinity); const oldest = movable(notes).slice(-count);
+    const closing = oldest.length < count && adding.supersedes !== undefined && inEffect(notes).has(adding.supersedes) ? adding.supersedes : null;
     // Checked before any move: a write refused anyway must not archive handoffs for nothing.
-    if (oldest.length < count) throw new HubError('MEMORY_LIMIT', this.fullMessage());
+    if (oldest.length < count && !closing) throw new HubError('MEMORY_LIMIT', this.fullMessage());
     fs.mkdirSync(path.join(dir, ARCHIVE), { recursive: true, mode: 0o700 });
     for (const note of oldest) fs.renameSync(path.join(dir, note.id + '.json'), path.join(dir, ARCHIVE, note.id + '.json'));
+    return closing;
   }
-  list(project: string): MemoryNote[] { return this.read(project, true); }
-  /** list(); `limited` false also reads a project past its limit, for making room in it. */
-  private read(project: string, limited: boolean): MemoryNote[] {
+  list(project: string): MemoryNote[] { return this.read(project, this.limit); }
+  /**
+   * The open items and decisions, the notes that close them and every other revision, newest first: read past the
+   * limit too (up to twice it), so the open items of a project too full to list can still be seen and resolved.
+   */
+  items(project: string): MemoryNote[] { return this.read(project, 2 * this.limit).filter(itemOrRevision); }
+  /** items(), without holding the process. */
+  async itemsLater(project: string): Promise<MemoryNote[]> { return (await this.readLater(project, 2 * this.limit)).filter(itemOrRevision); }
+  /** list(), reading up to `most` notes (Infinity: a project past its limit too, for making room in it). */
+  private read(project: string, most: number): MemoryNote[] {
     const dir = this.directory(project); if (!fs.existsSync(dir)) return [];
     const files = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && /^[0-9a-f-]{36}\.json$/.test(e.name));
-    if (limited && files.length > this.limit) throw new HubError('MEMORY_LIMIT', this.overMessage());
+    if (files.length > most) throw new HubError('MEMORY_LIMIT', this.overMessage());
     const notes: MemoryNote[] = [];
     // Invalid records are preserved, never executed. A file locked or archived since the listing is left out, as listLater does.
     for (const file of files) {
@@ -118,19 +142,19 @@ export class MemoryService {
     return notes.sort(newestFirst);
   }
   /** list(), without holding the process: the files are read a few dozen at a time. */
-  listLater(project: string): Promise<MemoryNote[]> { return this.readLater(project, true); }
-  private async readLater(project: string, limited: boolean): Promise<MemoryNote[]> {
+  listLater(project: string): Promise<MemoryNote[]> { return this.readLater(project, this.limit); }
+  private async readLater(project: string, most: number): Promise<MemoryNote[]> {
     const dir = await this.directoryLater(project); let entries: fs.Dirent[];
     try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
     const ids = entries.filter((e) => e.isFile() && NOTE_FILE.test(e.name)).map((e) => e.name.slice(0, -5));
-    if (limited && ids.length > this.limit) throw new HubError('MEMORY_LIMIT', this.overMessage());
+    if (ids.length > most) throw new HubError('MEMORY_LIMIT', this.overMessage());
     return [...(await this.notesLater(project, ids, 32)).values()].filter((note): note is MemoryNote => note !== null).sort(newestFirst);
   }
   import(input: unknown): boolean {
     const note = noteSchema.parse(input); const dir = this.directory(note.project); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     // Full: the oldest handoff moves to the archive (kept), so new notes, the automatic summaries among them, still land.
     const count = fs.existsSync(path.join(dir, note.id + '.json')) ? 0 : fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile() && NOTE_FILE.test(entry.name)).length;
-    if (count >= this.limit) this.makeRoom(note.project, dir, count - this.limit + 1);
+    const closing = count >= this.limit ? this.makeRoom(note.project, dir, count - this.limit + 1, note) : null;
     // Write a temporary file and rename it into place so a crash never leaves a truncated note behind
     // (a partial file would block Drive sync for that ID forever). Notes are immutable, so never replace one.
     const target = path.join(dir, note.id + '.json'); const temporary = path.join(dir, `.${randomUUID()}.tmp`);
@@ -138,6 +162,8 @@ export class MemoryService {
       if (fs.existsSync(target)) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
       try { fs.writeFileSync(temporary, JSON.stringify(note, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, target); }
       finally { try { fs.unlinkSync(temporary); } catch { /* Renamed. */ } }
+      // After the note that closes it, so an item never leaves the list still open. One that cannot move stays, closed.
+      if (closing) try { fs.renameSync(path.join(dir, closing + '.json'), path.join(dir, ARCHIVE, closing + '.json')); } catch { /* Kept in place. */ }
       return true;
     }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') { const original = this.note(note.project, note.id); if (original && JSON.stringify(original) === JSON.stringify(note)) return false; throw new HubError('MEMORY_CONFLICT', CONFLICT); } throw error; }
@@ -149,13 +175,15 @@ export class MemoryService {
    */
   async importLater(project: string, input: unknown[]): Promise<{ imported: number; failure: unknown }> {
     const dir = await this.directoryLater(project); await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
-    let imported = 0; let failure: unknown = null; const notes: MemoryNote[] = [];
+    let imported = 0; let failure: unknown = null; const notes: MemoryNote[] = []; let held: Promise<Set<string>> | null = null; const closed = new Set<string>();
     // Checked and normalised as import() does: these files land in the shared Drive folder too.
     for (const each of input) { const parsed = noteSchema.safeParse(each); if (!parsed.success) failure ??= new HubError('MEMORY_INVALID', 'A note was not copied because it is not a valid note. The other notes were copied.'); else if (parsed.data.project !== project) failure ??= new HubError('MEMORY_CONFLICT', CONFLICT); else notes.push(parsed.data as MemoryNote); }
     const listed = async () => new Set((await fs.promises.readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && NOTE_FILE.test(e.name)).map((e) => e.name.slice(0, -5)));
     let present = await listed(); const fresh = (some: MemoryNote[]) => some.filter((note) => !present.has(note.id)).length;
     /** Free places for `count` notes, after moving handoffs to the archive when there are too few. */
     const room = async (count: number) => { const free = this.limit - present.size; if (count <= free) return free; try { return free + await this.makeRoomLater(project, dir, count - free); } catch (error) { failure ??= error; return free; } };
+    /** Whether a note with no place resolves or retires an item in effect here: written all the same, as import() does. */
+    const closes = async (note: MemoryNote) => { const target = note.supersedes; if (target === undefined) return false; held ??= this.readLater(project, Infinity).then(inEffect, () => new Set<string>()); if (!(await held).has(target) || closed.has(target)) return false; closed.add(target); return true; };
     // Near the limit, another writer (a session summary, the memory server) can add a note while these are written:
     // count again before each batch. Far from it, a few such notes cannot pass the limit.
     const tight = present.size + fresh(notes) > this.limit - AT_ONCE;
@@ -165,8 +193,9 @@ export class MemoryService {
       if (tight) { present = await listed(); free = await room(fresh(batch)); }
       await Promise.all(batch.map(async (note) => {
         // A slot is taken before the first await, so notes written together never pass the limit.
-        if (!present.has(note.id) && slot++ >= free) { failure ??= new HubError('MEMORY_LIMIT', this.fullMessage()); return; }
-        try { if (await this.writeLater(dir, note)) imported++; } catch (error) { failure ??= error; }
+        const over = !present.has(note.id) && slot++ >= free;
+        if (over && !await closes(note)) { failure ??= new HubError('MEMORY_LIMIT', this.fullMessage()); return; }
+        try { if (await this.writeLater(dir, note)) { imported++; if (over) await this.archiveLater(dir, [note.supersedes!]).catch(() => { /* Kept in place, closed. */ }); } } catch (error) { failure ??= error; }
       }));
     }
     return { imported, failure };
@@ -181,11 +210,14 @@ export class MemoryService {
   }
   /** makeRoom() for `count` notes at once, without holding the process: how many handoffs moved to the archive. */
   private async makeRoomLater(project: string, dir: string, count: number): Promise<number> {
-    const oldest = (await this.readLater(project, false)).filter((note) => !isItemNote(note)).slice(-count);
+    const oldest = movable(await this.readLater(project, Infinity)).slice(-count);
     if (!oldest.length) throw new HubError('MEMORY_LIMIT', this.fullMessage());
-    await fs.promises.mkdir(path.join(dir, ARCHIVE), { recursive: true, mode: 0o700 });
-    for (const note of oldest) await fs.promises.rename(path.join(dir, note.id + '.json'), path.join(dir, ARCHIVE, note.id + '.json'));
+    await this.archiveLater(dir, oldest.map((note) => note.id));
     return oldest.length;
+  }
+  private async archiveLater(dir: string, ids: string[]) {
+    await fs.promises.mkdir(path.join(dir, ARCHIVE), { recursive: true, mode: 0o700 });
+    for (const id of ids) await fs.promises.rename(path.join(dir, id + '.json'), path.join(dir, ARCHIVE, id + '.json'));
   }
   /** Why a project past its limit is not read, and what brings it back: write() and import() make room in it. */
   private overMessage() { return `This project exceeds ${this.limit.toLocaleString('en-US')} notes, so Trace does not read them. Save a handoff to it: its oldest handoffs move to the archive and its notes show again.`; }

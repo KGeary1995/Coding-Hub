@@ -66,7 +66,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForFunction(()=>document.querySelectorAll('.budget-notice').length===1);
     // An event hook (1.33.1), added in Settings once confirmed, runs when a channel needs you, told which and why.
     const hookOut=path.join(root,'hook.txt');
-    await openSettings(page,'Agents');await page.getByLabel('Event hook event',{exact:true}).selectOption('needs-you');await page.getByLabel('Event hook program',{exact:true}).fill(process.execPath);
+    await openSettings(page,'Tools');await page.getByLabel('Event hook event',{exact:true}).selectOption('needs-you');await page.getByLabel('Event hook program',{exact:true}).fill(process.execPath);
     await page.getByLabel('Event hook arguments',{exact:true}).fill(['-e',`require('fs').writeFileSync(${JSON.stringify(hookOut)}, [process.env.TRACE_EVENT, process.env.TRACE_CHANNEL, process.env.TRACE_MESSAGE].join('|'))`].join('\n'));
     await page.getByRole('button',{name:'Add event hook',exact:true}).click();await page.locator('.event-hooks li').first().waitFor();
     await openView(page,'Workspace');await tile.locator('.xterm-helper-textarea').focus();await page.keyboard.type('need-approval');await page.keyboard.press('Enter');
@@ -102,7 +102,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     { const fetched=await wb(page,{action:'agent-fetch',repo:'owner/agent'}); assert.deepEqual([fetched.definition.id,fetched.problems,fetched.source.repo],['shared-agent',[],'owner/agent']); assert.deepEqual((await wb(page,{action:'agent-list'})).agents.map((agent)=>agent.id),['fixture-agent']); }
     // Its conversations to continue, as its resume.listArgs prints them (phase 2): IDs only, a header left out.
     assert.deepEqual((await wb(page,{action:'agent-conversations',id:'fixture-agent'})).map((item)=>item.id),['conv-1','conv-2']);
-    await openView(page,'Agents');await page.locator('.agents-panel .ui-row').filter({hasText:'Fixture agent'}).filter({hasText:'On'}).waitFor();await openView(page,'Workspace');
+    await openView(page,'Agents');await page.locator('.tr-agent-card').filter({hasText:'Fixture agent'}).locator('.ui-badge').filter({hasText:/^On$/}).waitFor();await openView(page,'Workspace');
     await addChannel(page,'Fixture agent');const agentTile=page.locator('.session-tile').filter({hasText:'Fixture agent'});await agentTile.getByRole('button',{name:'Start channel',exact:true}).click();
     await page.waitForFunction(()=>[...document.querySelectorAll('.session-tile')].some((tile)=>tile.textContent.includes('Fixture agent')&&(tile.querySelector('.xterm-rows')?.textContent.includes('AGENT READY')||tile.querySelector('.session-error'))));
     { const screen=await agentTile.locator('.xterm-rows').textContent(); const failed=await agentTile.locator('.session-error').allTextContents(); assert.match(screen,/AGENT READY MCP:coding-hub-memory(,trace-channels)? ARGS:--plain --mcp-config/,`custom agent start: ${screen} ${failed.join(' ')}`); }
@@ -116,7 +116,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // Phase 2: a custom agent that speaks ACP (scripts/fixtures/acp-agent.cjs) as a chat from + Channel, given Trace's MCP
     // servers in its protocol and run in its definition's mode for Allow edits; then a Round Table of two of its chats.
     await wb(page,{action:'agent-save',definition:{schema:1,id:'fixture-acp',name:'Fixture ACP',program:{command:path.resolve(__dirname,'fixtures/acp-agent.cjs')},version:{args:['--version']},acp:{args:[],modes:{ask:'read-only',edits:'edits',full:'yolo'}}}});
-    await openView(page,'Agents');await page.locator('.agents-panel .ui-row').filter({hasText:'Fixture ACP'}).filter({hasText:'On'}).waitFor();await openView(page,'Workspace');
+    await openView(page,'Agents');await page.locator('.tr-agent-card').filter({hasText:'Fixture ACP'}).locator('.ui-badge').filter({hasText:/^On$/}).waitFor();await openView(page,'Workspace');
     await addChannel(page,'Fixture ACP chat');const acpSession=await page.locator('.session-tile').filter({hasText:'Fixture ACP chat'}).getAttribute('data-session');const acpTile=page.locator(`.session-tile[data-session="${acpSession}"]`);await acpTile.getByRole('button',{name:'Start channel',exact:true}).click();
     const acpBox=acpTile.getByRole('textbox',{name:'Message to Fixture ACP',exact:true});await page.waitForFunction(()=>[...document.querySelectorAll('.session-tile textarea')].some((box)=>box.getAttribute('aria-label')==='Message to Fixture ACP'&&!box.disabled));
     await acpBox.fill('hello acp');await acpBox.press('Enter');

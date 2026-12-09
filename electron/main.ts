@@ -75,7 +75,7 @@ import { Drafts, type MessageDelivery } from './services/cli/drafts';
 import { EventHooks } from './services/workbench/event-hooks';
 import { AutoChecks } from './services/workbench/auto-checks';
 import { claudeLookOnlyRules, claudeMemoryRules, geminiSafeSettings, LOOK_ONLY_TOOLS, safeActionRules } from '../shared/safe-actions';
-import { TurnGate, TurnSnapshots } from './services/repository/turn-snapshots';
+import { heldInput as heldFailure, TurnGate, TurnSnapshots } from './services/repository/turn-snapshots';
 import { PreviewOffers } from './services/workbench/preview-offers';
 import { AppPreview } from './services/workbench/app-preview';
 import { EditorBridge, installVSCodeExtension, vscodeStatus } from './services/editor/editor-bridge';
@@ -336,11 +336,8 @@ const turnGate = new TurnGate({
   notStarted: (sessionId) => turnSnapshots.turnNotStarted(sessionId),
   problem: (kind) => hostHealth?.record(kind === 'slow' ? 'turn-snapshot-slow' : 'turn-snapshot-failed'),
 });
-/**
- * Keys that waited behind the turn gate: a failure there (the run ended meanwhile: STALE_SESSION) is still the sender's,
- * so the window or phone is not told they went in (and does not take them as an answer). Undefined when they went at once.
- */
-const heldInput = (held: void | Promise<void>) => held instanceof Promise ? held.catch((error: unknown) => { hostHealth?.record('held-input-failed'); throw error; }) : undefined;
+/** heldInput (turn-snapshots.ts), its failure kept in the health record. */
+const heldInput = (held: void | Promise<void>) => heldFailure(held, () => { hostHealth?.record('held-input-failed'); });
 /** Chat requests that start a turn. */
 const startsTurn = (request: unknown) => { const action = (request as { action?: unknown } | null)?.action; return action === 'send' || action === 'table-send'; };
 /** Passes an agent channel's start and turn ends to the automatic checks and Undo last turn, by its folder; a seat's turn counts only as its table's. */
@@ -1059,7 +1056,7 @@ function handle<T>(channel: string, operation: (owner: number, payload: unknown)
 /**
  * Close to the tray (1.34.0): closing the window hides Trace, and its channels, the phone and alerts keep running until
  * Quit in the tray (Windows) or menu bar (Mac) menu, or the app menu's Quit on a Mac. Before, closing the window stopped
- * every channel. Settings → Preferences → "Keep running when the window is closed" turns it off.
+ * every channel. Settings → Starting and quitting → "Keep running when the window is closed" turns it off.
  */
 let tray: Tray | null = null; let toldAboutTray = false;
 const closeToTray = () => { try { return hub?.preferences().closeToTray !== false; } catch { return true; } };
@@ -1610,7 +1607,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   screenShare = new ScreenShare(storageRoot, () => hub?.devices.machine.name ?? os.hostname(), runTailscale, testServicePort ?? undefined);
   // The smoke test starts its own service: this copy must not add a sign-in entry or a Tailscale path for it.
   // A service that runs but cannot capture is said at once, here and as a notification: nothing else would show it until someone tried Screen.
-  screenShare.onProblem = (message) => { hostHealth?.record('screen-capture-failed'); reportStorageError(message); desktopAlert({ title: 'Screen sharing is not working', body: message, target: { view: 'settings' } }, true); };
+  screenShare.onProblem = (message) => { hostHealth?.record('screen-capture-failed'); reportStorageError(message); desktopAlert({ title: 'Screen sharing is not working', body: message, target: { view: 'settings', section: 'devices' } }, true); };
   if (!testServicePort) { void screenShare.ensure().catch(() => hostHealth?.record('screen-service-start-failed')); screenShare.watch(); }
   // A Mac's start service (Let my other computers start Trace here): an installed Trace in its own bundle only, never a
   // source run or one on another data folder (tests). Checked again every minute, so the first computer linked here gets it.
@@ -1625,7 +1622,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Custom agent definitions sync too; one from another computer stays Off here until confirmed (docs/custom-agents.md).
     devices.agents = customAgents;
     // This computer's Drive folder was moved to the one its other computers use: said here and as a notification.
-    devices.onJoined = (moved) => { hostHealth?.record('sync-folder-joined'); desktopAlert({ title: 'Trace now syncs with your other computers', body: `This computer’s Drive folder was changed to ${moved.to}, which ${moved.computers.join(', ')} ${moved.computers.length === 1 ? 'uses' : 'use'}. Settings → Sync between computers can move it back.`, target: { view: 'settings' } }, true); };
+    devices.onJoined = (moved) => { hostHealth?.record('sync-folder-joined'); desktopAlert({ title: 'Trace now syncs with your other computers', body: `This computer’s Drive folder was changed to ${moved.to}, which ${moved.computers.join(', ')} ${moved.computers.length === 1 ? 'uses' : 'use'}. Settings → Sync between computers can move it back.`, target: { view: 'settings', section: 'devices' } }, true); };
     /** This computer's own tailnet (`tail1234.ts.net`), from its Tailscale name; null until that is known. */
     const ownTailnet = () => phone.tailscale.host ? tailnetOf('https://' + phone.tailscale.host) : null;
     devices.advertise = () => phone.enabled && phone.tailscale.serving ? phone.status().url : null;

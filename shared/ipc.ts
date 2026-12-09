@@ -1,3 +1,4 @@
+import type { SettingsSectionId } from './settings-index';
 import type { LinkedChatEvent, LinkedComputerEvent, RemoteControlRequest, RemoteResumeRequest, ScheduledRunRequest } from './remote';
 import type { BotRunRequest } from './bots';
 import type { ChatEnvelope, ChatRequest } from './chat';
@@ -199,7 +200,8 @@ export function clipboardPreviewType(type: string, bytes: number): 'image/png' |
   return (name === 'image/png' || name === 'image/jpeg') && bytes > 0 && bytes <= CLIPBOARD_PREVIEW_LIMIT ? name : null;
 }
 /** What a desktop notification opens: a channel here, another computer's tab, or Usage. */
-export type AlertTarget = { sessionId: string } | { computerId: string } | { view: 'usage' | 'settings' | 'skills' | 'tasks' | 'bots' };
+/** `section`: where in Settings an alert about a setting opens (Phone and computers for screen sharing and sync). */
+export type AlertTarget = { sessionId: string } | { computerId: string } | { view: 'usage' | 'settings' | 'skills' | 'tasks' | 'bots'; section?: SettingsSectionId };
 /** What the window reports about itself (windowHealthSchema): `ms` is how long a task or stall took, `detail` a short label. */
 export interface WindowHealthReport { kind: 'long-task' | 'stall' | 'context-lost' | 'context-restored'; ms?: number; detail?: string }
 export const IPC_CHANNELS = {

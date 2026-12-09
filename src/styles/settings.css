@@ -1,8 +1,9 @@
-/* Settings: running application, backups, updates, display, phone access, other computers, connection diagnostics.
+/* Settings: its frame (the list, the section, the panel beside it), its settings, and the cards inside its sections:
+   running application, backups, updates, display, phone access, other computers, connection diagnostics.
    The cards, rows, badges, banners and hints are the shared parts; this sheet only lays out what is inside a card. */
 .settings-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .settings-card > :is(p, dl, ul, ol, label, details, section, div) { margin: 0; }
-.settings-card > :is(.ui-check, .button) { align-self: flex-start; }
+.settings-card > :is(.ui-check, .ui-switch-line, .button) { align-self: flex-start; }
 
 /* Facts (Executable, Application folder) and key hints: a two-column list in a well; long paths wrap. */
 .settings-card .settings-facts { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 8px 16px; margin: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/20px var(--tr-font-ui); }
@@ -36,7 +37,7 @@
 .phone-qr { width: 200px; height: 200px; flex: none; border-radius: var(--tr-r-control); }
 .phone-devices .ui-row, .linked-computers .ui-row { flex-wrap: wrap; }
 .phone-devices .ui-row-main, .linked-computers .ui-row-main { flex: 1 1 240px; }
-.phone-devices .ui-check { flex-basis: 100%; }
+.phone-devices :is(.ui-check, .ui-switch-line) { flex-basis: 100%; }
 @container shell (max-width: 900px) { .phone-pairing { flex-direction: column; } }
 
 /* Other computers: the link code beside a computer, and the two sections under the list. */
@@ -46,71 +47,214 @@
 .linked-computers .link-code input::placeholder { font-family: var(--tr-font-ui); }
 .link-this { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
 .link-this > * { margin: 0; }
-.link-this > :is(.button, .ui-check) { justify-self: start; }
-
-/* The preferences Save preferences saves: a form of the section's cards. A section with none leaves it empty, not drawn. */
-.settings-form { display: flex; flex-direction: column; gap: 16px; }
-.settings-form:empty { display: none; }
-.settings-form .hub-form { margin: 0; }
-.settings-form .control-note { max-width: 72ch; }
-
-/* A card of settings as rows (.settings-rows): what the setting is and one line about it at the left, its control at the
-   right, a faint line between settings. The markup is a label and the note after it, so the rows are drawn here: a
-   check box's label is turned round (its box last), a field's label is a grid (its hint under its words). A folder
-   field with its Choose folder button keeps the whole width. */
-.settings-rows { gap: 0; }
-.settings-rows > label { padding-top: 12px; border-top: 1px solid var(--tr-line-faint); margin-top: 12px; font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
-.settings-rows > .ui-card-head + label { border-top: 0; margin-top: 4px; }
-.settings-rows > label.update-checkbox { flex-direction: row-reverse; justify-content: space-between; gap: 16px; font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
-.settings-rows > label:not(.update-checkbox, :has(.input-with-button)) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 16px; }
-.settings-rows > label:not(.update-checkbox) > input { grid-column: 2; grid-row: 1; width: 240px; }
-.settings-rows > label:not(.update-checkbox) > input[type="number"] { width: 176px; }
-.settings-rows > label:not(.update-checkbox) > small { grid-column: 1; font-weight: 400; }
-.settings-rows > label:has(.input-with-button) > small { font-weight: 400; }
-.settings-rows > .control-note { margin-top: 0; padding-right: 32px; }
-.settings-rows > .ui-how { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
-[data-contrast="high"] .settings-rows > :is(label, .ui-how) { border-top-color: var(--tr-line-strong); }
+.link-this > :is(.button, .ui-check, .ui-switch-line) { justify-self: start; }
 
 /* Higher contrast: the wells this sheet draws take the stronger line that shared rows take. */
 [data-contrast="high"] .settings-card :is(.settings-facts, .phone-guide, .phone-pairing) { border-color: var(--tr-line-strong); }
-
-/* The page: the sections listed at the left (ui.css's tabs, one under the other, with Show advanced tools under them),
-   and the chosen section beside them: its title, one line saying what it is for, and its cards 16 px apart, no wider
-   than a line of reading needs. The list stays in view while a long section scrolls. In a narrow window the list
-   lies across the top. The cards' own margins (.storage-card, .engine-health, .hub-form) give way to the gap. */
-.settings-layout { display: grid; grid-template-columns: 208px minmax(0, 800px); gap: 32px; align-items: start; }
-/* The page is as wide as the list and the section beside it, so its heading (and Find a setting) ends where they do, and
-   all of it stands centred on a wide screen (ui.css) rather than a narrow block at the left of a page --tr-page-max wide. */
-.settings-page { max-width: calc(208px + 32px + 800px); }
-.settings-nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.settings-nav [role="tablist"] { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
-.settings-nav [role="tab"] { height: 36px; }
-.settings-advanced { display: flex; flex-direction: column; gap: 8px; padding: 16px 12px 0; border-top: 1px solid var(--tr-line-faint); }
-/* The note of its "?" opens from the list's left edge: centred on the "?", it ran out of the page at the left. */
-.settings-advanced .ui-help-note { left: auto; right: 0; transform: none; max-width: 200px; }
-.settings-section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.hub-panel .settings-section > * { margin: 0; }
-.settings-section > header > p { margin: 4px 0 0; }
-@container shell (max-width: 1180px) {
-  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--tr-line-faint); }
-  .settings-nav [role="tablist"] { flex-direction: row; flex-wrap: wrap; }
-  .settings-nav [role="tab"] { height: 32px; }
-  .settings-advanced { padding: 0; border-top: 0; }
-}
-
-/* Find a setting, at the end of the page's heading (the look of Help's search field, a control's height). A setting
-   it goes to is outlined for a moment, so the eye lands on it. */
-.settings-page .settings-search { width: 280px; min-height: 32px; margin: 0; }
-.settings-found { border-radius: var(--tr-r-small); outline: 2px solid var(--tr-accent); outline-offset: 4px; }
 
 /* A card's title here is an h3, under its section's h2, so a sub-heading inside a card is an h4: it keeps the look a
    sub-heading has in a card titled with an h2 (ui.css's h3). */
 .link-this h4 { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
 
-/* Save preferences is its section's footer: it sticks to the bottom of the page while the section is on screen and
-   settles under its last card, with what it saves and its notice or error beside it. Its last shadow is a skirt in the
-   window's colour over the 12 px under it: the fields that scroll past showed there as a sliver of cut letters. */
-.settings-save { position: sticky; bottom: 12px; z-index: 2; gap: 8px 16px; padding: 12px 16px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay), 0 16px 0 4px var(--tr-bg); }
-.settings-save .hub-feedback { flex: 1 1 240px; max-width: 72ch; margin: 0; }
-[data-contrast="high"] .settings-save { border-color: var(--tr-fg-dim); }
+/* ---- Settings' frame (1.65, option A+B in docs/design/proposals-settings-2026-12): Find a setting and the grouped list at
+   the left, the section in the middle at a reading width, the panel about the setting in hand beside it. The sizes are
+   the container's (the window less nothing: Settings takes the whole main area), so Interface scale moves them too:
+   1240 and wider has the panel; 1860 and wider lays a section's cards in two columns, 2400 and wider an agent's page in
+   three; under 1000 the list folds into a menu button. At every width the middle takes all the room left of the panel,
+   so no band of empty navy is left at the right (2560 x 1440 at 100% and 150% included); a setting's words stay within
+   72 characters whatever its card's width. */
+.app-shell .main-shell:has(> .tr-settings) { padding: 0; overflow: hidden; }
+.tr-settings { height: 100%; min-height: 0; container: settings / inline-size; }
+.tr-settings-frame { position: relative; height: 100%; display: grid; grid-template-columns: 248px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "find body" "nav body"; }
+.tr-settings-menu { display: none; }
+.tr-settings-find { grid-area: find; display: grid; gap: 6px; padding: 16px 12px 8px; background: var(--tr-panel); }
+.tr-settings-find .help-search { min-height: 32px; margin: 0; }
+.tr-settings-found { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 0 4px; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-settings-found:empty { display: none; }
+.tr-settings-nav { grid-area: nav; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 8px 12px 12px; background: var(--tr-panel); }
+.tr-settings-group > p { margin: 0; padding: 0 8px 6px; font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.tr-settings-group ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.tr-settings-link { width: 100%; height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 10px; border: 0; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg-muted); font: 500 13px/16px var(--tr-font-ui); text-align: left; cursor: pointer; }
+.tr-settings-link:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.tr-settings-link[aria-current="page"] { background: var(--tr-raised); color: var(--tr-fg-strong); font-weight: 600; box-shadow: inset 3px 0 0 var(--tr-accent); }
+.tr-settings-link svg { width: 16px; height: 16px; flex: none; color: var(--tr-fg-dim); }
+.tr-settings-link[aria-current="page"] svg { color: var(--tr-accent); }
+.tr-settings-mark { position: relative; display: flex; }
+/* Accounts' state: a dot on its mark, ringed in the row's fill; its words are the row's tooltip and are read out after its name. */
+.tr-settings-dot { position: absolute; top: -2px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-fg-dim); box-shadow: 0 0 0 2px var(--tr-panel); }
+.tr-settings-dot.success { background: var(--tr-success); } .tr-settings-dot.warning { background: var(--tr-warning); }
+.tr-settings-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tr-settings-nav footer { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding: 12px 8px 0; border-top: 1px solid var(--tr-line-faint); font: var(--tr-t-small); color: var(--tr-fg-faint); }
+.tr-settings-nav footer > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-settings-nav footer code { font: var(--tr-t-meta); }
+.tr-settings-body { grid-area: body; min-height: 0; overflow-y: auto; }
+.tr-settings-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); gap: 24px; align-items: start; padding: 24px 32px 48px; }
+.tr-settings-content { min-width: 0; display: grid; gap: 16px; align-content: start; }
+/* A grid item takes its content's narrowest width by default, and a column layout's is the sum of its columns': the
+   section would then push past its column. */
+.tr-settings-content > *, .tr-settings-section { min-width: 0; }
+.tr-section-head h2 { margin: 0; font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); }
+.tr-section-head p { margin: 4px 0 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.tr-settings-cards { display: grid; gap: 12px; min-width: 0; align-content: start; }
+.tr-settings-cards > * { min-width: 0; margin: 0; }
+.tr-settings-aside { position: sticky; top: 24px; display: grid; gap: 12px; }
+.tr-settings-aside .ui-card { padding: 16px; }
+.tr-aside-title { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.tr-aside-title svg { width: 14px; height: 14px; color: var(--tr-accent); }
+.tr-settings-aside h3 { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+.tr-settings-aside .ui-badge { margin-top: 8px; }
+.tr-settings-aside p:not(.tr-aside-title) { margin: 6px 0 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-muted); }
+.tr-changes { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.tr-changes li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/18px var(--tr-font-ui); color: var(--tr-fg); }
+.tr-changes li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-contrast="high"] .tr-changes li { border: 1px solid var(--tr-line-strong); }
+
+@container settings (min-width: 1860px) {
+  .tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three { display: block; columns: 2; column-gap: 12px; }
+  :is(.tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three) > * { break-inside: avoid; margin-bottom: 12px; }
+  :is(.tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three) > .tr-wide { column-span: all; }
+}
+@container settings (min-width: 2400px) {
+  .tr-settings-page { grid-template-columns: minmax(0, 1fr) 420px; gap: 32px; padding: 32px 48px 48px; }
+  .tr-settings-cards.three { columns: 3; }
+}
+/* No room for the panel: only the changes, under the section, once there are any. */
+@container settings (max-width: 1239px) {
+  .tr-settings-page { grid-template-columns: minmax(0, 1fr); }
+  .tr-settings-aside { position: static; }
+  .tr-settings-aside > :first-child { display: none; }
+  .tr-settings-aside:not(:has(.tr-changes)) { display: none; }
+}
+@container settings (max-width: 999px) {
+  .tr-settings-frame { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "menu find" "body body"; }
+  .tr-settings-menu { grid-area: menu; align-self: start; display: flex; align-items: center; gap: 8px; height: 32px; margin: 8px 0 8px 16px; padding: 0 10px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: none; color: var(--tr-fg-strong); font: 600 13px/16px var(--tr-font-ui); white-space: nowrap; cursor: pointer; }
+  .tr-settings-menu svg { width: 16px; height: 16px; }
+  .tr-settings-menu > svg:first-child { color: var(--tr-accent); }
+  .tr-settings-find { max-width: 460px; padding: 8px 16px 8px 8px; background: none; }
+  .tr-settings-nav { display: none; position: absolute; z-index: 5; top: 48px; left: 16px; width: 280px; max-height: calc(100% - 60px); border: 1px solid var(--tr-line); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); }
+  .menu-open .tr-settings-nav { display: flex; }
+  .tr-settings-nav footer { display: none; }
+  .tr-settings-page { grid-template-columns: minmax(0, 1fr); padding: 8px 16px 32px; }
+  .tr-section-head h2 { font: var(--tr-t-section); }
+}
+
+/* ---- A setting: a switch before its words (the words stay beside it, never at the far edge), or a field under its
+   label; its line about it under the words, Saved beside the label, an error under all. */
+.tr-setting-rows { display: grid; }
+.tr-card-caption { margin: -4px 0 8px; font: var(--tr-t-small); color: var(--tr-fg-dim); max-width: 72ch; }
+.tr-setting { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 4px 12px; margin: 0 -8px; padding: 12px 8px; border-top: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); scroll-margin: 80px; }
+.tr-setting:first-child { border-top-color: transparent; }
+.tr-setting:is(.field, .block) { grid-template-columns: minmax(0, 1fr); }
+.tr-setting:is(:hover, :focus-within) { background: color-mix(in srgb, var(--tr-hover) 45%, transparent); }
+.tr-setting-text { min-width: 0; }
+.tr-setting-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.tr-setting-line > :is(label, .tr-setting-name) { font: 500 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); cursor: pointer; }
+.tr-setting-line > .tr-setting-name { cursor: default; }
+.tr-setting:is(.field, .block) .tr-setting-line > label { cursor: default; }
+.tr-setting-hint, .tr-setting-applies { max-width: 72ch; margin: 2px 0 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-setting-applies { color: var(--tr-fg-faint); }
+.tr-setting-restart { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font: var(--tr-t-small); color: var(--tr-warning); }
+.tr-setting-restart svg { width: 14px; height: 14px; }
+.tr-setting-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.tr-setting-control input[type="number"] { width: 140px; }
+.tr-setting-control input.wide { flex: 1 1 260px; width: min(100%, 420px); }
+.tr-setting-control input.mono { font-family: var(--tr-font-mono); }
+.tr-setting-unit { color: var(--tr-fg-dim); font-size: 13px; }
+.tr-setting .error-message { margin: 6px 0 0; }
+/* Saved, but what it set going did not work (a sync, the day's use): a note, not an error. */
+.tr-setting-note { max-width: 72ch; margin: 6px 0 0; font: var(--tr-t-small); color: var(--tr-warning); }
+.tr-setting > .ui-actions, .tr-setting-text > .ui-actions { margin-top: 8px; }
+.tr-saved { display: inline-flex; align-items: center; gap: 4px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-success); }
+.tr-saved svg { width: 12px; height: 12px; }
+.tr-settings-card .ui-how { margin-top: 12px; }
+/* Facts in a settings card (an agent's What it may do, Installed): terms and values side by side, in a well. */
+.tr-settings-card .settings-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 16px; margin: 0; padding: 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/20px var(--tr-font-ui); }
+.tr-settings-card .settings-facts dt { color: var(--tr-fg-dim); }
+.tr-settings-card .settings-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.tr-settings-card .settings-facts code { font: var(--tr-t-meta); color: var(--tr-fg-muted); }
+.tr-settings-card .ui-actions { margin-top: 12px; }
+[data-contrast="high"] .tr-settings-card .settings-facts { border: 1px solid var(--tr-line-strong); }
+[data-contrast="high"] .tr-setting { border-top-color: var(--tr-line-strong); }
+[data-contrast="high"] .tr-setting:first-child { border-top-color: transparent; }
+/* What Find a setting found: a setting is tinted with the accent edge; a card or a moved page is outlined. */
+.tr-setting.tr-hit { background: color-mix(in srgb, var(--tr-accent) 8%, transparent); box-shadow: inset 3px 0 0 var(--tr-accent); }
+.tr-hit:not(.tr-setting) { outline: 2px solid var(--tr-accent); outline-offset: 2px; border-radius: var(--tr-r-panel); }
+
+/* A page moved here from Agent setup: its heading names it within the section (a card's size, its own actions kept);
+   Accounts, which is the whole section, keeps only its actions. */
+.tr-embed > .feature-panel { max-width: none; margin: 0; padding: 0; }
+.tr-embed .ui-page-head { margin-bottom: 12px; }
+.tr-embed .ui-page-head .ui-page-icon { display: none; }
+/* Their heading is an h2 under the section's (until 1.65 each was a page's h1). */
+.tr-embed .ui-page-head h2 { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); }
+.tr-embed.flat .ui-page-head > :not(.ui-page-actions) { display: none; }
+.tr-embed.flat .ui-page-head:not(:has(.ui-page-actions)) { display: none; }
+/* Their own columns follow the room the middle has, not the window's: in a 1280 px window it is about 560 px, and Shared
+   rules' two columns left its editor's heading no width at all (hidden, which the Linux CI's smaller window found). */
+.tr-settings-content { container: settings-content / inline-size; }
+@container settings-content (max-width: 900px) {
+  .tr-embed :is(.rules-columns, .memory-columns, .hub-inspector) { grid-template-columns: minmax(0, 1fr); }
+}
+@container settings-content (max-width: 640px) {
+  .tr-embed :is(.memory-items-grid, .form-columns) { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Accounts in the reading column: a CLI's buttons go under its words, so its name is not cut short. */
+@container settings (max-width: 1859px) { .tr-settings .account-actions { flex-basis: 100%; margin-left: 40px; } }
+
+/* ---- Agents: a card for each agent (option B's): its on/off, sign-in, channels, plan limits, version, and its page. */
+.tr-agent-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 4px; }
+.tr-agent-card { display: grid; gap: 12px; align-content: start; min-width: 0; padding: 14px; border-radius: var(--tr-r-panel); background: var(--tr-well); box-shadow: inset var(--tr-edge) 0 0 var(--edge); }
+.tr-agent-card.off { box-shadow: inset var(--tr-edge) 0 0 var(--tr-edge-idle); }
+.tr-agent-card.off :is(.ui-avatar, .tr-agent-facts) { opacity: .55; }
+.tr-agent-head { display: flex; align-items: center; gap: 12px; }
+.tr-agent-head > div { flex: 1; min-width: 0; }
+.tr-agent-head strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.tr-agent-head small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-agent-on { position: relative; display: flex; align-items: center; gap: 8px; margin-left: auto; font: 500 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+/* Saved shows under the switch, so while hidden it takes no room from the agent's name. */
+.tr-agent-head .tr-agent-on .tr-saved { position: absolute; top: 100%; right: 0; margin-top: 4px; }
+.tr-agent-on .error-message { font: var(--tr-t-small); }
+.tr-agent-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 0; font: 400 13px/18px var(--tr-font-ui); }
+.tr-agent-facts > div, .settings-facts > .tr-fact { display: contents; }
+.tr-agent-facts dt { color: var(--tr-fg-dim); }
+.tr-agent-facts dd { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; color: var(--tr-fg); }
+.tr-agent-facts code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-agent-limit { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tr-fg-muted); }
+.tr-agent-open { justify-self: start; }
+@container settings (max-width: 999px) { .tr-agent-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+[data-contrast="high"] .tr-agent-card { border: 1px solid var(--tr-line-strong); }
+
+/* Add an agent, outside the page it was on: its words at the size of a card's, not of a page's body. */
+.agents-add > p { max-width: 72ch; margin: 12px 0 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.agents-add :is(.agents-ready, .agents-from-list) h3 { margin: 0 0 4px; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.agents-from-list { margin-top: 16px; }
+
+/* An agent's page: the way back, its title with its on/off, the agents as tabs, then its cards. */
+.tr-settings-section.agent-page > .tr-settings-cards { gap: 12px; }
+.tr-crumb { display: flex; align-items: center; gap: 4px; font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.tr-crumb svg { width: 14px; height: 14px; }
+.tr-crumb button { display: inline-flex; align-items: center; gap: 6px; margin-left: -6px; padding: 4px 6px; border: 0; border-radius: var(--tr-r-small); background: none; color: var(--tr-fg-muted); font: inherit; cursor: pointer; }
+.tr-crumb button:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.tr-crumb [aria-current] { color: var(--tr-fg-strong); font-weight: 600; }
+.tr-agent-title { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: inset var(--tr-edge) 0 0 var(--edge); }
+.tr-agent-title > div { flex: 1 1 260px; min-width: 0; }
+.tr-agent-title h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); }
+.tr-agent-title p { margin: 4px 0 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.tr-agent-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--tr-line-faint); }
+.tr-agent-tabs button { height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--tr-fg-dim); font: 500 13px/16px var(--tr-font-ui); white-space: nowrap; cursor: pointer; }
+.tr-agent-tabs button:hover { color: var(--tr-fg-strong); }
+.tr-agent-tabs button[aria-current="page"] { border-bottom-color: var(--tr-accent); color: var(--tr-fg-strong); font-weight: 600; }
+.tr-agent-tab-off { font: var(--tr-t-micro); color: var(--tr-fg-faint); }
+.tr-agent-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tr-agent-stats small { display: block; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-agent-stats b { font: 600 22px/28px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.tr-agent-channels { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 12px 0 0; font-size: 13px; color: var(--tr-fg-muted); }
+.tr-agent-channels b { color: var(--tr-fg-strong); }
+.tr-agent-limits { display: grid; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+.tr-agent-limits > div { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: center; gap: 8px; font-size: 13px; color: var(--tr-fg-muted); }
+.tr-agent-limits .ui-level { width: 100%; display: grid; grid-auto-flow: column; }
+.tr-agent-limits .ui-level i { width: auto; }
+.tr-agent-limits b { text-align: right; color: var(--tr-fg-strong); }
+@container settings (max-width: 999px) { .tr-agent-title h2 { font: var(--tr-t-section); } }

@@ -25,6 +25,16 @@ describe('native configuration management', () => {
   it('rejects stale inspection instead of overwriting CLI changes', () => {
     const { root, project } = setup(); const file = path.join(project, '.mcp.json'); fs.writeFileSync(file, '{"mcpServers":{"server":{"command":"old"}}}'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const server = service.inventory(project).servers[0]; fs.writeFileSync(file, '{"mcpServers":{"server":{"command":"new"}}}'); expect(() => service.mutate({ action: 'remove-server', id: server.id })).toThrow('changed'); expect(readConfig(file).data.mcpServers.server.command).toBe('new');
   });
+  it('keeps a handle while another panel reads the inventory, up to a few reads', () => {
+    // Settings → Tools shows MCP servers and Skills & plugins at once, each reading the inventory when it opens.
+    const { root, project } = setup(); const file = path.join(project, '.mcp.json'); fs.writeFileSync(file, '{"mcpServers":{"one":{"command":"a"},"two":{"command":"b"}}}');
+    const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const servers = service.inventory(project).servers; service.inventory(project);
+    service.mutate({ action: 'remove-server', id: servers.find((s) => s.name === 'one')!.id }); expect(Object.keys(readConfig(file).data.mcpServers)).toEqual(['two']);
+    // The file changed since that read: its other handle is refused, as any stale one is.
+    expect(() => service.mutate({ action: 'remove-server', id: servers.find((s) => s.name === 'two')!.id })).toThrow('changed');
+    const fresh = service.inventory(project).servers[0]; for (let read = 0; read < 4; read++) service.inventory(project);
+    expect(() => service.mutate({ action: 'remove-server', id: fresh.id })).toThrow('Refresh configuration');
+  });
   it('uses Claude project disable settings and user project-scoped disable lists', () => {
     const { root, project } = setup(); fs.writeFileSync(path.join(project, '.mcp.json'), '{"mcpServers":{"project-server":{"command":"x"}}}'); fs.writeFileSync(path.join(root, '.claude.json'), '{"mcpServers":{"user-server":{"command":"y"}},"unknown":true}'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project);
     service.mutate({ action: 'toggle-server', id: inventory.servers.find((s) => s.name === 'project-server')!.id, enabled: false }); expect(readConfig(path.join(project, '.claude', 'settings.local.json')).data.disabledMcpjsonServers).toEqual(['project-server']);
@@ -668,6 +678,42 @@ describe('a project full of notes', () => {
     await expect(memory.listLater('full')).rejects.toThrow(/Save a handoff to it/);
     memory.write('full', 'Five', 'Body', 'human'); fs.utimesSync(dir, new Date(), new Date(Date.now() + 5000));
     expect((await memory.projectsLater()).find((item) => item.key === 'full')?.notes).toBe(3);
+  });
+  it('lets the open items of a project full of them be resolved, and resolving makes room for handoffs', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3);
+    const one = note('Open item: one', 1); const two = note('Open item: two', 2); const three = note('Decision: three', 3);
+    for (const each of [one, two, three]) memory.import(each);
+    expect(() => memory.write('full', 'A handoff', 'Body', 'human')).toThrow(/Resolve or retire/);
+    // Before: resolving was refused too, with the same advice. Now its item moves to the archive once it is resolved.
+    memory.write('full', resolvedTitle(one), 'Done', 'human', one.id);
+    expect(openItems(memory.list('full')).map((item) => item.id)).toEqual([two.id]); expect((await memory.listing('full')).archived).toEqual(new Set([one.id]));
+    // The resolution is no longer needed to keep its item closed, so it makes room for the next handoff.
+    memory.write('full', 'A handoff', 'Body', 'human');
+    expect(memory.list('full').map((n) => n.title).sort()).toEqual(['A handoff', 'Decision: three', 'Open item: two']);
+  });
+  it('shows and resolves the open items of a project past its limit, and brings it back under it', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
+    const items = [note('Open item: a', 1), note('Open item: b', 2), note('Open item: c', 3), note('Decision: d', 4)];
+    for (const each of items) fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each));
+    expect(() => memory.list('full')).toThrow('exceeds'); expect(() => memory.write('full', 'A handoff', 'Body', 'human')).toThrow(/Resolve or retire/);
+    expect(openItems(memory.items('full')).map((item) => item.text)).toEqual(['c', 'b', 'a']); expect(decisions(await memory.itemsLater('full')).map((item) => item.text)).toEqual(['d']);
+    memory.write('full', resolvedTitle(items[0]), 'Done', 'human', items[0].id);
+    expect(openItems(memory.items('full')).map((item) => item.text)).toEqual(['c', 'b']);
+    memory.write('full', retiredTitle({ text: 'd' }), 'Changed', 'human', items[3].id);
+    expect(decisions(memory.items('full'))).toEqual([]); expect(memory.list('full').map((n) => n.title).sort()).toEqual(['Open item: b', 'Open item: c', 'Retired decision: d']);
+    // Resolving the same item again is no way past the limit: it is archived, so not a revision that can be written.
+    expect(() => memory.write('full', resolvedTitle(items[0]), 'Again', 'human', items[0].id)).toThrow(/unavailable/);
+    // Twice the limit is not read at all.
+    for (let i = 0; i < 4; i++) { const each = note(`Open item: more ${i}`, 10 + i); fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each)); }
+    expect(() => memory.items('full')).toThrow('exceeds');
+  });
+  it('writes a resolution copied from Drive into a project full of open items', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 2);
+    const item = note('Open item: one', 1); memory.import(item); memory.import(note('Decision: two', 2));
+    const resolution = { ...note(resolvedTitle(item), 3), supersedes: item.id };
+    const result = await memory.importLater('full', [resolution, note('A handoff', 4)]);
+    expect(result.imported).toBe(1); expect(String(result.failure)).toMatch(/Resolve or retire/);
+    expect(openItems(memory.list('full'))).toEqual([]); expect((await memory.listing('full')).archived).toEqual(new Set([item.id])); expect(memory.list('full')).toHaveLength(2);
   });
   it('moves no handoff to the archive when too few can move to take the note', async () => {
     const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });

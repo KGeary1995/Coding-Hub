@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { UndoStatus } from '../../../shared/undo';
-import { snapshotsFor, TurnGate, TurnSnapshots, SNAPSHOT_KEEP } from './turn-snapshots';
+import { heldInput, snapshotsFor, TurnGate, TurnSnapshots, SNAPSHOT_KEEP } from './turn-snapshots';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -259,6 +259,17 @@ describe('Undo last turn', () => {
     const gate = new TurnGate({ snapshot: (id) => id === 'slow' ? new Promise(() => {}) : id === 'fails' ? Promise.reject(new Error('git')) : (started++, Promise.resolve()), notStarted: (id) => stopped.push(id), problem: (kind) => problems.push(kind), waitMs: 50 });
     expect(await gate.deliver('slow', true, () => 'sent')).toBe('sent'); expect(await gate.deliver('fails', true, () => 'sent')).toBe('sent'); expect(problems).toEqual(['slow', 'failed']);
     await expect(gate.deliver('ok', true, () => { throw new Error('empty message'); })).rejects.toThrow('empty message'); expect([started, stopped]).toEqual([1, ['ok']]);
+  });
+  it('passes on the failure of keys held for a snapshot, noted once, and nothing for keys that went at once', async () => {
+    let failures = 0; const failed = () => { failures++; }; const stopped: string[] = [];
+    const gate = new TurnGate({ snapshot: (id) => id === 'idle' ? Promise.resolve() : null, notStarted: (id) => stopped.push(id), problem: () => {} });
+    // The run ended while Enter waited for the snapshot (writeSession and the phone's input): the sender hears so.
+    const stale = heldInput(gate.deliver('idle', true, () => { throw Object.assign(new Error('This channel has stopped.'), { code: 'STALE_SESSION' }); }), failed);
+    await expect(stale).rejects.toMatchObject({ code: 'STALE_SESSION' }); expect([failures, stopped]).toEqual([1, ['idle']]);
+    expect(await heldInput(gate.deliver('idle', true, () => {}), failed)).toBeUndefined(); expect(failures).toBe(1);
+    // Not held: sent at once, so a failure is thrown to the caller there and then, not through heldInput.
+    expect(heldInput(gate.deliver('busy', false, () => {}), failed)).toBeUndefined();
+    expect(() => gate.deliver('busy', true, () => { throw new Error('stopped'); })).toThrow('stopped'); expect(failures).toBe(1);
   });
 
   it('works in a repository with no commits yet', async () => {

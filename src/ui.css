@@ -138,6 +138,28 @@ input[type="radio"]:checked::before { content: ""; width: 6px; height: 6px; bord
 /* A check box or radio with its words beside it. */
 .ui-check, .update-checkbox { display: flex; align-items: center; gap: 8px; font: 400 13px/16px var(--tr-font-ui); color: var(--tr-fg); cursor: pointer; }
 .input-with-button { display: flex; gap: 8px; }
+/* The switch (Switch.tsx): a setting that acts when pressed. 32 x 18, its outline a control's (3:1), on in the primary
+   blue with the knob at the right; Higher contrast draws the outline and knob stronger. */
+.ui-switch { position: relative; flex: none; width: 32px; height: 18px; margin: 1px 0 0; padding: 0; border: 1px solid var(--tr-line-control); border-radius: 999px; background: var(--tr-well); cursor: pointer; transition: background var(--tr-d-fast), border-color var(--tr-d-fast); }
+.ui-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--tr-fg-dim); transition: transform var(--tr-d-base) var(--tr-ease); }
+.ui-switch[aria-checked="true"] { border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); }
+.ui-switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--tr-on-accent); }
+/* A 24 px target at least (WCAG 2.5.8) around the 18 px switch, without drawing it bigger. */
+.ui-switch::before { content: ""; position: absolute; inset: -4px -2px; }
+.ui-switch:hover:not(:disabled) { border-color: var(--tr-line-strong); }
+.ui-switch[aria-checked="true"]:hover:not(:disabled) { background: var(--tr-accent-solid-hover); }
+.ui-switch:disabled { opacity: .45; cursor: default; }
+/* Saving: still focusable (aria-disabled), so the keyboard stays where it was. */
+.ui-switch[aria-busy="true"] { cursor: progress; }
+.ui-switch.small { width: 28px; height: 16px; }
+.ui-switch.small::after { width: 10px; height: 10px; }
+.ui-switch.small[aria-checked="true"]::after { transform: translateX(12px); }
+[data-contrast="high"] .ui-switch { border-color: var(--tr-line-strong); }
+[data-contrast="high"] .ui-switch:not([aria-checked="true"])::after { background: var(--tr-fg-muted); }
+@media (prefers-reduced-motion: reduce) { .ui-switch, .ui-switch::after { transition: none; } }
+/* A switch with its words after it, on one line, where a check box stood among fields. */
+.ui-switch-line { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; }
+.ui-switch-line > label { font: 400 13px/16px var(--tr-font-ui); color: var(--tr-fg); cursor: pointer; }
 .input-with-button input { flex: 1; }
 /* Here, not in tile.css: the drawn check box above overrides the width, so it loads first. */
 .engine-controls input, .engine-controls select, .binding-control input, .binding-control select { width: 100%; }
