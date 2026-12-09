@@ -801,6 +801,8 @@ sinks (`NotifySink`, `electron/services/bots/notify.ts`), so Discord is one more
   20 hours in `bot-notify-seen.json`, so a restart does not tell it again. 20, not 24: with a day, a daily routine's
   same report the next morning was told or not by a few seconds of its run time. A rule alert (failed, rate limited,
   not sent, blocked, an approval declined) is never held back as a repeat: each is told; the caps below still apply.
+  A clock set back keeps what was told: an entry dated in its future is dated now, so it lasts the window from now at
+  most.
 - **Caps:** at most 6 a bot and 20 in all each clock hour; past either, one "More updates on the Bots page" (once an
   hour), then nothing more for that bot (or for any, past 20) until the hour rolls. A capped text was not told, so it
   may be told in a later hour. The counts are kept in memory: a restart starts them again.

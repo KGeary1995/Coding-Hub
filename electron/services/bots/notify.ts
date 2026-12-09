@@ -63,7 +63,8 @@ export class BotNotifier {
     // A rule alert is never a duplicate: each failure, hold, block or declined approval is its own (the caps still hold).
     const deduped = !tell.rule;
     let seen: Record<string, number> = {}; try { seen = load(this.root, SEEN, seenSchema, {}); } catch { /* Unreadable: started again. */ }
-    for (const [hash, when] of Object.entries(seen)) if (at - when > SEEN_MS || when > at) delete seen[hash];
+    // A clock set back leaves entries in its future: kept, but none expires later than now plus the window (dated now at most).
+    for (const [hash, when] of Object.entries(seen)) { if (at - when > SEEN_MS) delete seen[hash]; else if (when > at) seen[hash] = at; }
     if (deduped && seen[key]) return { skipped: 'duplicate' };
     const hour = Math.floor(at / HOUR); if (hour !== this.hour.start) this.hour = { start: hour, total: 0, perBot: new Map(), over: false };
     const count = this.hour.perBot.get(tell.botId) ?? 0;

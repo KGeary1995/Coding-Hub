@@ -40,6 +40,16 @@ describe('telling the person about bots', () => {
     for (let i = 0; i < 3; i++) notifier.tell(failed); expect(phone.filter((note) => note.botId === BOT)).toHaveLength(1 + PER_BOT); expect(phone.at(-1)).toMatchObject({ title: 'More updates on the Bots page' });
   });
 
+  it('keeps what it told through a clock set back, until now plus the window at most', () => {
+    const { clock, root, make } = setup('2026-12-08T12:00:00Z');
+    expect(make().tell(tell('The build is red.'))).toMatchObject({ held: false });
+    // Set back two days: still a repeat, and the entry is dated now, not in the future.
+    clock.now = new Date('2026-12-06T12:00:00Z'); expect(make().tell(tell('The build is red.'))).toEqual({ skipped: 'duplicate' });
+    make().tell(tell('Something else.')); expect(Object.values(JSON.parse(fs.readFileSync(path.join(root, 'bot-notify-seen.json'), 'utf8')))).toEqual([clock.now.getTime(), clock.now.getTime()]);
+    clock.now = new Date('2026-12-07T07:59:00Z'); expect(make().tell(tell('The build is red.'))).toEqual({ skipped: 'duplicate' });
+    clock.now = new Date('2026-12-07T08:00:01Z'); expect(make().tell(tell('The build is red.'))).toMatchObject({ held: false });
+  });
+
   it('tells at most 6 a bot and 20 in all an hour, then once that there is more, then nothing until the hour rolls', () => {
     const { clock, phone, notifier } = setup('2026-12-08T12:00:00Z');
     for (let i = 0; i < PER_BOT; i++) expect(notifier.tell(tell(`Update ${i}`))).toMatchObject({ held: false });
