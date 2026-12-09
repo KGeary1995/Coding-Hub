@@ -10,7 +10,8 @@ import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import type { SpawnRequest } from '../runner/protocol';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
-import { freshArgs, readFresh, type FreshResult } from './fresh';
+import { freshArgs, readFresh, type FreshResult, type OwnOnly } from './fresh';
+import { claudeOwnSettings, codexOwnConfig } from './isolate';
 import { botInputSchema, botSkillSchema, BotStore, routineInputSchema } from './store';
 import { WebhookGate, type WebhookVerdict } from './webhook';
 import { BotLearning } from './learning';
@@ -84,6 +85,8 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   // `notify`: the routine's "Tell me" choice, kept in bots-extra.json, not in the routine (docs/bots.md, section 14).
   z.object({ action: z.literal('bot-routine-save'), botId: z.uuid(), routine: routineInputSchema, notify: notifyPolicySchema.optional() }).strict(),
   z.object({ action: z.literal('bot-quiet-hours'), quiet: quietHoursSchema.nullable() }).strict(),
+  // "Use my Claude.ai connectors and plugins too" (docs/bots.md, section 15), kept in bots-extra.json.
+  z.object({ action: z.literal('bot-outside'), botId: z.uuid(), on: z.boolean() }).strict(),
   z.object({ action: z.literal('bot-routine-delete'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-routine-secret'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   // `extra`: a line the window adds after the instruction for this run only (the New bot wizard's first run); the person's own words, so not fenced.
@@ -238,14 +241,23 @@ export class BotService {
     const next = Object.values(routineNext).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
     let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
     return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, learning: this.learning.summary(bot),
-      notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])) };
+      notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true };
   }
   /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
-  private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null }; } }
+  private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null, bots: {} }; } }
   data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), quiet: extra.quiet, ...(webhook ? { webhook } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
   botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
   /** A bot chat's system prompt, with its latest memory note titles. */
+  /**
+   * What keeps a Claude Code or Codex bot's run to its own skills and apps (isolate.ts), read from its folder and this
+   * computer's CLI settings at each launch; none when its switch lets in the rest (docs/bots.md, section 15). `claudeHome`:
+   * a chat's Claude profile, when it has one.
+   */
+  ownOnly(bot: Bot, folder = this.store.folderOf(bot), claudeHome?: string): OwnOnly | undefined {
+    if (this.extra.outside(bot.id)) return undefined;
+    return bot.engine.engine === 'claude' ? { settings: claudeOwnSettings(folder, claudeHome) } : bot.engine.engine === 'codex' ? { config: codexOwnConfig(folder) } : undefined;
+  }
   promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return botPrompt(bot, { key, titles }); }
 
   async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView> {
@@ -254,8 +266,10 @@ export class BotService {
     if (learningRequest(request)) return this.learn(request);
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
     if (request.action === 'bot-save') { const saved = this.store.saveBot(request.bot as never); this.reseal(saved.id); return this.data(); }
-    if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); let routines: string[] = []; try { routines = this.store.bot(request.id).routines.map((item) => item.id); } catch { /* Gone already. */ } this.store.deleteBot(request.id); this.learning.remove(request.id); this.extra.forget(routines); this.reseal(); return this.data(); }
+    if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); let routines: string[] = []; try { routines = this.store.bot(request.id).routines.map((item) => item.id); } catch { /* Gone already. */ } this.store.deleteBot(request.id); this.learning.remove(request.id); this.extra.forget(routines); this.extra.forgetBot(request.id); this.reseal(); return this.data(); }
     if (request.action === 'bot-quiet-hours') { this.extra.setQuiet(request.quiet); this.host.changed(); return this.data(); }
+    // Its runs' arguments change: the runner's sealed spawns are sealed again. A chat takes it when it next starts.
+    if (request.action === 'bot-outside') { this.store.bot(request.botId); this.extra.setOutside(request.botId, request.on); this.reseal(request.botId); return this.data(); }
     if (request.action === 'bot-pause') { this.store.setPaused(request.id, request.paused); if (request.paused) this.dropQueued((item) => item.botId === request.id && !item.manual, 'Skipped: the bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-save') {
@@ -415,7 +429,7 @@ export class BotService {
     }
     this.queue.splice(this.queue.indexOf(item), 1);
     const engine = bot.engine.engine as 'claude' | 'codex';
-    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine)), message);
+    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), this.ownOnly(bot)), message);
     const run = this.host.run(spawn, bot.budgets.minutesPerRun);
     this.active.set(bot.id, { runId: item.id, where, stop: run.stop });
     this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Running on its own.' }); this.host.changed();
@@ -653,7 +667,7 @@ export class BotService {
       const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
       for (const routine of bot.routines) {
         if (!runnerEligible(bot, routine)) continue;
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch { continue; }
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), this.ownOnly(bot)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch { continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }

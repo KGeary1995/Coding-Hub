@@ -36,6 +36,9 @@ export interface EngineInfo {
   supportsAppendSystemPrompt?: boolean;
   supportsMcpConfig?: boolean;
   supportsSettings?: boolean;
+  /** Claude's --strict-mcp-config (only the --mcp-config servers) and --disable-slash-commands (no skills or commands): a bot keeps to its own (docs/bots.md, section 15). */
+  supportsStrictMcpConfig?: boolean;
+  supportsDisableSlashCommands?: boolean;
   /** Claude's --permission-mode and --allow-dangerously-skip-permissions; Codex's -a and -s. */
   supportsPermissions?: boolean;
   /** Claude's --chrome (Claude in Chrome). */

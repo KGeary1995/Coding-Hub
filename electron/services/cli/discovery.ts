@@ -298,6 +298,8 @@ export async function discoverEngine(engine: CLIEngine, environment?: Record<str
     info.supportsAppendSystemPrompt = advertisesFlag(help, '--append-system-prompt');
     info.supportsMcpConfig = advertisesFlag(help, '--mcp-config');
     info.supportsSettings = advertisesFlag(help, '--settings');
+    info.supportsStrictMcpConfig = engine === 'claude' && advertisesFlag(help, '--strict-mcp-config');
+    info.supportsDisableSlashCommands = engine === 'claude' && advertisesFlag(help, '--disable-slash-commands');
     info.supportsChrome = engine === 'claude' && advertisesFlag(help, '--chrome');
     info.supportsPermissions = engine === 'claude' ? advertisesFlag(help, '--permission-mode') && advertisesFlag(help, '--allow-dangerously-skip-permissions')
       : engine === 'gemini' ? advertisesFlag(help, '--mode') && advertisesFlag(help, '--dangerously-skip-permissions') && advertisesFlag(help, '--settings')

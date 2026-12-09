@@ -70,7 +70,9 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   /** Whether it learns from its runs, lessons waiting for the person, and skills offered (docs/bots.md, section 12). */
   learning?: import('./bot-learning').BotLearningSummary;
   /** Each routine's "Tell me" choice, from bots-extra.json (docs/bots.md, section 14). */
-  notify?: Record<string, import('./bot-notify').NotifyPolicy> }
+  notify?: Record<string, import('./bot-notify').NotifyPolicy>;
+  /** "Use my Claude.ai connectors and plugins too" (bots-extra.json; docs/bots.md, section 15): off unless set. */
+  outside?: boolean }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
   /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
   quiet?: import('./bot-notify').QuietHours | null;
@@ -88,6 +90,7 @@ export type BotRequest =
   | { action: 'bot-pause-all'; paused: boolean }
   | { action: 'bot-routine-save'; botId: string; routine: RoutineInput; /** Its "Tell me" choice (bots-extra.json); left as it was when absent. */ notify?: import('./bot-notify').NotifyPolicy }
   | { action: 'bot-quiet-hours'; quiet: import('./bot-notify').QuietHours | null }
+  | { action: 'bot-outside'; botId: string; on: boolean }
   | { action: 'bot-routine-delete'; botId: string; routineId: string }
   | { action: 'bot-routine-secret'; botId: string; routineId: string }
   | { action: 'bot-run-now'; botId: string; routineId: string; /** A line after the instruction, for this run only (at most MAX_RUN_EXTRA characters; the wizard's first run). */ extra?: string }

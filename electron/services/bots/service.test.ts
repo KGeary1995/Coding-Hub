@@ -140,7 +140,12 @@ describe('BotService', () => {
     const args: string[][] = []; const host = (service as unknown as { host: BotHost }).host; const prepare = host.prepare; host.prepare = async (item, make, stdin) => { const sealed = await prepare(item, make, stdin); args.push(sealed.args); return sealed; };
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: template.id }); await flush();
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
-    expect(args[0].at(-1)).toContain('Bash(gh pr list:*)'); expect(args[1]).not.toContain('--settings');
+    // Each run keeps to the bot's own skills and apps (docs/bots.md, section 15), in the same --settings.
+    const settings = (run: string[]) => JSON.parse(run[run.indexOf('--settings') + 1]) as { permissions?: { allow: string[] }; disableClaudeAiConnectors?: boolean };
+    expect(settings(args[0]).permissions?.allow).toContain('Bash(gh pr list:*)'); expect(settings(args[1]).permissions).toBeUndefined(); expect(settings(args[1]).disableClaudeAiConnectors).toBe(true);
+    // With its switch on, a run takes no settings for its own, so one with no read-only commands has none.
+    await service.execute({ action: 'bot-outside', botId: bot.id, on: true }); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
+    expect(args[2]).not.toContain('--settings'); expect((await service.execute({ action: 'bot-list' }) as BotData).bots[0].outside).toBe(true);
   });
   it('leaves the extra line out of a task whose details would pass 2,000 characters', async () => {
     const { service, board } = setup('2026-12-07T13:00:20Z');

@@ -11,6 +11,7 @@ import { liveTitles } from '../shared/bot-learning';
 import type { MemoryNote } from '../shared/hub';
 import { remoteBots } from './services/remote/phone-data';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
+import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
 import { spawnChatProcess } from './services/chat/chat-process';
 import { stopProcess } from './services/cli/stop-process';
 import { inspectAccount } from './services/cli/account-connections';
@@ -578,6 +579,11 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) {
     let args = withBotPrompt(config.engine, launch.args, bots!.promptFor(bot), (text) => codexInstructions(run.cwd, text));
     if (config.engine === 'claude' && info.supportsMcpConfig) try { args = withBotApps(args, bot.apps, path.join(storageRoot, 'bots', bot.id)); } catch { /* Started without its apps. */ }
+    // Only its own skills and apps, unless its switch lets in the rest (docs/bots.md, section 15): Claude Code's settings
+    // read from the profile it signs in with; the new flags go before --mcp-config, which stays last.
+    const own = bots!.ownOnly(bot, run.cwd, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined);
+    if (own?.settings && config.engine === 'claude') args = withClaudeOwn(args, own.settings, info, false);
+    else if (own?.config && config.engine === 'codex' && info.supportsConfig) args = withCodexOwn(args, own.config);
     launch.args.splice(0, launch.args.length, ...args);
   }
 }), abandonLaunch: (run) => { attention.unregister(run.runId); channelTools.unregister(run.runId); const file = channelToolFiles.get(run.runId); if (file) { channelToolFiles.delete(run.runId); fs.rm(file, { force: true }, () => {}); } hub?.telemetry?.abandon(run.runId); autoMemory?.abandon(run.runId); }, onSeated: (runIds) => autoMemory?.seated(runIds), onDenied: (sessionId) => { try { bots?.chatDenied(sessionId); } catch { hostHealth?.record('bots-event-failed'); } }, onStarted: (run, config, owner) => {

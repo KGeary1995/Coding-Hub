@@ -6,9 +6,10 @@ import { load, save } from '../workbench/local-store';
 import { HubError } from '../cli/engine-adapter';
 
 /**
- * Bots' settings that came after bots.json (docs/bots.md, section 14): each routine's "Tell me" choice and the quiet hours,
- * in `bots-extra.json`. Apart from bots.json, whose schema is strict, so a Trace before this one still reads its bots;
- * written as it is (local-store.ts: a temp file renamed, links refused). A routine with no entry is told `important`.
+ * Bots' settings that came after bots.json (docs/bots.md, sections 14 and 15): each routine's "Tell me" choice, the quiet
+ * hours and each bot's "Use my Claude.ai connectors and plugins too" switch (`outside`), in `bots-extra.json`. Apart from bots.json, whose schema is strict, so a Trace before this one still reads its bots;
+ * written as it is (local-store.ts: a temp file renamed, links refused). A routine with no entry is told `important`; a bot
+ * with none uses only its own skills and apps.
  */
 const FILE = 'bots-extra.json';
 export const notifyPolicySchema = z.enum(NOTIFY_POLICIES as [NotifyPolicy, ...NotifyPolicy[]]);
@@ -22,9 +23,10 @@ const MAX_ENTRIES = MAX_BOTS * MAX_ROUTINES;
 const extraSchema = z.object({
   routines: z.record(z.uuid(), z.object({ notify: notifyPolicySchema }).strict()).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many routines.'),
   quiet: quietHoursSchema.nullable(),
+  bots: z.record(z.uuid(), z.object({ outside: z.literal(true) }).strict()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
 }).strip();
 type Extra = z.infer<typeof extraSchema>;
-const EMPTY = (): Extra => ({ routines: {}, quiet: null });
+const EMPTY = (): Extra => ({ routines: {}, quiet: null, bots: {} });
 
 export class BotExtra {
   constructor(private root: string) {}
@@ -41,6 +43,15 @@ export class BotExtra {
   notify(routineId: string): NotifyPolicy { try { return this.data().routines[routineId]?.notify ?? DEFAULT_NOTIFY; } catch { return DEFAULT_NOTIFY; } }
   /** The choice saved last is the newest, kept first when the caps trim. */
   setNotify(routineId: string, notify: NotifyPolicy) { const data = this.data(); const routines = { ...data.routines }; delete routines[routineId]; this.write({ ...data, routines: { ...routines, [routineId]: { notify } } }); }
+  /**
+   * Whether a bot may use what comes from outside Trace too (Claude.ai connectors, plugins, this computer's skills and MCP
+   * servers). Off when it has no entry, or the file cannot be read: the safe way.
+   */
+  outside(botId: string): boolean { try { return this.data().bots[botId]?.outside === true; } catch { return false; } }
+  /** Only `true` is kept: off is no entry. */
+  setOutside(botId: string, on: boolean) { const data = this.data(); const bots = { ...data.bots }; delete bots[botId]; this.write({ ...data, bots: on ? { ...bots, [botId]: { outside: true } } : bots }); }
+  /** A deleted bot's switch goes with it. */
+  forgetBot(botId: string) { let data: Extra; try { data = this.data(); } catch { return; } if (!(botId in data.bots)) return; const bots = { ...data.bots }; delete bots[botId]; try { this.write({ ...data, bots }); } catch { /* A stray entry is never read. */ } }
   /** Routines deleted: their choices go too. */
   forget(routineIds: string[]) { let data: Extra; try { data = this.data(); } catch { return; } if (!routineIds.some((id) => id in data.routines)) return; const routines = { ...data.routines }; for (const id of routineIds) delete routines[id]; try { this.write({ ...data, routines }); } catch { /* A stray entry is never read. */ } }
   /** None while the file cannot be read. */
