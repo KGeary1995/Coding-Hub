@@ -150,6 +150,21 @@ describe('BotService', () => {
     await expect(service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), profile: 'Work' })).rejects.toThrow();
   });
 
+  it('refuses an account not on this computer, imposes the account on its chat, and stops the chat when the switch or account changes', async () => {
+    const { service } = setup(); const host = (service as unknown as { host: BotHost }).host; const known = randomUUID(); const stopped: string[] = [];
+    host.claudeHome = (id) => { if (id !== known) throw new Error('gone'); return path.join(os.tmpdir(), 'profile'); }; host.stopChat = (id) => { stopped.push(id); };
+    await expect(service.execute({ action: 'bot-save', bot: botInput(), profile: randomUUID() })).rejects.toThrow(/not on this computer/);
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; expect(stopped).toEqual([]);
+    const chat = { engine: 'claude', chat: true, resumeId: randomUUID(), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } } as unknown as Parameters<BotService['launchConfig']>[1];
+    expect(service.launchConfig(service.store.bot(bot.id), chat)).toBe(chat); const before = service.launchStamp(service.store.bot(bot.id));
+    await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), profile: known }); expect(stopped).toEqual([bot.chatSessionId]);
+    // The window's config without the account: the host puts it in, and the conversation of the other login is not resumed.
+    const imposed = service.launchConfig(service.store.bot(bot.id), chat) as { accountProfileId?: string; resumeId?: string }; expect(imposed.accountProfileId).toBe(known); expect(imposed.resumeId).toBeUndefined();
+    expect(service.launchStamp(service.store.bot(bot.id))).not.toBe(before);
+    await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id, title: 'Renamed' }) }); expect(stopped).toHaveLength(1);
+    await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), outside: true }); expect(stopped).toHaveLength(2);
+  });
+
   it('gives a template’s routine its read-only commands in a run on its own, and no other routine any', async () => {
     const { service } = setup('2026-12-07T13:00:20Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

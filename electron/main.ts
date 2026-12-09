@@ -31,7 +31,7 @@ import { CoachingService } from './services/coaching/service';
 import { LiveCoach } from './services/coaching/live';
 import { HandoffImport } from './services/design/handoff';
 import type { AccountLabel, AccountLabels } from '../shared/accounts';
-import type { ChannelEngine, CustomChannelConfig } from '../shared/types';
+import type { ChannelConfig, ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
 import type { BotChatRequest } from '../shared/bots';
@@ -504,6 +504,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // Hermes' suggestions are in its state.db, which the day's totals read (DayUsage.readHermes): not told twice.
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { if (engine !== 'hermes') dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
+  // A bot chat's Claude account, whatever the window sent, and how it was set up (docs/bots.md, section 15.5).
+  launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
+  launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
   hub?.rules.verifyLaunch(run.cwd);
   // Gemini CLI resumes agy's own conversation. Its usage is read from that conversation's file once the run has started
@@ -539,6 +542,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // A side chat (a read-only copy of a Claude conversation or a Codex thread) gets neither the channel tools nor shared
   // memory: it would otherwise write handoffs and message channels from a question the main chat never sees.
   const side = isSideConfig(config);
+  // A bot's chat, or a side chat copied from one, keeps to the bot's own skills and apps unless its switch lets in the
+  // rest (docs/bots.md, section 15); its shared memory then always comes as Trace's own --mcp-config file.
+  const ownBot = config.engine === 'claude' || config.engine === 'codex' ? launchBot(run.sessionId, config) : null;
+  const own = ownBot ? bots!.ownOnly(ownBot, run.cwd, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined) : undefined;
   const toolsUrl = side ? null : channelTools.register(run.runId);
   // Let the agent say when it is waiting for the person. Older CLIs run without it.
   if (config.engine === 'claude' && info.supportsSettings && supportsHttpHooks(info.version)) {
@@ -557,7 +564,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // turned off; not a side chat. The value is given, as the flag's is optional. Before --mcp-config, which takes a list.
   if (config.engine === 'claude' && config.chat && !side && info.supportsPromptSuggestions && preference((saved) => saved.suggestReplies !== false, true)) launch.args.push('--prompt-suggestions', 'true');
   // Last: Claude's --mcp-config takes a list of values.
-  if (!side) autoMemory?.prepare(run, config.model, info, launch, config.memoryKey);
+  if (!side) autoMemory?.prepare(run, config.model, info, launch, config.memoryKey, Boolean(own));
   // Then the channel tools, when turned on, join that list (or start it). Codex takes the three that only look (list,
   // read, wait) without asking, so a Codex chat, which has no prompt for it, can use them too (1.33.2; checked with
   // codex-cli 0.171.0); sending a message still asks, which a chat shows as a card (an MCP elicitation, codex-stream.ts). The task tools ride the same
@@ -575,17 +582,17 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   }
   // A bot's chat (docs/bots.md, section 3): its system prompt joins the launch's, and a Claude Code bot's apps join the
   // --mcp-config list, which stays last.
-  const bot = config.chat && !side ? bots?.botOfChat(run.sessionId) : null;
+  const bot = side ? null : ownBot;
+  let args = launch.args;
   if (bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) {
-    let args = withBotPrompt(config.engine, launch.args, bots!.promptFor(bot), (text) => codexInstructions(run.cwd, text));
+    args = withBotPrompt(config.engine, args, bots!.promptFor(bot), (text) => codexInstructions(run.cwd, text));
     if (config.engine === 'claude' && info.supportsMcpConfig) try { args = withBotApps(args, bot.apps, path.join(storageRoot, 'bots', bot.id)); } catch { /* Started without its apps. */ }
-    // Only its own skills and apps, unless its switch lets in the rest (docs/bots.md, section 15): Claude Code's settings
-    // read from the profile it signs in with; the new flags go before --mcp-config, which stays last.
-    const own = bots!.ownOnly(bot, run.cwd, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined);
-    if (own?.settings && config.engine === 'claude') args = withClaudeOwn(args, own.settings, info, false);
-    else if (own?.config && config.engine === 'codex' && info.supportsConfig) args = withCodexOwn(args, own.config);
-    launch.args.splice(0, launch.args.length, ...args);
   }
+  // Only its own skills and apps, read from the Claude folder it signs in with (its account is imposed: launchConfig);
+  // the new flags go before --mcp-config, which stays last.
+  if (own?.settings && config.engine === 'claude') args = withClaudeOwn(args, own.settings, info, false);
+  else if (own?.config && config.engine === 'codex' && info.supportsConfig) args = withCodexOwn(args, own.config);
+  if (args !== launch.args) launch.args.splice(0, launch.args.length, ...args);
 }), abandonLaunch: (run) => { attention.unregister(run.runId); channelTools.unregister(run.runId); const file = channelToolFiles.get(run.runId); if (file) { channelToolFiles.delete(run.runId); fs.rm(file, { force: true }, () => {}); } hub?.telemetry?.abandon(run.runId); autoMemory?.abandon(run.runId); }, onSeated: (runIds) => autoMemory?.seated(runIds), onDenied: (sessionId) => { try { bots?.chatDenied(sessionId); } catch { hostHealth?.record('bots-event-failed'); } }, onStarted: (run, config, owner) => {
   runOwners.set(run.runId, owner);
   try { storage?.beginRun(run, config); }
@@ -607,6 +614,17 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   }
 } });
 
+/**
+ * The bot a launch belongs to: its chat, or (a side chat) the bot whose chat its conversation was copied from, found by
+ * that conversation among the running runs and the saved channels.
+ */
+function launchBot(sessionId: string, config: ChannelConfig): ReturnType<BotService['botOfChat']> {
+  if (!bots || !('chat' in config) || !config.chat) return null;
+  if (!isSideConfig(config)) return bots.botOfChat(sessionId);
+  const conversation = (config as { forkOf?: string }).forkOf;
+  const parent = manager.running().find((run) => run.runId === conversation)?.sessionId ?? (storage?.load()?.sessions ?? []).find((session) => (session.config as { resumeId?: string }).resumeId === conversation)?.id;
+  return parent ? bots.botOfChat(parent) : null;
+}
 /** Custom agents (1.40.0, docs/custom-agents.md): built once storage is known, below. */
 let customAgents: CustomAgents | null = null;
 /** Bots (docs/bots.md): built once storage is known, below. */
@@ -1432,6 +1450,8 @@ else app.whenReady().then(() => {
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
     claudeHome: (profileId) => claudeProfiles.directory(profileId),
+    memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
+    stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     prepare: async (bot, args, stdin) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.
       const engine = bot.engine.engine as 'claude' | 'codex'; const env = await freshHostEnvironment(); const known = botEngines.get(engine);

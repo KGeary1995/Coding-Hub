@@ -175,7 +175,7 @@ const samePath = (a: string, b: string) => { const norm = (p: string) => { const
 const slotOf = (engine: ChatEngine) => engine === 'claude' ? 'mcpServers' : 'mcp_servers';
 const configFile = (engine: ChatEngine, root: string) => engine === 'claude' ? path.join(root, '.mcp.json') : path.join(root, '.codex', 'config.toml');
 /** An entry Trace's own install wrote: a program, then memory-server.js, the memory folder and the key. */
-const written = (entry: any): entry is { command: string; args: [string, string, string] } => typeof entry?.command === 'string' && Array.isArray(entry.args) && entry.args.length === 3 && entry.args.every((arg: unknown) => typeof arg === 'string') && path.basename(entry.args[0]) === 'memory-server.js';
+export const written = (entry: any): entry is { command: string; args: [string, string, string] } => typeof entry?.command === 'string' && Array.isArray(entry.args) && entry.args.length === 3 && entry.args.every((arg: unknown) => typeof arg === 'string') && path.basename(entry.args[0]) === 'memory-server.js';
 
 /**
  * The memory server entries a folder's project configuration has, for the Memory panel; `current` says whether one Trace
@@ -294,8 +294,12 @@ export class AutoMemory {
     return roots.size;
   }
 
-  /** Adds memory arguments to a launch. Failures leave the session to start without memory. */
-  prepare(run: BuiltInRunningSession, model: string, info: EngineInfo, launch: { args: string[]; env?: Record<string, string> }, chosenKey?: string) {
+  /**
+   * Adds memory arguments to a launch. Failures leave the session to start without memory. `ownOnly`: a bot run kept to its
+   * own skills and apps (docs/bots.md, section 15), whose `--strict-mcp-config` drops the project's `.mcp.json`: Claude Code
+   * then always gets its own `--mcp-config` file, with the project's entry Trace wrote (its key) or Trace's.
+   */
+  prepare(run: BuiltInRunningSession, model: string, info: EngineInfo, launch: { args: string[]; env?: Record<string, string> }, chosenKey?: string, ownOnly = false) {
     if (!this.options.enabled()) return;
     let key: string; let context: string; const tools = run.engine === 'gemini' ? GEMINI_MEMORY_SERVER : SERVER;
     try {
@@ -326,11 +330,11 @@ export class AutoMemory {
     const extra: string[] = [];
     if (run.engine === 'claude') {
       if (info.supportsAppendSystemPrompt) extra.push('--append-system-prompt', context);
-      if (info.supportsMcpConfig && !configured) {
+      if (info.supportsMcpConfig && (!configured || ownOnly)) {
         try {
           fs.mkdirSync(this.options.scratch, { recursive: true, mode: 0o700 });
           const file = path.join(this.options.scratch, `${run.runId}.mcp.json`);
-          fs.writeFileSync(file, JSON.stringify({ mcpServers: { [SERVER]: server } }), { mode: 0o600 });
+          fs.writeFileSync(file, JSON.stringify({ mcpServers: { [SERVER]: configured?.trace && configured.args ? { ...server, args: configured.args } : server } }), { mode: 0o600 });
           // --mcp-config takes a list, so it must stay last.
           extra.push('--mcp-config', file);
         } catch { /* Start without the memory tools. */ }
@@ -349,6 +353,18 @@ export class AutoMemory {
     }
     if (!extra.length) return;
     launch.args.push(...extra); this.track(run, model, key);
+  }
+  /**
+   * A bot's run on its own (`claude -p`, and the runner's, which may start while Trace is closed): its memory server in a
+   * file of its own (`file`, in the bot's storage folder, kept), for `--mcp-config`. Null when automatic memory is off, or
+   * when the bot is not kept to its own (`ownOnly` false) and the folder's project already starts the server (two of one
+   * name would clash). The notes context is in the bot's prompt.
+   */
+  botServer(file: string, key: string, cwd: string, ownOnly: boolean): string | null {
+    if (!this.options.enabled()) return null;
+    const configured = this.configured('claude', cwd); if (configured && !ownOnly) return null;
+    const server = { command: this.options.program?.() ?? this.options.executable, args: configured?.trace && configured.args ? configured.args : [this.options.server, this.options.memory.root, key, 'claude', cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, JSON.stringify({ mcpServers: { [SERVER]: server } }), { mode: 0o600 }); return file;
   }
   /**
    * ready() already pulled newer handoffs from other computers and read the notes. Without it, the notes are read here

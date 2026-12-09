@@ -25,6 +25,9 @@ describe('a routine’s fresh run', () => {
     expect(claude).toEqual(expect.arrayContaining(['--strict-mcp-config', '--disable-slash-commands'])); expect(claude.filter((arg) => arg === '--settings')).toHaveLength(1);
     expect(JSON.parse(claude[claude.indexOf('--settings') + 1])).toEqual({ permissions: { allow: ['Bash(npm audit)'] }, disableClaudeAiConnectors: true });
     expect(freshArgs('claude', '', 'ask', 'p', own)).not.toContain('--strict-mcp-config');
+    // Its shared memory server comes as --mcp-config, which stays last after the own-only flags.
+    const memory = freshArgs('claude', '', 'ask', 'p', { ...own, supportsMcpConfig: true }, [], { settings: {} }, '/bots/b/memory.mcp.json');
+    expect(memory.slice(-2)).toEqual(['--mcp-config', '/bots/b/memory.mcp.json']); expect(memory.indexOf('--strict-mcp-config')).toBeLessThan(memory.indexOf('--mcp-config'));
     expect(freshArgs('codex', '', 'ask', 'p', info, [], { config: ['features.apps=false'] }).slice(-3)).toEqual(['--config', 'features.apps=false', '-']);
     expect(freshArgs('codex', '', 'ask', 'p', { ...info, supportsConfig: false }, [], { config: ['features.apps=false'] })).not.toContain('features.apps=false');
   });

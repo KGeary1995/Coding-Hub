@@ -5,6 +5,7 @@ export type { BotChatRequest } from '../../../shared/bots';
 import { dueRun, nextRunOf, RATE_LIMIT_PAUSE_MS, ROUTINE_TICK_MS } from '../../../shared/routine-clock';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { ScheduledRunRequest } from '../../../shared/remote';
+import type { ChannelConfig } from '../../../shared/types';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
@@ -37,6 +38,10 @@ export interface BotHost {
    * whatever the chat's own; `marker` is the message's first line (docs/bots.md, section 7).
    */
   deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string }): Promise<'sent' | 'held'>;
+  /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
+  stopChat?(sessionId: string): void;
+  /** A bot's shared memory server as a `--mcp-config` file (AutoMemory.botServer): `key` its own, else the folder's; null without memory. */
+  memoryServer?(bot: Bot, key: string | null, folder: string, ownOnly: boolean): string | null;
   /** A Claude account profile's folder (claude-profiles.ts); throws when the profile is gone. */
   claudeHome?(profileId: string): string;
   /** Finds the bot's CLI and seals a fresh run's spawn (program, arguments, environment, folder), signed in as its profile (`profileOf`). */
@@ -261,6 +266,24 @@ export class BotService {
     if (claudeHome === undefined && bot.engine.engine === 'claude') { const profile = this.profileOf(bot); if (profile) claudeHome = this.host.claudeHome?.(profile); }
     return bot.engine.engine === 'claude' ? { settings: claudeOwnSettings(folder, claudeHome) } : bot.engine.engine === 'codex' ? { config: codexOwnConfig(folder) } : undefined;
   }
+  /**
+   * A bot chat's (or its side chat's) settings as the host starts it, whatever the window sent: a Claude Code bot's account
+   * profile (docs/bots.md, section 15.5), so isolation and the launch read the same Claude folder. A chat whose account
+   * changes starts afresh (another profile cannot resume its conversation); a side chat keeps the account it was copied on.
+   */
+  launchConfig(bot: Bot, config: ChannelConfig): ChannelConfig {
+    if (config.engine !== 'claude' || bot.engine.engine !== 'claude' || config.forkOf) return config;
+    const profile = this.profileOf(bot); if ((config.accountProfileId ?? null) === profile) return config;
+    const { accountProfileId: _was, resumeId: _resume, ...rest } = config;
+    return { ...rest, ...(profile ? { accountProfileId: profile } : {}) };
+  }
+  /** How a bot's chat is set up (its switch and account): a chat the runner kept with another one is started again (pty-manager `launchStamp`). */
+  launchStamp(bot: Bot): string { return JSON.stringify({ outside: this.extra.outside(bot.id), profile: this.profileOf(bot) }); }
+  /** A Claude Code bot's shared memory server file for a run on its own, or null (`BotHost.memoryServer`). */
+  private memoryFor(bot: Bot): string | null {
+    if (bot.engine.engine !== 'claude') return null; const folder = this.store.folderOf(bot);
+    try { return this.host.memoryServer?.(bot, bot.folder.kind === 'own' ? botMemoryKey(bot.id) : null, folder, !this.extra.outside(bot.id)) ?? null; } catch { return null; }
+  }
   /** A Claude Code bot's account profile (docs/bots.md, section 15), or null: the default login, and always for other agents. */
   profileOf(bot: Bot): string | null { return bot.engine.engine === 'claude' ? this.extra.profile(bot.id) : null; }
   promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return botPrompt(bot, { key, titles }); }
@@ -271,9 +294,14 @@ export class BotService {
     if (learningRequest(request)) return this.learn(request);
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
     if (request.action === 'bot-save') {
+      // A profile that is not one of this computer's is refused before anything is saved.
+      if (request.profile) { try { this.host.claudeHome?.(request.profile); } catch { throw new HubError('PROFILE_NOT_FOUND', 'That Claude account is not on this computer any more. Choose another in Account, or add it in Settings → Accounts.'); } }
+      const before = request.bot.id ? (() => { try { const bot = this.store.bot(request.bot.id!); return this.launchStamp(bot); } catch { return null; } })() : null;
       const saved = this.store.saveBot(request.bot as never); let warning: string | undefined;
       // Its runs' arguments and environment change with them: resealed below. A chat takes them when it next starts.
       if (request.outside !== undefined || request.profile !== undefined) { try { this.extra.setBot(saved.id, { ...(request.outside !== undefined ? { outside: request.outside } : {}), ...(request.profile !== undefined ? { profile: request.profile } : {}) }); } catch (error) { warning = `The bot was saved, but not its account or its Claude.ai connectors and plugins switch: ${error instanceof HubError ? error.message : 'they could not be written.'}`; } }
+      // A changed switch or account: its running chat stops, to start again on the new ones (a kept one is not taken up: launchStamp).
+      if (before !== null && before !== this.launchStamp(this.store.bot(saved.id))) this.host.stopChat?.(saved.chatSessionId);
       this.reseal(saved.id); return { ...this.data(), ...(warning ? { warning } : {}) };
     }
     if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); let routines: string[] = []; try { routines = this.store.bot(request.id).routines.map((item) => item.id); } catch { /* Gone already. */ } this.store.deleteBot(request.id); this.learning.remove(request.id); this.extra.forget(routines); this.extra.forgetBot(request.id); this.reseal(); return this.data(); }
@@ -437,7 +465,7 @@ export class BotService {
     }
     this.queue.splice(this.queue.indexOf(item), 1);
     const engine = bot.engine.engine as 'claude' | 'codex';
-    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), this.ownOnly(bot)), message);
+    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), this.ownOnly(bot), this.memoryFor(bot)), message);
     const run = this.host.run(spawn, bot.budgets.minutesPerRun);
     this.active.set(bot.id, { runId: item.id, where, stop: run.stop });
     this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Running on its own.' }); this.host.changed();
@@ -675,7 +703,7 @@ export class BotService {
       const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
       for (const routine of bot.routines) {
         if (!runnerEligible(bot, routine)) continue;
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), this.ownOnly(bot)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch { continue; }
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), this.ownOnly(bot), this.memoryFor(bot)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch { continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }

@@ -17,13 +17,14 @@ export const MAX_PROMPT = 24_000;
  */
 /** `own`: what keeps the run to the bot's own skills and apps (isolate.ts), unless its switch lets in the rest: Claude Code's settings or Codex's config values. */
 export interface OwnOnly { settings?: Record<string, unknown>; config?: string[] }
-export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = [], own?: OwnOnly): string[] {
+/** `memory`: a Claude Code run's shared memory server file (AutoMemory.botServer), given as `--mcp-config`, which stays last. */
+export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = [], own?: OwnOnly, memory?: string | null): string[] {
   if (!info.available) throw new HubError('ENGINE_UNAVAILABLE', info.error ?? 'The bot’s CLI is unavailable.');
   const system = prompt.slice(0, MAX_PROMPT);
   if (engine === 'claude') {
     // As a chat's levels (engine-adapter.ts permissionArgs): Ask keeps Claude's default mode, in which print mode declines what it would ask.
     const levels = level === 'edits' ? ['--permission-mode', 'acceptEdits'] : level === 'full' ? ['--allow-dangerously-skip-permissions', '--permission-mode', 'bypassPermissions'] : [];
-    const args = ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...levels, ...(allow.length && level !== 'full' && info.supportsSettings ? ['--settings', JSON.stringify({ permissions: { allow } })] : [])];
+    const args = ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...levels, ...(allow.length && level !== 'full' && info.supportsSettings ? ['--settings', JSON.stringify({ permissions: { allow } })] : []), ...(memory && info.supportsMcpConfig ? ['--mcp-config', memory] : [])];
     return own?.settings ? withClaudeOwn(args, own.settings, info, true) : args;
   }
   // codex exec never asks (it is not interactive): the sandbox is what holds it to the level.
