@@ -1163,10 +1163,10 @@ said in the editor (`WEBHOOK_RULE`):
 | This computer: 127.0.0.0/8, ::1, `localhost` | yes | yes |
 | Tailscale: 100.64.0.0/10, fd7a:115c:a1e0::/48 (a `*.ts.net` name must resolve to one) | yes | yes |
 | Local network: 10/8, 172.16/12, 192.168/16, 198.18/15, fc00::/7 | only with **Allow a local network address** ticked | no |
-| Never: 0/8, link-local 169.254/16 (cloud metadata) and fe80::/10, multicast, 240/4, 255.255.255.255, ::, NAT64 64:ff9b::/96, 6to4 2002::/16 | no | no |
+| Never: 0/8, link-local 169.254/16 (cloud metadata) and fe80::/10, multicast, 240/4, 255.255.255.255, ::, IPv4-compatible ::/96 (::7f00:1), IPv4-translated ::ffff:0:0:0/96, NAT64 64:ff9b::/96 and 64:ff9b:1::/48, Teredo 2001::/32, site-local fec0::/10; 6to4 2002::/16 unless the IPv4 inside it is a public one | no | no |
 | Anything else (the internet) | yes | no |
 
-An IPv4-mapped IPv6 address is judged as its IPv4. No user name or password in the address. A name is resolved at each
+An IPv4-mapped IPv6 address is judged as its IPv4, however it is written (`::ffff:7f00:1`, `0:0:0:0:0:ffff:…`), and a 6to4 one as the IPv4 inside it (`2002:0808:0808::` public; `2002:c0a8:…` 192.168.x, never). No user name or password in the address. A name is resolved at each
 send, every address it resolves to must pass (one bad answer refuses it), and the connection goes to the address checked
 (a pinned `lookup`), so a name cannot answer differently between the check and the connection (DNS rebinding). Saving
 checks what is written (an IP in it, http to a name); a name pointing at the local network is refused when it is sent,

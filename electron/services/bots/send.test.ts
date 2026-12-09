@@ -36,6 +36,12 @@ describe('where a bot’s results may go', () => {
     // Cloud metadata (169.254.169.254), unspecified, multicast, reserved, IPv6 link-local and IPv4 through a gateway: never.
     expect(['169.254.169.254', '0.0.0.0', '224.0.0.1', '255.255.255.255', '::', 'fe80::1', 'ff02::1', '64:ff9b::a00:5', '2002:c0a8:101::1', 'not-an-ip'].map(addressKind)).toEqual(Array(10).fill('blocked'));
     expect(['8.8.8.8', '100.128.0.1', '172.32.0.1', '2606:4700::1111'].map(addressKind)).toEqual(Array(4).fill('public'));
+    // IPv6 that is not what it seems, or reaches IPv4 through a gateway or tunnel: IPv4-compatible, IPv4-translated, NAT64
+    // (both prefixes), Teredo, site-local; an IPv4-mapped one written out in full is still its IPv4.
+    expect(['::7f00:1', '::127.0.0.1', '::a00:5', '::ffff:0:7f00:1', '::ffff:0:10.0.0.5', '64:ff9b::7f00:1', '64:ff9b:1::a00:5', '2001:0:4136:e378:8000:63bf:3fff:fdd2', 'fec0::1', 'fe80::1%eth0'].map(addressKind)).toEqual(Array(10).fill('blocked'));
+    expect(['0:0:0:0:0:ffff:7f00:1', '0:0:0:0:0:ffff:c0a8:0114', '::ffff:8.8.8.8'].map(addressKind)).toEqual(['loopback', 'local', 'public']);
+    // 6to4 as the IPv4 inside it: a public one is public; this computer, the local network or anything special, never.
+    expect(['2002:0808:0808::1', '2002:7f00:0001::1', '2002:c0a8:0101::1', '2002:a9fe:a9fe::1', '2002:6440:0001::1'].map(addressKind)).toEqual(['public', 'blocked', 'blocked', 'blocked', 'blocked']);
   });
 
   it('takes https, http only to this computer or Tailscale, a local address only when allowed, and no sign-in in the address', () => {

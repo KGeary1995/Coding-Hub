@@ -17,20 +17,41 @@ import { sign } from './webhook';
  * before the connection, which then goes to the address checked (so a name cannot change its answer in between).
  */
 const subnets = (list: [string, number, 'ipv4' | 'ipv6'][]) => { const blocks = new net.BlockList(); for (const [address, prefix, type] of list) blocks.addSubnet(address, prefix, type); return blocks; };
-/** Never: unspecified, link-local (cloud metadata at 169.254.169.254 among them), multicast, reserved, and IPv6 that reaches IPv4 through a gateway. */
-const BLOCKED = subnets([['0.0.0.0', 8, 'ipv4'], ['169.254.0.0', 16, 'ipv4'], ['224.0.0.0', 4, 'ipv4'], ['240.0.0.0', 4, 'ipv4'], ['::', 128, 'ipv6'], ['fe80::', 10, 'ipv6'], ['ff00::', 8, 'ipv6'], ['64:ff9b::', 96, 'ipv6'], ['2002::', 16, 'ipv6']]);
+/**
+ * Never: unspecified, link-local (cloud metadata at 169.254.169.254 among them), multicast, reserved; and IPv6 that is
+ * not what it seems or reaches IPv4 through a gateway or tunnel: IPv4-compatible (::a.b.c.d, ::7f00:1), IPv4-translated
+ * (::ffff:0:a.b.c.d), NAT64 (64:ff9b::/96, 64:ff9b:1::/48), Teredo (2001::/32) and site-local (fec0::/10). An
+ * IPv4-mapped one (::ffff:a.b.c.d) is judged as its IPv4, and 6to4 (2002::/16) as the IPv4 inside it (addressKind).
+ */
+const BLOCKED = subnets([['0.0.0.0', 8, 'ipv4'], ['169.254.0.0', 16, 'ipv4'], ['224.0.0.0', 4, 'ipv4'], ['240.0.0.0', 4, 'ipv4'], ['::', 96, 'ipv6'], ['::ffff:0:0:0', 96, 'ipv6'], ['fe80::', 10, 'ipv6'], ['fec0::', 10, 'ipv6'], ['ff00::', 8, 'ipv6'], ['64:ff9b::', 96, 'ipv6'], ['64:ff9b:1::', 48, 'ipv6'], ['2001::', 32, 'ipv6']]);
 const LOOPBACK = subnets([['127.0.0.0', 8, 'ipv4'], ['::1', 128, 'ipv6']]);
 /** Tailscale's addresses: the CGNAT range it gives devices, and its IPv6 prefix. */
 const TAILSCALE = subnets([['100.64.0.0', 10, 'ipv4'], ['fd7a:115c:a1e0::', 48, 'ipv6']]);
 const LOCAL = subnets([['10.0.0.0', 8, 'ipv4'], ['172.16.0.0', 12, 'ipv4'], ['192.168.0.0', 16, 'ipv4'], ['198.18.0.0', 15, 'ipv4'], ['fc00::', 7, 'ipv6']]);
 export type AddressKind = 'loopback' | 'tailscale' | 'local' | 'public' | 'blocked';
-/** What an IP address is, an IPv4-mapped IPv6 one as its IPv4; anything that is not an IP is blocked. */
+/** An IPv6 address's eight 16-bit groups, however it is written (`::` and a dotted IPv4 tail expanded), or null. */
+function groups(ip: string): number[] | null {
+  let text = ip; const tail = text.match(/(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (tail) { const parts = tail[1].split('.').map(Number); if (parts.some((part) => part > 255)) return null; text = `${text.slice(0, -tail[1].length)}${((parts[0] << 8) | parts[1]).toString(16)}:${((parts[2] << 8) | parts[3]).toString(16)}`; }
+  const [head, rest] = text.split('::'); if (text.split('::').length > 2) return null;
+  const left = head ? head.split(':') : []; const right = rest !== undefined && rest ? rest.split(':') : [];
+  const missing = 8 - left.length - right.length; if (rest === undefined ? missing !== 0 : missing < 1) return null;
+  const all = [...left, ...Array(rest === undefined ? 0 : missing).fill('0'), ...right].map((part) => /^[0-9a-f]{1,4}$/.test(part) ? parseInt(part, 16) : NaN);
+  return all.length === 8 && all.every((value) => Number.isFinite(value)) ? all : null;
+}
+const dottedOf = (high: number, low: number) => `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+/** What an IP address is: an IPv4-mapped IPv6 one as its IPv4, a 6to4 one as the IPv4 inside it (public, or never); anything that is not an IP is blocked. */
 export function addressKind(address: string): AddressKind {
-  let ip = address.replace(/^\[|\]$/g, '').toLowerCase();
-  const dotted = ip.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/); const hex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (dotted) ip = dotted[1]; else if (hex) { const high = parseInt(hex[1], 16); const low = parseInt(hex[2], 16); ip = `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`; }
+  let ip = address.replace(/^\[|\]$/g, '').toLowerCase().replace(/%.*$/, '');
+  if (net.isIP(ip) === 6) {
+    const parts = groups(ip); if (!parts) return 'blocked';
+    if (parts.slice(0, 5).every((part) => part === 0) && parts[5] === 0xffff) ip = dottedOf(parts[6], parts[7]);
+    else if (parts[0] === 0x2002) { const inner = addressKind(dottedOf(parts[1], parts[2])); return inner === 'public' ? 'public' : 'blocked'; }
+    else ip = parts.map((part) => part.toString(16)).join(':');
+  }
   const type = net.isIP(ip); if (!type) return 'blocked'; const family = type === 4 ? 'ipv4' : 'ipv6';
-  return BLOCKED.check(ip, family) ? 'blocked' : LOOPBACK.check(ip, family) ? 'loopback' : TAILSCALE.check(ip, family) ? 'tailscale' : LOCAL.check(ip, family) ? 'local' : 'public';
+  // ::1 sits inside ::/96 (IPv4-compatible), so loopback is read first.
+  return LOOPBACK.check(ip, family) ? 'loopback' : BLOCKED.check(ip, family) ? 'blocked' : TAILSCALE.check(ip, family) ? 'tailscale' : LOCAL.check(ip, family) ? 'local' : 'public';
 }
 /** Why an address may not be sent to (the protocol and the person's Allow a local network address), or null. */
 export function addressProblem(kind: AddressKind, protocol: string, local: boolean): string | null {
