@@ -4,6 +4,7 @@ import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
 import { realTimers, type ChatTimers } from './chat-tape';
+import { claudeCommands } from '../../../shared/chat-commands';
 
 /**
  * The flags that run Claude Code in structured mode, answering its permission prompts here (see ClaudeStream).
@@ -116,8 +117,11 @@ export class ClaudeStream implements ChatStream {
     if (!this.readOnly) this.setMode(this.mode(), previous);
   }
 
-  /** Says hello; Claude then sends approval requests here instead of refusing them. */
-  start() { this.control({ subtype: 'initialize', hooks: null }); }
+  /** Says hello; Claude then sends approval requests here instead of refusing them, and answers with the commands it runs (`initialize`'s id kept for that). */
+  start() { this.initialize = this.ids(); this.line({ type: 'control_request', request_id: this.initialize, request: { subtype: 'initialize', hooks: null } }); }
+  private initialize = '';
+  /** The slash commands Claude lists (shared/chat-commands.ts), for the window's list; none when it lists none. */
+  private commands(list: unknown) { const commands = claudeCommands(list); if (commands.length) this.emit({ type: 'commands', commands }); }
   /**
    * Replies Trace has asked for and not yet seen end. While it is 0, a turn that ends is one Claude started by itself
    * (a background task of its own finished): its end is `settled`, for the display only.
@@ -170,7 +174,8 @@ export class ClaudeStream implements ChatStream {
     // subagent's steps, shown under that call's card. The Agent call and its result are the main agent's.
     if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) { this.subagent(text(message.parent_tool_use_id), message); return; }
     if (type === 'control_response') {
-      const response = message.response as { subtype?: string; request_id?: unknown; error?: unknown } | undefined; const id = text(response?.request_id);
+      const response = message.response as { subtype?: string; request_id?: unknown; error?: unknown; response?: { commands?: unknown } } | undefined; const id = text(response?.request_id);
+      if (id && id === this.initialize) { if (response?.subtype === 'success') this.commands(response.response?.commands); return; }
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
       if (response?.subtype !== 'error') return;
       this.emit({ type: 'notice', text: `Claude did not change its permissions: ${text(response.error) || 'it refused'}.` });
@@ -183,6 +188,8 @@ export class ClaudeStream implements ChatStream {
     if (type === 'system' && message.subtype === 'init') { this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
       // Started at Auto, Claude names the mode it took: its settings (or the model) can turn Auto off, and then it asks as usual.
       if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
+    // The whole list again once it changed (2.1.339: an MCP server's prompts arriving after the start).
+    if (type === 'system' && message.subtype === 'commands_changed') { this.commands(message.commands); return; }
     if (type === 'system' && message.subtype === 'background_tasks_changed') {
       // Only subagents hold a turn open: a background shell command may run for ever.
       this.agents = (Array.isArray(message.tasks) ? message.tasks as { task_type?: unknown }[] : []).filter((task) => task?.task_type === 'local_agent').length;

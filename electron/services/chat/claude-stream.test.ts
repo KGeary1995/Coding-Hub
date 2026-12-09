@@ -9,6 +9,21 @@ describe('Claude chat protocol', () => {
     expect(() => stream.push('null\n[1]\n"text"\n{"type":"assistant","message":null}\n{"type":"control_request","request":null}\n')).not.toThrow();
     expect(events.filter((event) => event.type === 'assistant' || event.type === 'permission')).toEqual([]);
   });
+  it('lists the commands Claude answers initialize with, and again when they change (2.1.339)', () => {
+    const events: ChatEvent[] = []; const written: Record<string, unknown>[] = []; let id = 0;
+    const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), 'ask', 'ask', () => `id-${++id}`);
+    stream.start(); expect(written[0]).toEqual({ type: 'control_request', request_id: 'id-1', request: { subtype: 'initialize', hooks: null } });
+    const commands = [{ name: 'context', description: 'Show current context usage', argumentHint: '', builtin: true }];
+    const push = (value: unknown) => stream.push(JSON.stringify(value) + '\n');
+    push({ type: 'control_response', response: { subtype: 'success', request_id: 'id-1', response: { commands, models: [] } } });
+    expect(events).toEqual([{ type: 'commands', commands: [{ name: 'context', description: 'Show current context usage', source: 'claude' }] }]);
+    push({ type: 'system', subtype: 'commands_changed', commands: [...commands, { name: 'mcp__x__review', description: 'Review (MCP)', descriptionEnding: ' (MCP)' }] });
+    expect(events.at(-1)).toEqual({ type: 'commands', commands: [{ name: 'context', description: 'Show current context usage', source: 'claude' }, { name: 'mcp__x__review', description: 'Review', source: 'mcp' }] });
+    // An answer without commands, or another request's answer, lists nothing.
+    push({ type: 'control_response', response: { subtype: 'error', request_id: 'id-1', error: 'no' } });
+    push({ type: 'control_response', response: { subtype: 'success', request_id: 'other', response: { commands } } });
+    expect(events).toHaveLength(2);
+  });
   it('compacts by sending /compact as the message, which Claude Code takes as the command (1.43.0)', () => {
     const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {});
     stream.compact(); expect(JSON.stringify(written.at(-1))).toContain('"text":"/compact"');

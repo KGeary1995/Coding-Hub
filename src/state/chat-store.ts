@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { answersOf, isSideChat, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
+import type { ChatCommand } from '../../shared/chat-commands';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
  * Round Table can merge two agents' threads in time. Tool results are kept by tool call and shown on its card. */
@@ -31,7 +32,9 @@ export interface SubagentActivity { steps: SubagentStep[]; first: number; ended:
  * `table`: the Round Table this chat leads, if any. `agents`: subagents' steps, by their Agent call's id. `suggestion`:
  * the person's predicted next message, until a turn starts or it is used.
  */
-export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; table?: RoundTableState | null; agents?: Record<string, SubagentActivity>; suggestion?: ChatSuggestion | null }
+export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; table?: RoundTableState | null; agents?: Record<string, SubagentActivity>; suggestion?: ChatSuggestion | null;
+  /** The slash commands the agent listed (shared/chat-commands.ts), for the list under the message box; missing until it lists them. */
+  commands?: ChatCommand[] }
 export type ChatSuggestion = Omit<Extract<ChatEvent, { type: 'suggestion' }>, 'type'>;
 const STEP_KINDS = new Set<unknown>(['text', 'tool', 'result']);
 /** Every subagent of a thread marked ended (a reply or run ended); the same object when none was running. */
@@ -185,6 +188,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       // Kept only while the chat rests: one that comes as a new turn starts is already out of date.
       case 'suggestion': return current.busy ? current : { ...current, suggestion: { text: event.text, ...(event.by ? { by: event.by } : {}) } };
       case 'table': return { ...current, table: event.table };
+      case 'commands': return { ...current, commands: event.commands };
       // The channel's setting, not the thread (handled where chat events arrive).
       case 'permissions': case 'context-window': case 'agent-usage': return current;
       case 'assistant': {

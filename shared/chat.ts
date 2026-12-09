@@ -5,6 +5,7 @@
  */
 import type { PermissionLevel, SeatEngine } from './types';
 import type { SeatReference, TableSeatState } from './table-seats';
+import type { ChatCommand } from './chat-commands';
 export interface ChatImage { mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; data: string }
 export type ChatBlock =
   | { type: 'text'; text: string }
@@ -100,6 +101,12 @@ export type ChatEvent =
    * itself. `by`: the model Trace asked and the tokens it took, which the chat's usage counts.
    */
   | { type: 'suggestion'; text: string; by?: { model: string; tokens: number } }
+  /**
+   * The slash commands the agent runs, as it lists them (shared/chat-commands.ts): Claude Code's when it starts and when
+   * they change, an ACP agent's `available_commands_update`. For the list under this computer's message box only: not
+   * sent to phones or linked computers. A Trace that does not know it leaves the thread as it is.
+   */
+  | { type: 'commands'; commands: ChatCommand[] }
   /**
    * The Round Table this chat leads changed (sent on the leading channel); null when it ended. `closed`: the person
    * closed it (from any window, phone or computer), so the lead forgets it and its partner is stopped; without it, one

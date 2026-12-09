@@ -228,7 +228,7 @@ interface ManagedRun {
 
 /** What the window needs of a kept chat once its journal is replayed: its conversation and model, a refused change of permissions, its context window, and the approvals still open. */
 /** `live`: starts hearing the chat; called once the window has the run, as it hands over output held since the journal at once. */
-interface Replayed { ready?: ChatEvent; permissions?: ChatEvent; contextWindow?: ChatEvent; open: Map<string, ChatEvent>; live?: () => void }
+interface Replayed { ready?: ChatEvent; permissions?: ChatEvent; contextWindow?: ChatEvent; commands?: ChatEvent; open: Map<string, ChatEvent>; live?: () => void }
 /** What Needs you says for an approval or a question, cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes. */
 /** How much each level lets an agent do without asking (Auto: Claude's classifier approves, so above Allow edits). */
 const LEVEL_RANK: Record<PermissionLevel, number> = { ask: 0, edits: 1, auto: 2, full: 3 };
@@ -704,7 +704,7 @@ export class PtyManager {
     const emit = (event: import('../../../shared/chat').ChatEvent) => {
       if (quiet) {
         if (event.type === 'done') { run.turnOpen = false; run.stopped = false; }
-        else if (event.type === 'ready') quiet.ready = event; else if (event.type === 'permissions') quiet.permissions = event; else if (event.type === 'context-window') quiet.contextWindow = event;
+        else if (event.type === 'ready') quiet.ready = event; else if (event.type === 'permissions') quiet.permissions = event; else if (event.type === 'context-window') quiet.contextWindow = event; else if (event.type === 'commands') quiet.commands = event;
         else if (event.type === 'permission') quiet.open.set(event.requestId, event); else if (event.type === 'permission-done') quiet.open.delete(event.requestId);
         return;
       }
@@ -865,6 +865,7 @@ export class PtyManager {
     if (history || run.turnOpen) said({ ...(history ?? { type: 'history', messages: [], results: {} }), ...(run.turnOpen ? { working: true as const } : {}) });
     if (replayed.ready) said(replayed.ready);
     if (replayed.permissions) said(replayed.permissions);
+    if (replayed.commands) said(replayed.commands);
     if (replayed.contextWindow?.type === 'context-window') try { this.dependencies.onContextWindow?.(session.runId, replayed.contextWindow.size, replayed.contextWindow.used); } catch { this.dependencies.onEventError?.(); }
     for (const asked of replayed.open.values()) { said(asked); if (asked.type === 'permission') this.notifyAttention(session.runId, askMessage(asked)); }
     replayed.live?.();

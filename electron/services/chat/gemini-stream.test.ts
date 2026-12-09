@@ -122,6 +122,8 @@ describe('Gemini seat over ACP (agy acp)', () => {
     expect(stream.compact()).toBe(false); expect(prompts()).toHaveLength(0);
     feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'goal' }, { name: 'compact', description: 'Compact the conversation now' }] } } });
     expect(stream.compact()).toBe(true); expect(prompts().at(-1)).toMatchObject({ params: { prompt: [{ type: 'text', text: '/compact' }] } });
+    // The window's command list has them too (shared/chat-commands.ts).
+    expect(events.filter((event) => event.type === 'commands').at(-1)).toEqual({ type: 'commands', commands: [{ name: 'goal', description: '', source: 'agent' }, { name: 'compact', description: 'Compact the conversation now', source: 'agent' }] });
     answer('session/prompt', { jsonrpc: '2.0', result: { stopReason: 'end_turn' } }); expect(events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
     // A list without it again: not sent.
     feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'goal' }] } } });
