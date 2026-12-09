@@ -131,12 +131,25 @@ describe('bots-extra.json', () => {
     again.forget([ROUTINE]); expect(again.data().routines).toEqual({ [ROUTINE_2]: { notify: 'never' } });
     again.setQuiet(null); expect(again.quiet()).toBeNull();
   });
+  it('reads a file with a key it does not know (a later Trace’s), dropping it, and trims to the caps rather than failing', () => {
+    const { root } = setup(); const extra = new BotExtra(root); const file = path.join(root, 'bots-extra.json');
+    fs.writeFileSync(file, JSON.stringify({ routines: { [ROUTINE]: { notify: 'always' } }, quiet: null, discord: { channel: 'x' } }));
+    expect(extra.data()).toEqual({ routines: { [ROUTINE]: { notify: 'always' } }, quiet: null }); expect(extra.notify(ROUTINE)).toBe('always');
+    extra.setQuiet({ from: '22:00', to: '07:00', timezone: 'UTC' }); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).not.toHaveProperty('discord');
+    // 400 routines at most (20 bots of 20): the oldest choices go first; one saved again counts as new.
+    const ids = Array.from({ length: 400 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+    fs.writeFileSync(file, JSON.stringify({ routines: Object.fromEntries(ids.map((id) => [id, { notify: 'never' }])), quiet: null }));
+    extra.setNotify(ids[0], 'always'); extra.setNotify(ROUTINE, 'always');
+    const kept = Object.keys(extra.data().routines); expect(kept).toHaveLength(400); expect(kept).not.toContain(ids[1]); expect(kept.slice(-2)).toEqual([ids[0], ROUTINE]);
+    expect(() => extra.setQuiet({ from: '22:00', to: '07:00', timezone: 'Mars/Base' })).toThrow(/alert settings could not be saved: Choose a time zone/);
+  });
+
   it('refuses bad data, and leaves an unreadable file as it is', () => {
     const { root } = setup(); const extra = new BotExtra(root);
     expect(() => extra.setQuiet({ from: '25:00', to: '07:00', timezone: 'UTC' })).toThrow(); expect(() => extra.setQuiet({ from: '22:00', to: '07:00', timezone: 'Mars/Base' })).toThrow();
     expect(() => extra.setNotify(ROUTINE, 'loud' as never)).toThrow(); expect(() => extra.setNotify('not-a-uuid', 'always')).toThrow();
     const file = path.join(root, 'bots-extra.json'); expect(fs.existsSync(file)).toBe(false);
-    for (const bad of ['{', JSON.stringify({ routines: {}, quiet: null, extra: 1 }), JSON.stringify({ routines: { [ROUTINE]: { notify: 'loud' } }, quiet: null }), JSON.stringify({ routines: {}, quiet: { from: '22:00', to: '07:00' } })]) {
+    for (const bad of ['{', JSON.stringify({ routines: { [ROUTINE]: { notify: 'loud' } }, quiet: null }), JSON.stringify({ routines: {}, quiet: { from: '22:00', to: '07:00' } })]) {
       fs.writeFileSync(file, bad);
       expect(() => extra.data()).toThrow(/could not be read/); expect(extra.notify(ROUTINE)).toBe('important'); expect(extra.quiet()).toBeNull();
       expect(() => extra.setNotify(ROUTINE, 'always')).toThrow(/could not be read/); expect(fs.readFileSync(file, 'utf8')).toBe(bad);

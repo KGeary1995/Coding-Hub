@@ -823,7 +823,10 @@ moves them with the clock (a start inside a spring gap begins when the clock pas
 ### 14.5 `bots-extra.json`
 
 Each routine's Tell me choice (`routines: { <id>: { notify } }`) and the quiet hours (`quiet: { from, to, timezone }`
-or null), with its own strict schema (`electron/services/bots/extra.ts`), written as bots.json is (`local-store.ts`).
+or null), with its own schema (`electron/services/bots/extra.ts`), strict for the keys it knows; a top-level key it
+does not know (a later Trace's) is dropped on read, not a reason to refuse the file. Written as bots.json is
+(`local-store.ts`), within 400 choices (20 bots of 20 routines; the oldest go first), a value that does not fit refused
+with why.
 Not in bots.json, whose schema is strict, so a Trace before this one still reads its bots. The window sends the choice
 with `bot-routine-save` (`notify`, outside the routine) and the quiet hours with `bot-quiet-hours`; both are checked
 with zod on the host. A file that cannot be read is left as it is: routines are told **Important things**, there are no
