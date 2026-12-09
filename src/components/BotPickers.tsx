@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Plus, RefreshCw, Search } from 'lucide-react';
-import type { BotEngine, BotSkill } from '../../shared/bots';
+import type { BotApp, BotEngine, BotSkill } from '../../shared/bots';
 import type { ConfigInventory } from '../../shared/hub';
 import type { CodexModelCatalog, GeminiModelCatalog } from '../../shared/workbench';
-import { findChoices, MAX_BOT_SKILLS, skillChoices, type Choice } from '../../shared/bot-pickers';
+import { appChoices, findChoices, MAX_BOT_APPS, MAX_BOT_SKILLS, skillChoices, type Choice } from '../../shared/bot-pickers';
 import { modelChoices, type ModelChoice } from '../../shared/model-name';
 import { MAX_MODEL_LENGTH, modelValue } from '../../shared/schemas';
 import { agentModels, choosesModels, useAgentStore } from '../state/agent-store';
@@ -62,14 +62,14 @@ export function BotModelField({ engine, directory, onChange }: { engine: BotEngi
 }
 
 type Loaded = { state: 'loading' } | { state: 'ready'; inventory: ConfigInventory } | { state: 'failed'; error: string };
-/** The skills Settings → Tools lists (the hub's `inventory`), for the bot's folder when it is a project's. */
+/** The skills and MCP servers Settings → Tools lists (the hub's `inventory`), for the bot's folder when it is a project's. */
 function useInventory(directory: string | null): Loaded {
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   useEffect(() => { let active = true; setLoaded({ state: 'loading' }); hubCall<ConfigInventory>({ action: 'inventory', directory }).then((inventory) => { if (active) setLoaded({ state: 'ready', inventory }); }).catch((failure: Error) => { if (active) setLoaded({ state: 'failed', error: failure.message }); }); return () => { active = false; }; }, [directory]);
   return loaded;
 }
 
-/** A searchable list to choose from: each with its name, description and where it is from; why one cannot be added. */
+/** A searchable list to choose from: each with its name, description or address, and where it is from; why one cannot be added. */
 export function PickList<T>({ label, find, loaded, choices, empty, full, note, onPick, onClose }: { label: string; find: string; loaded: Loaded; choices: Choice<T>[]; empty: string; full: string | null; note: string; onPick: (value: T) => void; onClose: () => void }) {
   const [query, setQuery] = useState(''); const shown = findChoices(choices, query);
   return <div className="bot-pick" role="group" aria-label={label}>
@@ -96,4 +96,13 @@ export function SkillPicker({ directory, have, onPick, onClose }: { directory: s
     empty={directory ? 'No skills found on this computer or in this project.' : 'No skills found on this computer. Choose a project folder to see its skills too.'}
     full={have.length >= MAX_BOT_SKILLS ? `A bot holds ${MAX_BOT_SKILLS} skills. Remove one to add another.` : null}
     note="Adding copies the skill’s SKILL.md text into the bot, where you can change it. Files beside it, such as scripts, are not copied, and a later change to the file does not reach the bot." />;
+}
+
+/** The MCP servers Claude Code and Codex know, those a bot can connect to (remote, https) first. */
+export function AppPicker({ directory, have, onPick, onClose }: { directory: string | null; have: BotApp[]; onPick: (app: BotApp) => void; onClose: () => void }) {
+  const loaded = useInventory(directory); const choices = loaded.state === 'ready' ? appChoices(loaded.inventory.servers, have) : [];
+  return <PickList label="MCP servers on this computer" find="Find an app" loaded={loaded} choices={choices} onPick={onPick} onClose={onClose}
+    empty="Claude Code and Codex have no MCP servers set up here. Add one by its address instead."
+    full={have.length >= MAX_BOT_APPS ? `A bot holds ${MAX_BOT_APPS} apps. Remove one to add another.` : null}
+    note="Only a remote server at an https address can be a bot’s app. Its name and address are copied; a key or header it signs in with never is." />;
 }

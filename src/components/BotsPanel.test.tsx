@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, SkillOfferEditor, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
-import { BotModelField } from './BotPickers';
+import { BotModelField, PickList } from './BotPickers';
+import { appChoices } from '../../shared/bot-pickers';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -74,11 +75,21 @@ describe('the Bots page', () => {
     const html = renderToStaticMarkup(<BotEditor form={NEW_BOT()} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
     const model = html.match(/aria-label="Bot model"[\s\S]*?<\/select>/)![0];
     expect(model).toMatch(/<option value="" selected="">The agent’s default<\/option><option value="claude-[a-z0-9-]+">[A-Z]/); expect(model).toContain('Another model…');
-    expect(html).toContain('Choose a skill'); expect(html).toContain('Write your own');
+    expect(html).toContain('Choose a skill'); expect(html).toContain('Write your own'); expect(html).toContain('Choose an app'); expect(html).toContain('Add by address');
     // A list read from the CLI says it is loading until it comes; a saved ID not listed shows in the ID field.
     expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'gemini', model: '' }} directory={null} onChange={() => {}} />)).toContain('Loading Gemini CLI’s models…');
     expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'claude', model: 'opus[1m]' }} directory={null} onChange={() => {}} />)).toMatch(/<option value="other" selected="">Another model…[\s\S]*aria-label="Bot model ID"[^>]*value="opus\[1m\]"/);
     // A custom agent Trace does not know as taking models keeps its own.
     expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'custom', agent: 'gone', model: '' }} directory={null} onChange={() => {}} />)).toContain('does not take a model from Trace');
+  });
+
+  it('lists apps to choose with an Add button, and those that cannot be one with why', () => {
+    const choices = appChoices([{ id: 'a', name: 'Docs', engine: 'claude', enabled: true, transport: { type: 'http', url: 'https://mcp.example.com/mcp', headerSecretNames: [] }, source: { path: '/p', scope: 'user', format: 'json' }, status: 'unknown' },
+      { id: 'b', name: 'Files', engine: 'codex', enabled: true, transport: { type: 'stdio', command: 'npx', args: [], envVariableNames: [] }, source: { path: '/p', scope: 'project', format: 'toml' }, status: 'unknown' }], []);
+    const html = renderToStaticMarkup(<PickList label="Apps" find="Find an app" loaded={{ state: 'ready', inventory: { servers: [], extensions: [], warnings: [] } }} choices={choices} empty="None" full={null} note="Note" onPick={() => {}} onClose={() => {}} />);
+    const rows = html.split('<li').slice(1);
+    expect(rows[0]).toContain('aria-label="Add Docs"'); expect(rows[0]).toContain('Claude Code, on this computer');
+    expect(rows[1]).toContain('Can’t add'); expect(rows[1]).toContain('runs a program on this computer'); expect(rows[1]).not.toContain('<button');
+    expect(renderToStaticMarkup(<PickList label="Apps" find="Find an app" loaded={{ state: 'failed', error: 'Select an accessible absolute project folder.' }} choices={[]} empty="None" full={null} note="Note" onPick={() => {}} onClose={() => {}} />)).toContain('Could not read the list: Select an accessible');
   });
 });

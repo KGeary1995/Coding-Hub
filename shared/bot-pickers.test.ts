@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { findChoices, MAX_SKILL_TEXT, readSkillFile, skillChoices, skillPlace } from './bot-pickers';
-import type { LocalExtension } from './types';
+import { appChoices, findChoices, MAX_SKILL_TEXT, readSkillFile, skillChoices, skillPlace } from './bot-pickers';
+import type { LocalExtension, MCPConfig } from './types';
 
 const skill = (name: string, preview: string, extra: Partial<LocalExtension> = {}): LocalExtension & { preview: string; enabled: boolean | null } => ({ id: `id-${name}`, engine: 'claude', name, path: `/home/me/.claude/skills/${name}/SKILL.md`, kind: 'skill', scope: 'user', preview, enabled: null, ...extra });
+const server = (name: string, transport: MCPConfig['transport'], extra: Partial<MCPConfig> = {}): MCPConfig => ({ id: `id-${name}`, name, engine: 'claude', enabled: true, transport, source: { path: '/home/me/.claude.json', scope: 'user', format: 'json' }, status: 'unknown', ...extra });
+const http = (url: string, headerSecretNames: string[] = []) => ({ type: 'http' as const, url, headerSecretNames });
 
 describe('the bot editor’s skill picker', () => {
   it('reads a SKILL.md’s name, description and instructions, quoted or folded', () => {
@@ -38,5 +40,33 @@ describe('the bot editor’s skill picker', () => {
   it('finds skills by every word typed', () => {
     const list = skillChoices([skill('notes', '---\ndescription: Writes the release notes.\n---\nBody'), skill('review', '---\ndescription: Reviews a diff.\n---\nBody')], []);
     expect(findChoices(list, 'release notes').map((item) => item.name)).toEqual(['notes']); expect(findChoices(list, '  ')).toHaveLength(2); expect(findChoices(list, 'nothing')).toEqual([]);
+  });
+});
+
+describe('the bot editor’s app picker', () => {
+  it('offers remote https servers, once each, and says why the others cannot be a bot’s app', () => {
+    const list = appChoices([
+      server('docs', http('https://mcp.example.com/mcp')),
+      server('docs-again', http('https://mcp.example.com/mcp'), { engine: 'codex' }),
+      server('files', { type: 'stdio', command: 'npx', args: ['files-server'], envVariableNames: ['TOKEN'] }),
+      server('local', http('http://127.0.0.1:3000/mcp')),
+      server('old', { type: 'sse', url: 'https://sse.example.com/sse', headerSecretNames: [] }),
+      server('keyed', http('https://keyed.example.com/mcp?key=[redacted]')),
+      server('signed', http('https://signed.example.com/mcp', ['Authorization'])),
+      server('have', http('https://have.example.com/mcp')),
+    ], [{ name: 'Have', url: 'https://have.example.com/mcp' }]);
+    expect(list.map((item) => item.name)).toEqual(['docs', 'have', 'files', 'keyed', 'local', 'old', 'signed']);
+    expect(list[0].value).toEqual({ name: 'docs', url: 'https://mcp.example.com/mcp' });
+    expect(list[1]).toMatchObject({ added: true });
+    const why = Object.fromEntries(list.slice(2).map((item) => [item.name, item.problem]));
+    expect(why.files).toContain('runs a program on this computer'); expect(why.local).toContain('not https'); expect(why.old).toContain('SSE');
+    expect(why.keyed).toContain('carries a key'); expect(why.signed).toContain('(Authorization)');
+    // Nothing that cannot be added carries a value to add.
+    expect(list.slice(1).every((item) => item.value === undefined)).toBe(true);
+  });
+
+  it('finds choices by every word typed', () => {
+    const list = appChoices([server('Linear', http('https://mcp.linear.app/mcp')), server('Sentry', http('https://mcp.sentry.dev/mcp'))], []);
+    expect(findChoices(list, 'linear app').map((item) => item.name)).toEqual(['Linear']); expect(findChoices(list, '  ')).toHaveLength(2); expect(findChoices(list, 'nothing')).toEqual([]);
   });
 });
