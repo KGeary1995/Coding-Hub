@@ -693,7 +693,17 @@ Ask and Allow edits (Full access needs none); everything else is still declined.
 
 None of those `gh` commands has an option that writes (checked with `gh <command> --help`: `--web` opens the browser
 and `--watch` waits); `gh api`, which can write, is never allowed. Claude Code checks each part of a command joined by
-`&&`, `;` or `|`. Whether it also refuses an output redirection (`gh pr list > file`) under a prefix rule was not tested.
+`&&`, `;` or `|`. Checked live (2026-12-09, Claude Code 2.1.339 with Haiku, the PR reviewer's list at Ask, its real
+fresh-run arguments, in this repository), asking it to run each command exactly, once:
+
+| Command | Result | File made |
+|---|---|---|
+| `gh pr list > x.txt` | declined: the redirection needs approval to create `x.txt` | none |
+| ``gh pr list `touch x` `` | declined: "A nested command in this command can't be checked before it runs" | none |
+| `gh pr list $(touch y)` | declined, the same | none |
+
+So a prefix rule does not let a redirection or a nested command through, and the rules were left as they are. These
+three cost about $0.04 together.
 
 The list is chosen on the host from the routine as saved (`routineAllowance`): only while its instruction and trigger
 kind are the template's as shipped. So bots.json keeps its strict format (an older Trace still reads it), the window
