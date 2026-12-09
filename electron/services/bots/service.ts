@@ -37,7 +37,9 @@ export interface BotHost {
    * whatever the chat's own; `marker` is the message's first line (docs/bots.md, section 7).
    */
   deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string }): Promise<'sent' | 'held'>;
-  /** Finds the bot's CLI and seals a fresh run's spawn (program, arguments, environment, folder). */
+  /** A Claude account profile's folder (claude-profiles.ts); throws when the profile is gone. */
+  claudeHome?(profileId: string): string;
+  /** Finds the bot's CLI and seals a fresh run's spawn (program, arguments, environment, folder), signed in as its profile (`profileOf`). */
   prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string): Promise<SealedSpawn>;
   /** Runs a sealed spawn in Trace; `done` has its output. */
   run(spawn: SealedSpawn, minutes: number): { done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
@@ -79,7 +81,8 @@ export const SEAL_EVERY_MS = 10 * 60_000;
 export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-list') }).strict(),
   // `outside`: its "Use my Claude.ai connectors and plugins too" switch, kept in bots-extra.json (docs/bots.md, section 15); left as it was when absent.
-  z.object({ action: z.literal('bot-save'), bot: botInputSchema, outside: z.boolean().optional() }).strict(),
+  // `profile`: a Claude Code bot's account profile (null: the default login), kept there too; left as it was when absent.
+  z.object({ action: z.literal('bot-save'), bot: botInputSchema, outside: z.boolean().optional(), profile: z.uuid().nullable().optional() }).strict(),
   z.object({ action: z.literal('bot-delete'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-pause'), id: z.uuid(), paused: z.boolean() }).strict(),
   z.object({ action: z.literal('bot-pause-all'), paused: z.boolean() }).strict(),
@@ -240,7 +243,7 @@ export class BotService {
     const next = Object.values(routineNext).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
     let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
     return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, learning: this.learning.summary(bot),
-      notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true };
+      notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true, ...(extra.bots[bot.id]?.profile ? { profile: extra.bots[bot.id]!.profile } : {}) };
   }
   /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
   private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null, bots: {} }; } }
@@ -251,12 +254,15 @@ export class BotService {
   /**
    * What keeps a Claude Code or Codex bot's run to its own skills and apps (isolate.ts), read from its folder and this
    * computer's CLI settings at each launch; none when its switch lets in the rest (docs/bots.md, section 15). `claudeHome`:
-   * a chat's Claude profile, when it has one.
+   * the Claude folder it signs in with: its account profile's (a chat says which), else the default login's.
    */
   ownOnly(bot: Bot, folder = this.store.folderOf(bot), claudeHome?: string): OwnOnly | undefined {
     if (this.extra.outside(bot.id)) return undefined;
+    if (claudeHome === undefined && bot.engine.engine === 'claude') { const profile = this.profileOf(bot); if (profile) claudeHome = this.host.claudeHome?.(profile); }
     return bot.engine.engine === 'claude' ? { settings: claudeOwnSettings(folder, claudeHome) } : bot.engine.engine === 'codex' ? { config: codexOwnConfig(folder) } : undefined;
   }
+  /** A Claude Code bot's account profile (docs/bots.md, section 15), or null: the default login, and always for other agents. */
+  profileOf(bot: Bot): string | null { return bot.engine.engine === 'claude' ? this.extra.profile(bot.id) : null; }
   promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return botPrompt(bot, { key, titles }); }
 
   async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView> {
@@ -266,8 +272,8 @@ export class BotService {
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
     if (request.action === 'bot-save') {
       const saved = this.store.saveBot(request.bot as never); let warning: string | undefined;
-      // Its runs' arguments change with it: resealed below. A chat takes it when it next starts.
-      if (request.outside !== undefined) { try { this.extra.setOutside(saved.id, request.outside); } catch (error) { warning = `The bot was saved, but not its Claude.ai connectors and plugins switch: ${error instanceof HubError ? error.message : 'it could not be written.'}`; } }
+      // Its runs' arguments and environment change with them: resealed below. A chat takes them when it next starts.
+      if (request.outside !== undefined || request.profile !== undefined) { try { this.extra.setBot(saved.id, { ...(request.outside !== undefined ? { outside: request.outside } : {}), ...(request.profile !== undefined ? { profile: request.profile } : {}) }); } catch (error) { warning = `The bot was saved, but not its account or its Claude.ai connectors and plugins switch: ${error instanceof HubError ? error.message : 'they could not be written.'}`; } }
       this.reseal(saved.id); return { ...this.data(), ...(warning ? { warning } : {}) };
     }
     if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); let routines: string[] = []; try { routines = this.store.bot(request.id).routines.map((item) => item.id); } catch { /* Gone already. */ } this.store.deleteBot(request.id); this.learning.remove(request.id); this.extra.forget(routines); this.extra.forgetBot(request.id); this.reseal(); return this.data(); }
@@ -416,7 +422,7 @@ export class BotService {
       this.delivering++;
       let answer: 'sent' | 'held';
       // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
-      try { answer = await this.host.deliver({ botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.store.folderOf(bot), permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), message }, { level: bot.routineLevel, marker: routineHead(routine.name, item.fired) }); }
+      try { answer = await this.host.deliver({ botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.store.folderOf(bot), permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), message }, { level: bot.routineLevel, marker: routineHead(routine.name, item.fired) }); }
       finally { this.delivering--; }
       if (answer === 'held') {
         item.heldSince ??= this.now().getTime();
@@ -498,7 +504,7 @@ export class BotService {
       if (!kept) { try { tasks.note(task.id, 'It did not start: its routine was deleted.'); } catch { /* Removed too. */ } this.finish(item, { result: 'failed', where: 'task', note: 'Did not start: its routine was deleted.', taskId: task.id }); tasks.changed(); return; }
       this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, active: { taskId: task.id, sessionId } }));
       this.record(item, { result: 'running', where: 'task', startedAt: this.now().toISOString(), note: 'Opening its channel.', taskId: task.id, sessionId }); this.host.changed();
-      try { await tasks.open({ taskId: task.id, sessionId, engine: bot.engine.engine, ...(bot.engine.engine === 'custom' ? { agent: bot.engine.agent } : {}), directory: task.directory, title: routine.name, permissions: bot.routineLevel, ...(bot.engine.model ? { model: bot.engine.model } : {}), ...(replace ? { replace } : {}) }); }
+      try { await tasks.open({ taskId: task.id, sessionId, engine: bot.engine.engine, ...(bot.engine.engine === 'custom' ? { agent: bot.engine.agent } : {}), directory: task.directory, title: routine.name, permissions: bot.routineLevel, ...(bot.engine.model ? { model: bot.engine.model } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), ...(replace ? { replace } : {}) }); }
       catch (error) {
         const why = error instanceof HubError ? error.message : 'the channel could not be opened.';
         try { tasks.note(task.id, `It did not start: ${why}`); } catch { /* The record says it. */ }

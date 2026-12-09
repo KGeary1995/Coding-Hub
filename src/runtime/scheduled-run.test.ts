@@ -36,9 +36,9 @@ describe('a scheduled run in the window', () => {
     expect(find(CHANNEL)).toMatchObject({ title: 'Review the code for bugs', status: 'running', binding: { mode: 'independent', cwd: '/repos/app' }, config: { engine: 'codex', chat: true } });
     expect(useWorkspaceStore.getState().tiles.some((tile) => tile.sessionId === CHANNEL)).toBe(true);
   });
-  it('starts a bot task routine’s channel at its routine level and model', async () => {
-    host(); expect(await scheduledRun({ ...request('claude'), permissions: 'ask', model: 'claude-opus-5-5' })).toBeUndefined();
-    expect(find(CHANNEL)?.config).toMatchObject({ engine: 'claude', chat: true, permissions: 'ask', model: 'claude-opus-5-5' });
+  it('starts a bot task routine’s channel at its routine level, model and Claude account', async () => {
+    host(); expect(await scheduledRun({ ...request('claude'), permissions: 'ask', model: 'claude-opus-5-5', profile: '88888888-8888-4888-8888-888888888888' })).toBeUndefined();
+    expect(find(CHANNEL)?.config).toMatchObject({ engine: 'claude', chat: true, permissions: 'ask', model: 'claude-opus-5-5', accountProfileId: '88888888-8888-4888-8888-888888888888' });
   });
   it('opens Gemini in a terminal, and types its task once the agent has gone quiet', async () => {
     vi.useFakeTimers(); const { requests, task } = host();

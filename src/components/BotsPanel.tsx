@@ -8,7 +8,7 @@ import { openBotChat } from '../runtime/bot-run';
 import { useAgentStore } from '../state/agent-store';
 import { ConfirmStep } from './ConfirmStep';
 import { HowThisWorks } from './HowThisWorks';
-import { AppPicker, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
+import { AppPicker, BotAccountField, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
 import { BotWizard } from './BotWizard';
 import { commandList, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
@@ -40,7 +40,8 @@ export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'ava
 }
 
 type BotForm = BotInput & { factsText: string;
-  /** "Use my Claude.ai connectors and plugins too" (bots-extra.json, docs/bots.md section 15), and what it was when opened (sent only when changed). */ outside?: boolean; outsideWas?: boolean };
+  /** "Use my Claude.ai connectors and plugins too" (bots-extra.json, docs/bots.md section 15), and what it was when opened (sent only when changed). */ outside?: boolean; outsideWas?: boolean;
+  /** A Claude Code bot's account profile ('' the default login), and what it was when opened (sent only when changed). */ profile?: string; profileWas?: string };
 export const NEW_BOT = (): BotForm => ({ name: '', title: '', avatar: { kind: 'initial', color: BOT_COLORS[0] }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], factsText: '', skills: [], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } });
 type RoutineForm = { id?: string; name: string; instruction: string; kind: 'schedule' | 'github' | 'webhook'; pick: CronPick | null; cron: string; timezone: string; repos: string; events: GitHubEvent[]; target: RoutineTarget; paused: boolean;
   /** Its "Tell me" choice (bots-extra.json, docs/bots.md section 14), and the one it had when opened (sent only when changed). */ notify: NotifyPolicy; notifyWas?: NotifyPolicy;
@@ -89,7 +90,7 @@ export function BotsPanel() {
   };
   const chatAgents = agents.filter((agent) => agent.active && agent.definition?.acp);
   // Only the fields a bot is saved with: a bot opened from the roster also carries its routines, state and next run.
-  const saveBot = () => { if (!bot) return; const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText, outside = false, outsideWas = false } = bot; void act({ action: 'bot-save', bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) }, ...(outside !== outsideWas ? { outside } : {}) }, (value) => { setBot(null); if (value.warning) setError(value.warning); }); };
+  const saveBot = () => { if (!bot) return; const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText, outside = false, outsideWas = false, profile = '', profileWas = '' } = bot; void act({ action: 'bot-save', bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) }, ...(outside !== outsideWas ? { outside } : {}), ...(profile !== profileWas ? { profile: profile || null } : {}) }, (value) => { setBot(null); if (value.warning) setError(value.warning); }); };
   const saveRoutine = () => { if (!routine) return; void act(routineSave(routine.botId, routine.form, routine.engine), (value) => { setRoutine(null); if (value.secret) setSecret(value.secret); if (value.warning) setError(value.warning); }); };
   const open = (view: BotView) => { setError(''); void openBotChat(view).then((why) => { if (why) setError(why); }); };
   const history = (view: BotView) => workbench<BotRun[]>({ action: 'bot-runs', botId: view.id }).then((list) => setRuns({ bot: view, runs: list })).catch((e: Error) => setError(e.message));
@@ -123,11 +124,11 @@ export function BotsPanel() {
         <small>{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
         <span className={`ui-badge ${view.state === 'running' ? 'accent' : view.state === 'paused' ? 'neutral' : view.state === 'held' ? 'warning' : 'success'}`}>{STATE[view.state]}</span></div>
       <p className="ui-hint">{view.lastRun ? `Last run ${when(view.lastRun.endedAt ?? view.lastRun.at)}: ${RESULT[view.lastRun.result]}.` : 'No runs yet.'} {view.nextAt ? `Next: ${when(view.nextAt)}.` : ''}</p>
-      <BotLearningNote view={view} onOpen={() => { if (wizard) return; setBot({ ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true }); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
+      <BotLearningNote view={view} onOpen={() => { if (wizard) return; setBot({ ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '' }); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
       <div className="bot-card-actions">
         {botHasChat(view.engine.engine) && <button type="button" className="button primary small" onClick={() => open(view)}><MessageSquare aria-hidden="true" />Open chat</button>}
         <button type="button" className="quiet-button small" disabled={busy} onClick={() => void act({ action: 'bot-pause', id: view.id, paused: !view.paused })}>{view.paused ? <><Play aria-hidden="true" />Resume</> : <><Pause aria-hidden="true" />Pause</>}</button>
-        <button type="button" className="quiet-button small" disabled={wizard} onClick={() => { setBot({ ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true }); void openLearned(view.id); }}><Settings2 aria-hidden="true" />Settings</button>
+        <button type="button" className="quiet-button small" disabled={wizard} onClick={() => { setBot({ ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '' }); void openLearned(view.id); }}><Settings2 aria-hidden="true" />Settings</button>
         <button type="button" className="quiet-button small" onClick={() => void history(view)}><History aria-hidden="true" />Runs</button>
         {removing === view.id ? <ConfirmStep question="Delete this bot and its routines? Its chat channel and memory notes stay." action="Delete bot" busy={busy} onCancel={() => setRemoving(null)} onConfirm={() => { setRemoving(null); void act({ action: 'bot-delete', id: view.id }); }} />
           : <button type="button" className="icon-button" aria-label={`Delete ${view.name}`} disabled={busy} onClick={() => setRemoving(view.id)}><Trash2 size={14} aria-hidden="true" /></button>}
@@ -215,6 +216,7 @@ export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { f
       <BotAgentField engine={form.engine} agents={agents} onChange={(engine) => setForm({ ...form, engine })} />
       <BotModelField engine={form.engine} directory={directory} onChange={(model) => setForm({ ...form, engine: { ...form.engine, model } })} />
     </div>
+    <BotAccountField engine={form.engine} profile={form.profile ?? ''} onChange={(profile) => setForm({ ...form, profile })} />
     <label className="ui-field">Folder<select aria-label="Bot folder" value={form.folder.kind} onChange={(e) => setForm({ ...form, folder: e.target.value === 'own' ? { kind: 'own' } : { kind: 'project', directory: '' } })}><option value="own">Its own folder (its own memory)</option><option value="project">A project folder</option></select></label>
     {form.folder.kind === 'project' && <div className="input-with-button"><input aria-label="Bot project folder" required value={form.folder.directory} onChange={(e) => setForm({ ...form, folder: { kind: 'project', directory: e.target.value } })} /><button type="button" className="button secondary" onClick={() => void window.codingHub?.pickDirectory().then((value) => { if (value) setForm({ ...form, folder: { kind: 'project', directory: value } }); })}><FolderOpen aria-hidden="true" />Choose folder</button></div>}
     <div className="task-form-pair">

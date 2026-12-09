@@ -72,7 +72,9 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   /** Each routine's "Tell me" choice, from bots-extra.json (docs/bots.md, section 14). */
   notify?: Record<string, import('./bot-notify').NotifyPolicy>;
   /** "Use my Claude.ai connectors and plugins too" (bots-extra.json; docs/bots.md, section 15): off unless set. */
-  outside?: boolean }
+  outside?: boolean;
+  /** A Claude Code bot's account profile (bots-extra.json; docs/bots.md, section 15), or none: Claude Code's default login. */
+  profile?: string }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
   /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
   quiet?: import('./bot-notify').QuietHours | null;
@@ -84,7 +86,8 @@ export interface BotSaved extends BotData { secret?: { routineId: string; secret
 
 export type BotRequest =
   | { action: 'bot-list' }
-  | { action: 'bot-save'; bot: BotInput; /** "Use my Claude.ai connectors and plugins too" (bots-extra.json); left as it was when absent. */ outside?: boolean }
+  | { action: 'bot-save'; bot: BotInput; /** "Use my Claude.ai connectors and plugins too" (bots-extra.json); left as it was when absent. */ outside?: boolean;
+    /** A Claude Code bot's account profile, null for the default login (bots-extra.json); left as it was when absent. */ profile?: string | null }
   | { action: 'bot-delete'; id: string }
   | { action: 'bot-pause'; id: string; paused: boolean }
   | { action: 'bot-pause-all'; paused: boolean }
@@ -99,7 +102,8 @@ export type BotInput = Omit<Bot, 'id' | 'routines' | 'createdAt' | 'chatSessionI
 export type RoutineInput = Omit<Routine, 'id' | 'checkedAt' | 'pausedUntil' | 'active'> & { id?: string };
 
 /** A routine's message for the bot's chat: the host asks the window (`bot-run`), which opens the chat if it must. */
-export interface BotChatRequest { botId: string; sessionId: string; title: string; engine: BotEngine; directory: string; permissions: BotLevel; memoryKey?: string; message: string }
+export interface BotChatRequest { botId: string; sessionId: string; title: string; engine: BotEngine; directory: string; permissions: BotLevel; memoryKey?: string;
+  /** A Claude Code bot's account profile: its chat channel's `accountProfileId`. */ profile?: string; message: string }
 export type BotRunRequest = BotChatRequest & { requestId: string };
 
 /** A bot's memory key: its notes are Trace memory notes under it (docs/bots.md, section 2). */

@@ -1431,13 +1431,17 @@ else app.whenReady().then(() => {
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
+    claudeHome: (profileId) => claudeProfiles.directory(profileId),
     prepare: async (bot, args, stdin) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.
       const engine = bot.engine.engine as 'claude' | 'codex'; const env = await freshHostEnvironment(); const known = botEngines.get(engine);
       const found = known && Date.now() - known.at < 60_000 ? known.found : await discoverEngine(engine, env); botEngines.set(engine, { at: known && known.found === found ? known.at : Date.now(), found });
       if (!found.executable) throw new HubError('ENGINE_UNAVAILABLE', found.info.error ?? 'The bot’s CLI is not installed.');
-      // As a chat's environment, without another agent's session variables or Trace's per-run secrets.
-      return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: { ...env, ...found.executable.extraEnv }, stdin } satisfies SealedSpawn;
+      // As a chat's environment, without another agent's session variables or Trace's per-run secrets; a Claude Code bot
+      // signed in as its account profile as a channel on that profile is (CLAUDE_CONFIG_DIR, its sign-in overrides
+      // cleared), so its usage and limits count under that profile. A profile since removed refuses the run.
+      const profile = bots!.profileOf(bot); const signed = profile ? claudeProfiles.environment(env, profile) : env;
+      return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: { ...signed, ...found.executable.extraEnv }, stdin } satisfies SealedSpawn;
     },
     run: (spawn, minutes) => {
       const child = spawnChatProcess(spawn.file, spawn.args, { cwd: spawn.cwd, env: spawn.env }); let output = ''; let stderr = ''; let timedOut = false;

@@ -13,6 +13,7 @@ import { useEngineUse } from '../state/engine-use';
 import { engineOffered } from '../../shared/engine-use';
 import { groupByOrigin, TOOL_SOURCES, type ToolOrigin } from '../../shared/tool-sources';
 import { ToolGroup } from './ToolGroups';
+import { refreshClaudeProfiles, useAccountStore } from '../state/account-store';
 
 const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as const;
 
@@ -21,6 +22,16 @@ export function BotAgentField({ engine, agents, onChange }: { engine: BotEngine;
   const use = useEngineUse(); const offered = (name: 'claude' | 'codex' | 'gemini') => engineOffered(use, name) || engine.engine === name;
   return <label className="ui-field">Agent<select aria-label="Bot agent" value={engine.engine === 'custom' ? `custom:${engine.agent}` : engine.engine} onChange={(e) => { const value = e.target.value; onChange(value.startsWith('custom:') ? { engine: 'custom', agent: value.slice(7), model: '' } : { engine: value as 'claude' | 'codex' | 'gemini', model: '' }); }}>
     {offered('claude') && <option value="claude">Claude Code chat</option>}{offered('codex') && <option value="codex">Codex chat</option>}{offered('gemini') && <option value="gemini">Gemini CLI (task routines only, no chat)</option>}{agents.map((agent) => <option key={agent.id} value={`custom:${agent.id}`}>{agent.name} chat</option>)}</select></label>;
+}
+/**
+ * A Claude Code bot's account: the Claude account profiles a channel offers (Settings → Accounts), Default first, as new
+ * channels use it. Its chat, its runs on their own, the runner's and its task channels sign in as it (docs/bots.md, 15).
+ */
+export function BotAccountField({ engine, profile, onChange }: { engine: BotEngine; profile: string; onChange: (profile: string) => void }) {
+  const profiles = useAccountStore((state) => state.profiles); useEffect(() => { void refreshClaudeProfiles(); }, []);
+  if (engine.engine !== 'claude') return null;
+  return <label className="ui-field">Account<select aria-label="Bot Claude account" value={profile} onChange={(e) => onChange(e.target.value)}><option value="">Default · existing CLI login</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}{profile && !profiles.some((item) => item.id === profile) && <option value={profile}>Saved profile · unavailable</option>}</select>
+    <small className="ui-hint">The Claude login its chat and runs use. Add logins in Settings → Accounts. Changing it starts its chat afresh.</small></label>;
 }
 type Listed = { state: 'loading' } | { state: 'ready'; choices: ModelChoice[] } | { state: 'failed'; error: string };
 

@@ -10,7 +10,7 @@ import { useHubStore } from '../state/hub-store';
 import { useEngineUse } from '../state/engine-use';
 import { openSettings } from '../state/settings-section';
 import { refreshAccountStatus, useAccountStatus } from './settings/AgentsSection';
-import { BotAgentField, BotModelField } from './BotPickers';
+import { BotAccountField, BotAgentField, BotModelField } from './BotPickers';
 import { BotAvatar, triggerWords } from './BotsPanel';
 
 /** No recent projects (a stable empty list: a new one in the store's selector would draw again without end). */
@@ -34,6 +34,8 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
   const [origin, setOrigin] = useState<string | null | undefined>(null);
   /** Whether the person typed the repository (a folder change keeps it then), and the latest origin read (an older answer is dropped). */
   const typed = useRef(false); const asking = useRef(0);
+  /** A Claude Code bot's account profile ('' the default login, as new channels use), saved beside the bot (bots-extra.json). */
+  const [profile, setProfile] = useState('');
   useEffect(() => { if (!accounts) refreshAccountStatus(); }, []);
   const steps = wizardSteps(id); const step = steps[at]; const problem = stepProblem(step, id, answers);
   const set = (change: Partial<TemplateAnswers>) => setAnswers((current) => current && { ...current, ...change });
@@ -47,7 +49,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
   const create = async (tryIt: boolean) => {
     if (!id || !answers) return; const made = fromTemplate(id, answers); const before = new Set(bots.map((item) => item.id)); setBusy(true); setError('');
     let saved: BotView | undefined;
-    try { const data = await workbench<BotData>({ action: 'bot-save', bot: made.bot }); onData(data); saved = data.bots.find((item) => !before.has(item.id)); if (!saved) throw new Error('The bot was saved, but Trace could not find it. Look for it in the list.'); }
+    try { const data = await workbench<BotData>({ action: 'bot-save', bot: made.bot, ...(profile && made.bot.engine.engine === 'claude' ? { profile } : {}) }); onData(data); saved = data.bots.find((item) => !before.has(item.id)); if (!saved) throw new Error('The bot was saved, but Trace could not find it. Look for it in the list.'); }
     catch (e) { setError((e as Error).message); setBusy(false); return; }
     let view: BotView = saved; let routineId: string | null = null; let problem: string | undefined; let warning: string | undefined;
     for (const [index, routine] of (made.routines as RoutineInput[]).entries()) {
@@ -96,6 +98,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
         {BOT_COLORS.map((color) => <button key={color} type="button" className={`bot-color ${botTone(color)}`} aria-label={`Colour ${color}`} aria-pressed={answers.color === color} onClick={() => set({ color })} />)}</fieldset>
       <div className="task-form-pair"><BotAgentField engine={answers.engine} agents={agents} onChange={(engine) => set({ engine })} />
         <BotModelField engine={answers.engine} directory={template?.routine ? answers.directory : null} onChange={(model) => set({ engine: { ...answers.engine, model } })} /></div>
+      <BotAccountField engine={answers.engine} profile={profile} onChange={setProfile} />
       {!template?.routine && !botHasChat(answers.engine.engine) && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>Gemini CLI has no chat in Trace. Choose another agent to talk to this bot.</span></p>}</>}
     {step === 'review' && answers && id && <WizardReview id={id} answers={answers} agents={agents} />}
     {step === 'review' && answers && (answers.engine.engine === 'claude' || answers.engine.engine === 'codex') && <p className="ui-hint">It uses only the skills and apps it comes with, not your Claude.ai connectors or plugins. To let it use those too, turn on Use my Claude.ai connectors and plugins too in its settings.</p>}

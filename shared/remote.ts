@@ -164,7 +164,8 @@ export interface RemoteResumeRequest { requestId: string; engine: 'claude' | 'co
  */
 export interface ScheduledRunRequest { requestId: string; taskId: string; sessionId: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; /** A custom agent's id, with engine 'custom'. */ agent?: string; directory: string; title: string; replace?: string;
   /** A bot task routine's level (its routine level) and model; without them the channel starts as any new one does. */
-  permissions?: 'ask' | 'edits' | 'full'; model?: string }
+  permissions?: 'ask' | 'edits' | 'full'; model?: string;
+  /** A Claude Code bot's account profile: the channel's `accountProfileId`. */ profile?: string }
 /** The URL fragment a pairing link carries; it never reaches a server log. */
 export const PAIRING_PREFIX = '#pair=';
 export const REMOTE_PORT = 47821;

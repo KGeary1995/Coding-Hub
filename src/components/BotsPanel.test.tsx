@@ -68,6 +68,8 @@ describe('the Bots page', () => {
     const off = editor(NEW_BOT()); expect(off).toContain('Use my Claude.ai connectors and plugins too'); expect(off).toContain('Off: this bot uses only the skills and apps you give it here.'); expect(off).not.toMatch(/type="checkbox" checked=""[^>]*\/>Use my Claude/);
     expect(editor({ ...NEW_BOT(), outside: true })).toMatch(/type="checkbox" checked=""[^>]*\/>Use my Claude/);
     expect(editor({ ...NEW_BOT(), engine: { engine: 'custom', agent: 'hermes', model: '' } })).not.toContain('Use my Claude.ai connectors');
+    // A Claude Code bot chooses its Claude account, Default first; no other agent has one.
+    expect(off).toMatch(/aria-label="Bot Claude account"[^>]*><option value="" selected="">Default · existing CLI login/); expect(editor({ ...NEW_BOT(), engine: { engine: 'codex', model: '' } })).not.toContain('Bot Claude account');
   });
 
   it('groups a picker’s choices as Settings → Tools does, the bot’s agent’s groups first', () => {

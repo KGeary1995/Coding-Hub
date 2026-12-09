@@ -43,12 +43,13 @@ describe('a bot keeps to its own skills and apps', () => {
     expect(withCodexOwn(['app-server'], ['a=1'])).toEqual(['app-server', '--config', 'a=1']);
   });
 
-  it('keeps the switch in bots-extra.json: off unless turned on, and gone with its bot', () => {
+  it('keeps the switch and the Claude profile in bots-extra.json: off and the default login unless set, and gone with its bot', () => {
     const root = temp(); const extra = new BotExtra(root); const id = '0b6f1e2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b';
     expect(extra.outside(id)).toBe(false);
-    extra.setOutside(id, true); expect(extra.outside(id)).toBe(true); expect(JSON.parse(fs.readFileSync(path.join(root, 'bots-extra.json'), 'utf8')).bots).toEqual({ [id]: { outside: true } });
-    extra.setOutside(id, false); expect(extra.outside(id)).toBe(false); expect(extra.data().bots).toEqual({});
-    extra.setOutside(id, true); extra.forgetBot(id); expect(extra.outside(id)).toBe(false);
+    extra.setBot(id, { outside: true }); expect(extra.outside(id)).toBe(true); expect(JSON.parse(fs.readFileSync(path.join(root, 'bots-extra.json'), 'utf8')).bots).toEqual({ [id]: { outside: true } });
+    const profile = '1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d'; extra.setBot(id, { profile }); expect(extra.data().bots[id]).toEqual({ outside: true, profile }); expect(extra.profile(id)).toBe(profile);
+    extra.setBot(id, { outside: false }); expect(extra.data().bots[id]).toEqual({ profile }); extra.setBot(id, { profile: null }); expect(extra.data().bots).toEqual({}); expect(extra.profile(id)).toBeNull();
+    extra.setBot(id, { outside: true }); extra.forgetBot(id); expect(extra.outside(id)).toBe(false);
     fs.writeFileSync(path.join(root, 'bots-extra.json'), JSON.stringify({ routines: {}, quiet: null })); expect(extra.outside(id)).toBe(false);
     fs.writeFileSync(path.join(root, 'bots-extra.json'), '{'); expect(extra.outside(id)).toBe(false);
   });
