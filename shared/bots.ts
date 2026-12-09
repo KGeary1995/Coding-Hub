@@ -85,7 +85,9 @@ export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: 
   /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
   quiet?: import('./bot-notify').QuietHours | null;
   /** Where webhooks are taken on this computer (`url`, while some routine has one), or why not. */
-  webhook?: { url: string | null; error: string | null } }
+  webhook?: { url: string | null; error: string | null };
+  /** Some webhook secret is kept in plain text: this computer cannot encrypt saved secrets (docs/bots.md, section 5.3). */
+  plainSecrets?: true }
 /** What a save of a webhook routine answers once: its secret (docs/bots.md, section 5.3). */
 export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string };
   /** Saved, but something beside it was not (a routine's Tell me choice): said to the person. */ warning?: string;

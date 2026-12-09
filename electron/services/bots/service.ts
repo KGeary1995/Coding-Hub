@@ -200,7 +200,7 @@ export class BotService {
   /** Each routine's "Tell me" choice and the quiet hours (bots-extra.json), and what tells the person (docs/bots.md, section 14). */
   readonly extra: BotExtra; readonly notifier: BotNotifier;
   constructor(root: string, private host: BotHost, private now = () => new Date()) {
-    this.store = new BotStore(root, now);
+    this.store = new BotStore(root, now, host.cipher);
     this.extra = new BotExtra(root);
     // The phone's alerts wait out quiet hours; desktop notifications are left out of them. Discord joins this list later.
     this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) ?? false }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) }], () => this.extra.quiet(), now);
@@ -300,7 +300,7 @@ export class BotService {
   }
   /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
   private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } }; } }
-  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), quiet: extra.quiet, ...(webhook ? { webhook } : {}) }; }
+  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), quiet: extra.quiet, ...(webhook ? { webhook } : {}), ...(this.store.plainSecrets() ? { plainSecrets: true } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
   botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
   /** The bot whose own folder this is (its chat, runs and side chats work there), if any. */

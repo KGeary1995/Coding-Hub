@@ -322,7 +322,11 @@ GitHub's own webhooks cannot reach it, which is why GitHub events are polled (5.
 
 - **Secret:** 32 random bytes per webhook routine, made when it is saved and shown **once** (with **Make a new
   secret**, which replaces it). Kept in `bot-secrets.json` (0600), never sent to the window again, never in backups or
-  sync.
+  sync. From 1.68.0 it is kept as the system encrypts it (`sealed`: safeStorage, the `SecretCipher` of screen-sharing
+  passwords, passed to `BotStore`); a plain one (an earlier Trace's file) still checks signatures and is sealed when the
+  file is first read. Where the system cannot encrypt (no keychain or credential store), secrets stay plain so webhooks
+  keep working, Settings → Alerts and budget says so (`BotData.plainSecrets`), and they are sealed once it can. An
+  earlier Trace cannot read a sealed secret: its webhooks answer 401 until a new secret is made there.
 - **Signature:** `X-Trace-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<raw body>">` and `X-Trace-Timestamp:
   <unix seconds>`, compared with `timingSafeEqual`. A timestamp more than 5 minutes from now is refused (replay).
 - **Duplicates:** the signature is remembered for 10 minutes, in `bot-webhooks-seen.json` too, so a replay inside the
@@ -1199,8 +1203,7 @@ person's 6 a bot and 20 in all, which an every-5-minutes routine would pass), wi
 **Copy secret**, and never sent to the window again. A changed address keeps its secret. Stored as the system encrypts it
 (Electron's `safeStorage`: DPAPI on Windows, the Keychain on a Mac, the same `SecretCipher` as screen-sharing passwords,
 `systemCipher` in `main.ts`), in `bot-send-secrets.json`, never in `bots.json` or `bots-extra.json`. Incoming webhooks'
-secrets (section 5.3) stay as they were, plain in `bot-secrets.json` with mode 0600 (which Windows does not enforce); this
-release does not move them. A computer that cannot encrypt (no keychain) refuses an address with why. Not in backups
+secrets (section 5.3) are sealed the same way from 1.68.0. A computer that cannot encrypt (no keychain) refuses an address with why. Not in backups
 (their list of files leaves both out: `allowed`, `workbench/backups.ts`), sync or the phone's data (`remoteBots` lists
 neither address nor secret), and never logged.
 
