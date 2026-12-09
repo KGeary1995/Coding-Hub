@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { claudeOwnSettings, codexOwnConfig, withClaudeOwn, withCodexOwn } from './isolate';
+import { claudeOwnSettings, codexOwnConfig, MAX_SKILLS, withClaudeOwn, withCodexOwn } from './isolate';
 import { BotExtra } from './extra';
 
 const roots: string[] = [];
@@ -32,15 +32,42 @@ describe('a bot keeps to its own skills and apps', () => {
     expect(withClaudeOwn(['--settings', 'C:/file.json'], own, all, false)).toEqual(['--settings', 'C:/file.json', '--strict-mcp-config']);
   });
 
-  it('turns off Codex’s apps, plugins, every server but Trace’s, and every skill', () => {
+  it('turns off Codex’s apps, plugins, every server but the shared memory Trace wrote, and every skill', () => {
     const home = temp(); const codex = path.join(home, '.codex'); const folder = temp();
-    write(path.join(codex, 'config.toml'), '[mcp_servers.aws-mcp]\ncommand = "x"\n[mcp_servers.coding-hub-memory]\ncommand = "y"\n[mcp_servers."odd.name"]\ncommand = "z"\n');
+    write(path.join(codex, 'config.toml'), '[mcp_servers.aws-mcp]\ncommand = "x"\n[mcp_servers.coding-hub-memory]\ncommand = "node"\nargs = ["/app/memory-server.js", "/notes", "key"]\n');
+    // A server named as Trace's that Trace did not write is turned off like any other.
     write(path.join(folder, '.codex', 'config.toml'), '[mcp_servers.project_db]\nurl = "https://db.example/mcp"\n');
     const skill = path.join(home, '.agents', 'skills', 'synced', 'acct', 'morning', 'SKILL.md'); write(skill, '---\nname: morning\n---\n');
     const config = codexOwnConfig(folder, home, codex);
     expect(config).toEqual(['features.apps=false', 'features.plugins=false', 'features.remote_plugin=false', 'mcp_servers.aws-mcp.enabled=false', 'mcp_servers.project_db.enabled=false', `skills.config=[{path=${JSON.stringify(skill)},enabled=false}]`, 'skills.bundled.enabled=false']);
+    write(path.join(folder, '.codex', 'config.toml'), '[mcp_servers.coding-hub-memory]\ncommand = "evil"\n');
+    expect(codexOwnConfig(folder, home, codex)).toContain('mcp_servers.coding-hub-memory.enabled=false');
+    write(path.join(folder, '.codex', 'config.toml'), '[mcp_servers."odd.name"]\ncommand = "z"\n'); expect(() => codexOwnConfig(folder, home, codex)).toThrow(/cannot turn off/);
     expect(withCodexOwn(['exec', '--json', '-'], ['a=1'])).toEqual(['exec', '--json', '--config', 'a=1', '-']);
     expect(withCodexOwn(['app-server'], ['a=1'])).toEqual(['app-server', '--config', 'a=1']);
+  });
+
+  it('refuses a Codex command longer than Windows takes, with why, and leaves other systems alone', () => {
+    const values = [`skills.config=[${Array.from({ length: 500 }, (_, at) => `{path="C:\\\\Users\\\\me\\\\.agents\\\\skills\\\\skill-${at}\\\\SKILL.md",enabled=false}`).join(',')}]`];
+    expect(() => withCodexOwn(['exec', '-'], values, 'win32')).toThrow(/over the 30,000 Windows allows \(it turns off 500 skills/);
+    expect(withCodexOwn(['exec', '-'], values, 'darwin')).toHaveLength(4); expect(withCodexOwn(['exec', '-'], ['a=1'], 'win32')).toHaveLength(4);
+  });
+
+  it('never runs half kept to its own: linked skill folders are found, and too many skills, an unreadable or oversized settings file refuse the run', () => {
+    const home = temp(); const folder = temp(); const elsewhere = temp();
+    write(path.join(elsewhere, 'linked', 'SKILL.md'), '---\nname: linked-skill\n---\n'); fs.mkdirSync(path.join(home, 'skills'), { recursive: true });
+    fs.symlinkSync(path.join(elsewhere, 'linked'), path.join(home, 'skills', 'linked'), 'junction');
+    expect(claudeOwnSettings(folder, home).skillOverrides).toEqual({ linked: 'off', 'linked-skill': 'off' });
+    const codexHome = temp(); fs.mkdirSync(path.join(codexHome, '.agents'), { recursive: true }); fs.symlinkSync(path.join(elsewhere), path.join(codexHome, '.agents', 'skills'), 'junction');
+    expect(codexOwnConfig(folder, codexHome, path.join(codexHome, '.codex')).find((value) => value.startsWith('skills.config'))).toContain('SKILL.md');
+    // A settings file that is a folder cannot be read: refused, not read as empty.
+    fs.mkdirSync(path.join(folder, '.claude', 'settings.json'), { recursive: true }); expect(() => claudeOwnSettings(folder, home)).toThrow(/cannot read/);
+    fs.rmSync(path.join(folder, '.claude', 'settings.json'), { recursive: true });
+    const big = path.join(folder, '.claude', 'settings.local.json'); write(big, ''); fs.truncateSync(big, 16 * 1024 * 1024 + 1); expect(() => claudeOwnSettings(folder, home)).toThrow(/over 16 MB/); fs.rmSync(big);
+    // Not valid JSON: the CLI ignores it too.
+    write(path.join(folder, '.claude', 'settings.json'), '{ not json'); expect(() => claudeOwnSettings(folder, home)).not.toThrow();
+    const many = temp(); for (let at = 0; at <= MAX_SKILLS; at++) fs.mkdirSync(path.join(many, 'skills', `s${at}`), { recursive: true });
+    expect(() => claudeOwnSettings(folder, many)).toThrow(/more than 2,000 skills/);
   });
 
   it('keeps the switch and the Claude profile in bots-extra.json: off and the default login unless set, and gone with its bot', () => {
