@@ -553,9 +553,15 @@ task is on the board like any other, so they read and move it as before.
   task channel; Claude Code's `permission_denials` in `claude -p --output-format json` is read as its SDK documents it,
   not checked against a real denial; the "What it learned" list, the card's skill offer and the phone's list by eye.
 - The wizard (section 13) was driven end to end with the stand-in CLIs only (screenshots at 1366 × 768 and 1920 × 1080):
-  their fresh runs end without an answer, and the stand-in Claude Code refuses to open a chat at Allow edits. No
-  template's first run has been made with real Claude Code, Codex or `gh`, so its instructions and first-run lines are
-  untested against real repositories.
+  their fresh runs end without an answer, and the stand-in Claude Code refuses to open a chat at Allow edits.
+- Live first runs (2026-12-09, Claude Code 2.1.339, this repository, the same arguments and message as Trace's fresh run
+  at Ask with the template's allowance, but started from a script, not from the app): **Daily standup** answered in 26 s
+  ($0.66) with a correct summary of 7 December (commits, #210 and #211 merged, checks passing, the open local work);
+  it said no pull request was open, which was wrong (#167 was). **PR reviewer** reviewed #167, the most recently updated
+  open pull request, in 30 s ($0.65): a conflict with `main`, unrelated doc changes, a missing test, each with file and
+  line; it posted nothing. In each run Claude Code declined one compound command that went past the allowance (one with
+  `gh release list` and `wc`; one with `git fetch`, which writes refs), and the run went on without it. Codex,
+  Gemini CLI and Hermes template runs, the Issue triager and the Weekly dependency check were not run live.
 
 ## 12. Learning from runs
 

@@ -53,7 +53,7 @@
 .bot-wizard-folders .ui-row { flex: none; cursor: pointer; }
 .bot-wizard-time input { max-width: 200px; }
 .bot-wizard-review { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; }
-.bot-wizard-review dt { align-self: center; color: var(--tr-fg-dim); }
+.bot-wizard-review dt { align-self: start; color: var(--tr-fg-dim); }
 .bot-wizard-review dd { display: flex; align-items: center; gap: 8px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .bot-wizard-run { display: flex; flex-direction: column; gap: 8px; }
 .bot-wizard-answer { max-height: 320px; overflow-y: auto; padding: 8px 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); }
