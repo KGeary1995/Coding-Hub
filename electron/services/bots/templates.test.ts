@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOT_TEMPLATES, fromTemplate, stepProblem, templateAnswers, templateTarget, wizardSteps, type BotTemplateId, type TemplateAnswers } from '../../../shared/bot-templates';
+import { BOT_TEMPLATES, defaultEngine, fromTemplate, stepProblem, templateAnswers, templateTarget, wizardSteps, type BotTemplateId, type TemplateAnswers } from '../../../shared/bot-templates';
 import { parseCron } from '../../../shared/cron';
 import { botInputSchema, routineInputSchema } from './store';
 
@@ -46,6 +46,13 @@ describe('bot templates', () => {
 });
 
 describe('the wizard’s steps', () => {
+  it('starts on Claude Code, or the first engine used and installed here', () => {
+    const on = { claude: true, codex: true, gemini: true };
+    expect(defaultEngine(on, null)).toEqual({ engine: 'claude', model: '' });
+    expect(defaultEngine({ ...on, claude: false }, null).engine).toBe('codex');
+    expect(defaultEngine(on, [{ provider: 'claude', installed: false }, { provider: 'codex', installed: false }, { provider: 'gemini', installed: true }]).engine).toBe('gemini');
+    expect(defaultEngine(on, []).engine).toBe('claude');
+  });
   it('asks for a project and details only when the template has a routine', () => {
     expect(wizardSteps(null)).toEqual(['template']);
     expect(wizardSteps('pr-reviewer')).toEqual(['template', 'project', 'details', 'look', 'review']);

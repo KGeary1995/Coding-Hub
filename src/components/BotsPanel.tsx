@@ -6,11 +6,10 @@ import { cronOf, describeCron, nextCron, parseCron, pickOf, validZone, type Cron
 import { workbench } from '../runtime/workbench';
 import { openBotChat } from '../runtime/bot-run';
 import { useAgentStore } from '../state/agent-store';
-import { useEngineUse } from '../state/engine-use';
-import { engineOffered } from '../../shared/engine-use';
 import { ConfirmStep } from './ConfirmStep';
 import { HowThisWorks } from './HowThisWorks';
-import { AppPicker, BotModelField, SkillPicker } from './BotPickers';
+import { AppPicker, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
+import { BotWizard } from './BotWizard';
 
 const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
 const ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2 };
@@ -55,6 +54,8 @@ export function BotsPanel() {
   const agents = useAgentStore((state) => state.agents);
   const [data, setData] = useState<BotData>({ bots: [], pausedAll: false, runnerRoutines: false }); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [bot, setBot] = useState<BotForm | null>(null); const [routine, setRoutine] = useState<{ botId: string; form: RoutineForm; engine: BotEngine['engine'] } | null>(null);
+  /** New bot opens the wizard (BotWizard.tsx): a template, or Start from scratch, which opens the editor. */
+  const [wizard, setWizard] = useState(false);
   const [secret, setSecret] = useState<BotSaved['secret'] | null>(null); const [runs, setRuns] = useState<{ bot: BotView; runs: BotRun[] } | null>(null); const [removing, setRemoving] = useState<string | null>(null);
   const refresh = () => workbench<BotData>({ action: 'bot-list' }).then((value) => { setData(value); return value; }).catch((e: Error) => { setError(e.message); return null; });
   /** What a bot learned (docs/bots.md, section 12): shown under its settings; `offer` is a skill being reviewed before it is saved. */
@@ -85,7 +86,7 @@ export function BotsPanel() {
     <header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><BotIcon /></span><div><h1>Bots</h1><p>Named bots with their own chat, and routines they run on a schedule, on GitHub events or on a signed webhook.</p></div>
       <div className="ui-page-actions">
         <button type="button" className="button secondary" disabled={busy} onClick={() => void act({ action: 'bot-pause-all', paused: !data.pausedAll })}>{data.pausedAll ? <><Play aria-hidden="true" />Resume all</> : <><Pause aria-hidden="true" />Pause all</>}</button>
-        {!bot && <button type="button" className="button primary" onClick={() => setBot(NEW_BOT())}><Plus aria-hidden="true" />New bot</button>}
+        {!bot && !wizard && <button type="button" className="button primary" onClick={() => { setError(''); setWizard(true); }}><Plus aria-hidden="true" />New bot</button>}
       </div></header>
     <HowThisWorks><p>Each bot has one chat that stays: it opens as a channel, and its routines write into it (or run on their own and report there). Routines never write into the chat while you are typing in it, and run with no more permission than the bot’s routine level, Ask unless you change it. {data.runnerRoutines ? 'While Trace is closed, the background runner keeps scheduled routines of Claude Code and Codex bots going on their own.' : 'Turn on Keep channels running after Trace quits (Settings) to keep scheduled routines going while Trace is closed.'} A scheduled time missed while Trace was closed runs once when Trace opens, however late; several missed times run once. Times that pass while a routine or bot is paused are not made up.</p></HowThisWorks>
     {data.pausedAll && <p className="ui-banner warning" role="status">Every bot is paused. Nothing runs until you resume them.</p>}
@@ -94,6 +95,7 @@ export function BotsPanel() {
       <code className="bot-secret-value">{secret.secret}</code>
       <p className="ui-hint">POST to <code>{data.webhook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}{secret.path}</code> from this computer, or, with Phone access on, the same path at this computer’s Tailscale address. Sign with <code>X-Trace-Timestamp</code> (Unix seconds) and <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>.</p>
       <button type="button" className="button secondary small" onClick={() => setSecret(null)}>I have copied it</button></div>}
+    {wizard && <BotWizard bots={data.bots} pausedAll={data.pausedAll} agents={chatAgents.map((agent) => ({ id: agent.id, name: agent.look.name }))} onData={setData} onScratch={() => { setWizard(false); setBot(NEW_BOT()); }} onClose={() => setWizard(false)} />}
     {bot && <BotEditor form={bot} setForm={setBot} agents={chatAgents.map((agent) => ({ id: agent.id, name: agent.look.name }))} busy={busy} onSave={saveBot} onCancel={() => setBot(null)} />}
     {offer && <SkillOfferEditor name={offer.name} routine={offer.routine} skill={offer.skill} setSkill={(skill) => setOffer({ ...offer, skill })} busy={busy}
       onSave={() => void learn({ action: 'bot-skill-save', botId: offer.botId, routineId: offer.routineId, skill: offer.skill }).then((done) => { if (done) setOffer(null); })}
@@ -103,7 +105,7 @@ export function BotsPanel() {
       onDismiss={(item) => void learn(item.status === 'offered' ? { action: 'bot-skill-dismiss', botId: learned.botId, routineId: item.routineId } : { action: 'bot-learning-dismiss', botId: learned.botId, id: item.id })}
       onReview={(item) => { if (item.skill) review({ id: learned.botId, name: bot.name }, item.routineId, item.routine, item.skill); }} />}
     {routine && <RoutineEditor form={routine.form} engine={routine.engine} hook={data.webhook} setForm={(form) => setRoutine({ ...routine, form })} busy={busy} onSave={saveRoutine} onCancel={() => setRoutine(null)} />}
-    {!data.bots.length && !bot && <p className="ui-hint">No bots yet. A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning.</p>}
+    {!data.bots.length && !bot && !wizard && <p className="ui-hint">No bots yet. A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning.</p>}
     <div className="bots-roster">{data.bots.map((view) => <article key={view.id} className="ui-card bot-card" aria-label={view.name}>
       <div className="bot-card-head"><BotAvatar bot={view} /><div className="bot-card-name"><strong>{view.name}</strong>{view.title && <small>{view.title}</small>}
         <small>{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
@@ -187,9 +189,6 @@ export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { f
   // Skills and servers are listed for the bot's project too, and Codex lists its models there.
   const directory = form.folder.kind === 'project' && form.folder.directory.trim() || null;
   const picture = (file: File | undefined) => { if (!file) return; if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 96 * 1024) { setProblem('Use a PNG, JPEG or WebP picture of at most 96 KB.'); return; } setProblem(''); const reader = new FileReader(); reader.onload = () => setForm({ ...form, avatar: { kind: 'image', data: String(reader.result) } }); reader.readAsDataURL(file); };
-  const engineValue = form.engine.engine === 'custom' ? `custom:${form.engine.agent}` : form.engine.engine;
-  // An engine switched off on this computer is not offered, unless the bot already has it (so it can be changed).
-  const use = useEngineUse(); const offered = (engine: 'claude' | 'codex' | 'gemini') => engineOffered(use, engine) || form.engine.engine === engine;
   const level = (key: 'permissions' | 'routineLevel', value: BotLevel) => setForm(key === 'permissions' ? { ...form, permissions: value, routineLevel: ORDER[form.routineLevel] > ORDER[value] ? value : form.routineLevel } : { ...form, routineLevel: value });
   return <form className="ui-card bot-editor" onSubmit={(e) => { e.preventDefault(); onSave(); }} aria-label={form.id ? `Settings of ${form.name}` : 'New bot'}>
     <h2>{form.id ? `Settings of ${form.name}` : 'New bot'}</h2>
@@ -201,8 +200,7 @@ export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { f
       {BOT_COLORS.map((color) => <button key={color} type="button" className={`bot-color ${botTone(color)}`} aria-label={`Colour ${color}`} aria-pressed={form.avatar.kind === 'initial' && form.avatar.color === color} onClick={() => setForm({ ...form, avatar: { kind: 'initial', color } })} />)}
       <label className="button secondary small">Picture…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => picture(e.target.files?.[0])} /></label>{problem && <small className="error-message">{problem}</small>}</fieldset>
     <div className="task-form-pair">
-      <label className="ui-field">Agent<select aria-label="Bot agent" value={engineValue} onChange={(e) => { const value = e.target.value; setForm({ ...form, engine: value.startsWith('custom:') ? { engine: 'custom', agent: value.slice(7), model: '' } : { engine: value as 'claude' | 'codex' | 'gemini', model: '' } }); }}>
-        {offered('claude') && <option value="claude">Claude Code chat</option>}{offered('codex') && <option value="codex">Codex chat</option>}{offered('gemini') && <option value="gemini">Gemini CLI (task routines only, no chat)</option>}{agents.map((agent) => <option key={agent.id} value={`custom:${agent.id}`}>{agent.name} chat</option>)}</select></label>
+      <BotAgentField engine={form.engine} agents={agents} onChange={(engine) => setForm({ ...form, engine })} />
       <BotModelField engine={form.engine} directory={directory} onChange={(model) => setForm({ ...form, engine: { ...form.engine, model } })} />
     </div>
     <label className="ui-field">Folder<select aria-label="Bot folder" value={form.folder.kind} onChange={(e) => setForm({ ...form, folder: e.target.value === 'own' ? { kind: 'own' } : { kind: 'project', directory: '' } })}><option value="own">Its own folder (its own memory)</option><option value="project">A project folder</option></select></label>

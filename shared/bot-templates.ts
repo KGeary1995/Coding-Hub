@@ -1,5 +1,7 @@
 import { BOT_COLORS, githubRepo, routineTargets, type BotEngine, type BotInput, type GitHubEvent, type RoutineInput, type RoutineTarget } from './bots';
 import { cronOf } from './cron';
+import type { AccountConnection } from './accounts';
+import { engineOffered, type EngineUse } from './engine-use';
 
 /**
  * Ready-made bots (docs/bots.md, section 13): what the New bot wizard (src/components/BotWizard.tsx) starts from. Pure
@@ -51,6 +53,11 @@ export const botTemplate = (id: BotTemplateId): BotTemplate => BOT_TEMPLATES.fin
 /** Whether the template's routine is fired by GitHub events (the wizard checks the GitHub CLI's sign-in for it). */
 export const githubTemplate = (id: BotTemplateId) => botTemplate(id).routine?.when.kind === 'github';
 
+/** Claude Code unless it is switched off or not installed here; then the first built-in engine that is (sign-ins not read yet count as installed). */
+export function defaultEngine(use: EngineUse, accounts: readonly Pick<AccountConnection, 'provider' | 'installed'>[] | null): BotEngine {
+  const found = (['claude', 'codex', 'gemini'] as const).find((engine) => engineOffered(use, engine) && (!accounts || accounts.some((item) => item.provider === engine && item.installed)));
+  return { engine: found ?? 'claude', model: '' };
+}
 /** The person's answers in the wizard. `directory`: the project folder (a template with a routine needs one). */
 export interface TemplateAnswers { directory: string | null; repo: string; time: string; events: GitHubEvent[]; timezone: string; engine: BotEngine; name: string; color: string }
 /** The answers a template starts with: its name, colour, time and events; the folder and repository are the person's. */
@@ -80,8 +87,8 @@ export function fromTemplate(id: BotTemplateId, answers: TemplateAnswers): { bot
 export type WizardStep = 'template' | 'project' | 'details' | 'look' | 'review';
 export const wizardSteps = (id: BotTemplateId | null): WizardStep[] => !id ? ['template'] : botTemplate(id).routine ? ['template', 'project', 'details', 'look', 'review'] : ['template', 'look', 'review'];
 /** What must change before the wizard goes past this screen, in words; null when it may. */
-export function stepProblem(step: WizardStep, id: BotTemplateId | null, answers: TemplateAnswers): string | null {
-  if (step === 'template') return id ? null : 'Choose what the bot should do.';
+export function stepProblem(step: WizardStep, id: BotTemplateId | null, answers: TemplateAnswers | null): string | null {
+  if (step === 'template' || !answers) return id && answers ? null : 'Choose what the bot should do.';
   const when = id ? botTemplate(id).routine?.when : undefined;
   if (step === 'project') return answers.directory ? null : 'Choose the project folder the bot works in.';
   if (step === 'details' && when?.kind === 'github') return !githubRepo(answers.repo.trim()) ? 'Name the repository as owner/name, as GitHub writes it.' : !answers.events.length ? 'Choose at least one event.' : null;
