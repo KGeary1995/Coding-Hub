@@ -25,7 +25,7 @@
 //   11-failed-channel-other-page   its notice, on Tasks
 //   12-close-question    Close on a running channel            13-menu-project … 16-menu-new-channel   the top-bar menus
 //   17-command-menu, 18-command-menu-query                     19-changes          diff of a file, delivery column
-//   20-files … 30-settings (General; then 30-settings-agents, -alerts, -devices, -data, -about and -search), 31-34-workflow-*, 35-ai-coaching, 36-verification-profiles, 38-help-topic
+//   20-files … 30-settings (then each section, 30-settings-agents … -data, and -search), 31-34-workflow-*, 35-ai-coaching, 36-verification-profiles, 38-help-topic
 //   then 02, 19, 21, 23, 30 again with -1100 (unless --size) and -contrast (Higher contrast on)
 const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
@@ -313,9 +313,9 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
     };
     if (flag('size') === undefined && SHORT.some((name) => wanted(`${name}-1100`))) { await scene('1100', async () => { await setSize(1100, 800); await again('1100'); }); await scene('size', () => setSize(width, height)); }
     if (SHORT.some((name) => wanted(`${name}-contrast`))) await scene('contrast', async () => {
-      await open('Settings'); const contrast = page.getByLabel('Higher contrast', { exact: true });
+      await open('Settings'); await openSettings(page, 'Appearance and keyboard', false); const contrast = page.getByRole('switch', { name: 'Higher contrast', exact: true });
       await contrast.check(); await page.waitForFunction(() => document.documentElement.dataset.contrast === 'high');
-      await again('contrast'); await open('Settings'); await page.getByLabel('Higher contrast', { exact: true }).uncheck();
+      await again('contrast'); await open('Settings'); await openSettings(page, 'Appearance and keyboard', false); await page.getByRole('switch', { name: 'Higher contrast', exact: true }).uncheck();
     });
   } finally {
     await app?.close().catch(() => {});
