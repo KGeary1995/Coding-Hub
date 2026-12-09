@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DISCORD_INTENTS } from '../../../../shared/bot-discord';
-import { backoffMs, DiscordGateway, OP, type GatewayHost } from './gateway';
+import { backoffMs, DiscordGateway, MAX_RESUMES, OP, type GatewayHost } from './gateway';
 import { FakeDiscord } from './discord.fixture';
 
 const TOKEN = 'MTA5ODc2NTQzMjEwOTg3NjU0MzIx' + '.GaBcDe.' + 'abcdefghijklmnopqrstuvwxyz0123456789AB';
@@ -12,16 +12,16 @@ async function setup(change: Partial<GatewayHost> = {}, token = TOKEN) {
   fake = new FakeDiscord(TOKEN); await fake.listen(); fake.heartbeatInterval = 60;
   const events: string[] = []; const states: string[] = []; const fatal: { code: number; message: string }[] = []; let identified = 0;
   const host: GatewayHost = { token: () => token, intents: DISCORD_INTENTS, url: () => fake!.url, dispatch: (event) => events.push(event), state: (state) => states.push(state), fatal: (code, message) => fatal.push({ code, message }), identify: () => { identified++; return null; }, ...change };
-  gateway = new DiscordGateway(host, { random: () => 0.5, backoff: () => 20, invalidWait: () => 20 });
+  gateway = new DiscordGateway(host, { random: () => 0.5, backoff: () => 20, invalidWait: () => 20, helloMs: 300 });
   return { events, states, fatal, identified: () => identified };
 }
 
 describe('Discord Gateway', () => {
-  it('identifies with the four intents after Hello, heartbeats with the last sequence, and is ready', async () => {
+  it('identifies with the three intents after Hello, heartbeats with the last sequence, and is ready', async () => {
     const seen = await setup(); gateway!.start();
     await until(() => seen.events.includes('READY'));
     const identify = fake!.last.received.find((payload) => payload.op === OP.IDENTIFY)!; const d = identify.d as { token: string; intents: number; properties: Record<string, string> };
-    expect(d.intents).toBe(37377); expect(d.token).toBe(TOKEN); expect(d.properties.browser).toBe('Trace'); expect(seen.identified()).toBe(1);
+    expect(d.intents).toBe(33281); expect(d.token).toBe(TOKEN); expect(d.properties.browser).toBe('Trace'); expect(seen.identified()).toBe(1);
     expect(fake!.last.url).toBe('/?v=10&encoding=json');
     await until(() => fake!.last.received.some((payload) => payload.op === OP.HEARTBEAT));
     expect(fake!.last.received.find((payload) => payload.op === OP.HEARTBEAT)!.d).toBe(1);
@@ -86,5 +86,36 @@ describe('Discord Gateway', () => {
 
   it('backs off exponentially up to 5 minutes, with jitter', () => {
     expect(backoffMs(0, () => 1)).toBe(1000); expect(backoffMs(3, () => 1)).toBe(8000); expect(backoffMs(3, () => 0)).toBe(4000); expect(backoffMs(20, () => 1)).toBe(300_000);
+  });
+
+  it('a second Hello, or a socket let go, leaves no heartbeat timer behind (one beat stream at a time)', async () => {
+    const seen = await setup(); gateway!.start(); await until(() => seen.events.includes('READY'));
+    const all = () => fake!.connections.flatMap((connection) => connection.received).filter((payload) => payload.op === OP.HEARTBEAT).length;
+    fake!.last.send({ op: OP.HELLO, d: { heartbeat_interval: 60 } }); fake!.last.send({ op: OP.HELLO, d: { heartbeat_interval: 60 } });
+    const start = all(); await new Promise((resolve) => setTimeout(resolve, 650)); const beats = all() - start;
+    // About 10 beats in 650 ms at 60 ms: three streams would make about 30.
+    expect(beats).toBeGreaterThan(4); expect(beats).toBeLessThan(16);
+    fake!.last.send({ op: OP.RECONNECT }); await until(() => seen.events.includes('RESUMED'));
+    await until(() => fake!.connections[0].closed); await new Promise((resolve) => setTimeout(resolve, 100)); const old = fake!.connections[0]; const before = old.received.filter((payload) => payload.op === OP.HEARTBEAT).length;
+    await new Promise((resolve) => setTimeout(resolve, 300)); expect(old.received.filter((payload) => payload.op === OP.HEARTBEAT).length).toBe(before);
+  });
+
+  it('no Hello in time: the connection is let go and tried again', async () => {
+    const seen = await setup(); fake!.silent = true; gateway!.start();
+    await until(() => fake!.connections.length >= 2); expect(seen.states).toContain('away'); expect(fake!.live.length).toBeLessThanOrEqual(1);
+    fake!.silent = false; await until(() => seen.events.includes('READY'));
+  });
+
+  it(`drops the session after ${MAX_RESUMES} resumes that never came back RESUMED, and identifies afresh`, async () => {
+    const seen = await setup(); gateway!.start(); await until(() => seen.events.includes('READY'));
+    fake!.refuseResume = true; fake!.last.send({ op: OP.RECONNECT });
+    await until(() => seen.identified() === 2, 6000);
+    expect(fake!.connections.flatMap((connection) => connection.received).filter((payload) => payload.op === OP.RESUME)).toHaveLength(MAX_RESUMES);
+  });
+
+  it('a resume address Trace does not allow is not used: the next connection identifies', async () => {
+    const seen = await setup({ allowed: () => false }); gateway!.start(); await until(() => seen.events.includes('READY'));
+    fake!.last.send({ op: OP.RECONNECT }); await until(() => seen.identified() === 2);
+    expect(fake!.connections[1].url).toBe('/?v=10&encoding=json'); expect(fake!.connections.flatMap((connection) => connection.received).some((payload) => payload.op === OP.RESUME)).toBe(false);
   });
 });

@@ -32,8 +32,12 @@ export interface GatewayHost {
   fatal(code: number, message: string): void;
   /** Whether a new session may be identified now (the day's count), counting it; or why not. */
   identify(): string | null;
+  /** Whether a Gateway address READY gives for resuming may be used (wss on discord.gg); none: any. */
+  allowed?(url: string): boolean;
 }
-export interface GatewayOptions { WebSocket?: typeof WebSocket; random?: () => number; backoff?: (attempt: number) => number; invalidWait?: () => number }
+export interface GatewayOptions { WebSocket?: typeof WebSocket; random?: () => number; backoff?: (attempt: number) => number; invalidWait?: () => number; /** How long to wait for Hello after connecting. */ helloMs?: number }
+/** Resumes tried in a row without RESUMED before the session is dropped and a new one identified. */
+export const MAX_RESUMES = 3; export const HELLO_MS = 20_000;
 /** 1 s, 2 s, 4 s … up to 5 minutes, each between half and all of it (jitter), so many clients never return at once. */
 export const backoffMs = (attempt: number, random = Math.random) => Math.min(300_000, 1000 * 2 ** attempt) * (0.5 + random() / 2);
 
@@ -41,6 +45,7 @@ export class DiscordGateway {
   private socket: WebSocket | null = null; private stopped = true; private attempt = 0;
   private heartbeat: ReturnType<typeof setInterval> | null = null; private firstBeat: ReturnType<typeof setTimeout> | null = null; private retry: ReturnType<typeof setTimeout> | null = null;
   private acked = true; private seq: number | null = null; private session: { id: string; url: string } | null = null;
+  private hello: ReturnType<typeof setTimeout> | null = null; private resumes = 0;
   private ctor: typeof WebSocket; private random: () => number;
   constructor(private host: GatewayHost, private options: GatewayOptions = {}) { this.ctor = options.WebSocket ?? globalThis.WebSocket; this.random = options.random ?? Math.random; }
   get running() { return !this.stopped; }
@@ -49,7 +54,8 @@ export class DiscordGateway {
   /** Closes with 1000, which ends the session (the bot shows offline); nothing reconnects until `start`. */
   stop() { this.stopped = true; this.session = null; this.seq = null; this.clearTimers(); this.letGo(1000); }
 
-  private clearTimers() { if (this.heartbeat) clearInterval(this.heartbeat); if (this.firstBeat) clearTimeout(this.firstBeat); if (this.retry) clearTimeout(this.retry); this.heartbeat = this.firstBeat = this.retry = null; }
+  private clearBeats() { if (this.heartbeat) clearInterval(this.heartbeat); if (this.firstBeat) clearTimeout(this.firstBeat); this.heartbeat = this.firstBeat = null; }
+  private clearTimers() { this.clearBeats(); if (this.retry) clearTimeout(this.retry); if (this.hello) clearTimeout(this.hello); this.retry = this.hello = null; }
   /** The socket is closed and forgotten at once: its later events are ignored, so a new one never overlaps it. */
   private letGo(code: number) { const socket = this.socket; this.socket = null; if (socket) { try { socket.close(code); } catch { /* Already closed. */ } } }
   private send(payload: GatewayPayload) { try { this.socket?.send(JSON.stringify(payload)); } catch { /* Closing: the close handler reconnects. */ } }
@@ -59,16 +65,22 @@ export class DiscordGateway {
     this.host.state('connecting');
     let socket: WebSocket; try { socket = new this.ctor(url); } catch { this.again('Trace could not open a connection to Discord.'); return; }
     this.socket = socket; this.acked = true;
-    socket.onmessage = (event) => { if (this.socket !== socket) return; let payload: GatewayPayload; try { payload = JSON.parse(String(event.data)) as GatewayPayload; } catch { return; } this.receive(payload); };
+    // No Hello in time: the connection is let go and tried again, with the backoff.
+    this.hello = setTimeout(() => { this.hello = null; if (this.socket !== socket) return; this.letGo(4000); this.again('Discord did not answer the connection.'); }, this.options.helloMs ?? HELLO_MS);
+    socket.onmessage = (event) => { if (this.socket !== socket) return; let payload: GatewayPayload; try { payload = JSON.parse(String(event.data)) as GatewayPayload; } catch { return; } this.receive(payload, socket); };
     socket.onclose = (event) => { if (this.socket !== socket) return; this.socket = null; this.closed(event.code); };
     socket.onerror = () => { /* A close follows. */ };
   }
-  private receive(payload: GatewayPayload) {
+  private receive(payload: GatewayPayload, socket: WebSocket) {
     if (typeof payload.s === 'number') this.seq = payload.s;
     if (payload.op === OP.HELLO) {
-      const interval = Number((payload.d as { heartbeat_interval?: number } | undefined)?.heartbeat_interval ?? 41_250);
-      this.firstBeat = setTimeout(() => { this.beat(); this.heartbeat = setInterval(() => this.beat(), interval); }, Math.floor(interval * this.random()));
-      if (this.session) { this.send({ op: OP.RESUME, d: { token: this.host.token(), session_id: this.session.id, seq: this.seq } }); return; }
+      if (this.hello) { clearTimeout(this.hello); this.hello = null; }
+      // A second Hello replaces the beats of the first; a beat of a socket let go never fires (no interval is left behind).
+      this.clearBeats(); const interval = Math.max(50, Number((payload.d as { heartbeat_interval?: number } | undefined)?.heartbeat_interval ?? 41_250));
+      this.firstBeat = setTimeout(() => { this.firstBeat = null; if (this.socket !== socket) return; this.beat(); const beats = setInterval(() => { if (this.socket !== socket || this.heartbeat !== beats) { clearInterval(beats); return; } this.beat(); }, interval); this.heartbeat = beats; }, Math.floor(interval * this.random()));
+      // Three resumes in a row that never came back RESUMED: the session is dropped, and a new one identified.
+      if (this.session && this.resumes >= MAX_RESUMES) { this.session = null; this.seq = null; }
+      if (this.session) { this.resumes++; this.send({ op: OP.RESUME, d: { token: this.host.token(), session_id: this.session.id, seq: this.seq } }); return; }
       const refused = this.host.identify(); if (refused) { this.stopped = true; this.clearTimers(); this.letGo(1000); this.host.fatal(0, refused); return; }
       this.send({ op: OP.IDENTIFY, d: { token: this.host.token(), intents: this.host.intents, properties: { os: process.platform, browser: 'Trace', device: 'Trace' } } });
     } else if (payload.op === OP.HEARTBEAT) this.beat(true);
@@ -79,8 +91,9 @@ export class DiscordGateway {
       if (payload.d !== true) { this.session = null; this.seq = null; }
       this.clearTimers(); this.letGo(4000); this.retry = setTimeout(() => this.connect(), this.options.invalidWait?.() ?? 1000 + Math.floor(this.random() * 4000));
     } else if (payload.op === OP.DISPATCH && payload.t) {
-      if (payload.t === 'READY') { const ready = payload.d as { session_id?: string; resume_gateway_url?: string }; if (ready.session_id && ready.resume_gateway_url) this.session = { id: ready.session_id, url: ready.resume_gateway_url }; }
-      if (payload.t === 'READY' || payload.t === 'RESUMED') { this.attempt = 0; this.host.state('ready'); }
+      // A resume address Trace does not trust (not wss on discord.gg) is not used: the next connection identifies afresh.
+      if (payload.t === 'READY') { const ready = payload.d as { session_id?: string; resume_gateway_url?: string }; this.session = ready.session_id && ready.resume_gateway_url && (this.host.allowed?.(ready.resume_gateway_url) ?? true) ? { id: ready.session_id, url: ready.resume_gateway_url } : null; }
+      if (payload.t === 'READY' || payload.t === 'RESUMED') { this.attempt = 0; this.resumes = 0; this.host.state('ready'); }
       this.host.dispatch(payload.t, payload.d);
     }
   }
