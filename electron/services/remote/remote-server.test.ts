@@ -12,7 +12,7 @@ import { DEFAULT_PREFERENCES, type HubPreferences } from '../../../shared/hub';
 import { phoneSettings, withPhoneSettings } from '../../../shared/phone-settings';
 import { localScreenToken, ScreenService, SHARE_FILE } from './screen-service-server';
 import { openTraceScreen } from './screen-sharing';
-import { serveFailure, stopServing, TAILSCALE_DNS_SETTINGS, tailscaleEnvironment, tailscaleExecutable, tailscalePeers, tailscaleState } from './tailscale';
+import { serveFailure, stopServing, TAILSCALE_DNS_SETTINGS, tailscaleEnvironment, tailscaleExecutable, tailnetAddresses, tailscalePeers, tailscaleState } from './tailscale';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 const titles = ['Claude Code', 'Codex'];
@@ -923,6 +923,12 @@ describe('tailscale state', () => {
     // A tagged computer belongs to no person, so nothing is linked from it either.
     expect(await tailscalePeers(runner({ 'status --json': JSON.stringify({ ...status, Self: { ...status.Self, Tags: ['tag:ci'] } }) }))).toEqual([]);
     expect(await tailscalePeers(runner({ 'status --json': JSON.stringify({ ...status, BackendState: 'Stopped' }) }))).toEqual([]);
+  });
+
+  it('lists the addresses of this computer and every device in its tailnet, for bots’ http webhooks', async () => {
+    const status = { BackendState: 'Running', Self: { TailscaleIPs: ['100.101.1.2', 'FD7A:115C:A1E0::12'] }, Peer: { a: { TailscaleIPs: ['100.101.1.3'] }, b: {} } };
+    expect(await tailnetAddresses(runner({ 'status --json': JSON.stringify(status) }))).toEqual(['100.101.1.2', 'fd7a:115c:a1e0::12', '100.101.1.3']);
+    expect(await tailnetAddresses(runner({ 'status --json': JSON.stringify({ ...status, BackendState: 'Stopped' }) }))).toEqual([]);
   });
 });
 

@@ -27,6 +27,6 @@ export function maskedUrl(value: string): string {
   return `${url.origin}${url.pathname.replace(/\/+$/, '') || url.search ? '/…/•••' : ''}`;
 }
 /** The rule an address must keep, as the editor says it and the host enforces it (send.ts `checkUrl`, `resolveAddress`). */
-export const WEBHOOK_RULE = 'https only. http only to this computer (localhost, 127.0.0.1) or a Tailscale address (100.64.0.0/10). A local network address (10.x, 172.16–31.x, 192.168.x) needs Allow a local network address, and https.';
+export const WEBHOOK_RULE = 'https only. http only to this computer (localhost, 127.0.0.1) or a device in this computer’s tailnet (100.64.0.0/10). A local network address (10.x, 172.16–31.x, 192.168.x) needs Allow a local network address, and https.';
 /** What a request carries (JSON). `text` has keys masked, and outside text labelled with its links taken out; nothing in it points into Trace. */
 export interface WebhookPayload { type: 'run' | 'test'; bot: { id: string; name: string }; routine: { id: string; name: string }; runId: string | null; result: string; at: string; text: string; untrusted: boolean }

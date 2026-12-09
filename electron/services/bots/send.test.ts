@@ -62,7 +62,20 @@ describe('where a bot’s results may go', () => {
     await expect(resolveAddress(new URL('https://mixed.example.com/'), true, lookup(['93.184.216.34', '169.254.169.254']))).rejects.toThrow(/169\.254\.169\.254/);
     // A *.ts.net name over http must be a Tailscale address once resolved.
     await expect(resolveAddress(new URL('http://box.tail1234.ts.net/'), false, lookup(['8.8.8.8']))).rejects.toThrow(/Use https/);
-    await expect(resolveAddress(new URL('http://box.tail1234.ts.net/'), false, lookup(['100.80.1.2']))).resolves.toMatchObject({ address: '100.80.1.2' });
+    await expect(resolveAddress(new URL('http://box.tail1234.ts.net/'), false, lookup(['100.80.1.2']), async () => ['100.80.1.2'])).resolves.toMatchObject({ address: '100.80.1.2' });
+  });
+
+  it('sends http to a Tailscale address only when it is a device in this computer’s tailnet, else needs https', async () => {
+    const none = async () => [] as { address: string; family: number }[]; const mine = async () => ['100.101.1.2', 'fd7a:115c:a1e0::12'];
+    await expect(resolveAddress(new URL('http://100.101.1.2/x'), false, none, mine)).resolves.toMatchObject({ address: '100.101.1.2' });
+    await expect(resolveAddress(new URL('http://[fd7a:115c:a1e0::12]/x'), false, none, mine)).resolves.toMatchObject({ address: 'fd7a:115c:a1e0::12' });
+    // 100.64.0.0/10 is shared address space: one not in the tailnet (another network's CGNAT) is refused over http.
+    await expect(resolveAddress(new URL('http://100.101.9.9/x'), false, none, mine)).rejects.toThrow(/not a device in this computer’s tailnet, so use https/);
+    await expect(resolveAddress(new URL('http://100.101.1.2/x'), false, none)).rejects.toThrow(/could not read this computer’s tailnet/);
+    await expect(resolveAddress(new URL('http://100.101.1.2/x'), false, none, async () => null)).rejects.toThrow(/could not read/);
+    await expect(resolveAddress(new URL('http://100.101.1.2/x'), false, none, async () => { throw new Error('no tailscale'); })).rejects.toThrow(/could not read/);
+    // Over https it is any address in the range, as before.
+    await expect(resolveAddress(new URL('https://100.101.9.9/x'), false, none)).resolves.toMatchObject({ address: '100.101.9.9' });
   });
 });
 

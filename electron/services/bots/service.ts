@@ -77,6 +77,8 @@ export interface BotHost {
   cipher?: SecretCipher;
   /** Sends a request to a web address (send.ts `sendWebhook`); tests give their own. */
   sendWebhook?: typeof sendWebhook;
+  /** This computer's tailnet's addresses (tailscale.ts), so http goes only to a device in it; null when Tailscale cannot be read. */
+  tailnet?(): Promise<readonly string[] | null>;
 }
 /** What a task routine needs of Trace: the Tasks board and the window that opens the run's channel. */
 export interface TaskHost {
@@ -414,7 +416,7 @@ export class BotService {
     const sink = { id: hook.id, send: async (text: string) => {
       const secret = this.secrets.secret(hook.id); if (!secret) return { ok: false as const, error: 'its signing secret could not be read on this computer (make a new secret)' };
       if (!url) return { ok: false as const, error: 'its address could not be read on this computer (replace it)' };
-      const sent = await send({ url, local: hook.local }, { type: 'run', bot: { id: bot.id, name: bot.name }, routine: { id: routine.id, name: routine.name }, runId, result: end.result, at: this.now().toISOString(), text, untrusted: end.untrusted }, secret);
+      const sent = await send({ url, local: hook.local }, { type: 'run', bot: { id: bot.id, name: bot.name }, routine: { id: routine.id, name: routine.name }, runId, result: end.result, at: this.now().toISOString(), text, untrusted: end.untrusted }, secret, this.sendOptions());
       return sent.ok ? { ok: true as const } : { ok: false as const, error: `${sent.error}${sent.tries > 1 ? ` (${sent.tries} tries)` : ''}` };
     } };
     void this.notifier.post({ botId: bot.id, routineId: routine.id, title: `${bot.name}: ${routine.name}`, ...message, untrusted: end.untrusted, ...(end.closedAt ? { closedAt: end.closedAt } : {}) }, sink).then((posted) => {
@@ -422,6 +424,8 @@ export class BotService {
       if (said) { try { this.appendNote(bot.id, runId, said); this.host.changed(); } catch { /* The run record keeps how it ended. */ } }
     }, () => {});
   }
+  /** How a request is sent from here: http to a Tailscale address only when it is in this computer's tailnet. */
+  private sendOptions() { const tailnet = this.host.tailnet; return tailnet ? { tailnet: () => tailnet.call(this.host) } : {}; }
   /** A saved destination's address as the window shows it (masked). */
   private shownOf(owner: WebhookOwner): string { const hook = this.extra.webhook(owner); return hook ? shownHook(hook).shown : '•••'; }
   /** Adds a sentence to a run's note (what was told, a hand-off). */
@@ -508,7 +512,7 @@ export class BotService {
       const secret = this.secrets.secret(hook.id); if (!secret) return { ...this.data(), test: { ok: false, text: 'Not sent: its signing secret could not be read on this computer. Make a new secret.' } };
       const payload: WebhookPayload = { type: 'test', bot: { id: bot.id, name: bot.name }, routine: routine ? { id: routine.id, name: routine.name } : { id: bot.id, name: 'All its routines' }, runId: null, result: 'done', at: this.now().toISOString(), text: `A test from Trace: this address gets ${bot.name}’s results.`, untrusted: false };
       const url = this.addressOf(hook); if (!url) return { ...this.data(), test: { ok: false, text: 'Not sent: its address could not be read on this computer. Replace it.' } };
-      const sent = await (this.host.sendWebhook ?? sendWebhook)({ url, local: hook.local }, payload, secret);
+      const sent = await (this.host.sendWebhook ?? sendWebhook)({ url, local: hook.local }, payload, secret, this.sendOptions());
       return { ...this.data(), test: sent.ok ? { ok: true, text: `Sent: it answered HTTP ${sent.status}.` } : { ok: false, text: `Not sent: ${sent.error}${sent.tries > 1 ? ` (${sent.tries} tries)` : ''}.` } };
     }
     if (request.action === 'bot-routine-secret') return { ...this.data(), secret: { routineId: request.routineId, secret: this.store.newSecret(request.botId, request.routineId), path: webhookPath(request.routineId) } };

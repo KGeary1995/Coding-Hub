@@ -1161,7 +1161,7 @@ said in the editor (`WEBHOOK_RULE`):
 | Address | https | http |
 |---|---|---|
 | This computer: 127.0.0.0/8, ::1, `localhost` | yes | yes |
-| Tailscale: 100.64.0.0/10, fd7a:115c:a1e0::/48 (a `*.ts.net` name must resolve to one) | yes | yes |
+| Tailscale: 100.64.0.0/10, fd7a:115c:a1e0::/48 (a `*.ts.net` name must resolve to one) | yes | only a device in this computer's tailnet (`tailscale status`, read at most once a minute: `tailnetAddresses`); 100.64.0.0/10 is shared CGNAT space other networks use too, so one not in the tailnet, or any while Tailscale cannot be read, needs https |
 | Local network: 10/8, 172.16/12, 192.168/16, 198.18/15, fc00::/7 | only with **Allow a local network address** ticked | no |
 | Never: 0/8, link-local 169.254/16 (cloud metadata) and fe80::/10, multicast, 240/4, 255.255.255.255, ::, IPv4-compatible ::/96 (::7f00:1), IPv4-translated ::ffff:0:0:0/96, NAT64 64:ff9b::/96 and 64:ff9b:1::/48, Teredo 2001::/32, site-local fec0::/10; 6to4 2002::/16 unless the IPv4 inside it is a public one | no | no |
 | Anything else (the internet) | yes | no |

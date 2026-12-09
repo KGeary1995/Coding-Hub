@@ -90,7 +90,7 @@ import { RepositoryFiles } from './services/repository/filesystem';
 import { RepositoryGit } from './services/repository/git';
 import { HubService } from './services/hub/service';
 import { channelChangeSchema, RemoteServer } from './services/remote/remote-server';
-import { serveFailure, serveRemote, stopServing, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
+import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
 import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
@@ -127,6 +127,8 @@ if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.jo
 const profileRoot = app.commandLine.getSwitchValue('user-data-dir') || app.getPath('userData');
 const storageRoot = resolveStorageRoot(storageBase, profileRoot);
 /** The system's encryption (DPAPI on Windows, the Keychain on a Mac) for secrets Trace keeps: screen-sharing passwords, outgoing webhooks' signing secrets. */
+/** This computer's tailnet's addresses as last read for bots' webhooks, and when. */
+let tailnetRead: { at: number; addresses: string[] | null } | null = null;
 const systemCipher: SecretCipher = { available: () => safeStorage.isEncryptionAvailable(), encrypt: (text) => safeStorage.encryptString(text).toString('base64'), decrypt: (value) => safeStorage.decryptString(Buffer.from(value, 'base64')) };
 // Backups of configuration and instruction files Trace edits go here, never beside the file.
 setBackupRoot(storageRoot);
@@ -1461,6 +1463,8 @@ else app.whenReady().then(() => {
     claudeHome: (profileId) => claudeProfiles.directory(profileId),
     // Outgoing webhooks' signing secrets are kept only as the system encrypts them (docs/bots.md, section 17).
     cipher: systemCipher,
+    // http to a Tailscale address only when it is one of this computer's tailnet's devices; read once a minute at most.
+    tailnet: async () => { if (tailnetRead && Date.now() - tailnetRead.at < 60_000) return tailnetRead.addresses; const addresses = await tailnetAddresses(tailscaleRunner()).catch(() => null); tailnetRead = { at: Date.now(), addresses }; return addresses; },
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },

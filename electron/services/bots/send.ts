@@ -78,16 +78,29 @@ export function checkUrl(value: string, local: boolean): URL {
 }
 export type Lookup = (host: string) => Promise<{ address: string; family: number }[]>;
 const systemLookup: Lookup = (host) => dns.promises.lookup(host, { all: true, verbatim: true });
-/** Every address the host resolves to must be allowed (one bad answer refuses it); the first is connected to. */
-export async function resolveAddress(url: URL, local: boolean, lookup: Lookup = systemLookup): Promise<{ address: string; family: number }> {
-  const host = bare(url.hostname); if (net.isIP(host)) { const problem = addressProblem(addressKind(host), url.protocol, local); if (problem) throw new HubError('WEBHOOK_ADDRESS', problem); return { address: host, family: net.isIP(host) }; }
-  const found = await lookup(host); if (!found.length) throw new Error('ENOTFOUND');
-  for (const item of found) { const problem = addressProblem(addressKind(item.address), url.protocol, local); if (problem) throw new HubError('WEBHOOK_ADDRESS', `${host} is at ${item.address}. ${problem}`); }
+/** This computer's tailnet (tailscale.ts `tailnetAddresses`), or null when it cannot be read. */
+export type Tailnet = () => Promise<readonly string[] | null>;
+/**
+ * Every address the host resolves to must be allowed (one bad answer refuses it); the first is connected to. Over http a
+ * Tailscale address (100.64.0.0/10 is shared CGNAT space, which other networks use too) must also be a device in this
+ * computer's tailnet; when that cannot be read, https is needed.
+ */
+export async function resolveAddress(url: URL, local: boolean, lookup: Lookup = systemLookup, tailnet?: Tailnet): Promise<{ address: string; family: number }> {
+  const host = bare(url.hostname); const found = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await lookup(host); if (!found.length) throw new Error('ENOTFOUND');
+  let members: readonly string[] | null | undefined;
+  for (const item of found) {
+    const kind = addressKind(item.address); const problem = addressProblem(kind, url.protocol, local); const named = net.isIP(host) ? '' : `${host} is at ${item.address}. `;
+    if (problem) throw new HubError('WEBHOOK_ADDRESS', `${named}${problem}`);
+    if (url.protocol === 'http:' && kind === 'tailscale') {
+      if (members === undefined) members = tailnet ? await tailnet().catch(() => null) : null;
+      if (!members?.includes(item.address.toLowerCase())) throw new HubError('WEBHOOK_ADDRESS', `${named}${members ? 'That address is not a device in this computer’s tailnet' : 'Trace could not read this computer’s tailnet from Tailscale'}, so use https.`);
+    }
+  }
   return found[0];
 }
 
 export type SendResult = { ok: true; status: number; tries: number } | { ok: false; error: string; tries: number; status?: number };
-export interface SendOptions { lookup?: Lookup; timeoutMs?: number; tries?: number; backoff?: readonly number[]; now?: () => number }
+export interface SendOptions { lookup?: Lookup; timeoutMs?: number; tries?: number; backoff?: readonly number[]; now?: () => number; tailnet?: Tailnet }
 export const SEND_TIMEOUT_MS = 10_000; export const SEND_TRIES = 3; export const SEND_BACKOFF: readonly number[] = [1_000, 4_000];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -115,7 +128,7 @@ export async function sendWebhook(destination: { url: string; local: boolean }, 
   const body = JSON.stringify(payload); const delivery = randomUUID(); let last: SendResult = { ok: false, error: 'it was not sent', tries: 0 };
   for (let attemptNo = 1; attemptNo <= tries; attemptNo++) {
     let url: URL; let to: { address: string; family: number };
-    try { url = checkUrl(destination.url, destination.local); to = await resolveAddress(url, destination.local, options.lookup); }
+    try { url = checkUrl(destination.url, destination.local); to = await resolveAddress(url, destination.local, options.lookup, options.tailnet); }
     catch (error) { if (error instanceof HubError) return { ok: false, error: error.message, tries: attemptNo }; last = { ok: false, error: 'its name could not be found', tries: attemptNo }; if (attemptNo < tries) { await sleep(backoff[attemptNo - 1] ?? 0); continue; } return last; }
     const timestamp = String(Math.floor(now() / 1000));
     const headers = { 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(body)), 'user-agent': 'Trace bots', 'x-trace-event': payload.type, 'x-trace-delivery': delivery, 'x-trace-timestamp': timestamp, 'x-trace-signature': sign(secret, timestamp, Buffer.from(body)) };

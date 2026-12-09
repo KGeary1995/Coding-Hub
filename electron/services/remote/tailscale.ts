@@ -47,7 +47,7 @@ export function serveFailure(error: TailscaleError): ServeProblem & { url: strin
   return { kind: 'other', link: false, url: null, message: `Tailscale could not set up HTTPS: ${error.message}` };
 }
 
-interface TailscaleNode { DNSName?: string; UserID?: number; Online?: boolean; OS?: string; Tags?: string[] }
+interface TailscaleNode { DNSName?: string; UserID?: number; Online?: boolean; OS?: string; Tags?: string[]; TailscaleIPs?: string[] }
 interface TailscaleStatus { BackendState?: string; Self?: TailscaleNode; Peer?: Record<string, TailscaleNode>; User?: Record<string, { LoginName?: string }> }
 
 /** The login this computer is signed in with; a tagged computer belongs to no person, so it has none. */
@@ -62,6 +62,15 @@ export async function tailscalePeers(run: RunTailscale): Promise<string[]> {
   if (status.BackendState !== 'Running' || !ownerLogin(status)) return [];
   return Object.values(status.Peer ?? {}).filter((peer) => peer.Online && peer.UserID === status.Self!.UserID && !peer.Tags?.length && !/^(android|ios)$/i.test(peer.OS ?? '') && peer.DNSName)
     .map((peer) => `https://${peer.DNSName!.replace(/\.$/, '').toLowerCase()}/`);
+}
+
+/**
+ * The Tailscale addresses of this computer and of every device in its tailnet, as `tailscale status` lists them (lower
+ * case); none while Tailscale is not running. A bot's results go over http only to one of these (docs/bots.md, 17.2).
+ */
+export async function tailnetAddresses(run: RunTailscale): Promise<string[]> {
+  const status = JSON.parse(await run(['status', '--json'])) as TailscaleStatus; if (status.BackendState !== 'Running') return [];
+  return [status.Self, ...Object.values(status.Peer ?? {})].flatMap((node) => node?.TailscaleIPs ?? []).filter((address) => typeof address === 'string').map((address) => address.toLowerCase());
 }
 
 const proxies = (value: unknown, port: number) => typeof value === 'string' && new RegExp(`^https?://(127\\.0\\.0\\.1|localhost):${port}/?$`).test(value);
