@@ -6,17 +6,19 @@ import { redactSecrets } from './threats';
 
 /**
  * Where a bot's news goes (docs/bots.md, section 14). `quiet`: what quiet hours do to it: `hold` keeps it and sends one
- * "While you were away" when they end (the phone), `drop` leaves it out (desktop notifications). Discord joins this list
- * in a later release, as one more sink. `send` answers true when the note reached someone (a phone's push service took
- * it); when no `hold` sink's did, the "While you were away" note goes to the `drop` sinks instead, so nothing held is lost.
+ * "While you were away" when they end (the phone), `drop` leaves it out (desktop notifications), `silent` sends it at once
+ * as a silent one (Discord: no push or sound; section 18). `send` answers true when the note reached someone (a phone's
+ * push service took it); when no `hold` sink's did, the "While you were away" note goes to the `drop` sinks instead, so
+ * nothing held is lost. `routine`, `long` and `summary` are for a `silent` sink: the routine's name, the text at up to
+ * 1,800 characters, and whether it is only the run's summary (Every run, no rule and no Notify line).
  */
-export interface BotNote { botId: string | null; title: string; body: string }
-export interface NotifySink { quiet: 'hold' | 'drop'; send(note: BotNote): boolean | void | Promise<boolean | void> }
+export interface BotNote { botId: string | null; title: string; body: string; routine?: string; long?: string; summary?: boolean }
+export interface NotifySink { quiet: 'hold' | 'drop' | 'silent'; send(note: BotNote, silent?: boolean): boolean | void | Promise<boolean | void> }
 /**
  * What one run tells (NotifyMessage: Trace's rule sentence and the run's own words, kept apart). `untrusted`: the run read
  * outside text; `closedAt`: it ran in the runner while Trace was closed, ending then.
  */
-export interface BotTell extends Partial<NotifyMessage> { botId: string; routineId: string; title: string; untrusted?: boolean; closedAt?: string }
+export interface BotTell extends Partial<NotifyMessage> { botId: string; routineId: string; title: string; untrusted?: boolean; closedAt?: string; /** For Discord: its routine's name, and whether it is only a summary. */ routine?: string; summary?: boolean }
 export type Told = { told: string; held: boolean } | { skipped: 'duplicate' | 'capped' | 'empty' };
 
 const SEEN = 'bot-notify-seen.json'; const PENDING = 'bot-notify-pending.json';
@@ -26,6 +28,8 @@ export const NOTE_BODY = 200;
 export const OUTSIDE_LABEL = '(from a run that read outside text)';
 /** What a web address gets of a run's text (send.ts), and how many requests one address takes an hour. */
 export const HOOK_BODY = 4000; export const HOOK_PER_HOUR = 60;
+/** What a Discord alert carries of a run's text: one message with its routine's name in front. */
+export const DISCORD_BODY = 1800;
 /**
  * A web address a routine's results go to (docs/bots.md, section 17): one more sink, but not a ping, so quiet hours never
  * hold it; it has its own hourly cap per address and its own entries in the seen file (the person's alerts and an
@@ -51,6 +55,15 @@ export function noteBody(tell: Pick<BotTell, 'rule' | 'said' | 'untrusted' | 'cl
   const rule = shown(tell.rule); const ruled = rule ? cut(sentence(rule), room) : ''; const said = shown(tell.said); const left = room - (ruled ? ruled.length + 1 : 0);
   const text = [ruled, said && left > 1 ? cut(said, left) : ''].filter(Boolean).join(' ');
   return text ? [text, marks].filter(Boolean).join(' ') : '';
+}
+/**
+ * A run's whole answer as Discord gets it (docs/bots.md, section 18): its lines kept, keys masked, and from a run that read
+ * outside text links and mentions neutralised and labelled; from the runner, marked with when it ran.
+ */
+export function fullBody(text: string, tell: Pick<BotTell, 'untrusted' | 'closedAt'>): string {
+  const masked = redactSecrets(text.trim()).text; const shown = tell.untrusted ? neutralised(masked) : masked; if (!shown.trim()) return '';
+  const marks = [tell.untrusted ? OUTSIDE_LABEL : '', tell.closedAt ? `(while Trace was closed, ${clockOf(tell.closedAt)})` : ''].filter(Boolean).join(' ');
+  return marks ? `${shown}\n${marks}` : shown;
 }
 
 /**
@@ -92,7 +105,7 @@ export class BotNotifier {
     }
     this.hour.total++; this.hour.perBot.set(tell.botId, count + 1);
     if (deduped) { seen[key] = at; try { save(this.root, SEEN, seen); } catch { /* Told; a repeat may be told again. */ } }
-    return { told: body, held: this.deliver({ botId: tell.botId, title: tell.title.slice(0, 200), body }) };
+    return { told: body, held: this.deliver({ botId: tell.botId, title: tell.title.slice(0, 200), body, ...(tell.routine ? { routine: tell.routine, long: noteBody(tell, DISCORD_BODY), ...(tell.summary ? { summary: true } : {}) } : {}) }) };
   }
 
   /**
@@ -112,12 +125,13 @@ export class BotNotifier {
     return { sent: true };
   }
 
-  /** To every sink, or held for the phone and left out of the desktop during quiet hours. Whether it was held. */
+  /** To every sink, or during quiet hours held for the phone, left out of the desktop and sent silently to Discord. Whether it was held. */
   private deliver(note: BotNote): boolean {
     const quiet = inQuietHours(this.quiet(), this.now());
-    for (const sink of this.sinks) if (!quiet) { try { void Promise.resolve(sink.send(note)).catch(() => {}); } catch { /* One sink failing leaves the others. */ } }
+    for (const sink of this.sinks) if (!quiet || sink.quiet === 'silent') { try { void Promise.resolve(sink.send(note, quiet)).catch(() => {}); } catch { /* One sink failing leaves the others. */ } }
     if (!quiet || !this.sinks.some((sink) => sink.quiet === 'hold')) return false;
-    try { save(this.root, PENDING, { notes: [...this.pending(), note].slice(-500) }); }
+    // What waits is the phone's note: the title and its 200 characters.
+    try { save(this.root, PENDING, { notes: [...this.pending(), { botId: note.botId, title: note.title, body: note.body }].slice(-500) }); }
     catch { for (const sink of this.sinks) if (sink.quiet === 'hold') { try { void Promise.resolve(sink.send(note)).catch(() => {}); } catch { /* As above. */ } } return false; }
     return true;
   }

@@ -156,3 +156,17 @@ describe('bots-extra.json', () => {
     }
   });
 });
+
+describe('Discord as a sink (section 18)', () => {
+  it('is sent at once in quiet hours, marked silent, with the routine and the longer text; the phone’s waiting note keeps only its own fields', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-notify-')); roots.push(root); const discord: { note: BotNote; silent?: boolean }[] = []; const phone: BotNote[] = [];
+    const hours = { quiet: { from: '22:00', to: '07:00', timezone: 'UTC' } as QuietHours | null }; const clock = { now: new Date('2026-12-08T23:00:00Z') };
+    const notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => { phone.push(note); return true; } }, { quiet: 'silent', send: (note, silent) => { discord.push({ note, silent }); } }], () => hours.quiet, () => clock.now);
+    const long = 'word '.repeat(100).trim();
+    expect(notifier.tell(tell(long, { routine: 'Morning check', summary: true }))).toMatchObject({ held: true });
+    expect(discord).toHaveLength(1); expect(discord[0].silent).toBe(true); expect(discord[0].note).toMatchObject({ botId: BOT, routine: 'Morning check', summary: true, long });
+    expect(discord[0].note.body.length).toBeLessThanOrEqual(200); expect(phone).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'bot-notify-pending.json'), 'utf8')).notes[0]).toEqual({ botId: BOT, title: 'Ops: Morning check', body: discord[0].note.body });
+    hours.quiet = null; notifier.tell(tell('Out of quiet hours.', { routine: 'Morning check' })); expect(discord.at(-1)!.silent).toBe(false);
+  });
+});

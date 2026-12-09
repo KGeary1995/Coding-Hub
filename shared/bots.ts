@@ -81,6 +81,8 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   handoff?: import('./bot-handoff').HandoffSettings & { routineId: string };
   /** The web address its routines' results also go to, and each routine's own (bots-extra.json; docs/bots.md, section 17); never a secret. */
   webhook?: import('./bot-webhook').WebhookView; webhooks?: Record<string, import('./bot-webhook').WebhookView>;
+  /** Post to Discord (bots-extra.json; docs/bots.md, section 18): its choices and its channel once made; or, off, why Trace turned it off. */
+  discord?: { on: boolean; full: boolean; handoffs: boolean; channel: string | null; note: string | null };
   /** Webhook routines whose secret is kept but cannot be read on this computer (its keychain is gone): make a new secret. */
   secretLost?: string[] }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
@@ -89,7 +91,9 @@ export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: 
   /** Where webhooks are taken on this computer (`url`, while some routine has one), or why not. */
   webhook?: { url: string | null; error: string | null };
   /** Some webhook secret is kept in plain text: this computer cannot encrypt saved secrets (docs/bots.md, section 5.3). */
-  plainSecrets?: true }
+  plainSecrets?: true;
+  /** Where Discord stands (docs/bots.md, section 18), for the Bots page's Connect Discord. */
+  discord?: { state: import('./bot-discord').DiscordState; server: string | null } }
 /** What a save of a webhook routine answers once: its secret (docs/bots.md, section 5.3). */
 export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string };
   /** Saved, but something beside it was not (a routine's Tell me choice): said to the person. */ warning?: string;
@@ -101,7 +105,8 @@ export type BotRequest =
   | { action: 'bot-save'; bot: BotInput; /** "Use my Claude.ai connectors and plugins too" (bots-extra.json); left as it was when absent. */ outside?: boolean;
     /** A Claude Code bot's account profile, null for the default login (bots-extra.json); left as it was when absent. */ profile?: string | null;
     /** Which bots may hand it work (bots-extra.json), null for none; left as it was when absent. */ handoff?: import('./bot-handoff').HandoffSettings | null;
-    /** The web address its routines' results also go to, null for none; left as it was when absent. */ webhook?: import('./bot-webhook').WebhookInput | null }
+    /** The web address its routines' results also go to, null for none; left as it was when absent. */ webhook?: import('./bot-webhook').WebhookInput | null;
+    /** Post to Discord and its choices (bots-extra.json), null for off; left as it was when absent. */ discord?: import('./bot-discord').DiscordBotSettings | null }
   | { action: 'bot-delete'; id: string }
   | { action: 'bot-pause'; id: string; paused: boolean }
   | { action: 'bot-pause-all'; paused: boolean }

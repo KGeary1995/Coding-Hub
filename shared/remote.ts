@@ -141,6 +141,8 @@ export interface RemoteBot {
   chat?: false;
   /** What it learned, newest first, to read only (docs/bots.md, section 12): approving, dismissing and undoing are on the computer. `text`: a lesson's only (a skill's is instructions). */
   learned?: { kind: 'lesson' | 'skill'; status: 'saved' | 'pending' | 'offered' | 'undone'; routine: string; at: string; text?: string }[];
+  /** Posts to Discord (docs/bots.md, section 18): whether its channel is made, and the channel's name. Nothing else of Discord reaches a phone. */
+  discord?: { linked: boolean; channel: string | null };
 }
 export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean }
 /** POST /api/bot-action: needs Can start and stop agents. */

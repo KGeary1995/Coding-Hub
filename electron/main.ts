@@ -4,6 +4,7 @@ import { Delivery } from './services/workbench/delivery';
 import { TaskPullRequests } from './services/workbench/task-pr';
 import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
 import { BotService, type SealedSpawn } from './services/bots/service';
+import { DiscordService } from './services/bots/discord/service';
 import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
@@ -640,6 +641,16 @@ const botConversations = new Map<string, string>();
 let customAgents: CustomAgents | null = null;
 /** Bots (docs/bots.md): built once storage is known, below. */
 let bots: BotService | null = null;
+/** Bots' Discord (docs/bots.md, section 18): built with them. */
+let discord: DiscordService | null = null;
+/**
+ * A stand-in Discord for screenshots and smoke tests: honoured only in a copy run from source (never an installed Trace),
+ * and only at http://127.0.0.1, so the bot token can never be sent anywhere but Discord or this computer.
+ */
+function testDiscord(): { api: string } | null {
+  const value = process.env.CODING_HUB_TEST_DISCORD; if (!value || app.isPackaged) return null;
+  try { const url = new URL(value); return url.protocol === 'http:' && url.hostname === '127.0.0.1' ? { api: url.href.replace(/\/+$/, '') } : null; } catch { return null; }
+}
 /** Bot webhooks on this computer, 127.0.0.1 only (docs/bots.md, section 5.3); the phone server takes them over Tailscale too. */
 const localHooks = new LocalHookServer((routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 }, BOT_HOOK_PORT);
 /** The bots' CLIs as last found (prepare, below). */
@@ -1449,6 +1460,17 @@ else app.whenReady().then(() => {
     add: async (fields) => { refuseDataWrite(); return await tasks.execute({ action: 'task-save', ...fields, sessionId: null, scope: ['**'], status: 'queued', verificationId: null }) as Task; },
     status: async (id, status) => await setTaskStatus({ action: 'task-status', id, status }) as Task,
   };
+  /**
+   * Discord (docs/bots.md, section 18): its token kept only as the system encrypts it (systemCipher), and never sent to the
+   * window; its state changes tell the window as the bots' do.
+   */
+  discord = new DiscordService(storageRoot, { version: app.getVersion(), cipher: systemCipher, ...(testDiscord() ?? {}),
+    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } return saved.map((bot) => ({ id: bot.id, name: bot.name, discord: bots!.extra.discord(bot.id) })); },
+    switchOff: (botId) => { bots?.extra.setBot(botId, { discord: null }); sendToRenderer(IPC_CHANNELS.botsChanged, null); },
+    notify: (title, body) => desktopAlert({ title, body, target: { view: 'settings', section: 'discord' } }, true),
+    changed: () => sendToRenderer(IPC_CHANNELS.botsChanged, null),
+    open: (url) => shell.openExternal(url),
+  });
   /** Bots (docs/bots.md): their clock and queue here, the runner's table for when Trace is away, GitHub events and webhooks. */
   bots = new BotService(storageRoot, {
     ready: () => workspaceLoaded && Boolean(window && !window.isDestroyed()),
@@ -1498,6 +1520,7 @@ else app.whenReady().then(() => {
     botAlert: (botId, title, body) => remote?.botAlert(botId, title, body) ?? false,
     notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
     changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); updateTray(); },
+    discord,
     hooks: { want: (on) => { void localHooks.want(on).then(() => sendToRenderer(IPC_CHANNELS.botsChanged, null), () => hostHealth?.record('bot-hooks-unavailable')); }, address: () => ({ url: localHooks.url, error: localHooks.error }) },
     // Task routines (scheduled jobs until they became routines): the clock is here, so runs happen while the window is
     // hidden; the window opens each run's channel.
@@ -1518,7 +1541,7 @@ else app.whenReady().then(() => {
     if (moved && 'error' in moved) { hostHealth?.record('jobs-migration-failed'); desktopAlert({ title: 'Scheduled jobs were not moved to Bots', body: moved.error, target: { view: 'bots' } }, true); }
     else if (moved) hostHealth?.record('jobs-migrated', `${moved.moved} jobs into ${moved.bots} bots`);
   } catch { hostHealth?.record('jobs-migration-failed'); }
-  bots.start();
+  bots.start(); discord.start();
   // GitHub events for routines: the PR watch's gh, read only, every 2 minutes; it waits out updates and backups.
   new GitHubWatch(storageRoot, { api: async (route) => { const read = await gh(['api', '-H', 'Accept: application/vnd.github+json', route]); if (read.code !== 0) throw new HubError('BOTS_GH', 'GitHub CLI could not read it.'); return JSON.parse(read.stdout) as unknown; },
     routines: () => bots?.githubRoutines() ?? [], fire: (botId, routineId, fired, details) => { bots?.fire(botId, routineId, fired, details); }, held: () => updateRestart || scriptUpdate || Boolean(backups?.busy) || !workspaceLoaded }).start();
@@ -1833,6 +1856,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'task-status') { const result = await setTaskStatus(payload); const value = result as { status?: string; id?: string; title?: string } | null; if (value?.status === 'review') plugins?.fire('task.ready-for-review', value.id ?? '', { project: storage?.load()?.rootDirectory ?? null, message: value.title ?? '' }); return result; }
     if (action.startsWith('task-')) return tasks.execute(payload);
     if (action.startsWith('bot-')) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable: Trace’s storage could not be opened.'); return bots.execute(payload); }
+    // Discord for bots (docs/bots.md, section 18): its token goes in here once and never comes back out.
+    if (action.startsWith('discord-')) { if (!discord) throw new HubError('BOTS_STORAGE', 'Discord is unavailable: Trace’s storage could not be opened.'); return discord.execute(payload); }
     if (action.startsWith('experiment-') || action.startsWith('trial-')) return experiments.execute(payload);
     if (action.startsWith('backup-')) return backups!.execute(payload);
     throw new HubError('INVALID_REQUEST', 'Unknown workbench operation.');
@@ -2152,7 +2177,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); bots?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); bots?.close(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       // A linked computer's Restart opens it again too, in the tray unless its window was showing (or it was opened again).
       const reopening = (reopenAfterQuit || restartAfterQuit !== null) && !relaunching && !updateRestart && !scriptUpdate;

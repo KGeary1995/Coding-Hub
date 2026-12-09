@@ -22,12 +22,14 @@ import { taskSignal } from '../../../shared/task-signal';
 import { routineAllowance } from '../../../shared/bot-templates';
 import { load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
-import { DEFAULT_NOTIFY, notifyInstruction, notifyMessage, type RunEnd } from '../../../shared/bot-notify';
-import { BotExtra, handoffSchema, notifyPolicySchema, quietHoursSchema, webhookInputSchema, type WebhookOwner } from './extra';
+import { DEFAULT_NOTIFY, inQuietHours, neutralised, notifyInstruction, notifyMessage, parseNotify, replyBody, type RunEnd } from '../../../shared/bot-notify';
+import type { DiscordState } from '../../../shared/bot-discord';
+import { BotExtra, discordSchema, handoffSchema, notifyPolicySchema, quietHoursSchema, webhookInputSchema, type WebhookOwner } from './extra';
 import { checkUrl, sendWebhook, WebhookSecrets } from './send';
 import type { SecretCipher } from '../remote/screen-sharing';
 import { maskedUrl, type WebhookDestination, type WebhookInput, type WebhookPayload, type WebhookView } from '../../../shared/bot-webhook';
-import { BotNotifier } from './notify';
+import { BotNotifier, fullBody, OUTSIDE_LABEL } from './notify';
+import { redactSecrets } from './threats';
 import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, MAX_CHAIN_STEPS, MAX_JOB_CHARS, parseHandoff, type HandoffSettings } from '../../../shared/bot-handoff';
 import { chainOf, handoffRoutineId, HandoffLog, jobHash, type HandoffEntry, type HandoffRefusal } from './handoff';
 
@@ -79,6 +81,18 @@ export interface BotHost {
   sendWebhook?: typeof sendWebhook;
   /** This computer's tailnet's addresses (tailscale.ts), so http goes only to a device in it; null when Tailscale cannot be read. */
   tailnet?(): Promise<readonly string[] | null>;
+  /** Discord (discord/service.ts; docs/bots.md, section 18), when Trace has it. */
+  discord?: DiscordLink;
+}
+/** What the bots need of Discord: posting to a bot's channel (each checks the bot's own choices), and its channel and state to show. */
+export interface DiscordLink {
+  alert(botId: string, routine: string, text: string, silent: boolean, summary: boolean): Promise<boolean> | boolean;
+  result(botId: string, routine: string, text: string, silent: boolean): Promise<boolean> | boolean;
+  handoff(botId: string, from: string, job: string, silent: boolean): Promise<boolean> | boolean;
+  channelOf(botId: string): { channel: string | null; note: string | null };
+  summary(): { state: DiscordState; server: string | null };
+  /** The bots changed: their channels follow (made, renamed, forgotten). */
+  botsChanged(): void;
 }
 /** What a task routine needs of Trace: the Tasks board and the window that opens the run's channel. */
 export interface TaskHost {
@@ -103,7 +117,8 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   // `profile`: a Claude Code bot's account profile (null: the default login), kept there too; left as it was when absent.
   // `handoff`: which bots may hand it work (docs/bots.md, section 16), kept there too (null: none); left as it was when absent.
   // `webhook`: the web address its routines' results also go to (docs/bots.md, section 17; null: none); left as it was when absent.
-  z.object({ action: z.literal('bot-save'), bot: botInputSchema, outside: z.boolean().optional(), profile: z.uuid().nullable().optional(), handoff: handoffSchema.nullable().optional(), webhook: webhookInputSchema.nullable().optional() }).strict(),
+  // `discord`: Post to Discord and its choices (docs/bots.md, section 18), kept there too (null: off); left as it was when absent.
+  z.object({ action: z.literal('bot-save'), bot: botInputSchema, outside: z.boolean().optional(), profile: z.uuid().nullable().optional(), handoff: handoffSchema.nullable().optional(), webhook: webhookInputSchema.nullable().optional(), discord: discordSchema.nullable().optional() }).strict(),
   z.object({ action: z.literal('bot-delete'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-pause'), id: z.uuid(), paused: z.boolean() }).strict(),
   z.object({ action: z.literal('bot-pause-all'), paused: z.boolean() }).strict(),
@@ -207,8 +222,9 @@ export class BotService {
   constructor(root: string, private host: BotHost, private now = () => new Date()) {
     this.store = new BotStore(root, now, host.cipher);
     this.extra = new BotExtra(root);
-    // The phone's alerts wait out quiet hours; desktop notifications are left out of them. Discord joins this list later.
-    this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) ?? false }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) }], () => this.extra.quiet(), now);
+    // The phone's alerts wait out quiet hours; desktop notifications are left out of them; Discord gets them at once, silent then.
+    this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) ?? false }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) },
+      { quiet: 'silent', send: (note, silent) => note.botId && note.routine ? this.host.discord?.alert(note.botId, note.routine, note.long ?? note.body, Boolean(silent), Boolean(note.summary)) ?? false : false }], () => this.extra.quiet(), now);
     this.learning = new BotLearning(root, this.store, { write: (key, title, content, supersedes) => this.host.writeMemory(key, title, content, supersedes) }, now);
     this.handoffs = new HandoffLog(root, now); this.secrets = new WebhookSecrets(root, host.cipher); this.moveAddresses();
     this.gate = new WebhookGate(() => this.now().getTime(), { load: () => load(root, SEEN_FILE, seenSchema, {}), save: (seen) => save(root, SEEN_FILE, seen) });
@@ -303,11 +319,18 @@ export class BotService {
       ...(extra.webhooks.bots[bot.id] ? { webhook: shownHook(extra.webhooks.bots[bot.id]!) } : {}),
       // A webhook routine whose secret cannot be read here (its keychain is gone): its row says to make a new one.
       ...(bot.routines.some((routine) => routine.trigger.kind === 'webhook' && this.store.secretLost(routine.id)) ? { secretLost: bot.routines.filter((routine) => routine.trigger.kind === 'webhook' && this.store.secretLost(routine.id)).map((routine) => routine.id) } : {}),
-      ...(bot.routines.some((routine) => extra.webhooks.routines[routine.id]) ? { webhooks: Object.fromEntries(bot.routines.flatMap((routine) => extra.webhooks.routines[routine.id] ? [[routine.id, shownHook(extra.webhooks.routines[routine.id]!)]] : [])) } : {}) };
+      ...(bot.routines.some((routine) => extra.webhooks.routines[routine.id]) ? { webhooks: Object.fromEntries(bot.routines.flatMap((routine) => extra.webhooks.routines[routine.id] ? [[routine.id, shownHook(extra.webhooks.routines[routine.id]!)]] : [])) } : {}),
+      ...this.discordOf(bot.id, extra.bots[bot.id]?.discord) };
+  }
+  /** A bot's Post to Discord as its card and settings show it: on with its channel, or off with why Trace turned it off. */
+  private discordOf(botId: string, settings: { full?: boolean; handoffs?: boolean } | undefined): Pick<BotView, 'discord'> {
+    let shown: { channel: string | null; note: string | null } = { channel: null, note: null }; try { shown = this.host.discord?.channelOf(botId) ?? shown; } catch { /* Shown without its channel. */ }
+    if (!settings && !shown.note) return {};
+    return { discord: { on: Boolean(settings), full: settings?.full === true, handoffs: settings?.handoffs === true, channel: settings ? shown.channel : null, note: settings ? null : shown.note } };
   }
   /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
   private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } }; } }
-  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), quiet: extra.quiet, ...(webhook ? { webhook } : {}), ...(this.store.plainSecrets() ? { plainSecrets: true } : {}) }; }
+  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), quiet: extra.quiet, ...(webhook ? { webhook } : {}), ...(this.store.plainSecrets() ? { plainSecrets: true } : {}), ...(this.host.discord ? { discord: this.host.discord.summary() } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
   botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
   /** The bot whose own folder this is (its chat, runs and side chats work there), if any. */
@@ -482,6 +505,8 @@ export class BotService {
       const item = this.enqueue(to!, this.routineOf(to!, handoffRoutineId(to!.id))!, this.now(), `handoff from ${sender.name}, chain ${at.chain} · step ${step}/${MAX_CHAIN_STEPS}`, job, false, undefined, { chain: at.chain, step, from: sender.id, fromName: sender.name, untrusted });
       if (item) { try { this.handoffs.queued(runId, item.id); } catch { /* Kept in memory; a quit then does not catch this one up. */ } }
       this.appendNote(botId, runId, `Handed to ${to!.name}: ${job.length > 200 ? `${job.slice(0, 199)}…` : job}`);
+      // "↪ from <sender>" in the receiver's Discord channel, when it asks for them: a bot's words, so masked with links and mentions taken out, and labelled when its run read outside text.
+      if (this.host.discord) { const masked = neutralised(redactSecrets(job.length > 500 ? `${job.slice(0, 499)}…` : job).text); const shown = untrusted ? `${masked}\n${OUTSIDE_LABEL}` : masked; try { void Promise.resolve(this.host.discord.handoff(to!.id, sender.name, shown, inQuietHours(this.extra.quiet(), this.now()))).catch(() => {}); } catch { /* Not posted. */ } }
       void this.pump().catch(() => {});
     } catch { /* Not handed off: the run itself is recorded. */ }
   }
@@ -501,7 +526,7 @@ export class BotService {
       const saved = this.store.saveBot(request.bot as never); let warning: string | undefined;
       let sendSecret: string | undefined; try { sendSecret = this.setWebhook({ kind: 'bot', id: saved.id }, request.webhook); } catch (error) { warning = `The bot was saved, but not its web address: ${error instanceof HubError ? error.message : 'it could not be written.'}`; }
       // Its runs' arguments and environment change with them: resealed below. A chat takes them when it next starts.
-      if (request.outside !== undefined || request.profile !== undefined || handoff !== undefined) { try { this.extra.setBot(saved.id, { ...(request.outside !== undefined ? { outside: request.outside } : {}), ...(request.profile !== undefined ? { profile: request.profile } : {}), ...(handoff !== undefined ? { handoff } : {}) }); } catch (error) { warning = `The bot was saved, but not its account, its Claude.ai connectors and plugins switch or its jobs from other bots: ${error instanceof HubError ? error.message : 'they could not be written.'}`; } }
+      if (request.outside !== undefined || request.profile !== undefined || handoff !== undefined || request.discord !== undefined) { try { this.extra.setBot(saved.id, { ...(request.outside !== undefined ? { outside: request.outside } : {}), ...(request.profile !== undefined ? { profile: request.profile } : {}), ...(handoff !== undefined ? { handoff } : {}), ...(request.discord !== undefined ? { discord: request.discord } : {}) }); } catch (error) { warning = `The bot was saved, but not its account, its Claude.ai connectors and plugins switch, its jobs from other bots or Post to Discord: ${error instanceof HubError ? error.message : 'they could not be written.'}`; } }
       // Other bots' routine messages name the bots they may hand work to: a receiver's change (or a new name) seals theirs again.
       if (handoff !== undefined || this.extra.handoff(saved.id)) this.staleAll();
       // A changed switch or account: its running chat stops, to start again on the new ones (a kept one is not taken up: launchStamp).
@@ -864,13 +889,21 @@ export class BotService {
       const bot = this.store.bot(botId); const routine = this.routineOf(bot, routineId); if (!routine) return;
       // Its web address first: its own choice of what goes there, whatever Tell me says (Never included).
       this.post(bot, routine, runId, end);
-      const message = notifyMessage(this.extra.notify(routine.id), end); if (!message) return;
-      const told = this.notifier.tell({ botId, routineId, title: `${bot.name}: ${routine.name}`, ...message, untrusted: end.untrusted, ...(end.closedAt ? { closedAt: end.closedAt } : {}) });
+      const message = notifyMessage(this.extra.notify(routine.id), end); if (!message) { if (this.extra.notify(routine.id) !== 'never') this.postWhole(bot, routine, end); return; }
+      // Discord (section 18) gets what is told, and with Post whole answers a finished run's whole answer (its summary alone is then not posted twice).
+      const summary = !message.rule && !parseNotify(end.reply);
+      const told = this.notifier.tell({ botId, routineId, title: `${bot.name}: ${routine.name}`, ...message, untrusted: end.untrusted, ...(end.closedAt ? { closedAt: end.closedAt } : {}), routine: routine.name, ...(summary ? { summary } : {}) });
+      this.postWhole(bot, routine, end);
       if (!('told' in told)) return;
       // The note itself told alone (a failure) is not repeated after it.
       const how = told.held ? 'Held for quiet hours' : 'Told you';
       this.appendNote(botId, runId, message.rule === end.note && !message.said ? `${how}.` : `${how}: ${told.told}`);
     } catch { /* Not told: the run record says how it ended. */ }
+  }
+  /** A finished run's whole answer to its bot's Discord channel, when the bot posts whole answers (Discord checks that). Never throws. */
+  private postWhole(bot: Bot, routine: Routine, end: RunEnd & { closedAt?: string; untrusted: boolean }) {
+    if (!this.host.discord || end.result !== 'done') return; const text = fullBody(replyBody(end.reply), { untrusted: end.untrusted, ...(end.closedAt ? { closedAt: end.closedAt } : {}) }); if (!text) return;
+    try { void Promise.resolve(this.host.discord.result(bot.id, routine.name, text, inQuietHours(this.extra.quiet(), this.now()))).catch(() => {}); } catch { /* Not posted: the run record keeps it. */ }
   }
   /** A run's end for learning: its outcome, then its lessons (learning.ts). Never throws: learning must not fail a run. */
   private learned(bot: Bot, routine: Routine, run: { id: string; at: string }, reply: string | null, clean: boolean, untrusted: boolean) {
@@ -889,7 +922,7 @@ export class BotService {
    * so a pause or a delete holds even if Trace quits before then. `botId`: that bot's spawns are sealed again first, and
    * its routines stay out of the table until they are.
    */
-  private reseal(botId?: string) { this.generation++; if (botId) this.staleBots.add(botId); this.syncHooks(); this.host.changed(); void this.serial(() => this.sendTable()).catch(() => {}); }
+  private reseal(botId?: string) { this.generation++; if (botId) this.staleBots.add(botId); this.syncHooks(); try { this.host.discord?.botsChanged(); } catch { /* Its channels follow at the next change. */ } this.host.changed(); void this.serial(() => this.sendTable()).catch(() => {}); }
   /** Runner work runs one step at a time, in order. */
   private serial<T>(work: () => Promise<T>): Promise<T> { const next = this.chain.then(work, work); this.chain = next.catch(() => {}); return next; }
   /** Collects the runs the runner made while Trace was away. */
