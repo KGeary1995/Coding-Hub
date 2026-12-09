@@ -90,6 +90,12 @@ describe('native configuration management', () => {
     const skill = again.extensions.find((item) => item.name === 'mine' && item.kind === 'skill')!; expect(skill.preview).toBe(''); expect(skill.description).toBe('My own skill.');
     expect(service.preview(skill.id)).toContain('Do it.'); const shown = service.preview(again.extensions.find((item) => item.name === 'inline')!.id);
     expect(shown).toContain('"db"'); expect(shown).not.toContain('inline-'); expect(() => service.preview(randomUUID())).toThrow(/Refresh/);
+    // A plugin.json past 32,000 characters is parsed whole before it is cut, so a secret late in it is still hidden; one that is not JSON shows nothing of itself.
+    const long = path.join(claude, 'plugins', 'synced', 'acct', 'long'); write(path.join(long, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'long', description: 'x'.repeat(40000), mcpServers: { late: { command: 'x', env: { KEY: 'late-secret' } } } }));
+    const broken = path.join(claude, 'plugins', 'synced', 'acct', 'broken'); write(path.join(broken, '.claude-plugin', 'plugin.json'), '{"name":"broken","mcpServers":{"a":{"env":{"K":"broken-secret"}}}');
+    const third = service.inventory(project);
+    expect(JSON.stringify(third)).not.toMatch(/late-secret|broken-secret/);
+    expect(service.preview(third.extensions.find((item) => item.path.includes(`${path.sep}broken${path.sep}`))!.id)).toBe('This plugin.json is not valid JSON, so its text is not shown.');
   });
   it('validates IPC inputs, model rates, project keys, and protocol URLs', () => {
     expect(hubRequestSchema.safeParse({ action: 'memory-list', project: '../other' }).success).toBe(false); expect(hubRequestSchema.safeParse({ action: 'inventory', directory: '/tmp', executable: 'arbitrary' }).success).toBe(false); expect(hubRequestSchema.safeParse({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, prices: [{ model: 'x', input: -1, output: 1, cacheRead: 1, cacheWrite: 1 }] } }).success).toBe(false);

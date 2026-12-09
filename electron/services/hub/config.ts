@@ -66,7 +66,8 @@ const traceServer = (name: string, entry: unknown) => name === 'coding-hub-memor
  * `publicURL` gives them, and each env and header value, and arguments that look like keys, as `[redacted]`.
  */
 function publicPlugin(text: string): string {
-  let value: ObjectMap; try { value = object(JSON.parse(text)); } catch { return text; }
+  // The whole file is parsed (it is at most 256 KB) before it is cut; one that is not JSON shows nothing of itself.
+  let value: ObjectMap; try { value = object(JSON.parse(text.replace(/^﻿/, ''))); } catch { return 'This plugin.json is not valid JSON, so its text is not shown.'; }
   if (!value.mcpServers || typeof value.mcpServers !== 'object') return text;
   const hidden = (map: unknown) => Object.fromEntries(Object.keys(object(map)).map((key) => [key, '[redacted]']));
   const servers = Object.fromEntries(Object.entries(object(value.mcpServers)).slice(0, 50).map(([name, raw]) => { const server = object(raw); return [name.slice(0, 60), { ...(server.type ? { type: server.type } : {}), ...(server.url ? { url: publicURL(String(server.url)) } : {}), ...(server.command ? { command: String(server.command), args: publicArgs(server.args) } : {}), ...(server.env ? { env: hidden(server.env) } : {}), ...(server.headers ? { headers: hidden(server.headers) } : {}) }]; }));
@@ -97,7 +98,7 @@ export class ConfigService {
   preview(id: string): string {
     const found = this.fileGenerations.find((files) => files.has(id))?.get(id); if (!found) throw new HubError('CONFIG_REFERENCE', 'Refresh the list before opening this.');
     checkFile(found.file); if (fs.statSync(found.file).size > 256 * 1024) throw new HubError('CONFIG_SIZE', 'This file is over the 256 KB inspection limit.');
-    const text = fs.readFileSync(found.file, 'utf8').slice(0, 32000); return found.kind === 'plugin' ? publicPlugin(text) : text;
+    const text = fs.readFileSync(found.file, 'utf8'); return (found.kind === 'plugin' ? publicPlugin(text) : text).slice(0, 32000);
   }
   private source(id: string) { return this.generations.find((handles) => handles.has(id))?.get(id); }
   constructor(readonly home = homedir(), readonly claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), readonly codexHome = process.env.CODEX_HOME ?? path.join(home, '.codex')) {}
@@ -144,8 +145,8 @@ export class ConfigService {
     if (directory) roots.push({ root: path.join(directory, '.claude'), engine: 'claude', scope: 'project' }, { root: path.join(directory, '.codex'), engine: 'codex', scope: 'project' }, { root: path.join(directory, '.agents'), engine: 'codex', scope: 'project' });
     /** `at`: its group, the plugin it came with, and where it came from when the group does not say. Its id, once listed. */
     const inspect = (file: string, engine: CLIEngine, scope: 'user' | 'project', kind: 'memory' | 'skill' | 'plugin', name?: string, at: { origin?: ToolOrigin; parent?: string; note?: string } = {}): string | null => {
-      try { checkFile(file); if (!fs.statSync(file).isFile()) return null; const size = fs.statSync(file).size; if (size > 256 * 1024) { result.warnings.push(`Inspection limit: ${file}`); return null; } const text = fs.readFileSync(file, 'utf8').slice(0, 32000); const id = randomUUID();
-        const preview = kind === 'plugin' ? publicPlugin(text) : text; this.files.set(id, { file, kind });
+      try { checkFile(file); if (!fs.statSync(file).isFile()) return null; const size = fs.statSync(file).size; if (size > 256 * 1024) { result.warnings.push(`Inspection limit: ${file}`); return null; } const whole = fs.readFileSync(file, 'utf8'); const text = whole.slice(0, 32000); const id = randomUUID();
+        const preview = kind === 'plugin' ? publicPlugin(whole).slice(0, 32000) : text; this.files.set(id, { file, kind });
         let enabled: boolean | null = null;
         if (kind === 'skill' && engine === 'codex') { const target = this.file(engine, 'user', directory); const cfg = read(target); const skillPath = path.dirname(file); const entry = (Array.isArray(cfg.data.skills?.config) ? cfg.data.skills.config : []).find((s: ObjectMap) => s.path === skillPath); enabled = entry?.enabled !== false; this.handles.set(id, { file: target, engine, scope: 'user', directory, hash: cfg.hash, slot: skillPath, kind: 'skill' }); }
         const origin = at.origin ?? (kind === 'plugin' && engine === 'claude' ? 'claude-plugins' : placeOf(engine, scope)); const description = describe(kind, preview);

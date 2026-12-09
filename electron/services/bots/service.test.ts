@@ -150,6 +150,13 @@ describe('BotService', () => {
     await expect(service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), profile: 'Work' })).rejects.toThrow();
   });
 
+  it('knows a bot by its own folder (a side chat there is kept to the bot’s own), and no bot by a project folder', async () => {
+    const { service } = setup(); const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const folder = service.store.folderOf(service.store.bot(bot.id));
+    expect(service.botOfFolder(folder)?.id).toBe(bot.id); expect(service.botOfFolder(process.platform === 'win32' ? folder.toUpperCase() : folder)?.id).toBe(bot.id);
+    expect(service.botOfFolder(os.tmpdir())).toBeNull();
+  });
+
   it('refuses an account not on this computer, imposes the account on its chat, and stops the chat when the switch or account changes', async () => {
     const { service } = setup(); const host = (service as unknown as { host: BotHost }).host; const known = randomUUID(); const stopped: string[] = [];
     host.claudeHome = (id) => { if (id !== known) throw new Error('gone'); return path.join(os.tmpdir(), 'profile'); }; host.stopChat = (id) => { stopped.push(id); };

@@ -544,7 +544,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   const side = isSideConfig(config);
   // A bot's chat, or a side chat copied from one, keeps to the bot's own skills and apps unless its switch lets in the
   // rest (docs/bots.md, section 15); its shared memory then always comes as Trace's own --mcp-config file.
-  const ownBot = config.engine === 'claude' || config.engine === 'codex' ? launchBot(run.sessionId, config) : null;
+  const ownBot = config.engine === 'claude' || config.engine === 'codex' ? launchBot(run.sessionId, config, run.cwd) : null;
+  if (ownBot && !side) { botConversations.set(run.runId, ownBot.id); if (config.resumeId) botConversations.set(config.resumeId, ownBot.id); }
   const own = ownBot ? bots!.ownOnly(ownBot, run.cwd, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined) : undefined;
   const toolsUrl = side ? null : channelTools.register(run.runId);
   // Let the agent say when it is waiting for the person. Older CLIs run without it.
@@ -618,13 +619,18 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
  * The bot a launch belongs to: its chat, or (a side chat) the bot whose chat its conversation was copied from, found by
  * that conversation among the running runs and the saved channels.
  */
-function launchBot(sessionId: string, config: ChannelConfig): ReturnType<BotService['botOfChat']> {
+function launchBot(sessionId: string, config: ChannelConfig, cwd?: string): ReturnType<BotService['botOfChat']> {
   if (!bots || !('chat' in config) || !config.chat) return null;
   if (!isSideConfig(config)) return bots.botOfChat(sessionId);
-  const conversation = (config as { forkOf?: string }).forkOf;
+  const conversation = (config as { forkOf?: string }).forkOf ?? '';
   const parent = manager.running().find((run) => run.runId === conversation)?.sessionId ?? (storage?.load()?.sessions ?? []).find((session) => (session.config as { resumeId?: string }).resumeId === conversation)?.id;
-  return parent ? bots.botOfChat(parent) : null;
+  // Fails closed: a conversation a bot chat ran here, or a side chat in a bot's own folder, is that bot's even when its
+  // channel is not found (closed, not saved yet). One in a project folder no bot chat ran is an ordinary side chat.
+  const known = botConversations.get(conversation);
+  return (parent ? bots.botOfChat(parent) : null) ?? (known ? bots.store.bots().find((bot) => bot.id === known) ?? null : null) ?? (cwd ? bots.botOfFolder(cwd) : null);
 }
+/** The conversations bot chats ran on this Trace, to the bot (a side chat copied from one is that bot's: launchBot). */
+const botConversations = new Map<string, string>();
 /** Custom agents (1.40.0, docs/custom-agents.md): built once storage is known, below. */
 let customAgents: CustomAgents | null = null;
 /** Bots (docs/bots.md): built once storage is known, below. */

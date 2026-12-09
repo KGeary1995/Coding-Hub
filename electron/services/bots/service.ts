@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { botMemoryKey, botPrompt, MAX_RUN_EXTRA, routineHead, routineMessage, type Bot, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotView, type Routine } from '../../../shared/bots';
@@ -259,6 +260,11 @@ export class BotService {
   data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), quiet: extra.quiet, ...(webhook ? { webhook } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
   botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
+  /** The bot whose own folder this is (its chat, runs and side chats work there), if any. */
+  botOfFolder(cwd: string): Bot | null {
+    const same = (a: string, b: string) => { const norm = (value: string) => { const full = path.resolve(value); return process.platform === 'win32' ? full.toLowerCase() : full; }; return norm(a) === norm(b); };
+    try { return this.store.bots().find((bot) => bot.folder.kind === 'own' && same(this.store.folderOf(bot), cwd)) ?? null; } catch { return null; }
+  }
   /** A bot chat's system prompt, with its latest memory note titles. */
   /**
    * What keeps a Claude Code or Codex bot's run to its own skills and apps (isolate.ts), read from its folder and this

@@ -31,7 +31,7 @@ export function BotAccountField({ engine, profile, onChange }: { engine: BotEngi
   const profiles = useAccountStore((state) => state.profiles); useEffect(() => { void refreshClaudeProfiles(); }, []);
   if (engine.engine !== 'claude') return null;
   return <label className="ui-field">Account<select aria-label="Bot Claude account" value={profile} onChange={(e) => onChange(e.target.value)}><option value="">Default · existing CLI login</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}{profile && !profiles.some((item) => item.id === profile) && <option value={profile}>Saved profile · unavailable</option>}</select>
-    <small className="ui-hint">The Claude login its chat, runs and task channels use. Add logins in Settings → Accounts. Saving a change stops its chat, which then starts a new conversation on that login.</small></label>;
+    <small className="ui-hint">The Claude login its chat, runs and task channels use. Add logins in Settings → Accounts. Saving a change stops its chat, and any reply in progress; it then starts a new conversation on that login.</small></label>;
 }
 type Listed = { state: 'loading' } | { state: 'ready'; choices: ModelChoice[] } | { state: 'failed'; error: string };
 
