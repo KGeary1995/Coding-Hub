@@ -258,3 +258,23 @@
 .tr-agent-limits .ui-level i { width: auto; }
 .tr-agent-limits b { text-align: right; color: var(--tr-fg-strong); }
 @container settings (max-width: 999px) { .tr-agent-title h2 { font: var(--tr-t-section); } }
+
+/* Discord (docs/bots.md, section 18): its steps and pairing code take the phone card's look; the token box, the owners and
+   the bots' channels are laid out here. A Try again sits at the end of its banner, under the words when it is narrow. */
+.discord-card .discord-problem { flex-wrap: wrap; align-items: center; }
+.discord-card .discord-problem > span { flex: 1 1 280px; }
+.discord-token { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.discord-token input { flex: 1 1 260px; max-width: 460px; min-width: 0; font-family: var(--tr-font-mono); }
+.discord-token input::placeholder { font-family: var(--tr-font-ui); }
+.discord-steps .discord-token .button { margin-left: 0; }
+.discord-owners { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.discord-owners li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.discord-channels { display: grid; gap: 8px; }
+.discord-channels h4 { margin: 0; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.discord-channels .ui-row { flex-wrap: wrap; }
+.discord-channels .ui-row-main { flex: 1 1 220px; }
+.discord-channels .ui-row-main > small { white-space: normal; }
+.discord-none .button, .discord-none .quiet-button { margin-left: 4px; }
+.discord-token-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+.discord-token-actions .discord-token { margin-top: 0; flex: 1 1 100%; }
+[data-contrast="high"] .settings-card .discord-pairing { border-color: var(--tr-line-strong); }
