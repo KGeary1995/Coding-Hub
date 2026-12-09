@@ -41,8 +41,9 @@ function Highlight({ label, text }: { label: string; text: string }) {
  * Whether the command menu is open, and the scope it opens on: Ctrl+Shift+F (AccessibilityControls) opens it on Files,
  * since local search lives in the command field (the owner's top bar of 2026-12-09; until then Search was a menu item).
  */
-export const useCommandMenu = create<{ open: boolean; scope: CommandScope }>(() => ({ open: false, scope: 'all' }));
-export const openCommandMenu = (scope: CommandScope = 'all') => useCommandMenu.setState({ open: true, scope });
+/** `asked` counts each open, so asking again while it is open (Ctrl+Shift+F) switches it to that scope. */
+export const useCommandMenu = create<{ open: boolean; scope: CommandScope; asked: number }>(() => ({ open: false, scope: 'all', asked: 0 }));
+export const openCommandMenu = (scope: CommandScope = 'all') => useCommandMenu.setState((state) => ({ open: true, scope, asked: state.asked + 1 }));
 
 /** Ctrl ⇧ P: actions, live channels, project files and memory in one list (docs/design/trace, sheet 06). */
 export function CommandMenu() {
@@ -95,6 +96,9 @@ export function CommandMenu() {
     window.addEventListener('keydown', trapFocus);
     return () => { window.removeEventListener('keydown', trapFocus); if (previousFocus?.isConnected) previousFocus.focus(); };
   }, [open]);
+  // Asked again while open (Ctrl+Shift+F in the open menu): the scope switches and what was typed stays.
+  const asked = useCommandMenu((state) => state.asked); const askedBefore = useRef(asked);
+  useEffect(() => { if (asked === askedBefore.current) return; askedBefore.current = asked; if (!useCommandMenu.getState().open) return; setChosenScope(useCommandMenu.getState().scope); setInput((current) => parseQuery(current, 'all').text); setSelected(0); field.current?.focus(); }, [asked]);
   // Project files and memory come from the local search; it reads files, so it waits for a pause in typing. A memory
   // search skips the project folder, so a large project cannot use up the search's limits before the notes are read.
   // Hits from the previous query are cleared at once, so Enter cannot open one while the new search is pending.

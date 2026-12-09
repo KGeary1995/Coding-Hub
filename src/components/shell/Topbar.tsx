@@ -7,7 +7,7 @@ import type { TableKind } from '../../../shared/table-seats';
 import { TableSetup } from '../chat/TableSetup';
 import { addLinkedChannel, refreshLinkedAgents, useLinkedStore, waitingOn } from '../../state/linked-store';
 import type { LinkedComputer } from '../../../shared/remote';
-import { Bot, Puzzle, ChartColumn, CircleHelp, ClipboardList, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, UsersRound, type LucideIcon } from 'lucide-react';
+import { Bot, Puzzle, ChartColumn, CircleHelp, ClipboardList, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, UsersRound, type LucideIcon, ChevronDown } from 'lucide-react';
 import { channelsFullNote, channelsOf, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
 import { CommandMenu } from '../CommandMenu';
 import { StartOrderButton } from './StartOrderButton';
@@ -158,7 +158,9 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
     {/* A secondary button with a folder mark; the chosen tab beside it takes the accent (shell.css). */}
     {project
       ? <MenuButton className="tr-project" buttonClassName="quiet-button" ariaLabel={`Project ${project}`} label={<><Folder className="tr-project-icon" size={16} aria-hidden="true" /><span className="tr-project-name" title={allProjects ? `New channels open in ${rootDirectory}` : rootDirectory ?? undefined}>{project}</span></>} items={[...recentItems, { label: 'Change project', icon: <FolderOpen size={16} aria-hidden="true" />, onSelect: () => void openProjectFolder() }, { label: 'Manage projects', icon: <FolderCog size={16} aria-hidden="true" />, onSelect: () => setView('projects') }]} />
-      : <button className="tr-project quiet-button" onClick={() => void openProjectFolder()}><Folder className="tr-project-icon" size={16} aria-hidden="true" />Open project</button>}
+      // No project open: Open project, and beside it the project menu's other ways in (its projects, Manage projects), so Projects stays reachable.
+      : <div className="tr-project tr-project-split"><button className="quiet-button" onClick={() => void openProjectFolder()}><Folder className="tr-project-icon" size={16} aria-hidden="true" />Open project</button>
+        <MenuButton className="tr-project-more" buttonClassName="icon-button" ariaLabel="Project choices" label={<ChevronDown size={16} aria-hidden="true" />} items={[...recentItems, { label: 'Manage projects', icon: <FolderCog size={16} aria-hidden="true" />, onSelect: () => setView('projects') }]} /></div>}
     <nav className="tr-tabs" aria-label="Main views">
       {PRIMARY_VIEWS.map(({ view, label, narrow }) => <button key={view} className={`${activeView === view ? 'active' : ''} ${narrow ? 'tr-narrow-out' : ''}`} aria-current={activeView === view ? 'page' : undefined} onClick={() => setView(view)}>{label}</button>)}
     </nav>

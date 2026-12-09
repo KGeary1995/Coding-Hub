@@ -17,7 +17,7 @@ async function openView(page, name, advanced = true) {
   if (name === 'Settings') { await page.locator('.tr-topbar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.locator('.tr-settings').waitFor(); if (advanced) await showAdvanced(page); return; }
   if (MOVED[name]) { const [section, button] = MOVED[name]; if (advanced) await showAdvanced(page); await openSettings(page, section, false); if (button) await page.getByRole('button', { name: button, exact: true }).click(); return; }
   if (name === 'Projects') {
-    // With no project open the bar has Open project (the folder picker) instead of the menu: the command field opens Projects then.
+    // With no project open the bar has Open project (the folder picker) and, beside it, Project choices with Manage projects.
     const menu = page.getByRole('button', { name: /^Project /, exact: false }).first();
     if (await menu.count()) { await menu.click(); await page.getByRole('menuitem', { name: 'Manage projects', exact: true }).click(); } else await runCommand(page, 'Open, create, or clone a project');
     await page.locator('.tr-projects').first().waitFor(); return;

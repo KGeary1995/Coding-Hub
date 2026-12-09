@@ -65,6 +65,10 @@
 .tr-menu { position: relative; display: flex; min-width: 0; }
 .tr-menu > :is(.button, .quiet-button) { min-width: 0; max-width: 100%; }
 /* A quiet button with a folder mark: the project's name, strong, with no frame. */
+/* No project open: Open project with the project menu beside it (Manage projects stays reachable). */
+.tr-topbar > .tr-project-split { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.tr-topbar > .tr-project-split > .quiet-button { min-width: 0; }
+.tr-project-more { flex: none; }
 .tr-topbar > .tr-project > .quiet-button, .tr-topbar > .tr-project.quiet-button { min-height: 32px; color: var(--tr-fg-strong); font-weight: 600; }
 .tr-project-icon { color: var(--tr-fg-dim); }
 .tr-project-name, .tr-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
