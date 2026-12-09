@@ -1,5 +1,13 @@
 ## What's new
 
+1.67.0 lets your bots reach you: when a routine finds something that needs you, or a run goes wrong, your phone (and this computer) says so.
+
+- **Bots tell you what matters.** A routine run that finds something needing your attention ends with a one-line note, and you get an alert on your paired phone and on this computer; tapping it on the phone opens that bot. A run that fails, hits a limit, is held, is blocked, or had an approval declined always tells you, and a bot's own note can't hide that.
+- **Tell me, per routine.** Each routine has **Tell me**: **Important things** (the default), **Every run** (each run's summary; the Daily standup template starts on this), or **Never**.
+- **Quiet hours.** Under **Settings → Alerts and budget**: during them nothing pings you; alerts wait and arrive as one "While you were away" message when they end (on the computer if no phone takes it).
+- **Not too many.** The same alert isn't repeated within a day (failures are always told), and at most 6 an hour come from one bot and 20 an hour in all.
+- **Outside text stays harmless.** An alert from a routine that read a GitHub event or a web request is marked as such, its links are made plain text, and any keys are hidden.
+
 1.66.0 makes a new bot do something useful from the start: ready-made bots, a first run you can watch, and real choices for its model, skills and apps.
 
 - **Ready-made bots.** **New bot** opens a short guide with six to start from: **PR reviewer** (reviews each pull request as it opens or changes), **Daily standup** (a weekday morning summary of what happened and what needs you), **Issue triager** (sorts each new issue and suggests labels and a reply), **Failing checks explainer** (explains a failed check and offers a fix, asking before it changes anything), **Weekly dependency check**, and **Assistant** (a helper to chat with). Pick one, choose the project, check the details, and press **Create and try it**: the bot runs once straight away and shows you what it does. **Start from scratch** is still there.
