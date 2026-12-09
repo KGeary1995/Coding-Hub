@@ -87,6 +87,7 @@ export function BotDiscordField({ value, onChange, state, channel, note, saved, 
     {note && !value && <small className="error-message" role="status">{note}</small>}
     {value && <>
       <label className="ui-check"><input type="checkbox" checked={value.full === true} onChange={(e) => set({ full: e.target.checked })} />Also post each finished run’s whole answer</label>
+      <small className="ui-hint bot-discord-stored">Alerts and answers are sent to Discord and stored by Discord, on its servers, so post whole answers only from bots whose work you are happy to keep there.</small>
       <label className="ui-check"><input type="checkbox" checked={value.handoffs === true} onChange={(e) => set({ handoffs: e.target.checked })} />Say when another bot hands it a job (↪ from …)</label>
       <small className="ui-hint">{saved && channel ? `It posts in #${channel}. ` : connected ? 'Its channel is made when you save, once an owner is paired. ' : ''}What its routines’ Tell me tells goes there too (Never: nothing). In quiet hours posts are silent rather than held. Mentions never ping anyone, and links show no preview.</small>
     </>}

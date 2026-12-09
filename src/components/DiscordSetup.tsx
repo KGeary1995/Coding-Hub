@@ -43,7 +43,7 @@ export function DiscordCard() {
   const test = (botId: string) => void run({ action: 'discord-test', botId }).then((value) => { if (value?.test) setTested({ ...tested, [botId]: value.test }); });
   const head = (state: DiscordState | null) => <div className="ui-card-head"><MessagesSquare aria-hidden="true" /><h3 id="discord-title">Discord</h3>{state && <span className={`ui-badge dot storage-status ${DISCORD_STATE[state][1]}`}>{DISCORD_STATE[state][0]}</span>}</div>;
   if (!view) return <article className="storage-card ui-card settings-card discord-card" aria-labelledby="discord-title">{head(null)}{error ? <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p> : <p className="ui-hint">Checking Discord…</p>}</article>;
-  const off = view.state === 'off'; const tokenSaved = !off; const invited = Boolean(view.server); const paired = view.owners.length > 0;
+  const off = view.state === 'off'; const tokenSaved = !off; const invited = Boolean(view.server); const paired = view.owners.length > 0; const several = view.servers.length > 1;
   // The steps show while setting up, until an owner is paired.
   const steps = off ? setup : !paired && view.state !== 'stopped';
   return <article className="storage-card ui-card settings-card discord-card" aria-labelledby="discord-title">
@@ -58,21 +58,21 @@ export function DiscordCard() {
       <li className={tokenSaved ? 'done' : ''}><strong>Make an app named Trace.</strong> In the Developer Portal, choose New Application, name it Trace, agree to the terms and choose Create.
         <button type="button" className="button secondary small" onClick={() => void run({ action: 'discord-portal' })}>Open the Developer Portal<ArrowUpRight aria-hidden="true" /></button></li>
       <li className={tokenSaved ? 'done' : ''}><strong>Set up its bot.</strong> On the app’s Bot page: choose Reset Token, then Copy. Turn on <b>Message Content Intent</b>. Turn off <b>Public Bot</b>. Choose Save Changes.</li>
-      <li className={tokenSaved ? 'done' : ''}><strong>Paste the token here.</strong> Trace checks it with Discord, keeps it encrypted and never shows it again.
+      <li className={tokenSaved ? 'done' : ''}><strong>Paste the token here.</strong> Trace checks it with Discord, keeps it encrypted and never shows it again. From then on, bots’ alerts (and their answers, if you choose) are sent to Discord and stored by Discord, on its servers.
         {!tokenSaved && <TokenField busy={busy || !view.encryption} onSave={save} label="Discord bot token" />}</li>
-      <li className={invited ? 'done' : ''}><strong>Invite the bot to your server.</strong> {invited ? <>It is in <b>{view.server!.name}</b>.</> : <>Choose your new server on the page that opens, then Authorize. Trace keeps the bot in that one server and leaves any other.
+      <li className={invited ? 'done' : ''}><strong>Invite the bot to your server.</strong> {invited ? <>It is in <b>{view.server!.name}</b>.</> : <>Choose your new server on the page that opens, then Authorize. Trace keeps the bot in that one server and leaves any other. The link asks for Manage Roles so Trace can keep the bots’ channels private to you.
         {' '}<button type="button" className={`button ${tokenSaved ? 'primary' : 'secondary'} small`} disabled={busy || !view.invite} onClick={() => void run({ action: 'discord-invite' })}>Open the invite link<ArrowUpRight aria-hidden="true" /></button></>}</li>
-      <li className={paired ? 'done' : ''}><strong>Pair with your server.</strong> {invited ? 'Type the code below in any channel of your server.' : 'Trace then shows a code to type in any channel of your server.'} Whoever sends it becomes an owner.
-        {invited && !view.pairing && !paired && <>{' '}<button type="button" className="button primary small" disabled={busy} onClick={() => void run({ action: 'discord-pair' })}>Make a pairing code</button></>}</li>
+      <li className={paired ? 'done' : ''}><strong>Pair with your server.</strong> {invited || several ? 'Type the code below in any channel of your server.' : 'Trace then shows a code to type in any channel of your server.'} Whoever sends it becomes an owner; only owners and the bot see the bots’ channels.
+        {(invited || several) && !view.pairing && !paired && <>{' '}<button type="button" className="button primary small" disabled={busy} onClick={() => void run({ action: 'discord-pair' })}>Make a pairing code</button></>}</li>
     </ol>}
     {view.pairing && <div className="phone-pairing discord-pairing" role="group" aria-label="Pairing code"><div>
-      <p>Type this code in any channel of {view.server?.name ?? 'your server'}:</p>
+      <p>Type this code in any channel of {view.server?.name ?? (several ? 'the server Trace should use' : 'your server')}:</p>
       <p className="phone-code" aria-label="Pairing code">{view.pairing.code.replace(/(\d{3})/, '$1 ')}</p>
       <p className="ui-hint">Expires in {left(view.pairing.expiresAt, now)}. Works once. {view.pairing.triesLeft < 5 ? `${view.pairing.triesLeft} wrong ${view.pairing.triesLeft === 1 ? 'code' : 'codes'} more cancel it.` : 'Five wrong codes cancel it.'} Trace deletes the message once it has read it.</p>
       <button type="button" className="quiet-button small" disabled={busy} onClick={() => void run({ action: 'discord-pair-cancel' })}>Cancel</button></div></div>}
     {tokenSaved && <dl className="settings-facts discord-facts">
       <dt>Bot</dt><dd>{view.bot?.name ?? 'Checking…'}</dd>
-      <dt>Server</dt><dd>{view.server?.name ?? 'Not invited yet'}</dd>
+      <dt>Server</dt><dd>{view.server?.name ?? (several ? `Not chosen yet: it is in ${view.servers.map((item) => item.name).join(', ')}` : 'Not invited yet')}</dd>
       <dt>Owners</dt><dd>{paired ? <ul className="discord-owners">{view.owners.map((owner) => <li key={owner.id}><span>{owner.name}</span><button type="button" className="quiet-button small" aria-label={`Remove ${owner.name}`} disabled={busy} onClick={() => void run({ action: 'discord-owner-remove', id: owner.id })}><X aria-hidden="true" />Remove</button></li>)}
         {view.owners.length < MAX_OWNERS && !view.pairing && <li><button type="button" className="button secondary small" disabled={busy} onClick={() => void run({ action: 'discord-pair' })}>Add an owner</button></li>}</ul> : 'None yet'}</dd>
       <dt>Messages read</dt><dd>Only pairing codes. Trace does not answer other messages yet: {view.ignored} from others and {view.ownerMessages} from owners so far.</dd>
@@ -90,7 +90,7 @@ export function DiscordCard() {
         : <button type="button" className="button danger small" disabled={busy} onClick={() => setLeaving(true)}>Disconnect</button>}
     </div>}
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
-    <HowThisWorks><p>Trace connects to Discord as your own bot while it runs. Each bot whose Post to Discord is on gets a channel under a Trace category: what its routines’ Tell me tells (failures, Notify lines, or every run’s summary), and, if you choose, each finished run’s whole answer, split into messages or attached as a file when it is long. Quiet hours make these silent instead of holding them. Mentions never ping anyone and links show no preview; text from a run that read outside text is labelled and its links taken out.</p>
+    <HowThisWorks><p>Trace connects to Discord as your own bot while it runs. Each bot whose Post to Discord is on gets a private channel under a Trace category (only the owners and the bot see it): what its routines’ Tell me tells (failures, Notify lines, or every run’s summary), and, if you choose, each finished run’s whole answer, split into messages or attached as a file when it is long. Quiet hours make these silent instead of holding them. Mentions never ping anyone and links show no preview; text from a run that read outside text is labelled and its links taken out. What is posted is sent to Discord and stored by Discord, as any message there is. With no owner paired, nothing is posted.</p>
       <p>The bot token is the one secret Trace keeps for itself: encrypted by this computer, never shown again, and never in backups, sync, the phone or logs. Trace reads messages only to find a pairing code; replying to bots from Discord comes in a later release. While Trace is closed nothing is posted; runs the background runner made are posted when Trace opens.</p></HowThisWorks>
   </article>;
 }

@@ -215,7 +215,7 @@ describe('Discord in a bot’s settings (section 18)', () => {
     const editor = (discord: Parameters<typeof BotEditor>[0]['discord'], form = { ...NEW_BOT(), id: bot, name: 'Ops' }) => renderToStaticMarkup(<BotEditor form={form} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} discord={discord} />);
     const off = editor({ state: 'off', test: async () => null }); expect(off).toContain('Connect Discord'); expect(off).toContain('Post to Discord'); expect(off).not.toContain('whole answer');
     const on = editor({ state: 'connected', channel: 'ops', note: null, test: async () => null }, { ...NEW_BOT(), id: bot, name: 'Ops', discord: { full: true }, discordWas: JSON.stringify({ full: true }) } as never);
-    expect(on).not.toContain('Connect Discord'); expect(on).toContain('It posts in #ops.'); expect(on).toContain('Send a test'); expect(on).toMatch(/checked=""[^>]*\/>Also post each finished run’s whole answer/);
+    expect(on).not.toContain('Connect Discord'); expect(on).toContain('It posts in #ops.'); expect(on).toContain('sent to Discord and stored by Discord'); expect(on).toContain('Send a test'); expect(on).toMatch(/checked=""[^>]*\/>Also post each finished run’s whole answer/);
     const noted = editor({ state: 'connected', channel: null, note: 'Its channel #ops was deleted in Discord, so Post to Discord was turned off.', test: async () => null }); expect(noted).toContain('was deleted in Discord');
     // The New bot wizard's editor has no Discord field.
     expect(renderToStaticMarkup(<BotEditor form={NEW_BOT()} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />)).not.toContain('Post to Discord');
