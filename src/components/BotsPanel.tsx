@@ -24,7 +24,7 @@ const WHERE: Record<RoutineTarget, string> = { chat: 'In the bot’s chat', fres
 const WHERE_SHORT: Record<RoutineTarget, string> = { chat: 'in its chat', fresh: 'runs on its own', task: 'as a task in a new channel' };
 /** What each "Tell me" choice tells, on the phone (with its alerts on) and as a desktop notification (docs/bots.md, section 14). */
 const TELL: Record<NotifyPolicy, string> = { important: 'On your phone and this computer when a run flags something for you, fails, is blocked or had an approval declined.', always: 'Each run’s summary, and anything important, on your phone and this computer.', never: 'Nothing: its runs are only on this page.' };
-const STATE: Record<BotView['state'], string> ={ idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
+const STATE: Record<BotView['state'], string> = { idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
 
 /** A routine's trigger in words: its schedule, its repositories and events, or its webhook. */
 export function triggerWords(routine: Pick<Routine, 'trigger'>): string {
