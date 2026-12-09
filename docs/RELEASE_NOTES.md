@@ -1,5 +1,12 @@
 ## What's new
 
+1.66.0 makes a new bot do something useful from the start: ready-made bots, a first run you can watch, and real choices for its model, skills and apps.
+
+- **Ready-made bots.** **New bot** opens a short guide with six to start from: **PR reviewer** (reviews each pull request as it opens or changes), **Daily standup** (a weekday morning summary of what happened and what needs you), **Issue triager** (sorts each new issue and suggests labels and a reply), **Failing checks explainer** (explains a failed check and offers a fix, asking before it changes anything), **Weekly dependency check**, and **Assistant** (a helper to chat with). Pick one, choose the project, check the details, and press **Create and try it**: the bot runs once straight away and shows you what it does. **Start from scratch** is still there.
+- **Template routines read and report.** A routine made from a template may run a short, fixed list of read-only commands on its own (such as viewing a pull request or listing issues); anything else is declined, since nobody is there to ask. Editing its instruction removes the list, and the editor says so.
+- **Choose a model.** A bot's model is now a list of the models its agent offers (Claude Code, Codex, Gemini CLI, or an added agent such as Hermes), with "The agent's default" first and **Another model…** to type one. If the list can't be read, it says why.
+- **Choose skills and apps.** **Choose a skill** lists the skills already on this computer and in the project, and copies one in. **Choose an app** lists the servers Claude Code and Codex know; a bot can use online (https) ones, and each one it can't use says why. Keys are never copied into a bot's settings.
+
 1.65.0 brings a new Settings: Agent setup and Settings are one place, every change saves at once, and it fits every screen.
 
 - **One Settings.** Agent setup and Settings are now one area, opened from **Settings** in the top bar, with one list on the left in three groups: your agents (Agents, Accounts, Memory and rules, Tools, Tasks and checks), Trace (Phone and computers, Alerts and budget, Appearance and keyboard, Starting and quitting) and this computer (Updates and support, Backup and data). **Find a setting** searches all of it, narrows the list and marks what matches. Links from elsewhere in Trace still land in the right place.

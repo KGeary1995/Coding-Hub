@@ -57,6 +57,20 @@ it('reads a project’s branch and changed files as Changes counts them, and say
 `);
   expect(await gitSummary(broken)).toEqual({ directory: broken, git: false, unavailable: true }); expect(await gitSummary(path.join(broken, 'src'))).toEqual({ directory: path.join(broken, 'src'), git: false, unavailable: true });
 });
+it('reads the GitHub owner/name of a known project’s origin only', async () => {
+  const { parent } = fixture(); const repository = path.join(parent, 'repo'); mkdirSync(repository);
+  execFileSync('git', ['init', '-b', 'main', repository], { windowsHide: true }); const service = new ProjectSetup({ known: (directory) => directory === repository });
+  expect(await service.execute({ action: 'github-origin', directory: repository })).toEqual({ repository: null });
+  execFileSync('git', ['-C', repository, 'remote', 'add', 'origin', 'git@github.com:Octo-Org/web.app.git'], { windowsHide: true });
+  expect(await service.execute({ action: 'github-origin', directory: repository })).toEqual({ repository: 'Octo-Org/web.app' });
+  execFileSync('git', ['-C', repository, 'remote', 'set-url', 'origin', 'ssh://git@github.com:22/Octo-Org/api.git'], { windowsHide: true });
+  expect(await service.execute({ action: 'github-origin', directory: repository })).toEqual({ repository: 'Octo-Org/api' });
+  execFileSync('git', ['-C', repository, 'remote', 'set-url', 'origin', 'https://evil.example/github.com/Octo-Org/api.git'], { windowsHide: true });
+  expect(await service.execute({ action: 'github-origin', directory: repository })).toEqual({ repository: null });
+  // Another folder is never read, and a non-GitHub origin has no owner/name.
+  const origin = vi.fn(async () => 'https://github.com/a/b'); expect(await new ProjectSetup({ origin }).execute({ action: 'github-origin', directory: repository })).toEqual({ repository: null }); expect(origin).not.toHaveBeenCalled();
+  expect(await new ProjectSetup({ known: () => true, origin: async () => 'https://gitlab.com/a/b.git' }).execute({ action: 'github-origin', directory: repository })).toEqual({ repository: null });
+});
 it('uses fixed GitHub CLI listing/clone arguments and never accepts URLs or arbitrary commands', async () => {
   const { parent, service, execute } = fixture(); const repos = [{ nameWithOwner: 'owner/project', description: 'Code', isPrivate: true, updatedAt: '2026-01-01' }]; execute.mockResolvedValueOnce(JSON.stringify(repos));
   expect(await service.execute({ action: 'github-list' })).toEqual(repos); expect(execute.mock.calls[0][1]).toEqual(['repo', 'list', '--limit', '100', '--json', 'nameWithOwner,description,isPrivate,updatedAt']);

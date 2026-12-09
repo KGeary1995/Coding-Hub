@@ -51,7 +51,8 @@ export function updateConfig(file: string, expectedHash: string | null, edit: (d
   try { fs.writeFileSync(temp, next, { flag: 'wx', mode: 0o600 }); if (readConfig(file).hash !== before.hash) throw new HubError('CONFIG_CHANGED', 'Configuration changed during save. Refresh and retry.'); fs.renameSync(temp, file); }
   finally { try { fs.unlinkSync(temp); } catch { /* Renamed or absent. */ } }
 }
-function publicURL(raw: string) { try { const url = new URL(raw); url.username = ''; url.password = ''; for (const key of [...url.searchParams.keys()]) url.searchParams.set(key, '[redacted]'); return url.href; } catch { return '[invalid URL]'; } }
+/** An address as the window may see it: no user or password, each query value `[redacted]` (written `%5Bredacted%5D`). */
+export function publicURL(raw: string) { try { const url = new URL(raw); url.username = ''; url.password = ''; for (const key of [...url.searchParams.keys()]) url.searchParams.set(key, '[redacted]'); return url.href; } catch { return '[invalid URL]'; } }
 function publicArgs(args: unknown): string[] { if (!Array.isArray(args)) return []; let hidden = false; return args.map((a) => { const s = String(a); if (hidden) { hidden = false; return '[redacted]'; } if (/token|password|secret|api[_-]?key|authorization/i.test(s)) { hidden = !s.includes('='); return s.split('=')[0] + (s.includes('=') ? '=[redacted]' : ''); } return s; }).slice(0, 100); }
 
 /** How many inventories' handles are kept: the panels that read it at once, and a refresh or two. */
@@ -87,7 +88,7 @@ export class ConfigService {
         }
         for (const [name, value] of Object.entries(servers)) {
           const raw = object(value); const id = randomUUID(); this.handles.set(id, { file, engine, scope, directory, slot: name, hash, kind: 'server' });
-          const transport: MCPConfig['transport'] = raw.url ? { type: raw.type === 'sse' ? 'sse' : 'http', url: publicURL(String(raw.url)), headerSecretNames: Object.keys(object(raw.headers ?? raw.http_headers)).concat(Object.keys(object(raw.env_http_headers))) } : { type: 'stdio', command: String(raw.command ?? ''), args: publicArgs(raw.args), envVariableNames: [...new Set([...Object.keys(object(raw.env)), ...(Array.isArray(raw.env_vars) ? raw.env_vars.filter((s: unknown) => typeof s === 'string') : [])])] };
+          const transport: MCPConfig['transport'] = raw.url ? { type: raw.type === 'sse' ? 'sse' : 'http', url: publicURL(String(raw.url)), headerSecretNames: Object.keys(object(raw.headers ?? raw.http_headers)).concat(Object.keys(object(raw.env_http_headers)), typeof raw.bearer_token_env_var === 'string' ? ['Authorization'] : []) } : { type: 'stdio', command: String(raw.command ?? ''), args: publicArgs(raw.args), envVariableNames: [...new Set([...Object.keys(object(raw.env)), ...(Array.isArray(raw.env_vars) ? raw.env_vars.filter((s: unknown) => typeof s === 'string') : [])])] };
           result.servers.push({ id, name, engine, enabled: engine === 'codex' ? raw.enabled !== false : !disabled.includes(name), transport, source: { path: file, scope, format: engine === 'codex' ? 'toml' : 'json' }, status: 'unknown' });
         }
         if (engine === 'claude' && scope === 'user' && directory) {

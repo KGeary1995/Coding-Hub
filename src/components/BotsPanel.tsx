@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bot as BotIcon, FolderOpen, History, MessageSquare, Pause, Play, Plus, Settings2, Sparkles, Trash2 } from 'lucide-react';
+import { Bot as BotIcon, FolderOpen, History, MessageSquare, Pause, Play, Plug, Plus, Settings2, Sparkles, Trash2 } from 'lucide-react';
 import { BOT_COLORS, BOT_HOOK_PORT, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
 import type { BotLearningView, LearnedItem } from '../../shared/bot-learning';
 import { cronOf, describeCron, nextCron, parseCron, pickOf, validZone, type CronPick } from '../../shared/cron';
 import { workbench } from '../runtime/workbench';
 import { openBotChat } from '../runtime/bot-run';
 import { useAgentStore } from '../state/agent-store';
-import { useEngineUse } from '../state/engine-use';
-import { engineOffered } from '../../shared/engine-use';
 import { ConfirmStep } from './ConfirmStep';
 import { HowThisWorks } from './HowThisWorks';
+import { AppPicker, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
+import { BotWizard } from './BotWizard';
+import { commandList, routineAllowance } from '../../shared/bot-templates';
 
 const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
 const ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2 };
@@ -38,9 +39,10 @@ export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'ava
 
 type BotForm = BotInput & { factsText: string };
 export const NEW_BOT = (): BotForm => ({ name: '', title: '', avatar: { kind: 'initial', color: BOT_COLORS[0] }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], factsText: '', skills: [], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } });
-type RoutineForm = { id?: string; name: string; instruction: string; kind: 'schedule' | 'github' | 'webhook'; pick: CronPick | null; cron: string; timezone: string; repos: string; events: GitHubEvent[]; target: RoutineTarget; paused: boolean };
+type RoutineForm = { id?: string; name: string; instruction: string; kind: 'schedule' | 'github' | 'webhook'; pick: CronPick | null; cron: string; timezone: string; repos: string; events: GitHubEvent[]; target: RoutineTarget; paused: boolean;
+  /** It had a template's read-only commands when opened (shared/bot-templates.ts `routineAllowance`). */ allowed?: boolean };
 export const NEW_ROUTINE = (): RoutineForm => ({ name: '', instruction: '', kind: 'schedule', pick: { kind: 'weekdays', time: '08:00' }, cron: '0 8 * * 1-5', timezone: localZone(), repos: '', events: ['checks-failed'], target: 'chat', paused: false });
-const routineForm = (routine: Routine): RoutineForm => ({ ...NEW_ROUTINE(), id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused,
+const routineForm = (routine: Routine): RoutineForm => ({ ...NEW_ROUTINE(), id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
 const routineInput = (form: RoutineForm): RoutineInput => ({ ...(form.id ? { id: form.id } : {}), name: form.name, instruction: form.instruction, target: form.target, paused: form.paused,
@@ -54,6 +56,8 @@ export function BotsPanel() {
   const agents = useAgentStore((state) => state.agents);
   const [data, setData] = useState<BotData>({ bots: [], pausedAll: false, runnerRoutines: false }); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [bot, setBot] = useState<BotForm | null>(null); const [routine, setRoutine] = useState<{ botId: string; form: RoutineForm; engine: BotEngine['engine'] } | null>(null);
+  /** New bot opens the wizard (BotWizard.tsx): a template, or Start from scratch, which opens the editor. */
+  const [wizard, setWizard] = useState(false);
   const [secret, setSecret] = useState<BotSaved['secret'] | null>(null); const [runs, setRuns] = useState<{ bot: BotView; runs: BotRun[] } | null>(null); const [removing, setRemoving] = useState<string | null>(null);
   const refresh = () => workbench<BotData>({ action: 'bot-list' }).then((value) => { setData(value); return value; }).catch((e: Error) => { setError(e.message); return null; });
   /** What a bot learned (docs/bots.md, section 12): shown under its settings; `offer` is a skill being reviewed before it is saved. */
@@ -84,7 +88,7 @@ export function BotsPanel() {
     <header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><BotIcon /></span><div><h1>Bots</h1><p>Named bots with their own chat, and routines they run on a schedule, on GitHub events or on a signed webhook.</p></div>
       <div className="ui-page-actions">
         <button type="button" className="button secondary" disabled={busy} onClick={() => void act({ action: 'bot-pause-all', paused: !data.pausedAll })}>{data.pausedAll ? <><Play aria-hidden="true" />Resume all</> : <><Pause aria-hidden="true" />Pause all</>}</button>
-        {!bot && <button type="button" className="button primary" onClick={() => setBot(NEW_BOT())}><Plus aria-hidden="true" />New bot</button>}
+        {!bot && !wizard && <button type="button" className="button primary" onClick={() => { setError(''); setWizard(true); }}><Plus aria-hidden="true" />New bot</button>}
       </div></header>
     <HowThisWorks><p>Each bot has one chat that stays: it opens as a channel, and its routines write into it (or run on their own and report there). Routines never write into the chat while you are typing in it, and run with no more permission than the bot’s routine level, Ask unless you change it. {data.runnerRoutines ? 'While Trace is closed, the background runner keeps scheduled routines of Claude Code and Codex bots going on their own.' : 'Turn on Keep channels running after Trace quits (Settings) to keep scheduled routines going while Trace is closed.'} A scheduled time missed while Trace was closed runs once when Trace opens, however late; several missed times run once. Times that pass while a routine or bot is paused are not made up.</p></HowThisWorks>
     {data.pausedAll && <p className="ui-banner warning" role="status">Every bot is paused. Nothing runs until you resume them.</p>}
@@ -93,6 +97,7 @@ export function BotsPanel() {
       <code className="bot-secret-value">{secret.secret}</code>
       <p className="ui-hint">POST to <code>{data.webhook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}{secret.path}</code> from this computer, or, with Phone access on, the same path at this computer’s Tailscale address. Sign with <code>X-Trace-Timestamp</code> (Unix seconds) and <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>.</p>
       <button type="button" className="button secondary small" onClick={() => setSecret(null)}>I have copied it</button></div>}
+    {wizard && <BotWizard bots={data.bots} pausedAll={data.pausedAll} agents={chatAgents.map((agent) => ({ id: agent.id, name: agent.look.name }))} onData={setData} onScratch={() => { setWizard(false); setBot(NEW_BOT()); }} onClose={() => setWizard(false)} />}
     {bot && <BotEditor form={bot} setForm={setBot} agents={chatAgents.map((agent) => ({ id: agent.id, name: agent.look.name }))} busy={busy} onSave={saveBot} onCancel={() => setBot(null)} />}
     {offer && <SkillOfferEditor name={offer.name} routine={offer.routine} skill={offer.skill} setSkill={(skill) => setOffer({ ...offer, skill })} busy={busy}
       onSave={() => void learn({ action: 'bot-skill-save', botId: offer.botId, routineId: offer.routineId, skill: offer.skill }).then((done) => { if (done) setOffer(null); })}
@@ -102,17 +107,17 @@ export function BotsPanel() {
       onDismiss={(item) => void learn(item.status === 'offered' ? { action: 'bot-skill-dismiss', botId: learned.botId, routineId: item.routineId } : { action: 'bot-learning-dismiss', botId: learned.botId, id: item.id })}
       onReview={(item) => { if (item.skill) review({ id: learned.botId, name: bot.name }, item.routineId, item.routine, item.skill); }} />}
     {routine && <RoutineEditor form={routine.form} engine={routine.engine} hook={data.webhook} setForm={(form) => setRoutine({ ...routine, form })} busy={busy} onSave={saveRoutine} onCancel={() => setRoutine(null)} />}
-    {!data.bots.length && !bot && <p className="ui-hint">No bots yet. A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning.</p>}
+    {!data.bots.length && !bot && !wizard && <p className="ui-hint">No bots yet. A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning.</p>}
     <div className="bots-roster">{data.bots.map((view) => <article key={view.id} className="ui-card bot-card" aria-label={view.name}>
       <div className="bot-card-head"><BotAvatar bot={view} /><div className="bot-card-name"><strong>{view.name}</strong>{view.title && <small>{view.title}</small>}
         <small>{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
         <span className={`ui-badge ${view.state === 'running' ? 'accent' : view.state === 'paused' ? 'neutral' : view.state === 'held' ? 'warning' : 'success'}`}>{STATE[view.state]}</span></div>
       <p className="ui-hint">{view.lastRun ? `Last run ${when(view.lastRun.endedAt ?? view.lastRun.at)}: ${RESULT[view.lastRun.result]}.` : 'No runs yet.'} {view.nextAt ? `Next: ${when(view.nextAt)}.` : ''}</p>
-      <BotLearningNote view={view} onOpen={() => { setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
+      <BotLearningNote view={view} onOpen={() => { if (wizard) return; setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
       <div className="bot-card-actions">
         {botHasChat(view.engine.engine) && <button type="button" className="button primary small" onClick={() => open(view)}><MessageSquare aria-hidden="true" />Open chat</button>}
         <button type="button" className="quiet-button small" disabled={busy} onClick={() => void act({ action: 'bot-pause', id: view.id, paused: !view.paused })}>{view.paused ? <><Play aria-hidden="true" />Resume</> : <><Pause aria-hidden="true" />Pause</>}</button>
-        <button type="button" className="quiet-button small" onClick={() => { setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }}><Settings2 aria-hidden="true" />Settings</button>
+        <button type="button" className="quiet-button small" disabled={wizard} onClick={() => { setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }}><Settings2 aria-hidden="true" />Settings</button>
         <button type="button" className="quiet-button small" onClick={() => void history(view)}><History aria-hidden="true" />Runs</button>
         {removing === view.id ? <ConfirmStep question="Delete this bot and its routines? Its chat channel and memory notes stay." action="Delete bot" busy={busy} onCancel={() => setRemoving(null)} onConfirm={() => { setRemoving(null); void act({ action: 'bot-delete', id: view.id }); }} />
           : <button type="button" className="icon-button" aria-label={`Delete ${view.name}`} disabled={busy} onClick={() => setRemoving(view.id)}><Trash2 size={14} aria-hidden="true" /></button>}
@@ -182,11 +187,10 @@ export function SkillOfferEditor({ name, routine, skill, setSkill, busy, onSave,
 }
 
 export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { form: BotForm; setForm: (form: BotForm) => void; agents: { id: string; name: string }[]; busy: boolean; onSave: () => void; onCancel: () => void }) {
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState(''); const [picking, setPicking] = useState<'skill' | 'app' | null>(null);
+  // Skills and servers are listed for the bot's project too, and Codex lists its models there.
+  const directory = form.folder.kind === 'project' && form.folder.directory.trim() || null;
   const picture = (file: File | undefined) => { if (!file) return; if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 96 * 1024) { setProblem('Use a PNG, JPEG or WebP picture of at most 96 KB.'); return; } setProblem(''); const reader = new FileReader(); reader.onload = () => setForm({ ...form, avatar: { kind: 'image', data: String(reader.result) } }); reader.readAsDataURL(file); };
-  const engineValue = form.engine.engine === 'custom' ? `custom:${form.engine.agent}` : form.engine.engine;
-  // An engine switched off on this computer is not offered, unless the bot already has it (so it can be changed).
-  const use = useEngineUse(); const offered = (engine: 'claude' | 'codex' | 'gemini') => engineOffered(use, engine) || form.engine.engine === engine;
   const level = (key: 'permissions' | 'routineLevel', value: BotLevel) => setForm(key === 'permissions' ? { ...form, permissions: value, routineLevel: ORDER[form.routineLevel] > ORDER[value] ? value : form.routineLevel } : { ...form, routineLevel: value });
   return <form className="ui-card bot-editor" onSubmit={(e) => { e.preventDefault(); onSave(); }} aria-label={form.id ? `Settings of ${form.name}` : 'New bot'}>
     <h2>{form.id ? `Settings of ${form.name}` : 'New bot'}</h2>
@@ -198,9 +202,8 @@ export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { f
       {BOT_COLORS.map((color) => <button key={color} type="button" className={`bot-color ${botTone(color)}`} aria-label={`Colour ${color}`} aria-pressed={form.avatar.kind === 'initial' && form.avatar.color === color} onClick={() => setForm({ ...form, avatar: { kind: 'initial', color } })} />)}
       <label className="button secondary small">Picture…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => picture(e.target.files?.[0])} /></label>{problem && <small className="error-message">{problem}</small>}</fieldset>
     <div className="task-form-pair">
-      <label className="ui-field">Agent<select aria-label="Bot agent" value={engineValue} onChange={(e) => { const value = e.target.value; setForm({ ...form, engine: value.startsWith('custom:') ? { engine: 'custom', agent: value.slice(7), model: '' } : { engine: value as 'claude' | 'codex' | 'gemini', model: '' } }); }}>
-        {offered('claude') && <option value="claude">Claude Code chat</option>}{offered('codex') && <option value="codex">Codex chat</option>}{offered('gemini') && <option value="gemini">Gemini CLI (task routines only, no chat)</option>}{agents.map((agent) => <option key={agent.id} value={`custom:${agent.id}`}>{agent.name} chat</option>)}</select></label>
-      <label className="ui-field">Model<input aria-label="Bot model" maxLength={200} value={form.engine.model} onChange={(e) => setForm({ ...form, engine: { ...form.engine, model: e.target.value } })} placeholder="The agent’s default" /></label>
+      <BotAgentField engine={form.engine} agents={agents} onChange={(engine) => setForm({ ...form, engine })} />
+      <BotModelField engine={form.engine} directory={directory} onChange={(model) => setForm({ ...form, engine: { ...form.engine, model } })} />
     </div>
     <label className="ui-field">Folder<select aria-label="Bot folder" value={form.folder.kind} onChange={(e) => setForm({ ...form, folder: e.target.value === 'own' ? { kind: 'own' } : { kind: 'project', directory: '' } })}><option value="own">Its own folder (its own memory)</option><option value="project">A project folder</option></select></label>
     {form.folder.kind === 'project' && <div className="input-with-button"><input aria-label="Bot project folder" required value={form.folder.directory} onChange={(e) => setForm({ ...form, folder: { kind: 'project', directory: e.target.value } })} /><button type="button" className="button secondary" onClick={() => void window.codingHub?.pickDirectory().then((value) => { if (value) setForm({ ...form, folder: { kind: 'project', directory: value } }); })}><FolderOpen aria-hidden="true" />Choose folder</button></div>}
@@ -220,12 +223,14 @@ export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { f
       <input aria-label="Skill use" maxLength={500} value={skill.description} placeholder="When to use it" onChange={(e) => setForm({ ...form, skills: form.skills.map((item, at) => at === index ? { ...item, description: e.target.value } : item) })} />
       <textarea aria-label="Skill text" required rows={3} maxLength={20000} value={skill.instructions} placeholder="The skill’s steps and rules" onChange={(e) => setForm({ ...form, skills: form.skills.map((item, at) => at === index ? { ...item, instructions: e.target.value } : item) })} />
       <button type="button" className="quiet-button small" onClick={() => setForm({ ...form, skills: form.skills.filter((_item, at) => at !== index) })}>Remove skill</button></div>)}
-      {form.skills.length < 20 && <button type="button" className="quiet-button small" onClick={() => setForm({ ...form, skills: [...form.skills, { name: '', description: '', instructions: '' }] })}><Plus aria-hidden="true" />Add skill</button>}</fieldset>
+      {picking === 'skill' ? <SkillPicker directory={directory} have={form.skills} onPick={(skill) => setForm({ ...form, skills: [...form.skills, skill] })} onClose={() => setPicking(null)} />
+        : form.skills.length < 20 && <div className="bot-pick-actions"><button type="button" className="button secondary small" onClick={() => setPicking('skill')}><Sparkles aria-hidden="true" />Choose a skill</button><button type="button" className="quiet-button small" onClick={() => setForm({ ...form, skills: [...form.skills, { name: '', description: '', instructions: '' }] })}><Plus aria-hidden="true" />Write your own</button></div>}</fieldset>
     <fieldset className="bot-list-field"><legend>Apps (remote MCP servers, https)</legend>{form.apps.map((item, index) => <div key={index} className="bot-app">
       <input aria-label="App name" required maxLength={80} value={item.name} placeholder="Name" onChange={(e) => setForm({ ...form, apps: form.apps.map((entry, at) => at === index ? { ...entry, name: e.target.value } : entry) })} />
       <input aria-label="App address" required type="url" pattern="https://.*" maxLength={500} value={item.url} placeholder="https://…" onChange={(e) => setForm({ ...form, apps: form.apps.map((entry, at) => at === index ? { ...entry, url: e.target.value } : entry) })} />
       <button type="button" className="quiet-button small" onClick={() => setForm({ ...form, apps: form.apps.filter((_entry, at) => at !== index) })}>Remove</button></div>)}
-      {form.apps.length < 10 && <button type="button" className="quiet-button small" onClick={() => setForm({ ...form, apps: [...form.apps, { name: '', url: '' }] })}><Plus aria-hidden="true" />Add app</button>}
+      {picking === 'app' ? <AppPicker directory={directory} have={form.apps} onPick={(app) => setForm({ ...form, apps: [...form.apps, app] })} onClose={() => setPicking(null)} />
+        : form.apps.length < 10 && <div className="bot-pick-actions"><button type="button" className="button secondary small" onClick={() => setPicking('app')}><Plug aria-hidden="true" />Choose an app</button><button type="button" className="quiet-button small" onClick={() => setForm({ ...form, apps: [...form.apps, { name: '', url: '' }] })}><Plus aria-hidden="true" />Add by address</button></div>}
       <small className="ui-hint">{form.engine.engine === 'claude' ? 'Claude Code connects to them in the bot’s chat.' : 'Only Claude Code bots connect to apps in this release; this bot is told of them.'}</small></fieldset>
     {form.engine.engine === 'custom' && <p className="ui-hint">A custom agent takes its instructions only where its definition says how; Hermes Agent gets them with each routine message, not with what you type.</p>}
     <div className="ui-actions"><button className="button primary" disabled={busy || !form.name.trim() || form.folder.kind === 'project' && !form.folder.directory.trim()}>{form.id ? 'Save' : 'Add bot'}</button><button type="button" className="quiet-button" onClick={onCancel}>Cancel</button></div>
@@ -261,6 +266,8 @@ export function RoutineEditor({ form, engine, hook, setForm, busy, onSave, onCan
     {form.kind === 'webhook' && <small className="ui-hint">{form.id ? <>On this computer: <code>{hook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}/api/bot-hook/{form.id}</code>. </> : 'Saving shows the webhook’s address and secret once. '}It is reachable only from this computer (127.0.0.1), and from your tailnet while Phone access is on; never from the internet.</small>}
     {form.kind === 'webhook' && hook?.error && <small className="error-message">{hook.error}</small>}
     <label className="ui-field">Where it runs<select aria-label="Routine target" value={targets.includes(form.target) ? form.target : targets[0]} disabled={targets.length < 2} onChange={(e) => setForm({ ...form, target: e.target.value as RoutineTarget })}>{targets.map((target) => <option key={target} value={target}>{WHERE[target]}</option>)}</select></label>
+    {form.allowed && (routineAllowance({ instruction: form.instruction, trigger: { kind: form.kind } }).length ? <small className="ui-hint">On its own it may run {commandList(routineAllowance({ instruction: form.instruction, trigger: { kind: form.kind } }))} without asking, as its template allows. Edits to this instruction remove the read-only commands it may run.</small>
+      : <small className="ui-hint" role="status">Changed from its template: it no longer has the read-only commands it may run on its own (Cancel keeps them). Anything that needs your approval is declined.</small>)}
     {form.target === 'task' && <small className="ui-hint">Each run adds a task with this instruction to the Tasks board and opens a new channel for it, at the bot’s routine level, as scheduled jobs did. It is skipped while the last run’s task is still open.</small>}
     <label className="ui-check"><input type="checkbox" checked={form.paused} onChange={(e) => setForm({ ...form, paused: e.target.checked })} />Paused</label>
     <div className="ui-actions"><button className="button primary" disabled={busy || !valid}>{form.id ? 'Save routine' : 'Add routine'}</button><button type="button" className="quiet-button" onClick={onCancel}>Cancel</button></div>

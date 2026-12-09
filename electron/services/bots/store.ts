@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { GITHUB_EVENTS, githubRepo, LEVEL_ORDER, MAX_BOTS, MAX_ROUTINES, MAX_RUNS, routineTargets, type Bot, type BotInput, type BotLevel, type BotRun, type Routine, type RoutineInput } from '../../../shared/bots';
 import { parseCron, validZone } from '../../../shared/cron';
 import { AGENT_ID } from '../../../shared/agent-definition';
+import { MAX_MODEL_LENGTH } from '../../../shared/schemas';
+import { botModelRule, validBotModel } from '../../../shared/bot-pickers';
 import { HubError } from '../cli/engine-adapter';
 import { directory, load, save } from '../workbench/local-store';
 
@@ -25,7 +27,7 @@ const avatar = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('image'), data: z.string().max(Math.ceil(MAX_AVATAR_BYTES / 3) * 4 + 40).refine(avatarImage, 'Use a PNG, JPEG or WebP picture of at most 96 KB.') }).strict(),
 ]);
 const engine = z.discriminatedUnion('engine', [
-  z.object({ engine: z.enum(['claude', 'codex', 'gemini']), model: text(120) }).strict(),
+  z.object({ engine: z.enum(['claude', 'codex', 'gemini']), model: text(MAX_MODEL_LENGTH) }).strict(),
   z.object({ engine: z.literal('custom'), agent: z.string().regex(AGENT_ID), model: text(200) }).strict(),
 ]);
 const folder = z.discriminatedUnion('kind', [z.object({ kind: z.literal('project'), directory: z.string().min(1).max(4096) }).strict(), z.object({ kind: z.literal('own') }).strict()]);
@@ -78,6 +80,12 @@ export class BotStore {
   saveBot(input: BotInput): Bot {
     const given = botInputSchema.parse(input); const data = this.data(); const previous = given.id ? data.bots.find((item) => item.id === given.id) : undefined;
     if (given.id && !previous) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
+    // The bot's chat and task channels take its model as a channel's (shared/schemas.ts; a custom agent's as its
+    // definition's), so a save takes the same IDs, trimmed. A model saved before this check that it fails is kept while
+    // it is unchanged, so a rename or another edit still saves (the editor says to fix it).
+    const model = given.engine.model.trim(); const kept = previous && previous.engine.engine === given.engine.engine && previous.engine.model === given.engine.model;
+    if (validBotModel(given.engine.engine, model)) given.engine = { ...given.engine, model };
+    else if (!kept) throw new HubError('BOT_MODEL', botModelRule(given.engine.engine));
     if (!previous && data.bots.length >= MAX_BOTS) throw new HubError('BOT_LIMIT', `Up to ${MAX_BOTS} bots are kept. Delete one to add another.`);
     // Unattended runs never get more than the bot itself (docs/bots.md, section 2).
     if (LEVEL_ORDER[given.routineLevel as BotLevel] > LEVEL_ORDER[given.permissions as BotLevel]) throw new HubError('BOT_LEVEL', 'Routines cannot run with more permission than the bot has. Lower the routines’ level, or raise the bot’s.');

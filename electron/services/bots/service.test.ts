@@ -9,6 +9,7 @@ import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { BotService, type BotChatRequest, type BotHost } from './service';
 import type { BotSaved } from '../../../shared/bots';
 import { sign } from './webhook';
+import { fromTemplate, templateAnswers } from '../../../shared/bot-templates';
 import { HubError } from '../cli/engine-adapter';
 import type { Task } from '../../../shared/workbench';
 import type { ScheduledRunRequest } from '../../../shared/remote';
@@ -17,7 +18,7 @@ const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 const botInput = (change: Partial<BotInput> = {}): BotInput => ({ name: 'Ops', title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: 'Keep releases moving.', facts: [], skills: [], apps: [], permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, ...change });
 const routineInput = (change: Partial<RoutineInput> = {}): RoutineInput => ({ name: 'Morning check', instruction: 'Check the board.', trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'America/New_York' }, target: 'chat', paused: false, ...change });
-const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true } as EngineInfo;
+const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
 
 function setup(start = '2026-12-07T12:00:00Z') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-service-')); roots.push(root);
@@ -118,6 +119,44 @@ describe('BotService', () => {
     expect(notices[0]).toContain('Board is green.'); expect(notes[0].key).toBe(bot.memoryKey);
   });
 
+  it('adds a Run now’s extra line after the instruction, for that run only, in a chat, a fresh and a task run', async () => {
+    const { service, delivered, board } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const [chat, fresh, task] = (await Promise.all(['chat', 'fresh', 'task'].map(async (target, at) => ((await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: `R${at}`, target: target as RoutineInput['target'] }) }) as BotData).bots[0].routines.at(-1))!)));
+    const sent: string[] = []; const host = (service as unknown as { host: BotHost }).host; const prepare = host.prepare; host.prepare = async (item, args, stdin) => { sent.push(stdin); return prepare(item, args, stdin); };
+    const extra = 'First run: summarise yesterday.';
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: chat.id, extra }); expect(delivered[0].message).toContain(`Check the board.\n\n${extra}\n\n`);
+    service.chatEvent(bot.chatSessionId, 'done'); await flush();
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: fresh.id, extra: `  ${extra}  ` }); await flush(); expect(sent[0]).toContain(`Check the board.\n\n${extra}`); expect(sent[0]).not.toContain('<untrusted>');
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: task.id, extra }); await flush(); expect(board.tasks[0].details).toMatch(new RegExp(`^Check the board\\.\\n\\n${extra}`));
+    // The next run of the same routine is the routine as saved.
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: chat.id }); expect(delivered.at(-1)!.message).not.toContain('First run');
+  });
+  it('gives a template’s routine its read-only commands in a run on its own, and no other routine any', async () => {
+    const { service } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const made = fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } })).routines[0];
+    const [template, own] = await Promise.all([made, routineInput({ name: 'Own', target: 'fresh' })].map(async (routine) => ((await service.execute({ action: 'bot-routine-save', botId: bot.id, routine }) as BotData).bots[0].routines.find((item) => item.name === routine.name))!));
+    const args: string[][] = []; const host = (service as unknown as { host: BotHost }).host; const prepare = host.prepare; host.prepare = async (item, make, stdin) => { const sealed = await prepare(item, make, stdin); args.push(sealed.args); return sealed; };
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: template.id }); await flush();
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
+    expect(args[0].at(-1)).toContain('Bash(gh pr list:*)'); expect(args[1]).not.toContain('--settings');
+  });
+  it('leaves the extra line out of a task whose details would pass 2,000 characters', async () => {
+    const { service, board } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const instruction = 'Check the board. '.repeat(110).trim();
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ instruction, target: 'task' }) }) as BotData).bots[0].routines[0];
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id, extra: 'x'.repeat(200) }); await flush();
+    const details = board.tasks[0]?.details ?? ''; expect(details.startsWith(instruction)).toBe(true); expect(details).not.toContain('xxxx'); expect(details.length).toBeLessThanOrEqual(2000);
+  });
+  it('refuses an extra line that is empty or over 500 characters', async () => {
+    const { service } = setup();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+    for (const extra of ['   ', 'x'.repeat(501)]) await expect(service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id, extra })).rejects.toThrow();
+  });
+
   it('pauses a routine for an hour after a rate limit', async () => {
     const { service, output, alerts } = setup('2026-12-07T13:00:20Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
@@ -176,6 +215,20 @@ describe('BotService', () => {
     expect(runner.table![0].spawn.stdin).toContain('Check the board twice.');
     await service.execute({ action: 'bot-pause-all', paused: true }); await flush(); expect(runner.table![0].paused).toBe(true);
     await service.execute({ action: 'bot-pause-all', paused: false }); await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id }); await flush(); expect(runner.table).toEqual([]);
+  });
+
+  it('leaves a Codex bot’s template routine that needs gh or npm out of the runner’s table, so it waits for Trace', async () => {
+    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const codex = { engine: { engine: 'codex' as const, model: '' } };
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput(codex) }) as BotData).bots[0];
+    const made = fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', ...codex })).routines[0]; expect(made.target).toBe('chat');
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made });
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }); await flush(); await flush();
+    expect(runner.table!.map((row) => service.store.bot(bot.id).routines.find((item) => item.id === row.id)?.name)).toEqual(['Morning check']);
+    // A Claude Code bot's runs on its own have the commands, so its template routine stays in the table.
+    const claude = (await service.execute({ action: 'bot-save', bot: botInput({ name: 'Claude' }) }) as BotData).bots.find((item) => item.name === 'Claude')!;
+    await service.execute({ action: 'bot-routine-save', botId: claude.id, routine: fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } })).routines[0] }); await flush(); await flush();
+    expect(runner.table).toHaveLength(2);
   });
 
   it('gives the runner the checkedAt of a run Trace just made, at that tick and when it quits', async () => {

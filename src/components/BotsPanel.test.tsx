@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, SkillOfferEditor, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
+import { BotModelField, PickList } from './BotPickers';
+import { appChoices } from '../../shared/bot-pickers';
+import { BotWizard, firstRunAfter, firstRunWords } from './BotWizard';
+import { fromTemplate, templateAnswers } from '../../shared/bot-templates';
+import type { BotRun } from '../../shared/bots';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -67,5 +72,54 @@ describe('the Bots page', () => {
     const card = renderToStaticMarkup(<BotLearningNote view={{ name: 'Ops', learning: { on: true, pending: 2, offers: [{ routineId: 'r', routine: 'Morning check', skill }] } }} onOpen={() => {}} onReview={() => {}} />);
     expect(card).toContain('2 lessons wait for you to approve.'); expect(card).toContain('Save how Ops does “Morning check” as a skill?');
     expect(renderToStaticMarkup(<BotLearningNote view={{ name: 'Ops', learning: { on: true, pending: 0, offers: [] } }} onOpen={() => {}} onReview={() => {}} />)).toBe('');
+  });
+
+  it('chooses a bot’s model by name from its agent’s list, with the agent’s default first and a typed ID as the way out', () => {
+    const html = renderToStaticMarkup(<BotEditor form={NEW_BOT()} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    const model = html.match(/aria-label="Bot model"[\s\S]*?<\/select>/)![0];
+    expect(model).toMatch(/<option value="" selected="">The agent’s default<\/option><option value="claude-[a-z0-9-]+">[A-Z]/); expect(model).toContain('Another model…');
+    expect(html).toContain('Choose a skill'); expect(html).toContain('Write your own'); expect(html).toContain('Choose an app'); expect(html).toContain('Add by address');
+    // A list read from the CLI says it is loading until it comes; a saved ID not listed shows in the ID field.
+    expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'gemini', model: '' }} directory={null} onChange={() => {}} />)).toContain('Loading Gemini CLI’s models…');
+    expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'claude', model: 'opus[1m]' }} directory={null} onChange={() => {}} />)).toMatch(/<option value="other" selected="">Another model…[\s\S]*aria-label="Bot model ID"[^>]*value="opus\[1m\]"/);
+    // A model saved before the check shows in the ID field, where it can be shortened, with what to fix.
+    const odd = renderToStaticMarkup(<BotModelField engine={{ engine: 'claude', model: 'Opus 5.5' }} directory={null} onChange={() => {}} />);
+    expect(odd).toContain('value="Opus 5.5"'); expect(odd).toContain('This model can’t be saved.'); expect(odd).toContain('Other changes save');
+    // A custom agent Trace does not know as taking models keeps its own.
+    expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'custom', agent: 'gone', model: '' }} directory={null} onChange={() => {}} />)).toContain('does not take a model from Trace');
+  });
+
+  it('lists apps to choose with an Add button, and those that cannot be one with why', () => {
+    const choices = appChoices([{ id: 'a', name: 'Docs', engine: 'claude', enabled: true, transport: { type: 'http', url: 'https://mcp.example.com/mcp', headerSecretNames: [] }, source: { path: '/p', scope: 'user', format: 'json' }, status: 'unknown' },
+      { id: 'b', name: 'Files', engine: 'codex', enabled: true, transport: { type: 'stdio', command: 'npx', args: [], envVariableNames: [] }, source: { path: '/p', scope: 'project', format: 'toml' }, status: 'unknown' }], []);
+    const html = renderToStaticMarkup(<PickList label="Apps" find="Find an app" loaded={{ state: 'ready', inventory: { servers: [], extensions: [], warnings: [] } }} choices={choices} empty="None" full={null} note="Note" onPick={() => {}} onClose={() => {}} />);
+    const rows = html.split('<li').slice(1);
+    expect(rows[0]).toContain('aria-label="Add Docs"'); expect(rows[0]).toContain('Claude Code, on this computer');
+    expect(rows[1]).toContain('Can’t add'); expect(rows[1]).toContain('runs a program on this computer'); expect(rows[1]).not.toContain('<button');
+    expect(renderToStaticMarkup(<PickList label="Apps" find="Find an app" loaded={{ state: 'failed', error: 'Select an accessible absolute project folder.' }} choices={[]} empty="None" full={null} note="Note" onPick={() => {}} onClose={() => {}} />)).toContain('Could not read the list: Select an accessible');
+  });
+  it('says where the first run is: the note while it waits or was not sent, a task channel open rather than done', () => {
+    const run = (change: Partial<BotRun>): BotRun => ({ id: 'r', botId: 'b', routineId: 'o', trigger: 'run by hand', at: '2026-12-09T09:00:00Z', result: 'queued', note: 'Waiting for its turn.', ...change });
+    expect(firstRunWords(null).text).toMatch(/waiting to start/);
+    expect(firstRunWords(run({ note: 'Waiting: you are writing in the bot’s chat, or it is busy.' }))).toEqual({ tone: 'hint', text: 'Waiting: you are writing in the bot’s chat, or it is busy.' });
+    expect(firstRunWords(run({ result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }))).toMatchObject({ tone: 'warning', text: expect.stringMatching(/^Not sent/) });
+    expect(firstRunWords(run({ result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.' })).text).toMatch(/^Its task channel is open: it works there/);
+    expect(firstRunWords(run({ result: 'done', where: 'fresh', note: 'Done.' }))).toEqual({ tone: 'success', text: 'Its first run is done.' });
+    // Only a run that did its work says that is what it will do; a task run's work goes on in its channel.
+    expect(firstRunAfter(run({ result: 'done', where: 'fresh' }))).toBe('That’s what it will do on its own from now on. '); expect(firstRunAfter(run({ result: 'done', where: 'task' }))).toBe('');
+    expect(firstRunAfter(run({ result: 'failed', where: 'fresh' }))).toMatch(/^Fix what it says above/);
+  });
+  it('says in the routine editor which read-only commands a template’s routine has, and when an edit removed them', () => {
+    const made = fromTemplate('pr-reviewer', templateAnswers('pr-reviewer', { timezone: 'UTC', engine: { engine: 'claude', model: '' }, directory: '/w', repo: 'o/r' })).routines[0];
+    const form = { ...NEW_ROUTINE(), id: 'r', name: made.name, instruction: made.instruction, kind: 'github' as const, target: made.target, allowed: true };
+    const editor = (instruction: string) => renderToStaticMarkup(<RoutineEditor form={{ ...form, instruction }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    expect(editor(made.instruction)).toContain('On its own it may run gh pr list, gh pr view, gh pr diff, gh pr checks without asking'); expect(editor(made.instruction)).toContain('Edits to this instruction remove the read-only commands it may run.');
+    expect(editor(`${made.instruction} Also push.`)).toContain('it no longer has the read-only commands');
+    expect(renderToStaticMarkup(<RoutineEditor form={NEW_ROUTINE()} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).not.toContain('read-only commands');
+  });
+  it('opens New bot on the six templates, with Start from scratch, and goes on only once one is chosen', () => {
+    const html = renderToStaticMarkup(<BotWizard bots={[]} pausedAll={false} agents={[]} onData={() => {}} onScratch={() => {}} onClose={() => {}} />);
+    expect(html.match(/class="ui-row bot-template/g)).toHaveLength(6); for (const title of ['Reviews pull requests', 'Daily standup', 'Issue triage', 'Explains failing checks', 'Weekly dependency check', 'General helper']) expect(html).toContain(title);
+    expect(html).toContain('Start from scratch'); expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Next/);
   });
 });

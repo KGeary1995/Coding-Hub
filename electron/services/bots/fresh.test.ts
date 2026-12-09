@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { EngineInfo } from '../../../shared/ipc';
 import { freshArgs, readFresh } from './fresh';
 
-const info = { available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true } as EngineInfo;
+const info = { available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
 
 describe('a routine’s fresh run', () => {
   it('never starts above the routine level', () => {
@@ -12,6 +12,12 @@ describe('a routine’s fresh run', () => {
     expect(freshArgs('codex', '', 'ask', 'p', info)).toEqual(['exec', '--json', '--skip-git-repo-check', '-s', 'read-only', '--config', 'developer_instructions="p"', '-']);
     expect(freshArgs('codex', 'gpt-6', 'edits', 'p', info)).toEqual(expect.arrayContaining(['-s', 'workspace-write', '-m', 'gpt-6']));
     expect(() => freshArgs('claude', '', 'ask', 'p', { ...info, available: false, error: 'Claude Code is not installed.' })).toThrow(/not installed/);
+  });
+  it('lets a template’s read-only commands run without asking, in Claude Code’s settings, and nothing at Full access or in Codex', () => {
+    const allow = ['Bash(gh pr diff:*)', 'Bash(npm audit)'];
+    expect(freshArgs('claude', '', 'ask', 'p', info, allow).slice(-2)).toEqual(['--settings', '{"permissions":{"allow":["Bash(gh pr diff:*)","Bash(npm audit)"]}}']);
+    expect(freshArgs('claude', '', 'full', 'p', info, allow)).not.toContain('--settings'); expect(freshArgs('claude', '', 'ask', 'p', { ...info, supportsSettings: false }, allow)).not.toContain('--settings');
+    expect(freshArgs('codex', '', 'ask', 'p', info, allow)).toEqual(freshArgs('codex', '', 'ask', 'p', info));
   });
 
   it('reads Claude Code’s result and Codex’s answer, usage and failures', () => {
