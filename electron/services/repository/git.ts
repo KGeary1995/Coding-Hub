@@ -112,6 +112,10 @@ export async function gitSummary(directory: string): Promise<ProjectGitSummary> 
   try { const status = parseStatus(await git(directory, STATUS_ARGS), directory); return { directory, git: true, branch: status.branch, changed: status.changes.length, limited: status.limited }; }
   catch { return await inRepository(directory) ? { directory, git: false, unavailable: true } : { directory, git: false }; }
 }
+/** The address of the repository's `origin`, read with the same read-only Git options; null when there is none or Git cannot read it. */
+export async function gitOrigin(directory: string): Promise<string | null> {
+  try { return (await git(directory, ['remote', 'get-url', 'origin'])).toString('utf8').trim() || null; } catch { return null; }
+}
 /** Whether this folder or one above it holds a `.git` (a working tree's folder, or a worktree's file); one that cannot be looked at counts. */
 async function inRepository(directory: string): Promise<boolean> {
   for (let folder = path.resolve(directory); ;) {

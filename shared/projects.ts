@@ -13,5 +13,7 @@ export type ProjectRequest = { action: 'github-list'; owner?: string } | { actio
   /** The Git state of projects Trace knows (main.ts knownProject); other folders are left out of the answer. */
   | { action: 'git-summary'; directories: string[] }
   /** Shows a project Trace knows in the file manager. */
-  | { action: 'reveal'; directory: string };
-export type ProjectResponse = GitHubRepository[] | { directory: string } | { missing: string[] } | { summaries: ProjectGitSummary[] } | null;
+  | { action: 'reveal'; directory: string }
+  /** The owner/name of a project's GitHub `origin` (the New bot wizard); null for a folder Trace does not know, or with no GitHub origin. */
+  | { action: 'github-origin'; directory: string };
+export type ProjectResponse = GitHubRepository[] | { directory: string } | { missing: string[] } | { summaries: ProjectGitSummary[] } | { repository: string | null } | null;
