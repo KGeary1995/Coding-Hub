@@ -118,6 +118,26 @@ describe('BotService', () => {
     expect(notices[0]).toContain('Board is green.'); expect(notes[0].key).toBe(bot.memoryKey);
   });
 
+  it('adds a Run now’s extra line after the instruction, for that run only, in a chat, a fresh and a task run', async () => {
+    const { service, delivered, board } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const [chat, fresh, task] = (await Promise.all(['chat', 'fresh', 'task'].map(async (target, at) => ((await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: `R${at}`, target: target as RoutineInput['target'] }) }) as BotData).bots[0].routines.at(-1))!)));
+    const sent: string[] = []; const host = (service as unknown as { host: BotHost }).host; const prepare = host.prepare; host.prepare = async (item, args, stdin) => { sent.push(stdin); return prepare(item, args, stdin); };
+    const extra = 'First run: summarise yesterday.';
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: chat.id, extra }); expect(delivered[0].message).toContain(`Check the board.\n\n${extra}\n\n`);
+    service.chatEvent(bot.chatSessionId, 'done'); await flush();
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: fresh.id, extra: `  ${extra}  ` }); await flush(); expect(sent[0]).toContain(`Check the board.\n\n${extra}`); expect(sent[0]).not.toContain('<untrusted>');
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: task.id, extra }); await flush(); expect(board.tasks[0].details).toMatch(new RegExp(`^Check the board\\.\\n\\n${extra}`));
+    // The next run of the same routine is the routine as saved.
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: chat.id }); expect(delivered.at(-1)!.message).not.toContain('First run');
+  });
+  it('refuses an extra line that is empty or over 500 characters', async () => {
+    const { service } = setup();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+    for (const extra of ['   ', 'x'.repeat(501)]) await expect(service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id, extra })).rejects.toThrow();
+  });
+
   it('pauses a routine for an hour after a rate limit', async () => {
     const { service, output, alerts } = setup('2026-12-07T13:00:20Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

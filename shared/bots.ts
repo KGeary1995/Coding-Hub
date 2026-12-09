@@ -1,7 +1,7 @@
 /** Bots (docs/bots.md): the shapes the host, the window and the phone share. The host's zod schemas are in electron/services/bots/store.ts. */
 /** A bot's levels: Ask, Allow edits, Full access (Claude's auto mode is not offered for unattended runs). */
 export type BotLevel = 'ask' | 'edits' | 'full';
-export const MAX_BOTS = 20; export const MAX_ROUTINES = 20; export const MAX_RUNS = 200;
+export const MAX_BOTS = 20; export const MAX_ROUTINES = 20; export const MAX_RUNS = 200; export const MAX_RUN_EXTRA = 500;
 /**
  * The port webhooks listen on at 127.0.0.1 (electron/services/bots/local-hook.ts). Fixed, so a local program's address
  * stays; beside Trace's others: the phone server 47821 (REMOTE_PORT), the screen service 47822, the old input relay 47823,
@@ -84,7 +84,7 @@ export type BotRequest =
   | { action: 'bot-routine-save'; botId: string; routine: RoutineInput }
   | { action: 'bot-routine-delete'; botId: string; routineId: string }
   | { action: 'bot-routine-secret'; botId: string; routineId: string }
-  | { action: 'bot-run-now'; botId: string; routineId: string }
+  | { action: 'bot-run-now'; botId: string; routineId: string; /** A line after the instruction, for this run only (at most MAX_RUN_EXTRA characters; the wizard's first run). */ extra?: string }
   | { action: 'bot-runs'; botId: string }
   | import('./bot-learning').BotLearningRequest;
 export type BotInput = Omit<Bot, 'id' | 'routines' | 'createdAt' | 'chatSessionId' | 'paused'> & { id?: string };
