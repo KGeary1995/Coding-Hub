@@ -148,7 +148,7 @@ describe('BotService', () => {
     const instruction = 'Check the board. '.repeat(110).trim();
     const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ instruction, target: 'task' }) }) as BotData).bots[0].routines[0];
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id, extra: 'x'.repeat(200) }); await flush();
-    expect(board.tasks[0].details.startsWith(instruction)).toBe(true); expect(board.tasks[0].details).not.toContain('xxxx'); expect(board.tasks[0].details.length).toBeLessThanOrEqual(2000);
+    const details = board.tasks[0]?.details ?? ''; expect(details.startsWith(instruction)).toBe(true); expect(details).not.toContain('xxxx'); expect(details.length).toBeLessThanOrEqual(2000);
   });
   it('refuses an extra line that is empty or over 500 characters', async () => {
     const { service } = setup();
