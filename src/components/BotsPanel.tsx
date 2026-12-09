@@ -172,14 +172,14 @@ export function BotsPanel() {
       <ul className="ui-list bot-routines">{view.routines.map((item) => <li key={item.id} className="ui-row">
         <span className="ui-row-main"><strong>{item.name}</strong><small>{triggerWords(item)} · {WHERE_SHORT[routineTargets(view.engine.engine).includes(item.target) ? item.target : routineTargets(view.engine.engine)[0]]}{item.paused ? ' · paused' : ''}{item.pausedUntil && Date.parse(item.pausedUntil) > Date.now() ? ` · rate limited until ${when(item.pausedUntil)}` : ''}</small>
           {view.routineNext[item.id] && <small>Next: {when(view.routineNext[item.id]!)}</small>}
-          {view.runnerProblem?.[item.id] && <small className="error-message">Won’t run while Trace is closed: {view.runnerProblem[item.id]}</small>}
-          {view.secretLost?.includes(item.id) && <small className="error-message" role="status">This web request’s secret can’t be read on this computer: make a new secret.</small>}</span>
+          {view.runnerProblem?.[item.id] && <small className="error-message">Won’t run while Trace is closed: {view.runnerProblem[item.id]}</small>}</span>
         <span className="scheduled-job-actions">
           <button type="button" className="button secondary small" disabled={busy || data.pausedAll} onClick={() => void act({ action: 'bot-run-now', botId: view.id, routineId: item.id })}><Play aria-hidden="true" />Run now</button>
           <button type="button" className="quiet-button small" onClick={() => setRoutine({ botId: view.id, form: routineForm(item, view.notify?.[item.id], view.webhooks?.[item.id]), engine: view.engine.engine })}>Edit</button>
           {item.trigger.kind === 'webhook' && <button type="button" className="quiet-button small" disabled={busy} onClick={() => void act({ action: 'bot-routine-secret', botId: view.id, routineId: item.id }, (value) => { if (value.secret) setSecret(value.secret); })}>New secret</button>}
           <button type="button" className="icon-button" aria-label={`Delete routine ${item.name}`} disabled={busy} onClick={() => void act({ action: 'bot-routine-delete', botId: view.id, routineId: item.id })}><Trash2 size={14} aria-hidden="true" /></button>
-        </span></li>)}</ul>
+        </span>
+        {view.secretLost?.includes(item.id) && <small className="error-message bot-routine-note" role="status">This web request’s secret can’t be read on this computer: make a new secret.</small>}</li>)}</ul>
       <button type="button" className="quiet-button small" onClick={() => setRoutine({ botId: view.id, form: { ...NEW_ROUTINE(), target: routineTargets(view.engine.engine)[0] }, engine: view.engine.engine })}><Plus aria-hidden="true" />Add routine</button>
     </article>)}</div>
     {runs && <section className="ui-card bot-runs" aria-label={`Runs of ${runs.bot.name}`}><div className="ui-card-head"><History aria-hidden="true" /><h2>Runs of {runs.bot.name}</h2><button type="button" className="quiet-button small" onClick={() => setRuns(null)}>Close</button></div>

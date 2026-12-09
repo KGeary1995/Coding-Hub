@@ -72,3 +72,6 @@
 .bot-send-saved code { overflow-wrap: anywhere; }
 .bot-send-label { flex-basis: 100%; font: var(--tr-t-small); color: var(--tr-fg-muted); }
 .bot-send-keep { align-self: flex-start; }
+/* A routine's name and trigger keep a readable width: its buttons wrap below them on a narrow card, and a note takes a line of its own. */
+.bot-routines .ui-row-main { flex: 1 1 180px; }
+.bot-routine-note { flex-basis: 100%; }
