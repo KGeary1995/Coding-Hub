@@ -1103,7 +1103,7 @@ leaves every list. The card says "Takes jobs from …".
 |---|---|
 | **Pause all** | every bot is paused (queued jobs are dropped as every queued run is) |
 | The job empty, or over 2,000 characters | the job was empty / over 2,000 characters |
-| No bot, or two bots, by that name | no bot has that name / more than one bot has that name |
+| No bot, or two bots, by that name | no bot has that name / more than one bot has that name (Trace's sentence names a bot only as it is saved: a name that matches none is "a bot name it gave", since the agent's words may be outside text) |
 | Itself | a bot cannot hand work to itself |
 | The receiver does not list the sender (or is a Gemini CLI bot) | <bot> does not take jobs from <sender> |
 | The receiver, or its jobs, paused | <bot> is paused, or its jobs from other bots are |

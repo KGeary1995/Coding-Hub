@@ -453,8 +453,9 @@ export class BotService {
       const settings = to ? this.extra.handoff(to.id) : null; const step = at.step + 1; const job = asked.job; const hash = jobHash(job);
       const code: HandoffRefusal | null = data.pausedAll ? 'paused-all' : !job ? 'empty' : job.length > MAX_JOB_CHARS ? 'too-long' : named.length > 1 ? 'ambiguous' : !to ? 'unknown' : to.id === sender.id ? 'self'
         : !settings?.acceptsFrom.includes(sender.id) || to.engine.engine === 'gemini' ? 'not-accepted' : settings.paused || to.paused ? 'paused' : untrusted && !settings.acceptsOutside ? 'outside' : this.handoffs.guard(at.chain, step, sender.id, to.id, hash);
-      const name = (to?.name ?? asked.to).slice(0, 200) || 'a bot';
-      const entry = { chain: at.chain, step: Math.min(step, MAX_CHAIN_STEPS + 1), from: sender.id, to: to?.id ?? null, toName: name, job: hash, at: this.now().toISOString(), untrusted };
+      // Trace's own sentences name a bot only as it is saved; a name the agent wrote that matches none is not repeated (it may be outside text).
+      const name = to?.name ?? named[0]?.name ?? 'a bot name it gave';
+      const entry = { chain: at.chain, step: Math.min(step, MAX_CHAIN_STEPS + 1), from: sender.id, to: to?.id ?? null, toName: (to?.name ?? asked.to).slice(0, 200) || 'a bot', job: hash, at: this.now().toISOString(), untrusted };
       if (code) {
         const why = REFUSED[code](sender.name, name); const first = !this.handoffs.refusedBefore(at.chain);
         try { this.handoffs.add({ ...entry, runIds: [runId], result: 'refused', refusedWhy: why, code }); } catch { /* The run note still says it. */ }

@@ -661,7 +661,7 @@ describe('bot-to-bot hand-off', () => {
     expect(await run('Done.\nHandoff: Stranger: do it')).toContain('Hand-off to Stranger refused: Stranger does not take jobs from Ops');
     expect(env.alerts.at(-1)).toMatch(/^Ops: Morning check: It could not hand a job to Stranger: Stranger does not take jobs from Ops/);
     expect(await run('Done.\nHandoff: Ops: do it')).toContain('refused: a bot cannot hand work to itself.');
-    expect(await run('Done.\nHandoff: Nobody: do it')).toContain('Hand-off to Nobody refused: no bot has that name.');
+    expect(await run('Done.\nHandoff: Nobody <@everyone>: do it')).toContain('Hand-off to a bot name it gave refused: no bot has that name.'); expect(env.service.store.runs(sender.id).at(-1)!.note).not.toContain('Nobody');
     expect(await run(`Done.\nHandoff: Reviewer: ${'x'.repeat(2001)}`)).toContain('refused: the job was over 2,000 characters.');
     await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id }); await env.service.execute({ action: 'bot-pause-all', paused: true });
     await reply(env, sender.chatSessionId, 'Done.\nHandoff: Reviewer: do it');
