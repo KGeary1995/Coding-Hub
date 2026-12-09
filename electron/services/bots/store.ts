@@ -84,8 +84,8 @@ export class BotStore {
     // definition's), so a save takes the same IDs, trimmed. A model saved before this check that it fails is kept while
     // it is unchanged, so a rename or another edit still saves (the editor says to fix it).
     const model = given.engine.model.trim(); const kept = previous && previous.engine.engine === given.engine.engine && previous.engine.model === given.engine.model;
-    if (!validBotModel(given.engine.engine, model) && !kept) throw new HubError('BOT_MODEL', botModelRule(given.engine.engine));
-    if (!kept) given.engine = { ...given.engine, model };
+    if (validBotModel(given.engine.engine, model)) given.engine = { ...given.engine, model };
+    else if (!kept) throw new HubError('BOT_MODEL', botModelRule(given.engine.engine));
     if (!previous && data.bots.length >= MAX_BOTS) throw new HubError('BOT_LIMIT', `Up to ${MAX_BOTS} bots are kept. Delete one to add another.`);
     // Unattended runs never get more than the bot itself (docs/bots.md, section 2).
     if (LEVEL_ORDER[given.routineLevel as BotLevel] > LEVEL_ORDER[given.permissions as BotLevel]) throw new HubError('BOT_LEVEL', 'Routines cannot run with more permission than the bot has. Lower the routines’ level, or raise the bot’s.');

@@ -42,6 +42,8 @@ describe('BotStore', () => {
     expect(bots.saveBot({ ...botInput({ name: 'Renamed', engine: { engine: 'claude', model: 'Opus 5.5' } }), id: old.id })).toMatchObject({ name: 'Renamed', engine: { model: 'Opus 5.5' } });
     expect(() => bots.saveBot({ ...botInput({ engine: { engine: 'claude', model: 'Opus 5' } }), id: old.id })).toThrow(/exact ID/);
     expect(bots.saveBot({ ...botInput({ engine: { engine: 'claude', model: 'opus' } }), id: old.id }).engine.model).toBe('opus');
+    // A valid model saved with spaces round it is trimmed on the next save, though unchanged.
+    bots.change(old.id, (item) => ({ ...item, engine: { engine: 'claude', model: 'opus ' } })); expect(bots.saveBot({ ...botInput({ engine: { engine: 'claude', model: 'opus ' } }), id: old.id }).engine.model).toBe('opus');
     const made = bots.saveBot(botInput());
     expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'schedule', cron: '0 8 * *', timezone: 'Europe/London' } }))).toThrow();
     expect(() => bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'Nowhere/Here' } }))).toThrow();
