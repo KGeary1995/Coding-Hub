@@ -74,7 +74,9 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   /** "Use my Claude.ai connectors and plugins too" (bots-extra.json; docs/bots.md, section 15): off unless set. */
   outside?: boolean;
   /** A Claude Code bot's account profile (bots-extra.json; docs/bots.md, section 15), or none: Claude Code's default login. */
-  profile?: string }
+  profile?: string;
+  /** Why a routine the runner should keep could not be prepared for it, by routine id: it will not run while Trace is closed. */
+  runnerProblem?: Record<string, string> }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
   /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
   quiet?: import('./bot-notify').QuietHours | null;

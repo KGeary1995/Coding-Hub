@@ -250,6 +250,12 @@ describe('BotService', () => {
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
     await flush(); expect(runner.table).toHaveLength(1);
+    // A routine that cannot be sealed says why on its bot, and the saying goes once it can be again.
+    const host = (service as unknown as { host: BotHost }).host; const prepare = host.prepare; host.prepare = async () => { throw new HubError('BOT_ISOLATION', 'Too many skills to turn off.'); };
+    await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }) }); await flush(); await flush();
+    expect((await service.execute({ action: 'bot-list' }) as BotData).bots[0].runnerProblem).toEqual({ [routine.id]: 'Too many skills to turn off.' }); expect(runner.table).toEqual([]);
+    host.prepare = prepare; await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }) }); await flush(); await flush();
+    expect((await service.execute({ action: 'bot-list' }) as BotData).bots[0].runnerProblem).toBeUndefined(); expect(runner.table).toHaveLength(1);
     // Paused: the runner knows before the next tick (Trace may quit before it).
     await service.execute({ action: 'bot-pause', id: bot.id, paused: true }); await flush(); expect(runner.table![0].paused).toBe(true);
     await service.execute({ action: 'bot-pause', id: bot.id, paused: false }); await flush(); expect(runner.table![0].paused).toBe(false);

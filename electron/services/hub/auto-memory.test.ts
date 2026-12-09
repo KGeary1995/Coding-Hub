@@ -112,11 +112,14 @@ describe('launch context', () => {
     // The project's .mcp.json has the entry Trace wrote: a channel leaves it to the project; a bot kept to its own gets its own file with that entry's key.
     fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: executable, args: [server, memory.root, 'project-key'] } } }));
     const channel = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), channel); expect(channel.args).not.toContain('--mcp-config');
-    const bot = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), bot, undefined, true);
+    const strict = { ...info('claude'), supportsStrictMcpConfig: true };
+    // A Claude Code without --strict-mcp-config keeps the project's entry, so no second one is added.
+    const loose = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), loose, undefined, true); expect(loose.args).not.toContain('--mcp-config');
+    const bot = { args: [] as string[] }; auto.prepare(run('claude', project), '', strict, bot, undefined, true);
     expect(bot.args.at(-2)).toBe('--mcp-config'); expect(JSON.parse(fs.readFileSync(bot.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].args).toEqual([server, memory.root, 'project-key']);
     // An entry Trace did not write: the bot gets Trace's own server (the other one is dropped by --strict-mcp-config, so they do not clash).
     fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: 'other', args: [] } } }));
-    const foreign = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), foreign, undefined, true);
+    const foreign = { args: [] as string[] }; auto.prepare(run('claude', project), '', strict, foreign, undefined, true);
     expect(JSON.parse(fs.readFileSync(foreign.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].args.slice(0, 3)).toEqual([server, memory.root, projectMemoryKey(project)]);
     // A run on its own: a kept file; none when the bot lets in the project's own and the project has one.
     const file = path.join(root, 'bots', 'b', 'memory.mcp.json');

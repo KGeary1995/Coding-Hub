@@ -146,6 +146,8 @@ const sameDay = (iso: string | undefined, now: Date) => Boolean(iso) && new Date
  */
 export class BotService {
   readonly store: BotStore; private queue: Queued[] = []; private active = new Map<string, Active>();
+  /** Why each routine the runner should keep could not be sealed (its view says so), by routine id. */
+  private runnerProblems = new Map<string, string>();
   private timer: ReturnType<typeof setInterval> | null = null; private ticking = false; private sealedAt = 0;
   /** Runner work (collecting its runs, sealing, sending the table), one step at a time and in the order asked. */
   private chain: Promise<unknown> = Promise.resolve();
@@ -250,7 +252,7 @@ export class BotService {
     const next = Object.values(routineNext).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
     let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
     return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, learning: this.learning.summary(bot),
-      notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true, ...(extra.bots[bot.id]?.profile ? { profile: extra.bots[bot.id]!.profile } : {}) };
+      notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true, ...(bot.routines.some((routine) => this.runnerProblems.has(routine.id)) ? { runnerProblem: Object.fromEntries(bot.routines.filter((routine) => this.runnerProblems.has(routine.id)).map((routine) => [routine.id, this.runnerProblems.get(routine.id)!])) } : {}), ...(extra.bots[bot.id]?.profile ? { profile: extra.bots[bot.id]!.profile } : {}) };
   }
   /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
   private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null, bots: {} }; } }
@@ -285,9 +287,10 @@ export class BotService {
   /** How a bot's chat is set up (its switch and account): a chat the runner kept with another one is started again (pty-manager `launchStamp`). */
   launchStamp(bot: Bot): string { return JSON.stringify({ outside: this.extra.outside(bot.id), profile: this.profileOf(bot) }); }
   /** A Claude Code bot's shared memory server file for a run on its own, or null (`BotHost.memoryServer`). */
-  private memoryFor(bot: Bot): string | null {
+  private memoryFor(bot: Bot, info: EngineInfo): string | null {
     if (bot.engine.engine !== 'claude') return null; const folder = this.store.folderOf(bot);
-    try { return this.host.memoryServer?.(bot, bot.folder.kind === 'own' ? botMemoryKey(bot.id) : null, folder, !this.extra.outside(bot.id)) ?? null; } catch { return null; }
+    // Its own file beside the project's only when --strict-mcp-config drops the project's (else two of one name would clash).
+    try { return this.host.memoryServer?.(bot, bot.folder.kind === 'own' ? botMemoryKey(bot.id) : null, folder, !this.extra.outside(bot.id) && info.supportsStrictMcpConfig === true) ?? null; } catch { return null; }
   }
   /** A Claude Code bot's account profile (docs/bots.md, section 15), or null: the default login, and always for other agents. */
   profileOf(bot: Bot): string | null { return bot.engine.engine === 'claude' ? this.extra.profile(bot.id) : null; }
@@ -470,7 +473,8 @@ export class BotService {
     }
     this.queue.splice(this.queue.indexOf(item), 1);
     const engine = bot.engine.engine as 'claude' | 'codex';
-    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), this.ownOnly(bot), this.memoryFor(bot)), message);
+    const own = this.ownOnly(bot);
+    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info)), message);
     const run = this.host.run(spawn, bot.budgets.minutesPerRun);
     this.active.set(bot.id, { runId: item.id, where, stop: run.stop });
     this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Running on its own.' }); this.host.changed();
@@ -703,15 +707,21 @@ export class BotService {
   /** Seals the spawn of each schedule routine of a Claude Code or Codex bot (a custom agent's, a Gemini CLI one's and a task routine wait for Trace). */
   private async seal() {
     const generation = this.generation; let data; try { data = this.store.data(); } catch { return; }
-    const spawns = new Map<string, SpawnRequest>();
+    const spawns = new Map<string, SpawnRequest>(); const problems = new Map<string, string>();
+    const why = (error: unknown) => error instanceof HubError ? error.message : 'its run could not be prepared.';
     for (const bot of data.bots as Bot[]) {
       const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
-      for (const routine of bot.routines) {
-        if (!runnerEligible(bot, routine)) continue;
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), this.ownOnly(bot), this.memoryFor(bot)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch { continue; }
+      const routines = bot.routines.filter((routine) => runnerEligible(bot, routine)); if (!routines.length) continue;
+      // What keeps it to its own is read once per bot (Codex's skill walk can be long), not once per routine.
+      let own: OwnOnly | undefined; try { own = this.ownOnly(bot); } catch (error) { for (const routine of routines) problems.set(routine.id, why(error)); continue; }
+      for (const routine of routines) {
+        // A routine that cannot be sealed says why on the Bots page, rather than being left out of the runner unseen.
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch (error) { problems.set(routine.id, why(error)); continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }
-    this.spawns = spawns; this.sealedAt = Date.now(); if (generation === this.generation) this.staleBots.clear();
+    const changed = [...problems].some(([id, text]) => this.runnerProblems.get(id) !== text) || this.runnerProblems.size !== problems.size;
+    this.spawns = spawns; this.runnerProblems = problems; this.sealedAt = Date.now(); if (generation === this.generation) this.staleBots.clear();
+    if (changed) this.host.changed();
   }
 }

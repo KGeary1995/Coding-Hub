@@ -330,7 +330,8 @@ export class AutoMemory {
     const extra: string[] = [];
     if (run.engine === 'claude') {
       if (info.supportsAppendSystemPrompt) extra.push('--append-system-prompt', context);
-      if (info.supportsMcpConfig && (!configured || ownOnly)) {
+      // Beside the project's own entry only when --strict-mcp-config drops it: two servers of one name would clash.
+      if (info.supportsMcpConfig && (!configured || ownOnly && info.supportsStrictMcpConfig === true)) {
         try {
           fs.mkdirSync(this.options.scratch, { recursive: true, mode: 0o700 });
           const file = path.join(this.options.scratch, `${run.runId}.mcp.json`);
