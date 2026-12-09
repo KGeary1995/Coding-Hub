@@ -1,0 +1,91 @@
+import { BOT_COLORS, githubRepo, routineTargets, type BotEngine, type BotInput, type GitHubEvent, type RoutineInput, type RoutineTarget } from './bots';
+import { cronOf } from './cron';
+
+/**
+ * Ready-made bots (docs/bots.md, section 13): what the New bot wizard (src/components/BotWizard.tsx) starts from. Pure
+ * data and the one function that turns a template and the person's answers into a bot and its routines, which are saved
+ * through the usual bot-save and bot-routine-save requests (the host checks them as any other).
+ */
+export type BotTemplateId = 'pr-reviewer' | 'daily-standup' | 'issue-triager' | 'checks-explainer' | 'dependency-check' | 'assistant';
+type TemplateWhen = { kind: 'github'; events: GitHubEvent[] } | { kind: 'schedule'; days: 'weekdays' | number[]; time: string };
+export interface TemplateRoutine { name: string; instruction: string; target: RoutineTarget; when: TemplateWhen }
+export interface BotTemplate {
+  id: BotTemplateId; name: string; title: string; summary: string; color: string; instructions: string;
+  /** None: a bot to talk to in its chat, in its own folder. */
+  routine: TemplateRoutine | null;
+  /** Appended to the routine's instruction for the wizard's first Run now only (the `extra` of bot-run-now). */
+  firstRun: string | null;
+}
+const NEVER_PUBLISH = 'Never push, merge, approve, label, close or comment on GitHub unless the person asks you to in this chat.';
+export const BOT_TEMPLATES: readonly BotTemplate[] = [
+  { id: 'pr-reviewer', name: 'PR reviewer', title: 'Reviews pull requests', summary: 'Reviews each new or updated pull request and lists what to fix first.', color: BOT_COLORS[0],
+    instructions: `You review pull requests in this project. Read a pull request's changes with \`gh pr diff <number>\` and its description with \`gh pr view <number>\`, then the code around the changes. List, most important first: correctness bugs, risky changes, and missing tests, each with its file and line. Keep it short, and say plainly when you find nothing. ${NEVER_PUBLISH}`,
+    routine: { name: 'Review pull requests', target: 'fresh', when: { kind: 'github', events: ['pr-opened', 'pr-updated'] },
+      instruction: 'A pull request was opened or got new commits (the details below name it). Read its diff with `gh pr diff <number>`. List correctness bugs, risky changes and missing tests, most important first, each with its file and line. Do not push or comment on GitHub.' },
+    firstRun: 'First run: review only the most recently updated open pull request (`gh pr list --state open --limit 1`).' },
+  { id: 'daily-standup', name: 'Standup', title: 'Daily standup', summary: 'Every weekday morning, sums up the last working day and what needs you today.', color: BOT_COLORS[2],
+    instructions: `You write the person's daily standup for this project: short, factual, in plain sentences. Read what happened with Git (\`git log\`) and the GitHub CLI (\`gh pr list\`, \`gh pr checks\`). ${NEVER_PUBLISH} Do not change files.`,
+    routine: { name: 'Daily standup', target: 'fresh', when: { kind: 'schedule', days: 'weekdays', time: '09:00' },
+      instruction: 'Sum up the last working day in this project in at most 10 lines: commits, pull requests opened and merged, checks that are failing, and tasks on the Tasks board that wait in review or are blocked, if you can see the board. End with what needs the person today.' },
+    firstRun: 'First run: sum up yesterday.' },
+  { id: 'issue-triager', name: 'Triager', title: 'Issue triage', summary: 'Sorts each new issue, looks for duplicates and drafts a first reply for you.', color: BOT_COLORS[3],
+    instructions: `You triage this project's GitHub issues. ${NEVER_PUBLISH} Everything you suggest (labels, replies) is text for the person to use.`,
+    routine: { name: 'Triage new issues', target: 'fresh', when: { kind: 'github', events: ['issue-opened'] },
+      instruction: 'An issue was opened (the details below). Say whether it is a bug, a feature request or a question, and how severe it looks (low, medium or high). Look for duplicates with `gh issue list --state all --search "<key words>"` and name any you find. Suggest labels and a first reply, as text only: do not label, comment on or close the issue.' },
+    firstRun: 'First run: triage only the most recently opened issue (`gh issue list --limit 1`).' },
+  { id: 'checks-explainer', name: 'Checks', title: 'Explains failing checks', summary: 'When checks fail on a pull request, explains why in its chat and offers a fix.', color: BOT_COLORS[4],
+    instructions: `You explain why checks failed on this project's pull requests. Be brief: the cause in at most 3 lines, then the fix you would make. Make a fix only when the person approves it. ${NEVER_PUBLISH}`,
+    routine: { name: 'Explain failing checks', target: 'chat', when: { kind: 'github', events: ['checks-failed'] },
+      instruction: 'Checks failed on a pull request (the details below). Find the failed run with `gh pr checks <number>` and read its log with `gh run view <run id> --log-failed`. Explain the cause in at most 3 lines, then offer a fix. Make the fix only when the person approves it.' },
+    firstRun: 'First run: explain the most recent failed run in this repository (`gh run list --status failure --limit 1`), if there is one.' },
+  { id: 'dependency-check', name: 'Dependencies', title: 'Weekly dependency check', summary: 'Every Monday, reports vulnerable dependencies and upgrades that look safe.', color: BOT_COLORS[6],
+    instructions: 'You check this project\'s dependencies and report; you never change files, install anything or open pull requests.',
+    routine: { name: 'Weekly dependency check', target: 'fresh', when: { kind: 'schedule', days: [1], time: '10:00' },
+      instruction: 'Check this project\'s dependencies: for npm, run `npm outdated` and `npm audit`; for another package manager, its own equivalents. Report high and critical vulnerabilities first, then upgrades that look safe (patch and minor versions). Do not change any file.' },
+    firstRun: 'First run: check now, as you would on a Monday.' },
+  { id: 'assistant', name: 'Assistant', title: 'General helper', summary: 'A helper to talk to in its own chat, with its own folder and memory.', color: BOT_COLORS[1],
+    instructions: 'You are the person\'s general helper in Trace: answer questions, explain code and draft text. Ask before you change files.',
+    routine: null, firstRun: null },
+];
+export const botTemplate = (id: BotTemplateId): BotTemplate => BOT_TEMPLATES.find((item) => item.id === id)!;
+/** Whether the template's routine is fired by GitHub events (the wizard checks the GitHub CLI's sign-in for it). */
+export const githubTemplate = (id: BotTemplateId) => botTemplate(id).routine?.when.kind === 'github';
+
+/** The person's answers in the wizard. `directory`: the project folder (a template with a routine needs one). */
+export interface TemplateAnswers { directory: string | null; repo: string; time: string; events: GitHubEvent[]; timezone: string; engine: BotEngine; name: string; color: string }
+/** The answers a template starts with: its name, colour, time and events; the folder and repository are the person's. */
+export function templateAnswers(id: BotTemplateId, start: Pick<TemplateAnswers, 'timezone' | 'engine'> & Partial<TemplateAnswers>): TemplateAnswers {
+  const template = botTemplate(id); const when = template.routine?.when;
+  return { directory: null, repo: '', time: when?.kind === 'schedule' ? when.time : '09:00', events: when?.kind === 'github' ? [...when.events] : [], name: template.name, color: template.color, ...start };
+}
+/** Where the routine runs for this agent: the template's place when the agent has it, a chat for a run on its own otherwise (a custom agent), else what it has (Gemini CLI: a task). */
+export function templateTarget(target: RoutineTarget, engine: BotEngine['engine']): RoutineTarget {
+  const allowed = routineTargets(engine); return allowed.includes(target) ? target : target === 'fresh' && allowed.includes('chat') ? 'chat' : allowed[0];
+}
+
+/** A template and the answers as the bot and the routines to save. Its permissions are Allow edits; routines run at Ask. */
+export function fromTemplate(id: BotTemplateId, answers: TemplateAnswers): { bot: BotInput; routines: RoutineInput[] } {
+  const template = botTemplate(id); const routine = template.routine;
+  const bot: BotInput = { name: answers.name.trim() || template.name, title: template.title, avatar: { kind: 'initial', color: answers.color }, engine: answers.engine,
+    folder: routine && answers.directory ? { kind: 'project', directory: answers.directory } : { kind: 'own' }, instructions: template.instructions, facts: [], skills: [], apps: [],
+    permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } };
+  if (!routine) return { bot, routines: [] };
+  const when = routine.when;
+  const trigger: RoutineInput['trigger'] = when.kind === 'github' ? { kind: 'github', repos: [answers.repo.trim()], events: answers.events }
+    : { kind: 'schedule', cron: cronOf(when.days === 'weekdays' ? { kind: 'weekdays', time: answers.time } : { kind: 'days', time: answers.time, days: when.days }), timezone: answers.timezone };
+  return { bot, routines: [{ name: routine.name, instruction: routine.instruction, trigger, target: templateTarget(routine.target, answers.engine.engine), paused: false }] };
+}
+
+/** The wizard's screens: a template with a routine asks for its project and details; the Assistant does not. */
+export type WizardStep = 'template' | 'project' | 'details' | 'look' | 'review';
+export const wizardSteps = (id: BotTemplateId | null): WizardStep[] => !id ? ['template'] : botTemplate(id).routine ? ['template', 'project', 'details', 'look', 'review'] : ['template', 'look', 'review'];
+/** What must change before the wizard goes past this screen, in words; null when it may. */
+export function stepProblem(step: WizardStep, id: BotTemplateId | null, answers: TemplateAnswers): string | null {
+  if (step === 'template') return id ? null : 'Choose what the bot should do.';
+  const when = id ? botTemplate(id).routine?.when : undefined;
+  if (step === 'project') return answers.directory ? null : 'Choose the project folder the bot works in.';
+  if (step === 'details' && when?.kind === 'github') return !githubRepo(answers.repo.trim()) ? 'Name the repository as owner/name, as GitHub writes it.' : !answers.events.length ? 'Choose at least one event.' : null;
+  if (step === 'details' && when?.kind === 'schedule') return /^([01]\d|2[0-3]):[0-5]\d$/.test(answers.time) ? null : 'Choose a time.';
+  if (step === 'look') return answers.name.trim() && answers.name.trim().length <= 80 ? null : 'Give the bot a name.';
+  return null;
+}
