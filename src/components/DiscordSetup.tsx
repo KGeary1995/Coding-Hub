@@ -62,18 +62,19 @@ export function DiscordCard() {
         {!tokenSaved && <TokenField busy={busy || !view.encryption} onSave={save} label="Discord bot token" />}</li>
       <li className={invited ? 'done' : ''}><strong>Invite the bot to your server.</strong> {invited ? <>It is in <b>{view.server!.name}</b>.</> : <>Choose your new server on the page that opens, then Authorize. Trace keeps the bot in that one server and leaves any other.
         {' '}<button type="button" className={`button ${tokenSaved ? 'primary' : 'secondary'} small`} disabled={busy || !view.invite} onClick={() => void run({ action: 'discord-invite' })}>Open the invite link<ArrowUpRight aria-hidden="true" /></button></>}</li>
-      <li className={paired ? 'done' : ''}><strong>Pair with your server.</strong> Type the code below in any channel of your server. Whoever sends it becomes an owner.</li>
+      <li className={paired ? 'done' : ''}><strong>Pair with your server.</strong> {invited ? 'Type the code below in any channel of your server.' : 'Trace then shows a code to type in any channel of your server.'} Whoever sends it becomes an owner.
+        {invited && !view.pairing && !paired && <>{' '}<button type="button" className="button primary small" disabled={busy} onClick={() => void run({ action: 'discord-pair' })}>Make a pairing code</button></>}</li>
     </ol>}
     {view.pairing && <div className="phone-pairing discord-pairing" role="group" aria-label="Pairing code"><div>
       <p>Type this code in any channel of {view.server?.name ?? 'your server'}:</p>
       <p className="phone-code" aria-label="Pairing code">{view.pairing.code.replace(/(\d{3})/, '$1 ')}</p>
       <p className="ui-hint">Expires in {left(view.pairing.expiresAt, now)}. Works once. {view.pairing.triesLeft < 5 ? `${view.pairing.triesLeft} wrong ${view.pairing.triesLeft === 1 ? 'code' : 'codes'} more cancel it.` : 'Five wrong codes cancel it.'} Trace deletes the message once it has read it.</p>
       <button type="button" className="quiet-button small" disabled={busy} onClick={() => void run({ action: 'discord-pair-cancel' })}>Cancel</button></div></div>}
-    {!off && !view.pairing && invited && view.owners.length < MAX_OWNERS && (view.state === 'pairing' || view.state === 'connected') && <div className="ui-actions"><button type="button" className={`button ${paired ? 'secondary' : 'primary'} small`} disabled={busy} onClick={() => void run({ action: 'discord-pair' })}>{paired ? 'Add an owner' : 'Make a pairing code'}</button></div>}
     {tokenSaved && <dl className="settings-facts discord-facts">
       <dt>Bot</dt><dd>{view.bot?.name ?? 'Checking…'}</dd>
       <dt>Server</dt><dd>{view.server?.name ?? 'Not invited yet'}</dd>
-      <dt>Owners</dt><dd>{paired ? <ul className="discord-owners">{view.owners.map((owner) => <li key={owner.id}><span>{owner.name}</span><button type="button" className="quiet-button small" aria-label={`Remove ${owner.name}`} disabled={busy} onClick={() => void run({ action: 'discord-owner-remove', id: owner.id })}><X aria-hidden="true" />Remove</button></li>)}</ul> : 'None yet'}</dd>
+      <dt>Owners</dt><dd>{paired ? <ul className="discord-owners">{view.owners.map((owner) => <li key={owner.id}><span>{owner.name}</span><button type="button" className="quiet-button small" aria-label={`Remove ${owner.name}`} disabled={busy} onClick={() => void run({ action: 'discord-owner-remove', id: owner.id })}><X aria-hidden="true" />Remove</button></li>)}
+        {view.owners.length < MAX_OWNERS && !view.pairing && <li><button type="button" className="button secondary small" disabled={busy} onClick={() => void run({ action: 'discord-pair' })}>Add an owner</button></li>}</ul> : 'None yet'}</dd>
       <dt>Messages read</dt><dd>Only pairing codes. Trace does not answer other messages yet: {view.ignored} from others and {view.ownerMessages} from owners so far.</dd>
     </dl>}
     {tokenSaved && invited && <div className="discord-channels"><h4>Bots’ channels</h4>
