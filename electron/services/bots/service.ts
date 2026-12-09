@@ -661,6 +661,8 @@ export class BotService {
     const today = this.store.runs(bot.id).filter((run) => run.id !== item.id && run.startedAt && sameDay(run.startedAt, this.now())).length;
     if (today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
     const where = this.whereOf(bot, routine);
+    // A job from another bot never becomes a task (its details hold neither the job nor its fence): a bot switched to Gemini CLI since it was queued refuses it, saying so.
+    if (where === 'task' && item.handoff) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} is a Gemini CLI bot now, which runs only tasks, so it takes no jobs from other bots. The job from ${item.handoff.fromName} was not run.` }); return; }
     if (where === 'task') { this.queue.splice(this.queue.indexOf(item), 1); await this.taskRun(bot, routine, item); return; }
     const preamble = bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined; const chain = chainOfItem(item);
     // A job another bot handed it: its own head, the receiver's instruction for jobs, then the job (docs/bots.md, section 16).

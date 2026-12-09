@@ -680,6 +680,15 @@ describe('bot-to-bot hand-off', () => {
     expect(env.alerts.at(-1)).toContain('could not write its hand-off log');
   });
 
+  it('refuses a waiting job, with a note, when its bot became a Gemini CLI bot meanwhile', async () => {
+    const env = setup(); const { sender, target, routine } = await pair(env, { target: 'chat' });
+    await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id });
+    env.held('held'); await reply(env, sender.chatSessionId, 'Handoff: Reviewer: Check PR #5.');
+    await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Reviewer', engine: { engine: 'gemini', model: '' } }), id: target.id } });
+    env.held('sent'); await env.service.tick(); await flush();
+    expect(env.board.opened).toHaveLength(0); expect(env.service.store.runs(target.id).at(-1)).toMatchObject({ result: 'skipped', note: expect.stringContaining('is a Gemini CLI bot now') });
+  });
+
   it('stops a chain at 4 steps and a job that comes back to the same bot, and asks no more at the last step', async () => {
     const env = setup(); const { sender, target, routine } = await pair(env, { target: 'chat' });
     await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Ops', permissions: 'full', routineLevel: 'full' }), id: sender.id }, handoff: { acceptsFrom: [target.id], instruction: '', target: 'chat', paused: false } });

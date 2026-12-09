@@ -1097,6 +1097,8 @@ leaves every list. The card says "Takes jobs from …".
   quit catches it up (section 4.3): the log names the hand-off that queued it, and it is queued again as the same step of
   the same chain while the receiver still takes jobs from that bot (the log entry follows the new run).
 - **The sender's record:** its note gets ` Handed to <bot>: <the job, 200 characters at most>`.
+- **A job never becomes a task:** a receiver switched to Gemini CLI while a job waited records that job `skipped`,
+  saying so, rather than opening a task without the job.
 
 ### 16.4 Guards
 
