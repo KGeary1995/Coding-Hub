@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { KeyRound, Replace, Send } from 'lucide-react';
 import type { BotEngine } from '../../shared/bots';
-import { MAX_WEBHOOK_URL, SEND_POLICIES, SEND_WORDS, WEBHOOK_RULE, type SendPolicy } from '../../shared/bot-webhook';
+import { MAX_WEBHOOK_URL, SEND_POLICIES, SEND_WORDS, SHAPE_WORDS, WEBHOOK_RULE, webhookShape, type SendPolicy } from '../../shared/bot-webhook';
 import { MAX_CHAIN_STEPS, MAX_HANDOFF_INSTRUCTION, NO_HANDOFF, type HandoffSettings, type HandoffTarget } from '../../shared/bot-handoff';
 
 const TARGETS: Record<HandoffTarget, string> = { chat: 'In its chat', fresh: 'On its own, then reports in its chat' };
@@ -49,6 +49,8 @@ export function BotSendField({ legend, value, onChange, saved, fallback, busy, o
   // While a saved address is kept, an empty box keeps it; with none saved, an empty box is none.
   const set = (change: Partial<HookValue>) => { setTested(null); const next = { ...hook, ...change }; onChange(next.url.trim() || next.shown ? next : null); };
   const writing = !hook.shown || replacing; const any = Boolean(hook.url.trim() || hook.shown);
+  // Slack and Discord take their own message shape, and cannot check Trace's signature (docs/bots.md, section 17.3).
+  const shape = webhookShape(hook.url.trim() || hook.shown || '');
   return <fieldset className="bot-list-field bot-send"><legend>{legend}</legend>
     {!writing ? <div className="bot-send-saved"><span className="bot-send-label">Web address</span><code aria-label={`${legend} address`}>{hook.shown}</code>
       <button type="button" className="quiet-button small" onClick={() => { setTested(null); setReplacing(true); }}><Replace aria-hidden="true" />Replace address</button>
@@ -60,6 +62,7 @@ export function BotSendField({ legend, value, onChange, saved, fallback, busy, o
       <label className="ui-field">What to send<select aria-label={`${legend} what to send`} value={hook.send} onChange={(e) => set({ send: e.target.value as SendPolicy })}>{SEND_POLICIES.map((policy) => <option key={policy} value={policy}>{SEND_WORDS[policy]}</option>)}</select></label>
       <label className="ui-check bot-handoff-pause"><input type="checkbox" checked={hook.local} onChange={(e) => set({ local: e.target.checked })} />Allow a local network address</label>
     </div>}
+    {shape !== 'trace' && <small className="ui-hint" role="note">{SHAPE_WORDS[shape]} gets each result as a message ({shape === 'slack' ? <code>{'{ text }'}</code> : <code>{'{ content }'}</code>}), its words masked and labelled as usual. {SHAPE_WORDS[shape]} cannot check Trace’s signature, so anyone who has this address can post there: keep it secret.</small>}
     <small className="ui-hint">{WEBHOOK_RULE} Each request is a JSON POST signed with a secret Trace makes for this address and shows once: <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>, with <code>X-Trace-Timestamp</code>. Trace keeps the address encrypted and shows only its start. Quiet hours do not hold it; the same words go once in 20 hours, and at most 60 an hour.</small>
     {saved && <div className="bot-pick-actions">
       <button type="button" className="button secondary small" disabled={busy} onClick={() => void onTest().then(setTested)}><Send aria-hidden="true" />Send a test</button>

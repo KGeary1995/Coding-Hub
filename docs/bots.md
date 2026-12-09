@@ -1195,6 +1195,13 @@ and **Send a test** shows that at once.
 - **Its record:** the run's note gets ` Sent to <address, masked>.`, ` Not sent to <address>: <why> (<n> tries).`, ` Not
   sent to <address>: it had 60 this hour.` or ` Not sent to <address> again: an earlier run said the same.`
 
+- **Slack and Discord** (1.68.0 review): their incoming webhooks take their own shape, so Trace reads the address
+  (`webhookShape`, `bodyFor`): `https://hooks.slack.com/…` gets `{ text }`, `https://discord.com/api/webhooks/…` (and
+  discordapp.com, ptb. and canary.) gets `{ content }` (at most 2,000 characters) with `allowed_mentions: { parse: [] }`,
+  so it pings no one; each is "<bot> · <routine>: <text>", the text masked and labelled as for any address. Any other
+  address gets Trace's JSON. The signature headers are still sent, but **neither service can check them**: anyone who has
+  the address can post to that channel, which is why the address is kept encrypted (17.1) and the editor says so.
+
 ### 17.4 A sink of BotNotifier: dedupe and caps, never quiet hours
 
 Decided: an address is not a ping, so quiet hours never hold or drop it (`BotNotifier.post`). Its dedupe is the

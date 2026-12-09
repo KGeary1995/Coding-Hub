@@ -183,7 +183,8 @@ describe('the Bots page', () => {
     expect([...written.match(/what to send"[\s\S]*?<\/select>/)![0].matchAll(/<option[^>]*>([^<]*)</g)].map((match) => match[1])).toEqual(['Important things', 'Every run']);
     // A saved address shows masked, with Replace address and Remove, and no box holding it.
     const saved = field({ url: '', send: 'always', local: false, shown: 'https://hooks.slack.com/…/•••' }, true);
-    expect(saved).toContain('https://hooks.slack.com/…/•••'); expect(saved).toMatch(/Replace address[\s\S]*Remove/); expect(saved).not.toContain('type="url"'); expect(saved).toMatch(/Send a test[\s\S]*New secret/);
+    expect(saved).toContain('https://hooks.slack.com/…/•••'); expect(saved).toContain('Slack cannot check Trace’s signature'); expect(written).not.toContain('cannot check Trace’s signature');
+    expect(field({ url: 'https://discord.com/api/webhooks/1/abc', send: 'always', local: false })).toContain('Discord gets each result as a message'); expect(saved).toMatch(/Replace address[\s\S]*Remove/); expect(saved).not.toContain('type="url"'); expect(saved).toMatch(/Send a test[\s\S]*New secret/);
   });
 
   it('sends a web address only when it changed, and an emptied one as none', () => {

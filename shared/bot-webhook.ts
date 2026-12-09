@@ -28,5 +28,18 @@ export function maskedUrl(value: string): string {
 }
 /** The rule an address must keep, as the editor says it and the host enforces it (send.ts `checkUrl`, `resolveAddress`). */
 export const WEBHOOK_RULE = 'https only. http only to this computer (localhost, 127.0.0.1) or a device in this computer’s tailnet (100.64.0.0/10). A local network address (10.x, 172.16–31.x, 192.168.x) needs Allow a local network address, and https.';
+/**
+ * Which shape an address takes (sendWebhook): Slack's incoming webhooks (hooks.slack.com) take `{ text }` and Discord's
+ * (discord.com/api/webhooks) `{ content }`; any other address Trace's own JSON. Read from the origin and path, so the
+ * window can say it from the masked address too. Neither service can check Trace's signature.
+ */
+export type WebhookShape = 'trace' | 'slack' | 'discord';
+export function webhookShape(value: string): WebhookShape {
+  let url: URL; try { url = new URL(value.trim()); } catch { return 'trace'; } const host = url.hostname.toLowerCase();
+  if (url.protocol === 'https:' && host === 'hooks.slack.com') return 'slack';
+  if (url.protocol === 'https:' && /^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$/.test(host) && (url.pathname.startsWith('/api/webhooks/') || decodeURIComponent(url.pathname) === '/…/•••')) return 'discord';
+  return 'trace';
+}
+export const SHAPE_WORDS: Record<Exclude<WebhookShape, 'trace'>, string> = { slack: 'Slack', discord: 'Discord' };
 /** What a request carries (JSON). `text` has keys masked, and outside text labelled with its links taken out; nothing in it points into Trace. */
 export interface WebhookPayload { type: 'run' | 'test'; bot: { id: string; name: string }; routine: { id: string; name: string }; runId: string | null; result: string; at: string; text: string; untrusted: boolean }

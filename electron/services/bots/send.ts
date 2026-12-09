@@ -4,7 +4,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { MAX_WEBHOOK_URL, type WebhookPayload } from '../../../shared/bot-webhook';
+import { MAX_WEBHOOK_URL, webhookShape, type WebhookPayload } from '../../../shared/bot-webhook';
 import { HubError } from '../cli/engine-adapter';
 import type { SecretCipher } from '../remote/screen-sharing';
 import { load, save } from '../workbench/local-store';
@@ -100,6 +100,18 @@ export async function resolveAddresses(url: URL, local: boolean, lookup: Lookup 
   return found;
 }
 
+/** Discord takes at most 2,000 characters a message. */
+const DISCORD_MAX = 2000;
+/**
+ * The body for an address: Slack `{ text }`, Discord `{ content }` with no mention allowed to ping (`allowed_mentions`), each
+ * "<bot> · <routine>: <text>" (the text masked and labelled as for any address); else Trace's own JSON.
+ */
+export function bodyFor(url: string, payload: WebhookPayload): string {
+  const shape = webhookShape(url); if (shape === 'trace') return JSON.stringify(payload);
+  const line = `${payload.bot.name} · ${payload.routine.name}: ${payload.text}`;
+  return JSON.stringify(shape === 'slack' ? { text: line } : { content: line.length > DISCORD_MAX ? `${line.slice(0, DISCORD_MAX - 1)}…` : line, allowed_mentions: { parse: [] } });
+}
+
 export type SendResult = { ok: true; status: number; tries: number } | { ok: false; error: string; tries: number; status?: number };
 export interface SendOptions { lookup?: Lookup; timeoutMs?: number; tries?: number; backoff?: readonly number[]; now?: () => number; tailnet?: Tailnet }
 export const SEND_TIMEOUT_MS = 10_000; export const SEND_TRIES = 3; export const SEND_BACKOFF: readonly number[] = [1_000, 4_000];
@@ -129,7 +141,7 @@ function attempt(url: URL, to: { address: string; family: number }, headers: Rec
  */
 export async function sendWebhook(destination: { url: string; local: boolean }, payload: WebhookPayload, secret: string, options: SendOptions = {}): Promise<SendResult> {
   const tries = options.tries ?? SEND_TRIES; const backoff = options.backoff ?? SEND_BACKOFF; const now = options.now ?? Date.now;
-  const body = JSON.stringify(payload); const delivery = randomUUID(); let last: SendResult = { ok: false, error: 'it was not sent', tries: 0 };
+  const body = bodyFor(destination.url, payload); const delivery = randomUUID(); let last: SendResult = { ok: false, error: 'it was not sent', tries: 0 };
   for (let attemptNo = 1; attemptNo <= tries; attemptNo++) {
     let url: URL; let addresses: { address: string; family: number }[];
     try { url = checkUrl(destination.url, destination.local); addresses = await resolveAddresses(url, destination.local, options.lookup, options.tailnet); }

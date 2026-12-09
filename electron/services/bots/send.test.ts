@@ -6,7 +6,8 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { WebhookPayload } from '../../../shared/bot-webhook';
 import { maskedUrl } from '../../../shared/bot-webhook';
-import { addressKind, checkUrl, resolveAddresses, sendWebhook, WebhookSecrets } from './send';
+import { webhookShape } from '../../../shared/bot-webhook';
+import { addressKind, bodyFor, checkUrl, resolveAddresses, sendWebhook, WebhookSecrets } from './send';
 import { signatureMatches } from './webhook';
 import { allowed } from '../workbench/backups';
 
@@ -126,6 +127,17 @@ describe('a web address as Trace shows it', () => {
   it('is its origin and a masked path, never the path or query', () => {
     expect(maskedUrl('https://hooks.slack.com/services/T1/B2/XYZ')).toBe('https://hooks.slack.com/…/•••'); expect(maskedUrl('https://discord.com/api/webhooks/1/abc')).toBe('https://discord.com/…/•••');
     expect(maskedUrl('https://example.com/?key=1')).toBe('https://example.com/…/•••'); expect(maskedUrl('https://example.com/')).toBe('https://example.com'); expect(maskedUrl('http://localhost:8080')).toBe('http://localhost:8080'); expect(maskedUrl('nonsense')).toBe('•••');
+  });
+});
+
+describe('Slack and Discord', () => {
+  it('get the text as their own message shape, masked and labelled, and Discord pings no one', () => {
+    const outside = { ...payload, text: 'Deploy broke [redacted] (from a run that read outside text)', untrusted: true };
+    expect(JSON.parse(bodyFor('https://hooks.slack.com/services/T1/B2/X', outside))).toEqual({ text: 'Ops · Morning check: Deploy broke [redacted] (from a run that read outside text)' });
+    expect(JSON.parse(bodyFor('https://discord.com/api/webhooks/1/abc', outside))).toEqual({ content: 'Ops · Morning check: Deploy broke [redacted] (from a run that read outside text)', allowed_mentions: { parse: [] } });
+    expect(JSON.parse(bodyFor('https://discord.com/api/webhooks/1/abc', { ...payload, text: 'x'.repeat(3000) })).content).toHaveLength(2000);
+    expect(JSON.parse(bodyFor('https://example.com/hook', payload))).toEqual(payload);
+    expect(['https://hooks.slack.com/services/a', 'https://discordapp.com/api/webhooks/1/a', 'https://ptb.discord.com/api/webhooks/1/a', 'https://discord.com/…/•••', 'https://discord.com/channels/1', 'http://hooks.slack.com/x', 'https://hooks.slack.com.evil.com/x'].map(webhookShape)).toEqual(['slack', 'discord', 'discord', 'discord', 'trace', 'trace', 'trace']);
   });
 });
 
