@@ -26,20 +26,24 @@ export function lessonInstruction(task = false): string {
 export const LESSON_LINE = /^(?:[-*•]\s+)?(?:\*\*|__)?lesson:(?:\*\*|__)?\s*(.*?)(?:\*\*|__)?\s*$/i;
 /** A `Notify:` line (shared/bot-notify.ts, docs/bots.md section 14): it shares the closing block with the lessons, before or after them. */
 export const NOTIFY_LINE = /^(?:[-*•]\s+)?(?:\*\*|__)?notify:(?:\*\*|__)?\s*(.*?)(?:\*\*|__)?\s*$/i;
+/** A `Handoff:` line (shared/bot-handoff.ts, docs/bots.md section 16): a job for another bot, in the same closing block. */
+export const HANDOFF_LINE = /^(?:[-*•]\s+)?(?:\*\*|__)?handoff:(?:\*\*|__)?\s*(.*?)(?:\*\*|__)?\s*$/i;
+type Closing = 'lesson' | 'notify' | 'handoff';
+const CLOSING_LINES: readonly (readonly [Closing, RegExp])[] = [['lesson', LESSON_LINE], ['notify', NOTIFY_LINE], ['handoff', HANDOFF_LINE]];
 /**
- * A reply's closing block: the `Lesson:` and `Notify:` lines that end it, in order, in either order, blank lines between
- * them passed over (and a task's signal line and blank lines after them), so a line quoted mid-reply never counts.
+ * A reply's closing block: the `Lesson:`, `Notify:` and `Handoff:` lines that end it, in order, in any order, blank lines
+ * between them passed over (and a task's signal line and blank lines after them), so a line quoted mid-reply never counts.
  */
-export function closingBlock(reply: string | null | undefined): { kind: 'lesson' | 'notify'; text: string }[] {
+export function closingBlock(reply: string | null | undefined): { kind: Closing; text: string }[] {
   if (!reply) return [];
   const lines = reply.split(/\r?\n/); let at = lines.length - 1;
   const blank = () => { while (at >= 0 && !lines[at].trim()) at--; };
   blank(); if (at >= 0 && taskSignal(lines[at])) { at--; blank(); }
-  const found: { kind: 'lesson' | 'notify'; text: string }[] = [];
+  const found: { kind: Closing; text: string }[] = [];
   for (; at >= 0; at--) {
     const line = lines[at].trim(); if (!line) continue;
-    const lesson = LESSON_LINE.exec(line); const notify = lesson ? null : NOTIFY_LINE.exec(line); if (!lesson && !notify) break;
-    found.unshift({ kind: lesson ? 'lesson' : 'notify', text: (lesson ?? notify)![1].replace(/\s+/g, ' ').trim() });
+    const hit = CLOSING_LINES.map(([kind, pattern]) => [kind, pattern.exec(line)] as const).find(([, match]) => match); if (!hit) break;
+    found.unshift({ kind: hit[0], text: hit[1]![1].replace(/\s+/g, ' ').trim() });
   }
   return found;
 }

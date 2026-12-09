@@ -1,4 +1,4 @@
-import { closingBlock, LESSON_LINE, NOTIFY_LINE } from './bot-learning';
+import { closingBlock, HANDOFF_LINE, LESSON_LINE, NOTIFY_LINE } from './bot-learning';
 import type { BotRunResult } from './bots';
 import { validZone, zoneOffset } from './cron';
 import { taskSignal } from './task-signal';
@@ -30,9 +30,9 @@ export function parseNotify(reply: string | null | undefined): string | null {
   return said && said.length < MAX_NOTIFY_CHARS ? said : null;
 }
 
-/** A reply as a summary: its words without the closing block's lines and a task's signal line, on one line. */
+/** A reply as a summary: its words without the closing block's lines (Lesson, Notify, Handoff) and a task's signal line, on one line. */
 export function replySummary(reply: string | null | undefined): string {
-  return (reply ?? '').split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !LESSON_LINE.test(line) && !NOTIFY_LINE.test(line) && !taskSignal(line)).join(' ').replace(/\s+/g, ' ').trim();
+  return (reply ?? '').split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !LESSON_LINE.test(line) && !NOTIFY_LINE.test(line) && !HANDOFF_LINE.test(line) && !taskSignal(line)).join(' ').replace(/\s+/g, ' ').trim();
 }
 
 /** How a run ended, as far as telling the person goes. `denied`: an approval was declined; `blocked`: a task's TASK BLOCKED reason. */
