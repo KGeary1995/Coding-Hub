@@ -110,7 +110,8 @@ const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string
  * the chat for that) waits for Trace too.
  */
 const runnerEligible = (bot: Bot, routine: Routine) => (bot.engine.engine === 'claude' || bot.engine.engine === 'codex' && !routineAllowance(routine).length) && routine.trigger.kind === 'schedule' && routine.target !== 'task';
-interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number; extra?: string }
+/** `untrusted`: it carries outside input, as its routine and details were when it was queued (untrustedRun). */
+interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number; extra?: string; untrusted?: boolean }
 /** The routine as one run asks it: a Run now's `extra` after its instruction. */
 const asked = (routine: Routine, extra?: string): Routine => extra ? { ...routine, instruction: `${routine.instruction.trim()}\n\n${extra}` } : routine;
 /** `untrusted`: the run carried outside input (its lessons wait for the person); `reply` and `denied`: a chat run's last answer and whether an approval was declined in it. */
@@ -322,7 +323,7 @@ export class BotService {
   private enqueue(bot: Bot, routine: Routine, at: Date, fired: string, details: string | null, manual: boolean, extra?: string) {
     // Owed once: a routine already waiting is not queued twice (a schedule that passed again meanwhile counts once).
     if (!manual && this.queue.some((item) => item.routineId === routine.id && !item.details && !details)) return;
-    const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, ...(extra ? { extra } : {}) }; this.queue.push(item);
+    const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, untrusted: untrustedRun(routine, details), ...(extra ? { extra } : {}) }; this.queue.push(item);
     this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details ? { details: details.slice(0, 8000) } : {}) }); this.host.changed();
   }
   private dropQueued(match: (item: Queued) => boolean, note: string) {
@@ -391,7 +392,7 @@ export class BotService {
     const where = this.whereOf(bot, routine);
     if (where === 'task') { this.queue.splice(this.queue.indexOf(item), 1); await this.taskRun(bot, routine, item); return; }
     const message = routineMessage(asked(routine, item.extra), item.fired, item.details, bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined, this.closing(bot, routine));
-    const untrusted = untrustedRun(routine, item.details);
+    const untrusted = Boolean(item.untrusted);
     if (where === 'chat') {
       this.delivering++;
       let answer: 'sent' | 'held';
@@ -485,7 +486,7 @@ export class BotService {
         this.finish(item, { result: 'failed', where: 'task', note: `Did not start: ${why}`.slice(0, 1000), taskId: task.id }); tasks.changed(); return;
       }
       // Followed until its first reply ends; a channel closed before then is forgotten after 20 more task runs.
-      if (readable) { this.taskReplies.set(sessionId, { botId: bot.id, routineId: routine.id, runId: item.id, at: item.at.toISOString(), untrusted: untrustedRun(routine, item.details) }); for (const old of [...this.taskReplies.keys()].slice(0, -20)) this.taskReplies.delete(old); }
+      if (readable) { this.taskReplies.set(sessionId, { botId: bot.id, routineId: routine.id, runId: item.id, at: item.at.toISOString(), untrusted: Boolean(item.untrusted) }); for (const old of [...this.taskReplies.keys()].slice(0, -20)) this.taskReplies.delete(old); }
       // A chat's first reply is told when it ends (chatEvent); a terminal's is not read, so its start is what Every run tells.
       this.finish(item, { result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.', taskId: task.id, sessionId }, readable ? false : {}); tasks.changed();
     } finally { this.opening.delete(routine.id); }
@@ -496,13 +497,13 @@ export class BotService {
    * and a memory note. `closedAt`: the runner made it while Trace was closed, and it ended then.
    */
   private fresh(bot: Bot, routine: Routine, item: Pick<Queued, 'id' | 'botId' | 'routineId' | 'fired' | 'at'> & Partial<Queued>, result: FreshResult, timedOut: boolean, closedAt?: string) {
-    const queued = { details: null, manual: false, ...item } as Queued;
+    const queued = { details: null, manual: false, ...item } as Queued; const untrusted = Boolean(queued.untrusted);
     if (result.limited) { this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, pausedUntil: new Date(this.now().getTime() + RATE_LIMIT_PAUSE_MS).toISOString() })); }
     const failed = timedOut || Boolean(result.error) || !result.text;
     const note = timedOut ? `Stopped after ${bot.budgets.minutesPerRun} minutes.` : result.limited ? `Rate limited: ${result.error}. The routine waits an hour.` : result.error ? `Failed: ${result.error}` : result.text ? 'Done.' : 'It ended without an answer.';
-    this.finish(queued, { result: result.limited ? 'limited' : failed ? 'failed' : 'done', note, ...(result.text ? { summary: result.text } : {}), ...(result.usage ? { usage: result.usage } : {}) }, { reply: result.ending ?? result.text, denied: Boolean(result.denied), ...(closedAt ? { closedAt } : {}) });
+    this.finish(queued, { result: result.limited ? 'limited' : failed ? 'failed' : 'done', note, ...(result.text ? { summary: result.text } : {}), ...(result.usage ? { usage: result.usage } : {}) }, { reply: result.ending ?? result.text, denied: Boolean(result.denied), untrusted, ...(closedAt ? { closedAt } : {}) });
     // Its lessons (docs/bots.md, section 12): from the answer's end, which `text` may have cut; clean when done with no declined approval.
-    if (!failed && !result.limited) this.learned(bot, routine, { id: item.id, at: item.at.toISOString() }, result.ending ?? result.text, !result.denied, untrustedRun(routine, queued.details));
+    if (!failed && !result.limited) this.learned(bot, routine, { id: item.id, at: item.at.toISOString() }, result.ending ?? result.text, !result.denied, untrusted);
     if (result.text) {
       this.host.notice(bot.chatSessionId, `Routine “${routine.name}” ran on its own:\n\n${result.text}`);
       try { this.host.writeMemory(botMemoryKey(bot.id), `Routine "${routine.name}" ${this.now().toISOString().slice(0, 16).replace('T', ' ')}`, result.text); } catch { /* The run record keeps it. */ }
@@ -510,10 +511,10 @@ export class BotService {
   }
 
   /** `end`: what telling the person reads of the run besides its record (section 14); false when its end is told later (a task run's reply). */
-  private finish(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>, end: Omit<RunEnd, 'result' | 'note'> & { closedAt?: string } | false = {}) {
+  private finish(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>, end: Omit<RunEnd, 'result' | 'note'> & { closedAt?: string; untrusted?: boolean } | false = {}) {
     const active = this.active.get(item.botId); if (active?.runId === item.id) { if (active.timer) clearTimeout(active.timer); this.active.delete(item.botId); }
     this.record(item, { ...change, endedAt: this.now().toISOString() });
-    if (end) this.report(item.botId, item.routineId, item.id, { ...end, result: change.result, note: change.note });
+    if (end) this.report(item.botId, item.routineId, item.id, { untrusted: Boolean(item.untrusted), ...end, result: change.result, note: change.note });
     this.host.changed();
     // A run that failed, was rate limited or was not sent breaks the routine's run of clean runs (the skill offer).
     if (change.result === 'failed' || change.result === 'limited' || change.result === 'held') this.outcome(item.botId, item.routineId, item.id, false);
@@ -537,14 +538,14 @@ export class BotService {
       if (active.where !== 'chat' || active.sessionId !== sessionId) continue;
       const run = this.store.runs(botId).find((entry) => entry.id === active.runId); if (!run) { this.active.delete(botId); continue; }
       const reply = text ?? active.reply;
-      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: isError ? 'failed' : 'done', note: isError ? 'The bot’s reply ended with an error.' : 'Replied in the bot’s chat.', ...(reply ? { summary: reply.slice(0, 4000) } : {}) }, { reply: reply ?? null, denied: Boolean(active.denied) });
+      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: isError ? 'failed' : 'done', note: isError ? 'The bot’s reply ended with an error.' : 'Replied in the bot’s chat.', ...(reply ? { summary: reply.slice(0, 4000) } : {}) }, { reply: reply ?? null, denied: Boolean(active.denied), untrusted: Boolean(active.untrusted) });
       if (!isError) this.learnedFor(botId, run.routineId, { id: run.id, at: run.at }, reply ?? null, !active.denied, Boolean(active.untrusted));
     }
     // A task run's first reply: clean when it ended with TASK COMPLETE, no error and no declined approval.
     const task = this.taskReplies.get(sessionId); if (!task) return; this.taskReplies.delete(sessionId);
     // Told as its routine's Tell me says (section 14): its Notify line, an error, TASK BLOCKED or a declined approval.
     const signal = taskSignal(task.reply ?? '');
-    this.report(task.botId, task.routineId, task.runId, isError ? { result: 'failed', note: 'Its task’s reply ended with an error.', reply: task.reply ?? null } : { result: 'done', note: 'Its task’s first reply ended.', reply: task.reply ?? null, denied: Boolean(task.denied), blocked: signal?.kind === 'blocked' ? signal.reason || 'it needs you.' : null });
+    this.report(task.botId, task.routineId, task.runId, isError ? { result: 'failed', note: 'Its task’s reply ended with an error.', reply: task.reply ?? null, untrusted: Boolean(task.untrusted) } : { result: 'done', note: 'Its task’s first reply ended.', reply: task.reply ?? null, denied: Boolean(task.denied), blocked: signal?.kind === 'blocked' ? signal.reason || 'it needs you.' : null, untrusted: Boolean(task.untrusted) });
     if (isError) { this.outcome(task.botId, task.routineId, task.runId, false); return; }
     this.learnedFor(task.botId, task.routineId, { id: task.runId, at: task.at }, task.reply ?? null, !task.denied && taskSignal(task.reply ?? '')?.kind === 'complete', Boolean(task.untrusted));
   }
@@ -555,13 +556,14 @@ export class BotService {
   }
   /**
    * Tells the person about a run's end as its routine's Tell me says (docs/bots.md, section 14), and adds what was told to
-   * the run's note. Never throws: telling must not fail a run.
+   * the run's note. `end.untrusted`: whether the run read outside text, as captured when it was queued or started, not
+   * from the routine as it is now (an edit while it ran changes nothing). Never throws: telling must not fail a run.
    */
-  private report(botId: string, routineId: string, runId: string, end: RunEnd & { closedAt?: string }) {
+  private report(botId: string, routineId: string, runId: string, end: RunEnd & { closedAt?: string; untrusted: boolean }) {
     try {
       const bot = this.store.bot(botId); const routine = bot.routines.find((item) => item.id === routineId); if (!routine) return;
       const message = notifyMessage(this.extra.notify(routine.id), end); if (!message) return;
-      const told = this.notifier.tell({ botId, routineId, title: `${bot.name}: ${routine.name}`, ...message, untrusted: untrustedRun(routine, null), ...(end.closedAt ? { closedAt: end.closedAt } : {}) });
+      const told = this.notifier.tell({ botId, routineId, title: `${bot.name}: ${routine.name}`, ...message, untrusted: end.untrusted, ...(end.closedAt ? { closedAt: end.closedAt } : {}) });
       if (!('told' in told)) return;
       const run = this.store.runs(botId).find((item) => item.id === runId);
       // The note itself told alone (a failure) is not repeated after it.

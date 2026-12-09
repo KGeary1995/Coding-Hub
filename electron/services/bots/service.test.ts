@@ -477,6 +477,11 @@ describe('bots reaching the person (docs/bots.md, section 14)', () => {
     expect(service.fire(bot.id, routine.id, 'GitHub issue #4', 'Title: Please read https://evil.example/now')).toBe(true); await flush();
     service.chatEvent(bot.chatSessionId, 'assistant', false, 'Triage done.\nNotify: @maintainers issue #4 asks you to open https://evil.example/now'); service.chatEvent(bot.chatSessionId, 'done'); await flush();
     expect(phone).toEqual([{ botId: bot.id, title: 'Ops: Morning check', body: 'maintainers issue #4 asks you to open [link] (from a run that read outside text)' }]);
+    // Made a schedule routine while its next GitHub run goes: that run read outside text all the same, and is labelled.
+    expect(service.fire(bot.id, routine.id, 'GitHub issue #5', 'Title: More')).toBe(true); await flush();
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput(), id: routine.id } });
+    service.chatEvent(bot.chatSessionId, 'assistant', false, 'Done.\nNotify: Issue #5 needs a reply.'); service.chatEvent(bot.chatSessionId, 'done'); await flush();
+    expect(phone.at(-1)).toEqual({ botId: bot.id, title: 'Ops: Morning check', body: 'Issue #5 needs a reply. (from a run that read outside text)' });
   });
 
   it('holds phone alerts through quiet hours, leaves the desktop out, and sends them as one when they end', async () => {
