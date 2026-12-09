@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { claudeOwnSettings, codexOwnConfig, MAX_SKILLS, withClaudeOwn, withCodexOwn } from './isolate';
+import { claudeOwnSettings, codexOwnConfig, commandLineLength, MAX_SKILLS, withClaudeOwn, withCodexOwn } from './isolate';
 import { BotExtra } from './extra';
 
 const roots: string[] = [];
@@ -49,8 +49,30 @@ describe('a bot keeps to its own skills and apps', () => {
 
   it('refuses a Codex command longer than Windows takes, with why, and leaves other systems alone', () => {
     const values = [`skills.config=[${Array.from({ length: 500 }, (_, at) => `{path="C:\\\\Users\\\\me\\\\.agents\\\\skills\\\\skill-${at}\\\\SKILL.md",enabled=false}`).join(',')}]`];
-    expect(() => withCodexOwn(['exec', '-'], values, 'win32')).toThrow(/over the 30,000 Windows allows \(it turns off 500 skills/);
+    expect(() => withCodexOwn(['exec', '-'], values, 'win32')).toThrow(/over the 32,000 Windows allows \(it turns off 500 skills one by one/);
     expect(withCodexOwn(['exec', '-'], values, 'darwin')).toHaveLength(4); expect(withCodexOwn(['exec', '-'], ['a=1'], 'win32')).toHaveLength(4);
+    // 350 of them fit: only quotes and the backslashes before them are escaped, not every backslash.
+    expect(withCodexOwn(['exec', '-'], [`skills.config=[${Array.from({ length: 350 }, (_, at) => `{path="C:\\\\Users\\\\me\\\\.agents\\\\skills\\\\skill-${at}\\\\SKILL.md",enabled=false}`).join(',')}]`], 'win32')).toHaveLength(4);
+    // A launch that starts the channel tools keeps them; a stray entry of that name is turned off otherwise.
+    expect(withCodexOwn(['app-server', '--config', 'mcp_servers.trace-channels.command="x"'], ['mcp_servers.trace-channels.enabled=false', 'a=1'])).toEqual(['app-server', '--config', 'mcp_servers.trace-channels.command="x"', '--config', 'a=1']);
+  });
+
+  it('leaves node_modules and dot-folders out of the Codex skill walk', () => {
+    const home = temp(); const folder = temp(); const skills = path.join(home, '.agents', 'skills');
+    write(path.join(skills, 'real', 'SKILL.md'), 'x'); write(path.join(skills, 'tool', 'node_modules', 'dep', 'SKILL.md'), 'x'); write(path.join(skills, '.git', 'x', 'SKILL.md'), 'x');
+    const config = codexOwnConfig(folder, home, path.join(home, '.codex')).find((value) => value.startsWith('skills.config='))!;
+    expect(config.match(/\{path=/g)).toHaveLength(1); expect(config).toContain('real');
+  });
+
+  it('measures a Windows command line as it is quoted there', () => {
+    expect(commandLineLength(['abc'])).toBe(6); expect(commandLineLength(['a"b'])).toBe(7); expect(commandLineLength(['C:\\a\\b'])).toBe(9);
+    expect(commandLineLength(['a\\"b'])).toBe(9); expect(commandLineLength(['dir\\'])).toBe(8);
+  });
+
+  it('refuses a Claude Code command longer than Windows takes, with why', () => {
+    const skillOverrides = Object.fromEntries(Array.from({ length: 1500 }, (_, at) => [`a-rather-long-skill-name-${at}`, 'off']));
+    expect(() => withClaudeOwn(['-p'], { skillOverrides }, all, true, 'win32')).toThrow(/over the 32,000 Windows allows \(it turns off 1500 skills by name/);
+    expect(withClaudeOwn(['-p'], { skillOverrides }, all, true, 'darwin')).toContain('--strict-mcp-config');
   });
 
   it('never runs half kept to its own: linked skill folders are found, and too many skills, an unreadable or oversized settings file refuse the run', () => {

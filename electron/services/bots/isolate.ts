@@ -20,8 +20,23 @@ const codexHome = () => process.env.CODEX_HOME ?? path.join(os.homedir(), '.code
  * with why rather than started half kept to its own (a skill or plugin not turned off would still load).
  */
 export const MAX_SKILLS = 2000; const MAX_SETTINGS_BYTES = 16 * 1024 * 1024;
-/** Windows' command line holds 32,767 characters; a Codex bot's own-only values are refused before this many. */
-export const MAX_COMMAND_LINE = 30_000;
+/**
+ * Windows' command line holds 32,767 characters with the program's path: a bot's run whose arguments would pass this many
+ * is refused (the margin is for the program, which can be a long path, and the spaces between arguments).
+ */
+export const MAX_COMMAND_LINE = 32_000;
+/**
+ * How long arguments are on a Windows command line, as they are quoted there: each in quotes with a space, a quote escaped
+ * with a backslash, and the backslashes just before a quote (or before the closing quote) doubled. Other backslashes stay.
+ */
+export function commandLineLength(args: readonly string[]): number {
+  return args.reduce((sum, arg) => { let escapes = 0; for (const match of arg.matchAll(/(\\*)("|$)/g)) escapes += match[1].length + (match[2] ? 1 : 0); return sum + arg.length + 3 + escapes; }, 0);
+}
+/** Refuses (on Windows) arguments a command line cannot hold, with what makes them long and what to do. */
+function fitCommandLine(args: string[], why: string, platform: NodeJS.Platform) {
+  const length = commandLineLength(args);
+  if (platform === 'win32' && length > MAX_COMMAND_LINE) throw new HubError('BOT_ISOLATION', `This bot's command would be ${length.toLocaleString('en-US')} characters, over the ${MAX_COMMAND_LINE.toLocaleString('en-US')} Windows allows (${why}, and its instructions go with it). Remove skills you do not use, shorten its instructions, or ${SWITCH}.`);
+}
 const SWITCH = 'turn on Use my Claude.ai connectors and plugins too in the bot’s settings';
 
 /**
@@ -45,7 +60,8 @@ function skillFiles(root: string, depth: number, found: string[] = [], seen = ne
   for (const name of names) {
     const file = path.join(root, name);
     if (name === 'SKILL.md') { try { if (fs.statSync(file).isFile()) found.push(file); } catch { /* A broken link. */ } }
-    else if (depth > 0 && isFolder(file)) skillFiles(file, depth - 1, found, seen);
+    // A package's node_modules and dot-folders (.git, .system: bundled skills, turned off whole) hold no skill to list.
+    else if (depth > 0 && name !== 'node_modules' && !name.startsWith('.') && isFolder(file)) skillFiles(file, depth - 1, found, seen);
     if (found.length > MAX_SKILLS) throw tooMany(root);
   }
   return found;
@@ -86,7 +102,12 @@ export function claudeOwnSettings(folder: string, home = claudeHome()): Record<s
  * it /compact. New flags go before `--mcp-config`, which takes a list and must stay last. A CLI that does not advertise a
  * flag runs without it.
  */
-export function withClaudeOwn(args: string[], settings: Record<string, unknown>, info: Pick<EngineInfo, 'supportsSettings' | 'supportsStrictMcpConfig' | 'supportsDisableSlashCommands'>, oneShot: boolean): string[] {
+export function withClaudeOwn(args: string[], settings: Record<string, unknown>, info: Pick<EngineInfo, 'supportsSettings' | 'supportsStrictMcpConfig' | 'supportsDisableSlashCommands'>, oneShot: boolean, platform: NodeJS.Platform = process.platform): string[] {
+  const next = joinClaudeOwn(args, settings, info, oneShot);
+  fitCommandLine(next, `it turns off ${Object.keys(object(settings.skillOverrides)).length} skills by name`, platform);
+  return next;
+}
+function joinClaudeOwn(args: string[], settings: Record<string, unknown>, info: Pick<EngineInfo, 'supportsSettings' | 'supportsStrictMcpConfig' | 'supportsDisableSlashCommands'>, oneShot: boolean): string[] {
   const next = [...args]; const added: string[] = [];
   if (info.supportsStrictMcpConfig && !next.includes('--strict-mcp-config')) added.push('--strict-mcp-config');
   if (oneShot && info.supportsDisableSlashCommands && !next.includes('--disable-slash-commands')) added.push('--disable-slash-commands');
@@ -106,8 +127,8 @@ export function withClaudeOwn(args: string[], settings: Record<string, unknown>,
  * each MCP server of `~/.codex/config.toml` and the project's `.codex/config.toml` turned off but Trace's, and every
  * skill turned off (`skills.config` entries by SKILL.md path, `skills.bundled.enabled=false`) in the person's
  * `~/.agents/skills` and `~/.codex/skills` (Claude.ai's synced skills are copied under `~/.agents/skills/synced`) and the
- * project's `.agents/skills`. Trace's own shared memory entry (one Trace wrote: `written`) stays; `trace-channels` stays too,
- * since a launch that has the channel tools sets that entry's program itself. A server whose name a dotted path cannot
+ * project's `.agents/skills`. Trace's own shared memory entry (one Trace wrote: `written`) stays; a `trace-channels` entry is
+ * not Trace's (Trace never writes one) and is turned off unless the launch starts its own. A server whose name a dotted path cannot
  * name (a dot in it) refuses the run rather than leave it on.
  */
 export function codexOwnConfig(folder: string, home = os.homedir(), codex = codexHome()): string[] {
@@ -115,7 +136,8 @@ export function codexOwnConfig(folder: string, home = os.homedir(), codex = code
   const servers = new Map<string, unknown>();
   for (const file of [path.join(codex, 'config.toml'), path.join(folder, '.codex', 'config.toml')]) for (const [name, entry] of Object.entries(object(settingsOf(file).mcp_servers))) servers.set(name, entry);
   for (const [name, entry] of servers) {
-    if (name === 'trace-channels' || name === 'coding-hub-memory' && written(entry)) continue;
+    // Trace writes no trace-channels entry into a config file: one there is not Trace's (withCodexOwn keeps the launch's own).
+    if (name === 'coding-hub-memory' && written(entry)) continue;
     if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new HubError('BOT_ISOLATION', `Codex's MCP server "${name.slice(0, 60)}" has a name Trace cannot turn off for a bot. Rename it in config.toml, or ${SWITCH}.`);
     values.push(`mcp_servers.${name}.enabled=false`);
   }
@@ -132,8 +154,9 @@ export function codexOwnConfig(folder: string, home = os.homedir(), codex = code
 export function withCodexOwn(args: string[], values: string[], platform: NodeJS.Platform = process.platform): string[] {
   const added = values.flatMap((value) => ['--config', value]); const next = [...args];
   next.splice(next.at(-1) === '-' ? next.length - 1 : next.length, 0, ...added);
-  const length = next.reduce((sum, arg) => sum + arg.length + 3 + (arg.match(/["\\]/g)?.length ?? 0), 0);
+  // A launch that starts Trace's channel tools itself keeps them: a stray entry of that name is turned off only otherwise.
+  if (next.some((arg) => arg.startsWith('mcp_servers.trace-channels.command='))) { const at = next.indexOf('mcp_servers.trace-channels.enabled=false'); if (at > 0) next.splice(at - 1, 2); }
   const skills = values.find((value) => value.startsWith('skills.config='))?.match(/\{path=/g)?.length ?? 0;
-  if (platform === 'win32' && length > MAX_COMMAND_LINE) throw new HubError('BOT_ISOLATION', `This Codex bot's command would be ${length.toLocaleString('en-US')} characters, over the ${MAX_COMMAND_LINE.toLocaleString('en-US')} Windows allows (it turns off ${skills} skills one by one, and its instructions go with it). Remove skills you do not use from ~/.agents/skills, shorten its instructions, or ${SWITCH}.`);
+  fitCommandLine(next, `it turns off ${skills} skills one by one, by path`, platform);
   return next;
 }
