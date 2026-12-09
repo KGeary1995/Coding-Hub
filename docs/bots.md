@@ -1210,8 +1210,8 @@ neither address nor secret), and never logged.
 ### 17.6 Send a test
 
 Once an address is saved, **Send a test** (`bot-webhook-test`) posts `{ type: 'test', runId: null, text: 'A test from Trace:
-…' }` to it (a routine's own, or the bot's it uses), through the same checks, signature and tries, but no dedupe or cap,
-and says what came back ("Sent: it answered HTTP 200.", or why not).
+…' }` to it (a routine's own, or the bot's it uses), through the same checks, signature and tries, but no dedupe or hourly results cap; at most one
+each 5 seconds and 20 an hour per address (`testLimit`, in memory), and says what came back ("Sent: it answered HTTP 200.", or why not).
 
 ### 17.7 Not tried
 

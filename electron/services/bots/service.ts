@@ -130,6 +130,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
 type LearningRequest = Extract<z.infer<typeof botRequestSchema>, { action: `bot-learning${string}` | `bot-skill-${string}` }>;
 const learningRequest = (request: z.infer<typeof botRequestSchema>): request is LearningRequest => request.action.startsWith('bot-learning') || request.action.startsWith('bot-skill-');
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
+export const TEST_GAP_MS = 5_000; export const TESTS_PER_HOUR = 20; const TEST_HOUR_MS = 3_600_000;
 const shownHook = (hook: WebhookDestination): WebhookView => ({ shown: hook.url ? maskedUrl(hook.url) : hook.shown, send: hook.send, local: hook.local });
 const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string().max(200), z.number());
 
@@ -424,6 +425,15 @@ export class BotService {
       if (said) { try { this.appendNote(bot.id, runId, said); this.host.changed(); } catch { /* The run record keeps how it ended. */ } }
     }, () => {});
   }
+  /** Each address's tests in the last hour (in memory). */
+  private tests = new Map<string, number[]>();
+  /** Why a test to an address must wait (one each 5 s, 20 an hour), or null, counting this one. */
+  private testLimit(id: string): string | null {
+    const now = this.now().getTime(); const recent = (this.tests.get(id) ?? []).filter((at) => now - at < TEST_HOUR_MS);
+    if (recent.length && now - recent.at(-1)! < TEST_GAP_MS) return 'Not sent: wait a few seconds before the next test.';
+    if (recent.length >= TESTS_PER_HOUR) return `Not sent: ${TESTS_PER_HOUR} tests an hour to one address at most. Try again later.`;
+    this.tests.set(id, [...recent, now]); return null;
+  }
   /** How a request is sent from here: http to a Tailscale address only when it is in this computer's tailnet. */
   private sendOptions() { const tailnet = this.host.tailnet; return tailnet ? { tailnet: () => tailnet.call(this.host) } : {}; }
   /** A saved destination's address as the window shows it (masked). */
@@ -509,6 +519,8 @@ export class BotService {
       const hook = request.action === 'bot-webhook-test' && routine ? this.extra.webhookFor(routine.id, bot.id) : this.extra.webhook(owner);
       if (!hook) throw new HubError('WEBHOOK_MISSING', 'Save a web address first.');
       if (request.action === 'bot-webhook-secret') return { ...this.data(), sendSecret: { secret: this.secrets.create(hook.id), url: shownHook(hook).shown } };
+      // At most one test each 5 seconds and 20 an hour per address: a test is the person's, but it goes out to the internet.
+      const waited = this.testLimit(hook.id); if (waited) return { ...this.data(), test: { ok: false, text: waited } };
       const secret = this.secrets.secret(hook.id); if (!secret) return { ...this.data(), test: { ok: false, text: 'Not sent: its signing secret could not be read on this computer. Make a new secret.' } };
       const payload: WebhookPayload = { type: 'test', bot: { id: bot.id, name: bot.name }, routine: routine ? { id: routine.id, name: routine.name } : { id: bot.id, name: 'All its routines' }, runId: null, result: 'done', at: this.now().toISOString(), text: `A test from Trace: this address gets ${bot.name}’s results.`, untrusted: false };
       const url = this.addressOf(hook); if (!url) return { ...this.data(), test: { ok: false, text: 'Not sent: its address could not be read on this computer. Replace it.' } };

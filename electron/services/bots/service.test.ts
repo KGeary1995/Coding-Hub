@@ -808,8 +808,13 @@ describe('sending results to a web address', () => {
     await save('https://192.168.1.9/x', true);
     const tested = await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }) as BotSaved; expect(tested.test).toEqual({ ok: true, text: 'Sent: it answered HTTP 200.' });
     expect(env.sent[0].payload).toMatchObject({ type: 'test', runId: null, text: 'A test from Trace: this address gets Renamed’s results.' });
-    env.answer({ ok: false, error: 'nothing answered at that address', tries: 3 });
+    // One test each 5 seconds, 20 an hour, per address.
+    expect((await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }) as BotSaved).test).toEqual({ ok: false, text: 'Not sent: wait a few seconds before the next test.' }); expect(env.sent).toHaveLength(1);
+    env.clock.now = new Date(env.clock.now.getTime() + 5_000); env.answer({ ok: false, error: 'nothing answered at that address', tries: 3 });
     expect((await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }) as BotSaved).test).toEqual({ ok: false, text: 'Not sent: nothing answered at that address (3 tries).' });
+    for (let index = 0; index < 18; index++) { env.clock.now = new Date(env.clock.now.getTime() + 5_000); await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }); }
+    env.clock.now = new Date(env.clock.now.getTime() + 5_000); expect((await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }) as BotSaved).test!.text).toMatch(/20 tests an hour/); expect(env.sent).toHaveLength(20);
+    env.clock.now = new Date(env.clock.now.getTime() + 3_600_000); expect((await env.service.execute({ action: 'bot-webhook-test', botId: bot.id }) as BotSaved).test!.text).toMatch(/^Not sent: nothing answered/);
     await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Renamed' }), id: bot.id }, webhook: null }); expect(env.service.data().bots[0].webhook).toBeUndefined();
     // Without the system's encryption no secret can be kept, so no address is taken.
     const plain = setup(); const other = (await plain.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
