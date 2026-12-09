@@ -144,8 +144,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // Find a setting keeps the sections that hold a match, with how many, and marks them; Enter goes to the first match
     // (crash diagnostics: its summary, which opens it). Escape clears the field. Agent setup's pages are found too.
     const find = page.getByLabel('Find a setting', { exact: true }); await find.fill('theme');
-    assert.deepEqual(await page.locator('#settings-sections .tr-settings-name').allTextContents(), ['Appearance and keyboard']);
-    assert.equal(await page.locator('#settings-sections .ui-count').textContent(), '3'); await page.locator('.tr-hit').first().waitFor();
+    // Tools' items are searched too (a skill or server whose name or description says "theme" may list Tools as well).
+    const matched = await page.locator('#settings-sections .tr-settings-name').allTextContents(); assert.ok(matched.includes('Appearance and keyboard') && matched.every((name) => ['Appearance and keyboard', 'Tools'].includes(name)), matched.join(', '));
+    assert.equal(await page.locator('#settings-sections .tr-settings-link').filter({ hasText: 'Appearance and keyboard' }).locator('.ui-count').textContent(), '3'); await page.locator('.tr-hit').first().waitFor();
     await page.keyboard.press('Escape'); assert.equal(await find.inputValue(), ''); assert.equal(await page.locator('#settings-sections .tr-settings-name').count(), 11);
     await find.fill('connectors'); await page.locator('#settings-section-title').filter({ hasText: /^Tools$/ }).waitFor();
     await find.fill('crash diagnostics'); await page.locator('#settings-section-title').filter({ hasText: /^Updates and support$/ }).waitFor(); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
