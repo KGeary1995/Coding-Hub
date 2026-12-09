@@ -909,14 +909,42 @@ settings, the sign-in (`--bare` reads only `ANTHROPIC_API_KEY`), `CLAUDE.md`, or
 Not kept out: `~/.claude/agents` (subagents) and `~/.claude/commands` in a chat, and Claude Code's own built-in plugins
 (`cc-plugin-*@builtin`, part of Claude Code).
 
+**Shared memory stays.** `--strict-mcp-config` also drops the project's `.mcp.json`, where a project may start Trace's
+memory server itself (Trace then leaves out its own). A bot kept to its own therefore always gets Trace's own memory
+`--mcp-config` file (with the project's entry's arguments when Trace wrote that entry, so its key; Trace's otherwise:
+`AutoMemory.prepare`'s `ownOnly`). Its runs on their own and the runner's, which had no `--mcp-config` before, get a kept
+file, `bots/<id>/memory.mcp.json` (the bot's key for its own folder, else the project's), as the last `--mcp-config`
+(`AutoMemory.botServer`). With the switch on, a run on its own gets it only when the project does not start the server.
+
+**Fails closed** (`isolate.ts`): settings files are read as the CLI reads them, links followed (not with the editor's
+`readConfig`, which refuses links and files over 2 MiB); not valid JSON or TOML is nothing, as for the CLI; one that cannot
+be read, or is over 16 MB, refuses the run with why. Linked or junctioned skill folders count. More than 2,000 skills to
+turn off refuses the run with what to do (remove skills, or turn on the switch); so does a Codex server whose name has a
+dot, and a Codex command over 30,000 characters on Windows (its 32,767 limit; skills are turned off one by one, by path).
+A run is never started half kept to its own.
+
+**When the switch or the account changes:** saving it stops the bot's chat if it runs (it starts again on the new ones),
+and the runner's spawns are sealed again. A chat the runner kept while Trace was closed carries a stamp of how it was set
+up (`launchStamp`: switch and account); one with another stamp (set up before a change, or before this release) is
+stopped and started again rather than taken up. A **side chat** copied from a bot chat (found by its conversation among
+the running runs and saved channels) is kept to the bot's own too; it gets no memory or channel tools, as any side
+chat.
+
+**Older Trace on this computer:** a Trace before this one drops the `bots` key of `bots-extra.json` when it reads the file
+(unknown top-level keys are dropped) and does not keep bots to their own; if it writes the file (a Tell me choice or quiet
+hours saved), each bot's switch and account are lost: switches off, accounts Default. Back on this Trace, a bot then uses
+only its own and the default login until they are set again.
+
 ### 15.2 Codex, Hermes, Gemini CLI, task channels
 
 **Codex** (checked against codex-cli 0.174.0: `codex --help`, `codex features list`, the skills documentation, then
 live): `--config features.apps=false`, `features.plugins=false`, `features.remote_plugin=false` (`--disable <feature>`
 is "Equivalent to `-c features.<name>=false`"); `mcp_servers.<name>.enabled=false` for each server in
-`~/.codex/config.toml` and the project's `.codex/config.toml` except Trace's `coding-hub-memory` and `trace-channels`
-(a name with a dot is left as it is: a dotted path cannot name it); `skills.config=[{path=<SKILL.md>,enabled=false},…]`
-for every SKILL.md under `~/.agents/skills`, `~/.codex/skills` and the project's `.agents/skills` (up to 300); and
+`~/.codex/config.toml` and the project's `.codex/config.toml` except Trace's: `coding-hub-memory` only when Trace wrote the
+entry (`written`: its own program and memory-server.js; one by that name that Trace did not write is turned off), and
+`trace-channels`, whose program a launch with the channel tools sets itself (a name with a dot refuses the run);
+`skills.config=[{path=<SKILL.md>,enabled=false},…]` for every SKILL.md under `~/.agents/skills`, `~/.codex/skills` and
+the project's `.agents/skills` (up to 2,000, six folders deep, links followed); and
 `skills.bundled.enabled=false`. Added before a closing `-` (`withCodexOwn`). `--ignore-user-config` was rejected: it
 also drops shared memory, the model and the person's sandbox settings.
 
@@ -949,6 +977,16 @@ tokens. A real bot chat or runner run from the app was not tried.
 
 ### 15.4 Settings → Tools by source
 
+The page (from this release): **What your agents can use** first, one panel with one **Project context**, **Refresh**
+and **Add server** (there with no servers too); then **Trace plugins**, its own card (add-ons for Trace, which the agents
+do not load); then VS Code and event hooks. Each source group holds that source's MCP servers, skills, plugins (a
+plugin's skills under it), instructions and hooks, each with a kind badge (MCP server, Skill, Plugin, Instructions, Hook)
+and a source badge, and its account's connectors line once. Choosing an item opens the inspector beside the list on a wide
+page and right under the item on a narrow one (one column at 1366 × 768 at 150%); a file's text is read when it is chosen
+(`inventory` with `previews: false`, then `extension-preview`), a plugin.json's inlined servers with env and header
+values, keys in arguments and address queries redacted. The bot pickers ask for the text, as they copy it in. A server
+counts as Added in Trace only when Trace wrote it. Each config file is read once per inventory.
+
 The inventory (`ConfigService.inventory`, `electron/services/hub/config.ts`) gives each server and extension its group
 (`origin`, `shared/tool-sources.ts`), each SKILL.md and plugin.json its description, a plugin's skills their plugin
 (`parent`) and a plugin its MCP servers' names (`note`). It now also reads the Claude.ai skills (`~/.claude/skills/synced/<account>/`)
@@ -974,10 +1012,13 @@ reaches every launch:
 
 - **Its chat:** the channel's `accountProfileId` (`botChatConfig`), so it starts as a channel on that profile does
   (`CLAUDE_CONFIG_DIR`, the profile's sign-in checked). A different profile cannot resume the conversation, so a changed
-  account starts the chat afresh; a running chat keeps its account until it starts again.
+  account starts the chat afresh. The host imposes the account on the bot's chat whatever the window sent
+  (`launchConfig`, pty-manager), so isolation and the launch read the same Claude folder; saving a change stops the
+  chat, and a kept one set up before it is started again, not taken up.
 - **Its runs on their own and the runner's:** the sealed spawn's environment is `claudeProfiles.environment(env, profile)`
-  (`CLAUDE_CONFIG_DIR`, the sign-in overrides cleared). A save seals the runner's spawns again. A profile removed since
-  refuses the run, which says so.
+  (`CLAUDE_CONFIG_DIR`, the sign-in overrides cleared). A save seals the runner's spawns again. A save with an account
+  that is not one of this computer's is refused. Trace has no way to remove a profile; one removed from its registry by
+  hand refuses the bot's runs, which say so, and leaves the runner's table at its next seal (every 10 minutes).
 - **Its task channels:** the `scheduled-run` request's `profile`, the channel's `accountProfileId`.
 - **Its own-only isolation** reads that profile's folder: its `settings.json` plugins and its `skills`.
 
