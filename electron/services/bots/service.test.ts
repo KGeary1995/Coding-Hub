@@ -160,6 +160,11 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), profile: known }); expect(stopped).toEqual([bot.chatSessionId]);
     // The window's config without the account: the host puts it in, and the conversation of the other login is not resumed.
     const imposed = service.launchConfig(service.store.bot(bot.id), chat) as { accountProfileId?: string; resumeId?: string }; expect(imposed.accountProfileId).toBe(known); expect(imposed.resumeId).toBeUndefined();
+    // A window whose saved config is stale (no account) but whose conversation is in the account's folder: kept, start after start.
+    const conversations: [string, string | null][] = []; host.hasConversation = (_engine, conversation, profile) => { conversations.push([conversation, profile]); return true; };
+    const resumeId = (chat as { resumeId: string }).resumeId;
+    for (let start = 0; start < 2; start++) expect(service.launchConfig(service.store.bot(bot.id), chat)).toMatchObject({ accountProfileId: known, resumeId });
+    expect(conversations).toEqual([[resumeId, known], [resumeId, known]]);
     expect(service.launchStamp(service.store.bot(bot.id))).not.toBe(before);
     await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id, title: 'Renamed' }) }); expect(stopped).toHaveLength(1);
     await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), outside: true }); expect(stopped).toHaveLength(2);

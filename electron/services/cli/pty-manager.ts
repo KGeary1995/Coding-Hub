@@ -502,6 +502,9 @@ export class PtyManager {
     const parsed = startSessionSchema.safeParse(payload);
     if (!parsed.success) throw new HubError('INVALID_REQUEST', parsed.error.issues.map((issue) => issue.message).join(' '));
     const request = { ...parsed.data, config: this.dependencies.launchConfig?.(parsed.data.sessionId, parsed.data.config) ?? parsed.data.config };
+    // What the host changed is sent back with `started`, so the window's saved config is no longer stale (a bot chat's account).
+    const sentConfig = parsed.data.config as { accountProfileId?: string; resumeId?: string }; const usedConfig = request.config as { accountProfileId?: string; resumeId?: string };
+    const imposed = request.config !== parsed.data.config && (sentConfig.accountProfileId !== usedConfig.accountProfileId || sentConfig.resumeId !== usedConfig.resumeId) ? { ...(usedConfig.accountProfileId ? { accountProfileId: usedConfig.accountProfileId } : {}), ...(usedConfig.resumeId ? { resumeId: usedConfig.resumeId } : {}) } : undefined;
     if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
     if (this.runs.has(request.sessionId) || this.pending.has(request.sessionId)) throw new HubError('ALREADY_RUNNING', 'This channel is already starting or running.');
     if (this.runs.size + this.pending.size >= MAX_CHANNELS) throw new HubError('SESSION_LIMIT', `At most ${MAX_CHANNELS} CLI processes can run simultaneously.`);
@@ -577,7 +580,7 @@ export class PtyManager {
         const launch = codexChat ? { args: [] as string[], env: {} as Record<string, string> } : geminiSeat ? buildGeminiSeatLaunch(engine.info) : buildLaunch(request.config, engine.info);
         if (!engine.executable) throw new HubError('ENGINE_UNAVAILABLE', 'The CLI executable is unavailable.');
         if (reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.');
-        const agent: BuiltInRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: request.config.engine, pid: 0, cwd, ...(profileId ? { accountProfileId: profileId } : {}) };
+        const agent: BuiltInRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: request.config.engine, pid: 0, cwd, ...(profileId ? { accountProfileId: profileId } : {}), ...(imposed ? { imposed } : {}) };
         prepared = agent; this.dependencies.prepareLaunch?.(agent, request.config, engine.info, launch); session = agent;
         const mergedEnvironment = { ...discoveryEnvironment, ...engine.executable.extraEnv, ...launch.env };
         env = { ...(profileEnvironment ? profileEnvironment(mergedEnvironment, profileId) : mergedEnvironment), TERM: 'xterm-256color', COLORTERM: 'truecolor' };

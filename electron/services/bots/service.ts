@@ -38,6 +38,8 @@ export interface BotHost {
    * whatever the chat's own; `marker` is the message's first line (docs/bots.md, section 7).
    */
   deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string }): Promise<'sent' | 'held'>;
+  /** Whether a CLI's conversation is in an account's folder (null: the default login's), so a chat on it can resume it. */
+  hasConversation?(engine: 'claude', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
   stopChat?(sessionId: string): void;
   /** A bot's shared memory server as a `--mcp-config` file (AutoMemory.botServer): `key` its own, else the folder's; null without memory. */
@@ -268,14 +270,17 @@ export class BotService {
   }
   /**
    * A bot chat's (or its side chat's) settings as the host starts it, whatever the window sent: a Claude Code bot's account
-   * profile (docs/bots.md, section 15.5), so isolation and the launch read the same Claude folder. A chat whose account
-   * changes starts afresh (another profile cannot resume its conversation); a side chat keeps the account it was copied on.
+   * profile (docs/bots.md, section 15.5), so isolation and the launch read the same Claude folder. Its conversation is kept
+   * when that account's folder has it (`hasConversation`: a window whose saved config was stale), and dropped otherwise
+   * (another account's, which this one cannot resume); the host sends what it used back with `started`. A side chat keeps
+   * the account it was copied on.
    */
   launchConfig(bot: Bot, config: ChannelConfig): ChannelConfig {
     if (config.engine !== 'claude' || bot.engine.engine !== 'claude' || config.forkOf) return config;
     const profile = this.profileOf(bot); if ((config.accountProfileId ?? null) === profile) return config;
-    const { accountProfileId: _was, resumeId: _resume, ...rest } = config;
-    return { ...rest, ...(profile ? { accountProfileId: profile } : {}) };
+    const { accountProfileId: _was, resumeId, ...rest } = config;
+    const kept = resumeId && this.host.hasConversation?.('claude', resumeId, profile) ? { resumeId } : {};
+    return { ...rest, ...(profile ? { accountProfileId: profile } : {}), ...kept };
   }
   /** How a bot's chat is set up (its switch and account): a chat the runner kept with another one is started again (pty-manager `launchStamp`). */
   launchStamp(bot: Bot): string { return JSON.stringify({ outside: this.extra.outside(bot.id), profile: this.profileOf(bot) }); }

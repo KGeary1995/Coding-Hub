@@ -1450,6 +1450,7 @@ else app.whenReady().then(() => {
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
     claudeHome: (profileId) => claudeProfiles.directory(profileId),
+    hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     prepare: async (bot, args, stdin) => {

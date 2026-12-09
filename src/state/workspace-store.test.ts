@@ -31,6 +31,18 @@ describe('multi-session workspace transitions', () => {
     state.applyEvent({ type: 'exit', sessionId: session.id, runId: 'new-run', exitCode: 0 });
     expect(savedWorkspace()).toEqual(snapshot);
   });
+  it('saves the account and conversation the host started a bot chat with, so the next start and a reopened workspace are not stale', () => {
+    const state = useWorkspaceStore.getState(); const session = state.sessions[0]; const account = '88888888-8888-4888-8888-888888888888';
+    state.updateConfig(session.id, { ...session.config as CLIEngineConfig, resumeId: '77777777-7777-4777-8777-777777777777' } as CLIEngineConfig);
+    state.markStarting(session.id);
+    state.applyEvent({ type: 'started', sessionId: session.id, runId: 'run', engine: 'claude', pid: 1, cwd: '/bot', accountProfileId: account, imposed: { accountProfileId: account } });
+    expect(useWorkspaceStore.getState().sessions[0].config).toMatchObject({ accountProfileId: account }); expect(useWorkspaceStore.getState().sessions[0].config).not.toHaveProperty('resumeId');
+    expect(savedWorkspace().sessions[0].config).toMatchObject({ accountProfileId: account });
+    // Started again as the host left it: nothing to change.
+    state.applyEvent({ type: 'exit', sessionId: session.id, runId: 'run', exitCode: 0 }); state.markStarting(session.id); const before = useWorkspaceStore.getState().sessions[0].config;
+    state.applyEvent({ type: 'started', sessionId: session.id, runId: 'run-2', engine: 'claude', pid: 2, cwd: '/bot', accountProfileId: account });
+    expect(useWorkspaceStore.getState().sessions[0].config).toBe(before);
+  });
   it('locks launch settings and ignores an old run’s exit after a new launch', () => {
     const session = useWorkspaceStore.getState().sessions[0];
     useWorkspaceStore.getState().markStarting(session.id);
