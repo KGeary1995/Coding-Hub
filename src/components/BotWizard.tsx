@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CircleCheck, FolderOpen, MessageSquare, Play, Sparkles, TriangleAlert } from 'lucide-react';
 import { BOT_COLORS, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotView, type RoutineInput } from '../../shared/bots';
 import { BOT_TEMPLATES, botTemplate, defaultEngine, routineAllowance, routineMay, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
@@ -32,14 +32,16 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [result, setResult] = useState<Result | null>(null);
   /** The repository read from the folder's origin, or null when there is none (`undefined` while it is read). */
   const [origin, setOrigin] = useState<string | null | undefined>(null);
+  /** Whether the person typed the repository (a folder change keeps it then), and the latest origin read (an older answer is dropped). */
+  const typed = useRef(false); const asking = useRef(0);
   useEffect(() => { if (!accounts) refreshAccountStatus(); }, []);
   const steps = wizardSteps(id); const step = steps[at]; const problem = stepProblem(step, id, answers);
   const set = (change: Partial<TemplateAnswers>) => setAnswers((current) => current && { ...current, ...change });
   const choose = (next: BotTemplateId) => { setId(next); setAnswers(templateAnswers(next, { timezone: localZone(), engine: answers?.engine ?? defaultEngine(use, accounts), directory: answers?.directory ?? null, repo: answers?.repo ?? '' })); };
   const folder = (directory: string) => {
-    set({ directory }); setOrigin(undefined);
+    set({ directory, ...(typed.current ? {} : { repo: '' }) }); setOrigin(undefined); const token = ++asking.current;
     // A project Trace lists gives its GitHub owner/name; any other folder is typed on the next screen.
-    void window.codingHub?.projects({ action: 'github-origin', directory }).then((answer) => { const found = answer.ok ? (answer.value as Extract<ProjectResponse, { repository: string | null }>).repository : null; setOrigin(found); if (found) set({ repo: found }); }).catch(() => setOrigin(null));
+    void window.codingHub?.projects({ action: 'github-origin', directory }).then((answer) => { if (token !== asking.current) return; const found = answer.ok ? (answer.value as Extract<ProjectResponse, { repository: string | null }>).repository : null; setOrigin(found); if (found && !typed.current) set({ repo: found }); }).catch(() => { if (token === asking.current) setOrigin(null); });
   };
 
   const create = async (tryIt: boolean) => {
@@ -82,7 +84,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
       {github && answers.directory && <p className="ui-hint" role="status">{origin === undefined ? 'Reading its GitHub repository…' : origin ? `GitHub repository: ${origin}.` : 'Trace found no GitHub repository for this folder. You can type it on the next screen.'}</p>}
       {ghProblem && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>{ghProblem} <button type="button" className="quiet-button small" onClick={() => openSettings('accounts')}>Open Accounts</button></span></p>}</>}
     {step === 'details' && answers && when?.kind === 'github' && <>
-      <label className="ui-field">Repository (owner/name)<input aria-label="Template repository" value={answers.repo} onChange={(e) => set({ repo: e.target.value })} placeholder="octo/app" spellCheck={false} /></label>
+      <label className="ui-field">Repository (owner/name)<input aria-label="Template repository" value={answers.repo} onChange={(e) => { typed.current = true; set({ repo: e.target.value }); }} placeholder="octo/app" spellCheck={false} /></label>
       <fieldset className="scheduled-job-days"><legend>It runs when</legend>{GITHUB_EVENTS.map((event) => <label key={event} className="ui-check"><input type="checkbox" checked={answers.events.includes(event)} onChange={(e) => set({ events: e.target.checked ? [...answers.events, event] : answers.events.filter((item) => item !== event) })} />{GITHUB_EVENT_NAMES[event]}</label>)}</fieldset>
       <small className="ui-hint">Trace reads GitHub every 2 minutes with your GitHub CLI while it runs.</small></>}
     {step === 'details' && answers && when?.kind === 'schedule' && <>
