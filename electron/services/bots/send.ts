@@ -133,7 +133,10 @@ function attempt(url: URL, to: { address: string; family: number }, headers: Rec
     const host = bare(url.hostname); const client = url.protocol === 'https:' ? https : http;
     const request = client.request({ protocol: url.protocol, hostname: host, port: url.port || undefined, path: `${url.pathname}${url.search}`, method: 'POST', headers, agent: false, ...(net.isIP(host) ? {} : { servername: host }),
       lookup: ((_name: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) => options?.all ? callback(null, [to]) : callback(null, to.address, to.family)) as never });
-    const timer = setTimeout(() => { request.destroy(); done({ error: `it did not answer within ${timeoutMs / 1000} seconds` }); }, timeoutMs);
+    // A connection that is never made (an address that does not answer at all, as an unused loopback address on a Mac does)
+    // is unreached, so the next checked address is tried; one made and then silent is a slow receiver, tried again later.
+    let connected = false; request.on('socket', (socket) => { if (!socket.connecting) connected = true; else socket.once('connect', () => { connected = true; }); });
+    const timer = setTimeout(() => { request.destroy(); done({ unreached: !connected, error: connected ? `it did not answer within ${timeoutMs / 1000} seconds` : `nothing answered at that address within ${timeoutMs / 1000} seconds` }); }, timeoutMs);
     request.on('response', (response) => { response.destroy(); done({ status: response.statusCode ?? 0 }); });
     request.on('error', (error: NodeJS.ErrnoException) => done({ unreached: ['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL'].includes(error.code ?? ''), error: error.code === 'ECONNREFUSED' ? 'nothing answered at that address' : error.code ? `the connection failed (${error.code})` : 'the connection failed' }));
     request.end(body);
