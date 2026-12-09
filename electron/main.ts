@@ -494,7 +494,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (envelope.event.type === 'assistant') try { bots?.chatEvent(envelope.sessionId, 'assistant', false, envelope.event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n')); } catch { hostHealth?.record('bots-event-failed'); }
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
   // Phones and linked computers following the channel get it too.
-  try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
+  // Not the command list: only this computer's message box lists commands, and it can be tens of kilobytes.
+  if (envelope.event.type !== 'commands') try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
 }, geminiConversation: (cwd, since, known) => geminiConversationSince(cwd, since, known), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id) => claudeProfiles.environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   safeActions: () => preference((saved) => saved.safeActions !== false, true),

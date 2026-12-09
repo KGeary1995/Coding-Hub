@@ -150,6 +150,21 @@
 .chat-mention-models { margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); font: 400 13px/20px var(--tr-font-mono); }
 .chat-mention-models li { padding: 4px 8px; border-radius: var(--tr-r-control); color: var(--tr-fg); cursor: pointer; }
 .chat-mention-models li[aria-selected="true"] { background: color-mix(in srgb, var(--tr-accent) 18%, transparent); color: var(--tr-fg-strong); }
+/* Slash commands (CommandMenu.tsx): the name and what it takes, a line on what it does, and where it comes from; a terminal-only one greyed. */
+.chat-commands { margin: 0; padding: 4px; list-style: none; max-height: 264px; overflow-y: auto; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); }
+.chat-commands li { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; align-items: baseline; column-gap: 12px; padding: 4px 8px; border-radius: var(--tr-r-control); color: var(--tr-fg-muted); font: 400 12px/20px var(--tr-font-ui); cursor: pointer; }
+.chat-commands li[aria-selected="true"] { background: color-mix(in srgb, var(--tr-accent) 18%, transparent); color: var(--tr-fg); }
+.chat-command-name { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-strong); font: 500 13px/20px var(--tr-font-mono); }
+.chat-command-hint { color: var(--tr-fg-dim); font-weight: 400; }
+.chat-command-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-command-from { color: var(--tr-fg-dim); font-size: 11px; white-space: nowrap; }
+.chat-commands li.trace-command .chat-command-from { color: var(--tr-accent); }
+.chat-commands li.terminal-only { cursor: default; }
+.chat-commands li.terminal-only .chat-command-name, .chat-commands li.terminal-only .chat-command-text { color: var(--tr-fg-dim); }
+/* A narrow tile: what it does goes under the name. */
+@container (max-width: 520px) { .chat-commands li { grid-template-columns: minmax(0, 1fr) auto; } .chat-command-text { grid-column: 1 / -1; grid-row: 2; } }
+/* A short tile keeps some of its conversation in view above the list. */
+@container (max-height: 480px) { .chat-commands { max-height: 148px; } }
 /* A side question: a panel over the message box, framed apart from the conversation, at most half the chat's height. */
 .side-chat { flex-shrink: 0; max-height: 50%; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px; border-top: 1px solid var(--tr-line-strong); background: var(--tr-surface); box-shadow: var(--tr-shadow-card); }
 .side-chat-head { display: flex; align-items: center; gap: 8px; color: var(--tr-accent); }

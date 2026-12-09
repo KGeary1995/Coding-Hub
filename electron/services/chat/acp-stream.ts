@@ -4,6 +4,7 @@ import { STALE_GATEWAY } from './hermes-gateway';
 import type { ChatStream } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { basicLevel } from '../../../shared/schemas';
+import { acpCommands } from '../../../shared/chat-commands';
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 const record = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
@@ -468,7 +469,8 @@ export class AcpStream implements ChatStream {
     if (kind === 'current_mode_update') { this.config.mode = text(update.currentModeId) || this.config.mode; this.modeChanged(); return; }
     // The context in use and its window (agy 1.5.16 sends `{ used, size }` with each turn, seen 2026-11-25): the run's
     // context meter and automatic handoff. Only with a window: no share is made up without one.
-    if (kind === 'available_commands_update') { this.commands = new Set((Array.isArray(update.availableCommands) ? update.availableCommands : []).map((command) => text(record(command).name)).filter(Boolean)); return; }
+    // The window's command list gets them too (shared/chat-commands.ts), an empty list included: the agent took its commands back.
+    if (kind === 'available_commands_update') { this.commands = new Set((Array.isArray(update.availableCommands) ? update.availableCommands : []).map((command) => text(record(command).name)).filter(Boolean)); this.emit({ type: 'commands', commands: acpCommands(update.availableCommands) }); return; }
     if (kind === 'usage_update') {
       const { used, size } = update; if (typeof used === 'number' && typeof size === 'number' && Number.isInteger(used) && Number.isInteger(size) && size > 0 && used >= 0) this.emit({ type: 'context-window', size, used });
       // The session's cost so far, when the agent says it in US dollars (ACP's `cost`: amount and ISO 4217 currency). agy's is read from its files.
