@@ -920,15 +920,19 @@ file, `bots/<id>/memory.mcp.json` (the bot's key for its own folder, else the pr
 `readConfig`, which refuses links and files over 2 MiB); not valid JSON or TOML is nothing, as for the CLI; one that cannot
 be read, or is over 16 MB, refuses the run with why. Linked or junctioned skill folders count. More than 2,000 skills to
 turn off refuses the run with what to do (remove skills, or turn on the switch); so does a Codex server whose name has a
-dot, and a Codex command over 30,000 characters on Windows (its 32,767 limit; skills are turned off one by one, by path).
-A run is never started half kept to its own.
+dot, and a Claude Code or Codex command over 32,000 characters on Windows (its 32,767 limit, counted as Windows quotes
+arguments: only quotes and the backslashes before them are escaped). A run is never started half kept to its own. A
+routine the runner should keep that cannot be prepared says why on its bot's card ("Won't run while Trace is closed: …");
+what keeps a bot to its own is read once per bot each time the runner's table is sealed. Trace's memory file is added
+beside a project's own entry only when the CLI has `--strict-mcp-config` to drop the project's.
 
 **When the switch or the account changes:** saving it stops the bot's chat if it runs (it starts again on the new ones),
 and the runner's spawns are sealed again. A chat the runner kept while Trace was closed carries a stamp of how it was set
 up (`launchStamp`: switch and account); one with another stamp (set up before a change, or before this release) is
-stopped and started again rather than taken up. A **side chat** copied from a bot chat (found by its conversation among
-the running runs and saved channels) is kept to the bot's own too; it gets no memory or channel tools, as any side
-chat.
+stopped and started again rather than taken up. A **side chat** copied from a bot chat is kept to the bot's own too
+(found by its conversation among the running runs, the saved channels and the conversations bot chats ran on this Trace,
+or by running in a bot's own folder); it gets no memory or channel tools, as any side chat. A side chat in a project
+folder whose conversation no bot chat ran here is an ordinary one.
 
 **Older Trace on this computer:** a Trace before this one drops the `bots` key of `bots-extra.json` when it reads the file
 (unknown top-level keys are dropped) and does not keep bots to their own; if it writes the file (a Tell me choice or quiet
@@ -1013,8 +1017,10 @@ reaches every launch:
 - **Its chat:** the channel's `accountProfileId` (`botChatConfig`), so it starts as a channel on that profile does
   (`CLAUDE_CONFIG_DIR`, the profile's sign-in checked). A different profile cannot resume the conversation, so a changed
   account starts the chat afresh. The host imposes the account on the bot's chat whatever the window sent
-  (`launchConfig`, pty-manager), so isolation and the launch read the same Claude folder; saving a change stops the
-  chat, and a kept one set up before it is started again, not taken up.
+  (`launchConfig`, pty-manager), so isolation and the launch read the same Claude folder; it keeps the conversation when
+  that account's folder has it, and sends what it used back with `started` (`imposed`), which the workspace saves, so a
+  restart or a reopened workspace is not stale. Saving a change stops the chat (and a reply in progress), and a kept one
+  set up before it is started again, not taken up.
 - **Its runs on their own and the runner's:** the sealed spawn's environment is `claudeProfiles.environment(env, profile)`
   (`CLAUDE_CONFIG_DIR`, the sign-in overrides cleared). A save seals the runner's spawns again. A save with an account
   that is not one of this computer's is refused. Trace has no way to remove a profile; one removed from its registry by
