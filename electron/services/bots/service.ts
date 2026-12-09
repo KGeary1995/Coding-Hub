@@ -95,8 +95,13 @@ const learningRequest = (request: z.infer<typeof botRequestSchema>): request is 
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
 const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string().max(200), z.number());
 
-/** Whether the runner may run a routine while Trace is away: a schedule routine of a Claude Code or Codex bot, not a task routine (its channel opens in the window, so it waits for Trace). */
-const runnerEligible = (bot: Bot, routine: Routine) => (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') && routine.trigger.kind === 'schedule' && routine.target !== 'task';
+/**
+ * Whether the runner may run a routine while Trace is away: a schedule routine of a Claude Code or Codex bot, not a task
+ * routine (its channel opens in the window, so it waits for Trace). The runner makes each a fresh run; a Codex one is
+ * `codex exec -s read-only`, with no network, so a Codex routine that needs a template's commands (`gh`, npm: it runs in
+ * the chat for that) waits for Trace too.
+ */
+const runnerEligible = (bot: Bot, routine: Routine) => (bot.engine.engine === 'claude' || bot.engine.engine === 'codex' && !routineAllowance(routine).length) && routine.trigger.kind === 'schedule' && routine.target !== 'task';
 interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number; extra?: string }
 /** The routine as one run asks it: a Run now's `extra` after its instruction. */
 const asked = (routine: Routine, extra?: string): Routine => extra ? { ...routine, instruction: `${routine.instruction.trim()}\n\n${extra}` } : routine;

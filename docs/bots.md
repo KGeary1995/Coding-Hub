@@ -703,6 +703,8 @@ any other. A later change to a template's text leaves routines made from the ear
 **Codex** has no such list: its run on its own at Ask is `codex exec -s read-only`, and Codex's `network_access` setting
 applies only to the workspace-write sandbox (nothing in `codex exec --help` 0.174 or its config opens the network to
 read-only). A Codex bot's routine that needs `gh` or npm is therefore made to run in its chat, where it asks you.
+While Trace is closed the runner would make it a read-only `codex exec` again, so such a routine is left out of the
+runner's table (`runnerEligible`): a scheduled time missed meanwhile runs once when Trace opens (section 4.3).
 
 ### 13.2 The wizard
 

@@ -217,6 +217,20 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-pause-all', paused: false }); await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id }); await flush(); expect(runner.table).toEqual([]);
   });
 
+  it('leaves a Codex bot’s template routine that needs gh or npm out of the runner’s table, so it waits for Trace', async () => {
+    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const codex = { engine: { engine: 'codex' as const, model: '' } };
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput(codex) }) as BotData).bots[0];
+    const made = fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', ...codex })).routines[0]; expect(made.target).toBe('chat');
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made });
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }); await flush(); await flush();
+    expect(runner.table!.map((row) => service.store.bot(bot.id).routines.find((item) => item.id === row.id)?.name)).toEqual(['Morning check']);
+    // A Claude Code bot's runs on its own have the commands, so its template routine stays in the table.
+    const claude = (await service.execute({ action: 'bot-save', bot: botInput({ name: 'Claude' }) }) as BotData).bots.find((item) => item.name === 'Claude')!;
+    await service.execute({ action: 'bot-routine-save', botId: claude.id, routine: fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } })).routines[0] }); await flush(); await flush();
+    expect(runner.table).toHaveLength(2);
+  });
+
   it('gives the runner the checkedAt of a run Trace just made, at that tick and when it quits', async () => {
     const { service, clock, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn();
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
