@@ -5,6 +5,7 @@ import { recordChange } from '../state/settings-section';
 import { SavedNote } from './settings/SettingRows';
 import { CircleAlert, Keyboard } from 'lucide-react';
 import { jumpToChannel } from './shell/StatusBar';
+import { openCommandMenu } from './CommandMenu';
 import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
 import { CHANNEL_KEYS, channelKey } from './channel-key';
 import { MOD_KEY } from './platform';
@@ -46,7 +47,7 @@ export function useAccessibility() {
           event.preventDefault(); event.stopPropagation(); jumpToChannel(session.id);
         }
       }
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); event.stopPropagation(); useWorkspaceStore.getState().setView('search'); }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); event.stopPropagation(); openCommandMenu('files'); }
       if (event.key === 'F1') { event.preventDefault(); event.stopPropagation(); useWorkspaceStore.getState().setView('help'); }
     };
     window.addEventListener('keydown', handler, true); return () => window.removeEventListener('keydown', handler, true);
@@ -81,5 +82,5 @@ export function AccessibilityControls() {
   return <article className="storage-card ui-card settings-card"><div className="ui-card-head"><Keyboard aria-hidden="true" /><h3>Display and keyboard</h3><HelpTip label="Help: display on a small window" text="On small windows, lower the scale or use compact density." /><SavedNote shown={saved} /></div>
     <div className="settings-fields"><label className="ui-field">Interface scale<select aria-label="Interface scale" value={value.scale} onChange={(e) => update({ ...value, scale: Number(e.target.value) })}>{INTERFACE_SCALES.map((scale) => <option key={scale} value={scale}>{scale}%</option>)}</select></label><label className="ui-field">Information density<select aria-label="Information density" value={value.density} onChange={(e) => update({ ...value, density: e.target.value as DisplaySettings['density'] })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label><span className="ui-switch-line"><Switch id="higher-contrast" checked={value.contrast} onChange={(on) => update({ ...value, contrast: on })} /><label htmlFor="higher-contrast">Higher contrast</label></span></div>
     <p className="ui-hint">These apply at once and stay in this Electron profile. Terminal font size is below.</p>{error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
-    <dl className="settings-facts settings-keys" aria-label="Keyboard shortcuts"><dt><kbd>{CHANNEL_KEYS}</kbd></dt><dd>Focuses a channel</dd><dt><kbd>F1</kbd></dt><dd>Opens help</dd><dt><kbd>{MOD_KEY}+=</kbd> <kbd>{MOD_KEY}+-</kbd></dt><dd>Makes all of Trace bigger or smaller (Interface scale); <kbd>{MOD_KEY}+0</kbd> goes back to 100%</dd><dt><kbd>{MOD_KEY}+Shift+F</kbd></dt><dd>Searches local context</dd><dt><kbd>{MOD_KEY}+Shift+P</kbd></dt><dd>Opens commands</dd><dt><kbd>Tab</kbd></dt><dd>Follows keyboard focus; inside a terminal it passes to the CLI</dd></dl></article>;
+    <dl className="settings-facts settings-keys" aria-label="Keyboard shortcuts"><dt><kbd>{CHANNEL_KEYS}</kbd></dt><dd>Focuses a channel</dd><dt><kbd>F1</kbd></dt><dd>Opens help</dd><dt><kbd>{MOD_KEY}+=</kbd> <kbd>{MOD_KEY}+-</kbd></dt><dd>Makes all of Trace bigger or smaller (Interface scale); <kbd>{MOD_KEY}+0</kbd> goes back to 100%</dd><dt><kbd>{MOD_KEY}+Shift+F</kbd></dt><dd>Searches files, notes and rules from the command field</dd><dt><kbd>{MOD_KEY}+Shift+P</kbd></dt><dd>Opens commands</dd><dt><kbd>Tab</kbd></dt><dd>Follows keyboard focus; inside a terminal it passes to the CLI</dd></dl></article>;
 }

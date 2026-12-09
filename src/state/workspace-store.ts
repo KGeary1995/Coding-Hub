@@ -147,6 +147,8 @@ interface WorkspaceState {
   openFilePath: string | null;
   /** A verification profile to run once Verification profiles opens (from the command menu, 1.33.1); cleared there. */
   runVerificationId: string | null;
+  /** What Search should look for as it opens (the command field's Search files and context); cleared once Search reads it. */
+  searchQuery: string | null;
   /** A memory note Shared memory should show next (from the command menu); cleared once Shared memory reads it. */
   openMemoryNote: { project: string; id: string } | null;
   engines: EngineInfo[];
@@ -226,7 +228,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   focusedSessionId: null,
   activeView: 'workspace',
   helpTopicId: 'overview',
-  historyMode: 'runs', recoverySessionId: null, computerId: null, reviewSessionId: null, openFilePath: null, runVerificationId: null, openMemoryNote: null,
+  historyMode: 'runs', recoverySessionId: null, computerId: null, reviewSessionId: null, openFilePath: null, runVerificationId: null, searchQuery: null, openMemoryNote: null,
   engines: [],
   discovering: false,
   discoveryError: null,
