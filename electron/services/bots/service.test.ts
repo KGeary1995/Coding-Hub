@@ -670,6 +670,16 @@ describe('bot-to-bot hand-off', () => {
     expect(env.service.handoffs.entries().map((item) => [item.result, item.code])).toEqual([['refused', 'not-accepted'], ['refused', 'self'], ['refused', 'unknown'], ['refused', 'too-long'], ['refused', 'paused-all']]);
   });
 
+  it('refuses a hand-off its log cannot keep, so the guards never miss one', async () => {
+    const env = setup(); const { sender, target, routine } = await pair(env, { target: 'chat' });
+    fs.mkdirSync(path.join(env.root, 'bots', 'handoffs.json'), { recursive: true });
+    await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id });
+    await reply(env, sender.chatSessionId, 'Done.\nHandoff: Reviewer: Check PR #4.');
+    expect(env.delivered.some((item) => item.sessionId === target.chatSessionId)).toBe(false); expect(env.service.store.runs(target.id)).toEqual([]);
+    expect(env.service.store.runs(sender.id).at(-1)!.note).toContain('Hand-off to Reviewer refused: Trace could not write its hand-off log');
+    expect(env.alerts.at(-1)).toContain('could not write its hand-off log');
+  });
+
   it('stops a chain at 4 steps and a job that comes back to the same bot, and asks no more at the last step', async () => {
     const env = setup(); const { sender, target, routine } = await pair(env, { target: 'chat' });
     await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Ops', permissions: 'full', routineLevel: 'full' }), id: sender.id }, handoff: { acceptsFrom: [target.id], instruction: '', target: 'chat', paused: false } });

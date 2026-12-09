@@ -43,6 +43,18 @@ describe('hand-off on the host', () => {
     for (let index = 0; index < 505; index++) log.add(entry({ chain: index.toString(16).padStart(8, '0') }));
     expect(log.entries()).toHaveLength(500); expect(log.entries()[0].chain).toBe((5).toString(16).padStart(8, '0'));
     const sent = log.entries().at(-1)!; const next = randomUUID(); log.moved(sent.runIds[1], next); expect(log.byRun(next)?.chain).toBe(sent.chain); expect(log.byRun(sent.runIds[1])).toBeUndefined();
-    fs.writeFileSync(path.join(root, 'bots', 'handoffs.json'), '{ not json'); expect(log.entries()).toEqual([]);
+    // An unreadable file counts as empty, but the guards hold from what this Trace wrote; the next write replaces it.
+    fs.writeFileSync(path.join(root, 'bots', 'handoffs.json'), '{ not json'); expect(log.entries()).toHaveLength(500);
+    expect(new HandoffLog(root).entries()).toEqual([]);
+  });
+
+  it('fails closed: a hand-off the log cannot write throws, and an unreadable log still rate-limits from memory', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-handoff-')); roots.push(root); const now = new Date('2026-12-09T12:00:00Z'); const log = new HandoffLog(root, () => now);
+    for (let index = 0; index < 20; index++) log.add(entry({ chain: index.toString(16).padStart(8, '0'), job: jobHash(`job ${index}`), at: now.toISOString() }));
+    fs.writeFileSync(path.join(root, 'bots', 'handoffs.json'), 'garbage');
+    expect(log.guard('99999999', 1, from, to, jobHash('new'))).toBe('rate');
+    // Not writable (a folder where the file goes): add throws, and nothing is remembered as sent.
+    fs.rmSync(path.join(root, 'bots', 'handoffs.json')); fs.mkdirSync(path.join(root, 'bots', 'handoffs.json'));
+    const before = log.entries().length; expect(() => log.add(entry({ chain: 'aaaaaaaa' }))).toThrow(); expect(log.entries()).toHaveLength(before);
   });
 });

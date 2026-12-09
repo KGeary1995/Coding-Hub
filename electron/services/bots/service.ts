@@ -160,6 +160,7 @@ const REFUSED: Record<HandoffRefusal, (sender: string, to: string) => string> = 
   'paused-all': () => 'every bot is paused.', empty: () => 'the job was empty.', 'too-long': () => `the job was over ${MAX_JOB_CHARS.toLocaleString('en')} characters.`,
   ambiguous: () => 'more than one bot has that name.', unknown: () => 'no bot has that name.', self: () => 'a bot cannot hand work to itself.',
   'not-accepted': (sender, to) => `${to} does not take jobs from ${sender} (Jobs from other bots, in ${to}’s settings).`, paused: (_sender, to) => `${to} is paused, or its jobs from other bots are.`,
+  log: () => 'Trace could not write its hand-off log (bots/handoffs.json), so it cannot keep the limits on hand-offs. Check that Trace’s storage folder can be written.',
   outside: (_sender, to) => `the run read outside text (GitHub or a webhook), and ${to} does not take jobs from such runs (Take jobs from runs that read outside text, in ${to}’s settings).`,
   chain: () => `the chain already had ${MAX_CHAIN_STEPS} steps.`, loop: () => 'the same job went to that bot earlier in this chain (a loop).',
   rate: (sender) => `${sender} handed off 20 jobs in 5 minutes, so it waits 10 minutes before it hands off more.`, cooldown: (sender) => `${sender} is waiting 10 minutes after handing off 20 jobs in 5 minutes.`,
@@ -464,8 +465,11 @@ export class BotService {
         if (first && routine && this.extra.notify(routine.id) !== 'never') this.notifier.tell({ botId, routineId, title: `${sender.name}: ${routine.name}`, rule: `It could not hand a job to ${name}: ${why}`, untrusted });
         this.host.changed(); return;
       }
+      // Logged before it is queued: a hand-off the log cannot keep is refused, so the guards never miss one (they fail closed).
+      try { this.handoffs.add({ ...entry, runIds: [runId], result: 'sent' }); }
+      catch { this.appendNote(botId, runId, `Hand-off to ${name} refused: ${REFUSED.log(sender.name, name)}`); const routine = this.routineOf(sender, routineId); if (!this.handoffs.refusedBefore(at.chain) && routine && this.extra.notify(routine.id) !== 'never') this.notifier.tell({ botId, routineId, title: `${sender.name}: ${routine.name}`, rule: `It could not hand a job to ${name}: ${REFUSED.log(sender.name, name)}`, untrusted }); this.host.changed(); return; }
       const item = this.enqueue(to!, this.routineOf(to!, handoffRoutineId(to!.id))!, this.now(), `handoff from ${sender.name}, chain ${at.chain} · step ${step}/${MAX_CHAIN_STEPS}`, job, false, undefined, { chain: at.chain, step, from: sender.id, fromName: sender.name, untrusted });
-      try { this.handoffs.add({ ...entry, runIds: item ? [runId, item.id] : [runId], result: 'sent' }); } catch { /* Its guards miss this one. */ }
+      if (item) { try { this.handoffs.queued(runId, item.id); } catch { /* Kept in memory; a quit then does not catch this one up. */ } }
       this.appendNote(botId, runId, `Handed to ${to!.name}: ${job.length > 200 ? `${job.slice(0, 199)}…` : job}`);
       void this.pump().catch(() => {});
     } catch { /* Not handed off: the run itself is recorded. */ }

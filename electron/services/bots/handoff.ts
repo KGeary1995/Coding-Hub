@@ -23,18 +23,38 @@ export const handoffRoutineId = (botId: string) => uuidV5('handoff', botId);
 export const chainOf = (runId: string) => runId.replace(/-/g, '').slice(0, 8).toLowerCase();
 export const jobHash = (job: string) => createHash('sha256').update(job.toLowerCase().replace(/\s+/g, ' ').trim()).digest('hex');
 
-export type HandoffRefusal = 'paused-all' | 'chain' | 'self' | 'unknown' | 'ambiguous' | 'not-accepted' | 'paused' | 'loop' | 'rate' | 'cooldown' | 'empty' | 'too-long' | 'outside';
+export type HandoffRefusal = 'paused-all' | 'chain' | 'self' | 'unknown' | 'ambiguous' | 'not-accepted' | 'paused' | 'loop' | 'rate' | 'cooldown' | 'empty' | 'too-long' | 'outside' | 'log';
 const entrySchema = z.object({ chain: z.string().regex(/^[0-9a-f]{8}$/), step: z.number().int().min(1).max(MAX_CHAIN_STEPS + 1), from: z.uuid(), to: z.uuid().nullable(), toName: z.string().max(200), job: z.string().regex(/^[0-9a-f]{64}$/),
   runIds: z.array(z.uuid()).min(1).max(2), at: z.iso.datetime(), result: z.enum(['sent', 'refused']), refusedWhy: z.string().max(300).optional(), code: z.string().max(40).optional(), untrusted: z.boolean() }).strict();
 export type HandoffEntry = z.infer<typeof entrySchema>;
 const logSchema = z.object({ entries: z.array(entrySchema).max(MAX_HANDOFF_LOG) }).strict();
 
+/** The same entry in the file and in memory. */
+const keyOf = (entry: HandoffEntry) => `${entry.chain}|${entry.runIds[0]}|${entry.result}|${entry.at}`;
 export class HandoffLog {
   private folder: string;
+  /**
+   * The entries this Trace wrote, newest 500, so the guards hold from memory when the file cannot be read (it is then taken
+   * as empty, and the next write replaces it): a log made unreadable never resets a chain or a sender's count.
+   */
+  private memory: HandoffEntry[] = [];
   constructor(root: string, private now = () => new Date()) { this.folder = path.join(root, 'bots'); }
-  /** An unreadable log counts as empty, and the next write replaces it (the guards then start again). */
-  entries(): HandoffEntry[] { try { return load(this.folder, FILE, logSchema, { entries: [] }).entries; } catch { return []; } }
-  add(entry: HandoffEntry) { fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 }); save(this.folder, FILE, { entries: [...this.entries(), entrySchema.parse(entry)].slice(-MAX_HANDOFF_LOG) }); }
+  private file(): HandoffEntry[] { try { return load(this.folder, FILE, logSchema, { entries: [] }).entries; } catch { return []; } }
+  /** The file's entries with those in memory it lacks, oldest first. */
+  entries(): HandoffEntry[] { const file = this.file(); const known = new Set(file.map(keyOf)); return [...file, ...this.memory.filter((entry) => !known.has(keyOf(entry)))].sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_HANDOFF_LOG); }
+  /** Written, then kept in memory; throws when it cannot be written (a hand-off is then refused: the guards must hold). */
+  add(entry: HandoffEntry) {
+    const checked = entrySchema.parse(entry);
+    fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 }); save(this.folder, FILE, { entries: [...this.file().filter((item) => keyOf(item) !== keyOf(checked)), checked].slice(-MAX_HANDOFF_LOG) });
+    this.memory = [...this.memory, checked].slice(-MAX_HANDOFF_LOG);
+  }
+  /** Changes the entry of the hand-off `match` finds, in memory and in the file. */
+  private change(match: (entry: HandoffEntry) => boolean, edit: (entry: HandoffEntry) => HandoffEntry) {
+    this.memory = this.memory.map((entry) => match(entry) ? edit(entry) : entry);
+    const file = this.file(); if (!file.some(match)) return; save(this.folder, FILE, { entries: file.map((entry) => match(entry) ? edit(entry) : entry) });
+  }
+  /** The receiver's run a sent hand-off queued (written once the log holds the hand-off). */
+  queued(senderRun: string, receiverRun: string) { this.change((entry) => entry.result === 'sent' && entry.runIds[0] === senderRun && entry.runIds.length === 1, (entry) => ({ ...entry, runIds: [entry.runIds[0], receiverRun] })); }
   /** The hand-off that queued a receiver's run, for a catch-up after a quit. */
   byRun(runId: string): HandoffEntry | undefined { return this.entries().find((entry) => entry.result === 'sent' && entry.runIds[1] === runId); }
   /**
@@ -51,7 +71,8 @@ export class HandoffLog {
     return null;
   }
   /** A hand-off run queued again (after a quit) under a new id: its entry follows it. */
-  moved(runId: string, next: string) { const entries = this.entries(); const at = entries.findIndex((entry) => entry.result === 'sent' && entry.runIds[1] === runId); if (at < 0) return; entries[at] = { ...entries[at], runIds: [entries[at].runIds[0], next] }; save(this.folder, FILE, { entries }); }
+  moved(runId: string, next: string) { this.change((entry) => entry.result === 'sent' && entry.runIds[1] === runId, (entry) => ({ ...entry, runIds: [entry.runIds[0], next] })); }
   /** Whether this chain was refused before: a refusal is told to the person once per chain. */
   refusedBefore(chain: string): boolean { return this.entries().some((entry) => entry.chain === chain && entry.result === 'refused'); }
 }
+

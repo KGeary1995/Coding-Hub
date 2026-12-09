@@ -1116,7 +1116,10 @@ leaves every list. The card says "Takes jobs from …".
 A chain is named by the first 8 hex of the run that started it; each hand-off is the next step. The guards are read
 from `bots/handoffs.json` (`HandoffLog`): the newest 500 hand-offs, sent and refused, each `{ chain, step, from, to,
 toName, job (its hash), runIds (the sender's run, then the receiver's), at, result, refusedWhy, code, untrusted }`, so a
-restart keeps them. An unreadable log counts as empty. A refusal is told to the person once per chain (the sender
+restart keeps them. They fail closed (1.68.0 review): a hand-off is written to the log before its job is queued, and one
+the log cannot write is refused ("Trace could not write its hand-off log", code `log`); an unreadable log counts as empty
+(the next write replaces it) while the guards also count what this Trace wrote, kept in memory, so a damaged file never
+resets a chain or a sender's 20 in 300 s. A refusal is told to the person once per chain (the sender
 routine's Tell me, unless Never), as a rule alert (section 14.1): "<sender>: <routine>: It could not hand a job to <bot>: …".
 
 ### 16.5 Not built, not tried
