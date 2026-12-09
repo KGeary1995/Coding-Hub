@@ -190,6 +190,15 @@
 .tr-embed .ui-page-head h2 { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); }
 .tr-embed.flat .ui-page-head > :not(.ui-page-actions) { display: none; }
 .tr-embed.flat .ui-page-head:not(:has(.ui-page-actions)) { display: none; }
+/* Their own columns follow the room the middle has, not the window's: in a 1280 px window it is about 560 px, and Shared
+   rules' two columns left its editor's heading no width at all (hidden, which the Linux CI's smaller window found). */
+.tr-settings-content { container: settings-content / inline-size; }
+@container settings-content (max-width: 900px) {
+  .tr-embed :is(.rules-columns, .memory-columns, .hub-inspector) { grid-template-columns: minmax(0, 1fr); }
+}
+@container settings-content (max-width: 640px) {
+  .tr-embed :is(.memory-items-grid, .form-columns) { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Accounts in the reading column: a CLI's buttons go under its words, so its name is not cut short. */
 @container settings (max-width: 1859px) { .tr-settings .account-actions { flex-basis: 100%; margin-left: 40px; } }
