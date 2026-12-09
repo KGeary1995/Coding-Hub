@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { inQuietHours, neutralised, type QuietHours } from '../../../shared/bot-notify';
+import { inQuietHours, neutralised, sentence, type NotifyMessage, type QuietHours } from '../../../shared/bot-notify';
 import { load, save } from '../workbench/local-store';
 import { redactSecrets } from './threats';
 
@@ -12,8 +12,11 @@ import { redactSecrets } from './threats';
  */
 export interface BotNote { botId: string | null; title: string; body: string }
 export interface NotifySink { quiet: 'hold' | 'drop'; send(note: BotNote): boolean | void | Promise<boolean | void> }
-/** What one run tells: `untrusted`: the run read outside text; `closedAt`: it ran in the runner while Trace was closed, ending then. */
-export interface BotTell { botId: string; routineId: string; title: string; text: string; untrusted?: boolean; closedAt?: string }
+/**
+ * What one run tells (NotifyMessage: Trace's rule sentence and the run's own words, kept apart). `untrusted`: the run read
+ * outside text; `closedAt`: it ran in the runner while Trace was closed, ending then.
+ */
+export interface BotTell extends Partial<NotifyMessage> { botId: string; routineId: string; title: string; untrusted?: boolean; closedAt?: string }
 export type Told = { told: string; held: boolean } | { skipped: 'duplicate' | 'capped' | 'empty' };
 
 const SEEN = 'bot-notify-seen.json'; const PENDING = 'bot-notify-pending.json';
@@ -28,15 +31,17 @@ const normal = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
 const clockOf = (iso: string) => { const at = new Date(iso); return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
 
 /**
- * A told text as it is shown: keys and tokens masked (redactSecrets); from a run that read outside text, links and
- * mentions neutralised and the text labelled; from the runner, marked with when it ran. At most 200 characters, the marks
- * kept whole.
+ * A told text as it is shown: Trace's rule as a sentence, then the run's own words; keys and tokens masked
+ * (redactSecrets); from a run that read outside text, links and mentions neutralised and the text labelled; from the
+ * runner, marked with when it ran. At most 200 characters: the marks kept whole, then the rule, then the run's words.
  */
-export function noteBody(tell: Pick<BotTell, 'text' | 'untrusted' | 'closedAt'>): string {
-  let text = redactSecrets(tell.text.replace(/\s+/g, ' ').trim()).text; if (tell.untrusted) text = neutralised(text).replace(/\s+/g, ' ').trim();
+export function noteBody(tell: Pick<BotTell, 'rule' | 'said' | 'untrusted' | 'closedAt'>): string {
+  const shown = (text: string | null | undefined) => { if (!text?.trim()) return ''; const masked = redactSecrets(text.replace(/\s+/g, ' ').trim()).text; return tell.untrusted ? neutralised(masked).replace(/\s+/g, ' ').trim() : masked; };
   const marks = [tell.untrusted ? OUTSIDE_LABEL : '', tell.closedAt ? `(while Trace was closed, ${clockOf(tell.closedAt)})` : ''].filter(Boolean).join(' ');
-  const room = NOTE_BODY - (marks ? marks.length + 1 : 0);
-  return [text.length > room ? `${text.slice(0, room - 1)}…` : text, marks].filter(Boolean).join(' ');
+  const room = NOTE_BODY - (marks ? marks.length + 1 : 0); const cut = (text: string, space: number) => text.length > space ? `${text.slice(0, Math.max(0, space - 1))}…` : text;
+  const rule = shown(tell.rule); const ruled = rule ? cut(sentence(rule), room) : ''; const said = shown(tell.said); const left = room - (ruled ? ruled.length + 1 : 0);
+  const text = [ruled, said && left > 1 ? cut(said, left) : ''].filter(Boolean).join(' ');
+  return text ? [text, marks].filter(Boolean).join(' ') : '';
 }
 
 /**
@@ -51,7 +56,8 @@ export class BotNotifier {
 
   tell(tell: BotTell): Told {
     const body = noteBody(tell); if (!body) return { skipped: 'empty' };
-    const at = this.now().getTime(); const key = createHash('sha256').update(`${tell.botId}\n${tell.routineId}\n${normal(tell.text)}`).digest('hex');
+    const at = this.now().getTime(); // Trace's rule and the run's words are hashed apart, so a run's copy of a rule sentence never stands for the real alert.
+    const key = createHash('sha256').update(`${tell.botId}\n${tell.routineId}\nrule:${normal(tell.rule ?? '')}\nrun:${normal(tell.said ?? '')}`).digest('hex');
     let seen: Record<string, number> = {}; try { seen = load(this.root, SEEN, seenSchema, {}); } catch { /* Unreadable: started again. */ }
     for (const [hash, when] of Object.entries(seen)) if (at - when > SEEN_MS || when > at) delete seen[hash];
     if (seen[key]) return { skipped: 'duplicate' };

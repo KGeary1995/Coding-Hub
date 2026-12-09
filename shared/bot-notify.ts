@@ -38,18 +38,25 @@ export function replySummary(reply: string | null | undefined): string {
 /** How a run ended, as far as telling the person goes. `denied`: an approval was declined; `blocked`: a task's TASK BLOCKED reason. */
 export interface RunEnd { result: BotRunResult; note: string; reply?: string | null; denied?: boolean; blocked?: string | null }
 /**
- * What to tell the person about a run, or null. The run's own `Notify:` line first; then Trace's rules: it failed, was
- * rate limited or was not sent (its record's note), its task is blocked, or an approval was declined; with `always`, the
- * summary of any other finished run. Skipped, missed and waiting runs are not told.
+ * What to tell, in two parts kept apart: `rule`, Trace's own sentence when one of its rules holds; `said`, the run's text
+ * (its `Notify:` line, or with `always` its summary), which may come from outside text and is shown and hashed as such.
  */
-export function notifyText(policy: NotifyPolicy, end: RunEnd): string | null {
+export interface NotifyMessage { rule: string | null; said: string | null }
+/**
+ * What to tell the person about a run, or null. Trace's rules first: it failed, was rate limited or was not sent (its
+ * record's note), its task is blocked, or an approval was declined; the run's own `Notify:` line then follows as a second
+ * sentence, and never replaces the rule. Without a rule: the `Notify:` line, or with `always` the summary of any other
+ * finished run. Skipped, missed and waiting runs are not told.
+ */
+export function notifyMessage(policy: NotifyPolicy, end: RunEnd): NotifyMessage | null {
   if (policy === 'never' || !['done', 'failed', 'limited', 'held'].includes(end.result)) return null;
-  const said = parseNotify(end.reply); if (said) return said;
-  if (end.result !== 'done') return end.note;
-  if (end.blocked) return `Its task is blocked: ${end.blocked}`;
-  if (end.denied) return 'An approval it needed was declined, so part of its work did not run.';
-  return policy === 'always' ? replySummary(end.reply) || end.note : null;
+  const said = parseNotify(end.reply);
+  const rule = end.result !== 'done' ? end.note : end.blocked ? `Its task is blocked: ${end.blocked}` : end.denied ? 'An approval it needed was declined, so part of its work did not run.' : null;
+  if (rule || said) return { rule, said };
+  return policy === 'always' ? { rule: null, said: replySummary(end.reply) || end.note } : null;
 }
+/** The two parts as one text: the rule as a sentence, then the run's words. */
+export const sentence = (text: string) => /[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 /**

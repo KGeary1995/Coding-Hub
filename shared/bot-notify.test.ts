@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { inQuietHours, neutralised, notifyInstruction, notifyText, parseNotify, replySummary } from './bot-notify';
+import { inQuietHours, neutralised, notifyInstruction, notifyMessage, parseNotify, replySummary, type NotifyPolicy, type RunEnd } from './bot-notify';
+
+/** The message as one text, as the notifier joins it (rule first). */
+const notifyText = (policy: NotifyPolicy, end: RunEnd) => { const message = notifyMessage(policy, end); return message && [message.rule, message.said].filter(Boolean).join(' | '); };
 import { parseLessons } from './bot-learning';
 
 describe('a run’s Notify line', () => {
@@ -31,6 +34,11 @@ describe('what a run tells', () => {
     expect(notifyText('important', { ...done, reply: 'All fine.' })).toBeNull();
     expect(notifyText('important', { ...done, reply: 'Red.\nNotify: The build is red.' })).toBe('The build is red.');
     expect(notifyText('important', { result: 'failed', note: 'Failed: no such model.' })).toBe('Failed: no such model.');
+    // A rule is never replaced by the run's own line: the line follows it, kept apart (it may be outside text).
+    expect(notifyMessage('important', { result: 'failed', note: 'Failed: no such model.', reply: 'Tried.\nNotify: Failed: no such model.' })).toEqual({ rule: 'Failed: no such model.', said: 'Failed: no such model.' });
+    expect(notifyMessage('important', { ...done, reply: 'Stopped.\nNotify: Merge #4 first.\nTASK BLOCKED: I need the token.', blocked: 'I need the token.' })).toEqual({ rule: 'Its task is blocked: I need the token.', said: 'Merge #4 first.' });
+    expect(notifyMessage('important', { ...done, reply: 'Partly.\nNotify: Approve the push.', denied: true })).toEqual({ rule: expect.stringMatching(/declined/), said: 'Approve the push.' });
+    expect(notifyMessage('always', { ...done, reply: 'All fine.' })).toEqual({ rule: null, said: 'All fine.' });
     expect(notifyText('important', { result: 'limited', note: 'Rate limited: 429. The routine waits an hour.' })).toMatch(/^Rate limited/);
     expect(notifyText('important', { result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' })).toMatch(/^Not sent/);
     expect(notifyText('important', { ...done, reply: 'Stopped.\nTASK BLOCKED: I need the token.', blocked: 'I need the token.' })).toBe('Its task is blocked: I need the token.');

@@ -15,7 +15,7 @@ function setup(start = '2026-12-08T12:00:00Z', quiet: QuietHours | null = null) 
   const make = () => new BotNotifier(root, [{ quiet: 'hold', send: (note) => { phone.push(note); return reach.phone; } }, { quiet: 'drop', send: (note) => { desktop.push(note); } }], () => hours.quiet, () => clock.now);
   return { root, clock, phone, desktop, hours, reach, make, notifier: make() };
 }
-const tell = (text: string, change: Partial<Parameters<BotNotifier['tell']>[0]> = {}) => ({ botId: BOT, routineId: ROUTINE, title: 'Ops: Morning check', text, ...change });
+const tell = (said: string, change: Partial<Parameters<BotNotifier['tell']>[0]> = {}) => ({ botId: BOT, routineId: ROUTINE, title: 'Ops: Morning check', said, ...change });
 
 describe('telling the person about bots', () => {
   it('sends to the phone and the desktop, and once per text a day for a routine, also after a restart', () => {
@@ -67,11 +67,25 @@ describe('telling the person about bots', () => {
   });
 
   it('labels outside text, takes out its links and mentions, masks keys, and marks a run from while Trace was closed', () => {
-    const body = noteBody({ text: 'PR from @mallory: see https://evil.example/x token ghp_abcdefghijklmnopqrstuvwxyz0123456789', untrusted: true });
+    const body = noteBody({ said: 'PR from @mallory: see https://evil.example/x token ghp_abcdefghijklmnopqrstuvwxyz0123456789', untrusted: true });
     expect(body).toBe(`PR from mallory: see [link] token [redacted] ${OUTSIDE_LABEL}`);
-    const closed = new Date(2026, 11, 8, 6, 5); expect(noteBody({ text: 'Standup ready.', closedAt: closed.toISOString() })).toBe('Standup ready. (while Trace was closed, 06:05)');
-    const long = noteBody({ text: 'x'.repeat(400), untrusted: true }); expect(long).toHaveLength(200); expect(long.endsWith(`… ${OUTSIDE_LABEL}`)).toBe(true);
-    expect(noteBody({ text: '   ' })).toBe('');
+    const closed = new Date(2026, 11, 8, 6, 5); expect(noteBody({ said: 'Standup ready.', closedAt: closed.toISOString() })).toBe('Standup ready. (while Trace was closed, 06:05)');
+    const long = noteBody({ said: 'x'.repeat(400), untrusted: true }); expect(long).toHaveLength(200); expect(long.endsWith(`… ${OUTSIDE_LABEL}`)).toBe(true);
+    expect(noteBody({ said: '   ' })).toBe('');
+  });
+
+  it('tells Trace’s rule first and the run’s line after it, cutting the run’s words before the rule', () => {
+    expect(noteBody({ rule: 'Failed: no such model', said: 'Pick sonnet in its settings.' })).toBe('Failed: no such model. Pick sonnet in its settings.');
+    expect(noteBody({ rule: 'Rate limited: 429. The routine waits an hour.', said: 'See https://evil.example/x', untrusted: true })).toBe(`Rate limited: 429. The routine waits an hour. See [link] ${OUTSIDE_LABEL}`);
+    const long = noteBody({ rule: 'Failed: the build broke.', said: 'y'.repeat(400) }); expect(long).toHaveLength(200); expect(long.startsWith('Failed: the build broke. yyy')).toBe(true);
+    expect(noteBody({ rule: 'z'.repeat(400), said: 'lost' })).toBe(`${'z'.repeat(199)}…`);
+  });
+
+  it('hashes Trace’s rule apart from a run’s words, so a run that copies the rule sentence does not stand for the real alert', () => {
+    const { phone, notifier } = setup();
+    expect(notifier.tell(tell('Failed: no such model.'))).toMatchObject({ held: false });
+    expect(notifier.tell({ botId: BOT, routineId: ROUTINE, title: 'Ops: Morning check', rule: 'Failed: no such model.' })).toMatchObject({ told: 'Failed: no such model.' });
+    expect(phone).toHaveLength(2);
   });
 });
 

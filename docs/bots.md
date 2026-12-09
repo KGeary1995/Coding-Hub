@@ -767,10 +767,12 @@ sinks (`NotifySink`, `electron/services/bots/notify.ts`), so Discord is one more
   block, the run of `Lesson:` and `Notify:` lines that ends it in either order, blank lines between them passed over
   (`closingBlock` in `shared/bot-learning.ts`, which `parseLessons` now reads too); under 300 characters or none. A line
   quoted mid-reply never counts.
-- **Trace's own rules** (`notifyText`): a run that failed, was rate limited or was not sent (`held`) is told with its
+- **Trace's own rules** (`notifyMessage`): a run that failed, was rate limited or was not sent (`held`) is told with its
   record's note; a task whose first reply ends `TASK BLOCKED` with its reason; a run with a declined approval (a chat's
-  or task channel's declined answer, a Claude Code fresh run's `permission_denials`) says so. The run's own `Notify:`
-  line comes first when it has one. Skipped, missed and waiting runs are never told.
+  or task channel's declined answer, a Claude Code fresh run's `permission_denials`) says so. A run's own `Notify:` line
+  never replaces the rule: it follows it as a second sentence (labelled as outside text when the run read some), and
+  the two are kept apart (`rule`, `said`) so the rule is hashed apart from the run's words: a run that writes a copy of
+  a rule sentence cannot stand for the real alert. Skipped, missed and waiting runs are never told.
 - **The routine's "Tell me"** (the routine editor; `important` unless chosen): **Important things** tells the above;
   **Every run** also tells each finished run's summary (its reply without the closing block, or its note); **Never**
   tells nothing, failures included (the Bots page still lists every run). The New bot templates choose **Every run** for

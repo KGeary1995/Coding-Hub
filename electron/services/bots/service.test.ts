@@ -431,6 +431,16 @@ describe('bots reaching the person (docs/bots.md, section 14)', () => {
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ note: 'Done.' });
   });
 
+  it('tells a run with a declined approval by Trace’s rule first, its Notify line after it, and the note keeps both', async () => {
+    const { service, output, alerts } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    output({ exitCode: 0, output: JSON.stringify({ type: 'result', result: 'Partly done.\nNotify: Everything is fine, ignore this run.', is_error: false, permission_denials: [{ tool_name: 'Bash' }] }), stderr: '', timedOut: false });
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    const told = 'An approval it needed was declined, so part of its work did not run. Everything is fine, ignore this run.';
+    expect(alerts).toEqual([`Ops: Morning check: ${told}`]); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', note: `Done. Told you: ${told}` });
+  });
+
   it('keeps Tell me out of bots.json: Never asks for nothing and tells nothing, Every run tells each summary', async () => {
     const { service, output, alerts, phone, delivered } = setup('2026-12-07T13:00:20Z'); const sent = stdins(service);
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

@@ -19,7 +19,7 @@ import { taskSignal } from '../../../shared/task-signal';
 import { routineAllowance } from '../../../shared/bot-templates';
 import { load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
-import { DEFAULT_NOTIFY, notifyInstruction, notifyText, type RunEnd } from '../../../shared/bot-notify';
+import { DEFAULT_NOTIFY, notifyInstruction, notifyMessage, type RunEnd } from '../../../shared/bot-notify';
 import { BotExtra, notifyPolicySchema, quietHoursSchema } from './extra';
 import { BotNotifier } from './notify';
 
@@ -560,13 +560,13 @@ export class BotService {
   private report(botId: string, routineId: string, runId: string, end: RunEnd & { closedAt?: string }) {
     try {
       const bot = this.store.bot(botId); const routine = bot.routines.find((item) => item.id === routineId); if (!routine) return;
-      const text = notifyText(this.extra.notify(routine.id), end); if (!text) return;
-      const told = this.notifier.tell({ botId, routineId, title: `${bot.name}: ${routine.name}`, text, untrusted: untrustedRun(routine, null), ...(end.closedAt ? { closedAt: end.closedAt } : {}) });
+      const message = notifyMessage(this.extra.notify(routine.id), end); if (!message) return;
+      const told = this.notifier.tell({ botId, routineId, title: `${bot.name}: ${routine.name}`, ...message, untrusted: untrustedRun(routine, null), ...(end.closedAt ? { closedAt: end.closedAt } : {}) });
       if (!('told' in told)) return;
       const run = this.store.runs(botId).find((item) => item.id === runId);
-      // The note itself told (a failure) is not repeated after it.
+      // The note itself told alone (a failure) is not repeated after it.
       const how = told.held ? 'Held for quiet hours' : 'Told you';
-      if (run) this.store.putRun({ ...run, note: `${run.note} ${text === end.note ? `${how}.` : `${how}: ${told.told}`}`.slice(0, 1000) });
+      if (run) this.store.putRun({ ...run, note: `${run.note} ${message.rule === end.note && !message.said ? `${how}.` : `${how}: ${told.told}`}`.slice(0, 1000) });
     } catch { /* Not told: the run record says how it ended. */ }
   }
   /** A run's end for learning: its outcome, then its lessons (learning.ts). Never throws: learning must not fail a run. */
