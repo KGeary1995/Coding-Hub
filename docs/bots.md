@@ -1167,8 +1167,8 @@ said in the editor (`WEBHOOK_RULE`):
 | Anything else (the internet) | yes | no |
 
 An IPv4-mapped IPv6 address is judged as its IPv4, however it is written (`::ffff:7f00:1`, `0:0:0:0:0:ffff:…`), and a 6to4 one as the IPv4 inside it (`2002:0808:0808::` public; `2002:c0a8:…` 192.168.x, never). No user name or password in the address. A name is resolved at each
-send, every address it resolves to must pass (one bad answer refuses it), and the connection goes to the address checked
-(a pinned `lookup`), so a name cannot answer differently between the check and the connection (DNS rebinding). Saving
+send, every address it resolves to must pass (one bad answer refuses it), and the connection goes only to the addresses checked
+(a pinned `lookup`; when one cannot be reached, refused or unreachable, the next is tried, never one not checked), so a name cannot answer differently between the check and the connection (DNS rebinding). Saving
 checks what is written (an IP in it, http to a name); a name pointing at the local network is refused when it is sent,
 and **Send a test** shows that at once.
 

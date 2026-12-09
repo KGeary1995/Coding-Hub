@@ -81,11 +81,12 @@ const systemLookup: Lookup = (host) => dns.promises.lookup(host, { all: true, ve
 /** This computer's tailnet (tailscale.ts `tailnetAddresses`), or null when it cannot be read. */
 export type Tailnet = () => Promise<readonly string[] | null>;
 /**
- * Every address the host resolves to must be allowed (one bad answer refuses it); the first is connected to. Over http a
+ * Every address the host resolves to must be allowed (one bad answer refuses it), and these are the only ones connected
+ * to, in the order the system gave them (sendWebhook tries the next when one cannot be reached). Over http a
  * Tailscale address (100.64.0.0/10 is shared CGNAT space, which other networks use too) must also be a device in this
  * computer's tailnet; when that cannot be read, https is needed.
  */
-export async function resolveAddress(url: URL, local: boolean, lookup: Lookup = systemLookup, tailnet?: Tailnet): Promise<{ address: string; family: number }> {
+export async function resolveAddresses(url: URL, local: boolean, lookup: Lookup = systemLookup, tailnet?: Tailnet): Promise<{ address: string; family: number }[]> {
   const host = bare(url.hostname); const found = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await lookup(host); if (!found.length) throw new Error('ENOTFOUND');
   let members: readonly string[] | null | undefined;
   for (const item of found) {
@@ -96,7 +97,7 @@ export async function resolveAddress(url: URL, local: boolean, lookup: Lookup = 
       if (!members?.includes(item.address.toLowerCase())) throw new HubError('WEBHOOK_ADDRESS', `${named}${members ? 'That address is not a device in this computer’s tailnet' : 'Trace could not read this computer’s tailnet from Tailscale'}, so use https.`);
     }
   }
-  return found[0];
+  return found;
 }
 
 export type SendResult = { ok: true; status: number; tries: number } | { ok: false; error: string; tries: number; status?: number };
@@ -104,16 +105,19 @@ export interface SendOptions { lookup?: Lookup; timeoutMs?: number; tries?: numb
 export const SEND_TIMEOUT_MS = 10_000; export const SEND_TRIES = 3; export const SEND_BACKOFF: readonly number[] = [1_000, 4_000];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** One POST to the checked address; its status, or why there was none. The body of the answer is never read. */
-function attempt(url: URL, to: { address: string; family: number }, headers: Record<string, string>, body: string, timeoutMs: number): Promise<{ status?: number; error?: string }> {
+/**
+ * One POST to a checked address; its status, or why there was none. `unreached`: the connection itself failed (nothing was
+ * sent there), so the next checked address may be tried. The body of the answer is never read.
+ */
+function attempt(url: URL, to: { address: string; family: number }, headers: Record<string, string>, body: string, timeoutMs: number): Promise<{ status?: number; error?: string; unreached?: boolean }> {
   return new Promise((resolve) => {
-    let settled = false; const done = (value: { status?: number; error?: string }) => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
+    let settled = false; const done = (value: { status?: number; error?: string; unreached?: boolean }) => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
     const host = bare(url.hostname); const client = url.protocol === 'https:' ? https : http;
     const request = client.request({ protocol: url.protocol, hostname: host, port: url.port || undefined, path: `${url.pathname}${url.search}`, method: 'POST', headers, agent: false, ...(net.isIP(host) ? {} : { servername: host }),
       lookup: ((_name: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) => options?.all ? callback(null, [to]) : callback(null, to.address, to.family)) as never });
     const timer = setTimeout(() => { request.destroy(); done({ error: `it did not answer within ${timeoutMs / 1000} seconds` }); }, timeoutMs);
     request.on('response', (response) => { response.destroy(); done({ status: response.statusCode ?? 0 }); });
-    request.on('error', (error: NodeJS.ErrnoException) => done({ error: error.code === 'ECONNREFUSED' ? 'nothing answered at that address' : error.code ? `the connection failed (${error.code})` : 'the connection failed' }));
+    request.on('error', (error: NodeJS.ErrnoException) => done({ unreached: ['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL'].includes(error.code ?? ''), error: error.code === 'ECONNREFUSED' ? 'nothing answered at that address' : error.code ? `the connection failed (${error.code})` : 'the connection failed' }));
     request.end(body);
   });
 }
@@ -127,12 +131,14 @@ export async function sendWebhook(destination: { url: string; local: boolean }, 
   const tries = options.tries ?? SEND_TRIES; const backoff = options.backoff ?? SEND_BACKOFF; const now = options.now ?? Date.now;
   const body = JSON.stringify(payload); const delivery = randomUUID(); let last: SendResult = { ok: false, error: 'it was not sent', tries: 0 };
   for (let attemptNo = 1; attemptNo <= tries; attemptNo++) {
-    let url: URL; let to: { address: string; family: number };
-    try { url = checkUrl(destination.url, destination.local); to = await resolveAddress(url, destination.local, options.lookup, options.tailnet); }
+    let url: URL; let addresses: { address: string; family: number }[];
+    try { url = checkUrl(destination.url, destination.local); addresses = await resolveAddresses(url, destination.local, options.lookup, options.tailnet); }
     catch (error) { if (error instanceof HubError) return { ok: false, error: error.message, tries: attemptNo }; last = { ok: false, error: 'its name could not be found', tries: attemptNo }; if (attemptNo < tries) { await sleep(backoff[attemptNo - 1] ?? 0); continue; } return last; }
     const timestamp = String(Math.floor(now() / 1000));
     const headers = { 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(body)), 'user-agent': 'Trace bots', 'x-trace-event': payload.type, 'x-trace-delivery': delivery, 'x-trace-timestamp': timestamp, 'x-trace-signature': sign(secret, timestamp, Buffer.from(body)) };
-    const answer = await attempt(url, to, headers, body, options.timeoutMs ?? SEND_TIMEOUT_MS);
+    // Each checked address in turn while the connection cannot be made (an IPv6 address on a network without IPv6, say); never one that was not checked.
+    let answer: { status?: number; error?: string; unreached?: boolean } = { error: 'the connection failed' };
+    for (const to of addresses) { answer = await attempt(url, to, headers, body, options.timeoutMs ?? SEND_TIMEOUT_MS); if (!answer.unreached) break; }
     if (answer.status && answer.status >= 200 && answer.status < 300) return { ok: true, status: answer.status, tries: attemptNo };
     const again = !answer.status || answer.status >= 500 || answer.status === 429;
     last = answer.status ? { ok: false, status: answer.status, tries: attemptNo, error: answer.status >= 300 && answer.status < 400 ? `it answered with a redirect (HTTP ${answer.status}); Trace does not follow redirects, so use the address it points to` : `it answered HTTP ${answer.status}` } : { ok: false, error: answer.error ?? 'the connection failed', tries: attemptNo };

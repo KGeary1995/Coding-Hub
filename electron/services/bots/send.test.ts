@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { WebhookPayload } from '../../../shared/bot-webhook';
 import { maskedUrl } from '../../../shared/bot-webhook';
-import { addressKind, checkUrl, resolveAddress, sendWebhook, WebhookSecrets } from './send';
+import { addressKind, checkUrl, resolveAddresses, sendWebhook, WebhookSecrets } from './send';
 import { signatureMatches } from './webhook';
 import { allowed } from '../workbench/backups';
 
@@ -57,25 +57,25 @@ describe('where a bot’s results may go', () => {
 
   it('checks every address a name resolves to, so a name cannot point at the local network', async () => {
     const lookup = (answers: string[]) => async () => answers.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
-    await expect(resolveAddress(new URL('https://hook.example.com/'), false, lookup(['93.184.216.34']))).resolves.toEqual({ address: '93.184.216.34', family: 4 });
-    await expect(resolveAddress(new URL('https://intranet.example.com/'), false, lookup(['10.0.0.5']))).rejects.toThrow(/intranet\.example\.com is at 10\.0\.0\.5\. That address is on your local network/);
-    await expect(resolveAddress(new URL('https://mixed.example.com/'), true, lookup(['93.184.216.34', '169.254.169.254']))).rejects.toThrow(/169\.254\.169\.254/);
+    await expect(resolveAddresses(new URL('https://hook.example.com/'), false, lookup(['93.184.216.34']))).resolves.toEqual([{ address: '93.184.216.34', family: 4 }]);
+    await expect(resolveAddresses(new URL('https://intranet.example.com/'), false, lookup(['10.0.0.5']))).rejects.toThrow(/intranet\.example\.com is at 10\.0\.0\.5\. That address is on your local network/);
+    await expect(resolveAddresses(new URL('https://mixed.example.com/'), true, lookup(['93.184.216.34', '169.254.169.254']))).rejects.toThrow(/169\.254\.169\.254/);
     // A *.ts.net name over http must be a Tailscale address once resolved.
-    await expect(resolveAddress(new URL('http://box.tail1234.ts.net/'), false, lookup(['8.8.8.8']))).rejects.toThrow(/Use https/);
-    await expect(resolveAddress(new URL('http://box.tail1234.ts.net/'), false, lookup(['100.80.1.2']), async () => ['100.80.1.2'])).resolves.toMatchObject({ address: '100.80.1.2' });
+    await expect(resolveAddresses(new URL('http://box.tail1234.ts.net/'), false, lookup(['8.8.8.8']))).rejects.toThrow(/Use https/);
+    await expect(resolveAddresses(new URL('http://box.tail1234.ts.net/'), false, lookup(['100.80.1.2']), async () => ['100.80.1.2'])).resolves.toMatchObject([{ address: '100.80.1.2' }]);
   });
 
   it('sends http to a Tailscale address only when it is a device in this computer’s tailnet, else needs https', async () => {
     const none = async () => [] as { address: string; family: number }[]; const mine = async () => ['100.101.1.2', 'fd7a:115c:a1e0::12'];
-    await expect(resolveAddress(new URL('http://100.101.1.2/x'), false, none, mine)).resolves.toMatchObject({ address: '100.101.1.2' });
-    await expect(resolveAddress(new URL('http://[fd7a:115c:a1e0::12]/x'), false, none, mine)).resolves.toMatchObject({ address: 'fd7a:115c:a1e0::12' });
+    await expect(resolveAddresses(new URL('http://100.101.1.2/x'), false, none, mine)).resolves.toMatchObject([{ address: '100.101.1.2' }]);
+    await expect(resolveAddresses(new URL('http://[fd7a:115c:a1e0::12]/x'), false, none, mine)).resolves.toMatchObject([{ address: 'fd7a:115c:a1e0::12' }]);
     // 100.64.0.0/10 is shared address space: one not in the tailnet (another network's CGNAT) is refused over http.
-    await expect(resolveAddress(new URL('http://100.101.9.9/x'), false, none, mine)).rejects.toThrow(/not a device in this computer’s tailnet, so use https/);
-    await expect(resolveAddress(new URL('http://100.101.1.2/x'), false, none)).rejects.toThrow(/could not read this computer’s tailnet/);
-    await expect(resolveAddress(new URL('http://100.101.1.2/x'), false, none, async () => null)).rejects.toThrow(/could not read/);
-    await expect(resolveAddress(new URL('http://100.101.1.2/x'), false, none, async () => { throw new Error('no tailscale'); })).rejects.toThrow(/could not read/);
+    await expect(resolveAddresses(new URL('http://100.101.9.9/x'), false, none, mine)).rejects.toThrow(/not a device in this computer’s tailnet, so use https/);
+    await expect(resolveAddresses(new URL('http://100.101.1.2/x'), false, none)).rejects.toThrow(/could not read this computer’s tailnet/);
+    await expect(resolveAddresses(new URL('http://100.101.1.2/x'), false, none, async () => null)).rejects.toThrow(/could not read/);
+    await expect(resolveAddresses(new URL('http://100.101.1.2/x'), false, none, async () => { throw new Error('no tailscale'); })).rejects.toThrow(/could not read/);
     // Over https it is any address in the range, as before.
-    await expect(resolveAddress(new URL('https://100.101.9.9/x'), false, none)).resolves.toMatchObject({ address: '100.101.9.9' });
+    await expect(resolveAddresses(new URL('https://100.101.9.9/x'), false, none)).resolves.toMatchObject([{ address: '100.101.9.9' }]);
   });
 });
 
@@ -103,6 +103,15 @@ describe('sending a bot’s results', () => {
     const closed = await server([200]); const port = new URL(closed.url).port; await cleanup.pop()!();
     expect(await sendWebhook({ url: `http://127.0.0.1:${port}/x`, local: false }, payload, 's', quick)).toMatchObject({ ok: false, tries: 3, error: 'nothing answered at that address' });
     expect(await sendWebhook({ url: 'https://10.0.0.5/x', local: false }, payload, 's', quick)).toMatchObject({ ok: false, tries: 1, error: expect.stringMatching(/local network/) });
+  });
+
+  it('tries each checked address in turn when one cannot be reached, and no other', async () => {
+    const hook = await server([200]); const port = new URL(hook.url).port; const tried: string[] = [];
+    // The first answer cannot be reached (nothing listens on 127.0.0.2 here); the second is this server.
+    const result = await sendWebhook({ url: `http://localhost:${port}/hook`, local: false }, payload, 's', { ...quick, lookup: async () => { tried.push('lookup'); return [{ address: '127.0.0.2', family: 4 }, { address: '127.0.0.1', family: 4 }]; } });
+    expect(result).toMatchObject({ ok: true, tries: 1 }); expect(hook.seen).toHaveLength(1); expect(tried).toEqual(['lookup']);
+    // One bad answer among them refuses the name before any connection.
+    expect(await sendWebhook({ url: `https://multi.example.com/hook`, local: false }, payload, 's', { ...quick, lookup: async () => [{ address: '93.184.216.34', family: 4 }, { address: '10.0.0.5', family: 4 }] })).toMatchObject({ ok: false, tries: 1, error: expect.stringMatching(/10\.0\.0\.5/) });
   });
 
   it('connects to the address it checked, not to what the name says later', async () => {
