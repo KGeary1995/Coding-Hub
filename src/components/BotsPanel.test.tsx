@@ -5,6 +5,7 @@ import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
 import { BotWizard, firstRunWords } from './BotWizard';
+import { fromTemplate, templateAnswers } from '../../shared/bot-templates';
 import type { BotRun } from '../../shared/bots';
 
 describe('the Bots page', () => {
@@ -104,6 +105,14 @@ describe('the Bots page', () => {
     expect(firstRunWords(run({ result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }))).toMatchObject({ tone: 'warning', text: expect.stringMatching(/^Not sent/) });
     expect(firstRunWords(run({ result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.' })).text).toMatch(/^Its task channel is open: it works there/);
     expect(firstRunWords(run({ result: 'done', where: 'fresh', note: 'Done.' }))).toEqual({ tone: 'success', text: 'Its first run is done.' });
+  });
+  it('says in the routine editor which read-only commands a template’s routine has, and when an edit removed them', () => {
+    const made = fromTemplate('pr-reviewer', templateAnswers('pr-reviewer', { timezone: 'UTC', engine: { engine: 'claude', model: '' }, directory: '/w', repo: 'o/r' })).routines[0];
+    const form = { ...NEW_ROUTINE(), id: 'r', name: made.name, instruction: made.instruction, kind: 'github' as const, target: made.target, allowed: true };
+    const editor = (instruction: string) => renderToStaticMarkup(<RoutineEditor form={{ ...form, instruction }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    expect(editor(made.instruction)).toContain('On its own it may run gh pr list, gh pr view, gh pr diff, gh pr checks without asking'); expect(editor(made.instruction)).toContain('Edits to this instruction remove the read-only commands it may run.');
+    expect(editor(`${made.instruction} Also push.`)).toContain('it no longer has the read-only commands');
+    expect(renderToStaticMarkup(<RoutineEditor form={NEW_ROUTINE()} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).not.toContain('read-only commands');
   });
   it('opens New bot on the six templates, with Start from scratch, and goes on only once one is chosen', () => {
     const html = renderToStaticMarkup(<BotWizard bots={[]} pausedAll={false} agents={[]} onData={() => {}} onScratch={() => {}} onClose={() => {}} />);

@@ -91,7 +91,7 @@ export function templateTarget(target: RoutineTarget, engine: BotEngine['engine'
  * keeps its format and the window cannot grant them to any other routine; once the person changes the instruction, the
  * run declines them as any other (they no longer do what was checked).
  */
-export function routineAllowance(routine: Pick<Routine, 'instruction' | 'trigger'>): readonly string[] {
+export function routineAllowance(routine: Pick<Routine, 'instruction'> & { trigger: Pick<Routine['trigger'], 'kind'> }): readonly string[] {
   const text = routine.instruction.trim();
   return BOT_TEMPLATES.find((template) => template.routine?.instruction === text && template.routine.when.kind === routine.trigger.kind)?.routine?.allow ?? [];
 }
@@ -99,9 +99,11 @@ export function routineAllowance(routine: Pick<Routine, 'instruction' | 'trigger
 export function routineMay(target: RoutineTarget, engine: BotEngine['engine'], allow: readonly string[]): string {
   if (target === 'chat') return 'Its routine runs in its chat, where it asks you before doing more than reading.';
   if (target === 'task') return 'Each run opens a new channel, which asks you before doing more than reading.';
-  const commands = engine === 'claude' && allow.length ? ` It may run ${[...new Set(allowedCommands(allow).map((command) => command.replace(/ --.*$/, '')))].join(', ')} without asking;` : '';
+  const commands = engine === 'claude' && allow.length ? ` It may run ${commandList(allow)} without asking;` : '';
   return `On its own it reads and reports.${commands || ''}${commands ? ' anything else' : ' Anything'} that would need your approval is declined, as no one is there to ask.`;
 }
+/** The commands in short, each once, for a sentence: `gh pr list, npm audit`. */
+export const commandList = (rules: readonly string[]) => [...new Set(allowedCommands(rules).map((command) => command.replace(/ --.*$/, '')))].join(', ');
 /** Those rules as the commands a person reads: `gh pr diff`, `npm audit --json`. */
 export const allowedCommands = (rules: readonly string[]) => rules.map((rule) => rule.replace(/^Bash\((.*?)(?::\*)?\)$/, '$1'));
 

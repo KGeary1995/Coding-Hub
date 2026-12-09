@@ -698,7 +698,9 @@ and `--watch` waits); `gh api`, which can write, is never allowed. Claude Code c
 The list is chosen on the host from the routine as saved (`routineAllowance`): only while its instruction and trigger
 kind are the template's as shipped. So bots.json keeps its strict format (an older Trace still reads it), the window
 cannot grant the commands to any other routine, and once the person changes the instruction the run declines them as
-any other. A later change to a template's text leaves routines made from the earlier text without their list.
+any other. A later change to a template's text leaves routines made from the earlier text without their list. The routine
+editor says so: it names the commands with "Edits to this instruction remove the read-only commands it may run", and
+once the instruction differs, that it no longer has them (Cancel keeps them).
 
 **Codex** has no such list: its run on its own at Ask is `codex exec -s read-only`, and Codex's `network_access` setting
 applies only to the workspace-write sandbox (nothing in `codex exec --help` 0.174 or its config opens the network to

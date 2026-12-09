@@ -10,6 +10,7 @@ import { ConfirmStep } from './ConfirmStep';
 import { HowThisWorks } from './HowThisWorks';
 import { AppPicker, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
 import { BotWizard } from './BotWizard';
+import { commandList, routineAllowance } from '../../shared/bot-templates';
 
 const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
 const ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2 };
@@ -38,9 +39,10 @@ export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'ava
 
 type BotForm = BotInput & { factsText: string };
 export const NEW_BOT = (): BotForm => ({ name: '', title: '', avatar: { kind: 'initial', color: BOT_COLORS[0] }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], factsText: '', skills: [], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } });
-type RoutineForm = { id?: string; name: string; instruction: string; kind: 'schedule' | 'github' | 'webhook'; pick: CronPick | null; cron: string; timezone: string; repos: string; events: GitHubEvent[]; target: RoutineTarget; paused: boolean };
+type RoutineForm = { id?: string; name: string; instruction: string; kind: 'schedule' | 'github' | 'webhook'; pick: CronPick | null; cron: string; timezone: string; repos: string; events: GitHubEvent[]; target: RoutineTarget; paused: boolean;
+  /** It had a template's read-only commands when opened (shared/bot-templates.ts `routineAllowance`). */ allowed?: boolean };
 export const NEW_ROUTINE = (): RoutineForm => ({ name: '', instruction: '', kind: 'schedule', pick: { kind: 'weekdays', time: '08:00' }, cron: '0 8 * * 1-5', timezone: localZone(), repos: '', events: ['checks-failed'], target: 'chat', paused: false });
-const routineForm = (routine: Routine): RoutineForm => ({ ...NEW_ROUTINE(), id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused,
+const routineForm = (routine: Routine): RoutineForm => ({ ...NEW_ROUTINE(), id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
 const routineInput = (form: RoutineForm): RoutineInput => ({ ...(form.id ? { id: form.id } : {}), name: form.name, instruction: form.instruction, target: form.target, paused: form.paused,
@@ -264,6 +266,8 @@ export function RoutineEditor({ form, engine, hook, setForm, busy, onSave, onCan
     {form.kind === 'webhook' && <small className="ui-hint">{form.id ? <>On this computer: <code>{hook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}/api/bot-hook/{form.id}</code>. </> : 'Saving shows the webhook’s address and secret once. '}It is reachable only from this computer (127.0.0.1), and from your tailnet while Phone access is on; never from the internet.</small>}
     {form.kind === 'webhook' && hook?.error && <small className="error-message">{hook.error}</small>}
     <label className="ui-field">Where it runs<select aria-label="Routine target" value={targets.includes(form.target) ? form.target : targets[0]} disabled={targets.length < 2} onChange={(e) => setForm({ ...form, target: e.target.value as RoutineTarget })}>{targets.map((target) => <option key={target} value={target}>{WHERE[target]}</option>)}</select></label>
+    {form.allowed && (routineAllowance({ instruction: form.instruction, trigger: { kind: form.kind } }).length ? <small className="ui-hint">On its own it may run {commandList(routineAllowance({ instruction: form.instruction, trigger: { kind: form.kind } }))} without asking, as its template allows. Edits to this instruction remove the read-only commands it may run.</small>
+      : <small className="ui-hint" role="status">Changed from its template: it no longer has the read-only commands it may run on its own (Cancel keeps them). Anything that needs your approval is declined.</small>)}
     {form.target === 'task' && <small className="ui-hint">Each run adds a task with this instruction to the Tasks board and opens a new channel for it, at the bot’s routine level, as scheduled jobs did. It is skipped while the last run’s task is still open.</small>}
     <label className="ui-check"><input type="checkbox" checked={form.paused} onChange={(e) => setForm({ ...form, paused: e.target.checked })} />Paused</label>
     <div className="ui-actions"><button className="button primary" disabled={busy || !valid}>{form.id ? 'Save routine' : 'Add routine'}</button><button type="button" className="quiet-button" onClick={onCancel}>Cancel</button></div>
