@@ -3,7 +3,9 @@
  * Settings → Tools (the hub's `inventory`), each turned into a bot's skill or app, or the reason it cannot be one. The
  * host's checks are the same limits (electron/services/bots/store.ts); these only say so before a save would.
  */
-import type { BotApp, BotSkill } from './bots';
+import type { BotApp, BotEngine, BotSkill } from './bots';
+import { validModel } from './agent-definition';
+import { modelValue } from './schemas';
 import type { CLIEngine, LocalExtension, MCPConfig } from './types';
 
 export const MAX_BOT_SKILLS = 20; export const MAX_BOT_APPS = 10;
@@ -11,6 +13,16 @@ export const MAX_BOT_SKILLS = 20; export const MAX_BOT_APPS = 10;
 export const MAX_SKILL_TEXT = 20_000;
 const MAX_SKILL_NAME = 80; const MAX_SKILL_USE = 500; const INVENTORY_PREVIEW = 32_000;
 
+/**
+ * Whether a bot's model can be saved: blank (the agent's default), or a model ID as its channel takes it: a built-in
+ * engine's as a channel's (`modelValue`, letters, digits and . _ : / [ ] -), a custom agent's as its definition's
+ * (`validModel`, AGENT_MODEL: also @ and +, at most 120). Checked after trimming.
+ */
+export function validBotModel(engine: BotEngine['engine'], model: string): boolean {
+  const value = model.trim(); return value === '' || (engine === 'custom' ? validModel(value) : modelValue(value) === value);
+}
+/** What to fix in a model that cannot be saved, in words. */
+export const botModelRule = (engine: BotEngine['engine']) => engine === 'custom' ? 'Use the model’s name as the agent lists it (letters, digits and . _ : / @ + -, starting with a letter or digit, at most 120 characters), or leave it blank for the agent’s default.' : 'Use a model’s exact ID (letters, digits and . _ : / [ ] -, at most 160 characters), or leave it blank for the agent’s default.';
 /** One to choose: `value` when it can be added, `added` when the bot has it, `problem` (why not) otherwise. */
 export interface Choice<T> { key: string; name: string; detail: string; where: string; value?: T; added?: true; problem?: string }
 /** Those that can be added first, then those added, then those that cannot be; by name within each. */

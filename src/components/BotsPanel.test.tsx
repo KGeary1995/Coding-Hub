@@ -80,6 +80,9 @@ describe('the Bots page', () => {
     // A list read from the CLI says it is loading until it comes; a saved ID not listed shows in the ID field.
     expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'gemini', model: '' }} directory={null} onChange={() => {}} />)).toContain('Loading Gemini CLI’s models…');
     expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'claude', model: 'opus[1m]' }} directory={null} onChange={() => {}} />)).toMatch(/<option value="other" selected="">Another model…[\s\S]*aria-label="Bot model ID"[^>]*value="opus\[1m\]"/);
+    // A model saved before the check shows in the ID field, where it can be shortened, with what to fix.
+    const odd = renderToStaticMarkup(<BotModelField engine={{ engine: 'claude', model: 'Opus 5.5' }} directory={null} onChange={() => {}} />);
+    expect(odd).toContain('value="Opus 5.5"'); expect(odd).toContain('This model can’t be saved.'); expect(odd).toContain('Other changes save');
     // A custom agent Trace does not know as taking models keeps its own.
     expect(renderToStaticMarkup(<BotModelField engine={{ engine: 'custom', agent: 'gone', model: '' }} directory={null} onChange={() => {}} />)).toContain('does not take a model from Trace');
   });

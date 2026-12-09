@@ -3,9 +3,9 @@ import { Plus, RefreshCw, Search } from 'lucide-react';
 import type { BotApp, BotEngine, BotSkill } from '../../shared/bots';
 import type { ConfigInventory } from '../../shared/hub';
 import type { CodexModelCatalog, GeminiModelCatalog } from '../../shared/workbench';
-import { appChoices, findChoices, MAX_BOT_APPS, MAX_BOT_SKILLS, skillChoices, type Choice } from '../../shared/bot-pickers';
+import { appChoices, botModelRule, findChoices, MAX_BOT_APPS, MAX_BOT_SKILLS, skillChoices, validBotModel, type Choice } from '../../shared/bot-pickers';
 import { modelChoices, type ModelChoice } from '../../shared/model-name';
-import { MAX_MODEL_LENGTH, modelValue } from '../../shared/schemas';
+import { MAX_MODEL_LENGTH } from '../../shared/schemas';
 import { agentModels, choosesModels, useAgentStore } from '../state/agent-store';
 import { hubCall, useHubStore } from '../state/hub-store';
 import { workbench } from '../runtime/workbench';
@@ -61,7 +61,8 @@ export function BotModelField({ engine, directory, onChange }: { engine: BotEngi
         {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         <option value="other">Another model…</option>
       </select>}
-    {ready.state !== 'loading' && (typed || custom) && <input aria-label={typed ? 'Bot model' : 'Bot model ID'} maxLength={MAX_MODEL_LENGTH} value={engine.model} placeholder={typed ? 'The agent’s default' : engine.engine === 'claude' ? 'Model ID or alias, such as opus' : 'Model ID'} spellCheck={false} onChange={(e) => { const model = modelValue(e.target.value); if (model !== null) onChange(model); }} />}
+    {ready.state !== 'loading' && (typed || custom) && <input aria-label={typed ? 'Bot model' : 'Bot model ID'} maxLength={MAX_MODEL_LENGTH} value={engine.model} placeholder={typed ? 'The agent’s default' : engine.engine === 'claude' ? 'Model ID or alias, such as opus' : 'Model ID'} spellCheck={false} onChange={(e) => onChange(e.target.value)} />}
+    {!validBotModel(engine.engine, engine.model) && <small className="error-message" role="alert">This model can’t be saved. {botModelRule(engine.engine)} Other changes save while it stays as it was.</small>}
     <small className={ready.state === 'failed' ? 'error-message' : 'ui-hint'} role={ready.state === 'failed' ? 'alert' : undefined}>
       {ready.state === 'loading' ? `Loading ${name}’s models…` : ready.state === 'failed' ? `Could not read ${name}’s models: ${ready.error} Type a model’s exact ID, or leave it blank for the agent’s default.`
         : !choices.length ? `${name} listed no models. Type a model’s exact ID, or leave it blank for the agent’s default.`

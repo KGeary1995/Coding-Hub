@@ -366,6 +366,10 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
   again**. A custom agent whose definition takes no model keeps its own. The ID is what each run passes on: Claude Code's
   `--model` and Codex's `-m` in a fresh run (`fresh.ts`), the chat channel's model (`botChatConfig`), and a task
   routine's channel.
+  A save takes it trimmed and checks it as the channel will (`validBotModel`): a built-in engine's as a channel's model,
+  a custom agent's as its definition's (`AGENT_MODEL`, which also allows `@` and `+`). A model saved before this check
+  that fails it is kept while it is unchanged, so a rename or another edit still saves; the ID field shows it, says what
+  to fix, and lets it be shortened.
 - **Skills:** **Choose a skill** lists the skills Settings → Tools → Skills & plugins lists (the hub's `inventory`: the
   CLIs' skill folders, `~/.agents` and, for a bot in a project folder, the project's), searchable, each with its name,
   description and where it is from. A bot's skills are part of its prompt (section 3), so **Add** copies the SKILL.md in:
