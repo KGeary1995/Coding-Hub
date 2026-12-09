@@ -76,7 +76,7 @@ describe('the Bots page', () => {
     const choices = [{ key: 'a', name: 'From Claude', detail: '', where: '', origin: 'claude-computer' as const, value: 1 }, { key: 'b', name: 'From Codex', detail: '', where: '', origin: 'codex-computer' as const, value: 2 }];
     const html = renderToStaticMarkup(<PickList label="Skills" find="Find" loaded={{ state: 'ready', inventory: { servers: [], extensions: [], warnings: [] } }} choices={choices} empty="" full={null} note="" engine="codex" onPick={() => {}} onClose={() => {}} />);
     expect(html.indexOf('Codex: this computer')).toBeGreaterThan(-1); expect(html.indexOf('Codex: this computer')).toBeLessThan(html.indexOf('This computer (Claude Code)'));
-    expect(html).toContain('<details'); expect(html).toMatch(/aria-label="1 item"/);
+    expect(html).toContain('<details'); expect(html).toContain('<span class="tr-visually-hidden">1 item</span>');
   });
 
   it('lists what a bot learned with its kind, run and date, and the buttons each state allows', () => {

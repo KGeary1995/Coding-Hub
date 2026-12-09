@@ -402,7 +402,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await openView(page, 'Skills & plugins');
     await page.waitForFunction(() => document.querySelectorAll('.extension-row').length >= 2);
     // By name: rows from the CLIs' own folders (and a developer's ~/.agents skills) come before the project's.
-    await page.locator('.extension-row').filter({ has: page.locator('strong', { hasText: /^CLAUDE\.md$/ }) }).filter({ hasText: 'memory · project' }).first().click();
+    // Settings → Tools groups by source (1.67): the project's CLAUDE.md is in This project, its text read when chosen.
+    await page.locator('details[data-origin="claude-project"] .extension-row').filter({ has: page.locator('strong', { hasText: /^CLAUDE\.md$/ }) }).first().click();
     await page.waitForFunction(() => document.querySelector('.hub-preview pre')?.textContent.includes('coding-hub-memory'));
     assert.deepEqual(await readFile(path.join(projects[0], '.git/index')), indexBeforeReview);
     await openView(page, 'Help & AI guide');

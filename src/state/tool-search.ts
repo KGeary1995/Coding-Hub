@@ -20,11 +20,11 @@ export function toolItems(inventory: ConfigInventory): ToolItem[] {
 }
 export const setToolInventory = (inventory: ConfigInventory) => useToolSearch.setState({ items: toolItems(inventory) });
 let reading = false;
-/** The Tools items matching what is typed, as Find a setting lists them (servers are on the advanced MCP servers card). */
+/** The Tools items matching what is typed, as Find a setting lists them. */
 export function findTools(query: string, directory: string | null): SettingEntry[] {
   const { items } = useToolSearch.getState();
   if (!items) { if (query.trim() && !reading) { reading = true; void hubCall<ConfigInventory>({ action: 'inventory', directory }).then(setToolInventory, () => {}).finally(() => { reading = false; }); } return []; }
   if (!query.trim()) return [];
   const seen = new Set<string>();
-  return items.filter((item) => matchesWords(`${item.name} ${item.words}`, query) && !seen.has(item.name) && Boolean(seen.add(item.name))).slice(0, 50).map((item) => ({ section: 'tools', name: item.name, ...(item.server ? { advanced: true as const } : {}) }));
+  return items.filter((item) => matchesWords(`${item.name} ${item.words}`, query) && !seen.has(item.name) && Boolean(seen.add(item.name))).slice(0, 50).map((item) => ({ section: 'tools' as const, name: item.name }));
 }

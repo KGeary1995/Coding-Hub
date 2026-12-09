@@ -11,8 +11,13 @@ describe('a section opened by an old view name', () => {
   it('shows the panel the view asked for while advanced tools are hidden', () => {
     expect(renderToStaticMarkup(<SectionContent section="memory" page={null} />)).not.toContain('Shared rules');
     expect(renderToStaticMarkup(<SectionContent section="memory" page={null} asked="rules" />)).toContain('Shared rules');
-    expect(renderToStaticMarkup(<SectionContent section="tools" page={null} />)).not.toContain('MCP servers');
-    expect(renderToStaticMarkup(<SectionContent section="tools" page={null} asked="connectors" />)).toContain('MCP servers');
+  });
+  // Settings → Tools: what the agents can use, by source, comes first, with one Project context and Add server; Trace's
+  // own plugins after it (docs/bots.md, section 15.4).
+  it('puts what the agents can use first, with one Project context and Add server, then Trace plugins', () => {
+    const html = renderToStaticMarkup(<SectionContent section="tools" page={null} />);
+    expect(html.indexOf('What your agents can use')).toBeGreaterThan(-1); expect(html.indexOf('What your agents can use')).toBeLessThan(html.indexOf('Trace plugins'));
+    expect(html.match(/Project context/g)).toHaveLength(1); expect(html).toContain('Add server');
   });
 });
 

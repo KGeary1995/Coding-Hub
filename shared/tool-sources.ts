@@ -11,7 +11,7 @@ export const TOOL_SOURCES: Record<ToolOrigin, { title: string; about: string; ba
   trace: { title: 'Added in Trace', about: 'What Trace sets up for your agents itself, such as shared memory. You can turn these off here.', badge: 'Trace', engine: null },
   'claude-project': { title: 'This project', about: 'Claude Code’s servers and skills saved with this project (.mcp.json and .claude), for everyone who opens it.', badge: 'Project', engine: 'claude' },
   'claude-computer': { title: 'This computer (Claude Code)', about: 'Claude Code’s own servers and skills on this computer (~/.claude.json and ~/.claude/skills), in every project.', badge: 'This computer', engine: 'claude' },
-  'claude-plugins': { title: 'Installed plugins', about: 'Plugins you installed in Claude Code, each with the skills it brings.', badge: 'Plugin', engine: 'claude' },
+  'claude-plugins': { title: 'Installed plugins', about: 'Plugins you installed in Claude Code, each with the skills it brings.', badge: 'Installed', engine: 'claude' },
   'claude-account': { title: 'From your Claude.ai account', about: 'Plugins, skills and connectors you turned on at claude.ai. Claude Code loads them when you sign in with that account.', badge: 'Claude.ai', engine: 'claude' },
   'codex-project': { title: 'Codex: this project', about: 'Codex’s servers and skills saved with this project (.codex/config.toml and .agents/skills).', badge: 'Project', engine: 'codex' },
   'codex-computer': { title: 'Codex: this computer', about: 'Codex’s own servers, skills and plugins on this computer (~/.codex and ~/.agents), in every project.', badge: 'This computer', engine: 'codex' },

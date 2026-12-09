@@ -9,11 +9,11 @@ const inventory: ConfigInventory = {
 };
 
 describe('Find a setting in Settings → Tools', () => {
-  it('finds servers (on the advanced card), skills, plugins and connectors by name, and nothing before the list is read', () => {
+  it('finds servers, skills, plugins and connectors by name, and nothing before the list is read', () => {
     useToolSearch.setState({ items: null }); expect(findTools('', null)).toEqual([]);
     setToolInventory(inventory);
     expect(findTools('codesign', null)).toEqual([{ section: 'tools', name: 'codesign' }]);
-    expect(findTools('aws', null)).toEqual([{ section: 'tools', name: 'aws-mcp', advanced: true }]);
+    expect(findTools('aws', null)).toEqual([{ section: 'tools', name: 'aws-mcp' }]);
     expect(findTools('gmail', null)).toEqual([{ section: 'tools', name: 'Gmail' }]);
     expect(findTools('claude.md', null)).toEqual([]); expect(findTools('  ', null)).toEqual([]);
   });

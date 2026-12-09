@@ -14,7 +14,8 @@ import { HowThisWorks } from '../HowThisWorks';
 import { AccessibilityControls } from '../AccessibilityControls';
 import { AccountsPanel } from '../AccountsPanel';
 import { RulesPanel } from '../RulesPanel';
-import { ConfigurationPanel, LocalStorageCard, MemoryPanel, PricingEditor } from '../HubPanels';
+import { LocalStorageCard, MemoryPanel, PricingEditor, ToolsPanel } from '../HubPanels';
+import { TracePlugins } from '../TracePlugins';
 import { VSCodeCard } from '../VSCodeCard';
 import { EventHooksCard } from '../EventHooksCard';
 import { WorktreeManager } from '../WorktreeManager';
@@ -174,7 +175,9 @@ export function SectionContent({ section, page, asked = null }: { section: Setti
   if (section === 'agents') return page?.startsWith('agent:') ? <AgentPage id={page.slice(6)} /> : <AgentsSection />;
   if (section === 'accounts') return <Embedded flat><AccountsPanel /></Embedded>;
   if (section === 'memory') return <MemorySection page={page} asked={asked === 'rules'} />;
-  if (section === 'tools') return <>{(advanced || asked === 'connectors') && <Embedded><ConfigurationPanel /></Embedded>}<Embedded><ConfigurationPanel skills /></Embedded><VSCodeCard />{advanced && <EventHooksCard />}</>;
+  // What the agents can use comes first, by source (one list, one Project context); then Trace's own plugins, which are
+  // add-ons for Trace, not something the agents load; then VS Code and event hooks.
+  if (section === 'tools') return <><Embedded><ToolsPanel /></Embedded><Embedded><TracePlugins /></Embedded><VSCodeCard />{advanced && <EventHooksCard />}</>;
   if (section === 'tasks') return <TasksSection />;
   if (section === 'devices') return <DevicesSection />;
   if (section === 'alerts') return <AlertsSection />;
