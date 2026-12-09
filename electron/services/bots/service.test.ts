@@ -581,6 +581,26 @@ describe('bots reaching the person (docs/bots.md, section 14)', () => {
   });
 });
 
+describe('a webhook whose secret is lost', () => {
+  it('says so on its routine, and records refused requests in its runs, at most once a minute', async () => {
+    const env = setup(); let readable = true;
+    const cipher = { available: () => true, encrypt: (text: string) => Buffer.from(`sealed:${text}`).toString('base64'), decrypt: (value: string) => { if (!readable) throw new Error('keychain gone'); return Buffer.from(value, 'base64').toString().replace(/^sealed:/, ''); } };
+    const service = new BotService(env.root, { ...env.host, cipher }, () => env.clock.now);
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const saved = await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ trigger: { kind: 'webhook' } }) }) as BotSaved; const routine = saved.bots[0].routines[0];
+    const timestamp = String(Math.floor(env.clock.now.getTime() / 1000)); const body = Buffer.from('{}');
+    expect(service.webhook(routine.id, timestamp, sign(saved.secret!.secret, timestamp, body), body)).toEqual({ status: 200, duplicate: false });
+    readable = false; expect(service.data().bots[0].secretLost).toEqual([routine.id]);
+    const before = service.store.runs(bot.id).length;
+    expect(service.webhook(routine.id, timestamp, sign(saved.secret!.secret, timestamp, Buffer.from('{"a":1}')), Buffer.from('{"a":1}'))).toEqual({ status: 401 });
+    expect(service.webhook(routine.id, timestamp, 'sha256=' + '0'.repeat(64), body)).toEqual({ status: 401 });
+    const refused = service.store.runs(bot.id).slice(before); expect(refused).toHaveLength(1); expect(refused[0]).toMatchObject({ result: 'skipped', trigger: 'webhook', note: 'Refused a web request: this routine’s secret can’t be read on this computer. Make a new secret.' });
+    env.clock.now = new Date(env.clock.now.getTime() + 61_000); service.webhook(routine.id, timestamp, 'sha256=' + '0'.repeat(64), body); expect(service.store.runs(bot.id).length).toBe(before + 2);
+    // A new secret, readable again, takes it off.
+    readable = true; await service.execute({ action: 'bot-routine-secret', botId: bot.id, routineId: routine.id }); expect(service.data().bots[0].secretLost).toBeUndefined();
+  });
+});
+
 describe('bot-to-bot hand-off', () => {
   type Env = ReturnType<typeof setup>;
   /** Ops (Full access for its routines) and Reviewer (Ask), which takes jobs from Ops; Ops has a chat routine. */

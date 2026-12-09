@@ -130,6 +130,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
 type LearningRequest = Extract<z.infer<typeof botRequestSchema>, { action: `bot-learning${string}` | `bot-skill-${string}` }>;
 const learningRequest = (request: z.infer<typeof botRequestSchema>): request is LearningRequest => request.action.startsWith('bot-learning') || request.action.startsWith('bot-skill-');
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
+export const LOST_SECRET_NOTE = 'Refused a web request: this routine’s secret can’t be read on this computer. Make a new secret.';
 export const TEST_GAP_MS = 5_000; export const TESTS_PER_HOUR = 20; const TEST_HOUR_MS = 3_600_000;
 const shownHook = (hook: WebhookDestination): WebhookView => ({ shown: hook.url ? maskedUrl(hook.url) : hook.shown, send: hook.send, local: hook.local });
 const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string().max(200), z.number());
@@ -300,6 +301,8 @@ export class BotService {
       ...(extra.bots[bot.id]?.handoff ? { handoff: { ...extra.bots[bot.id]!.handoff!, routineId: handoffRoutineId(bot.id) } } : {}),
       // Web addresses as the window sets them: never a secret, nor whether one is kept.
       ...(extra.webhooks.bots[bot.id] ? { webhook: shownHook(extra.webhooks.bots[bot.id]!) } : {}),
+      // A webhook routine whose secret cannot be read here (its keychain is gone): its row says to make a new one.
+      ...(bot.routines.some((routine) => routine.trigger.kind === 'webhook' && this.store.secretLost(routine.id)) ? { secretLost: bot.routines.filter((routine) => routine.trigger.kind === 'webhook' && this.store.secretLost(routine.id)).map((routine) => routine.id) } : {}),
       ...(bot.routines.some((routine) => extra.webhooks.routines[routine.id]) ? { webhooks: Object.fromEntries(bot.routines.flatMap((routine) => extra.webhooks.routines[routine.id] ? [[routine.id, shownHook(extra.webhooks.routines[routine.id]!)]] : [])) } : {}) };
   }
   /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
@@ -438,6 +441,13 @@ export class BotService {
   }
   /** How a request is sent from here: http to a Tailscale address only when it is in this computer's tailnet. */
   private sendOptions() { const tailnet = this.host.tailnet; return tailnet ? { tailnet: () => tailnet.call(this.host) } : {}; }
+  /** When each routine's refused request was last recorded (a lost secret), so a flood makes one record a minute. */
+  private lostTold = new Map<string, number>();
+  private lostSecret(botId: string, routineId: string) {
+    const now = this.now(); if (now.getTime() - (this.lostTold.get(routineId) ?? 0) < 60_000) return; this.lostTold.set(routineId, now.getTime());
+    this.record({ id: randomUUID(), botId, routineId, at: now, fired: 'webhook', details: null, manual: false }, { result: 'skipped', endedAt: now.toISOString(), note: LOST_SECRET_NOTE });
+    this.host.changed();
+  }
   /** A saved destination's address as the window shows it (masked). */
   private shownOf(owner: WebhookOwner): string { const hook = this.extra.webhook(owner); return hook ? shownHook(hook).shown : '•••'; }
   /** Adds a sentence to a run's note (what was told, a hand-off). */
@@ -572,8 +582,12 @@ export class BotService {
   webhook(routineId: string, timestamp: string | undefined, signature: string | undefined, body: Buffer): WebhookVerdict {
     // A flood is turned away before the routine's secret and the bots are read from disk.
     if (!this.gate.admit()) return { status: 429 };
-    const owner = this.store.secretOf(routineId); let live = false;
-    if (owner) try { const data = this.store.data(); const bot = (data.bots as Bot[]).find((item) => item.id === owner.botId); const routine = bot?.routines.find((item) => item.id === routineId); live = Boolean(bot && routine && routine.trigger.kind === 'webhook' && !routine.paused && !bot.paused && !data.pausedAll); } catch { live = false; }
+    const owner = this.store.secretOf(routineId);
+    const takes = (botId: string) => { try { const data = this.store.data(); const bot = (data.bots as Bot[]).find((item) => item.id === botId); const routine = bot?.routines.find((item) => item.id === routineId); return Boolean(bot && routine && routine.trigger.kind === 'webhook' && !routine.paused && !bot.paused && !data.pausedAll); } catch { return false; } };
+    const live = Boolean(owner && takes(owner.botId));
+    // Its secret is kept but cannot be read here (the keychain it was sealed with is gone): the request is refused as any
+    // unsigned one is (401, telling nothing), and its runs say so, at most once a minute, so it is not refused silently.
+    if (!owner) { const lost = this.store.secretLost(routineId); if (lost && takes(lost.botId)) this.lostSecret(lost.botId, routineId); }
     const verdict = this.gate.check(routineId, live && owner ? owner.secret : null, timestamp, signature, body);
     if (verdict.status === 200 && !verdict.duplicate && owner) this.fire(owner.botId, routineId, 'webhook', body.toString('utf8'));
     return verdict;

@@ -174,6 +174,8 @@ export class BotStore {
   secretOf(routineId: string): { botId: string; secret: string } | null {
     try { const entry = this.secrets().routines[routineId]; if (!entry) return null; const secret = entry.sealed ? (this.canSeal() ? this.cipher!.decrypt(entry.sealed) : null) : entry.secret ?? null; return secret ? { botId: entry.botId, secret } : null; } catch { return null; }
   }
+  /** A webhook routine whose secret is kept but cannot be read here (sealed on a keychain this computer no longer has): its bot, or null. */
+  secretLost(routineId: string): { botId: string } | null { try { const entry = this.secrets().routines[routineId]; return entry && !this.secretOf(routineId) ? { botId: entry.botId } : null; } catch { return null; } }
   /** Whether some webhook secret is kept in plain text (this computer cannot encrypt): Settings says so. */
   plainSecrets(): boolean { try { return Object.values(this.secrets().routines).some((entry) => entry.secret); } catch { return false; } }
 

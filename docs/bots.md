@@ -326,7 +326,11 @@ GitHub's own webhooks cannot reach it, which is why GitHub events are polled (5.
   passwords, passed to `BotStore`); a plain one (an earlier Trace's file) still checks signatures and is sealed when the
   file is first read. Where the system cannot encrypt (no keychain or credential store), secrets stay plain so webhooks
   keep working, Settings → Alerts and budget says so (`BotData.plainSecrets`), and they are sealed once it can. An
-  earlier Trace cannot read a sealed secret: its webhooks answer 401 until a new secret is made there.
+  earlier Trace cannot read a sealed secret: its webhooks answer 401 until a new secret is made there. A sealed secret
+  this computer can no longer read (its keychain is gone) shows on the routine ("This web request's secret can't be read
+  on this computer: make a new secret", `BotView.secretLost`), and requests to it, refused with the same 401, are recorded
+  in its runs as skipped, at most once a minute. If encrypting throws though the system says it can encrypt, secrets stay
+  as read (plain ones keep working).
 - **Signature:** `X-Trace-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<raw body>">` and `X-Trace-Timestamp:
   <unix seconds>`, compared with `timingSafeEqual`. A timestamp more than 5 minutes from now is refused (replay).
 - **Duplicates:** the signature is remembered for 10 minutes, in `bot-webhooks-seen.json` too, so a replay inside the

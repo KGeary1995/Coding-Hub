@@ -80,7 +80,9 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   /** Which bots may hand it work and how it takes it (bots-extra.json; docs/bots.md, section 16), with the id its jobs' runs are recorded under. */
   handoff?: import('./bot-handoff').HandoffSettings & { routineId: string };
   /** The web address its routines' results also go to, and each routine's own (bots-extra.json; docs/bots.md, section 17); never a secret. */
-  webhook?: import('./bot-webhook').WebhookView; webhooks?: Record<string, import('./bot-webhook').WebhookView> }
+  webhook?: import('./bot-webhook').WebhookView; webhooks?: Record<string, import('./bot-webhook').WebhookView>;
+  /** Webhook routines whose secret is kept but cannot be read on this computer (its keychain is gone): make a new secret. */
+  secretLost?: string[] }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
   /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
   quiet?: import('./bot-notify').QuietHours | null;
