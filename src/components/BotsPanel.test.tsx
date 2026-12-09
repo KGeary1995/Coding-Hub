@@ -4,7 +4,7 @@ import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTIN
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
-import { BotWizard, firstRunWords } from './BotWizard';
+import { BotWizard, firstRunAfter, firstRunWords } from './BotWizard';
 import { fromTemplate, templateAnswers } from '../../shared/bot-templates';
 import type { BotRun } from '../../shared/bots';
 
@@ -105,6 +105,9 @@ describe('the Bots page', () => {
     expect(firstRunWords(run({ result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }))).toMatchObject({ tone: 'warning', text: expect.stringMatching(/^Not sent/) });
     expect(firstRunWords(run({ result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.' })).text).toMatch(/^Its task channel is open: it works there/);
     expect(firstRunWords(run({ result: 'done', where: 'fresh', note: 'Done.' }))).toEqual({ tone: 'success', text: 'Its first run is done.' });
+    // Only a run that did its work says that is what it will do; a task run's work goes on in its channel.
+    expect(firstRunAfter(run({ result: 'done', where: 'fresh' }))).toBe('That’s what it will do on its own from now on. '); expect(firstRunAfter(run({ result: 'done', where: 'task' }))).toBe('');
+    expect(firstRunAfter(run({ result: 'failed', where: 'fresh' }))).toMatch(/^Fix what it says above/);
   });
   it('says in the routine editor which read-only commands a template’s routine has, and when an edit removed them', () => {
     const made = fromTemplate('pr-reviewer', templateAnswers('pr-reviewer', { timezone: 'UTC', engine: { engine: 'claude', model: '' }, directory: '/w', repo: 'o/r' })).routines[0];

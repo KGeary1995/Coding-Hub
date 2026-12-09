@@ -137,6 +137,11 @@ export function firstRunWords(run: BotRun | null): { tone: 'hint' | 'success' | 
   return { tone: 'success', text: run.where === 'task' ? 'Its task channel is open: it works there, and its task is on the Tasks board.' : 'Its first run is done.' };
 }
 
+/** The line before when it runs, once the first run ended: none after a task run, whose work goes on in its channel. */
+export function firstRunAfter(run: BotRun): string {
+  return run.result !== 'done' ? 'Fix what it says above, then press Run now on its card to try again. ' : run.where === 'task' ? '' : 'That’s what it will do on its own from now on. ';
+}
+
 /**
  * After it is made: the first run as it goes (from bot-runs, read again while it runs and when the bots change), its
  * answer when it ends, or a chat run's chat to open.
@@ -160,7 +165,7 @@ function BotWizardResult({ result, onClose }: { result: Result; onClose: () => v
     {tried && <div className="bot-wizard-run" role="status" aria-live="polite">
       {(() => { const said = firstRunWords(run); return said.tone === 'hint' ? <p className="ui-hint">{said.text}</p> : <p className={`ui-banner ${said.tone}`}>{said.tone === 'success' ? <CircleCheck aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}<span>{said.text}</span></p>; })()}
       {run?.summary && <p className="bot-run-summary bot-wizard-answer">{run.summary}</p>}
-      {ended && routine && <p className="ui-hint">{run.result === 'done' ? 'That’s what it will do on its own from now on.' : 'Fix what it says above, then press Run now on its card to try again.'} It runs: {triggerWords(routine)}.</p>}
+      {ended && routine && <p className="ui-hint">{firstRunAfter(run)}It runs: {triggerWords(routine)}.</p>}
     </div>}
     {error && <p className="error-message" role="alert">{error}</p>}
     <div className="ui-actions">
