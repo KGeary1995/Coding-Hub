@@ -9,6 +9,7 @@ import { MAX_MODEL_LENGTH } from '../../../shared/schemas';
 import { botModelRule, validBotModel } from '../../../shared/bot-pickers';
 import { HubError } from '../cli/engine-adapter';
 import { directory, load, save } from '../workbench/local-store';
+import type { SecretCipher } from '../remote/screen-sharing';
 
 /**
  * Bots' records (docs/bots.md, section 2): `bots.json` (the bots, their routines and the one switch), `bots/runs/<id>.json`
@@ -51,7 +52,13 @@ const bot = z.object({ id: z.uuid(), ...botFields, chatSessionId: z.uuid(), paus
 const dataSchema = z.object({ pausedAll: z.boolean(), bots: z.array(bot).max(MAX_BOTS) }).strict();
 const run = z.object({ id: z.uuid(), botId: z.uuid(), routineId: z.uuid(), trigger: text(500), at: z.iso.datetime(), startedAt: z.iso.datetime().optional(), endedAt: z.iso.datetime().optional(), where: z.enum(['chat', 'fresh', 'runner', 'task']).optional(), taskId: z.uuid().optional(), sessionId: z.uuid().optional(), result: z.enum(['queued', 'running', 'done', 'failed', 'skipped', 'missed', 'held', 'limited']), note: text(1000), summary: text(4000).optional(), usage: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), costUsd: z.number().nonnegative().optional() }).strict().optional(), details: z.string().max(8000).optional() }).strict();
 const runsSchema = z.object({ runs: z.array(run).max(MAX_RUNS) }).strict();
-const secretsSchema = z.object({ routines: z.record(z.uuid(), z.object({ botId: z.uuid(), secret: z.string().min(32).max(128) }).strict()) }).strict();
+/**
+ * A webhook routine's secret: `sealed`, as the system encrypts it (safeStorage, 1.68.0), or `secret` in plain text where
+ * this computer cannot encrypt (no keychain), and in a file an earlier Trace wrote, until it is sealed on load.
+ */
+const secretEntry = z.object({ botId: z.uuid(), secret: z.string().min(32).max(128).optional(), sealed: z.string().min(1).max(16384).optional() }).strict().refine((entry) => Boolean(entry.secret || entry.sealed), 'A secret is missing.');
+const secretsSchema = z.object({ routines: z.record(z.uuid(), secretEntry) }).strict();
+type SecretEntry = z.infer<typeof secretEntry>;
 export const botInputSchema = z.object({ id: z.uuid().optional(), ...botFields }).strict();
 export const routineInputSchema = z.object({ id: z.uuid().optional(), ...routineFields, trigger: triggerOf(repo) }).strict();
 export type BotData = z.infer<typeof dataSchema>;
@@ -66,7 +73,7 @@ export function avatarImage(value: string): boolean {
 }
 
 export class BotStore {
-  constructor(private root: string, private now = () => new Date()) {}
+  constructor(private root: string, private now = () => new Date(), private cipher?: SecretCipher) {}
   data(): BotData { return load(this.root, FILE, dataSchema, { pausedAll: false, bots: [] }) as BotData; }
   private write(data: BotData) { save(this.root, FILE, data); }
   bots(): Bot[] { return this.data().bots as Bot[]; }
@@ -145,15 +152,32 @@ export class BotStore {
     fs.mkdirSync(this.runsRoot(), { recursive: true, mode: 0o700 }); save(this.runsRoot(), `${botId}.json`, { runs: kept.slice(-MAX_RUNS) });
   }
 
-  private secrets() { return load(this.root, SECRETS, secretsSchema, { routines: {} }); }
+  private canSeal() { try { return this.cipher?.available() === true; } catch { return false; } }
+  /** A secret as it is kept: sealed where the system can encrypt, plain where it cannot (webhooks keep working). */
+  private kept(botId: string, secret: string): SecretEntry { return this.canSeal() ? { botId, sealed: this.cipher!.encrypt(secret) } : { botId, secret }; }
+  /** A new secret as it is kept; plain when encrypting it throws, so the webhook still works (Settings says secrets are plain). */
+  private keptNew(botId: string, secret: string): SecretEntry { try { return this.kept(botId, secret); } catch { return { botId, secret }; } }
+  /** The file, with any plain secret sealed as it is read (once the system can encrypt: one written before 1.68.0, or on a computer without a keychain then). */
+  private secrets() {
+    const file = load(this.root, SECRETS, secretsSchema, { routines: {} }); if (!this.canSeal() || !Object.values(file.routines).some((entry) => entry.secret)) return file;
+    // The system says it can encrypt, but an encryption that throws leaves the file as read: plain secrets keep working.
+    let routines: typeof file.routines; try { routines = Object.fromEntries(Object.entries(file.routines).map(([id, entry]) => [id, entry.secret ? this.kept(entry.botId, entry.secret) : entry])); } catch { return file; }
+    try { save(this.root, SECRETS, { routines }); } catch { /* Sealed again at the next read. */ } return { routines };
+  }
   private dropSecrets(match: (entry: { botId: string }, routineId: string) => boolean) { const all = this.secrets(); const kept = Object.fromEntries(Object.entries(all.routines).filter(([id, entry]) => !match(entry, id))); if (Object.keys(kept).length !== Object.keys(all.routines).length) save(this.root, SECRETS, { routines: kept }); }
   /** A new secret for a webhook routine, replacing its old one; the only time it is given out. */
   newSecret(botId: string, routineId: string): string {
     const found = this.bot(botId).routines.find((item) => item.id === routineId); if (!found || found.trigger.kind !== 'webhook') throw new HubError('ROUTINE_MISSING', 'This webhook routine is no longer here.');
-    const secret = randomBytes(32).toString('base64url'); const all = this.secrets(); save(this.root, SECRETS, { routines: { ...all.routines, [routineId]: { botId, secret } } }); return secret;
+    const secret = randomBytes(32).toString('base64url'); const all = this.secrets(); save(this.root, SECRETS, { routines: { ...all.routines, [routineId]: this.keptNew(botId, secret) } }); return secret;
   }
-  /** The secret a webhook's signature is checked with, or null. */
-  secretOf(routineId: string): { botId: string; secret: string } | null { try { return this.secrets().routines[routineId] ?? null; } catch { return null; } }
+  /** The secret a webhook's signature is checked with, or null (none, or sealed and not readable here). */
+  secretOf(routineId: string): { botId: string; secret: string } | null {
+    try { const entry = this.secrets().routines[routineId]; if (!entry) return null; const secret = entry.sealed ? (this.canSeal() ? this.cipher!.decrypt(entry.sealed) : null) : entry.secret ?? null; return secret ? { botId: entry.botId, secret } : null; } catch { return null; }
+  }
+  /** A webhook routine whose secret is kept but cannot be read here (sealed on a keychain this computer no longer has): its bot, or null. */
+  secretLost(routineId: string): { botId: string } | null { try { const entry = this.secrets().routines[routineId]; return entry && !this.secretOf(routineId) ? { botId: entry.botId } : null; } catch { return null; } }
+  /** Whether some webhook secret is kept in plain text (this computer cannot encrypt): Settings says so. */
+  plainSecrets(): boolean { try { return Object.values(this.secrets().routines).some((entry) => entry.secret); } catch { return false; } }
 
   private runsRoot() { return path.join(this.root, 'bots', 'runs'); }
   runs(botId: string): BotRun[] { try { return load(this.runsRoot(), `${botId}.json`, runsSchema, { runs: [] }).runs as BotRun[]; } catch { return []; } }

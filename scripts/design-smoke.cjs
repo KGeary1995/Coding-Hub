@@ -4,7 +4,7 @@ const { realpath, mkdtemp } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, openSettings, addChannel, showAdvanced } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, showAdvanced, arrange, toggleExplorer } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async () => {
@@ -48,7 +48,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
         document.documentElement.style.zoom = String(value / 100);
         document.documentElement.style.setProperty('--display-scale', String(value / 100));
       }, scale);
-      await page.getByRole('button', { name: 'Arrange in grid', exact: true }).click();
+      await arrange(page, 'Grid');
       await page.waitForTimeout(350); // ResizeObserver and grid transitions settle.
       const bounds = await page.evaluate(() => {
         const canvas = document.querySelector('.workspace-canvas').getBoundingClientRect();
@@ -82,6 +82,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       // However far a chip collapses, the limit it keeps is named ("wk"), not a bare percentage.
       assert.ok(plans.chips.every((chip) => chip.label > 1), `a plan chip's fullest limit has lost its name at ${width}px / ${scale}%: ${JSON.stringify(plans.chips)}`);
       assert.ok(bounds.tiles.every((tile) => tile.width > 200 && tile.height >= 220 && tile.share >= 0.45), `tiles at ${width}px / ${scale}%: ${JSON.stringify(bounds.tiles)}`);
+      // The top bar never scrolls, wraps or overlaps: in a narrow window Files, Tasks and Bots move into More instead.
+      const topbar = await page.evaluate(() => {
+        const bar = document.querySelector('.tr-topbar'); const end = bar.getBoundingClientRect().right; const tabs = bar.querySelector('.tr-tabs');
+        const items = [...bar.children].filter((item) => item.checkVisibility() && !item.classList.contains('tr-spacer')).map((item) => { const box = item.getBoundingClientRect(); return [item.className, Math.round(box.left), Math.round(box.right)]; });
+        return { items, end, scrolls: tabs.scrollWidth > tabs.clientWidth + 1, overlap: items.some((item, index) => index > 0 && item[1] < items[index - 1][2] - 0.5), past: items.some((item) => item[2] > end + 0.5), more: Boolean(bar.querySelector('.tr-more')?.checkVisibility()) };
+      });
+      assert.ok(!topbar.scrolls && !topbar.overlap && !topbar.past, `the top bar at ${width}px / ${scale}%: ${JSON.stringify(topbar)}`);
       if (process.env.CODING_HUB_DESIGN_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CODING_HUB_DESIGN_SCREENSHOTS, `hub-${width}-${scale}.png`) });
     }
     // The view in the top bar is marked by a 2 px accent line along the bar's foot, whole, and the tabs do not scroll
@@ -97,9 +104,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       return { normal, high };
     });
     for (const [mode, tab] of Object.entries(tabLine)) assert.ok(/0px -2px 0px 0px inset/.test(tab.line) && !tab.scrolls && Math.abs(tab.tabBottom - tab.barBottom) < 0.5 && Math.abs(tab.shownBottom - tab.barBottom) < 0.5, `the chosen tab's 2 px line along the bar's foot (${mode} contrast): ${JSON.stringify(tab)}`);
-    await page.getByRole('button', { name: 'Show explorer', exact: true }).click();
+    // Show explorer and the arrangements are one Layout menu (the top bar of 2026-12-09).
+    await toggleExplorer(page);
     await page.waitForSelector('.workspace-explorer');
-    await page.getByRole('button', { name: 'Hide explorer', exact: true }).click();
+    await page.getByRole('button', { name: 'Layout', exact: true }).click(); assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Show explorer', exact: true }).getAttribute('aria-checked'), 'true'); await page.keyboard.press('Escape');
+    await toggleExplorer(page);
     assert.equal(await page.locator('.workspace-explorer').count(), 0);
     // G then a letter opens a view; keys typed into fields are left alone.
     await page.evaluate(() => (document.activeElement)?.blur());
@@ -107,20 +116,22 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('heading', { name: 'Usage', exact: true }).waitFor();
     await page.keyboard.press('g'); await page.keyboard.press('w');
     await page.locator('.session-tile').first().waitFor();
-    // Simple mode (1.38.0): the Insight menu holds the everyday views; AI coaching and Verification join them (in the
-    // menu itself, 1.31.5) once Settings → Show advanced tools is on. The menu names the view it is on.
-    await page.getByRole('button', { name: 'Insight views', exact: true }).click();
-    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history', 'Files', 'Search']);
+    // Simple mode (1.38.0): the Activity menu holds Usage and Session history; AI coaching and Verification join them (in
+    // the menu itself, 1.31.5) once Settings → Show advanced tools is on. The menu names the view it is on. Files is a tab,
+    // Projects and Search are in no menu (the top bar of 2026-12-09).
+    assert.deepEqual(await page.locator('.tr-tabs > button').allTextContents(), ['Workspace', 'Changes', 'Files', 'Tasks', 'Bots']);
+    await page.getByRole('button', { name: 'Activity views', exact: true }).click();
+    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history']);
     await page.keyboard.press('Escape'); await showAdvanced(page);
-    await page.getByRole('button', { name: 'Insight views', exact: true }).click();
-    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history', 'Files', 'Search', 'AI coaching', 'Verification profiles']);
+    await page.getByRole('button', { name: 'Activity views', exact: true }).click();
+    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history', 'AI coaching', 'Verification profiles']);
     await page.getByRole('menuitem', { name: 'Verification profiles', exact: true }).click();
     await page.getByRole('heading', { name: 'Verification profiles', exact: true }).waitFor();
     // A reading or form page stops at --tr-page-max and stands in the middle of its room, so a wide screen does not show
     // it in its left half (it was 1200 px, left-aligned: a third of a 4K window).
     const pageBox = await page.locator('.verification-panel').evaluate((panel) => { const style = getComputedStyle(panel); return { max: style.maxWidth, left: style.marginLeft, right: style.marginRight }; });
     assert.ok(pageBox.max === '1600px' && pageBox.left === pageBox.right, `a form page's width and centring: ${JSON.stringify(pageBox)}`);
-    assert.equal(await page.getByRole('button', { name: 'Insight views', exact: true }).textContent(), 'Verification profiles▾');
+    assert.equal(await page.getByRole('button', { name: 'Activity views', exact: true }).textContent(), 'Verification profiles▾');
     // A "?" opens its words as a note, from the keyboard too, and Escape closes it (1.31.5; it was a tooltip only).
     const help = page.getByRole('button', { name: 'Help: verification profiles', exact: true }); await help.focus(); await page.keyboard.press('Enter');
     await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor(); assert.equal(await help.getAttribute('aria-expanded'), 'true');
@@ -191,7 +202,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     for (const [width, height, scale] of [[900, 700, 100], [1100, 800, 125]]) {
       await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
       await page.evaluate((value) => { document.documentElement.style.zoom = String(value / 100); document.documentElement.style.setProperty('--display-scale', String(value / 100)); }, scale);
-      await page.getByRole('button', { name: 'Arrange in grid', exact: true }).click();
+      await arrange(page, 'Grid');
       await page.waitForTimeout(350);
       const bar = await page.evaluate(() => {
         const footer = document.querySelector('.app-statusbar'); const end = footer.getBoundingClientRect().right;
@@ -220,7 +231,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       assert.deepEqual(bar.past, [], `status bar items past its end with eight channels at ${width}px / ${scale}%`);
       assert.deepEqual(bar.hidden, [], `tiles whose name, state or controls button is out of view with eight channels at ${width}px / ${scale}%`);
     }
-    console.log('PASS: four-channel workbench, responsive canvas, 125% zoom, visible status bar, explorer toggle, G-letter view shortcuts, AI coaching and Verification in the Insight menu, and eight channels in the narrowest windows.');
+    console.log('PASS: four-channel workbench, responsive canvas, 125% zoom, visible status bar, explorer toggle, G-letter view shortcuts, AI coaching and Verification in the Activity menu, and eight channels in the narrowest windows.');
   } finally {
     await app?.close().catch(() => {});
     await removeFolder(root);

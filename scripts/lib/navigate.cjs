@@ -1,5 +1,7 @@
-// Opens a view by its name through the Trace top bar: a primary tab, an item in the Insight menu, Help, or Settings. Agent
-// setup's pages (until 1.65 a menu of their own) are sections of Settings: their old names open their section.
+// Opens a view by its name through the Trace top bar: a tab, an item in the Activity menu (More in a narrow window, which
+// also holds the tabs that leave the row), Help, or Settings. Agent setup's pages (until 1.65 a menu of their own) are
+// sections of Settings: their old names open their section. Projects is the project menu's Manage projects and Search is
+// the command field's, as the top bar of 2026-12-09 has them.
 /** Agent setup's old pages: the Settings section each is in, and the button in it that opens its own page, if any. */
 const MOVED = { 'Accounts & connections': ['Accounts'], 'Agents': ['Agents'], 'Shared memory': ['Memory and rules', 'Open shared memory notes'], 'Shared rules': ['Memory and rules'], 'MCP servers': ['Tools'], 'Skills & plugins': ['Tools'] };
 /** Settings → Appearance and keyboard → Show advanced tools (simple mode, 1.38.0): the smokes test the views and settings it hides. */
@@ -10,17 +12,44 @@ async function showAdvanced(page) {
 }
 async function openView(page, name, advanced = true) {
   const tab = page.locator('.tr-tabs').getByRole('button', { name, exact: true });
-  if (await tab.count()) { await tab.click(); return; }
+  if (await tab.count() && await tab.isVisible()) { await tab.click(); return; }
   if (name === 'Help & AI guide') { await page.getByRole('button', { name: 'Open help', exact: true }).click(); return; }
   if (name === 'Settings') { await page.locator('.tr-topbar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.locator('.tr-settings').waitFor(); if (advanced) await showAdvanced(page); return; }
   if (MOVED[name]) { const [section, button] = MOVED[name]; if (advanced) await showAdvanced(page); await openSettings(page, section, false); if (button) await page.getByRole('button', { name: button, exact: true }).click(); return; }
-  await page.getByRole('button', { name: 'Insight views', exact: true }).click();
+  if (name === 'Projects') {
+    // With no project open the bar has Open project (the folder picker) and, beside it, Project choices with Manage projects.
+    const menu = page.getByRole('button', { name: /^Project /, exact: false }).first();
+    if (await menu.count()) { await menu.click(); await page.getByRole('menuitem', { name: 'Manage projects', exact: true }).click(); } else await runCommand(page, 'Open, create, or clone a project');
+    await page.locator('.tr-projects').first().waitFor(); return;
+  }
+  if (name === 'Search') { await runCommand(page, 'Search files, notes and rules'); return; }
+  const activity = page.getByRole('button', { name: 'Activity views', exact: true });
+  await (await activity.isVisible() ? activity : page.getByRole('button', { name: 'More views', exact: true })).click();
   const item = page.getByRole('menuitem', { name, exact: true });
   if (await item.count()) { await item.click(); return; }
   await page.keyboard.press('Escape');
   // A view simple mode leaves out of the menus: shown once advanced tools are on.
   if (advanced) { await showAdvanced(page); return openView(page, name, false); }
   throw new Error(`No navigation entry named ${name}`);
+}
+
+/** Runs one of the command field's actions by its label: typed after `>`, so only actions match, and the first is run. */
+async function runCommand(page, label) {
+  await page.getByRole('button', { name: 'Search or run a command', exact: true }).click();
+  await page.getByLabel('Search commands', { exact: true }).fill(`>${label}`);
+  await page.locator('.tr-command-row[aria-selected="true"] .tr-command-label').filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }).waitFor();
+  await page.keyboard.press('Enter');
+}
+
+/** The Layout menu (Workspace only): `mode` is Columns, Rows or Grid. */
+async function arrange(page, mode) {
+  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: mode, exact: true }).click();
+}
+/** Shows or hides the explorer beside the channels, from the Layout menu. */
+async function toggleExplorer(page) {
+  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Show explorer', exact: true }).click();
 }
 
 /**
@@ -80,4 +109,4 @@ async function setCodexModel(tile, model) {
   if (await field.locator(`option[value="${model}"]`).count()) { await field.selectOption(model); return; }
   await field.selectOption('other'); await tile.getByLabel('codex model ID', { exact: true }).fill(model);
 }
-module.exports = { setCodexModel, openView, openSettings, showAdvanced, addChannel, startTable, tileControl };
+module.exports = { setCodexModel, openView, openSettings, showAdvanced, addChannel, startTable, tileControl, runCommand, arrange, toggleExplorer };

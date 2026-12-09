@@ -6,7 +6,7 @@ export interface MenuChoice { label: string; name: string; onSelect: () => void 
  * `icon` is drawn before the label: a view's icon (the one its page heading shows) or an engine's avatar. With
  * `choices`, the row itself is no command: each choice is its own menu item, a small button on the row.
  */
-export interface MenuItem { label: string; detail?: string; icon?: ReactNode; onSelect: () => void; disabled?: boolean; current?: boolean; choices?: MenuChoice[] }
+export interface MenuItem { label: string; detail?: string; icon?: ReactNode; onSelect: () => void; disabled?: boolean; current?: boolean; choices?: MenuChoice[]; /** A setting rather than a place: a switch (checkbox) or one of a set (radio), with `checked`. */ role?: 'menuitemcheckbox' | 'menuitemradio'; checked?: boolean }
 
 /**
  * A button that opens a keyboard-navigable menu (arrows, Home/End, Escape). Selecting an item closes it. Without a
@@ -17,7 +17,7 @@ export function MenuButton({ label, ariaLabel, items, className = '', buttonClas
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const options = () => [...(root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+  const options = () => [...(root.current?.querySelectorAll<HTMLButtonElement>(':is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):not(:disabled)') ?? [])];
   useEffect(() => {
     if (!open) return;
     options()[0]?.focus();
@@ -41,7 +41,7 @@ export function MenuButton({ label, ariaLabel, items, className = '', buttonClas
       {items.map((item) => item.choices ? <div key={item.label} className="tr-menu-row" role="group" aria-label={item.label}>
         {item.icon}<span className="tr-menu-row-label">{item.label}</span>
         <span className="tr-menu-choices">{item.choices.map((choice) => <button key={choice.name} role="menuitem" aria-label={choice.name} title={choice.name} disabled={item.disabled} onClick={() => { setOpen(false); choice.onSelect(); }}>{choice.label}</button>)}</span>
-      </div> : <button key={item.label} role="menuitem" className={item.current ? 'current' : ''} aria-current={item.current ? 'page' : undefined} disabled={item.disabled} onClick={() => { setOpen(false); item.onSelect(); }}>
+      </div> : <button key={item.label} role={item.role ?? 'menuitem'} className={item.current || item.checked ? 'current' : ''} aria-current={item.current ? 'page' : undefined} aria-checked={item.role ? Boolean(item.checked) : undefined} disabled={item.disabled} onClick={() => { setOpen(false); item.onSelect(); }}>
         {item.icon}<span>{item.label}</span>{item.detail && <small>{item.detail}</small>}
       </button>)}
     </div>}

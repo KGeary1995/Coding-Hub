@@ -100,8 +100,10 @@ export async function saveQuietHours(next: QuietHours | null, before: QuietHours
 /** Quiet hours for bots: a switch, then the two times, each saved when it is left. Read again when the bots change (an Undo). */
 function QuietHoursRows() {
   const [quiet, setQuiet] = useState<QuietHours | null | undefined>(undefined); const [times, setTimes] = useState({ from: '', to: '' }); const save = useSave(); const id = useId();
+  /** Webhook secrets kept in plain text, because this computer cannot encrypt them (docs/bots.md, section 5.3). */
+  const [plain, setPlain] = useState(false);
   const show = (value: QuietHours | null) => { setQuiet(value); setTimes({ from: value?.from ?? '', to: value?.to ?? '' }); };
-  useEffect(() => { const read = () => void workbench<BotData>({ action: 'bot-list' }).then((data) => show(data.quiet ?? null), () => setQuiet(null)); read(); return window.codingHub?.onBotsChanged?.(read); }, []);
+  useEffect(() => { const read = () => void workbench<BotData>({ action: 'bot-list' }).then((data) => { show(data.quiet ?? null); setPlain(data.plainSecrets === true); }, () => setQuiet(null)); read(); return window.codingHub?.onBotsChanged?.(read); }, []);
   const left = (field: 'from' | 'to') => {
     if (!quiet || save.busy || times[field] === quiet[field]) return;
     if (!CLOCK_TIME.test(times[field])) { save.setError('Choose a time such as 22:00.'); return; }
@@ -120,6 +122,7 @@ function QuietHoursRows() {
         {save.error && <p className="error-message" role="alert">{save.error}</p>}
       </div>
     </div>}
+    {plain && <p className="ui-banner warning" role="status">This computer cannot encrypt saved secrets (no keychain or credential store is available), so bots’ webhook secrets are kept as plain text in Trace’s storage. They still work. Trace encrypts them once the system can.</p>}
   </>;
 }
 function AlertsSection() {

@@ -73,6 +73,33 @@ describe('BotStore', () => {
     bots.deleteRoutine(made.id, saved.routine.id); expect(bots.secretOf(saved.routine.id)).toBeNull();
   });
 
+  it('keeps webhook secrets as the system encrypts them, seals a plain one on first read, and keeps them plain without a keychain', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-')); roots.push(root); let available = true;
+    const cipher = { available: () => available, encrypt: (text: string) => Buffer.from(`sealed:${text}`).toString('base64'), decrypt: (value: string) => Buffer.from(value, 'base64').toString().replace(/^sealed:/, '') };
+    const file = path.join(root, 'bot-secrets.json'); const bots = new BotStore(root, () => new Date('2026-12-07T10:00:00Z'), cipher); const made = bots.saveBot(botInput());
+    const saved = bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'webhook' } }));
+    expect(fs.readFileSync(file, 'utf8')).not.toContain(saved.secret!); expect(bots.secretOf(saved.routine.id)).toEqual({ botId: made.id, secret: saved.secret }); expect(bots.plainSecrets()).toBe(false);
+    // A file an earlier Trace wrote: its plain secret still checks signatures, and is sealed as it is first read.
+    const plain = 'p'.repeat(43); fs.writeFileSync(file, JSON.stringify({ routines: { [saved.routine.id]: { botId: made.id, secret: plain } } }));
+    expect(bots.secretOf(saved.routine.id)).toEqual({ botId: made.id, secret: plain }); expect(fs.readFileSync(file, 'utf8')).not.toContain(plain);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).routines[saved.routine.id]).toEqual({ botId: made.id, sealed: expect.any(String) });
+    // No keychain: a new secret is kept plain, says so, and still works; a plain one is left as it is.
+    available = false; const fresh = bots.newSecret(made.id, saved.routine.id); expect(fs.readFileSync(file, 'utf8')).toContain(fresh);
+    expect(bots.secretOf(saved.routine.id)).toEqual({ botId: made.id, secret: fresh }); expect(bots.plainSecrets()).toBe(true);
+    // Once the system can encrypt again, it is sealed.
+    available = true; expect(bots.secretOf(saved.routine.id)!.secret).toBe(fresh); expect(fs.readFileSync(file, 'utf8')).not.toContain(fresh); expect(bots.plainSecrets()).toBe(false);
+  });
+
+  it('keeps plain secrets working when encrypting throws though the system says it can encrypt', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-')); roots.push(root);
+    const broken = { available: () => true, encrypt: (): string => { throw new Error('keychain locked'); }, decrypt: (value: string) => value };
+    const bots = new BotStore(root, () => new Date('2026-12-07T10:00:00Z'), broken); const made = bots.saveBot(botInput());
+    const saved = bots.saveRoutine(made.id, scheduled({ trigger: { kind: 'webhook' } }));
+    expect(bots.secretOf(saved.routine.id)).toEqual({ botId: made.id, secret: saved.secret }); expect(bots.plainSecrets()).toBe(true);
+    const plain = 'q'.repeat(43); fs.writeFileSync(path.join(root, 'bot-secrets.json'), JSON.stringify({ routines: { [saved.routine.id]: { botId: made.id, secret: plain } } }));
+    expect(bots.secretOf(saved.routine.id)).toEqual({ botId: made.id, secret: plain }); expect(fs.readFileSync(path.join(root, 'bot-secrets.json'), 'utf8')).toContain(plain);
+  });
+
   it('keeps a routine’s checkedAt across edits that leave its trigger, and starts it again from now when the trigger changes', () => {
     let now = new Date('2026-12-07T10:00:00Z'); const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-')); roots.push(root);
     const bots = new BotStore(root, () => now); const made = bots.saveBot(botInput());

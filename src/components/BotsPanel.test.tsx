@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, routineSave, SkillOfferEditor, triggerWords } from './BotsPanel';
+import { BotAvatar, BotEditor, botForm, botSave, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTINE, RoutineEditor, routineSave, SkillOfferEditor, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
 import { BotWizard, firstRunAfter, firstRunWords } from './BotWizard';
 import { fromTemplate, templateAnswers } from '../../shared/bot-templates';
-import type { BotRun } from '../../shared/bots';
+import type { BotRun, BotView } from '../../shared/bots';
+import { BotHandoffField, BotSendField } from './BotLinks';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -154,5 +155,47 @@ describe('the Bots page', () => {
     const html = renderToStaticMarkup(<BotWizard bots={[]} pausedAll={false} agents={[]} onData={() => {}} onScratch={() => {}} onClose={() => {}} />);
     expect(html.match(/class="ui-row bot-template/g)).toHaveLength(6); for (const title of ['Reviews pull requests', 'Daily standup', 'Issue triage', 'Explains failing checks', 'Weekly dependency check', 'General helper']) expect(html).toContain(title);
     expect(html).toContain('Start from scratch'); expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Next/);
+  });
+
+  it('offers Jobs from other bots: the other bots to tick, then what to do with a job and where it runs', () => {
+    const bots = [{ id: 'a', name: 'Ops' }, { id: 'b', name: 'Reviewer' }];
+    const off = renderToStaticMarkup(<BotHandoffField id="b" engine="claude" bots={bots} value={null} onChange={() => {}} />);
+    expect(off).toContain('Bots that may hand it work'); expect(off).toContain('>Ops</label>'); expect(off).not.toContain('>Reviewer</label>'); expect(off).not.toContain('Handoff instruction');
+    const on = renderToStaticMarkup(<BotHandoffField id="b" engine="claude" bots={bots} value={{ acceptsFrom: ['a'], instruction: 'Review it.', target: 'fresh', paused: false }} onChange={() => {}} />);
+    expect(on).toContain('Review it.</textarea>'); expect(on).toContain('Take jobs from runs that read outside text'); expect(on.match(/aria-label="Handoff target"[\s\S]*?<\/select>/)![0].match(/<option/g)).toHaveLength(2);
+    // A custom agent takes jobs in its chat; a Gemini CLI bot none; a bot alone has no one to take from.
+    expect(renderToStaticMarkup(<BotHandoffField engine="custom" bots={bots} value={{ acceptsFrom: ['a'], instruction: '', target: 'fresh', paused: false }} onChange={() => {}} />)).toMatch(/<select[^>]*aria-label="Handoff target"[^>]*disabled=""/);
+    expect(renderToStaticMarkup(<BotHandoffField engine="gemini" bots={bots} value={null} onChange={() => {}} />)).toContain('cannot hand it work');
+    expect(renderToStaticMarkup(<BotHandoffField id="a" engine="claude" bots={[bots[0]]} value={null} onChange={() => {}} />)).toContain('Add another bot first');
+  });
+
+  it('sends a bot’s jobs from other bots only when they changed', () => {
+    const view = { ...NEW_BOT(), id: '55555555-5555-4555-8555-555555555555', routines: [], handoff: { acceptsFrom: ['a'], instruction: 'Review it.', target: 'chat', paused: false, routineId: 'r' } } as unknown as BotView;
+    const form = botForm(view); expect(botSave(form)).not.toHaveProperty('handoff'); expect(botSave(form).bot).not.toHaveProperty('routines');
+    expect(botSave({ ...form, handoff: { ...form.handoff!, paused: true } })).toMatchObject({ handoff: { acceptsFrom: ['a'], paused: true } });
+    expect(botSave({ ...NEW_BOT(), factsText: '' })).not.toHaveProperty('handoff');
+  });
+
+  it('offers a web address with the rule it must keep, its choice once written, and a test and new secret once saved', () => {
+    const field = (value: Parameters<typeof BotSendField>[0]['value'], saved = false, fallback?: string) => renderToStaticMarkup(<BotSendField legend="Also send results to" value={value} onChange={() => {}} saved={saved} fallback={fallback} busy={false} onTest={async () => null} onSecret={() => {}} />);
+    const empty = field(null, false, 'https://hooks.example.com/all'); expect(empty).toContain('https only. http only to this computer'); expect(empty).not.toContain('What to send'); expect(empty).toContain('its results go to the bot’s address, https://hooks.example.com/all');
+    const written = field({ url: 'https://hooks.example.com/x', send: 'always', local: false }); expect(written).toContain('Allow a local network address'); expect(written).not.toContain('Send a test');
+    expect([...written.match(/what to send"[\s\S]*?<\/select>/)![0].matchAll(/<option[^>]*>([^<]*)</g)].map((match) => match[1])).toEqual(['Important things', 'Every run']);
+    // A saved address shows masked, with Replace address and Remove, and no box holding it.
+    const saved = field({ url: '', send: 'always', local: false, shown: 'https://hooks.slack.com/…/•••' }, true);
+    expect(saved).toContain('https://hooks.slack.com/…/•••'); expect(saved).toContain('Slack cannot check Trace’s signature'); expect(written).not.toContain('cannot check Trace’s signature');
+    expect(field({ url: 'https://discord.com/api/webhooks/1/abc', send: 'always', local: false })).toContain('Discord gets each result as a message'); expect(saved).toMatch(/Replace address[\s\S]*Remove/); expect(saved).not.toContain('type="url"'); expect(saved).toMatch(/Send a test[\s\S]*New secret/);
+  });
+
+  it('sends a web address only when it changed, and an emptied one as none', () => {
+    const bot = '55555555-5555-4555-8555-555555555555'; const hook = { url: '', send: 'important' as const, local: false, shown: 'https://hooks.example.com/…/•••' };
+    const opened = { ...NEW_ROUTINE(), id: '44444444-4444-4444-8444-444444444444', webhook: hook, webhookWas: JSON.stringify(hook) };
+    expect(routineSave(bot, opened, 'claude')).not.toHaveProperty('webhook'); expect(routineSave(bot, { ...opened, webhook: null }, 'claude')).toMatchObject({ webhook: null });
+    // A choice changed keeps the saved address (none sent); a replaced one sends the new address.
+    expect(routineSave(bot, { ...opened, webhook: { ...hook, send: 'always' } }, 'claude').webhook).toEqual({ send: 'always', local: false });
+    expect(routineSave(bot, { ...opened, webhook: { ...hook, url: ' https://new.example.com/x ' } }, 'claude').webhook).toEqual({ url: 'https://new.example.com/x', send: 'important', local: false });
+    expect(routineSave(bot, { ...NEW_ROUTINE(), webhook: { url: '  ', send: 'important', local: false } }, 'claude')).not.toHaveProperty('webhook');
+    const view = { ...NEW_BOT(), id: bot, routines: [], webhook: { shown: hook.shown, send: 'important', local: false } } as unknown as BotView; expect(botSave(botForm(view))).not.toHaveProperty('webhook');
+    expect(botSave({ ...botForm(view), webhook: { ...hook, local: true } })).toMatchObject({ webhook: { local: true } });
   });
 });

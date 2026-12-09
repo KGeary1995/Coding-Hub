@@ -26,12 +26,13 @@
 //   12-close-question    Close on a running channel            13-menu-project … 16-menu-new-channel   the top-bar menus
 //   17-command-menu, 18-command-menu-query                     19-changes          diff of a file, delivery column
 //   20-files … 30-settings (then each section, 30-settings-agents … -data, and -search), 31-34-workflow-*, 35-ai-coaching, 36-verification-profiles, 38-help-topic
+//   37-chat-commands (-query, -terminal, -grid)  a chat's slash commands under its message box (the Round Table chat, closed first)
 //   then 02, 19, 21, 23, 30 again with -1100 (unless --size) and -contrast (Higher contrast on)
 const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, openSettings, addChannel, startTable, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, startTable, tileControl, arrange } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { TEST_HIDDEN } = require('./lib/no-drive.cjs');
 const { makeProject, installFixtures } = require('./lib/tour-project.cjs');
@@ -164,7 +165,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await tile(3).getByRole('button', { name: 'Start channel', exact: true }).click(); await tile(3).getByRole('textbox', { name: 'Terminal input' }).waitFor({ timeout: 15_000 }); await page.waitForTimeout(2500);
       await typeIn(3, 'git log --oneline'); await terminalShows(3, 'Greeting library');
       await typeIn(3, 'git status --short'); await terminalShows(3, 'farewell.ts');
-      await page.getByRole('button', { name: 'Arrange in grid', exact: true }).click(); await page.mouse.move(1, 1);
+      await arrange(page, 'Grid'); await page.mouse.move(1, 1);
       await shot('02-channels-running');
     });
 
@@ -191,7 +192,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
     await scene('layouts', async () => {
       await (await tileControl(tile(1), 'Isolate channel 1')).click(); await page.mouse.move(1, 1); await shot('05-layout-single');
       await (await tileControl(tile(1), 'Restore grid')).click(); await page.mouse.move(1, 1);
-      for (const [name, label] of [['06-layout-columns', 'Split vertically: columns'], ['07-layout-rows', 'Split horizontally: rows'], ['08-layout-grid', 'Arrange in grid']]) { await page.getByRole('button', { name: label, exact: true }).click(); await page.mouse.move(1, 1); await shot(name); }
+      for (const [name, label] of [['06-layout-columns', 'Columns'], ['07-layout-rows', 'Rows'], ['08-layout-grid', 'Grid']]) { await arrange(page, label); await page.mouse.move(1, 1); await shot(name); }
     });
 
     await scene('09-needs-you', async () => {
@@ -214,11 +215,11 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       // Answer on it brings the tile back, and the notices leave.
       if (wanted('09-needs-you-scrolled')) {
         await typeIn(1, 'need-approval'); await tile(1).locator('.session-attention').waitFor(); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting'));
-        await page.getByRole('button', { name: 'Split horizontally: rows', exact: true }).click(); await page.mouse.move(1, 1);
+        await arrange(page, 'Rows'); await page.mouse.move(1, 1);
         await page.locator('.session-grid-container').evaluate((grid) => { grid.scrollTop = grid.scrollHeight; }); await notice.filter({ hasText: 'CH1 needs approval' }).waitFor(); await shot('09-needs-you-scrolled');
         await page.getByRole('button', { name: 'Answer CH1 in its terminal', exact: true }).click(); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting'));
         await page.keyboard.type('y'); await page.keyboard.press('Enter'); await tile(1).locator('.session-attention').waitFor({ state: 'detached' });
-        await page.getByRole('button', { name: 'Arrange in grid', exact: true }).click(); await page.mouse.move(1, 1);
+        await arrange(page, 'Grid'); await page.mouse.move(1, 1);
       }
       await tile(2).getByRole('button', { name: 'Answer in terminal', exact: true }).click(); await page.keyboard.type('y'); await page.keyboard.press('Enter');
     });
@@ -241,7 +242,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await tile(3).getByRole('button', { name: 'Keep', exact: true }).click(); await page.mouse.move(1, 1);
     });
 
-    for (const [name, menu] of [['13-menu-project', 'Project tour-project'], ['14-menu-insight', 'Insight views'], ['16-menu-new-channel', 'New channel']])
+    for (const [name, menu] of [['13-menu-project', 'Project tour-project'], ['14-menu-activity', 'Activity views'], ['16-menu-new-channel', 'New channel']])
       await view(name, async () => { await page.getByRole('button', { name: menu, exact: true }).click(); await page.getByRole('menu').waitFor(); await shot(name); await page.keyboard.press('Escape'); });
     await view(['17-command-menu', '18-command-menu-query'], async () => {
       await page.getByRole('button', { name: 'Search or run a command', exact: true }).click(); await page.getByRole('dialog', { name: 'Workspace commands' }).waitFor();
@@ -302,6 +303,19 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await page.getByLabel('Search help topics', { exact: true }).fill('model context protocol');
       await page.getByRole('heading', { name: 'Model Context Protocol (MCP)', exact: true }).waitFor();
       await longShot('38-help-topic');
+    });
+
+    // A chat's slash commands (CommandMenu.tsx): the Round Table chat closed to a chat of its own, the list for a lone /, then narrowed.
+    await view(['37-chat-commands', '37-chat-commands-query', '37-chat-commands-terminal', '37-chat-commands-grid'], async () => {
+      await open('Workspace'); const chat = tile(4); const box = chat.getByPlaceholder(/^Message /);
+      await chat.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await chat.locator('.table-bar').waitFor({ state: 'detached', timeout: 20_000 });
+      await box.fill('/'); await chat.getByRole('listbox', { name: 'Commands' }).waitFor(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+      await shot('37-chat-commands-grid');
+      await (await tileControl(chat, 'Isolate channel 4')).click(); await box.focus(); await page.mouse.move(1, 1); await shot('37-chat-commands');
+      await box.fill('/co'); await chat.getByRole('option', { name: /\/compact/ }).waitFor(); await shot('37-chat-commands-query');
+      // A terminal-only one: greyed, and Enter on it says why instead of writing it.
+      await box.fill('/fo'); await chat.getByRole('option', { name: /\/focus/ }).waitFor(); await page.keyboard.press('Enter'); await chat.getByText('works only in', { exact: false }).waitFor(); await shot('37-chat-commands-terminal');
+      await box.fill(''); await (await tileControl(chat, 'Restore grid')).click(); await page.mouse.move(1, 1);
     });
 
     // The short list again: at the narrower common size, then with Higher contrast switched on in Settings.

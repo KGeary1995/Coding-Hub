@@ -63,3 +63,15 @@
 .bot-template[aria-pressed='true'], .bot-wizard-folders .ui-row[aria-pressed='true'] { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); }
 /* A wizard screen's fields keep a readable width on a wide window. */
 .bot-wizard > :is(.ui-field, .task-form-pair, .bot-wizard-review) { max-width: 760px; }
+/* Jobs from other bots (BotLinks.tsx, docs/bots.md section 16): Paused sits on the line of the select beside it. */
+.bot-handoff-pause { align-self: end; min-height: 32px; }
+/* A web address's hint (BotLinks.tsx, docs/bots.md section 17): a header name is not broken across lines. */
+.bot-send code { white-space: nowrap; }
+/* A saved web address shows masked (its start only), with Replace address and Remove beside it. */
+.bot-send-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.bot-send-saved code { overflow-wrap: anywhere; }
+.bot-send-label { flex-basis: 100%; font: var(--tr-t-small); color: var(--tr-fg-muted); }
+.bot-send-keep { align-self: flex-start; }
+/* A routine's name and trigger keep a readable width: its buttons wrap below them on a narrow card, and a note takes a line of its own. */
+.bot-routines .ui-row-main { flex: 1 1 180px; }
+.bot-routine-note { flex-basis: 100%; }

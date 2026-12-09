@@ -455,7 +455,9 @@ describe('Chat channels', () => {
     expect(tableRun()?.busy).toBe(false);
     // The message is recorded for the run's history as it is sent, then Claude's conversation starts.
     expect(chats[0].event).toEqual({ type: 'user', text: 'look at this', images: 1 });
-    expect(chats[1].event).toEqual({ type: 'ready', conversationId: '11111111-2222-4333-8444-555555555555', model: 'fixture-model' });
+    // The commands Claude answers initialize with come first (shared/chat-commands.ts).
+    expect(chats[1].event).toMatchObject({ type: 'commands', commands: expect.arrayContaining([{ name: 'context', description: 'Show current context usage', source: 'claude' }]) });
+    expect(chats[2].event).toEqual({ type: 'ready', conversationId: '11111111-2222-4333-8444-555555555555', model: 'fixture-model' });
     expect(chats.filter((chat) => chat.event.type === 'delta').map((chat) => (chat.event as { text: string }).text).join('')).toBe('I see 1 image. look at this');
     expect(chats.find((chat) => chat.event.type === 'assistant')?.event).toMatchObject({ messageId: 'msg-1', blocks: [{ type: 'text', text: 'I see 1 image. look at this' }] });
 
@@ -481,6 +483,11 @@ describe('Chat channels', () => {
     expect(() => manager.writeRemote({ sessionId: session.sessionId, runId: session.runId }, 'y')).toThrow(/chat channel/);
     expect(() => manager.chat(2, { action: 'interrupt', sessionId: session.sessionId, runId: session.runId })).toThrow();
     expect(() => manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '  ', images: [] })).toThrow(/Write a message/);
+    // /clear (/new, /reset) is Trace's, from the chat's own box: sent from anywhere else (a phone, another agent) it is refused, words or pictures and all.
+    const said = chats.filter((chat) => chat.event.type === 'user').length;
+    for (const text of ['/clear', '/new now', ' /RESET']) expect(() => manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text, images: [] })).toThrow(/starts a new conversation only from this chat on the computer/);
+    expect(() => manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '/clear', images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }] })).toThrow(/It was not sent/);
+    expect(chats.filter((chat) => chat.event.type === 'user')).toHaveLength(said);
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
     expect(events.at(-1)).toMatchObject({ type: 'exit' });
   });
@@ -704,6 +711,7 @@ describe('Chat channels', () => {
     expect(seated).toEqual([[codex.runId]]);
     expect(table()).toMatchObject({ owner: 1, envelope: { sessionId: 'lead', event: { table: { driver: 'claude', rounds: 1, partner: { sessionId: 'partner' } } } } });
     const written = processes[0].write.mock.calls.length;
+    expect(() => manager.chatRemote({ action: 'table-send', ...lead, text: '/clear', images: [] })).toThrow(/not sent at a Round Table/);
     manager.chatRemote({ action: 'table-send', ...lead, text: 'How should phones start channels?', images: [] });
     expect(processes[0].write.mock.calls.length).toBeGreaterThan(written); expect(String(processes[0].write.mock.calls.at(-1)![0])).toContain('How should phones start channels?');
     expect(chats.some((chat) => chat.envelope.event.type === 'user' && chat.owner === 1)).toBe(true);
@@ -1322,7 +1330,8 @@ describe('chats kept in the background runner', () => {
       expect(taken).toMatchObject({ sessionId: 'kept', runId: session.runId, pid: holder.child.pid }); expect(second.adopted).toEqual([session.runId]);
       expect(second.events.map((event) => event.type)).toEqual(['started', 'attention']);
       // The conversation from the CLI's transcript, still working; its model; and the approval, answerable.
-      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'permission']);
+      // The command list too, kept from the journal (Replayed.commands).
+      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'commands', 'permission']);
       expect(second.said('history')[0]).toMatchObject({ messages: [{ text: 'from the transcript' }], working: true });
       const permission = second.said('permission')[0] as { requestId: string }; expect(permission.requestId).toBe((first.said('permission')[0] as { requestId: string }).requestId);
       expect(second.manager.midTurn('kept')).toBe(true);
@@ -1338,7 +1347,7 @@ describe('chats kept in the background runner', () => {
       // And a second restart takes it up again, the whole journal replayed.
       await second.manager.dispose(false); holder.quit();
       const third = trace(holder, { kept: () => holder.take() }); await third.manager.start(1, chatRequest('kept'));
-      expect(third.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready']); expect(third.said('history')[0]).not.toHaveProperty('working');
+      expect(third.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'commands']); expect(third.said('history')[0]).not.toHaveProperty('working');
     } finally { holder.child?.kill(); }
   });
 
@@ -1355,7 +1364,7 @@ describe('chats kept in the background runner', () => {
       const second = trace(holder, { kept: () => holder.take(false, later) });
       await second.manager.start(1, chatRequest('late'));
       expect(second.events.map((event) => event.type)).toEqual(['started', 'attention']);
-      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'permission', 'done']);
+      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'commands', 'permission', 'done']);
       expect(second.chats.every((chat) => chat.runId === session.runId)).toBe(true);
       expect(second.manager.midTurn('late')).toBe(false);
     } finally { holder.child?.kill(); }
@@ -1370,7 +1379,7 @@ describe('chats kept in the background runner', () => {
       await first.manager.dispose(false); holder.quit();
       // The replay goes through the same result and prompt_suggestion: muted, so the window gets the conversation only.
       const second = trace(holder, { kept: () => holder.take() }); await second.manager.start(1, chatRequest('suggested'));
-      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready']);
+      expect(second.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'commands']);
     } finally { holder.child?.kill(); }
   });
 

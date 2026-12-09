@@ -20,8 +20,9 @@
 /* No line under it: the bar's fill sets it off. Higher contrast draws the line as an inset shadow (below), not a border:
    a 1 px border left the tabs' box 43 px tall for 44 px tabs, so it clipped the chosen tab's 2 px line to 1 px. */
 .tr-topbar { height: var(--tr-topbar-h); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--tr-panel); }
-/* Controls keep their size. When the bar runs out of room (linked computers add tabs), the command field gives way
-   first, then the project name; only after both do the tabs, which then scroll sideways instead of being cut off. */
+/* Controls keep their size. When the bar runs out of room (linked computers, Start in order), the command field gives way
+   first, then the project name; the narrowest window moves three tabs into More (below). Only past all that would the
+   tabs scroll sideways instead of being cut off. */
 .tr-topbar > * { flex: none; }
 .tr-topbar > .tr-spacer { flex: 1 1 0; min-width: 0; }
 .tr-topbar > .tr-project { flex: 0 1000 auto; min-width: 64px; max-width: 244px; }
@@ -34,7 +35,7 @@
 .tr-keycap { flex: none; }
 .tr-keycap-face { fill: var(--tr-ch-claude); }
 .tr-keycap-lip { fill: color-mix(in srgb, var(--tr-ch-claude) 70%, var(--tr-on-light)); }
-/* Views: the tabs and the two view menus (Insight, Agent setup) take the shared tab's form, underlined: as tall as the
+/* Views: the tabs and the view menus (Activity, More) take the shared tab's form, underlined: as tall as the
    bar, the one in view with strong words and a 2 px accent line along the bar's foot. Its weight stays, so the bar does
    not shift when the view changes. */
 .tr-tabs { display: flex; gap: 4px; }
@@ -43,15 +44,31 @@
 :is(.tr-tabs > button, .tr-menu-button) > svg { flex: none; }
 .tr-tabs > button:hover, .tr-menu-button:not(.button, .quiet-button):is(:hover, [aria-expanded="true"]) { color: var(--tr-fg-strong); }
 .tr-tabs > button.active, .tr-menu-button:not(.button, .quiet-button).active { box-shadow: inset 0 -2px 0 var(--tr-accent); color: var(--tr-fg-strong); }
-/* Linked computers get tabs after the main views; a count marks channels there that need the person. */
-/* An offline computer's name stays readable (it is still a tab to open); its dimmed screen icon says it is offline. */
-.tr-tabs > button.tr-computer-tab.offline { color: var(--tr-fg-faint); }
-.tr-tabs > button.tr-computer-tab.offline svg { color: var(--tr-fg-off); }
-.tr-divider { width: 1px; height: 16px; margin: 0 4px; background: var(--tr-line); }
+/* More holds Files, Tasks and Bots with Activity's views in a narrow window only (below). */
+.tr-topbar > .tr-more { display: none; }
+/* Linked computers stand at the right, apart from the views: a compact quiet button each, a screen mark with a dot for
+   connected (--tr-success) or away (--tr-fg-off), the name, and a count of channels there that need the person. Its
+   words name the state too, so the dot is not the only sign. An away computer's name stays readable: it still opens. */
+.tr-computers { display: flex; gap: 4px; min-width: 0; }
+.tr-computer-tab { height: 32px; display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 200px; padding: 0 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: none; color: var(--tr-fg-muted); font: var(--tr-t-control); white-space: nowrap; }
+.tr-computer-tab:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.tr-computer-tab.active { border-color: var(--tr-accent); color: var(--tr-fg-strong); }
+.tr-computer-tab.offline { color: var(--tr-fg-faint); }
+.tr-computer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tr-computer-mark { position: relative; flex: none; display: inline-flex; color: var(--tr-fg-dim); }
+.tr-computer-mark::after { content: ""; position: absolute; right: -3px; bottom: -2px; width: 8px; height: 8px; border: 2px solid var(--tr-panel); border-radius: 50%; background: var(--tr-success); }
+.tr-computer-mark.off { color: var(--tr-fg-off); } .tr-computer-mark.off::after { background: var(--tr-fg-off); }
+.tr-menu-list .tr-computer-mark::after { border-color: var(--tr-card); }
+/* Two computers are buttons while there is room, one menu in a narrow window (below); more than two are always the menu. */
+.tr-computers.several + .tr-computers-menu { display: none; }
 /* The project switcher and + Channel are shared buttons (secondary, primary) that open a menu. */
 .tr-menu { position: relative; display: flex; min-width: 0; }
 .tr-menu > :is(.button, .quiet-button) { min-width: 0; max-width: 100%; }
 /* A quiet button with a folder mark: the project's name, strong, with no frame. */
+/* No project open: Open project with the project menu beside it (Manage projects stays reachable). */
+.tr-topbar > .tr-project-split { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.tr-topbar > .tr-project-split > .quiet-button { min-width: 0; }
+.tr-project-more { flex: none; }
 .tr-topbar > .tr-project > .quiet-button, .tr-topbar > .tr-project.quiet-button { min-height: 32px; color: var(--tr-fg-strong); font-weight: 600; }
 .tr-project-icon { color: var(--tr-fg-dim); }
 .tr-project-name, .tr-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -59,11 +76,10 @@
 /* The caret is typed as a character, which a smoke test reads; it is drawn as the shared chevron and turns when open. */
 .tr-caret { flex: none; width: 16px; height: 16px; margin: 0 -4px; overflow: hidden; text-indent: 16px; background: currentColor; clip-path: var(--ui-chevron); opacity: .7; transform: rotate(90deg); transition: transform var(--tr-d-fast) var(--tr-ease); }
 [aria-expanded="true"] > .tr-caret { transform: rotate(-90deg); }
-/* Layout segments: the shared segments, holding an icon each. */
-.tr-seg.tr-segmented > button { width: 28px; padding: 0; justify-content: center; }
 /* The command field looks like a text field; it opens the command menu. It takes up to 320 px and is the first thing in
-   the bar to give way, down to its icon; its words and key hint show only while it has room for them (`command`). */
-.command-trigger { container: command / inline-size; flex: 0 1000000 320px; min-width: 34px; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-faint); font: 400 13px/16px var(--tr-font-ui); text-align: left; }
+   the bar to give way, down to 128 px, where "Search or…" still reads (an empty field was what showed below 200 px); in
+   a window of 1280 px or less it is its icon alone. Its key hint shows only while it has room (`command`). */
+.command-trigger { container: command / inline-size; flex: 0 1000000 320px; min-width: 128px; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-faint); font: 400 13px/16px var(--tr-font-ui); text-align: left; }
 .command-trigger:hover { border-color: var(--tr-line-strong); color: var(--tr-fg-muted); }
 .command-trigger-icon { flex: none; }
 .command-trigger > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -72,13 +88,13 @@
 /* ---------- Menus ---------- */
 /* An overlay card; rows 36 px tall, 4 px inside it. The view being shown is the raised row with the accent edge. */
 .tr-menu-list { position: absolute; top: calc(100% + 8px); left: 0; z-index: 60; min-width: 220px; padding: 4px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-card); box-shadow: var(--tr-shadow-overlay); }
-.tr-topbar > .tr-menu:nth-last-child(-n + 2) .tr-menu-list { left: auto; right: 0; }
-.tr-menu-list [role="menuitem"] { width: 100%; height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border: 0; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg); font: var(--tr-t-control); text-align: left; white-space: nowrap; }
-.tr-menu-list [role="menuitem"] > svg { flex: none; color: var(--tr-fg-dim); }
-.tr-menu-list [role="menuitem"] > span:not(.ui-avatar) { flex: 1; }
-.tr-menu-list [role="menuitem"]:is(:hover, :focus-visible) { background: var(--tr-hover); color: var(--tr-fg-strong); outline-offset: -2px; }
-.tr-menu-list [role="menuitem"].current { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg-strong); }
-.tr-menu-list [role="menuitem"].current > svg { color: var(--tr-accent); }
+.tr-topbar > :is(.tr-menu:nth-last-child(-n + 2), .tr-layout, .tr-computers-menu) .tr-menu-list { left: auto; right: 0; }
+.tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) { width: 100%; height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border: 0; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg); font: var(--tr-t-control); text-align: left; white-space: nowrap; }
+.tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) > svg { flex: none; color: var(--tr-fg-dim); }
+.tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) > span:not(.ui-avatar, .tr-computer-mark) { flex: 1; }
+.tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):is(:hover, :focus-visible) { background: var(--tr-hover); color: var(--tr-fg-strong); outline-offset: -2px; }
+.tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]).current { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg-strong); }
+.tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]).current > svg { color: var(--tr-accent); }
 .tr-menu-list small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
 /* An item in two ways: its name, then a small button for each (CLI | Chat, Discussion | Hierarchy). */
 .tr-menu-row { height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 6px 0 12px; color: var(--tr-fg); font: var(--tr-t-control); white-space: nowrap; }
@@ -329,19 +345,31 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4); }
 /* ---------- Narrow windows and higher contrast ---------- */
 /* A narrow window (or a higher display scale): the command field, the menus' labels and the wordmark give way in steps. */
 @container command (max-width: 264px) { .command-trigger kbd { display: none; } }
-@container command (max-width: 200px) { .command-trigger > span { display: none; } }
+@container command (max-width: 96px) { .command-trigger > span { display: none; } }
+/* From 1280 px (a 1280 × 720 screen) the command field is its icon alone: squeezed beside the tabs it read "Search or…". */
+@container shell (max-width: 1280px) { .command-trigger { flex: none; width: 32px; min-width: 0; padding: 0; justify-content: center; color: var(--tr-fg-dim); } .command-trigger > span, .command-trigger kbd { display: none; } }
 @container shell (max-width: 1180px) {
-  .command-trigger { flex: none; width: 32px; min-width: 0; padding: 0; justify-content: center; color: var(--tr-fg-dim); } .command-trigger > span, .command-trigger kbd { display: none; }
+  /* With a linked computer the project's name needs the wordmark's room (1366 px at 125% cut it to "customer-porta…"). */
+  .tr-topbar:has(:is(.tr-computers, .tr-computers-menu)) .tr-wordmark-text { display: none; }
   .tr-wide-label { display: none; }
   .tr-tabs > button, .tr-menu-button:not(.button, .quiet-button) { padding: 0 8px; }
-  .tr-topbar > .tr-project { max-width: 176px; }
   .tr-menu-label { max-width: 112px; }
 }
-@container shell (max-width: 1024px) { .tr-wordmark-text, .tr-divider { display: none; } .tr-topbar { gap: 4px; } }
+@container shell (max-width: 1024px) { .tr-wordmark-text { display: none; } .tr-topbar { gap: 4px; } }
 /* The narrowest window (or 1100 px at 125%): the project's name needs the room of its folder mark. */
 @container shell (max-width: 890px) { .tr-project-icon { display: none; } }
-/* A linked computer's tab needs the room of those labels sooner. */
-@container shell (max-width: 1440px) { .tr-topbar:has(.tr-computer-tab) .tr-wide-label { display: none; } }
+/* Linked computers need the room of those labels sooner (at 1536 px, 1920 at 125%, the command field was cut short
+   beside them), and from 1440 px two of them become the one Computers menu. */
+@container shell (max-width: 1680px) { .tr-topbar:has(:is(.tr-computers, .tr-computers-menu)) .tr-wide-label { display: none; } }
+@container shell (max-width: 1440px) { .tr-computers.several { display: none; } .tr-computers.several + .tr-computers-menu { display: flex; } }
+/* A narrow window (a 1366 px screen at 150%, Trace's least): Files, Tasks and Bots move into More with Activity's views,
+   and a computer keeps its mark and dot (its name is its tooltip and its accessible name). At 901 px with them all in
+   the row, a linked computer left the project's name one letter. */
+@container shell (max-width: 960px) {
+  .tr-tabs > .tr-narrow-out, .tr-topbar > .tr-activity { display: none; }
+  .tr-topbar > .tr-more { display: flex; }
+  .tr-computer-name { display: none; }
+}
 /* Higher contrast (Settings > Display): the bars' edges and their quietest words come up. */
 [data-contrast="high"] :is(.tr-statusbar, .tr-toast) { border-color: var(--tr-line-strong); }
 /* The chosen tab's line is drawn over this one, so it keeps its 2 px along the bar's foot. */

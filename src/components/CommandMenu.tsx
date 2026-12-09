@@ -1,3 +1,4 @@
+import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { openSettings } from '../state/settings-section';
 import { channelNameNow } from '../state/channel-names';
@@ -36,9 +37,17 @@ function Highlight({ label, text }: { label: string; text: string }) {
   return <>{label.slice(0, range[0])}<mark>{label.slice(range[0], range[1])}</mark>{label.slice(range[1])}</>;
 }
 
+/**
+ * Whether the command menu is open, and the scope it opens on: Ctrl+Shift+F (AccessibilityControls) opens it on Files,
+ * since local search lives in the command field (the owner's top bar of 2026-12-09; until then Search was a menu item).
+ */
+/** `asked` counts each open, so asking again while it is open (Ctrl+Shift+F) switches it to that scope. */
+export const useCommandMenu = create<{ open: boolean; scope: CommandScope; asked: number }>(() => ({ open: false, scope: 'all', asked: 0 }));
+export const openCommandMenu = (scope: CommandScope = 'all') => useCommandMenu.setState((state) => ({ open: true, scope, asked: state.asked + 1 }));
+
 /** Ctrl ⇧ P: actions, live channels, project files and memory in one list (docs/design/trace, sheet 06). */
 export function CommandMenu() {
-  const [open, setOpen] = useState(false);
+  const open = useCommandMenu((state) => state.open); const setOpen = (next: boolean) => useCommandMenu.setState({ open: next });
   /** The verification profiles, read as the menu opens: each is an action that runs it (1.33.1). */
   const [checks, setChecks] = useState<VerificationData['profiles']>([]);
   useEffect(() => { if (open) void workbench<VerificationData>({ action: 'verification-list' }).then((data) => setChecks(data.profiles)).catch(() => setChecks([])); }, [open]);
@@ -65,7 +74,7 @@ export function CommandMenu() {
     const handler = (event: KeyboardEvent) => {
       // Ctrl+Shift+P typed into another computer's screen is that computer's.
       if (event.target instanceof Element && event.target.closest('.linked-screen')) return;
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') { event.preventDefault(); opener.current = event.target instanceof Element ? event.target.closest('.session-tile')?.getAttribute('data-session') ?? null : null; setOpen((current) => !current); }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') { event.preventDefault(); opener.current = event.target instanceof Element ? event.target.closest('.session-tile')?.getAttribute('data-session') ?? null : null; useCommandMenu.setState((state) => ({ open: !state.open, scope: 'all' })); }
       if (event.key === 'Escape') setOpen(false);
     };
     window.addEventListener('keydown', handler);
@@ -74,7 +83,7 @@ export function CommandMenu() {
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement as HTMLElement | null;
-    setInput(''); setChosenScope('all'); setHits([]);
+    setInput(''); setChosenScope(useCommandMenu.getState().scope); setHits([]);
     field.current?.focus();
     const trapFocus = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
@@ -87,6 +96,9 @@ export function CommandMenu() {
     window.addEventListener('keydown', trapFocus);
     return () => { window.removeEventListener('keydown', trapFocus); if (previousFocus?.isConnected) previousFocus.focus(); };
   }, [open]);
+  // Asked again while open (Ctrl+Shift+F in the open menu): the scope switches and what was typed stays.
+  const asked = useCommandMenu((state) => state.asked); const askedBefore = useRef(asked);
+  useEffect(() => { if (asked === askedBefore.current) return; askedBefore.current = asked; if (!useCommandMenu.getState().open) return; setChosenScope(useCommandMenu.getState().scope); setInput((current) => parseQuery(current, 'all').text); setSelected(0); field.current?.focus(); }, [asked]);
   // Project files and memory come from the local search; it reads files, so it waits for a pause in typing. A memory
   // search skips the project folder, so a large project cannot use up the search's limits before the notes are read.
   // Hits from the previous query are cleared at once, so Enter cannot open one while the new search is pending.
@@ -118,7 +130,7 @@ export function CommandMenu() {
       { id: 'tasks', label: 'Open tasks', run: go('tasks') },
       { id: 'coaching', label: 'Open AI coaching', run: go('coaching') },
       { id: 'verification', label: 'Open verification profiles', run: go('verification') },
-      { id: 'search', label: 'Search local workspace', run: go('search') },
+      { id: 'search', label: 'Search files, notes and rules', run: go('search') },
       { id: 'recovery', label: 'Recover a failed channel', run: () => { useWorkspaceStore.setState({ historyMode: 'failed' }); setView('history'); } },
       { id: 'templates', label: 'Apply a project template', run: go('projects') },
       { id: 'support', label: 'Export a diagnostic report', run: () => openSettings('about') },
@@ -147,6 +159,9 @@ export function CommandMenu() {
       all.push({ id: hit.id, group: memory ? 'memory' : 'files', label: hit.title, glyph: memory ? '#' : '/', meta: memory ? hit.kind : hit.location.replace(rootDirectory ?? '\0', '').replace(/^[\\/]/, ''), metaClass: hit.kind,
         run: () => { if (hit.kind === 'file') useWorkspaceStore.setState({ openFilePath: hit.location }); if (hit.kind === 'memory' && hit.noteId) useWorkspaceStore.setState({ openMemoryNote: { project: hit.location, id: hit.noteId } }); setView(hit.view); } });
     }
+    // The Search page for what is typed, after the file hits (Enter on /text still opens the first file): its folder,
+    // recorded output and snippets go further than the hits above.
+    if (text.length >= 2 && (scope === 'all' || scope === 'files')) all.push({ id: 'search-page', group: 'files', label: `Search files and context for “${text.slice(0, 200)}”`, glyph: '/', meta: 'Search page', run: () => { useWorkspaceStore.setState({ searchQuery: text.slice(0, 200) }); setView('search'); } });
     // Actions and channels match on their label; search hits already matched their content.
     return all.filter((item) => (scope === 'all' || scope === item.group) && (item.group === 'files' || item.group === 'memory' || !text || matchRange(item.label, text)));
   }, [sessions, computers, usage, hits, scope, text, rootDirectory, setView, arrange, checks, plugins, advanced]);
@@ -159,7 +174,7 @@ export function CommandMenu() {
     else if (event.key === 'Enter') { event.preventDefault(); run(items[selected]); }
   };
   const groups = GROUP_ORDER.map((group) => ({ group, entries: items.map((item, index) => ({ item, index })).filter(({ item }) => item.group === group) })).filter(({ entries }) => entries.length);
-  return <><button className="command-trigger" aria-label="Search or run a command" title={`Search or run a command (${MOD_KEY} ⇧ P)`} onClick={() => setOpen(true)}><Search className="command-trigger-icon" size={16} aria-hidden="true" /><span>Search or run a command</span><kbd aria-hidden="true">{MOD_KEY} ⇧ P</kbd></button>
+  return <><button className="command-trigger" aria-label="Search or run a command" title={`Search or run a command (${MOD_KEY} ⇧ P; ${MOD_KEY} ⇧ F searches files)`} onClick={() => openCommandMenu()}><Search className="command-trigger-icon" size={16} aria-hidden="true" /><span>Search or run a command</span><kbd aria-hidden="true">{MOD_KEY} ⇧ P</kbd></button>
     {open && <div className="command-backdrop tr-scrim" onClick={() => setOpen(false)}>
       <section ref={dialog} className="command-menu tr-command" role="dialog" aria-modal="true" aria-label="Workspace commands" onClick={(event) => event.stopPropagation()}>
         <div className="tr-command-input"><Search size={16} aria-hidden="true" />

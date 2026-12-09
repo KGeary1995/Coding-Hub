@@ -13,6 +13,9 @@ import { IdleCompact } from './IdleCompact';
 import { lookOf, useAgentLook, useAgentStore } from '../../state/agent-store';
 import { channelToday } from '../../state/channel-state';
 import { useModelMention } from './MentionModels';
+import { useCommandMenu } from './CommandMenu';
+import { chatCommands, commandStep } from './command-menu-model';
+import { newConversation } from '../../runtime/new-conversation';
 import { HERMES_COMMANDS_NOTE, isHermesChat } from '../../../shared/hermes';
 import { agentsToSeatChecked, archiveFindings, forgetTable, hierarchyDetached, leadAnswers, reopenTable, seatAgents, TABLE_FULL, tableClosedFor, tableRequest } from '../../runtime/round-table';
 import { undoNoteSent, withUndoNote } from '../../state/undo-store';
@@ -124,6 +127,11 @@ export function ChatView({ session }: { session: Session }) {
   };
   /** Requests Claude is waiting on in this chat (not at a table): a message written now declines them, saying why. */
   const declining = !table && declinesWithMessage(engine) && running ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
+  /** Slash commands (command-menu-model.ts): listed, and Trace's run, in a chat of its own, not at or seated at a Round Table. */
+  const commanding = running && !table && !seatedAt && !hierarchy;
+  const commands = useMemo(() => commanding ? chatCommands({ engine, agent, reported: chat.commands, aside: asideable }) : [], [commanding, engine, agent, chat.commands, asideable]);
+  /** A line under the box about a command (a terminal-only one chosen); gone once the message changes. */
+  const [commandNote, setCommandNote] = useState(''); useEffect(() => setCommandNote(''), [text]);
   const send = async () => {
     // At a table a message may be written while the agents work: it goes to all of them once they finish their turn.
     // Claude, Codex and Hermes take one during their reply too (joinsReply); another agent's waits until its reply ends.
@@ -131,6 +139,16 @@ export function ChatView({ session }: { session: Session }) {
     // A hierarchy channel whose table is not open would send to the builder alone: the message stays in the box.
     const detachedWhy = hierarchyDetached(session.id); if (detachedWhy) { setError(detachedWhy); return; }
     const message = text.trim(); const attached = images;
+    // Trace's commands (/clear, Codex's /compact) and the terminal's, which stay in the box with why; the rest go as written.
+    const step = commanding ? commandStep(message, commands, chat.busy, attached.length > 0) : { kind: 'send' as const };
+    if (step.kind === 'refuse') { setError(step.why); return; }
+    if (step.kind === 'clear') { setError(''); setText(''); const why = await newConversation(session.id); if (why) { setError(why); setText((current) => current || message); } return; }
+    if (step.kind === 'compact') {
+      setError(''); setText(''); pinned.current = true; const sent = chatSent(session.id, '/compact', []);
+      const result = await window.codingHub.chat({ action: 'compact', sessionId: session.id, runId: session.runId! }).catch(() => null);
+      if (!result?.ok) { chatFailed(session.id, result && !result.ok ? result.error.message : 'The conversation could not be compacted.', true, sent); setText((current) => current || message); }
+      return;
+    }
     // `/btw <question>` asks it on the side (T3 Code's command), not in this conversation.
     const btw = asideable && !attached.length ? sideQuestion(message) : null;
     if (btw !== null) {
@@ -192,7 +210,8 @@ export function ChatView({ session }: { session: Session }) {
   const takeSuggestion = () => { if (!suggestion) return; setText(suggestion.text); chatSuggestionUsed(session.id); requestAnimationFrame(() => { const area = input.current; if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); } }); };
   /** After `@Hermes-` at a message's start: that agent's models to choose from (docs/hermes.md). */
   const mention = useModelMention(text, setText, input);
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (mention.onKey(event)) return; if (takesSuggestion(event, !text, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
+  const command = useCommandMenu(text, setText, input, commands, setCommandNote);
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (mention.onKey(event) || command.onKey(event)) return; if (takesSuggestion(event, !text, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
   const onPaste = (event: ClipboardEvent) => { const files = [...event.clipboardData.files].filter((item) => item.type.startsWith('image/')); if (files.length) { event.preventDefault(); void attach(files); } };
   const onDrop = (event: DragEvent) => { const files = [...event.dataTransfer.files]; if (files.some((item) => item.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } };
   const others = views.filter((view) => !view.lead);
@@ -267,12 +286,14 @@ export function ChatView({ session }: { session: Session }) {
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={11} /></button></li>)}</ul>}
       {error && <p className="chat-notice error" role="alert">{error}</p>}
       {note && <p className="chat-notice" role="status">{note}</p>}
+      {commandNote && <p className="chat-notice" role="status">{commandNote}</p>}
       {/* A long Claude chat left idle is offered a compact first (T3 Code's idle compaction). */}
       {engine === 'claude' && running && session.runId && !chat.busy && !table && !seatedAt && <IdleCompact sessionId={session.id} runId={session.runId} usage={idleUsage} />}
       {confirmFull && <div className="ui-banner warning chat-confirm" role="alertdialog" aria-label="Turn on Full access?"><TriangleAlert aria-hidden="true" /><div><p><strong>Turn on Full access?</strong> {permissionHelp(engine, 'full', true, agent)}{tableNote}</p>
         <div className="ui-actions"><button className="button danger solid small" onClick={() => choose('full', true)}>Turn on Full access</button><button className="button secondary small" onClick={() => setConfirmFull(false)}>Cancel</button></div></div></div>}
       {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
       {mention.list}
+      {command.list}
       <div className="chat-input-row">
         <button className="chat-icon" aria-label="Attach images" title="Attach images (or paste or drop them)" disabled={!running || Boolean(seatedAt)} onClick={() => file.current?.click()}><ImagePlus size={16} /></button>
         {!table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={channels >= MAX_CHANNELS ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || channels >= MAX_CHANNELS} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /></button>}
@@ -281,7 +302,7 @@ export function ChatView({ session }: { session: Session }) {
           {levelsFor(engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
-        <textarea ref={input} rows={1} value={text} disabled={!running || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...mention.combo} onChange={(event) => { setText(event.target.value); mention.setCaret(event.target.selectionStart ?? event.target.value.length); if (event.target.value) chatSuggestionUsed(session.id); }} onKeyDown={onKey} onPaste={onPaste} />
+        <textarea ref={input} rows={1} value={text} disabled={!running || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...mention.combo} {...command.combo} onChange={(event) => { setText(event.target.value); mention.setCaret(event.target.selectionStart ?? event.target.value.length); if (event.target.value) chatSuggestionUsed(session.id); }} onKeyDown={onKey} onPaste={onPaste} />
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {busy && <button className="chat-icon stop" aria-label={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents` : `Stop ${agent}'s reply`} title={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents and the discussion` : `Stop the reply (${agent} keeps what it has done)`} onClick={interrupt}><Square size={14} /></button>}

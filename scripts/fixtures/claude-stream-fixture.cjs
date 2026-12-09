@@ -7,6 +7,19 @@
 const readline = require('node:readline');
 const session = process.env.FIXTURE_SESSION ?? '11111111-2222-4333-8444-555555555555';
 const out = (message) => process.stdout.write(JSON.stringify(message) + '\n');
+// A few of the commands Claude Code 2.1.339 lists in its initialize answer, as it shapes them (shared/chat-commands.ts).
+const COMMANDS = [
+  { name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '<optional custom summarization instructions>', builtin: true },
+  { name: 'context', description: 'Show current context usage', argumentHint: '', builtin: true },
+  { name: 'usage', description: 'Show session cost, plan usage, and what’s contributing to your limits', argumentHint: '', builtin: true, aliases: ['cost', 'stats'] },
+  { name: 'model', description: 'Set the AI model for Claude Code', argumentHint: '<model>', builtin: true },
+  { name: 'clear', description: 'Start a new session with empty context; loops carry over, and the old one stays in /resume', argumentHint: '[name]', builtin: true, aliases: ['reset', 'new'] },
+  { name: 'focus', description: 'Toggle focus view: just your prompt, summary, and response', argumentHint: '[on|off]', builtin: true },
+  { name: 'code-review', description: 'Review the current diff, or a PR number/branch/path target, for correctness bugs', argumentHint: '[low|medium|high]', builtin: true, menuDescription: 'Review the current diff or a PR for bugs' },
+  { name: 'release-notes', description: 'Write release notes from the commits since the last tag (user)', argumentHint: '', descriptionEnding: ' (user)' },
+  { name: 'design:ux-copy', description: 'Write or review interface text (claude.ai sync)', argumentHint: '', descriptionEnding: ' (claude.ai sync)' },
+  { name: 'mcp__docs__summarize', description: 'Summarize a document (MCP)', argumentHint: '', descriptionEnding: ' (MCP)' },
+];
 let initialized = false; let waiting = null; let count = 0; let slow = null;
 const reply = (id, text) => {
   out({ type: 'stream_event', event: { type: 'message_start', message: { id } } });
@@ -15,7 +28,7 @@ const reply = (id, text) => {
 };
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
-  if (message.type === 'control_request' && message.request.subtype === 'initialize') { initialized = true; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { commands: [] } } }); return; }
+  if (message.type === 'control_request' && message.request.subtype === 'initialize') { initialized = true; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { commands: COMMANDS } } }); return; }
   if (message.type === 'control_request' && message.request.subtype === 'interrupt') { clearTimeout(slow); slow = null; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } }); out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted by the person.' }); return; }
   if (message.type === 'control_response' && waiting) {
     const allowed = message.response.response.behavior === 'allow'; const id = waiting; waiting = null;
