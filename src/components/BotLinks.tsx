@@ -25,6 +25,8 @@ export function BotHandoffField({ id, engine, bots, value, onChange }: { id?: st
           <label className="ui-field">Where a job runs<select aria-label="Handoff target" value={engine === 'custom' ? 'chat' : settings.target} disabled={engine === 'custom'} onChange={(e) => set({ target: e.target.value as HandoffTarget })}>{(Object.keys(TARGETS) as HandoffTarget[]).filter((target) => engine !== 'custom' || target === 'chat').map((target) => <option key={target} value={target}>{TARGETS[target]}</option>)}</select></label>
           <label className="ui-check bot-handoff-pause"><input type="checkbox" checked={settings.paused} onChange={(e) => set({ paused: e.target.checked })} />Paused</label>
         </div>
+        <label className="ui-check"><input type="checkbox" checked={settings.acceptsOutside === true} onChange={(e) => set({ acceptsOutside: e.target.checked })} />Take jobs from runs that read outside text</label>
+        <small className="ui-hint">Off: a job from a run that read a GitHub issue, a comment or a webhook is refused, so outside words never reach what this bot may do. On: it is taken, marked as outside text.</small>
       </>}
       <small className="ui-hint">A job runs as this bot’s own run: at what its routines may do, within its runs a day, one at a time. A job from a run that read GitHub or a webhook is marked as outside text. At most {MAX_CHAIN_STEPS} bots in a row; a bot that hands off 20 jobs in 5 minutes waits 10 minutes. Pause all stops them.</small>
     </>}

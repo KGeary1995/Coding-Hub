@@ -162,7 +162,7 @@ describe('the Bots page', () => {
     const off = renderToStaticMarkup(<BotHandoffField id="b" engine="claude" bots={bots} value={null} onChange={() => {}} />);
     expect(off).toContain('Bots that may hand it work'); expect(off).toContain('>Ops</label>'); expect(off).not.toContain('>Reviewer</label>'); expect(off).not.toContain('Handoff instruction');
     const on = renderToStaticMarkup(<BotHandoffField id="b" engine="claude" bots={bots} value={{ acceptsFrom: ['a'], instruction: 'Review it.', target: 'fresh', paused: false }} onChange={() => {}} />);
-    expect(on).toContain('Review it.</textarea>'); expect(on.match(/aria-label="Handoff target"[\s\S]*?<\/select>/)![0].match(/<option/g)).toHaveLength(2);
+    expect(on).toContain('Review it.</textarea>'); expect(on).toContain('Take jobs from runs that read outside text'); expect(on.match(/aria-label="Handoff target"[\s\S]*?<\/select>/)![0].match(/<option/g)).toHaveLength(2);
     // A custom agent takes jobs in its chat; a Gemini CLI bot none; a bot alone has no one to take from.
     expect(renderToStaticMarkup(<BotHandoffField engine="custom" bots={bots} value={{ acceptsFrom: ['a'], instruction: '', target: 'fresh', paused: false }} onChange={() => {}} />)).toMatch(/<select[^>]*aria-label="Handoff target"[^>]*disabled=""/);
     expect(renderToStaticMarkup(<BotHandoffField engine="gemini" bots={bots} value={null} onChange={() => {}} />)).toContain('cannot hand it work');

@@ -19,7 +19,7 @@ export const notifyPolicySchema = z.enum(NOTIFY_POLICIES as [NotifyPolicy, ...No
 const clock = z.string().regex(CLOCK_TIME, 'Use a time such as 22:00.');
 export const quietHoursSchema = z.object({ from: clock, to: clock, timezone: z.string().max(64).refine(validZone, 'Choose a time zone such as Europe/London.') }).strict();
 /** A receiver's hand-off opt-in (docs/bots.md, section 16); keys a later Trace adds are dropped, not a reason to refuse the file. */
-export const handoffSchema = z.object({ acceptsFrom: z.array(z.uuid()).max(MAX_BOTS), instruction: z.string().max(MAX_HANDOFF_INSTRUCTION), target: z.enum(['chat', 'fresh']), paused: z.boolean() }).strip();
+export const handoffSchema = z.object({ acceptsFrom: z.array(z.uuid()).max(MAX_BOTS), instruction: z.string().max(MAX_HANDOFF_INSTRUCTION), target: z.enum(['chat', 'fresh']), paused: z.boolean(), acceptsOutside: z.boolean().optional() }).strip();
 const MAX_ENTRIES = MAX_BOTS * MAX_ROUTINES;
 /** Where a routine's (or a bot's) results also go (docs/bots.md, section 17); its secret is kept apart, encrypted (send.ts). */
 export const webhookInputSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL), send: z.enum(SEND_POLICIES as [SendPolicy, ...SendPolicy[]]), local: z.boolean() }).strict();

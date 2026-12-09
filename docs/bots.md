@@ -1066,8 +1066,9 @@ another: Trace reads a closing line of one run and queues a run of the other bot
 A bot takes jobs from no one until its settings say so: **Jobs from other bots** (`BotHandoffField`,
 `src/components/BotLinks.tsx`) under a bot's settings ticks the bots that may hand it work, then asks **What it should do
 with a job** (its instruction for every job, up to 4,000 characters), **Where a job runs** (in its chat, or on its own;
-a custom agent's in its chat) and **Paused**. Kept in `bots-extra.json` as `bots.<id>.handoff: { acceptsFrom, instruction,
-target, paused }` (section 14.5), sent with `bot-save` only when changed (`botSave`), checked with zod and on the host:
+a custom agent's in its chat), **Paused** and **Take jobs from runs that read outside text** (`acceptsOutside`, off by
+default, 1.68.0 review: otherwise a GitHub comment or webhook body could reach the receiver's level through a job). Kept in `bots-extra.json` as `bots.<id>.handoff: { acceptsFrom, instruction,
+target, paused, acceptsOutside? }` (section 14.5), sent with `bot-save` only when changed (`botSave`), checked with zod and on the host:
 a bot that no longer exists is refused, itself is left out, a Gemini CLI bot takes none (it runs only tasks). A deleted bot
 leaves every list. The card says "Takes jobs from …".
 
@@ -1100,6 +1101,7 @@ leaves every list. The card says "Takes jobs from …".
 | Itself | a bot cannot hand work to itself |
 | The receiver does not list the sender (or is a Gemini CLI bot) | <bot> does not take jobs from <sender> |
 | The receiver, or its jobs, paused | <bot> is paused, or its jobs from other bots are |
+| The sender's run read outside text and the receiver does not take such jobs (code `outside`) | the run read outside text (GitHub or a webhook), and <bot> does not take jobs from such runs |
 | More than 4 steps in a chain | the chain already had 4 steps (the step-4 run is not asked for a Handoff line) |
 | The same receiver and job (sha256 of the job, lower case, spaces collapsed) twice in a chain | the same job went to that bot earlier in this chain (a loop) |
 | More than 20 hand-offs from one bot in 300 s | it waits 10 minutes; for 600 s from that refusal, each one is refused |

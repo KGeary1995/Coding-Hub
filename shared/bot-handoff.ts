@@ -13,9 +13,13 @@ export const MAX_HANDOFF_INSTRUCTION = 4000; export const MAX_HANDOFF_LOG = 500;
 export const HANDOFF_ROUTINE = 'Jobs from other bots';
 /** Where a receiver runs its jobs: in its chat, or on its own (no task: a task's details hold 2,000 characters in all). */
 export type HandoffTarget = 'chat' | 'fresh';
-/** A receiver's opt-in (bots-extra.json `bots.<id>.handoff`): which bots may hand it work, what it does with it, where it runs. */
-export interface HandoffSettings { acceptsFrom: string[]; instruction: string; target: HandoffTarget; paused: boolean }
-export const NO_HANDOFF = (): HandoffSettings => ({ acceptsFrom: [], instruction: '', target: 'chat', paused: false });
+/**
+ * A receiver's opt-in (bots-extra.json `bots.<id>.handoff`): which bots may hand it work, what it does with it, where it
+ * runs, and `acceptsOutside`: whether it takes a job from a run that read outside text (off unless set: such a job could
+ * otherwise carry a GitHub comment or a webhook body to the receiver's level).
+ */
+export interface HandoffSettings { acceptsFrom: string[]; instruction: string; target: HandoffTarget; paused: boolean; acceptsOutside?: boolean }
+export const NO_HANDOFF = (): HandoffSettings => ({ acceptsFrom: [], instruction: '', target: 'chat', paused: false, acceptsOutside: false });
 
 /**
  * The reply's `Handoff:` line, from its closing block (with `Lesson:` and `Notify:` lines, any order), the last if there

@@ -157,6 +157,7 @@ const REFUSED: Record<HandoffRefusal, (sender: string, to: string) => string> = 
   'paused-all': () => 'every bot is paused.', empty: () => 'the job was empty.', 'too-long': () => `the job was over ${MAX_JOB_CHARS.toLocaleString('en')} characters.`,
   ambiguous: () => 'more than one bot has that name.', unknown: () => 'no bot has that name.', self: () => 'a bot cannot hand work to itself.',
   'not-accepted': (sender, to) => `${to} does not take jobs from ${sender} (Jobs from other bots, in ${to}’s settings).`, paused: (_sender, to) => `${to} is paused, or its jobs from other bots are.`,
+  outside: (_sender, to) => `the run read outside text (GitHub or a webhook), and ${to} does not take jobs from such runs (Take jobs from runs that read outside text, in ${to}’s settings).`,
   chain: () => `the chain already had ${MAX_CHAIN_STEPS} steps.`, loop: () => 'the same job went to that bot earlier in this chain (a loop).',
   rate: (sender) => `${sender} handed off 20 jobs in 5 minutes, so it waits 10 minutes before it hands off more.`, cooldown: (sender) => `${sender} is waiting 10 minutes after handing off 20 jobs in 5 minutes.`,
 };
@@ -364,7 +365,7 @@ export class BotService {
     const known = new Set(this.store.bots().map((item) => item.id)); const acceptsFrom = [...new Set(settings.acceptsFrom)].filter((id) => id !== bot.id);
     if (acceptsFrom.some((id) => !known.has(id))) throw new HubError('BOT_MISSING', 'A bot you chose under Jobs from other bots is no longer here. Choose again.');
     if (bot.engine.engine === 'gemini' && acceptsFrom.length) throw new HubError('HANDOFF_ENGINE', 'A Gemini CLI bot cannot take jobs from other bots: it runs only tasks. Choose another agent, or take its jobs off.');
-    return { acceptsFrom, instruction: settings.instruction.trim(), target: bot.engine.engine === 'custom' ? 'chat' : settings.target, paused: settings.paused };
+    return { acceptsFrom, instruction: settings.instruction.trim(), target: bot.engine.engine === 'custom' ? 'chat' : settings.target, paused: settings.paused, ...(settings.acceptsOutside ? { acceptsOutside: true } : {}) };
   }
   /** Every bot's runner spawns are sealed again (their messages name whom they may hand work to). */
   private staleAll() { try { for (const bot of this.store.bots()) this.staleBots.add(bot.id); } catch { /* Sealed again at the next 10 minutes. */ } }
@@ -413,7 +414,7 @@ export class BotService {
       const named = bots.filter((item) => item.name.trim().toLowerCase() === asked.to.trim().toLowerCase()); const to = named.length === 1 ? named[0] : null;
       const settings = to ? this.extra.handoff(to.id) : null; const step = at.step + 1; const job = asked.job; const hash = jobHash(job);
       const code: HandoffRefusal | null = data.pausedAll ? 'paused-all' : !job ? 'empty' : job.length > MAX_JOB_CHARS ? 'too-long' : named.length > 1 ? 'ambiguous' : !to ? 'unknown' : to.id === sender.id ? 'self'
-        : !settings?.acceptsFrom.includes(sender.id) || to.engine.engine === 'gemini' ? 'not-accepted' : settings.paused || to.paused ? 'paused' : this.handoffs.guard(at.chain, step, sender.id, to.id, hash);
+        : !settings?.acceptsFrom.includes(sender.id) || to.engine.engine === 'gemini' ? 'not-accepted' : settings.paused || to.paused ? 'paused' : untrusted && !settings.acceptsOutside ? 'outside' : this.handoffs.guard(at.chain, step, sender.id, to.id, hash);
       const name = (to?.name ?? asked.to).slice(0, 200) || 'a bot';
       const entry = { chain: at.chain, step: Math.min(step, MAX_CHAIN_STEPS + 1), from: sender.id, to: to?.id ?? null, toName: name, job: hash, at: this.now().toISOString(), untrusted };
       if (code) {
