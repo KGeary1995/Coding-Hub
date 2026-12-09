@@ -18,7 +18,7 @@ const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 const botInput = (change: Partial<BotInput> = {}): BotInput => ({ name: 'Ops', title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: 'Keep releases moving.', facts: [], skills: [], apps: [], permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, ...change });
 const routineInput = (change: Partial<RoutineInput> = {}): RoutineInput => ({ name: 'Morning check', instruction: 'Check the board.', trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'America/New_York' }, target: 'chat', paused: false, ...change });
-const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true } as EngineInfo;
+const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
 
 function setup(start = '2026-12-07T12:00:00Z') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-service-')); roots.push(root);
