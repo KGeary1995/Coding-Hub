@@ -1,6 +1,6 @@
 # Architecture
 
-Trace (formerly AI Coding Hub) is an Electron app. A sandboxed React renderer draws the UI. The Electron main process (the "host") owns every native capability: processes, files, Git, SQLite, network listeners. The CLIs it runs (Claude Code, Codex, a plain shell) own model access, sign-in, permission prompts and tools. **Trace has no model API client and never handles credentials.**
+Trace (formerly AI Coding Hub) is an Electron app. A sandboxed React renderer draws the UI. The Electron main process (the "host") owns every native capability: processes, files, Git, SQLite, network listeners. The CLIs it runs (Claude Code, Codex, a plain shell) own model access, sign-in, permission prompts and tools. **Trace has no model API client, and holds one credential of its own: a Discord bot token for bots (docs/bots.md, section 18), encrypted with the OS, never shown, synced or logged. Agents' credentials stay the CLIs'.**
 
 Places in the code are named by function rather than line number, because the lines move faster than this page.
 
@@ -172,7 +172,7 @@ Each run's hook URL carries a 32-byte secret, checked with `timingSafeEqual`.
   - bot webhooks: `127.0.0.1:47824` (`LocalHookServer`), only `POST /api/bot-hook/<id>` with an HMAC signature, loopback connections, a loopback `Host` and no `Origin`; never published by Tailscale
   - linked computers: only `*.ts.net` HTTPS addresses
   - web push: allow-listed push hosts only
-- **Secrets on disk:** `remote-push.json` (VAPID private key) and linked-computer keys. Backups use an allowlist and exclude credentials.
+- **Secrets on disk:** `remote-push.json` (VAPID private key), linked-computer keys, and bots' secrets: webhook secrets (`bot-secrets.json`, `bot-send-secrets.json`) and the Discord bot token (`discord-secret.json`), each encrypted with `safeStorage`. Backups use an allowlist and exclude credentials.
 
 ### Updates
 
@@ -238,6 +238,7 @@ Each run's hook URL carries a 32-byte secret, checked with `timingSafeEqual`.
 | `config-backups/<folder>_<file>-<hash>/` | Earlier versions of configuration and instruction files Trace edited (`.mcp.json`, `config.toml`, `CLAUDE.md`, `AGENTS.md`, `.claude.json`, the rules source), the newest 20 each, with `original-path.txt` naming the file. Not in backups |
 | `agents/<id>.json`, `agents-confirmed.json` | Custom agents (1.40.0): definitions, written with `updateConfig`; the hashes confirmed on this computer (`CustomAgents`, `services/agents/agents.ts`) |
 | `scheduled-jobs.json` | Scheduled jobs (1.39.0) until they became bot routines: read once at start by `migrateScheduledJobs` (`services/bots/jobs-migration.ts`), which moves each job into a `task` routine, keeps a copy in `config-backups/`, and removes the file. No longer written |
+| `discord.json`, `discord-secret.json` | Bots' Discord ([bots.md](bots.md) section 18, `services/bots/discord/`): `DiscordService` holds one Gateway connection (Node's `WebSocket`; heartbeat, resume, close codes, a day's IDENTIFY budget) and a rate-limited REST client, locks the bot to one server, pairs owners by a code, keeps a channel per posting bot, and is a `silent` sink of `BotNotifier`. Its requests are `discord-*` on the workbench channel; the token is encrypted with `systemCipher` and never sent to the window |
 | `bots.json`, `bots/`, `bot-secrets.json`, `bots-github.json` | Bots ([bots.md](bots.md), `services/bots/`): `BotService` keeps the clock (30 s), one run per bot, the hold (the window answers `bot-run` with `held`), budgets and rate-limit pauses; a bot's chat is a chat channel whose session id the bot keeps, and `prepareLaunch` / `customLaunch` add its system prompt. Fresh runs are `claude -p` / `codex exec` children (a long job). A `task` routine (scheduled jobs' runs) adds a task (`Tasks`) and asks the window to open a new channel for it (`scheduled-run`, answered with `finish-remote-control`; `src/runtime/scheduled-run.ts`), which sends the task once the agent is ready (`sendWhenReady`); a run being opened counts in `busyJobs` and `readyForBackup`. While Trace is away the background runner runs a sealed table of schedule routines (`runner/routines.ts`, frames `routines` and `fired`, `routines: true` in its welcome) and Trace collects the runs. `GitHubWatch` reads events with the PR watch's `gh`; webhooks are `POST /api/bot-hook/<id>`, HMAC-signed, on `RemoteServer` (the tailnet, with Phone access on) and on `LocalHookServer` (127.0.0.1:47824, always, while a routine takes them) |
 | `worktrees.json`, `worktrees/`, `worktree-setup.json`, `coaching/`, `tasks.json`, `verification.json`, `experiments.json`, `backups/`, `restores/`, `crash-dumps/` | Feature data |
 | `designs/`, `design-annotations.json` | Left by the removed Design workspace: no longer read or written, still backed up, never deleted |

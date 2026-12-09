@@ -10,7 +10,7 @@ feature like Hermes' Bot Mode and xAI's GrokBot, and chose for the first release
 Messaging apps (Telegram and others) and importing GrokBot or Hermes bots come later. The model below is shaped so both
 fit without a change of format (section 9).
 
-Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`). Section 14 is its second: bots reach you (branch `bots-notify`). Section 15 is what a bot can use (only its own skills and apps unless its switch lets in the rest), Settings → Tools by source, and a Claude Code bot's account. Section 16 is bots handing work to each other, and section 17 results sent to a web address (branch `bots-handoff`).
+Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`). Section 14 is its second: bots reach you (branch `bots-notify`). Section 15 is what a bot can use (only its own skills and apps unless its switch lets in the rest), Settings → Tools by source, and a Claude Code bot's account. Section 16 is bots handing work to each other, and section 17 results sent to a web address (branch `bots-handoff`). Section 18 is Discord, one way: bots post to their own channels in the person's private server (branch `bots-discord`).
 
 ## 1. What the others do, and what Trace takes
 
@@ -458,8 +458,9 @@ Trace serves its own.
 
 ## 9. Later, and how it fits
 
-- **Messaging apps** (Telegram first): a trigger `{ kind: 'message', app, chat }` and a reply route, with Hermes'
-  pairing codes and allowlists, default deny. The routine and run records already carry `trigger` and `summary`.
+- **Messaging apps**: Discord is first (section 18; one way in release 3, two-way chat and approval buttons in release 4),
+  then others: a trigger `{ kind: 'message', app, chat }` and a reply route, with Hermes' pairing codes and allowlists,
+  default deny. The routine and run records already carry `trigger` and `summary`.
 - **Import GrokBot / Hermes bots:** the bot's fields are GrokBot's (`name`, `title`, `instructions`, `memories` → notes,
   `user_facts` → `facts`, `skills`, `apps`, routines with `schedule_cron`, `timezone`, `paused`, `trigger_details`);
   imported routines start paused, as Hermes' importer does. Triggers Trace does not have (slack, linear, sentry,
@@ -542,6 +543,7 @@ task is on the board like any other, so they read and move it as before.
 | Only its own skills and apps, Settings → Tools by source, a Claude Code bot's account (section 15; branch `bots-notify`) | `electron/services/bots/isolate.ts`, `fresh.ts`, `extra.ts` (`bots.<id>`), `BotService.ownOnly` / `profileOf`, `prepareLaunch` and the bots' `prepare` in `main.ts`, `discovery.ts` (`supportsStrictMcpConfig`, `supportsDisableSlashCommands`), `electron/services/hub/config.ts` (`origin`, notes), `shared/tool-sources.ts`, `src/components/ToolGroups.tsx`, `HubPanels.tsx`, `BotPickers.tsx` (`BotAccountField`, grouped `PickList`), `src/state/tool-search.ts`, `src/runtime/bot-run.ts`, `scheduled-run.ts` | `isolate.test.ts` (each flag and key, `--mcp-config` last, one `--settings`, Codex values, the switch and profile store), `fresh.test.ts`, `service.test.ts` (the switch, the profile in each run kind), `hub.test.ts` (each source, names only, no token), `shared/bot-pickers.test.ts`, `BotsPanel.test.tsx`, `tool-search.test.ts`, `bot-run.test.ts`, `scheduled-run.test.ts` |
 | Bots hand work to each other (section 16; branch `bots-handoff`) | `shared/bot-handoff.ts`, `closingBlock` in `shared/bot-learning.ts`, `electron/services/bots/handoff.ts` (`handoffRoutineId`, `HandoffLog`), `extra.ts` (`bots.<id>.handoff`), `BotService` (`handOff`, `routineOf`, `receiversOf`), `src/components/BotLinks.tsx` (`BotHandoffField`), `botSave` in `BotsPanel.tsx` | `shared/bot-handoff.test.ts` (the line with lessons and Notify in any order, names with colons, quoted mid-reply, the fence), `handoff.test.ts` (UUIDv5 against RFC 9562's example, each guard with a fake clock, the 500 cap, an unreadable log), `service.test.ts` (a job at the receiver's level with its instruction and both records, outside text fenced and its lessons held, each refusal and its alert, 4 steps and a loop, the runner's run, the opt-in checked, a quit), `BotsPanel.test.tsx` |
 | Results to a web address (section 17; branch `bots-handoff`) | `shared/bot-webhook.ts`, `electron/services/bots/send.ts` (`checkUrl`, `resolveAddress`, `sendWebhook`, `WebhookSecrets`), `BotNotifier.post` in `notify.ts`, `extra.ts` (`webhooks`), `BotService` (`post`, `bot-webhook-test`, `bot-webhook-secret`), `systemCipher` in `main.ts`, `BotSendField` in `BotLinks.tsx` | `send.test.ts` (each kind of address, SSRF by IP, by name and by redirect, the signature, tries and timeouts against a real server, the pinned address, secrets encrypted and out of backups), `service.test.ts` (the secret shown once and nowhere else, the payload redacted, dedupe, Tell me Never and quiet hours, outside text, a failure, the checks before saving, the test), `BotsPanel.test.tsx` |
+| Discord, one way (section 18; branch `bots-discord`) | `shared/bot-discord.ts`, `electron/services/bots/discord/` (`rest.ts`, `gateway.ts`, `store.ts`, `service.ts`, `discord.fixture.ts`), the `silent` sink and `fullBody` in `notify.ts`, `BotService` (`discord`, `postWhole`), `extra.ts` (`bots.<id>.discord`), `DiscordCard` in `src/components/DiscordSetup.tsx`, `BotDiscordField` in `BotLinks.tsx`, `remoteBots` | section 18.12 |
 | Scheduled jobs moved into routines | `electron/services/bots/jobs-migration.ts` | `jobs-migration.test.ts` (one of each schedule kind and agent, the old scheduler's times across both daylight-saving nights, idempotence, an unreadable file) |
 
 ### Deferred
@@ -549,7 +551,7 @@ task is on the board like any other, so they read and move it as before.
 - Needs you entries for failed routine runs (notifications and the Bots page show them).
 - Token and cost budgets; apps (MCP) for Codex and custom agent bots; keeping a Hermes or other custom agent bot, or a
   task channel, to its own skills and apps (section 15.2).
-- Messaging apps; importing GrokBot and Hermes bots. (Bot to bot: section 16.)
+- Messaging apps other than Discord, and Discord's two-way chat and approval buttons (release 4); importing GrokBot and Hermes bots. (Bot to bot: section 16.)
 - A bot's memory notes on the Bots page (they are in Shared memory under its key).
 - ~~A Mac runner outside the app bundle~~: dropped on 2026-12-08 (1.64.0). A Mac's runner keeps running Trace.app's own program through an update, so it needs none ([background-runner.md](background-runner.md), section 3).
 
@@ -772,9 +774,9 @@ wrong and that **Run now** on its card tries again.
 ## 14. Bots reach you
 
 Bots v2, release 2 (the owner approved the design on 2026-12-09). A bot tells the person what matters on their phone
-and as a desktop notification, and holds it through quiet hours. Discord comes in release 3: the delivery is a list of
-sinks (`NotifySink`, `electron/services/bots/notify.ts`), so Discord is one more entry, and nothing of it is built yet.
-A web address (section 17) is one more sink that quiet hours do not hold.
+and as a desktop notification, and holds it through quiet hours. The delivery is a list of sinks (`NotifySink`,
+`electron/services/bots/notify.ts`); Discord (release 3, section 18) is one more entry, which quiet hours make silent rather
+than hold. A web address (section 17) is one more sink that quiet hours do not hold.
 
 ### 14.1 What a run tells
 
@@ -1237,3 +1239,193 @@ each 5 seconds and 20 an hour per address (`testLimit`, in memory), and says wha
 - A real receiver (a Slack or Discord incoming webhook, n8n, a small server) from the running app; the tests use a real
   HTTP server on 127.0.0.1 (`send.test.ts`) and a stand-in sender (`service.test.ts`). An https address was not sent to
   in a test.
+
+## 18. Discord, one way
+
+Bots v2, release 3 (the owner approved the design on 2026-12-09; branch `bots-discord`). Discord is the first messaging app:
+one Discord app the person makes and names Trace, their own private server, one text channel per bot. In this release
+Trace only posts; it reads messages only to pair an owner. Two-way chat and approval buttons are release 4: the Gateway
+connection, the owners and each bot's channel are already what that needs, but no inbound message does anything else yet.
+Code: `shared/bot-discord.ts` (pure: intents, permissions, the invite link, splitting), `electron/services/bots/discord/`
+(`rest.ts`, `gateway.ts`, `store.ts`, `service.ts`; `discord.fixture.ts` is a stand-in Discord for tests and screenshots),
+`DiscordCard` in `src/components/DiscordSetup.tsx`, `BotDiscordField` in `src/components/BotLinks.tsx`.
+
+### 18.1 Setting it up
+
+**Settings → Discord** (its own section in the Trace group, after Alerts and budget, since it is where bots' news goes),
+and **Connect Discord** at the top of the Bots page (it opens that section; once connected the button says where Discord
+stands). **Connect Discord** shows the steps, each ticked off as it is done:
+
+1. Make a private server: Add a Server → Create My Own → For me and my friends.
+2. Developer Portal (**Open the Developer Portal**, `https://discord.com/developers/applications`): New Application, named Trace.
+3. The app's Bot page: Reset Token → Copy; **Message Content Intent** on; **Public Bot** off; Save Changes.
+4. Paste the token in Trace (a password box; **Check and save**).
+5. **Open the invite link** Trace makes, choose the server, Authorize.
+6. Type the 6-digit code Trace shows in any channel of that server.
+
+### 18.2 The token
+
+The one credential Trace keeps for itself. Checked before it is kept: its shape (three base64url parts joined by dots),
+then `GET /users/@me` (must be a bot; its name is shown) and `GET /applications/@me` (the app's id, for the invite link).
+`bot_public: true` refuses it ("Public Bot is on, so anyone with the link could add this bot to their own server …") and
+nothing is saved until it is off. The app's `flags` without `GATEWAY_MESSAGE_CONTENT` (1 << 18) or
+`GATEWAY_MESSAGE_CONTENT_LIMITED` (1 << 19) only warn that Message Content Intent looks off; Discord's close 4014 is the
+hard stop (18.4). A token Discord refuses (401) is not kept.
+
+Kept only as the system encrypts it (`safeStorage`, the same `SecretCipher` as webhook secrets: `systemCipher` in
+`main.ts`) in `discord-secret.json`; refused, with why, on a computer that cannot encrypt. Never sent to the window again
+(the box is write-only: **Replace token** opens a new box, **Disconnect** forgets it), never in `bots.json` or
+`bots-extra.json`, backups (their list names neither Discord file: `allowed` in `workbench/backups.ts`), device sync (it
+syncs none of the bots' files), the phone's data, logs or handoffs. It is decrypted once when Trace starts or it is saved
+and kept in memory; the Authorization header is built in one place (`DiscordRest.headers`) and errors never carry it.
+`redactSecrets` masks a Discord bot token wherever Trace masks keys (`threats.ts`). A token this computer can no longer
+decrypt stops Discord with "Replace the token". Another app's token starts afresh (no server, owners or channels kept).
+Disconnect closes the Gateway (code 1000), deletes `discord-secret.json` and `discord.json`, and leaves the bot and its
+channels in Discord; connecting again takes up the same server and, by name under the Trace category, its channels.
+
+### 18.3 The invite
+
+`https://discord.com/oauth2/authorize?client_id=<app id>&scope=bot&permissions=536996880`: View Channels (1 << 10), Send
+Messages (1 << 11), Read Message History (1 << 16), Attach Files (1 << 15), Embed Links (1 << 14), Manage Channels (1 << 4),
+Manage Webhooks (1 << 29) and Manage Messages (1 << 13), summed (`DISCORD_PERMISSIONS`, tested against a BigInt OR). Manage
+Webhooks is asked for now so release 4 does not need a second invite; nothing uses it yet.
+
+**One server.** The first server the bot joins is remembered (`discord.json` `guild`); with several already joined when
+Trace first connects, the one joined earliest (`joined_at`). Any other server it is in or is added to is left at once
+(`DELETE /users/@me/guilds/{id}`) and a desktop notification says so. The bot removed from its server (`GUILD_DELETE`
+without `unavailable`, or READY not listing it) forgets the server, its owners and channels, and says to invite it again.
+
+### 18.4 The Gateway (`gateway.ts`)
+
+Node's own `WebSocket` (Electron 44's Node is 24.22, which has it; checked with `process.versions.node` and
+`typeof WebSocket` in Electron's own Node), no library. `GET /gateway/bot` gives the address; the connection is
+`<url>/?v=10&encoding=json`. Hello → the first heartbeat after `heartbeat_interval × a random fraction`, then one each
+interval with the last sequence; a heartbeat not acknowledged by the next is a dead connection: closed with 4000 (not 1000
+or 1001, which end the session) and resumed. Identify with the intents GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES |
+MESSAGE_CONTENT (37377); Resume (op 6) at READY's `resume_gateway_url` with `session_id` and the last sequence; op 1
+answered at once; op 7 (Reconnect) resumes; op 9 (Invalid Session) resumes when `d` is true, else identifies afresh after
+1 to 5 seconds. Close codes Discord marks "reconnect: false" stop it and say what to do: 4004 (the token: replace it), 4014
+(Message Content Intent off: turn it on, then **Try again**), 4010 to 4013; 4003, 4007 and 4009 identify afresh; any other
+reconnects after 1 s, 2 s, 4 s … up to 5 minutes, each between half and all of it. One connection at a time: the old
+socket is let go (its events ignored) before a new one opens.
+
+**Identify budget.** Discord allows 1,000 IDENTIFY calls a day and resets the token past them. Trace counts its own per day
+of this computer's clock in `discord.json` (`identify`) and stops at 100 ("Choose Try again tomorrow"); a resume does not
+count. `GET /gateway/bot`'s `session_start_limit.remaining` under 5 stops it too, until its `reset_after`.
+
+### 18.5 HTTP (`rest.ts`)
+
+`https://discord.com/api/v10`, `User-Agent: DiscordBot (https://github.com/KGeary1995/trace-releases, <version>)`, redirects
+refused, 15 s a request. Each route's bucket (`X-RateLimit-Bucket`, kept per channel, guild or webhook id) is waited out
+when `X-RateLimit-Remaining` is 0, for `X-RateLimit-Reset-After`; at most 50 requests in any second in all; a 429 waits
+`retry_after` (a global one pauses every route) and tries again, 3 tries; a 5xx is tried again. **A 401 stops every
+request** until the token is replaced or **Try again** (Discord stops, saying to replace the token), and **a 403 stops that
+route** until Try again, because 401, 403 and 429 answers count toward Discord's invalid-request limit (10,000 in 10 minutes
+bans the address for a while). One request at a time per route, in order.
+
+### 18.6 Pairing and owners
+
+When the server is first locked, and with **Make a pairing code** or **Add an owner**, Trace shows a random 6-digit code
+(`crypto.randomInt`), single-use, valid 10 minutes, kept in memory only. The first message in the locked server holding it
+(six digits on their own, compared in constant time) makes its author an owner (id and display name; at most 3; each
+removable in Settings), deletes that message (Manage Messages; skipped if refused) and answers once in that channel. A
+message with another six-digit number is a wrong try; the fifth cancels the code ("Make a new code"). Messages from bots,
+from other servers and direct messages are never acted on. Other messages in the server get no answer in this release:
+an owner's are counted (`ownerMessages`), anyone else's and direct messages as ignored (`ignored`); Settings shows both.
+
+### 18.7 Channels
+
+Once an owner is paired, each bot whose **Post to Discord** is on (a bot's settings, kept in `bots-extra.json` as
+`bots.<id>.discord: { full?, handoffs? }`; the entry means on) gets a text channel named after it (`channelSlug`: lower
+case, letters and digits with dashes) under a **Trace** category Trace makes (or finds by name), with a topic and a welcome
+post. A channel of that name already under the category (from an earlier connection) is taken up rather than doubled. The
+bot renamed: its channel is renamed (not when the person renamed the channel in Discord: Trace keeps their name). Its
+channel deleted in Discord (`CHANNEL_DELETE`, or found missing at the next sync, or a post answered 10003 Unknown Channel):
+Trace does not make it again against the person's delete; Post to Discord turns off with a note on the bot's card, in its
+settings and in Settings → Discord, and a desktop notification; turning it on again makes a new channel. A deleted bot's
+channel is forgotten and left in Discord with its history. A 403 making or renaming a channel says to invite the bot again
+(it needs Manage Channels).
+
+### 18.8 What is posted
+
+Through `BotNotifier` (section 14): Discord is one more sink, `quiet: 'silent'`.
+
+- **Alerts:** what the routine's Tell me tells (failures, Notify lines, a blocked task, a declined approval, and with Every
+  run each summary), with the same dedupe and caps as the person's alerts (a skipped one is not posted either), as
+  `**<routine>** · <text>` at up to 1,800 characters: keys masked, and from a run that read outside text links and mentions
+  taken out and labelled.
+- **Whole answers** (the bot's **Also post each finished run's whole answer**): each finished run's reply, its lines kept,
+  without its Lesson, Notify and Handoff lines (`replyBody`), masked and labelled the same way (`fullBody`); Tell me Never
+  posts nothing. With this on, an Every-run summary alone is not posted as well.
+- **Hand-offs** (the bot's **Say when another bot hands it a job**): `↪ from **<sender>**: <the job, 500 characters at most>`,
+  links and mentions taken out (a bot's words), labelled when its run read outside text.
+- **Every message:** at most 2,000 characters, cut at line ends, a long line at a space and never inside a surrogate pair, a
+  code fence closed at a cut and opened again (with its language) in the next part (`splitMessage`); past three parts the
+  first two, then a third message with the whole text attached as `result.md` (`discordMessages`). `allowed_mentions:
+  { parse: [] }` (no one is pinged, `@everyone` included) and `SUPPRESS_EMBEDS` (no link previews). **Quiet hours** do not
+  hold a post: it goes at once with `SUPPRESS_NOTIFICATIONS` (no push or sound). One post at a time per bot, so a long one's
+  parts stay together; at most 30 posts an hour per bot, then one "More this hour is on the Bots page in Trace".
+- **When:** only while Trace runs (the Gateway and the posts are Trace's; the runner does not post). A run the runner made
+  while Trace was closed is posted when Trace collects it, marked with when it ran.
+
+### 18.9 Where it shows
+
+- **Settings → Discord:** its state (Off, Connecting, Invite the bot, Pair with your server, Connected, Can't reach Discord,
+  Stopped, with what to do and **Try again**), the bot's name, the server, owners (Remove, Add an owner), messages not acted
+  on, each posting bot's channel with **Send a test** (one each 5 seconds per bot), **Replace token** and **Disconnect**.
+- **The Bots page:** Connect Discord (or "Discord: <server>"); a card says "Posts to Discord in #<channel>" or Trace's
+  note; a bot's settings have the Discord field with Send a test.
+- **The phone:** only `discord: { linked, channel }` per bot (`remoteBots`); no token, server, owners or counts.
+- Requests: `discord-*` through the workbench channel (`handle()`, zod-checked in `DiscordService.execute`); the window
+  hears changes on `bots-changed`, as the Bots page does. No new IPC channel.
+
+### 18.10 Files
+
+`discord-secret.json` (`{ token }`, encrypted) and `discord.json` (the app and bot ids and name, the locked server, the
+category, each bot's channel id, name and the name it was made for, Trace's notes, owners, the day's IDENTIFY count, the
+counts of messages not acted on), both through `local-store.ts` (temp file and rename, mode 0600, links refused). Not in
+backups, sync or the phone's data. `CODING_HUB_TEST_DISCORD` points Trace at a stand-in Discord on `http://127.0.0.1`, and only
+in a copy run from source (`app.isPackaged` false): an installed Trace never sends the token anywhere but Discord.
+
+**Older Trace on this computer:** it ignores both files, drops `bots.<id>.discord` when it reads `bots-extra.json` (an
+unknown key of an entry), and if it writes that file each bot's Post to Discord is lost (off) until set again here.
+
+### 18.11 Discord's API, as checked (2026-12-09)
+
+- Intents and their bits, heartbeat jitter, zombie connections (close with anything but 1000/1001), Resume with
+  `resume_gateway_url`, op 7 and op 9, the 1,000 IDENTIFY a day, `session_start_limit`, 120 events a minute:
+  `https://docs.discord.com/developers/events/gateway`.
+- Opcodes and close codes with "reconnect": `https://docs.discord.com/developers/topics/opcodes-and-status-codes`.
+- The rate-limit headers, `retry_after`, 50 a second, 10,000 invalid requests in 10 minutes, major parameters:
+  `https://docs.discord.com/developers/topics/rate-limits`.
+- Permission bits: `https://docs.discord.com/developers/topics/permissions`.
+- Create Message (2,000 characters, `allowed_mentions`, the flags a message may be created with, `SUPPRESS_EMBEDS` 1 << 2,
+  `SUPPRESS_NOTIFICATIONS` 1 << 12, files as multipart with `payload_json` and `files[n]`), Delete Message needing Manage
+  Messages: `https://docs.discord.com/developers/resources/message`.
+- `GET /applications/@me`, `bot_public`, the Message Content flags: `https://docs.discord.com/developers/resources/application`.
+- The bot authorization link: `https://docs.discord.com/developers/topics/oauth2`.
+- `GET /users/@me`, Leave Guild (204): `https://docs.discord.com/developers/resources/user`.
+- Create Guild Channel (Manage Channels, `parent_id`), Get Guild Channels: `https://docs.discord.com/developers/resources/guild`;
+  channel types 0 and 4: `https://docs.discord.com/developers/resources/channel`.
+- The base URL, `Authorization: Bot <token>`, `User-Agent: DiscordBot ($url, $versionNumber)`, uploading files:
+  `https://docs.discord.com/developers/reference`.
+- Not stated in those pages, so not relied on: whether Discord lowercases a text channel's name (Trace names it in lower
+  case itself and keeps whatever name Discord answers with).
+
+### 18.12 Tests, and not tried
+
+Tests: `shared/bot-discord.test.ts` (the intents and permission integers, the invite link, splitting at 2,000 with fences,
+long lines and surrogate pairs, more than three parts), `rest.test.ts` (a stubbed fetch: the header and User-Agent, buckets,
+429 and a global 429, a 401 that stops everything, a 403 that stops one route, 50 a second, multipart),
+`gateway.test.ts` (a stand-in Gateway over a real WebSocket: Identify with 37377, jitter, a zombie connection resumed at
+`resume_gateway_url`, op 7, op 9 true and false, op 1, 4004 and 4014 stop, backoff, the day's limit, never two connections),
+`discord/service.test.ts` (the token refused without encryption, by shape, by Discord and while Public Bot is on; never in
+any file but encrypted, the view or backups; lost on this computer; the day's limit across restarts; the server lock and
+leaving another; the earliest-joined server; pairing, its expiry, five wrong tries, non-owners and direct messages counted;
+channels made, taken up, renamed and deleted; posts with no mentions and no previews, silent, split, as a file; the hourly
+cap; hand-off notices; Send a test; a revoked token), `service.test.ts` (Post to Discord kept in `bots-extra.json` and not
+in `bots.json`, the phone's `{ linked, channel }`, alerts, whole answers, quiet hours, Never, outside text, hand-offs),
+`notify.test.ts` (the silent sink), `threats.test.ts` (a token masked), `BotsPanel.test.tsx`.
+
+Not tried against the real Discord: every test and screenshot used the stand-in. The owner's first live setup is the
+first real check of the token, the invite, the Gateway (heartbeat, resume, 4014), pairing, channels and posts.
