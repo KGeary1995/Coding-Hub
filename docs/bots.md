@@ -1054,7 +1054,8 @@ another: Trace reads a closing line of one run and queues a run of the other bot
 - **Asked for:** a routine message (`chat` and `fresh`, the runner's sealed messages too) ends, beside the lesson and
   Notify instructions, with `handoffInstruction` (`shared/bot-handoff.ts`) **only when its bot has someone to hand to**:
   "you may end with one line `Handoff: <bot name>: <the job, one paragraph, under 2,000 characters>`", naming the bots
-  that take jobs from it now (each lists it, is not it, its jobs are not paused, and it is not a Gemini CLI bot). A task
+  that take jobs from it now (each lists it, is not it, neither it nor its jobs are paused, and it is not a Gemini CLI bot;
+  pausing or resuming a receiver seals the senders' runner messages again). A task
   routine's details are not asked (they hold 2,000 characters in all, which the lesson and Notify lines already share).
   A receiver's change (who it takes from, its pause, its name) seals every bot's runner spawns again, so the sealed
   messages name the right bots.

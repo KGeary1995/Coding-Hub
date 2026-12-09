@@ -355,8 +355,8 @@ export class BotService {
     if (routineId !== handoffRoutineId(bot.id)) return null; const settings = this.extra.handoff(bot.id); if (!settings) return null;
     return { id: routineId, name: HANDOFF_ROUTINE, instruction: settings.instruction, trigger: { kind: 'webhook' }, target: bot.engine.engine === 'custom' ? 'chat' : settings.target, paused: settings.paused, checkedAt: bot.createdAt };
   }
-  /** The bots `sender` may hand work to: each lists it, is not it, takes jobs now (not paused there) and is not a Gemini CLI bot (which has no chat and no run on its own). */
-  receiversOf(sender: Bot): Bot[] { let bots: Bot[]; try { bots = this.store.bots(); } catch { return []; } return bots.filter((bot) => { if (bot.id === sender.id || bot.engine.engine === 'gemini') return false; const settings = this.extra.handoff(bot.id); return Boolean(settings && !settings.paused && settings.acceptsFrom.includes(sender.id)); }); }
+  /** The bots `sender` may hand work to: each lists it, is not it, takes jobs now (neither it nor its jobs paused) and is not a Gemini CLI bot (which has no chat and no run on its own). */
+  receiversOf(sender: Bot): Bot[] { let bots: Bot[]; try { bots = this.store.bots(); } catch { return []; } return bots.filter((bot) => { if (bot.id === sender.id || bot.paused || bot.engine.engine === 'gemini') return false; const settings = this.extra.handoff(bot.id); return Boolean(settings && !settings.paused && settings.acceptsFrom.includes(sender.id)); }); }
   /** A hand-off from the log as the receiver's run takes it again (after a quit), while the receiver still takes jobs from that bot. */
   private handoffContext(bot: Bot, sent: HandoffEntry): HandoffContext | undefined {
     const settings = this.extra.handoff(bot.id); if (!settings || settings.paused || !settings.acceptsFrom.includes(sent.from)) return undefined;
@@ -499,7 +499,8 @@ export class BotService {
       this.store.deleteBot(request.id); this.learning.remove(request.id); this.extra.forget(routines); this.extra.forgetBot(request.id); this.secrets.drop(hooks); this.staleAll(); this.reseal(); return this.data();
     }
     if (request.action === 'bot-quiet-hours') { this.extra.setQuiet(request.quiet); this.host.changed(); return this.data(); }
-    if (request.action === 'bot-pause') { this.store.setPaused(request.id, request.paused); if (request.paused) this.dropQueued((item) => item.botId === request.id && !item.manual, 'Skipped: the bot was paused.'); this.reseal(); return this.data(); }
+    // A paused bot takes no jobs, so the bots that may hand it work are sealed again without its name (and with it when resumed).
+    if (request.action === 'bot-pause') { this.store.setPaused(request.id, request.paused); if (request.paused) this.dropQueued((item) => item.botId === request.id && !item.manual, 'Skipped: the bot was paused.'); if (this.store.bots().some((bot) => this.extra.handoff(bot.id)?.acceptsFrom.length)) this.staleAll(); this.reseal(); return this.data(); }
     if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-save') {
       if (request.webhook) this.checkWebhook(request.webhook, request.routine.id ? { kind: 'routine', id: request.routine.id } : undefined);

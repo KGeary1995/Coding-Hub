@@ -686,6 +686,10 @@ describe('bot-to-bot hand-off', () => {
     await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id });
     await reply(env, sender.chatSessionId, 'Handoff: Reviewer: same job'); await reply(env, target.chatSessionId, 'Handoff: Ops: back to you'); await reply(env, sender.chatSessionId, 'Handoff: Reviewer: Same   job');
     expect(env.service.store.runs(sender.id).at(-1)!.note).toContain('refused: the same job went to that bot earlier in this chain (a loop).');
+    // A paused receiver is not offered, and comes back when resumed.
+    await env.service.execute({ action: 'bot-pause', id: target.id, paused: true }); expect(env.service.receiversOf(env.service.store.bot(sender.id))).toEqual([]);
+    await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id }); expect(env.delivered.at(-1)!.message).not.toContain('`Handoff:');
+    await reply(env, sender.chatSessionId, 'Done.'); await env.service.execute({ action: 'bot-pause', id: target.id, paused: false }); expect(env.service.receiversOf(env.service.store.bot(sender.id)).map((item) => item.name)).toEqual(['Reviewer']);
     // A paused opt-in takes the instruction out of the sender's messages.
     await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Reviewer' }), id: target.id }, handoff: { acceptsFrom: [sender.id], instruction: '', target: 'chat', paused: true } });
     await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id }); expect(env.delivered.at(-1)!.message).not.toContain('`Handoff:');
