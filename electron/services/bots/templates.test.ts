@@ -70,7 +70,7 @@ describe('what a template’s run on its own may do', () => {
   it('says a run on its own declines rather than asks', () => {
     expect(routineMay('fresh', 'claude', ['Bash(gh pr list:*)', 'Bash(npm audit)', 'Bash(npm audit --json)'])).toBe('On its own it reads and reports. It may run gh pr list, npm audit without asking; anything else that would need your approval is declined, as no one is there to ask.');
     expect(routineMay('fresh', 'codex', [])).toMatch(/^On its own it reads and reports\. Anything that would need your approval is declined/);
-    expect(routineMay('chat', 'claude', [])).toMatch(/ask you/);
+    expect(routineMay('chat', 'claude', [])).toBe('Its routine runs in its chat, where it asks you before doing more than reading.'); expect(routineMay('task', 'gemini', [])).toBe('Each run opens a new channel, which asks you before doing more than reading.');
   });
 });
 

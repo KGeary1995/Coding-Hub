@@ -97,7 +97,7 @@ export function routineAllowance(routine: Pick<Routine, 'instruction' | 'trigger
 }
 /** What a template's routine may do where it runs, in words (the wizard's last screen). A run on its own declines, never asks. */
 export function routineMay(target: RoutineTarget, engine: BotEngine['engine'], allow: readonly string[]): string {
-  if (target === 'chat') return 'Its routine runs in its chat ask you before doing more than reading.';
+  if (target === 'chat') return 'Its routine runs in its chat, where it asks you before doing more than reading.';
   if (target === 'task') return 'Each run opens a new channel, which asks you before doing more than reading.';
   const commands = engine === 'claude' && allow.length ? ` It may run ${[...new Set(allowedCommands(allow).map((command) => command.replace(/ --.*$/, '')))].join(', ')} without asking;` : '';
   return `On its own it reads and reports.${commands || ''}${commands ? ' anything else' : ' Anything'} that would need your approval is declined, as no one is there to ask.`;
