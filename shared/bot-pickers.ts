@@ -63,8 +63,10 @@ export function skillChoices(extensions: readonly (LocalExtension & { preview: s
 /**
  * The inventory's MCP servers as a bot's apps. A bot's app is a remote server at an https address, saved as its name and
  * address only (Claude Code bots connect with `type: http`, launch.ts), so only those can be one. A server that runs a
- * program, uses SSE, is not https, or signs in with a header or a key in its address is listed with why: Trace never
- * copies a secret into bots.json (the inventory hides them anyway). The same address is listed once.
+ * program, uses SSE, is not https, signs in with a header, or has a query in its address (where keys usually are; the
+ * inventory writes each value as `[redacted]`, which its URL turns into `%5Bredacted%5D`) is listed with why. Trace
+ * copies no secret it can see into bots.json; one in the address's path it cannot tell apart, so the picker says to
+ * check. The same address is listed once.
  */
 export function appChoices(servers: readonly MCPConfig[], have: readonly BotApp[]): Choice<BotApp>[] {
   const added = new Set(have.map((app) => app.url.trim())); const seen = new Set<string>();
@@ -77,12 +79,15 @@ export function appChoices(servers: readonly MCPConfig[], have: readonly BotApp[
     if (added.has(address)) return [{ ...base, added: true }];
     if (!/^https:\/\//i.test(address) || address.length > 500) return [{ ...base, problem: 'Not for bots: its address is not https, and a bot connects only over https.' }];
     if (transport.type === 'sse') return [{ ...base, problem: 'Not for bots: it uses the older SSE connection, and a bot connects over HTTP only.' }];
-    if (address.includes('[redacted]')) return [{ ...base, problem: 'Not for bots: its address carries a key, and Trace does not copy keys into a bot.' }];
+    if (hasQuery(address)) return [{ ...base, problem: 'Not for bots: its address has a query (after ?), which usually carries a key, and Trace does not copy keys into a bot.' }];
     if (transport.headerSecretNames.length) return [{ ...base, problem: `Not for bots: it signs in with ${transport.headerSecretNames.length === 1 ? 'a header' : 'headers'} (${transport.headerSecretNames.join(', ')}), and Trace does not copy secrets into a bot.` }];
     return [{ ...base, value: { name, url: address } }];
   });
   return ordered(list);
 }
+
+/** Whether an address has a query string (an unreadable address counts). */
+const hasQuery = (address: string) => { try { return new URL(address).search !== ''; } catch { return true; } };
 
 /** The choices whose name, description, address or place hold every word typed. */
 export function findChoices<T>(choices: readonly Choice<T>[], query: string): Choice<T>[] {

@@ -17,6 +17,11 @@ const roots: string[] = [];
 function setup() { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-integrations-')); roots.push(root); const project = path.join(root, 'project'); fs.mkdirSync(project); return { root, project }; }
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 describe('native configuration management', () => {
+  it('counts a Codex server’s bearer token variable as a header it signs in with, and hides its address’s query values', () => {
+    const { root, project } = setup(); fs.mkdirSync(path.join(root, '.codex')); fs.writeFileSync(path.join(root, '.codex', 'config.toml'), '[mcp_servers.remote]\nurl="https://mcp.example.com/mcp?key=sk-live-1"\nbearer_token_env_var="REMOTE_TOKEN"\n');
+    const server = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')).inventory(project).servers[0];
+    expect(server.transport).toEqual({ type: 'http', url: 'https://mcp.example.com/mcp?key=%5Bredacted%5D', headerSecretNames: ['Authorization'] });
+  });
   it('redacts environment/header credentials, preserves unknown TOML fields, toggles and backs up', () => {
     const { root, project } = setup(); fs.mkdirSync(path.join(root, '.codex')); const file = path.join(root, '.codex', 'config.toml'); fs.writeFileSync(file, 'model="custom"\n[mcp_servers.private]\ncommand="server"\nargs=["--token", "credential-value"]\nenv={API_KEY="credential-value"}\nenv_vars=["OTHER_KEY"]\ncustom_field=42\n');
     const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project); const server = inventory.servers[0]; expect(JSON.stringify(inventory)).not.toContain('credential-value'); expect(server.transport.type === 'stdio' && server.transport.envVariableNames).toEqual(['API_KEY', 'OTHER_KEY']);

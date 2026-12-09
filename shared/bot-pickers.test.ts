@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { publicURL } from '../electron/services/hub/config';
 import { appChoices, findChoices, MAX_SKILL_TEXT, readSkillFile, skillChoices, skillPlace } from './bot-pickers';
 import type { LocalExtension, MCPConfig } from './types';
 
@@ -51,16 +52,18 @@ describe('the bot editor’s app picker', () => {
       server('files', { type: 'stdio', command: 'npx', args: ['files-server'], envVariableNames: ['TOKEN'] }),
       server('local', http('http://127.0.0.1:3000/mcp')),
       server('old', { type: 'sse', url: 'https://sse.example.com/sse', headerSecretNames: [] }),
-      server('keyed', http('https://keyed.example.com/mcp?key=[redacted]')),
+      server('keyed', http(publicURL('https://keyed.example.com/mcp?key=sk-live-123'))),
+      server('versioned', http(publicURL('https://v.example.com/mcp?v=2'))),
       server('signed', http('https://signed.example.com/mcp', ['Authorization'])),
       server('have', http('https://have.example.com/mcp')),
     ], [{ name: 'Have', url: 'https://have.example.com/mcp' }]);
-    expect(list.map((item) => item.name)).toEqual(['docs', 'have', 'files', 'keyed', 'local', 'old', 'signed']);
+    expect(publicURL('https://keyed.example.com/mcp?key=sk-live-123')).toBe('https://keyed.example.com/mcp?key=%5Bredacted%5D');
+    expect(list.map((item) => item.name)).toEqual(['docs', 'have', 'files', 'keyed', 'local', 'old', 'signed', 'versioned']);
     expect(list[0].value).toEqual({ name: 'docs', url: 'https://mcp.example.com/mcp' });
     expect(list[1]).toMatchObject({ added: true });
     const why = Object.fromEntries(list.slice(2).map((item) => [item.name, item.problem]));
     expect(why.files).toContain('runs a program on this computer'); expect(why.local).toContain('not https'); expect(why.old).toContain('SSE');
-    expect(why.keyed).toContain('carries a key'); expect(why.signed).toContain('(Authorization)');
+    expect(why.keyed).toContain('has a query'); expect(why.versioned).toContain('has a query'); expect(JSON.stringify(list)).not.toContain('sk-live'); expect(why.signed).toContain('(Authorization)');
     // Nothing that cannot be added carries a value to add.
     expect(list.slice(1).every((item) => item.value === undefined)).toBe(true);
   });

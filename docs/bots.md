@@ -378,9 +378,11 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
 - **Apps:** **Choose an app** lists the MCP servers of the same inventory (Claude Code's and Codex's, user and project).
   A bot's app is a remote server at an https address, saved as a name and an address and given to a Claude Code bot as
   `type: http` (`withBotApps`, `launch.ts`), so a server can be one only when it is that: one that runs a program on
-  this computer, uses SSE, is not at an https address, has a key in its address (the inventory shows it as
-  `[redacted]`), or signs in with headers is listed with why, in plain words, and cannot be added. Trace never copies a
-  key or header into `bots.json`; a server that signs in another way (OAuth in Claude Code) has not been tried as a bot's
+  this computer, uses SSE, is not at an https address, has a query in its address (where keys usually are; the
+  inventory shows each value as `[redacted]`, written `%5Bredacted%5D` in the address), or signs in with headers (Codex's
+  `bearer_token_env_var` counts as one) is listed with why, in plain words, and cannot be added. Trace copies no header
+  and no key it can see into `bots.json`; a key in an address's path it cannot tell from the rest, so the picker says to
+  check the address has none. A server that signs in another way (OAuth in Claude Code) has not been tried as a bot's
   app (section 11). The same address is listed once. **Add by address** adds one by hand as before.
 
 ## 7. Safety

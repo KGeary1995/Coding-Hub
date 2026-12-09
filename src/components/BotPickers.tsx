@@ -113,5 +113,5 @@ export function AppPicker({ directory, have, onPick, onClose }: { directory: str
   return <PickList label="MCP servers on this computer" find="Find an app" loaded={loaded} choices={choices} onPick={onPick} onClose={onClose}
     empty="Claude Code and Codex have no MCP servers set up here. Add one by its address instead."
     full={have.length >= MAX_BOT_APPS ? `A bot holds ${MAX_BOT_APPS} apps. Remove one to add another.` : null}
-    note="Only a remote server at an https address can be a bot’s app. Its name and address are copied; a key or header it signs in with never is." />;
+    note="Only a remote server at an https address can be a bot’s app. Its name and address are copied, never a header it signs in with. Trace leaves out keys it can see; check the address has none." />;
 }
