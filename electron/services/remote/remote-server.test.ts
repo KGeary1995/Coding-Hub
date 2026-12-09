@@ -853,9 +853,10 @@ describe('phone alerts', () => {
   });
   it('sends a bot’s news that opens the Bots page at that bot, each one (the bots pace their own), and nothing while Phone access is off', async () => {
     const { server, alerts } = await remote(); const bot = '11111111-1111-4111-8111-111111111111';
-    await server.botAlert(bot, 'Ops: Morning check', 'Off: not sent.'); expect(alerts).toEqual([]);
-    await server.setEnabled(true); const token = await paired(server); await alertsApi(server, token, 'POST', subscription);
-    await server.botAlert(bot, 'Ops: Morning check', 'The build is red.'); await server.botAlert(bot, 'Ops: Morning check', 'And again.'); await server.botAlert(null, 'While you were away: 2 updates', 'Ops; Standup');
+    expect(await server.botAlert(bot, 'Ops: Morning check', 'Off: not sent.')).toBe(false); expect(alerts).toEqual([]);
+    await server.setEnabled(true); expect(await server.botAlert(bot, 'Ops: Morning check', 'No phone has alerts on.')).toBe(false);
+    const token = await paired(server); await alertsApi(server, token, 'POST', subscription);
+    expect(await server.botAlert(bot, 'Ops: Morning check', 'The build is red.')).toBe(true); await server.botAlert(bot, 'Ops: Morning check', 'And again.'); await server.botAlert(null, 'While you were away: 2 updates', 'Ops; Standup');
     expect(alerts.map((item) => item.message)).toEqual([
       { title: 'Ops: Morning check', body: 'The build is red.', tag: `bot:${bot}`, view: 'bots', botId: bot },
       { title: 'Ops: Morning check', body: 'And again.', tag: `bot:${bot}`, view: 'bots', botId: bot },

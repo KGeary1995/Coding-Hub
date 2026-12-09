@@ -1449,7 +1449,7 @@ else app.whenReady().then(() => {
     writeMemory: (key, title, content, supersedes) => { if (!hub) return; refuseDataWrite(); return (hub.execute({ action: 'memory-write', project: key, title: title.slice(0, 200), content: content.slice(0, 60000), author: 'human', ...(supersedes ? { supersedes } : {}) }) as MemoryNote).id; },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
     // Phones that turned alerts on (docs/bots.md, section 14); quiet hours, dedupe and caps are the bots' (bots/notify.ts).
-    botAlert: (botId, title, body) => remote?.botAlert(botId, title, body),
+    botAlert: (botId, title, body) => remote?.botAlert(botId, title, body) ?? false,
     notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
     changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); updateTray(); },
     hooks: { want: (on) => { void localHooks.want(on).then(() => sendToRenderer(IPC_CHANNELS.botsChanged, null), () => hostHealth?.record('bot-hooks-unavailable')); }, address: () => ({ url: localHooks.url, error: localHooks.error }) },

@@ -778,8 +778,8 @@ sinks (`NotifySink`, `electron/services/bots/notify.ts`), so Discord is one more
 - **Where each run's end is read:** a chat run when its reply ends (`chatEvent`), a fresh run and the runner's when
   their answer is read (`fresh`), a Claude Code or Codex task run when its first reply ends; a Gemini CLI or custom agent
   task run is told when its channel opens (its terminal is not read), which only **Every run** tells.
-- **The record:** the run's note gets ` Told you: <text>` (` Told you.` when the text was the note itself; "after
-  quiet hours" when it was held). No field is added to the run records.
+- **The record:** the run's note gets ` Told you: <text>` (` Told you.` when the text was the note itself;
+  ` Held for quiet hours: <text>` when it waits for them to end). No field is added to the run records.
 
 ### 14.2 Where it goes
 
@@ -808,7 +808,9 @@ computer's time zone when turned on) and the two times, each saved as soon as it
 other settings are. They are kept with the Tell me choices (14.5), not in Trace's preferences. During them phone alerts
 wait in `bot-notify-pending.json` (so a restart keeps them), and desktop notifications are left out. At the bots' first
 30-second tick after they end, what waited goes to the phone as one: "While you were away: N updates" with the titles
-(one alert alone goes as it was). The times are on the wall clock of the saved zone (`inQuietHours`, with `zoneOffset`
+(one alert alone goes as it was). `RemoteServer.botAlert` answers whether a phone's push service took it; when none
+did (no phone with alerts on, Phone access off, the push service failing), it goes to the desktop instead, so nothing
+held is lost. The times are on the wall clock of the saved zone (`inQuietHours`, with `zoneOffset`
 from `shared/cron.ts`): `from` after `to` runs past midnight, equal times mean none, and a daylight-saving change
 moves them with the clock (a start inside a spring gap begins when the clock passes it; both autumn 01:30s are quiet).
 

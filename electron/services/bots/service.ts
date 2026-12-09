@@ -47,8 +47,8 @@ export interface BotHost {
   writeMemory(key: string, title: string, content: string, supersedes?: string): string | void;
   /** A desktop notification (Settings → Desktop notifications); clicking it opens the Bots page. */
   notify(title: string, body: string): void;
-  /** A phone alert about a bot (RemoteServer.botAlert); `botId` null: about several. */
-  botAlert?(botId: string | null, title: string, body: string): unknown;
+  /** A phone alert about a bot (RemoteServer.botAlert); `botId` null: about several. Whether a phone took it. */
+  botAlert?(botId: string | null, title: string, body: string): boolean | Promise<boolean>;
   /** A line in the bot's chat thread, not sent to the agent (the chat event `notice`), when its chat runs. */
   notice(sessionId: string, text: string): void;
   /** The bots or their runs changed: the window reads them again. */
@@ -151,7 +151,7 @@ export class BotService {
     this.store = new BotStore(root, now);
     this.extra = new BotExtra(root);
     // The phone's alerts wait out quiet hours; desktop notifications are left out of them. Discord joins this list later.
-    this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) }], () => this.extra.quiet(), now);
+    this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) ?? false }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) }], () => this.extra.quiet(), now);
     this.learning = new BotLearning(root, this.store, { write: (key, title, content, supersedes) => this.host.writeMemory(key, title, content, supersedes) }, now);
     this.gate = new WebhookGate(() => this.now().getTime(), { load: () => load(root, SEEN_FILE, seenSchema, {}), save: (seen) => save(root, SEEN_FILE, seen) });
   }
@@ -345,7 +345,7 @@ export class BotService {
     if (this.ticking) return; this.ticking = true;
     try {
       // Quiet hours over: phone alerts held through them go as one (notify.ts).
-      try { this.notifier.flush(); } catch { /* Tried again at the next tick. */ }
+      try { await this.notifier.flush(); } catch { /* Tried again at the next tick. */ }
       await this.serial(() => this.collectFired());
       const due = this.host.ready() && !this.host.held(); if (due) this.queueDue();
       await this.serial(() => this.sendTable());
@@ -565,7 +565,7 @@ export class BotService {
       if (!('told' in told)) return;
       const run = this.store.runs(botId).find((item) => item.id === runId);
       // The note itself told (a failure) is not repeated after it.
-      const how = told.held ? 'Told you after quiet hours' : 'Told you';
+      const how = told.held ? 'Held for quiet hours' : 'Told you';
       if (run) this.store.putRun({ ...run, note: `${run.note} ${text === end.note ? `${how}.` : `${how}: ${told.told}`}`.slice(0, 1000) });
     } catch { /* Not told: the run record says how it ended. */ }
   }

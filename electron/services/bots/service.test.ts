@@ -37,7 +37,7 @@ function setup(start = '2026-12-07T12:00:00Z') {
     run: () => ({ done: Promise.resolve(output), stop: () => {} }),
     runner: () => useRunner ? runner : null,
     memoryTitles: () => ['Shipped 1.61.0'], writeMemory: (key, title) => { notes.push({ key, title }); },
-    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (botId, title, body) => { phone.push({ botId, title, body }); }, notice: (_session, text) => { notices.push(text); }, changed: () => {},
+    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (botId, title, body) => { phone.push({ botId, title, body }); return true; }, notice: (_session, text) => { notices.push(text); }, changed: () => {},
     tasks: {
       channelsFull: (replace) => board.full && !replace, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id),
       add: async (fields) => { const task: Task = { id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }; board.tasks.push(task); return task; },
@@ -477,7 +477,7 @@ describe('bots reaching the person (docs/bots.md, section 14)', () => {
     const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
     (service as unknown as { host: BotHost }).host.deliver = async (request) => { delivered.push(request); throw new HubError('REMOTE_CONTROL', 'The agent is turned off.'); };
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
-    expect(phone).toEqual([]); expect(alerts).toEqual([]); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ note: 'Did not start: The agent is turned off. Told you after quiet hours.' });
+    expect(phone).toEqual([]); expect(alerts).toEqual([]); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ note: 'Did not start: The agent is turned off. Held for quiet hours.' });
     clock.now = new Date('2026-12-08T07:00:10Z'); await service.tick();
     expect(phone).toEqual([{ botId: bot.id, title: 'Ops: Morning check', body: 'Did not start: The agent is turned off.' }]); expect(alerts).toEqual([]);
     expect((await service.execute({ action: 'bot-quiet-hours', quiet: null }) as BotData).quiet).toBeNull();

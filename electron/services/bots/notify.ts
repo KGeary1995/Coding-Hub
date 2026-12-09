@@ -7,10 +7,11 @@ import { redactSecrets } from './threats';
 /**
  * Where a bot's news goes (docs/bots.md, section 14). `quiet`: what quiet hours do to it: `hold` keeps it and sends one
  * "While you were away" when they end (the phone), `drop` leaves it out (desktop notifications). Discord joins this list
- * in a later release, as one more sink.
+ * in a later release, as one more sink. `send` answers true when the note reached someone (a phone's push service took
+ * it); when no `hold` sink's did, the "While you were away" note goes to the `drop` sinks instead, so nothing held is lost.
  */
 export interface BotNote { botId: string | null; title: string; body: string }
-export interface NotifySink { quiet: 'hold' | 'drop'; send(note: BotNote): unknown }
+export interface NotifySink { quiet: 'hold' | 'drop'; send(note: BotNote): boolean | void | Promise<boolean | void> }
 /** What one run tells: `untrusted`: the run read outside text; `closedAt`: it ran in the runner while Trace was closed, ending then. */
 export interface BotTell { botId: string; routineId: string; title: string; text: string; untrusted?: boolean; closedAt?: string }
 export type Told = { told: string; held: boolean } | { skipped: 'duplicate' | 'capped' | 'empty' };
@@ -74,14 +75,19 @@ export class BotNotifier {
     return true;
   }
 
-  /** At the clock's tick: once quiet hours are over, what waited goes as one "While you were away: N updates". */
-  flush() {
+  /**
+   * At the clock's tick: once quiet hours are over, what waited goes as one "While you were away: N updates", to the
+   * phone; when no phone took it (none paired with alerts on, Phone access off, the push service failing), to the desktop.
+   */
+  async flush() {
     if (inQuietHours(this.quiet(), this.now())) return;
     let notes: BotNote[]; try { notes = load(this.root, PENDING, pendingSchema, { notes: [] }).notes; } catch { return; } if (!notes.length) return;
     // Emptied first: a note is never told twice, even if a sink throws.
     try { save(this.root, PENDING, { notes: [] }); } catch { return; }
     const bots = new Set(notes.map((note) => note.botId));
     const note: BotNote = notes.length === 1 ? notes[0] : { botId: bots.size === 1 ? notes[0].botId : null, title: `While you were away: ${notes.length} updates`, body: notes.map((item) => item.title).filter((title, index, all) => all.indexOf(title) === index).join('; ').slice(0, NOTE_BODY) };
-    for (const sink of this.sinks) if (sink.quiet === 'hold') { try { void Promise.resolve(sink.send(note)).catch(() => {}); } catch { /* As above. */ } }
+    const send = async (sink: NotifySink) => { try { return await sink.send(note) === true; } catch { return false; } };
+    const reached = await Promise.all(this.sinks.filter((sink) => sink.quiet === 'hold').map(send));
+    if (!reached.some(Boolean)) await Promise.all(this.sinks.filter((sink) => sink.quiet === 'drop').map(send));
   }
 }

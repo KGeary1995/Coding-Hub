@@ -11,9 +11,9 @@ afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursiv
 const BOT = '11111111-1111-4111-8111-111111111111'; const OTHER = '22222222-2222-4222-8222-222222222222'; const ROUTINE = '33333333-3333-4333-8333-333333333333';
 function setup(start = '2026-12-08T12:00:00Z', quiet: QuietHours | null = null) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-notify-')); roots.push(root);
-  const clock = { now: new Date(start) }; const phone: BotNote[] = []; const desktop: BotNote[] = []; const hours = { quiet };
-  const make = () => new BotNotifier(root, [{ quiet: 'hold', send: (note) => { phone.push(note); } }, { quiet: 'drop', send: (note) => { desktop.push(note); } }], () => hours.quiet, () => clock.now);
-  return { root, clock, phone, desktop, hours, make, notifier: make() };
+  const clock = { now: new Date(start) }; const phone: BotNote[] = []; const desktop: BotNote[] = []; const hours = { quiet }; const reach = { phone: true };
+  const make = () => new BotNotifier(root, [{ quiet: 'hold', send: (note) => { phone.push(note); return reach.phone; } }, { quiet: 'drop', send: (note) => { desktop.push(note); } }], () => hours.quiet, () => clock.now);
+  return { root, clock, phone, desktop, hours, reach, make, notifier: make() };
 }
 const tell = (text: string, change: Partial<Parameters<BotNotifier['tell']>[0]> = {}) => ({ botId: BOT, routineId: ROUTINE, title: 'Ops: Morning check', text, ...change });
 
@@ -42,18 +42,28 @@ describe('telling the person about bots', () => {
     expect(phone.at(-1)).toMatchObject({ body: 'Update 6' });
   });
 
-  it('holds phone alerts through quiet hours, leaves the desktop out, and sends what waited as one after them, across a restart', () => {
+  it('holds phone alerts through quiet hours, leaves the desktop out, and sends what waited as one after them, across a restart', async () => {
     const { clock, phone, desktop, make, notifier } = setup('2026-12-08T23:30:00Z', { from: '22:00', to: '07:00', timezone: 'UTC' });
     expect(notifier.tell(tell('The build is red.'))).toEqual({ told: 'The build is red.', held: true });
     expect(notifier.tell(tell('Standup ready.', { botId: OTHER, title: 'Standup: Daily standup' }))).toMatchObject({ held: true });
     expect(phone).toEqual([]); expect(desktop).toEqual([]);
-    notifier.flush(); expect(phone).toEqual([]);
-    clock.now = new Date('2026-12-09T07:00:30Z'); const after = make(); after.flush();
+    await notifier.flush(); expect(phone).toEqual([]);
+    clock.now = new Date('2026-12-09T07:00:30Z'); const after = make(); await after.flush();
     expect(phone).toEqual([{ botId: null, title: 'While you were away: 2 updates', body: 'Ops: Morning check; Standup: Daily standup' }]); expect(desktop).toEqual([]);
-    after.flush(); expect(phone).toHaveLength(1);
+    await after.flush(); expect(phone).toHaveLength(1);
     // One held alert goes as it was.
-    clock.now = new Date('2026-12-09T23:00:00Z'); after.tell(tell('Night news.')); clock.now = new Date('2026-12-10T08:00:00Z'); after.flush();
+    clock.now = new Date('2026-12-09T23:00:00Z'); after.tell(tell('Night news.')); clock.now = new Date('2026-12-10T08:00:00Z'); await after.flush();
     expect(phone.at(-1)).toEqual({ botId: BOT, title: 'Ops: Morning check', body: 'Night news.' });
+  });
+
+  it('sends what waited to the desktop when no phone took it, so nothing held is lost', async () => {
+    const { clock, phone, desktop, reach, notifier } = setup('2026-12-08T23:30:00Z', { from: '22:00', to: '07:00', timezone: 'UTC' });
+    notifier.tell(tell('The build is red.')); notifier.tell(tell('Standup ready.', { botId: OTHER, title: 'Standup: Daily standup' })); expect(desktop).toEqual([]);
+    reach.phone = false; clock.now = new Date('2026-12-09T07:00:30Z'); await notifier.flush();
+    const away = { botId: null, title: 'While you were away: 2 updates', body: 'Ops: Morning check; Standup: Daily standup' };
+    expect(phone).toEqual([away]); expect(desktop).toEqual([away]);
+    // A phone that took it: the desktop is not told again.
+    reach.phone = true; clock.now = new Date('2026-12-09T23:00:00Z'); notifier.tell(tell('Night news.')); clock.now = new Date('2026-12-10T08:00:00Z'); await notifier.flush(); expect(desktop).toEqual([away]); expect(phone).toHaveLength(2);
   });
 
   it('labels outside text, takes out its links and mentions, masks keys, and marks a run from while Trace was closed', () => {
