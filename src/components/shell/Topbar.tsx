@@ -6,7 +6,8 @@ import { seatRoom } from '../../runtime/round-table';
 import type { TableKind } from '../../../shared/table-seats';
 import { TableSetup } from '../chat/TableSetup';
 import { addLinkedChannel, refreshLinkedAgents, useLinkedStore, waitingOn } from '../../state/linked-store';
-import { Puzzle, ChartColumn, CircleHelp, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, Search, UsersRound, type LucideIcon } from 'lucide-react';
+import type { LinkedComputer } from '../../../shared/remote';
+import { Bot, Puzzle, ChartColumn, CircleHelp, ClipboardList, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, UsersRound, type LucideIcon } from 'lucide-react';
 import { channelsFullNote, channelsOf, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
 import { CommandMenu } from '../CommandMenu';
 import { StartOrderButton } from './StartOrderButton';
@@ -22,14 +23,21 @@ import { folderName, openProject, otherProjects, projectLabel, setAllProjects, u
 import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
 import { useEngineUse } from '../../state/engine-use';
 
-/** Daily views sit in the tab row; the rest are one menu away, grouped by how often they are used. */
-export const PRIMARY_VIEWS: { view: NavigationView; label: string }[] = [{ view: 'workspace', label: 'Workspace' }, { view: 'diff', label: 'Changes' }, { view: 'tasks', label: 'Tasks' }, { view: 'bots', label: 'Bots' }, { view: 'projects', label: 'Projects' }];
+/**
+ * Daily views sit in the tab row; the rest are one menu away (the owner's top bar of 2026-12-09). Projects is reached from
+ * the project menu's Manage projects, and Search from the command field (Ctrl+Shift+F), so neither is a tab or menu item.
+ * `narrow`: in a narrow window the tab leaves the row for the More menu (shell.css), so the bar never scrolls or wraps;
+ * it is the icon the menu shows, the view's page heading's.
+ */
+export const PRIMARY_VIEWS: { view: NavigationView; label: string; narrow?: LucideIcon }[] = [{ view: 'workspace', label: 'Workspace' }, { view: 'diff', label: 'Changes' }, { view: 'files', label: 'Files', narrow: Files }, { view: 'tasks', label: 'Tasks', narrow: ClipboardList }, { view: 'bots', label: 'Bots', narrow: Bot }];
 /** `icon` is the view's own: its menu entry shows it, and its page heading should show the same one. */
-export const INSIGHT_VIEWS: { view: NavigationView; label: string; icon: LucideIcon }[] = [
-  { view: 'usage', label: 'Usage', icon: ChartColumn }, { view: 'history', label: 'Session history', icon: History }, { view: 'files', label: 'Files', icon: Files }, { view: 'search', label: 'Search', icon: Search },
-  // AI coaching and Verification sit here too (1.31.5): a More tools page that held only these two was one step more.
+export const ACTIVITY_VIEWS: { view: NavigationView; label: string; icon: LucideIcon }[] = [
+  { view: 'usage', label: 'Usage', icon: ChartColumn }, { view: 'history', label: 'Session history', icon: History },
+  // AI coaching and Verification (advanced tools) sit here too (1.31.5): a More tools page that held only these two was one step more.
   { view: 'coaching', label: 'AI coaching', icon: GraduationCap }, { view: 'verification', label: 'Verification profiles', icon: ListChecks },
 ];
+/** The three ways to arrange the channels, in the Layout menu with Show explorer. */
+const ARRANGEMENTS = [{ mode: 'columns' as const, icon: Columns2, label: 'Columns' }, { mode: 'rows' as const, icon: Rows2, label: 'Rows' }, { mode: 'grid' as const, icon: Grid2X2, label: 'Grid' }];
 /** What + Channel adds, each with its avatar: an engine's is the one its tile shows. */
 const CHANNEL_KINDS = {
   shell: { label: 'Terminal', icon: ENGINE_ICONS.shell, tone: 'shell' }, claude: { label: 'Claude Code', icon: ENGINE_ICONS.claude, tone: 'claude' }, codex: { label: 'Codex', icon: ENGINE_ICONS.codex, tone: 'codex' }, gemini: { label: 'Gemini', icon: ENGINE_ICONS.gemini, tone: 'gemini' },
@@ -72,6 +80,29 @@ function tableFailed(error: string) {
   const tile = channelsOf(useWorkspaceStore.getState().sessions).at(-1); if (!tile) return;
   useWorkspaceStore.getState().setSessionError(tile.id, error, tile.status !== 'running' && tile.status !== 'starting');
 }
+/** Opens a linked computer's tab: its channels, Screen, Start, Restart and Update are on that view. */
+const openComputer = (id: string) => useWorkspaceStore.setState({ computerId: id, activeView: 'computer' });
+const computerStatus = (computer: LinkedComputer) => computer.connected ? `connected, ${computer.channels.length} ${computer.channels.length === 1 ? 'channel' : 'channels'}` : 'not connected';
+/**
+ * Linked computers, at the right of the bar apart from the views: a compact button each (a screen mark, the name and a
+ * dot for connected or away) while there are one or two; past two, or two in a window of 1440 px or less, one Computers
+ * menu (shell.css shows one form or the other). A count marks channels there that need the person.
+ */
+function Computers({ computers, current }: { computers: LinkedComputer[]; current: string | null }) {
+  if (!computers.length) return null;
+  const waitingAll = computers.reduce((sum, computer) => sum + waitingOn(computer), 0);
+  const menu = <MenuButton className="tr-computers-menu" ariaLabel={`Linked computers${waitingAll ? `, ${waitingAll} waiting` : ''}`} active={current !== null}
+    label={<><Monitor size={16} aria-hidden="true" /><span className="tr-wide-label">Computers</span>{waitingAll > 0 && <span className="tr-tab-badge ui-count waiting" aria-hidden="true">{waitingAll}</span>}</>}
+    items={computers.map((computer) => { const waiting = waitingOn(computer);
+      return { label: computer.name, detail: `${computer.connected ? 'Connected' : 'Not connected'}${waiting ? ` · ${waiting} waiting` : ''}`, icon: <span className={`tr-computer-mark ${computer.connected ? 'on' : 'off'}`} aria-hidden="true"><Monitor size={16} /></span>, current: current === computer.id, onSelect: () => openComputer(computer.id) }; })} />;
+  if (computers.length > 2) return menu;
+  return <><div className={`tr-computers ${computers.length > 1 ? 'several' : ''}`} role="group" aria-label="Linked computers">
+    {computers.map((computer) => { const waiting = waitingOn(computer); const chosen = current === computer.id;
+      return <button key={computer.id} className={`tr-computer-tab ${chosen ? 'active' : ''} ${computer.connected ? '' : 'offline'}`} aria-current={chosen ? 'page' : undefined} aria-label={`${computer.name}, ${computer.connected ? 'connected' : 'not connected'}${waiting ? `, ${waiting} waiting` : ''}`} title={`${computer.name}: ${computerStatus(computer)}`} onClick={() => openComputer(computer.id)}>
+        <span className={`tr-computer-mark ${computer.connected ? 'on' : 'off'}`} aria-hidden="true"><Monitor size={16} /></span><span className="tr-computer-name">{computer.name}</span>{waiting > 0 && <span className="tr-tab-badge ui-count waiting" aria-hidden="true">{waiting}</span>}</button>; })}
+  </div>{computers.length > 1 && menu}</>;
+}
+
 export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onToggleExplorer: () => void }) {
   const { activeView, setView, rootDirectory, sessions, layoutMode, arrange, addSession } = useWorkspaceStore(useShallow((s) => ({ activeView: s.activeView, setView: s.setView, rootDirectory: s.rootDirectory, sessions: s.sessions, layoutMode: s.layoutMode, arrange: s.arrange, addSession: s.addSession })));
   /** The Round Table setup panel, opened by the two Round Table items; it outlives the menu that opened it. */
@@ -87,7 +118,8 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   const recentItems = projectMenuItems(withChannels, rootDirectory, allProjects);
   const toItems = (views: { view: NavigationView; label: string; icon: LucideIcon }[]): MenuItem[] => views.map(({ view, label, icon: Icon }) => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => setView(view) }));
   const advanced = useAdvanced();
-  const insight = INSIGHT_VIEWS.find((item) => item.view === activeView);
+  const activity = ACTIVITY_VIEWS.find((item) => item.view === activeView);
+  const narrowTab = PRIMARY_VIEWS.find((item) => item.narrow && item.view === activeView);
   const settingsActive = isSettingsView(activeView);
   // Each channel is its own CLI process; past four, say so where the next one is added.
   // On a linked computer's tab, + Channel adds the channel on that computer (chat channels are answered only there).
@@ -128,20 +160,19 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
       ? <MenuButton className="tr-project" buttonClassName="quiet-button" ariaLabel={`Project ${project}`} label={<><Folder className="tr-project-icon" size={16} aria-hidden="true" /><span className="tr-project-name" title={allProjects ? `New channels open in ${rootDirectory}` : rootDirectory ?? undefined}>{project}</span></>} items={[...recentItems, { label: 'Change project', icon: <FolderOpen size={16} aria-hidden="true" />, onSelect: () => void openProjectFolder() }, { label: 'Manage projects', icon: <FolderCog size={16} aria-hidden="true" />, onSelect: () => setView('projects') }]} />
       : <button className="tr-project quiet-button" onClick={() => void openProjectFolder()}><Folder className="tr-project-icon" size={16} aria-hidden="true" />Open project</button>}
     <nav className="tr-tabs" aria-label="Main views">
-      {PRIMARY_VIEWS.map(({ view, label }) => <button key={view} className={activeView === view ? 'active' : ''} aria-current={activeView === view ? 'page' : undefined} onClick={() => setView(view)}>{label}</button>)}
-      {linkedComputers.filter((computer) => computer.linked).map((computer) => { const current = activeView === 'computer' && computerId === computer.id; const waiting = waitingOn(computer);
-        return <button key={computer.id} className={`tr-computer-tab ${current ? 'active' : ''} ${computer.connected ? '' : 'offline'}`} aria-current={current ? 'page' : undefined} title={computer.connected ? `${computer.name}: ${computer.channels.length} channels` : `${computer.name}: not connected`} onClick={() => useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' })}>
-          <Monitor size={16} aria-hidden="true" />{computer.name}{waiting > 0 && <span className="tr-tab-badge ui-count waiting" aria-label={`${waiting} waiting`}>{waiting}</span>}</button>; })}
+      {PRIMARY_VIEWS.map(({ view, label, narrow }) => <button key={view} className={`${activeView === view ? 'active' : ''} ${narrow ? 'tr-narrow-out' : ''}`} aria-current={activeView === view ? 'page' : undefined} onClick={() => setView(view)}>{label}</button>)}
     </nav>
-    <span className="tr-divider" aria-hidden="true" />
-    <MenuButton ariaLabel="Insight views" active={Boolean(insight)} label={<span className="tr-menu-label">{insight?.label ?? 'Insight'}</span>} items={toItems(shownViews(INSIGHT_VIEWS, advanced))} />
+    <MenuButton className="tr-activity" ariaLabel="Activity views" active={Boolean(activity)} label={<span className="tr-menu-label">{activity?.label ?? 'Activity'}</span>} items={toItems(shownViews(ACTIVITY_VIEWS, advanced))} />
+    {/* A narrow window: Files, Tasks and Bots leave the tab row for this menu, and Activity's views join them. */}
+    <MenuButton className="tr-more" ariaLabel="More views" active={Boolean(narrowTab || activity)} label={<span className="tr-menu-label">{narrowTab?.label ?? activity?.label ?? 'More'}</span>}
+      items={toItems([...PRIMARY_VIEWS.flatMap(({ view, label, narrow }) => narrow ? [{ view, label, icon: narrow }] : []), ...shownViews(ACTIVITY_VIEWS, advanced)])} />
     <span className="tr-spacer" />
-    {activeView === 'workspace' && <div className="tr-seg tr-segmented" role="group" aria-label="Grid arrangement">
-      <button className={explorer ? 'active' : ''} aria-label={explorer ? 'Hide explorer' : 'Show explorer'} title={explorer ? 'Hide explorer' : 'Show explorer'} aria-pressed={explorer} onClick={onToggleExplorer}><PanelLeft size={16} /></button>
-      {[{ mode: 'columns' as const, icon: Columns2, label: 'Split vertically: columns' }, { mode: 'rows' as const, icon: Rows2, label: 'Split horizontally: rows' }, { mode: 'grid' as const, icon: Grid2X2, label: 'Arrange in grid' }].map(({ mode, icon: Icon, label }) =>
-        <button key={mode} className={layoutMode === mode ? 'active' : ''} aria-label={label} title={label} aria-pressed={layoutMode === mode} onClick={() => arrange(mode)}><Icon size={16} /></button>)}
-    </div>}
     {activeView === 'workspace' && <StartOrderButton />}
+    {/* Show explorer and the three arrangements, in one control (the owner's top bar of 2026-12-09: four buttons crowded the right). */}
+    {activeView === 'workspace' && <MenuButton className="tr-layout" ariaLabel="Layout" title="Layout: explorer and arrangement" label={(() => { const Icon = ARRANGEMENTS.find((item) => item.mode === layoutMode)?.icon ?? Grid2X2; return <Icon size={16} aria-hidden="true" />; })()}
+      items={[{ label: 'Show explorer', icon: <PanelLeft size={16} aria-hidden="true" />, role: 'menuitemcheckbox', checked: explorer, onSelect: onToggleExplorer },
+        ...ARRANGEMENTS.map(({ mode, icon: Icon, label }): MenuItem => ({ label, icon: <Icon size={16} aria-hidden="true" />, role: 'menuitemradio', checked: layoutMode === mode, onSelect: () => arrange(mode) }))]} />}
+    <Computers computers={linkedComputers.filter((computer) => computer.linked)} current={activeView === 'computer' ? computerId : null} />
     <CommandMenu />
     <button className="tr-icon icon-button" aria-label="Open help" title="Help & AI guide" onClick={() => setView('help')}><CircleHelp size={16} /></button>
     {/* One Settings since 1.65: Agent setup's pages are its sections (src/components/settings). */}

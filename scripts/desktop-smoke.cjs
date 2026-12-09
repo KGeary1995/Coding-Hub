@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
 const { waitForPage } = require('./lib/wait.cjs');
-const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced, arrange, toggleExplorer } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 
@@ -321,7 +321,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.mouse.move(grip.x + 112, grip.y + 58, { steps: 10 });
     await page.mouse.up();
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'data' && event.data.includes('SIZE:')).length >= 3);
-    await page.getByRole('button', { name: 'Split vertically: columns', exact: true }).click();
+    await arrange(page, 'Columns');
     await page.keyboard.press('Control+Shift+P');
     await page.getByLabel('Search commands', { exact: true }).fill('settings');
     await page.keyboard.press('Enter');
@@ -438,7 +438,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'Open Shared rules', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('#shared-rules-editor')?.value === 'Run relevant tests. Preserve public APIs. Save a handoff.');
     await page.getByRole('button', { name: 'Workspace', exact: true }).click();
-    await page.getByRole('button', { name: 'Show explorer', exact: true }).click();
+    await toggleExplorer(page);
     await page.getByRole('treeitem', { name: 'Folder src', exact: true }).click();
     await page.getByRole('treeitem', { name: 'File src/main.ts', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.explorer-preview')?.textContent.includes('working desktop edit'));
@@ -501,7 +501,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Terminal', 'Claude Code', 'Claude Code chat', 'Codex', 'Codex chat', 'Gemini', 'Gemini chat', 'Round Table', 'Round Table (hierarchy)']);
     await page.keyboard.press('Escape');
     // Deliberately close immediately after a layout change; the host requests a final snapshot.
-    await page.getByRole('button', { name: 'Split horizontally: rows', exact: true }).click();
+    await arrange(page, 'Rows');
     assert.deepEqual(errors, []);
     // With Start channels again when Trace opens off (1.32.0), every channel comes back stopped, as before it. The
     // productivity smoke test checks it on.
@@ -609,7 +609,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await restored.keyboard.press('Enter');
     await restored.waitForFunction(() => document.querySelector('.memory-history .hub-preview pre')?.textContent === 'Revised handoff from desktop smoke.');
     assert.ok(restoredUsage.value.every((usage) => usage.source && usage.confidence === 'reported'));
-    await restored.getByRole('button', { name: 'Projects', exact: true }).click();
+    // Projects is the project menu's Manage projects (the top bar of 2026-12-09 has no Projects tab).
+    await openView(restored, 'Projects');
     // The page lists the projects first (here, from the channels' folders); the forms are behind Add project.
     await restored.getByRole('article', { name: `Project ${path.basename(projects[0])}`, exact: true }).waitFor();
     await restored.getByRole('button', { name: 'Add project', exact: true }).click();
@@ -623,7 +624,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await restored.getByRole('button', { name: 'Workspace', exact: true }).click();
     await restored.waitForFunction(() => document.querySelectorAll('.session-tile').length === 2);
     assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
-    await restored.getByRole('button', { name: 'Projects', exact: true }).click();
+    await openView(restored, 'Projects');
     await restored.getByRole('button', { name: 'Add project', exact: true }).click();
     await restored.getByLabel('Project parent folder', { exact: true }).fill(root);
     await restored.getByLabel('New project name', { exact: true }).fill('new-desktop-project');
