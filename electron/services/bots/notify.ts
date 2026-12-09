@@ -20,7 +20,7 @@ export interface BotTell extends Partial<NotifyMessage> { botId: string; routine
 export type Told = { told: string; held: boolean } | { skipped: 'duplicate' | 'capped' | 'empty' };
 
 const SEEN = 'bot-notify-seen.json'; const PENDING = 'bot-notify-pending.json';
-export const SEEN_MS = 24 * 3_600_000; export const PER_BOT = 6; export const PER_HOUR = 20; const HOUR = 3_600_000;
+export const SEEN_MS = 20 * 3_600_000; export const PER_BOT = 6; export const PER_HOUR = 20; const HOUR = 3_600_000;
 /** What a phone and a desktop notification show of a body. */
 export const NOTE_BODY = 200;
 export const OUTSIDE_LABEL = '(from a run that read outside text)';
@@ -45,10 +45,11 @@ export function noteBody(tell: Pick<BotTell, 'rule' | 'said' | 'untrusted' | 'cl
 }
 
 /**
- * Tells the person what bots have to say: once per text a day (sha256 of the bot, routine and text, kept 24 hours in
- * bot-notify-seen.json), at most 6 a bot and 20 in all each clock hour, then one "More updates on the Bots page" and
- * silence until the hour rolls; during quiet hours phone alerts wait in bot-notify-pending.json (so a restart keeps them)
- * and go as one when they end, and desktop notifications are left out.
+ * Tells the person what bots have to say: a run's own words once in 20 hours (sha256 of the bot, routine and text, kept in
+ * bot-notify-seen.json; under a day, so a daily routine's same report the next day is told whatever its exact time);
+ * Trace's rule alerts (failed, limited, held, blocked, declined) every time; at most 6 a bot and 20 in all each clock
+ * hour, then one "More updates on the Bots page" and silence until the hour rolls; during quiet hours phone alerts wait
+ * in bot-notify-pending.json (so a restart keeps them) and go as one when they end, and desktop notifications are left out.
  */
 export class BotNotifier {
   private hour = { start: -1, total: 0, perBot: new Map<string, number>(), over: false };
@@ -56,11 +57,14 @@ export class BotNotifier {
 
   tell(tell: BotTell): Told {
     const body = noteBody(tell); if (!body) return { skipped: 'empty' };
-    const at = this.now().getTime(); // Trace's rule and the run's words are hashed apart, so a run's copy of a rule sentence never stands for the real alert.
+    const at = this.now().getTime();
+    // Trace's rule and the run's words are hashed apart, so a run's copy of a rule sentence never stands for the real alert.
     const key = createHash('sha256').update(`${tell.botId}\n${tell.routineId}\nrule:${normal(tell.rule ?? '')}\nrun:${normal(tell.said ?? '')}`).digest('hex');
+    // A rule alert is never a duplicate: each failure, hold, block or declined approval is its own (the caps still hold).
+    const deduped = !tell.rule;
     let seen: Record<string, number> = {}; try { seen = load(this.root, SEEN, seenSchema, {}); } catch { /* Unreadable: started again. */ }
     for (const [hash, when] of Object.entries(seen)) if (at - when > SEEN_MS || when > at) delete seen[hash];
-    if (seen[key]) return { skipped: 'duplicate' };
+    if (deduped && seen[key]) return { skipped: 'duplicate' };
     const hour = Math.floor(at / HOUR); if (hour !== this.hour.start) this.hour = { start: hour, total: 0, perBot: new Map(), over: false };
     const count = this.hour.perBot.get(tell.botId) ?? 0;
     if (this.hour.total >= PER_HOUR || count >= PER_BOT) {
@@ -68,7 +72,7 @@ export class BotNotifier {
       return { skipped: 'capped' };
     }
     this.hour.total++; this.hour.perBot.set(tell.botId, count + 1);
-    seen[key] = at; try { save(this.root, SEEN, seen); } catch { /* Told; a repeat may be told again. */ }
+    if (deduped) { seen[key] = at; try { save(this.root, SEEN, seen); } catch { /* Told; a repeat may be told again. */ } }
     return { told: body, held: this.deliver({ botId: tell.botId, title: tell.title.slice(0, 200), body }) };
   }
 

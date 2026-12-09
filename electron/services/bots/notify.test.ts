@@ -28,6 +28,18 @@ describe('telling the person about bots', () => {
     clock.now = new Date('2026-12-09T12:00:01Z'); expect(make().tell(tell('The build is red.'))).toMatchObject({ held: false }); expect(phone).toHaveLength(3);
   });
 
+  it('keeps a run’s words for 20 hours, so tomorrow’s same report is told whatever its time, and never holds back a rule alert', () => {
+    const { clock, phone, notifier } = setup('2026-12-08T09:00:30Z');
+    notifier.tell(tell('Nothing new today.')); clock.now = new Date('2026-12-09T04:59:00Z'); expect(notifier.tell(tell('Nothing new today.'))).toEqual({ skipped: 'duplicate' });
+    // The next morning's run, a few seconds earlier than yesterday's: told.
+    clock.now = new Date('2026-12-09T09:00:10Z'); expect(notifier.tell(tell('Nothing new today.'))).toMatchObject({ held: false });
+    const failed = { botId: BOT, routineId: ROUTINE, title: 'Ops: Morning check', rule: 'Failed: no such model.' };
+    expect(notifier.tell(failed)).toMatchObject({ held: false }); expect(notifier.tell(failed)).toMatchObject({ held: false }); expect(notifier.tell({ ...failed, said: 'Same words.' })).toMatchObject({ held: false });
+    expect(phone).toHaveLength(5);
+    // The hourly caps still hold for them: 6 a bot this hour (yesterday's one aside).
+    for (let i = 0; i < 3; i++) notifier.tell(failed); expect(phone.filter((note) => note.botId === BOT)).toHaveLength(1 + PER_BOT); expect(phone.at(-1)).toMatchObject({ title: 'More updates on the Bots page' });
+  });
+
   it('tells at most 6 a bot and 20 in all an hour, then once that there is more, then nothing until the hour rolls', () => {
     const { clock, phone, notifier } = setup('2026-12-08T12:00:00Z');
     for (let i = 0; i < PER_BOT; i++) expect(notifier.tell(tell(`Update ${i}`))).toMatchObject({ held: false });
