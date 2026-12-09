@@ -66,7 +66,8 @@ const projectsDocument = documentSchema(z.array(projectSchema).max(50));
 /** A GitHub remote's owner/repository (https or ssh, with or without .git); anything else is not shared. */
 /** How long a recent project without a GitHub origin waits before its origin is read again. */
 const REMOTE_AGAIN = 10 * 60_000;
-export function githubRepository(remote: string): string | null { const match = /github\.com[:/]([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(remote.trim()); return match ? `${match[1]}/${match[2]}` : null; }
+/** A GitHub remote's owner/repository, from the start of the address: https (a user before @ allowed), ssh:// or scp form. */
+export function githubRepository(remote: string): string | null { const match = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(remote.trim()); return match ? `${match[1]}/${match[2]}` : null; }
 const settingsDocument = versionedSchema(settingsSchema); const rulesDocument = versionedSchema(rulesSchema); const usageDocument = documentSchema(z.array(usageSchema).max(2000)); const geminiUsageDocument = documentSchema(z.array(geminiUsageSchema).max(2000)); const hermesUsageDocument = documentSchema(z.array(hermesUsageSchema).max(2000));
 /** The usage files of engines an older Trace does not read, each beside `<id>.json`: an older one ignores their names. */
 type SideDocument = z.ZodType<{ version: 1; machine: z.infer<typeof machineSchema>; updatedAt: string; value: object[] }>;

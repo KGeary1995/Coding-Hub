@@ -367,6 +367,9 @@ describe('projects between computers (several projects; the owner’s choice of 
     expect(githubRepository('https://github.com/KGeary1995/Coding-Hub.git')).toBe('KGeary1995/Coding-Hub');
     expect(githubRepository('git@github.com:acme/web-app.git\n')).toBe('acme/web-app'); expect(githubRepository('https://github.com/acme/x')).toBe('acme/x');
     expect(githubRepository('https://gitlab.com/acme/x.git')).toBeNull(); expect(githubRepository('/local/bare.git')).toBeNull();
+    // Only from the address's start: not github.com named inside another host's path or name.
+    for (const remote of ['https://evil.example/github.com/acme/x.git', 'https://notgithub.com/acme/x', 'git@evil.example:github.com/acme/x']) expect(githubRepository(remote), remote).toBeNull();
+    expect(githubRepository('https://user@github.com/acme/x')).toBe('acme/x'); expect(githubRepository('ssh://git@github.com/acme/x.git')).toBe('acme/x');
   });
   it('offers the other computer\'s projects with a GitHub remote, and not one this computer has opened', async () => {
     const drive = temporary(); const mac = computer(drive, 'Mac'); const pc = computer(drive, 'PC');
