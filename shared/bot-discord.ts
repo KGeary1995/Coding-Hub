@@ -64,9 +64,9 @@ export function splitMessage(text: string, max = DISCORD_MAX): string[] {
   const reopen = () => fence && fence.length <= max / 4 ? fence : marker;
   const flush = () => { if (current !== null && current.trim() && current !== reopen()) parts.push(fence ? `${current}\n${marker}` : current); current = fence ? reopen() : null; };
   while (queue.length) {
-    const line = queue.shift()!; const opens = FENCE.exec(line); const toggles = Boolean(opens) && (!fence || line.trim().startsWith(marker));
-    const nextFence = toggles ? fence ? null : line.trimEnd() : fence; const nextMarker = toggles && !fence ? opens![1] : marker;
-    const reserve = nextFence ? nextMarker.length + 1 : 0; const joined = current === null ? line : `${current}\n${line}`;
+    const line = queue.shift()!; const opens = FENCE.exec(line); const toggles: boolean = Boolean(opens) && (!fence || line.trim().startsWith(marker));
+    const nextFence: string | null = toggles ? fence ? null : line.trimEnd() : fence; const nextMarker = toggles && !fence ? opens![1] : marker;
+    const reserve = nextFence ? nextMarker.length + 1 : 0; const joined: string = current === null ? line : `${current}\n${line}`;
     if (joined.length + reserve <= max) { current = joined; fence = nextFence; marker = nextFence ? nextMarker : ''; continue; }
     // It does not fit: the part so far goes first, then the line is tried again in a part of its own.
     if (current !== null && current !== reopen()) { flush(); queue.unshift(line); continue; }
