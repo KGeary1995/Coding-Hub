@@ -126,6 +126,18 @@ function WizardReview({ id, answers, agents }: { id: BotTemplateId; answers: Tem
 }
 
 /**
+ * The first run's state in words: waiting with its record's note (its turn, or its chat busy while you write there),
+ * going, or ended. A task run's record ends once its channel opens: the work goes on there, so it is not "done".
+ */
+export function firstRunWords(run: BotRun | null): { tone: 'hint' | 'success' | 'warning'; text: string } {
+  if (!run) return { tone: 'hint', text: 'Its first run is waiting to start…' };
+  if (run.result === 'queued') return { tone: 'hint', text: run.note };
+  if (run.result === 'running') return { tone: 'hint', text: run.where === 'chat' ? 'It is answering in its chat.' : run.where === 'task' ? 'Its task channel is opening.' : 'It is running on its own. This can take a few minutes.' };
+  if (run.result !== 'done') return { tone: 'warning', text: run.note };
+  return { tone: 'success', text: run.where === 'task' ? 'Its task channel is open: it works there, and its task is on the Tasks board.' : 'Its first run is done.' };
+}
+
+/**
  * After it is made: the first run as it goes (from bot-runs, read again while it runs and when the bots change), its
  * answer when it ends, or a chat run's chat to open.
  */
@@ -146,9 +158,7 @@ function BotWizardResult({ result, onClose }: { result: Result; onClose: () => v
     {!tried && !routine && !result.problem && <p className="ui-hint">{result.opened ? 'Its chat is open as a channel. Write to it there.' : 'Added. Open its chat to talk to it.'}</p>}
     {!tried && routine && <p className="ui-hint">Added. It runs on its own: {triggerWords(routine)}.</p>}
     {tried && <div className="bot-wizard-run" role="status" aria-live="polite">
-      {!run || run.result === 'queued' ? <p className="ui-hint">Its first run is waiting to start…</p>
-        : run.result === 'running' ? <p className="ui-hint">{run.where === 'chat' ? 'It is answering in its chat.' : run.where === 'task' ? 'It opened a new channel with a task on the Tasks board.' : 'It is running on its own. This can take a few minutes.'}</p>
-          : <p className={run.result === 'done' ? 'ui-banner success' : 'ui-banner warning'}>{run.result === 'done' ? <CircleCheck aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}<span>{run.result === 'done' ? 'Its first run is done.' : run.note}</span></p>}
+      {(() => { const said = firstRunWords(run); return said.tone === 'hint' ? <p className="ui-hint">{said.text}</p> : <p className={`ui-banner ${said.tone}`}>{said.tone === 'success' ? <CircleCheck aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}<span>{said.text}</span></p>; })()}
       {run?.summary && <p className="bot-run-summary bot-wizard-answer">{run.summary}</p>}
       {ended && routine && <p className="ui-hint">{run.result === 'done' ? 'That’s what it will do on its own from now on.' : 'Fix what it says above, then press Run now on its card to try again.'} It runs: {triggerWords(routine)}.</p>}
     </div>}

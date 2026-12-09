@@ -4,7 +4,8 @@ import { BotAvatar, BotEditor, BotLearningNote, LearnedList, NEW_BOT, NEW_ROUTIN
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
-import { BotWizard } from './BotWizard';
+import { BotWizard, firstRunWords } from './BotWizard';
+import type { BotRun } from '../../shared/bots';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -95,6 +96,14 @@ describe('the Bots page', () => {
     expect(rows[0]).toContain('aria-label="Add Docs"'); expect(rows[0]).toContain('Claude Code, on this computer');
     expect(rows[1]).toContain('Can’t add'); expect(rows[1]).toContain('runs a program on this computer'); expect(rows[1]).not.toContain('<button');
     expect(renderToStaticMarkup(<PickList label="Apps" find="Find an app" loaded={{ state: 'failed', error: 'Select an accessible absolute project folder.' }} choices={[]} empty="None" full={null} note="Note" onPick={() => {}} onClose={() => {}} />)).toContain('Could not read the list: Select an accessible');
+  });
+  it('says where the first run is: the note while it waits or was not sent, a task channel open rather than done', () => {
+    const run = (change: Partial<BotRun>): BotRun => ({ id: 'r', botId: 'b', routineId: 'o', trigger: 'run by hand', at: '2026-12-09T09:00:00Z', result: 'queued', note: 'Waiting for its turn.', ...change });
+    expect(firstRunWords(null).text).toMatch(/waiting to start/);
+    expect(firstRunWords(run({ note: 'Waiting: you are writing in the bot’s chat, or it is busy.' }))).toEqual({ tone: 'hint', text: 'Waiting: you are writing in the bot’s chat, or it is busy.' });
+    expect(firstRunWords(run({ result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }))).toMatchObject({ tone: 'warning', text: expect.stringMatching(/^Not sent/) });
+    expect(firstRunWords(run({ result: 'done', where: 'task', note: 'Started in a new channel; its task is on the Tasks board.' })).text).toMatch(/^Its task channel is open: it works there/);
+    expect(firstRunWords(run({ result: 'done', where: 'fresh', note: 'Done.' }))).toEqual({ tone: 'success', text: 'Its first run is done.' });
   });
   it('opens New bot on the six templates, with Start from scratch, and goes on only once one is chosen', () => {
     const html = renderToStaticMarkup(<BotWizard bots={[]} pausedAll={false} agents={[]} onData={() => {}} onScratch={() => {}} onClose={() => {}} />);
