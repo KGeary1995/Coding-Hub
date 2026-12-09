@@ -13,6 +13,12 @@ describe('a routine’s fresh run', () => {
     expect(freshArgs('codex', 'gpt-6', 'edits', 'p', info)).toEqual(expect.arrayContaining(['-s', 'workspace-write', '-m', 'gpt-6']));
     expect(() => freshArgs('claude', '', 'ask', 'p', { ...info, available: false, error: 'Claude Code is not installed.' })).toThrow(/not installed/);
   });
+  it('lets a template’s read-only commands run without asking, in Claude Code’s settings, and nothing at Full access or in Codex', () => {
+    const allow = ['Bash(gh pr diff:*)', 'Bash(npm audit)'];
+    expect(freshArgs('claude', '', 'ask', 'p', info, allow).slice(-2)).toEqual(['--settings', '{"permissions":{"allow":["Bash(gh pr diff:*)","Bash(npm audit)"]}}']);
+    expect(freshArgs('claude', '', 'full', 'p', info, allow)).not.toContain('--settings');
+    expect(freshArgs('codex', '', 'ask', 'p', info, allow)).toEqual(freshArgs('codex', '', 'ask', 'p', info));
+  });
 
   it('reads Claude Code’s result and Codex’s answer, usage and failures', () => {
     expect(readFresh('claude', '{"type":"result","subtype":"success","is_error":false,"result":"Fine.","usage":{"input_tokens":3,"cache_read_input_tokens":7,"output_tokens":2},"total_cost_usd":0.002}\n', '', 0)).toEqual({ text: 'Fine.', error: null, limited: false, usage: { input: 10, output: 2, costUsd: 0.002 } });

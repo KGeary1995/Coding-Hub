@@ -16,6 +16,7 @@ import { WebhookGate, type WebhookVerdict } from './webhook';
 import { BotLearning } from './learning';
 import type { BotLearningView } from '../../../shared/bot-learning';
 import { taskSignal } from '../../../shared/task-signal';
+import { routineAllowance } from '../../../shared/bot-templates';
 import { load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
 
@@ -382,7 +383,7 @@ export class BotService {
     }
     this.queue.splice(this.queue.indexOf(item), 1);
     const engine = bot.engine.engine as 'claude' | 'codex';
-    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info), message);
+    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine)), message);
     const run = this.host.run(spawn, bot.budgets.minutesPerRun);
     this.active.set(bot.id, { runId: item.id, where, stop: run.stop });
     this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Running on its own.' }); this.host.changed();
@@ -587,7 +588,7 @@ export class BotService {
       const engine = bot.engine.engine; if (engine === 'custom' || engine === 'gemini') continue;
       for (const routine of bot.routines) {
         if (!runnerEligible(bot, routine)) continue;
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.learning.closing(bot.id))); } catch { continue; }
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.learning.closing(bot.id))); } catch { continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }

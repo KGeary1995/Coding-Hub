@@ -656,7 +656,7 @@ project folder, **Allow edits** in its chat and **Ask** for its routines, 24 run
 
 | Template | Routine | Runs | First run (`extra`) |
 |---|---|---|---|
-| PR reviewer | GitHub: a pull request is opened, gets new commits | on its own | review only the most recently updated open pull request |
+| PR reviewer | GitHub: a pull request is opened, gets new commits | on its own | review only the most recently updated open pull request (`gh pr list --search "sort:updated-desc"`) |
 | Daily standup | weekdays at 09:00 in your time zone | on its own | sum up yesterday |
 | Issue triager | GitHub: an issue is opened | on its own | triage only the most recently opened issue |
 | Failing checks explainer | GitHub: checks fail on a pull request | in its chat, so a fix asks first | explain the most recent failed run, if there is one |
@@ -667,6 +667,30 @@ The instructions are concrete (`gh pr diff`, `gh issue list --search`, `gh run v
 `npm audit` or the project's equivalent), and every GitHub one says never to push, merge, approve, label, close or
 comment unless the person asks in its chat. A routine whose place the agent lacks runs where it can
 (`templateTarget`): in the chat for a custom agent, as a task for Gemini CLI.
+
+**What a run on its own may do.** A fresh run at Ask declines whatever would ask (`claude -p` has no one to ask), so
+`gh` and npm would never run. Each template's routine therefore carries a fixed list of read-only commands (`allow`
+in `shared/bot-templates.ts`), given to Claude Code's fresh run as permission rules in `--settings` (`freshArgs`), at
+Ask and Allow edits (Full access needs none); everything else is still declined. The lists:
+
+- PR reviewer: `gh pr list`, `gh pr view`, `gh pr diff`, `gh pr checks` (each with any options, `Bash(prefix:*)`).
+- Daily standup: those and `gh run list`. Git's read-only commands Claude Code runs without asking anyway.
+- Issue triager: `gh issue list`, `gh issue view`.
+- Weekly dependency check: `npm outdated` and `npm audit` in exact forms only (`npm audit:*` would take `npm audit fix`).
+- Failing checks explainer: none; it runs in the chat, where it asks.
+
+None of those `gh` commands has an option that writes (checked with `gh <command> --help`: `--web` opens the browser
+and `--watch` waits); `gh api`, which can write, is never allowed. Claude Code checks each part of a command joined by
+`&&`, `;` or `|`. Whether it also refuses an output redirection (`gh pr list > file`) under a prefix rule was not tested.
+
+The list is chosen on the host from the routine as saved (`routineAllowance`): only while its instruction and trigger
+kind are the template's as shipped. So bots.json keeps its strict format (an older Trace still reads it), the window
+cannot grant the commands to any other routine, and once the person changes the instruction the run declines them as
+any other. A later change to a template's text leaves routines made from the earlier text without their list.
+
+**Codex** has no such list: its run on its own at Ask is `codex exec -s read-only`, and Codex's `network_access` setting
+applies only to the workspace-write sandbox (nothing in `codex exec --help` 0.174 or its config opens the network to
+read-only). A Codex bot's routine that needs `gh` or npm is therefore made to run in its chat, where it asks you.
 
 ### 13.2 The wizard
 

@@ -9,6 +9,7 @@ import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { BotService, type BotChatRequest, type BotHost } from './service';
 import type { BotSaved } from '../../../shared/bots';
 import { sign } from './webhook';
+import { fromTemplate, templateAnswers } from '../../../shared/bot-templates';
 import { HubError } from '../cli/engine-adapter';
 import type { Task } from '../../../shared/workbench';
 import type { ScheduledRunRequest } from '../../../shared/remote';
@@ -130,6 +131,16 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: task.id, extra }); await flush(); expect(board.tasks[0].details).toMatch(new RegExp(`^Check the board\\.\\n\\n${extra}`));
     // The next run of the same routine is the routine as saved.
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: chat.id }); expect(delivered.at(-1)!.message).not.toContain('First run');
+  });
+  it('gives a template’s routine its read-only commands in a run on its own, and no other routine any', async () => {
+    const { service } = setup('2026-12-07T13:00:20Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const made = fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } })).routines[0];
+    const [template, own] = await Promise.all([made, routineInput({ name: 'Own', target: 'fresh' })].map(async (routine) => ((await service.execute({ action: 'bot-routine-save', botId: bot.id, routine }) as BotData).bots[0].routines.find((item) => item.name === routine.name))!));
+    const args: string[][] = []; const host = (service as unknown as { host: BotHost }).host; const prepare = host.prepare; host.prepare = async (item, make, stdin) => { const sealed = await prepare(item, make, stdin); args.push(sealed.args); return sealed; };
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: template.id }); await flush();
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
+    expect(args[0].at(-1)).toContain('Bash(gh pr list:*)'); expect(args[1]).not.toContain('--settings');
   });
   it('refuses an extra line that is empty or over 500 characters', async () => {
     const { service } = setup();

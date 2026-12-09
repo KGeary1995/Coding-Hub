@@ -9,13 +9,18 @@ import { rateLimited } from '../../../shared/routine-clock';
  * would keep a CLI that reads stdin waiting). Claude Code and Codex only: custom agents have no one-shot mode Trace knows.
  */
 export const MAX_PROMPT = 24_000;
-export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo): string[] {
+/**
+ * `allow`: Claude Code permission rules its run may use without asking (a template's read-only commands,
+ * shared/bot-templates.ts `routineAllowance`), given in --settings as a chat's safe actions are; not at Full access, which
+ * needs none. Codex has no such list (its sandbox is the level).
+ */
+export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = []): string[] {
   if (!info.available) throw new HubError('ENGINE_UNAVAILABLE', info.error ?? 'The bot’s CLI is unavailable.');
   const system = prompt.slice(0, MAX_PROMPT);
   if (engine === 'claude') {
     // As a chat's levels (engine-adapter.ts permissionArgs): Ask keeps Claude's default mode, in which print mode declines what it would ask.
     const levels = level === 'edits' ? ['--permission-mode', 'acceptEdits'] : level === 'full' ? ['--allow-dangerously-skip-permissions', '--permission-mode', 'bypassPermissions'] : [];
-    return ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...levels];
+    return ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...levels, ...(allow.length && level !== 'full' ? ['--settings', JSON.stringify({ permissions: { allow } })] : [])];
   }
   // codex exec never asks (it is not interactive): the sandbox is what holds it to the level.
   const sandbox = level === 'edits' ? 'workspace-write' : level === 'full' ? 'danger-full-access' : 'read-only';

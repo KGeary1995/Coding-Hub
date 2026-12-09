@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, CircleCheck, FolderOpen, MessageSquare, Play, Sparkles, TriangleAlert } from 'lucide-react';
 import { BOT_COLORS, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotView, type RoutineInput } from '../../shared/bots';
-import { BOT_TEMPLATES, botTemplate, defaultEngine, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
+import { BOT_TEMPLATES, botTemplate, defaultEngine, routineAllowance, routineMay, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
 import type { ProjectResponse } from '../../shared/projects';
 import { workbench } from '../runtime/workbench';
 import { openBotChat } from '../runtime/bot-run';
@@ -118,7 +118,8 @@ function WizardReview({ id, answers, agents }: { id: BotTemplateId; answers: Tem
     <dt>Agent</dt><dd>{agent}{engine.model ? ` · ${engine.model}` : ' · its default model'}</dd>
     <dt>Folder</dt><dd>{made.bot.folder.kind === 'project' ? made.bot.folder.directory : 'Its own folder, with its own memory'}</dd>
     {routine && <><dt>Runs</dt><dd>{triggerWords(routine)}, {WHERE[routine.target]}</dd></>}
-    <dt>May</dt><dd>{routine ? 'In its chat, make edits. On its own, only read and suggest: anything more asks you first.' : 'Make edits in its chat.'}</dd>
+    <dt>Its chat</dt><dd>Allow edits: it changes files in its folder without asking.</dd>
+    {routine && <><dt>Its routine</dt><dd>{routineMay(routine.target, engine.engine, routineAllowance(routine))}</dd></>}
   </dl>;
 }
 

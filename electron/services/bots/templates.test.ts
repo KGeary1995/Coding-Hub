@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOT_TEMPLATES, defaultEngine, fromTemplate, stepProblem, templateAnswers, templateTarget, wizardSteps, type BotTemplateId, type TemplateAnswers } from '../../../shared/bot-templates';
+import { allowedCommands, BOT_TEMPLATES, defaultEngine, fromTemplate, routineAllowance, routineMay, stepProblem, templateAnswers, templateTarget, wizardSteps, type BotTemplateId, type TemplateAnswers } from '../../../shared/bot-templates';
 import { parseCron } from '../../../shared/cron';
 import { botInputSchema, routineInputSchema } from './store';
 
@@ -42,6 +42,35 @@ describe('bot templates', () => {
     expect(templateTarget('fresh', 'gemini')).toBe('task'); expect(templateTarget('chat', 'gemini')).toBe('task');
     const custom = fromTemplate('pr-reviewer', answers('pr-reviewer', { engine: { engine: 'custom', agent: 'hermes', model: '' } }));
     expect(custom.routines[0].target).toBe('chat'); expect(botInputSchema.safeParse(custom.bot).success).toBe(true);
+  });
+});
+
+describe('what a template’s run on its own may do', () => {
+  it('gives each routine its own read-only commands while its instruction is the template’s', () => {
+    const review = fromTemplate('pr-reviewer', answers('pr-reviewer')).routines[0];
+    expect(routineAllowance(review)).toContain('Bash(gh pr diff:*)');
+    expect(routineAllowance({ ...review, instruction: `  ${review.instruction}
+` })).toContain('Bash(gh pr view:*)');
+    expect(routineAllowance({ ...review, instruction: `${review.instruction} Then push a fix.` })).toEqual([]);
+    expect(routineAllowance({ ...review, trigger: { kind: 'webhook' } })).toEqual([]);
+    expect(routineAllowance(fromTemplate('dependency-check', answers('dependency-check')).routines[0])).toContain('Bash(npm audit)');
+    expect(routineAllowance(fromTemplate('checks-explainer', answers('checks-explainer')).routines[0])).toEqual([]);
+  });
+  it('never allows a command that writes, publishes or runs anything else', () => {
+    for (const template of BOT_TEMPLATES) for (const rule of template.routine?.allow ?? []) {
+      expect(rule).toMatch(/^Bash\((gh (pr (list|view|diff|checks)|issue (list|view)|run list):\*|npm (outdated|audit)( --[a-z=-]+)?)\)$/);
+    }
+    expect(allowedCommands(['Bash(gh pr diff:*)', 'Bash(npm audit --json)'])).toEqual(['gh pr diff', 'npm audit --json']);
+  });
+  it('runs a Codex bot’s routine that needs gh or npm in its chat, since its read-only runs have no network', () => {
+    const codex = { engine: { engine: 'codex' as const, model: '' } };
+    expect(fromTemplate('daily-standup', answers('daily-standup', codex)).routines[0].target).toBe('chat');
+    expect(fromTemplate('daily-standup', answers('daily-standup')).routines[0].target).toBe('fresh');
+  });
+  it('says a run on its own declines rather than asks', () => {
+    expect(routineMay('fresh', 'claude', ['Bash(gh pr list:*)', 'Bash(npm audit)', 'Bash(npm audit --json)'])).toBe('On its own it reads and reports. It may run gh pr list, npm audit without asking; anything else that would need your approval is declined, as no one is there to ask.');
+    expect(routineMay('fresh', 'codex', [])).toMatch(/^On its own it reads and reports\. Anything that would need your approval is declined/);
+    expect(routineMay('chat', 'claude', [])).toMatch(/ask you/);
   });
 });
 
