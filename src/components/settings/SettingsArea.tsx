@@ -7,6 +7,7 @@ import { useAgentStore } from '../../state/agent-store';
 import { findSettings, forgetChange, openSettings, settingsPlace, SETTINGS_GROUPS, SETTINGS_SECTIONS, useSettingChanges, useSettingsSection, type SettingsSectionId } from '../../state/settings-section';
 import { refreshAccountStatus, useAccountStatus } from './AgentsSection';
 import { SectionContent } from './Sections';
+import { findTools, useToolSearch } from '../../state/tool-search';
 import { savePreferences } from './SettingRows';
 
 /** Each section's mark in the list, and on the menu button that stands for the list in a narrow window. */
@@ -29,7 +30,9 @@ export function SettingsArea() {
   const body = useRef<HTMLDivElement>(null); const menu = useRef<HTMLButtonElement>(null);
   // Find a setting: the list keeps the sections that hold a match, with how many; the section in view stays if it holds
   // one, otherwise the first that does shows; the matches in it are marked. Advanced ones count once they are shown.
-  const searching = query.trim() !== ''; const all = findSettings(query); const found = advanced ? all : all.filter((entry) => !entry.advanced); const hidden = all.length - found.length;
+  // Settings → Tools' items are found by name too (tool-search.ts): read when a search starts, then as Tools reads them.
+  const root = useWorkspaceStore((state) => state.rootDirectory); useToolSearch((state) => state.items); useEffect(() => { useToolSearch.setState({ query }); return () => useToolSearch.setState({ query: '' }); }, [query]);
+  const searching = query.trim() !== ''; const all = [...findSettings(query), ...findTools(query, root)]; const found = advanced ? all : all.filter((entry) => !entry.advanced); const hidden = all.length - found.length;
   const counts = new Map<SettingsSectionId, number>(); for (const entry of found) counts.set(entry.section, (counts.get(entry.section) ?? 0) + 1);
   const shown = searching && found.length && !counts.has(section) ? SETTINGS_SECTIONS.find((item) => counts.has(item.id))!.id : section; const shownPage = searching ? null : page;
   /** Searching shows something other than the place you were on (another section, the section over its page, or nothing). */

@@ -58,6 +58,30 @@
 .config-panel .extension-row > .muted { grid-column: 2 / -1; font-size: 12px; }
 .hub-inspector { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; min-height: 400px; }
 @container shell (max-width: 1180px) { .hub-inspector { grid-template-columns: 248px minmax(0, 1fr); } }
+/* Tools grouped by where each comes from (ToolGroups.tsx): a heading with its count and one line, which collapses; a
+   plugin's skills indented under it; a line for connectors that live on claude.ai or in ChatGPT. */
+.tool-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* The grouped list needs room for each group's line: wider than the plain list's 340px where the page allows. */
+:where(.config-panel) .hub-inspector { grid-template-columns: minmax(340px, 460px) minmax(0, 1fr); }
+@container shell (max-width: 1180px) { :where(.config-panel) .hub-inspector { grid-template-columns: 300px minmax(0, 1fr); } }
+.tool-group { min-width: 0; border: 1px solid var(--tr-line); border-radius: var(--tr-r-inset); background: var(--tr-surface); }
+.tool-group > summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.tool-group > summary::-webkit-details-marker { display: none; }
+.tool-group > summary:hover { background: var(--tr-hover); }
+.tool-group-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tool-group-title strong { color: var(--tr-fg-strong); font: var(--tr-t-control); font-weight: 600; }
+.tool-group-title small { color: var(--tr-fg-dim); font: var(--tr-t-small); }
+.tool-group-body { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 8px; min-width: 0; }
+.tool-group:not([open]) > summary { border-radius: var(--tr-r-inset); }
+.tool-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.config-panel .extension-row .tool-row-badges { display: inline-flex; gap: 4px; }
+.config-panel .extension-row > .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.config-panel .extension-row.nested { margin-left: 20px; width: calc(100% - 20px); }
+.tool-note { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg-muted); font: var(--tr-t-small); }
+.tool-note p { margin: 0; }
+.tool-note-names { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.tool-preview-about { margin: 0 0 8px; color: var(--tr-fg-muted); }
+.server-list.tool-groups .server-card { margin: 0; }
 
 /* Shared memory: the Drive folder, the decisions and open items, then the handoff form beside the notes. */
 .memory-connection { display: flex; align-items: center; gap: 16px; }

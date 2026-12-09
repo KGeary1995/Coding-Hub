@@ -70,6 +70,13 @@ describe('the Bots page', () => {
     expect(editor({ ...NEW_BOT(), engine: { engine: 'custom', agent: 'hermes', model: '' } })).not.toContain('Use my Claude.ai connectors');
   });
 
+  it('groups a picker’s choices as Settings → Tools does, the bot’s agent’s groups first', () => {
+    const choices = [{ key: 'a', name: 'From Claude', detail: '', where: '', origin: 'claude-computer' as const, value: 1 }, { key: 'b', name: 'From Codex', detail: '', where: '', origin: 'codex-computer' as const, value: 2 }];
+    const html = renderToStaticMarkup(<PickList label="Skills" find="Find" loaded={{ state: 'ready', inventory: { servers: [], extensions: [], warnings: [] } }} choices={choices} empty="" full={null} note="" engine="codex" onPick={() => {}} onClose={() => {}} />);
+    expect(html.indexOf('Codex: this computer')).toBeGreaterThan(-1); expect(html.indexOf('Codex: this computer')).toBeLessThan(html.indexOf('This computer (Claude Code)'));
+    expect(html).toContain('<details'); expect(html).toMatch(/aria-label="1 item"/);
+  });
+
   it('lists what a bot learned with its kind, run and date, and the buttons each state allows', () => {
     const run = { id: '55555555-5555-4555-8555-555555555555', at: '2026-12-07T08:00:00.000Z' }; const skill = { name: 'Morning check', description: 'How Ops does it.', instructions: 'Check the board.' };
     const view: BotLearningView = { on: true, items: [
