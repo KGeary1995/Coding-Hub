@@ -42,7 +42,8 @@ export class FakeConnection {
 }
 
 export interface FakeGuild { id: string; name: string; joined_at: string }
-export interface FakeChannel { id: string; name: string; type: number; parent_id: string | null; guild_id: string }
+export interface FakeOverwrite { id: string; type: number; allow: string; deny: string }
+export interface FakeChannel { id: string; name: string; type: number; parent_id: string | null; guild_id: string; permission_overwrites?: FakeOverwrite[] }
 export interface FakeMessage { id: string; channel_id: string; content: string; flags?: number; allowed_mentions?: unknown; file?: string }
 let nextId = 1_300_000_000_000_000_000n;
 export const snowflake = () => String(nextId++);
@@ -52,6 +53,12 @@ export class FakeDiscord {
   server = http.createServer((request, response) => void this.handle(request, response));
   connections: FakeConnection[] = []; requests: { method: string; path: string; body: unknown }[] = [];
   token: string; heartbeatInterval = 45_000; ackHeartbeats = true; identifyClose: number | null = null;
+  /** Resume answered with Invalid Session (d true), as when Discord cannot resume; no Hello sent on connect. */
+  refuseResume = false; silent = false;
+  /** Posts taken before the next ones fail (HTTP 400), and the Gateway address /gateway/bot gives instead of its own. */
+  postsLeft: number | null = null; gatewayUrl: string | null = null;
+  /** Server members by user id, with a nickname (Get Guild Member); one not here is 404 Unknown Member. */
+  members = new Map<string, { username: string; global_name?: string | null; nick?: string | null }>();
   app = { id: '1098765432109876543', name: 'Trace', bot_public: false, flags: 1 << 19 };
   user = { id: '1098765432109876543', username: 'Trace', bot: true };
   guilds: FakeGuild[] = []; channels: FakeChannel[] = []; messages: FakeMessage[] = []; left: string[] = [];
@@ -69,13 +76,13 @@ export class FakeDiscord {
   /** A guild the bot joins now: a GUILD_CREATE to the live connection. */
   join(guild: Omit<FakeGuild, 'joined_at'> & { joined_at?: string }) { const full = { joined_at: new Date().toISOString(), ...guild }; this.guilds.push(full); this.dispatch('GUILD_CREATE', { ...full, unavailable: false, channels: this.channels.filter((channel) => channel.guild_id === full.id) }); }
   /** A person's message in a channel of a guild (or a DM: no guild). */
-  say(author: { id: string; username: string; bot?: boolean }, content: string, channelId = '555555555555555555', guildId?: string) { const id = snowflake(); this.dispatch('MESSAGE_CREATE', { id, channel_id: channelId, guild_id: guildId, author, content }); return id; }
+  say(author: { id: string; username: string; global_name?: string; bot?: boolean }, content: string, channelId = '555555555555555555', guildId?: string, extra: Record<string, unknown> = {}) { const id = snowflake(); this.dispatch('MESSAGE_CREATE', { id, channel_id: channelId, guild_id: guildId, author, content, ...extra }); return id; }
 
   private upgrade(request: http.IncomingMessage, socket: Duplex) {
     const key = request.headers['sec-websocket-key']; if (!key) { socket.destroy(); return; }
     socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${createHash('sha1').update(key + GUID).digest('base64')}`, '', ''].join('\r\n'));
     const connection = new FakeConnection(socket, (from, payload) => this.gateway(from, payload), request.url ?? ''); this.connections.push(connection);
-    connection.send({ op: OP.HELLO, d: { heartbeat_interval: this.heartbeatInterval } });
+    if (!this.silent) connection.send({ op: OP.HELLO, d: { heartbeat_interval: this.heartbeatInterval } });
   }
   private gateway(connection: FakeConnection, payload: GatewayPayload) {
     const d = payload.d as Record<string, unknown> | null;
@@ -88,7 +95,7 @@ export class FakeDiscord {
       for (const guild of this.guilds) connection.send({ op: OP.DISPATCH, t: 'GUILD_CREATE', s: ++this.seq, d: { ...guild, unavailable: false } });
       return;
     }
-    if (payload.op === OP.RESUME) { if (d?.token !== this.token) { connection.close(4004); return; } connection.send({ op: OP.DISPATCH, t: 'RESUMED', s: ++this.seq, d: {} }); }
+    if (payload.op === OP.RESUME) { if (d?.token !== this.token) { connection.close(4004); return; } if (this.refuseResume) { connection.send({ op: OP.INVALID_SESSION, d: true }); return; } connection.send({ op: OP.DISPATCH, t: 'RESUMED', s: ++this.seq, d: {} }); }
   }
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(chunk as Buffer); const raw = Buffer.concat(chunks);
@@ -102,20 +109,28 @@ export class FakeDiscord {
     let match: RegExpExecArray | null;
     if (method === 'GET' && path === '/users/@me') return reply(200, this.user);
     if (method === 'GET' && path === '/applications/@me') return reply(200, this.app);
-    if (method === 'GET' && path === '/gateway/bot') return reply(200, { url: this.url, shards: 1, session_start_limit: this.sessionStart });
+    if (method === 'GET' && path === '/gateway/bot') return reply(200, { url: this.gatewayUrl ?? this.url, shards: 1, session_start_limit: this.sessionStart });
     if ((match = /^\/users\/@me\/guilds\/(\d+)$/.exec(path)) && method === 'DELETE') { this.left.push(match[1]); this.guilds = this.guilds.filter((guild) => guild.id !== match![1]); return reply(204); }
     if ((match = /^\/guilds\/(\d+)$/.exec(path)) && method === 'GET') { const guild = this.guilds.find((item) => item.id === match![1]); return guild ? reply(200, guild) : reply(404, { message: 'Unknown Guild', code: 10004 }); }
     if ((match = /^\/guilds\/(\d+)\/channels$/.exec(path))) {
       const guildId = match[1]; if (method === 'GET') return reply(200, this.channels.filter((channel) => channel.guild_id === guildId));
-      const input = body as { name: string; type: number; parent_id?: string; topic?: string }; const channel = { id: snowflake(), name: input.type === 0 ? input.name.toLowerCase().replace(/\s+/g, '-') : input.name, type: input.type, parent_id: input.parent_id ?? null, guild_id: guildId };
+      const input = body as { name: string; type: number; parent_id?: string; topic?: string; permission_overwrites?: FakeOverwrite[] }; const channel = { id: snowflake(), name: input.type === 0 ? input.name.toLowerCase().replace(/\s+/g, '-') : input.name, type: input.type, parent_id: input.parent_id ?? null, guild_id: guildId, permission_overwrites: input.permission_overwrites ?? [] };
       this.channels.push(channel); return reply(201, channel);
     }
     if ((match = /^\/channels\/(\d+)$/.exec(path)) && method === 'PATCH') { const channel = this.channels.find((item) => item.id === match![1]); if (!channel) return reply(404, { message: 'Unknown Channel', code: 10003 }); channel.name = (body as { name: string }).name; return reply(200, channel); }
     if ((match = /^\/channels\/(\d+)\/messages$/.exec(path)) && method === 'POST') {
       if (!this.channels.some((item) => item.id === match![1]) && match[1] !== '555555555555555555') return reply(404, { message: 'Unknown Channel', code: 10003 });
+      if (this.postsLeft !== null) { if (this.postsLeft <= 0) return reply(400, { message: 'Cannot send an empty message', code: 50006 }); this.postsLeft--; }
       const input = body as { content: string; flags?: number; allowed_mentions?: unknown; file?: string }; const message = { id: snowflake(), channel_id: match[1], ...input }; this.messages.push(message); return reply(200, message);
     }
     if ((match = /^\/channels\/(\d+)\/messages\/(\d+)$/.exec(path)) && method === 'DELETE') return reply(204);
+    if ((match = /^\/channels\/(\d+)\/permissions\/(\d+)$/.exec(path))) {
+      const channel = this.channels.find((item) => item.id === match![1]); if (!channel) return reply(404, { message: 'Unknown Channel', code: 10003 });
+      const others = (channel.permission_overwrites ?? []).filter((item) => item.id !== match![2]);
+      if (method === 'PUT') { const input = body as { type: number; allow?: string; deny?: string }; channel.permission_overwrites = [...others, { id: match[2], type: input.type, allow: input.allow ?? '0', deny: input.deny ?? '0' }]; return reply(204); }
+      if (method === 'DELETE') { channel.permission_overwrites = others; return reply(204); }
+    }
+    if ((match = /^\/guilds\/(\d+)\/members\/(\d+)$/.exec(path)) && method === 'GET') { const member = this.members.get(match[2]); return member ? reply(200, { nick: member.nick ?? null, user: { id: match[2], username: member.username, global_name: member.global_name ?? null } }) : reply(404, { message: 'Unknown Member', code: 10007 }); }
     return reply(404, { message: '404: Not Found', code: 0 });
   }
 }

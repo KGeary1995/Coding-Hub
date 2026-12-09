@@ -1,6 +1,6 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { APP_FLAGS, CATEGORY_NAME, channelSlug, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, inviteUrl, MAX_OWNERS, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, SNOWFLAKE, TOKEN_SHAPE, type DiscordBotSettings, type DiscordView } from '../../../../shared/bot-discord';
+import { APP_FLAGS, CATEGORY_NAME, channelSlug, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, gatewayAllowed, inviteUrl, MAX_OWNERS, MEMBER_ALLOW, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, PERMISSIONS, SNOWFLAKE, TOKEN_SHAPE, type DiscordBotSettings, type DiscordView } from '../../../../shared/bot-discord';
 import { HubError } from '../../cli/engine-adapter';
 import type { SecretCipher } from '../../remote/screen-sharing';
 import { DiscordGateway, type GatewayOptions } from './gateway';
@@ -9,9 +9,9 @@ import { DiscordStore, EMPTY_STATE, type DiscordState } from './store';
 
 /**
  * Discord for bots, one way (docs/bots.md, section 18): the token (checked, then kept encrypted), the Gateway connection,
- * the one server it is locked to (any other is left), pairing owners with a code typed in that server, a "Trace" category
- * with one channel per bot whose Post to Discord is on, and posting bots' news there. Messages are read only to pair; the
- * rest are counted (two-way chat is a later release).
+ * the one server it is locked to (any other is left), pairing owners with a code typed in that server, a private "Trace"
+ * category with one channel per bot whose Post to Discord is on (only the bot and the owners see them), and posting bots'
+ * news there. Messages are read only to pair; the rest are counted (two-way chat is a later release).
  */
 export interface DiscordHost {
   version: string; cipher?: SecretCipher;
@@ -25,8 +25,10 @@ export interface DiscordHost {
   changed(): void;
   /** Opens a web page in the browser. */
   open(url: string): Promise<void> | void;
-  /** Tests and screenshots: a stand-in Discord. */
+  /** Tests and screenshots: a stand-in Discord (its Gateway at ws://127.0.0.1 is then allowed too). */
   api?: string; fetch?: typeof fetch; gateway?: GatewayOptions; now?: () => Date;
+  /** Tests: how often counted messages are written, and owners checked. */
+  flushMs?: number; ownersMs?: number;
 }
 export const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('discord-status') }).strict(),
@@ -41,31 +43,52 @@ export const requestSchema = z.discriminatedUnion('action', [
 export const IDENTIFY_PER_DAY = 100;
 /** Messages to one bot's channel in a clock hour, at most; past them one note, then nothing until the hour rolls. */
 export const POSTS_PER_HOUR = 30; export const TEST_GAP_MS = 5000;
+/** Counted messages are written at most this often; owners are checked (still in the server, their names) this often. */
+export const FLUSH_MS = 30_000; export const OWNERS_MS = 60 * 60_000;
 type Guild = { id: string; name: string; joined_at?: string; unavailable?: boolean };
-type Message = { id: string; channel_id: string; guild_id?: string; content?: string; author?: { id: string; username?: string; global_name?: string | null; bot?: boolean } };
+type Author = { id: string; username?: string; global_name?: string | null; bot?: boolean };
+type Message = { id: string; channel_id: string; guild_id?: string; webhook_id?: string; content?: string; author?: Author };
 type Channel = { id: string; name: string; type: number; parent_id?: string | null };
+type Overwrite = { id: string; type: 0 | 1; allow: string; deny: string };
 /** Markdown's marks in a name, so a routine called *x* is not bold. */
 const plain = (text: string) => text.replace(/[\\*_~`|>]/g, '\\$&');
 const today = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const nameOf = (author: Author, nick?: string | null) => (nick || author.global_name || author.username || 'Owner').slice(0, 100);
+const forbidden = (error: unknown) => error instanceof DiscordError && error.status === 403;
+/** A post that failed part of the way: how many of its messages went first. */
+class PostError extends Error { constructor(readonly cause: unknown, readonly sent: number, readonly total: number) { super(cause instanceof Error ? cause.message : 'Discord did not take it.'); } }
 
 export class DiscordService {
   readonly store: DiscordStore; private rest: DiscordRest; private gateway: DiscordGateway | null = null;
   /** The token while one is kept: in memory only, decrypted when Trace starts or it is saved. */
   private token: string | null = null; private gatewayUrl: string | null = null;
   private phase: 'off' | 'connecting' | 'ready' | 'away' | 'stopped' = 'off'; private problem: string | null = null; private warning: string | null = null;
+  /** Each connect's number: one begun before another (Try again, a new token, Disconnect) writes nothing when it ends. */
+  private generation = 0; private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** discord.json could not be read: nothing is written over it, and Settings says so. */
+  private unreadable = false;
   private pairing: { code: string; expiresAt: number; tries: number } | null = null;
-  /** The servers READY listed, while their GUILD_CREATEs come in; with none locked yet, the earliest joined is chosen. */
-  private expected: Set<string> | null = null; private arrived: Guild[] = []; private settleTimer: ReturnType<typeof setTimeout> | null = null; private leaving = new Set<string>();
+  /**
+   * While no server is locked: the servers READY listed (until each has come in) and the ones the bot is in. One alone is
+   * locked; with several, none is chosen by itself: the server the owner types the pairing code in is.
+   */
+  private expected: Set<string> | null = null; private candidates: Guild[] = []; private leaving = new Set<string>();
   private syncing: Promise<void> | null = null; private syncAgain = false;
   private lanes = new Map<string, Promise<unknown>>(); private hour = { start: -1, counts: new Map<string, number>(), over: new Set<string>() }; private tests = new Map<string, number>();
+  /** Messages counted since the last write (written on a timer, not at each message). */
+  private counted = { ignored: 0, owner: 0 }; private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private ownersTimer: ReturnType<typeof setInterval> | null = null;
+  /** What was already told on the desktop (a channel Trace cannot post in, a post cut short), so each is told once. */
+  private told = new Set<string>();
   private now: () => Date;
   constructor(root: string, private host: DiscordHost) {
     this.now = host.now ?? (() => new Date()); this.store = new DiscordStore(root, host.cipher);
     this.rest = new DiscordRest(() => this.token, { base: host.api, fetch: host.fetch, version: host.version });
   }
-  private state(): DiscordState { try { return this.store.state(); } catch { return EMPTY_STATE(); } }
-  private set(change: (state: DiscordState) => DiscordState) { try { this.store.update(change); } catch { /* Kept in memory until the next write. */ } }
+  private state(): DiscordState { try { const state = this.store.state(); this.unreadable = false; return state; } catch { this.unreadable = true; return EMPTY_STATE(); } }
+  private set(change: (state: DiscordState) => DiscordState) { try { this.store.update(change); } catch { this.unreadable = true; } }
+  private local() { return Boolean(this.host.api); }
 
   /** At Trace's start: connects with the saved token, if there is one. */
   start() {
@@ -73,36 +96,51 @@ export class DiscordService {
     if ('lost' in saved) { this.stopWith('The saved Discord bot token can’t be read on this computer (its keychain changed). Replace the token.'); return; }
     this.token = saved.token; void this.connect().catch(() => {});
   }
-  close() { this.gateway?.stop(); this.gateway = null; if (this.settleTimer) clearTimeout(this.settleTimer); }
+  /** The connection ends; counted messages are written; a connect under way is let go (its generation passes). */
+  close() {
+    this.generation++; if (this.retryTimer) clearTimeout(this.retryTimer); this.retryTimer = null; this.gateway?.stop(); this.gateway = null;
+    if (this.ownersTimer) clearInterval(this.ownersTimer); this.ownersTimer = null; this.flush();
+  }
   private stopWith(problem: string) { this.phase = 'stopped'; this.problem = problem; this.gateway?.stop(); this.host.changed(); }
+  /** Once per key (until `untell`): a desktop notification. */
+  private tell(key: string, title: string, body: string) { if (this.told.has(key)) return; this.told.add(key); this.host.notify(title, body); }
 
   /** Checks the app (Public Bot off), finds the Gateway, and connects; a refusal stops with what to do. */
   private async connect() {
+    const generation = ++this.generation; if (this.retryTimer) clearTimeout(this.retryTimer); this.retryTimer = null;
     this.phase = 'connecting'; this.problem = null; this.host.changed();
     try {
       const [user, app] = await Promise.all([this.rest.request<{ id: string; username: string }>('GET', '/users/@me'), this.rest.request<{ id: string; bot_public?: boolean; flags?: number }>('GET', '/applications/@me')]);
+      if (generation !== this.generation) return;
       if (app.bot_public) { this.stopWith('Public Bot is on, so anyone with the link could add this bot to their server. In the Developer Portal, open your Trace app → Bot, turn Public Bot off, save, then choose Try again.'); return; }
       this.warning = this.contentWarning(app.flags);
       this.set((state) => ({ ...state, appId: app.id, bot: { id: user.id, name: user.username.slice(0, 100) } }));
       const found = await this.rest.request<{ url: string; session_start_limit?: { remaining: number; reset_after: number } }>('GET', '/gateway/bot');
+      if (generation !== this.generation) return;
       if (found.session_start_limit && found.session_start_limit.remaining < 5) { this.stopWith(`Discord allows few new connections now. Choose Try again after ${new Date(this.now().getTime() + found.session_start_limit.reset_after).toLocaleTimeString()}.`); return; }
+      if (!gatewayAllowed(found.url, this.local())) { this.stopWith('Discord gave a Gateway address that is not on discord.gg, so Trace did not connect. Choose Try again later.'); return; }
       this.gatewayUrl = found.url;
-      this.gateway?.stop(); this.gateway = new DiscordGateway({ token: () => this.token, intents: DISCORD_INTENTS, url: () => this.gatewayUrl ?? 'wss://gateway.discord.gg', dispatch: (event, data) => this.dispatch(event, data), state: (state, detail) => this.gatewayState(state, detail), fatal: (_code, message) => { this.stopWith(message); this.host.notify('Discord stopped', message); }, identify: () => this.identify() }, this.host.gateway);
+      this.gateway?.stop(); this.gateway = new DiscordGateway({ token: () => this.token, intents: DISCORD_INTENTS, url: () => this.gatewayUrl ?? 'wss://gateway.discord.gg', allowed: (url) => gatewayAllowed(url, this.local()),
+        dispatch: (event, data) => this.dispatch(event, data), state: (state, detail) => this.gatewayState(state, detail), fatal: (_code, message) => { this.stopWith(message); this.host.notify('Discord stopped', message); }, identify: () => this.identify() }, this.host.gateway);
       this.gateway.start();
+      if (!this.ownersTimer) { this.ownersTimer = setInterval(() => void this.checkOwners().catch(() => {}), this.host.ownersMs ?? OWNERS_MS); this.ownersTimer.unref?.(); }
     } catch (error) {
+      if (generation !== this.generation) return;
       if (error instanceof DiscordError && (error.status === 401 || error.status === 403)) { this.stopWith(error.status === 401 ? error.message : 'Discord refused Trace’s bot. Replace the token in Settings → Discord.'); return; }
       this.phase = 'away'; this.problem = error instanceof Error ? error.message : 'Trace could not reach Discord.'; this.host.changed();
-      // Not reached (offline): tried again in a minute.
-      const retry = setTimeout(() => { if (this.token && this.phase === 'away' && !this.gateway?.running) void this.connect().catch(() => {}); }, 60_000); retry.unref?.();
+      // Not reached (offline): tried again in a minute, once; Try again or a new token replaces this wait.
+      this.retryTimer = setTimeout(() => { this.retryTimer = null; if (generation === this.generation && this.token && this.phase === 'away') void this.connect().catch(() => {}); }, 60_000); this.retryTimer.unref?.();
     }
   }
   private contentWarning(flags = 0) { return flags & (APP_FLAGS.GATEWAY_MESSAGE_CONTENT | APP_FLAGS.GATEWAY_MESSAGE_CONTENT_LIMITED) ? null : 'Message Content Intent looks off. Turn it on in the Developer Portal (your Trace app → Bot), or Discord refuses the connection.'; }
   private gatewayState(state: 'connecting' | 'ready' | 'away', detail?: string) { if (this.phase === 'stopped') return; this.phase = state === 'ready' ? 'ready' : state === 'away' ? 'away' : this.phase === 'ready' || this.phase === 'away' ? 'away' : 'connecting'; this.problem = state === 'away' ? detail ?? null : null; this.host.changed(); }
-  /** The day's sessions, kept across restarts: refused past 100, well under Discord's 1,000. */
+  /** The day's sessions, in discord-identify.json, kept across restarts and Disconnect: refused past 100, well under Discord's 1,000. */
   private identify(): string | null {
-    const day = today(this.now()); const state = this.state(); const count = state.identify.day === day ? state.identify.count : 0;
+    const day = today(this.now()); const saved = this.store.identify();
+    if (!saved) return 'Trace could not read discord-identify.json, so it cannot count today’s Discord connections. Check that Trace’s storage folder can be read.';
+    const count = saved.day === day ? saved.count : 0;
     if (count >= IDENTIFY_PER_DAY) return `Trace connected to Discord ${IDENTIFY_PER_DAY} times today, so it waits until tomorrow (Discord resets a bot’s token past 1,000 a day). Choose Try again tomorrow.`;
-    try { this.store.update((now) => ({ ...now, identify: { day, count: count + 1 } })); } catch { return 'Trace could not write discord.json, so it cannot count today’s Discord connections. Check that Trace’s storage folder can be written.'; }
+    try { this.store.setIdentify({ day, count: count + 1 }); } catch { return 'Trace could not write discord-identify.json, so it cannot count today’s Discord connections. Check that Trace’s storage folder can be written.'; }
     return null;
   }
 
@@ -121,29 +159,32 @@ export class DiscordService {
     if (data.user) this.set((state) => ({ ...state, bot: { id: data.user!.id, name: data.user!.username.slice(0, 100) } }));
     const ids = (data.guilds ?? []).map((guild) => guild.id); const locked = this.state().guild;
     if (locked && !ids.includes(locked.id)) this.lost(`Trace’s Discord bot is no longer in ${locked.name}. Invite it again from Settings → Discord.`);
-    this.expected = new Set(ids); this.arrived = [];
-    if (this.settleTimer) clearTimeout(this.settleTimer); this.settleTimer = setTimeout(() => this.settle(), 5000); this.settleTimer.unref?.();
-    this.host.changed(); this.sync();
+    this.expected = new Set(ids); this.candidates = [];
+    this.host.changed(); this.sync(); void this.checkOwners().catch(() => {});
   }
   /** The server it was locked to is gone (the bot was removed): the lock, its channels and owners are forgotten. */
   private lost(message: string) {
-    this.pairing = null; this.set((state) => ({ ...state, guild: null, category: null, channels: {}, owners: [] })); this.host.notify('Discord', message); this.warning = message;
+    this.pairing = null; this.set((state) => ({ ...state, guild: null, category: null, channels: {}, owners: [], access: {} })); this.host.notify('Discord', message); this.warning = message;
   }
   private guildCreate(guild: Guild) {
     if (guild.unavailable) return; const locked = this.state().guild;
     if (locked) { if (guild.id === locked.id) { if (guild.name !== locked.name) this.set((state) => ({ ...state, guild: { id: guild.id, name: guild.name.slice(0, 100) } })); this.host.changed(); this.sync(); } else void this.leave(guild); return; }
-    this.arrived.push(guild);
-    // With no server locked: the first one joined. While READY's servers still arrive, the earliest joined of them.
-    if (this.expected && this.expected.size > 1 && [...this.expected].some((id) => !this.arrived.some((item) => item.id === id))) return;
-    this.settle();
+    this.candidates = [...this.candidates.filter((item) => item.id !== guild.id), { id: guild.id, name: guild.name.slice(0, 100) }];
+    // While READY's servers still come in, wait for all of them.
+    if (this.expected && [...this.expected].some((id) => !this.candidates.some((item) => item.id === id))) { this.host.changed(); return; }
+    this.expected = null; this.decide();
   }
-  private settle() {
-    if (this.settleTimer) clearTimeout(this.settleTimer); this.settleTimer = null; this.expected = null;
-    if (this.state().guild || !this.arrived.length) return;
-    const first = [...this.arrived].sort((a, b) => (a.joined_at ?? '9').localeCompare(b.joined_at ?? '9'))[0];
-    this.set((state) => ({ ...state, guild: { id: first.id, name: first.name.slice(0, 100) } })); this.warning = null;
-    for (const other of this.arrived) if (other.id !== first.id) void this.leave(other);
-    this.arrived = []; if (this.state().owners.length < MAX_OWNERS && !this.state().owners.length) this.newPairing();
+  /** One server and none locked: it is the one. Several: none is chosen by itself; a pairing code waits, and the server it is typed in is chosen. */
+  private decide() {
+    if (this.state().guild || !this.candidates.length) return;
+    if (this.candidates.length === 1) { this.lock(this.candidates[0]); return; }
+    if (!this.livePairing() && this.state().owners.length < MAX_OWNERS) this.newPairing();
+    this.host.changed();
+  }
+  private lock(guild: Guild) {
+    this.set((state) => ({ ...state, guild: { id: guild.id, name: guild.name.slice(0, 100) } })); if (!this.unreadable) this.warning = null;
+    for (const other of this.candidates) if (other.id !== guild.id) void this.leave(other);
+    this.candidates = []; if (!this.state().owners.length && !this.livePairing()) this.newPairing();
     this.host.changed(); this.sync();
   }
   /** Trace's bot stays in one server: any other is left at once, and the person told. */
@@ -152,47 +193,90 @@ export class DiscordService {
     try { await this.rest.request('DELETE', `/users/@me/guilds/${guild.id}`); const home = this.state().guild?.name ?? 'your server'; this.host.notify('Trace’s Discord bot left a server', `It was added to ${guild.name || 'another server'}, and left it: it posts only in ${home}, the server you set it up in.`); }
     catch { /* Tried again when it is seen next. */ } finally { this.leaving.delete(guild.id); }
   }
-  private guildDelete(guild: Guild) { const locked = this.state().guild; if (guild.unavailable || !locked || guild.id !== locked.id) return; this.lost(`Trace’s Discord bot was removed from ${locked.name}. Invite it again from Settings → Discord.`); this.host.changed(); }
+  private guildDelete(guild: Guild) {
+    this.candidates = this.candidates.filter((item) => item.id !== guild.id);
+    const locked = this.state().guild; if (guild.unavailable || !locked || guild.id !== locked.id) { this.host.changed(); return; }
+    this.lost(`Trace’s Discord bot was removed from ${locked.name}. Invite it again from Settings → Discord.`); this.host.changed();
+  }
   private channelDelete(channel: Channel & { guild_id?: string }) {
-    const state = this.state(); if (channel.id === state.category) { this.set((now) => ({ ...now, category: null })); return; }
+    const state = this.state(); if (channel.id === state.category) { this.set((now) => { const access = { ...now.access }; delete access[channel.id]; return { ...now, category: null, access }; }); return; }
     const botId = Object.keys(state.channels).find((key) => state.channels[key].id === channel.id); if (botId) this.channelGone(botId, state.channels[botId].name);
   }
   private channelUpdate(channel: Channel) { const state = this.state(); const botId = Object.keys(state.channels).find((key) => state.channels[key].id === channel.id); if (botId && channel.name && channel.name !== state.channels[botId].name) { this.set((now) => ({ ...now, channels: { ...now.channels, [botId]: { ...now.channels[botId], name: channel.name.slice(0, 100) } } })); this.host.changed(); } }
   /** A bot's channel is gone in Discord: its Post to Discord turns off, with a note, rather than Trace making it again against the person's delete. */
   private channelGone(botId: string, name: string) {
     const bot = this.host.bots().find((item) => item.id === botId); const note = `Its channel #${name} was deleted in Discord, so Post to Discord was turned off. Turn it on again for a new channel.`;
-    this.set((state) => { const channels = { ...state.channels }; delete channels[botId]; return { ...state, channels, notes: { ...state.notes, [botId]: note } }; });
+    this.set((state) => { const channels = { ...state.channels }; const access = { ...state.access }; delete access[state.channels[botId]?.id ?? '']; delete channels[botId]; return { ...state, channels, access, notes: { ...state.notes, [botId]: note } }; });
     try { this.host.switchOff(botId); } catch { /* Its note still says it. */ }
     if (bot) this.host.notify(`${bot.name} stopped posting to Discord`, note); this.host.changed();
   }
 
-  // ---- Pairing ----
+  // ---- Pairing and owners ----
   private livePairing() { if (this.pairing && this.pairing.expiresAt <= this.now().getTime()) this.pairing = null; return this.pairing; }
   private newPairing() { this.pairing = { code: String(randomInt(0, 1_000_000)).padStart(6, '0'), expiresAt: this.now().getTime() + PAIRING_MS, tries: PAIRING_TRIES }; }
   /**
-   * A message in the locked server. While a code waits: one that holds it makes its author an owner (the code is then
-   * used up, and the message deleted where Trace may); one with another six-digit number is a wrong try, and the fifth
-   * cancels the code. Otherwise nothing is done with it: an owner's is counted (two-way chat comes later), anyone
-   * else's too, as ignored. Direct messages are ignored.
+   * A message in the locked server (or, while none is chosen, in one the bot is in). While a code waits, a message holding
+   * exactly one six-digit number that is the code makes its author an owner (the code is used up, the message deleted
+   * where Trace may, and that server chosen); any other message with six-digit numbers, one or several, is one wrong try,
+   * so packing many guesses into one message gains nothing; the fifth cancels the code. Webhooks' and bots' messages are
+   * never acted on. Otherwise an owner's message is counted (two-way chat comes later), anyone else's as ignored.
    */
   private async message(message: Message) {
-    const state = this.state(); const author = message.author; if (!author || author.bot || author.id === state.bot?.id) return;
-    if (!message.guild_id) { this.set((now) => ({ ...now, ignored: now.ignored + 1 })); this.host.changed(); return; }
-    if (!state.guild || message.guild_id !== state.guild.id) return;
-    const owner = state.owners.some((item) => item.id === author.id); const pairing = this.livePairing(); const codes = codesIn(message.content ?? '');
+    const author = message.author; if (message.webhook_id || !author || author.bot) return; const state = this.state(); if (author.id === state.bot?.id) return;
+    if (!message.guild_id) { this.count('ignored'); return; }
+    const locked = state.guild; const here = locked ? message.guild_id === locked.id : this.candidates.some((item) => item.id === message.guild_id); if (!here) return;
+    const pairing = this.livePairing(); const codes = codesIn(message.content ?? '');
     if (pairing && codes.length) {
-      if (codes.some((code) => same(code, pairing.code))) {
-        this.pairing = null; const name = (author.global_name || author.username || 'Owner').slice(0, 100);
-        if (!owner) this.set((now) => ({ ...now, owners: [...now.owners, { id: author.id, name }].slice(0, MAX_OWNERS) }));
-        this.warning = null; this.host.changed(); this.host.notify('Discord paired', `${name} can now get bots’ news from Trace in ${state.guild.name}.`);
-        await this.rest.request('DELETE', `/channels/${message.channel_id}/messages/${message.id}`).catch(() => {});
-        await this.rest.request('POST', `/channels/${message.channel_id}/messages`, { content: `Paired with Trace: ${plain(name)} is an owner. Bots post their news in the ${CATEGORY_NAME} channels.`, allowed_mentions: { parse: [] }, flags: MESSAGE_FLAGS.SUPPRESS_EMBEDS }).catch(() => {});
-        this.sync(); return;
-      }
+      if (codes.length === 1 && same(codes[0], pairing.code)) { await this.pair(message, author, locked ? null : this.candidates.find((item) => item.id === message.guild_id)!); return; }
       pairing.tries--; if (pairing.tries <= 0) { this.pairing = null; this.warning = `Pairing was cancelled after ${PAIRING_TRIES} wrong codes. Make a new code in Settings → Discord.`; }
       this.host.changed(); return;
     }
-    this.set((now) => owner ? { ...now, ownerMessages: now.ownerMessages + 1 } : { ...now, ignored: now.ignored + 1 }); this.host.changed();
+    if (!locked) return;
+    this.count(state.owners.some((item) => item.id === author.id) ? 'owner' : 'ignored');
+  }
+  private async pair(message: Message, author: Author, choose: Guild | null) {
+    // The owner first, so choosing the server makes no new code.
+    this.pairing = null; const name = nameOf(author);
+    if (!this.state().owners.some((item) => item.id === author.id)) this.set((now) => ({ ...now, owners: [...now.owners, { id: author.id, name }].slice(0, MAX_OWNERS) }));
+    if (choose) this.lock(choose); const server = this.state().guild?.name ?? 'your server';
+    if (!this.unreadable) this.warning = null; this.host.changed(); this.host.notify('Discord paired', `${name} can now get bots’ news from Trace in ${server}.`);
+    await this.rest.request('DELETE', `/channels/${message.channel_id}/messages/${message.id}`).catch(() => {});
+    await this.rest.request('POST', `/channels/${message.channel_id}/messages`, { content: `Paired with Trace: ${plain(name)} is an owner. Bots post their news in the private ${CATEGORY_NAME} channels, which only the owners see.`, allowed_mentions: { parse: [] }, flags: MESSAGE_FLAGS.SUPPRESS_EMBEDS }).catch(() => {});
+    this.sync();
+  }
+  /** Counted in memory, written within 30 seconds (not at each message). */
+  private count(kind: 'ignored' | 'owner') {
+    this.counted[kind]++; if (this.flushTimer) return;
+    this.flushTimer = setTimeout(() => { this.flushTimer = null; this.flush(); }, this.host.flushMs ?? FLUSH_MS); this.flushTimer.unref?.();
+  }
+  /** Writes what was counted, and tells the window once. */
+  flush() {
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; } const { ignored, owner } = this.counted; if (!ignored && !owner) return;
+    this.counted = { ignored: 0, owner: 0 }; this.set((now) => ({ ...now, ignored: now.ignored + ignored, ownerMessages: now.ownerMessages + owner })); this.host.changed();
+  }
+  /**
+   * An owner leaves (removed in Settings, or no longer in the server): their access to the private channels goes at the next
+   * sync. The last one gone: Trace posts nothing until an owner is paired again, and says so.
+   */
+  private removeOwner(id: string, why?: string) {
+    const owner = this.state().owners.find((item) => item.id === id); if (!owner) return;
+    this.set((state) => ({ ...state, owners: state.owners.filter((item) => item.id !== id) }));
+    if (why) this.host.notify('Discord', why);
+    if (!this.state().owners.length) this.warning = 'No owner is paired now, so Trace posts nothing to Discord. Choose Make a pairing code to add one.';
+    this.host.changed(); this.sync();
+  }
+  /** Each owner still in the server, with their name as it is now (server nickname, else display name); one who left is removed. */
+  private async checkOwners() {
+    const state = this.state(); const guild = state.guild; if (!this.token || !guild || this.rest.halted) return;
+    for (const owner of state.owners) {
+      try {
+        const member = await this.rest.request<{ nick?: string | null; user?: Author }>('GET', `/guilds/${guild.id}/members/${owner.id}`);
+        const name = member.user ? nameOf(member.user, member.nick) : owner.name;
+        if (name !== owner.name) { this.set((now) => ({ ...now, owners: now.owners.map((item) => item.id === owner.id ? { ...item, name } : item) })); this.host.changed(); }
+      } catch (error) {
+        if (error instanceof DiscordError && error.status === 404 && error.code === 10007) this.removeOwner(owner.id, `${owner.name} is no longer in ${guild.name}, so they are no longer an owner, and the bots’ channels are closed to them.`);
+      }
+    }
   }
 
   // ---- Channels ----
@@ -201,7 +285,7 @@ export class DiscordService {
     const bots = this.host.bots(); const state = this.state();
     // A bot deleted: its channel is forgotten (left in Discord with its history). A switch turned on again: its note goes.
     const gone = Object.keys(state.channels).filter((key) => !bots.some((bot) => bot.id === key)); const cleared = Object.keys(state.notes).filter((key) => bots.find((bot) => bot.id === key)?.discord || !bots.some((bot) => bot.id === key));
-    if (gone.length || cleared.length) this.set((now) => { const channels = { ...now.channels }; const notes = { ...now.notes }; for (const key of gone) delete channels[key]; for (const key of cleared) delete notes[key]; return { ...now, channels, notes }; });
+    if (gone.length || cleared.length) this.set((now) => { const channels = { ...now.channels }; const notes = { ...now.notes }; const access = { ...now.access }; for (const key of gone) { delete access[channels[key]?.id ?? '']; delete channels[key]; } for (const key of cleared) delete notes[key]; return { ...now, channels, notes, access }; });
     this.sync();
   }
   /** One sync at a time; one asked for meanwhile runs after it. */
@@ -211,33 +295,62 @@ export class DiscordService {
   }
   /** Waits for the channels to be in step (tests). */
   async settled() { while (this.syncing) await this.syncing; }
+  /** A private channel's overwrites: @everyone may not see it; the bot and each owner may see, write and read its history. */
+  private overwrites(guildId: string, owners: string[]): Overwrite[] {
+    const bot = this.state().bot?.id; return [{ id: guildId, type: 0, allow: '0', deny: String(PERMISSIONS.VIEW_CHANNEL) }, ...[bot, ...owners].filter((id): id is string => Boolean(id)).map((id) => ({ id, type: 1 as const, allow: MEMBER_ALLOW, deny: '0' }))];
+  }
   /**
-   * The Trace category and one text channel per bot that posts: made when missing (one of the same name under the
-   * category is taken up, so a reconnect does not make doubles), renamed when the bot is (not when the person renamed it in
-   * Discord), and a bot whose channel was deleted while Trace was closed is turned off with a note.
+   * The Trace category and one text channel per bot that posts: made when missing, private (made with their overwrites,
+   * which Manage Channels allows), one of the same name under the category taken up so a reconnect does not make doubles,
+   * renamed when the bot is (not when the person renamed it in Discord), and a bot whose channel was deleted while Trace was
+   * closed turned off with a note. Then each private channel's owners follow the owners now (Edit and Delete Channel
+   * Permission, which need Manage Roles). A 403 says which permission to check, once.
    */
   private async syncChannels() {
-    const state = this.state(); const guild = state.guild; if (!this.token || !guild || !state.owners.length || this.rest.halted) return;
+    const state = this.state(); const guild = state.guild; if (!this.token || !guild || this.rest.halted || this.unreadable) return;
+    // No owner now: no channel is made, but those there are closed to the owners who left.
+    if (!state.owners.length) { await this.syncAccess(guild); this.host.changed(); return; }
     const wanted = this.host.bots().filter((bot) => bot.discord); if (!wanted.length && !Object.keys(state.channels).length) return;
-    let list: Channel[]; try { list = await this.rest.request<Channel[]>('GET', `/guilds/${guild.id}/channels`); } catch (error) { this.refused(error); return; }
+    let list: Channel[]; try { list = await this.rest.request<Channel[]>('GET', `/guilds/${guild.id}/channels`); } catch (error) { this.refused(error); this.cannot(error, guild.name); return; }
     for (const [botId, entry] of Object.entries(state.channels)) if (!list.some((channel) => channel.id === entry.id) && wanted.some((bot) => bot.id === botId)) this.channelGone(botId, entry.name);
+    const owners = state.owners.map((owner) => owner.id);
     let category = state.category && list.some((channel) => channel.id === state.category) ? state.category : list.find((channel) => channel.type === CHANNEL_TYPES.GUILD_CATEGORY && channel.name.toLowerCase() === CATEGORY_NAME.toLowerCase())?.id ?? null;
     for (const bot of wanted) {
       const entry = this.state().channels[bot.id]; const slug = channelSlug(bot.name);
       try {
         if (entry) { if (entry.slug !== slug) { const renamed = await this.rest.request<Channel>('PATCH', `/channels/${entry.id}`, { name: slug }); this.set((now) => ({ ...now, channels: { ...now.channels, [bot.id]: { id: entry.id, name: renamed.name.slice(0, 100), slug } } })); } continue; }
-        if (!category) { const made = await this.rest.request<Channel>('POST', `/guilds/${guild.id}/channels`, { name: CATEGORY_NAME, type: CHANNEL_TYPES.GUILD_CATEGORY }); category = made.id; list.push(made); }
+        if (!category) { const made = await this.rest.request<Channel>('POST', `/guilds/${guild.id}/channels`, { name: CATEGORY_NAME, type: CHANNEL_TYPES.GUILD_CATEGORY, permission_overwrites: this.overwrites(guild.id, owners) }); category = made.id; list.push(made); const id = made.id; this.set((now) => ({ ...now, access: { ...now.access, [id]: owners } })); }
         if (category !== this.state().category) { const id = category; this.set((now) => ({ ...now, category: id })); }
         const taken = Object.values(this.state().channels).map((item) => item.id); const kept = list.find((channel) => channel.type === CHANNEL_TYPES.GUILD_TEXT && channel.parent_id === category && channel.name === slug && !taken.includes(channel.id));
-        const channel = kept ?? await this.rest.request<Channel>('POST', `/guilds/${guild.id}/channels`, { name: slug, type: CHANNEL_TYPES.GUILD_TEXT, parent_id: category, topic: `${bot.name}: its alerts and results from Trace. Trace posts here; it does not read replies yet.` });
+        const channel = kept ?? await this.rest.request<Channel>('POST', `/guilds/${guild.id}/channels`, { name: slug, type: CHANNEL_TYPES.GUILD_TEXT, parent_id: category, topic: `${bot.name}: its alerts and results from Trace. Only the owners see this channel. Trace posts here; it does not read replies yet.`, permission_overwrites: this.overwrites(guild.id, owners) });
         if (!kept) list.push(channel);
-        this.set((now) => ({ ...now, channels: { ...now.channels, [bot.id]: { id: channel.id, name: channel.name.slice(0, 100), slug } } }));
-        if (!kept) await this.send(channel.id, `**${plain(bot.name)}** posts here: its alerts, and its results if you choose so in its settings in Trace. Trace does not read replies yet.`, false).catch(() => {});
-      } catch (error) {
-        this.refused(error); if (error instanceof DiscordError && error.status === 403) { this.warning = `Trace’s bot may not make or rename channels in ${guild.name}. Invite it again with the link in Settings → Discord (it asks for Manage Channels), then choose Try again.`; break; }
-      }
+        this.set((now) => ({ ...now, channels: { ...now.channels, [bot.id]: { id: channel.id, name: channel.name.slice(0, 100), slug } }, ...(kept ? {} : { access: { ...now.access, [channel.id]: owners } }) }));
+        if (!kept) await this.send(channel.id, `**${plain(bot.name)}** posts here: its alerts, and its results if you choose so in its settings in Trace. Only the owners see this channel. Trace does not read replies yet.`, false).catch(() => {});
+      } catch (error) { this.refused(error); if (this.cannot(error, guild.name)) break; }
     }
+    await this.syncAccess(guild);
     this.host.changed();
+  }
+  /** Each private channel's overwrites as the owners are now: a channel not private yet (taken up, or made before) is made private. */
+  private async syncAccess(guild: { id: string; name: string }) {
+    const state = this.state(); const owners = state.owners.map((owner) => owner.id);
+    const managed = [state.category, ...Object.values(state.channels).map((entry) => entry.id)].filter((id): id is string => Boolean(id));
+    for (const channelId of managed) {
+      const had = this.state().access[channelId];
+      try {
+        const add = had ? owners.filter((id) => !had.includes(id)) : null; const drop = had ? had.filter((id) => !owners.includes(id)) : [];
+        if (!had) for (const overwrite of this.overwrites(guild.id, owners)) await this.rest.request('PUT', `/channels/${channelId}/permissions/${overwrite.id}`, { type: overwrite.type, allow: overwrite.allow, deny: overwrite.deny });
+        for (const id of add ?? []) await this.rest.request('PUT', `/channels/${channelId}/permissions/${id}`, { type: 1, allow: MEMBER_ALLOW, deny: '0' });
+        for (const id of drop) await this.rest.request('DELETE', `/channels/${channelId}/permissions/${id}`).catch((error: unknown) => { if (!(error instanceof DiscordError && error.status === 404)) throw error; });
+        if (!had || add?.length || drop.length) this.set((now) => ({ ...now, access: { ...now.access, [channelId]: owners } }));
+      } catch (error) { this.refused(error); if (this.cannot(error, guild.name, 'Manage Roles, to keep the bots’ channels private as owners change')) return; }
+    }
+  }
+  /** A 403: the warning says which permission to check, and the desktop says it once. Whether it was one. */
+  private cannot(error: unknown, server: string, what = 'Manage Channels') {
+    if (!forbidden(error)) return false;
+    this.warning = `Trace can’t make or change the bots’ channels in ${server}: check the bot’s permissions there (it needs ${what}). Invite it again with the link in Settings → Discord, then choose Try again.`;
+    this.tell(`sync:${what}`, 'Trace can’t change its Discord channels', this.warning); return true;
   }
 
   // ---- Posting ----
@@ -246,26 +359,38 @@ export class DiscordService {
     const { messages, file } = discordMessages(text); const flags = MESSAGE_FLAGS.SUPPRESS_EMBEDS | (silent ? MESSAGE_FLAGS.SUPPRESS_NOTIFICATIONS : 0);
     for (const [index, content] of messages.entries()) {
       const body = { content, allowed_mentions: { parse: [] }, flags };
-      if (file && index === messages.length - 1) { const form = new FormData(); form.set('payload_json', JSON.stringify({ ...body, attachments: [{ id: 0, filename: 'result.md' }] })); form.set('files[0]', new Blob([file], { type: 'text/markdown' }), 'result.md'); await this.rest.request('POST', `/channels/${channelId}/messages`, form); }
-      else await this.rest.request('POST', `/channels/${channelId}/messages`, body);
+      try {
+        if (file && index === messages.length - 1) { const form = new FormData(); form.set('payload_json', JSON.stringify({ ...body, attachments: [{ id: 0, filename: 'result.md' }] })); form.set('files[0]', new Blob([file], { type: 'text/markdown' }), 'result.md'); await this.rest.request('POST', `/channels/${channelId}/messages`, form); }
+        else await this.rest.request('POST', `/channels/${channelId}/messages`, body);
+      } catch (error) { throw new PostError(error, index, messages.length); }
     }
   }
   /**
-   * Posts to a bot's channel when its Post to Discord is on and its channel is made; quiet hours make it silent (no push
-   * or sound) rather than held. One post at a time per bot, so a long one's parts stay together; at most 30 an hour per
-   * bot. Whether it was posted. Never throws.
+   * Posts to a bot's channel when its Post to Discord is on, its channel is made and an owner is paired; quiet hours make it
+   * silent (no push or sound) rather than held. One post at a time per bot, so a long one's parts stay together; at most 30
+   * an hour per bot. Whether it was posted. Never throws.
    */
   private post(botId: string, text: string, silent: boolean): Promise<boolean> {
     const lane = this.lanes.get(botId) ?? Promise.resolve(); const next = lane.then(() => this.postNow(botId, text, silent), () => this.postNow(botId, text, silent)); this.lanes.set(botId, next.catch(() => false)); return next;
   }
   private async postNow(botId: string, text: string, silent: boolean): Promise<boolean> {
-    if (!this.token || this.rest.halted || !text.trim()) return false; const entry = this.state().channels[botId]; if (!entry) return false;
+    if (!this.token || this.rest.halted || !text.trim()) return false; const state = this.state(); const entry = state.channels[botId]; if (!entry || !state.owners.length) return false;
     const hour = Math.floor(this.now().getTime() / 3_600_000); if (hour !== this.hour.start) this.hour = { start: hour, counts: new Map(), over: new Set() };
     const count = this.hour.counts.get(botId) ?? 0;
     if (count >= POSTS_PER_HOUR) { if (!this.hour.over.has(botId)) { this.hour.over.add(botId); await this.send(entry.id, 'More this hour is on the Bots page in Trace.', true).catch(() => {}); } return false; }
     this.hour.counts.set(botId, count + 1);
-    try { await this.send(entry.id, text, silent); return true; }
-    catch (error) { if (error instanceof DiscordError && error.status === 404 && error.code === 10003) this.channelGone(botId, entry.name); else this.refused(error); return false; }
+    try { await this.send(entry.id, text, silent); this.told.delete(`post:${botId}`); this.told.delete(`forbidden:${entry.id}`); return true; }
+    catch (error) {
+      const cause = error instanceof PostError ? error.cause : error; const sent = error instanceof PostError ? error.sent : 0; const total = error instanceof PostError ? error.total : 1;
+      if (cause instanceof DiscordError && cause.status === 404 && cause.code === 10003) { this.channelGone(botId, entry.name); return false; }
+      this.refused(cause); if (cause instanceof DiscordError && cause.status === 401) return false;
+      const bot = this.host.bots().find((item) => item.id === botId)?.name ?? 'A bot';
+      // Recorded where Settings shows it, and told once until a post to that channel goes through again.
+      this.warning = forbidden(cause) ? `Trace can’t post in #${entry.name}: check the bot’s permissions there (View Channel and Send Messages).`
+        : `${bot}’s post to #${entry.name} ${sent ? `was cut short: ${sent} of its ${total} messages went` : 'did not go'} (${cause instanceof Error ? cause.message.replace(/\.$/, '') : 'Discord did not take it'}).`;
+      this.tell(forbidden(cause) ? `forbidden:${entry.id}` : `post:${botId}`, forbidden(cause) ? `Trace can’t post in #${entry.name}` : `${bot}: a Discord post did not go`, this.warning); this.host.changed();
+      return false;
+    }
   }
   /** A 401 on any request: the token was revoked or reset; Trace stops and says to replace it. */
   private refused(error: unknown) { if (error instanceof DiscordError && error.status === 401 && this.phase !== 'stopped') { this.stopWith(error.message); this.host.notify('Discord stopped', error.message); } }
@@ -290,13 +415,16 @@ export class DiscordService {
   // ---- The window ----
   view(): DiscordView {
     const state = this.state(); const hasToken = Boolean(this.token) || this.store.hasToken(); const pairing = this.livePairing();
-    const shown = !hasToken ? 'off' : this.phase === 'stopped' ? 'stopped' : this.phase === 'off' || this.phase === 'connecting' ? 'connecting' : this.phase === 'away' ? 'away' : !state.guild ? 'invite' : !state.owners.length ? 'pairing' : 'connected';
+    const several = !state.guild && this.candidates.length > 1;
+    const shown = !hasToken ? 'off' : this.phase === 'stopped' ? 'stopped' : this.phase === 'off' || this.phase === 'connecting' ? 'connecting' : this.phase === 'away' ? 'away' : !state.guild ? several ? 'pairing' : 'invite' : !state.owners.length ? 'pairing' : 'connected';
+    const warning = !hasToken ? null : this.unreadable ? 'Trace can’t read discord.json, so it uses nothing from it and writes nothing over it: the server, owners and channels are not known. Disconnect, then connect again, to start afresh.'
+      : several ? `The bot is in ${this.candidates.length} servers (${this.candidates.map((item) => item.name).join(', ')}). Type the code in the one Trace should use; Trace then leaves the others.` : this.warning;
     const bots = this.host.bots();
-    return { state: shown, problem: this.phase === 'stopped' || this.phase === 'away' ? this.problem : null, warning: hasToken ? this.warning : null, encryption: this.store.canEncrypt,
-      bot: hasToken ? state.bot : null, invite: hasToken && state.appId ? inviteUrl(state.appId) : null, server: hasToken ? state.guild : null, owners: hasToken ? state.owners : [],
+    return { state: shown, problem: this.phase === 'stopped' || this.phase === 'away' ? this.problem : null, warning, encryption: this.store.canEncrypt,
+      bot: hasToken ? state.bot : null, invite: hasToken && state.appId ? inviteUrl(state.appId) : null, server: hasToken ? state.guild : null, servers: hasToken && several ? this.candidates.map((item) => ({ id: item.id, name: item.name })) : [], owners: hasToken ? state.owners : [],
       pairing: pairing ? { code: pairing.code, expiresAt: new Date(pairing.expiresAt).toISOString(), triesLeft: pairing.tries } : null,
       channels: bots.filter((bot) => bot.discord || state.notes[bot.id]).map((bot) => ({ botId: bot.id, bot: bot.name, channel: bot.discord ? state.channels[bot.id]?.name ?? null : null, note: state.notes[bot.id] ?? null })),
-      ignored: state.ignored, ownerMessages: state.ownerMessages };
+      ignored: state.ignored + this.counted.ignored, ownerMessages: state.ownerMessages + this.counted.owner };
   }
   async execute(input: unknown): Promise<DiscordView & { test?: { ok: boolean; text: string } }> {
     const request = requestSchema.parse(input);
@@ -306,24 +434,28 @@ export class DiscordService {
     if (!this.token && request.action !== 'discord-disconnect') throw new HubError('DISCORD_OFF', 'Connect Discord first.');
     if (request.action === 'discord-invite') { const invite = this.view().invite; if (!invite) throw new HubError('DISCORD_OFF', 'Connect Discord first.'); await this.host.open(invite); return this.view(); }
     if (request.action === 'discord-pair') {
-      const state = this.state(); if (!state.guild) throw new HubError('DISCORD_SERVER', 'Add the bot to your server first, with the invite link.');
+      // A code is read only from the Gateway: while it is stopped, no message could pair.
+      if (this.phase === 'stopped') throw new HubError('DISCORD_STOPPED', `Discord is stopped${this.problem ? `: ${this.problem}` : '.'} Choose Try again first.`);
+      const state = this.state(); if (!state.guild && !this.candidates.length) throw new HubError('DISCORD_SERVER', 'Add the bot to your server first, with the invite link.');
       if (state.owners.length >= MAX_OWNERS) throw new HubError('DISCORD_OWNERS', `A server has at most ${MAX_OWNERS} owners. Remove one first.`);
-      this.newPairing(); this.warning = null; this.host.changed(); return this.view();
+      this.newPairing(); if (!this.unreadable) this.warning = null; this.host.changed(); return this.view();
     }
     if (request.action === 'discord-pair-cancel') { this.pairing = null; this.host.changed(); return this.view(); }
-    if (request.action === 'discord-owner-remove') { this.store.update((state) => ({ ...state, owners: state.owners.filter((owner) => owner.id !== request.id) })); this.host.changed(); return this.view(); }
+    if (request.action === 'discord-owner-remove') { this.removeOwner(request.id); return this.view(); }
     if (request.action === 'discord-test') {
       const bot = this.host.bots().find((item) => item.id === request.botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
       const entry = this.state().channels[bot.id]; if (!bot.discord || !entry) return { ...this.view(), test: { ok: false, text: `Not sent: ${bot.name} has no channel yet. Turn on Post to Discord in its settings, and wait until its channel is made.` } };
+      if (!this.state().owners.length) return { ...this.view(), test: { ok: false, text: 'Not sent: no owner is paired, so Trace posts nothing. Make a pairing code first.' } };
       const last = this.tests.get(bot.id) ?? 0; if (this.now().getTime() - last < TEST_GAP_MS) return { ...this.view(), test: { ok: false, text: 'Not sent: wait a few seconds before the next test.' } }; this.tests.set(bot.id, this.now().getTime());
       const sent = await this.post(bot.id, `A test from Trace: **${plain(bot.name)}**’s alerts and results come to this channel.`, false);
-      return { ...this.view(), test: sent ? { ok: true, text: `Sent to #${entry.name}.` } : { ok: false, text: `Not sent: ${this.rest.halted ?? 'Discord did not take it. Check Settings → Discord.'}` } };
+      return { ...this.view(), test: sent ? { ok: true, text: `Sent to #${entry.name}.` } : { ok: false, text: `Not sent: ${this.rest.halted ?? this.warning ?? 'Discord did not take it. Check Settings → Discord.'}` } };
     }
-    if (request.action === 'discord-retry') { this.rest.reset(); this.warning = null; this.gateway?.stop(); void this.connect().catch(() => {}); return this.view(); }
-    // Disconnect: the connection ends, and the token and everything else Trace kept of Discord go. The bot stays in the
-    // server until it is removed there; connecting again takes up the same server and its channels.
-    this.close(); this.token = null; this.pairing = null; this.phase = 'off'; this.problem = null; this.warning = null; this.gatewayUrl = null; this.rest.reset();
-    this.store.clear(); this.host.changed(); return this.view();
+    if (request.action === 'discord-retry') { this.close(); this.rest.reset(); this.warning = null; this.told.clear(); void this.connect().catch(() => {}); return this.view(); }
+    // Disconnect: the connection ends, and the token and everything else Trace kept of Discord go (the day's count of
+    // connections stays: Discord's own does). The bot stays in the server until it is removed there; connecting again takes
+    // up the same server and its channels.
+    this.close(); this.counted = { ignored: 0, owner: 0 }; this.token = null; this.pairing = null; this.phase = 'off'; this.problem = null; this.warning = null; this.gatewayUrl = null; this.candidates = []; this.expected = null; this.told.clear(); this.rest.reset();
+    this.store.clear(); this.unreadable = false; this.host.changed(); return this.view();
   }
   /**
    * A new token: its shape, then Discord's answer (GET /users/@me, a bot; GET /applications/@me, Public Bot off). Only then
@@ -340,8 +472,8 @@ export class DiscordService {
     if (!user.bot) throw new HubError('DISCORD_TOKEN', 'That token is not a bot’s. Copy it from your app’s Bot page (Reset Token, then Copy).');
     if (app.bot_public) throw new HubError('DISCORD_PUBLIC', 'Public Bot is on, so anyone with the link could add this bot to their own server. In the Developer Portal, open your Trace app → Bot, turn Public Bot off and save, then choose Check and save again.');
     const before = this.state(); this.store.setToken(token);
-    this.set((state) => before.appId && before.appId !== app.id ? { ...EMPTY_STATE(), identify: state.identify, appId: app.id, bot: { id: user.id, name: user.username.slice(0, 100) } } : { ...state, appId: app.id, bot: { id: user.id, name: user.username.slice(0, 100) } });
-    this.close(); this.token = token; this.rest.reset(); this.pairing = null; this.warning = this.contentWarning(app.flags);
+    this.set((state) => before.appId && before.appId !== app.id ? { ...EMPTY_STATE(), appId: app.id, bot: { id: user.id, name: user.username.slice(0, 100) } } : { ...state, appId: app.id, bot: { id: user.id, name: user.username.slice(0, 100) } });
+    this.close(); this.token = token; this.rest.reset(); this.pairing = null; this.candidates = []; this.told.clear(); this.warning = this.contentWarning(app.flags);
     void this.connect().catch(() => {});
   }
 }

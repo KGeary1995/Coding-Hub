@@ -10,25 +10,30 @@ import { load, save } from '../../workbench/local-store';
 /**
  * What Trace keeps of Discord (docs/bots.md, section 18), in two files beside bots.json: `discord-secret.json`, the bot
  * token only as the system encrypts it (safeStorage: DPAPI, the Keychain), and `discord.json`, the rest (the app and bot,
- * the server it is locked to, its category and each bot's channel, the owners, the day's Gateway sessions and counts of
- * messages Trace did not act on). Neither is in backups (their list names neither), device sync (it syncs none of the
- * bots' files) or the phone's data; the token is never sent to the window, never logged, never written plain.
+ * the server it is locked to, its category and each bot's channel, which owners each private channel lets in, the owners,
+ * and counts of messages Trace did not act on), and `discord-identify.json`, the day's Gateway sessions, which Disconnect
+ * keeps (Discord counts a token's IDENTIFY calls per day, whatever Trace forgets). None is in backups (their list names
+ * none), device sync (it syncs none of the bots' files) or the phone's data; the token is never sent to the window, never
+ * logged, never written plain.
  */
-export const STATE_FILE = 'discord.json'; export const SECRET_FILE = 'discord-secret.json';
+export const STATE_FILE = 'discord.json'; export const SECRET_FILE = 'discord-secret.json'; export const IDENTIFY_FILE = 'discord-identify.json';
 const id = z.string().regex(SNOWFLAKE); const name = z.string().max(100);
+/** Nested objects drop keys a later Trace adds, as the file itself does, rather than making it unreadable. */
 const stateSchema = z.object({
-  appId: id.nullable(), bot: z.object({ id, name }).strict().nullable(), guild: z.object({ id, name }).strict().nullable(), category: id.nullable(),
+  appId: id.nullable(), bot: z.object({ id, name }).strip().nullable(), guild: z.object({ id, name }).strip().nullable(), category: id.nullable(),
   /** Each bot's channel: its id, its name as last seen, and the bot name it was made or last renamed for (a rename in Discord is kept). */
-  channels: z.record(z.uuid(), z.object({ id, name, slug: name }).strict()).refine((value) => Object.keys(value).length <= MAX_BOTS * 2, 'Too many channels.'),
+  channels: z.record(z.uuid(), z.object({ id, name, slug: name }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS * 2, 'Too many channels.'),
   /** Why a bot's Post to Discord was turned off by Trace (its channel was deleted), until it is turned on again. */
   notes: z.record(z.uuid(), z.string().max(300)).refine((value) => Object.keys(value).length <= MAX_BOTS * 2, 'Too many notes.'),
-  owners: z.array(z.object({ id, name }).strict()).max(MAX_OWNERS),
-  identify: z.object({ day: z.string().max(10), count: z.number().int().min(0) }).strict(),
+  owners: z.array(z.object({ id, name }).strip()).max(MAX_OWNERS),
+  /** Each private channel Trace made (the category and the bots' channels): the owners it lets in now. A channel not listed is not private yet. */
+  access: z.record(id, z.array(id).max(MAX_OWNERS)).refine((value) => Object.keys(value).length <= MAX_BOTS * 2 + 1, 'Too many channels.').default({}),
   ignored: z.number().int().min(0), ownerMessages: z.number().int().min(0),
 }).strip();
 export type DiscordState = z.infer<typeof stateSchema>;
 const secretSchema = z.object({ token: z.string().min(1).max(16384) }).strict();
-export const EMPTY_STATE = (): DiscordState => ({ appId: null, bot: null, guild: null, category: null, channels: {}, notes: {}, owners: [], identify: { day: '', count: 0 }, ignored: 0, ownerMessages: 0 });
+const identifySchema = z.object({ day: z.string().max(10), count: z.number().int().min(0) }).strip();
+export const EMPTY_STATE = (): DiscordState => ({ appId: null, bot: null, guild: null, category: null, channels: {}, notes: {}, owners: [], access: {}, ignored: 0, ownerMessages: 0 });
 
 export class DiscordStore {
   constructor(private root: string, private cipher?: SecretCipher) {}
@@ -36,6 +41,9 @@ export class DiscordStore {
   state(): DiscordState { return load(this.root, STATE_FILE, stateSchema, EMPTY_STATE()); }
   /** A change to the state, read fresh and written whole (a temp file renamed). */
   update(change: (state: DiscordState) => DiscordState): DiscordState { const next = stateSchema.parse(change(this.state())); save(this.root, STATE_FILE, next); return next; }
+  /** The day's Gateway sessions; an unreadable file counts as the limit reached (Discord's own count cannot be read either). */
+  identify(): { day: string; count: number } | null { try { return load(this.root, IDENTIFY_FILE, identifySchema, { day: '', count: 0 }); } catch { return null; } }
+  setIdentify(value: { day: string; count: number }) { save(this.root, IDENTIFY_FILE, value); }
   get canEncrypt() { return Boolean(this.cipher?.available()); }
   hasToken(): boolean { try { return Boolean(load(this.root, SECRET_FILE, secretSchema.nullable(), null)); } catch { return true; } }
   /** The token, decrypted, or null: none saved, or it cannot be decrypted here (`lost`). */
@@ -48,6 +56,6 @@ export class DiscordStore {
     if (!this.cipher?.available()) throw new HubError('DISCORD_SECRET', 'This computer cannot encrypt secrets (its keychain or credential store is not available), so Trace cannot keep a Discord bot token here.');
     save(this.root, SECRET_FILE, { token: this.cipher.encrypt(token) });
   }
-  /** Disconnect: both files go. */
+  /** Disconnect: the token and the state go; the day's Gateway count stays. */
   clear() { for (const file of [SECRET_FILE, STATE_FILE]) fs.rmSync(path.join(this.root, file), { force: true }); }
 }

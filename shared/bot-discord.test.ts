@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { channelSlug, codesIn, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, inviteUrl, MESSAGE_FLAGS, PERMISSIONS, splitMessage, TOKEN_SHAPE } from './bot-discord';
+import { channelSlug, codesIn, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, gatewayAllowed, inviteUrl, MEMBER_ALLOW, MESSAGE_FLAGS, PERMISSIONS, splitMessage, TOKEN_SHAPE } from './bot-discord';
 
 describe('Discord numbers', () => {
   it('asks for the four intents and the eight permissions, as Discord numbers them', () => {
-    // GUILDS 1<<0, GUILD_MESSAGES 1<<9, DIRECT_MESSAGES 1<<12, MESSAGE_CONTENT 1<<15.
-    expect(DISCORD_INTENTS).toBe(1 + 512 + 4096 + 32768); expect(DISCORD_INTENTS).toBe(37377);
+    // GUILDS 1<<0, GUILD_MESSAGES 1<<9, MESSAGE_CONTENT 1<<15 (no DIRECT_MESSAGES: nothing sent to the bot directly is used).
+    expect(DISCORD_INTENTS).toBe(1 + 512 + 32768); expect(DISCORD_INTENTS).toBe(33281); expect(DISCORD_INTENTS & (1 << 12)).toBe(0);
     // MANAGE_CHANNELS 16, VIEW_CHANNEL 1024, SEND_MESSAGES 2048, MANAGE_MESSAGES 8192, EMBED_LINKS 16384, ATTACH_FILES 32768,
-    // READ_MESSAGE_HISTORY 65536, MANAGE_WEBHOOKS 536870912.
-    expect(Object.values(PERMISSIONS)).toEqual([16, 1024, 2048, 8192, 16384, 32768, 65536, 536870912]);
-    expect(DISCORD_PERMISSIONS).toBe('536996880');
+    // READ_MESSAGE_HISTORY 65536, MANAGE_ROLES 268435456 (to change a private channel's overwrites), MANAGE_WEBHOOKS 536870912.
+    expect(Object.values(PERMISSIONS)).toEqual([16, 1024, 2048, 8192, 16384, 32768, 65536, 268435456, 536870912]);
+    expect(DISCORD_PERMISSIONS).toBe('805432336'); expect(MEMBER_ALLOW).toBe(String(1024 + 2048 + 65536));
     // The same as a big integer, the way Discord says to read them, with no bit counted twice.
     expect(Object.values(PERMISSIONS).reduce((all, bit) => all | BigInt(bit), 0n).toString()).toBe(DISCORD_PERMISSIONS);
     expect(MESSAGE_FLAGS).toEqual({ SUPPRESS_EMBEDS: 4, SUPPRESS_NOTIFICATIONS: 4096 });
@@ -17,7 +17,7 @@ describe('Discord numbers', () => {
   it('builds the invite link with the app id, the bot scope and the permissions', () => {
     const url = new URL(inviteUrl('1098765432109876543'));
     expect(url.origin + url.pathname).toBe('https://discord.com/oauth2/authorize');
-    expect(Object.fromEntries(url.searchParams)).toEqual({ client_id: '1098765432109876543', scope: 'bot', permissions: '536996880' });
+    expect(Object.fromEntries(url.searchParams)).toEqual({ client_id: '1098765432109876543', scope: 'bot', permissions: '805432336' });
   });
 
   it('names channels as Discord shows them, and checks a token’s shape only', () => {
@@ -25,6 +25,10 @@ describe('Discord numbers', () => {
     expect(TOKEN_SHAPE.test('MTA5ODc2NTQzMjEwOTg3NjU0MzIx' + '.GaBcDe.' + 'abcdefghijklmnopqrstuvwxyz0123456789AB')).toBe(true);
     for (const text of ['', 'not a token', 'https://discord.com/api/webhooks/1/abc', 'a.b.c']) expect(TOKEN_SHAPE.test(text)).toBe(false);
     expect(codesIn('code 123456, not 1234567 or 12345; again 654321')).toEqual(['123456', '654321']);
+    // Gateway addresses: wss on discord.gg only, unless a stand-in on 127.0.0.1 is allowed.
+    for (const url of ['wss://gateway.discord.gg', 'wss://gateway-us-east1-b.discord.gg', 'wss://discord.gg/']) expect(gatewayAllowed(url)).toBe(true);
+    for (const url of ['ws://gateway.discord.gg', 'wss://evil.example', 'wss://discord.gg.evil.example', 'wss://notdiscord.gg', 'wss://u:p@gateway.discord.gg', 'ws://127.0.0.1:1', 'not a url']) expect(gatewayAllowed(url)).toBe(false);
+    expect(gatewayAllowed('ws://127.0.0.1:4000', true)).toBe(true); expect(gatewayAllowed('ws://localhost:4000', true)).toBe(false);
   });
 });
 
@@ -64,5 +68,27 @@ describe('splitting a post into messages', () => {
     const text = Array.from({ length: 2000 }, (_, i) => `Line ${i}`).join('\n'); const out = discordMessages(text);
     expect(out.messages).toHaveLength(3); expect(out.file).toBe(text); expect(out.messages[2]).toMatch(/attached file/);
     expect(discordMessages('Short.')).toEqual({ messages: ['Short.'] });
+  });
+});
+
+describe('splitting never passes the limit', () => {
+  it('a space at exactly index 2,000 does not make a 2,001-character part', () => {
+    const text = 'a'.repeat(2000) + ' ' + 'b'.repeat(500); const parts = splitMessage(text);
+    expect(parts.every((part) => part.length <= DISCORD_MAX)).toBe(true); expect(parts.join('')).toBe(text);
+    const late = 'a'.repeat(1500) + ' ' + 'c'.repeat(499) + ' ' + 'd'.repeat(300); expect(splitMessage(late).every((part) => part.length <= DISCORD_MAX)).toBe(true);
+  });
+
+  it('fuzz: random words, long runs, fences, emoji and newlines stay within the limit and lose nothing outside fences', () => {
+    // A fixed seed, so a failure can be run again.
+    let seed = 20261209; const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const pieces = [' ', ' ', '\n', 'word', 'x'.repeat(37), '😀', '```ts', '```', '~~~', 'é', 'line of text', ' '.repeat(3)];
+    for (let round = 0; round < 400; round++) {
+      const max = [2000, 2000, 120, 61, 40][round % 5]; let text = '';
+      while (text.length < max * (1 + random() * 4)) { const piece = pieces[Math.floor(random() * pieces.length)]; text += random() < 0.05 ? 'z'.repeat(Math.floor(random() * max * 1.5)) : piece; }
+      const parts = splitMessage(text, max);
+      for (const part of parts) { expect(part.length).toBeLessThanOrEqual(max); expect(/^[\uDC00-\uDFFF]/.test(part) || /[\uD800-\uDBFF]$/.test(part)).toBe(false); }
+      // With no fence, the parts are the text again (cuts at line ends drop only that newline).
+      if (!/```|~~~/.test(text)) expect(parts.join('').replace(/\n/g, '')).toBe(text.replace(/\n/g, '').replace(/^\s*$/, ''));
+    }
   });
 });

@@ -7,13 +7,22 @@
 export const DISCORD_API = 'https://discord.com/api/v10';
 export const GATEWAY_VERSION = 10;
 export const DEVELOPER_PORTAL = 'https://discord.com/developers/applications';
-/** Gateway intents (Gateway → List of Intents): MESSAGE_CONTENT is privileged, so the app's Message Content Intent must be on. */
-export const INTENTS = { GUILDS: 1 << 0, GUILD_MESSAGES: 1 << 9, DIRECT_MESSAGES: 1 << 12, MESSAGE_CONTENT: 1 << 15 } as const;
-/** GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT = 37377. */
-export const DISCORD_INTENTS = INTENTS.GUILDS | INTENTS.GUILD_MESSAGES | INTENTS.DIRECT_MESSAGES | INTENTS.MESSAGE_CONTENT;
-/** The permissions the invite asks for (Permissions → Bitwise Permission Flags); every one is below 2^31, so plain numbers add up exactly. */
-export const PERMISSIONS = { MANAGE_CHANNELS: 1 << 4, VIEW_CHANNEL: 1 << 10, SEND_MESSAGES: 1 << 11, MANAGE_MESSAGES: 1 << 13, EMBED_LINKS: 1 << 14, ATTACH_FILES: 1 << 15, READ_MESSAGE_HISTORY: 1 << 16, MANAGE_WEBHOOKS: 1 << 29 } as const;
-/** 536996880: what the invite link asks for, as Discord serialises permissions (a string). */
+/**
+ * Gateway intents (Gateway → List of Intents): MESSAGE_CONTENT is privileged, so the app's Message Content Intent must be
+ * on. No DIRECT_MESSAGES: Trace acts on nothing sent to the bot directly, so it does not ask for them.
+ */
+export const INTENTS = { GUILDS: 1 << 0, GUILD_MESSAGES: 1 << 9, MESSAGE_CONTENT: 1 << 15 } as const;
+/** GUILDS | GUILD_MESSAGES | MESSAGE_CONTENT = 33281. */
+export const DISCORD_INTENTS = INTENTS.GUILDS | INTENTS.GUILD_MESSAGES | INTENTS.MESSAGE_CONTENT;
+/**
+ * The permissions the invite asks for (Permissions → Bitwise Permission Flags); every one is below 2^31, so plain numbers add
+ * up exactly. Manage Roles because the channels are private: Manage Channels lets Trace make a channel with its permission
+ * overwrites, but changing them afterwards (an owner added or removed: Edit and Delete Channel Permission) needs Manage Roles.
+ */
+export const PERMISSIONS = { MANAGE_CHANNELS: 1 << 4, VIEW_CHANNEL: 1 << 10, SEND_MESSAGES: 1 << 11, MANAGE_MESSAGES: 1 << 13, EMBED_LINKS: 1 << 14, ATTACH_FILES: 1 << 15, READ_MESSAGE_HISTORY: 1 << 16, MANAGE_ROLES: 1 << 28, MANAGE_WEBHOOKS: 1 << 29 } as const;
+/** What the bot and each owner are allowed in a private channel; @everyone is denied View Channel. */
+export const MEMBER_ALLOW = String(PERMISSIONS.VIEW_CHANNEL + PERMISSIONS.SEND_MESSAGES + PERMISSIONS.READ_MESSAGE_HISTORY);
+/** 805432336: what the invite link asks for, as Discord serialises permissions (a string). */
 export const DISCORD_PERMISSIONS = String(Object.values(PERMISSIONS).reduce((sum, bit) => sum + bit, 0));
 /** Message flags a new message may carry (Message → Message Flags). */
 export const MESSAGE_FLAGS = { SUPPRESS_EMBEDS: 1 << 2, SUPPRESS_NOTIFICATIONS: 1 << 12 } as const;
@@ -34,6 +43,15 @@ export const PAIRING_MS = 10 * 60_000; export const PAIRING_TRIES = 5; export co
 /** The category Trace makes for its channels. */
 export const CATEGORY_NAME = 'Trace';
 
+/**
+ * A Gateway address Trace connects to: wss on discord.gg or a subdomain (gateway.discord.gg, and the resume addresses READY
+ * gives, such as gateway-us-east1-b.discord.gg). `local`: a stand-in Discord at ws://127.0.0.1 too (tests, screenshots).
+ */
+export function gatewayAllowed(value: string, local = false): boolean {
+  let url: URL; try { url = new URL(value); } catch { return false; }
+  if (local && url.protocol === 'ws:' && url.hostname === '127.0.0.1') return true;
+  return url.protocol === 'wss:' && (url.hostname === 'discord.gg' || url.hostname.endsWith('.discord.gg')) && !url.username && !url.password;
+}
 /** The link that adds the bot to a server with the permissions above (OAuth2 → Bot Authorization Flow). */
 export function inviteUrl(appId: string): string {
   const url = new URL('https://discord.com/oauth2/authorize'); url.searchParams.set('client_id', appId); url.searchParams.set('scope', 'bot'); url.searchParams.set('permissions', DISCORD_PERMISSIONS);
@@ -50,7 +68,8 @@ const FENCE = /^\s*(`{3,}|~{3,})/;
 const safeCut = (text: string, at: number) => at > 0 && at < text.length && /[\uDC00-\uDFFF]/.test(text[at]) ? at - 1 : at;
 /** Where a too-long line is cut: the last space in its second half if there is one, else at the limit. */
 function cutAt(line: string, room: number): number {
-  const space = line.lastIndexOf(' ', room); return safeCut(line, space > room / 2 ? space + 1 : room);
+  // The space is kept on the piece, so it may stand at room - 1 at most (one at room itself made a piece of room + 1).
+  const space = line.lastIndexOf(' ', room - 1); return safeCut(line, space > room / 2 ? space + 1 : room);
 }
 /**
  * Text cut into Discord messages of at most `max` characters: at line ends where it can, a line longer than a message at a
@@ -98,6 +117,8 @@ export interface DiscordView {
   /** Whether this computer can encrypt the token (none: it cannot be saved here). */
   encryption: boolean;
   bot: { id: string; name: string } | null; invite: string | null; server: { id: string; name: string } | null;
+  /** The servers the bot is in while none is chosen and there are several: the owner's pairing code chooses one. */
+  servers: { id: string; name: string }[];
   owners: { id: string; name: string }[];
   /** A pairing code waiting to be typed in the server, until it expires, is used, or 5 wrong codes cancel it. */
   pairing: { code: string; expiresAt: string; triesLeft: number } | null;

@@ -6,7 +6,7 @@ import type { DiscordBotSettings } from '../../../../shared/bot-discord';
 import { allowed } from '../../workbench/backups';
 import { FakeDiscord, snowflake } from './discord.fixture';
 import { DiscordService, IDENTIFY_PER_DAY, POSTS_PER_HOUR, type DiscordHost } from './service';
-import { SECRET_FILE, STATE_FILE } from './store';
+import { IDENTIFY_FILE, SECRET_FILE, STATE_FILE } from './store';
 
 const TOKEN = 'MTA5ODc2NTQzMjEwOTg3NjU0MzIx' + '.GaBcDe.' + 'abcdefghijklmnopqrstuvwxyz0123456789AB';
 const OPS = '11111111-1111-4111-8111-111111111111'; const REVIEWER = '22222222-2222-4222-8222-222222222222';
@@ -20,6 +20,7 @@ let bots: { id: string; name: string; discord: DiscordBotSettings | null }[]; le
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-discord-')); fake = new FakeDiscord(TOKEN); const { api } = await fake.listen(); fake.heartbeatInterval = 60_000;
   bots = [{ id: OPS, name: 'Ops', discord: {} }, { id: REVIEWER, name: 'Reviewer', discord: null }]; notes = []; switchedOff = []; opened = []; now = new Date('2026-12-09T10:00:00Z');
+  fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make(api);
 });
 afterEach(async () => { service.close(); await fake.close(); fs.rmSync(root, { recursive: true, force: true }); });
@@ -47,7 +48,7 @@ describe('Discord: the token', () => {
     fake.app.bot_public = true; await expect(service.execute({ action: 'discord-connect', token: TOKEN })).rejects.toMatchObject({ code: 'DISCORD_PUBLIC' });
     expect(fs.existsSync(path.join(root, SECRET_FILE))).toBe(false);
     fake.app.bot_public = false; const view = await service.execute({ action: 'discord-connect', token: TOKEN });
-    expect(view.bot).toEqual({ id: fake.user.id, name: 'Trace' }); expect(view.invite).toBe('https://discord.com/oauth2/authorize?client_id=1098765432109876543&scope=bot&permissions=536996880');
+    expect(view.bot).toEqual({ id: fake.user.id, name: 'Trace' }); expect(view.invite).toBe('https://discord.com/oauth2/authorize?client_id=1098765432109876543&scope=bot&permissions=805432336');
   });
 
   it('keeps the token only encrypted, never in discord.json, the view, backups or the window', async () => {
@@ -66,7 +67,7 @@ describe('Discord: the token', () => {
   });
 
   it('stops before the day’s 100th Gateway session, across restarts', async () => {
-    fs.writeFileSync(path.join(root, STATE_FILE), JSON.stringify({ appId: null, bot: null, guild: null, category: null, channels: {}, notes: {}, owners: [], identify: { day: '2026-12-09', count: IDENTIFY_PER_DAY }, ignored: 0, ownerMessages: 0 }));
+    fs.writeFileSync(path.join(root, IDENTIFY_FILE), JSON.stringify({ day: '2026-12-09', count: IDENTIFY_PER_DAY }));
     await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().state === 'stopped');
     expect(service.view().problem).toMatch(/waits until tomorrow/); expect(fake.connections.every((connection) => !connection.received.some((payload) => payload.op === 2))).toBe(true);
   });
@@ -87,9 +88,13 @@ describe('Discord: the server and pairing', () => {
     expect(notes.some((note) => /left a server/.test(note.title) && /Someone else’s/.test(note.body))).toBe(true); expect(service.view().server?.id).toBe(GUILD);
   });
 
-  it('with several servers at once and none locked, keeps the one joined first', async () => {
+  it('with several servers at once and none locked, chooses none by itself: the one the code is typed in is kept, the other left', async () => {
     fake.guilds = [{ id: OTHER, name: 'Later', joined_at: '2026-12-09T09:00:00Z' }, { id: GUILD, name: 'First', joined_at: '2026-12-01T09:00:00Z' }];
-    await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().server?.id === GUILD); await until(() => fake.left.includes(OTHER));
+    await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().servers.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 300)); const view = service.view();
+    expect(view.server).toBeNull(); expect(view.state).toBe('pairing'); expect(view.warning).toMatch(/in 2 servers/); expect(fake.left).toEqual([]);
+    fake.say(PERSON, view.pairing!.code, '555555555555555555', OTHER); await until(() => service.view().server?.id === OTHER);
+    await until(() => fake.left.includes(GUILD)); expect(service.view().owners).toEqual([{ id: PERSON.id, name: 'Kim' }]); expect(service.view().pairing).toBeNull();
   });
 
   it('pairs the author of the code, deletes the code message and answers once; owners are removable', async () => {
@@ -177,5 +182,94 @@ describe('Discord: channels and posting', () => {
     await paired(); fake.token = 'reset in the portal'; const asked = fake.requests.length;
     expect(await service.alert(OPS, 'R', 'x', false, false)).toBe(false); expect(service.view().state).toBe('stopped'); expect(service.view().problem).toMatch(/Replace it/);
     expect(await service.alert(OPS, 'R', 'y', false, false)).toBe(false); expect(fake.requests.length - asked).toBe(1);
+  });
+});
+
+describe('Discord: the review’s fixes', () => {
+  const VIEW = String(1 << 10); const ALLOW = String(1024 + 2048 + 65536);
+  const overwritesOf = (name: string) => (fake.channels.find((channel) => channel.name === name)?.permission_overwrites ?? []).map((item) => `${item.type}:${item.id}:${item.allow}:${item.deny}`).sort();
+  const api = () => `http://127.0.0.1:${(fake.server.address() as { port: number }).port}/api/v10`;
+
+  it('makes the category and each channel private: @everyone may not see them, the bot and the owners may', async () => {
+    await paired(); const expected = [`0:${GUILD}:0:${VIEW}`, `1:${fake.user.id}:${ALLOW}:0`, `1:${PERSON.id}:${ALLOW}:0`].sort();
+    expect(overwritesOf('Trace')).toEqual(expected); expect(overwritesOf('ops')).toEqual(expected);
+    // Made with their overwrites (Manage Channels), so no PUT was needed for them.
+    expect(fake.requests.filter((request) => request.method === 'PUT')).toHaveLength(0);
+  });
+
+  it('keeps the owners’ access in step: a second owner is let in, a removed one shut out, and a channel taken up is made private', async () => {
+    await paired(); const second = { id: '700000000000000003', username: 'sam', global_name: 'Sam' }; fake.members.set(second.id, second);
+    const code = (await service.execute({ action: 'discord-pair' })).pairing!.code; fake.say(second, code, '555555555555555555', GUILD);
+    await until(() => service.view().owners.length === 2); await service.settled(); await until(() => overwritesOf('ops').some((item) => item.includes(second.id)));
+    expect(overwritesOf('Trace').some((item) => item.includes(second.id))).toBe(true);
+    await service.execute({ action: 'discord-owner-remove', id: second.id }); await service.settled(); await until(() => !overwritesOf('ops').some((item) => item.includes(second.id)));
+    expect(overwritesOf('Trace').some((item) => item.includes(second.id))).toBe(false);
+    // A channel already there under Trace (from before) is taken up and made private.
+    const category = fake.channels.find((channel) => channel.type === 4)!; fake.channels.push({ id: snowflake(), name: 'reviewer', type: 0, parent_id: category.id, guild_id: GUILD, permission_overwrites: [] });
+    bots = bots.map((bot) => bot.id === REVIEWER ? { ...bot, discord: {} } : bot); service.botsChanged(); await service.settled(); await until(() => overwritesOf('reviewer').length === 3);
+    expect(overwritesOf('reviewer')).toContain(`0:${GUILD}:0:${VIEW}`);
+  });
+
+  it('removing the last owner stops posting, with a note; an owner who left the server is removed and shut out; names follow', async () => {
+    fake.members.set(PERSON.id, { username: 'kim', global_name: 'Kim', nick: 'Kim (work)' }); service.close(); service = make(api(), { ownersMs: 100 });
+    await paired(); await until(() => service.view().owners[0]?.name === 'Kim (work)');
+    fake.members.delete(PERSON.id); await until(() => service.view().owners.length === 0);
+    expect(notes.some((note) => /no longer in Kim’s server/.test(note.body))).toBe(true); expect(service.view().warning).toMatch(/No owner is paired now/);
+    await service.settled(); await until(() => !overwritesOf('ops').some((item) => item.includes(PERSON.id)));
+    const posted = fake.messages.length; expect(await service.alert(OPS, 'R', 'x', false, false)).toBe(false); expect(fake.messages.length).toBe(posted);
+  });
+
+  it('a message with several six-digit numbers is one wrong try, never a match; webhook messages are ignored', async () => {
+    await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().state === 'invite');
+    fake.join({ id: GUILD, name: 'Kim’s server' }); await until(() => Boolean(service.view().pairing)); const code = service.view().pairing!.code;
+    const packed = Array.from({ length: 50 }, (_, i) => String((Number(code) + i) % 1_000_000).padStart(6, '0')).join(' ');
+    fake.say(STRANGER, packed, '555555555555555555', GUILD); await until(() => service.view().pairing?.triesLeft === 4); expect(service.view().owners).toEqual([]);
+    fake.say(PERSON, code, '555555555555555555', GUILD, { webhook_id: '800000000000000001' }); await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(service.view().owners).toEqual([]); expect(service.view().pairing?.triesLeft).toBe(4);
+    fake.say(PERSON, `here ${code}`, '555555555555555555', GUILD); await until(() => service.view().owners.length === 1);
+  });
+
+  it('a post cut short says how far it went and tells once; a 403 says to check the permissions, once', async () => {
+    await paired(); fake.postsLeft = 1; const told = notes.length;
+    expect(await service.result(OPS, 'R', 'line\n'.repeat(700), false)).toBe(false);
+    bots = bots.map((bot) => bot.id === OPS ? { ...bot, discord: { full: true } } : bot);
+    expect(await service.result(OPS, 'R', 'line\n'.repeat(700), false)).toBe(false); expect(service.view().warning).toMatch(/was cut short: 1 of its 2 messages went/);
+    expect(await service.result(OPS, 'R', 'again\n'.repeat(700), false)).toBe(false); expect(notes.length - told).toBe(1);
+    fake.postsLeft = null; fake.forbid.add('POST /channels/'); expect(await service.alert(OPS, 'R', 'x', false, false)).toBe(false); expect(await service.alert(OPS, 'R', 'y', false, false)).toBe(false);
+    expect(service.view().warning).toMatch(/Trace can’t post in #ops: check the bot’s permissions there/); expect(notes.filter((note) => /can’t post in #ops/.test(note.title))).toHaveLength(1);
+  });
+
+  it('a 403 while making channels sets the warning and tells once', async () => {
+    fake.forbid.add('POST /guilds/'); await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().state === 'invite');
+    fake.join({ id: GUILD, name: 'Kim’s server' }); await until(() => Boolean(service.view().pairing)); fake.say(PERSON, service.view().pairing!.code, '555555555555555555', GUILD);
+    await until(() => /can’t make or change the bots’ channels/.test(service.view().warning ?? '')); service.botsChanged(); await service.settled();
+    expect(notes.filter((note) => /can’t change its Discord channels/.test(note.title))).toHaveLength(1);
+  });
+
+  it('counts messages in memory and writes them on a timer, not at each message', async () => {
+    service.close(); service = make(api(), { flushMs: 200 }); await paired(); const before = JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).ignored;
+    for (let i = 0; i < 5; i++) fake.say(STRANGER, `hello ${i}`, '555555555555555555', GUILD);
+    await until(() => service.view().ignored === before + 5); expect(JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).ignored).toBe(before);
+    await until(() => JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).ignored === before + 5);
+  });
+
+  it('Try again does not stack connects: only the newest one connects, once', async () => {
+    await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().state === 'invite');
+    for (let i = 0; i < 4; i++) await service.execute({ action: 'discord-retry' });
+    await until(() => service.view().state === 'invite'); await new Promise((resolve) => setTimeout(resolve, 300)); expect(fake.live.length).toBe(1);
+  });
+
+  it('Disconnect keeps the day’s Gateway count; an unreadable discord.json is said, and not written over', async () => {
+    await paired(); await service.execute({ action: 'discord-disconnect' });
+    expect(JSON.parse(fs.readFileSync(path.join(root, IDENTIFY_FILE), 'utf8'))).toEqual({ day: '2026-12-09', count: 1 });
+    await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => JSON.parse(fs.readFileSync(path.join(root, IDENTIFY_FILE), 'utf8')).count === 2);
+    fs.writeFileSync(path.join(root, STATE_FILE), '{ not json'); expect(service.view().warning).toMatch(/can’t read discord.json/);
+    fake.say(STRANGER, 'hello', '555555555555555555', GUILD); service.flush(); expect(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).toBe('{ not json');
+  });
+
+  it('refuses a Gateway address off discord.gg, and a pairing code while stopped', async () => {
+    fake.gatewayUrl = 'wss://gateway.evil.example'; await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().state === 'stopped');
+    expect(service.view().problem).toMatch(/not on discord.gg/); expect(fake.connections).toHaveLength(0);
+    await expect(service.execute({ action: 'discord-pair' })).rejects.toMatchObject({ code: 'DISCORD_STOPPED' });
   });
 });
