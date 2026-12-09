@@ -1,0 +1,89 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { QuietHours } from '../../../shared/bot-notify';
+import { BotNotifier, noteBody, OUTSIDE_LABEL, PER_BOT, PER_HOUR, type BotNote } from './notify';
+import { BotExtra } from './extra';
+
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+const BOT = '11111111-1111-4111-8111-111111111111'; const OTHER = '22222222-2222-4222-8222-222222222222'; const ROUTINE = '33333333-3333-4333-8333-333333333333';
+function setup(start = '2026-12-08T12:00:00Z', quiet: QuietHours | null = null) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-notify-')); roots.push(root);
+  const clock = { now: new Date(start) }; const phone: BotNote[] = []; const desktop: BotNote[] = []; const hours = { quiet };
+  const make = () => new BotNotifier(root, [{ quiet: 'hold', send: (note) => { phone.push(note); } }, { quiet: 'drop', send: (note) => { desktop.push(note); } }], () => hours.quiet, () => clock.now);
+  return { root, clock, phone, desktop, hours, make, notifier: make() };
+}
+const tell = (text: string, change: Partial<Parameters<BotNotifier['tell']>[0]> = {}) => ({ botId: BOT, routineId: ROUTINE, title: 'Ops: Morning check', text, ...change });
+
+describe('telling the person about bots', () => {
+  it('sends to the phone and the desktop, and once per text a day for a routine, also after a restart', () => {
+    const { clock, phone, desktop, make, notifier } = setup();
+    expect(notifier.tell(tell('The build is red.'))).toEqual({ told: 'The build is red.', held: false });
+    expect(phone).toEqual([{ botId: BOT, title: 'Ops: Morning check', body: 'The build is red.' }]); expect(desktop).toEqual(phone);
+    // The same words (case and spaces aside) are a duplicate, from a new notifier too (bot-notify-seen.json).
+    expect(make().tell(tell('  the BUILD   is red. '))).toEqual({ skipped: 'duplicate' });
+    expect(notifier.tell(tell('The build is red.', { routineId: '44444444-4444-4444-8444-444444444444' }))).toMatchObject({ held: false });
+    clock.now = new Date('2026-12-09T12:00:01Z'); expect(make().tell(tell('The build is red.'))).toMatchObject({ held: false }); expect(phone).toHaveLength(3);
+  });
+
+  it('tells at most 6 a bot and 20 in all an hour, then once that there is more, then nothing until the hour rolls', () => {
+    const { clock, phone, notifier } = setup('2026-12-08T12:00:00Z');
+    for (let i = 0; i < PER_BOT; i++) expect(notifier.tell(tell(`Update ${i}`))).toMatchObject({ held: false });
+    expect(notifier.tell(tell('Update 6'))).toEqual({ skipped: 'capped' }); expect(notifier.tell(tell('Update 7'))).toEqual({ skipped: 'capped' });
+    expect(phone).toHaveLength(PER_BOT + 1); expect(phone.at(-1)).toMatchObject({ botId: null, title: 'More updates on the Bots page' });
+    // Another bot is not held back by the first one's cap, up to 20 in all.
+    const bots = Array.from({ length: 4 }, (_, index) => `5555555${index}-5555-4555-8555-555555555555`);
+    let told = PER_BOT; for (const botId of bots) for (let i = 0; i < PER_BOT; i++) if ('told' in notifier.tell(tell(`Other ${i}`, { botId }))) told++;
+    expect(told).toBe(PER_HOUR); expect(phone).toHaveLength(PER_HOUR + 1);
+    clock.now = new Date('2026-12-08T13:00:00Z'); expect(notifier.tell(tell('Update 6'))).toMatchObject({ held: false });
+    // A capped text was never told, so it may be told in the next hour.
+    expect(phone.at(-1)).toMatchObject({ body: 'Update 6' });
+  });
+
+  it('holds phone alerts through quiet hours, leaves the desktop out, and sends what waited as one after them, across a restart', () => {
+    const { clock, phone, desktop, make, notifier } = setup('2026-12-08T23:30:00Z', { from: '22:00', to: '07:00', timezone: 'UTC' });
+    expect(notifier.tell(tell('The build is red.'))).toEqual({ told: 'The build is red.', held: true });
+    expect(notifier.tell(tell('Standup ready.', { botId: OTHER, title: 'Standup: Daily standup' }))).toMatchObject({ held: true });
+    expect(phone).toEqual([]); expect(desktop).toEqual([]);
+    notifier.flush(); expect(phone).toEqual([]);
+    clock.now = new Date('2026-12-09T07:00:30Z'); const after = make(); after.flush();
+    expect(phone).toEqual([{ botId: null, title: 'While you were away: 2 updates', body: 'Ops: Morning check; Standup: Daily standup' }]); expect(desktop).toEqual([]);
+    after.flush(); expect(phone).toHaveLength(1);
+    // One held alert goes as it was.
+    clock.now = new Date('2026-12-09T23:00:00Z'); after.tell(tell('Night news.')); clock.now = new Date('2026-12-10T08:00:00Z'); after.flush();
+    expect(phone.at(-1)).toEqual({ botId: BOT, title: 'Ops: Morning check', body: 'Night news.' });
+  });
+
+  it('labels outside text, takes out its links and mentions, masks keys, and marks a run from while Trace was closed', () => {
+    const body = noteBody({ text: 'PR from @mallory: see https://evil.example/x token ghp_abcdefghijklmnopqrstuvwxyz0123456789', untrusted: true });
+    expect(body).toBe(`PR from mallory: see [link] token [redacted] ${OUTSIDE_LABEL}`);
+    const closed = new Date(2026, 11, 8, 6, 5); expect(noteBody({ text: 'Standup ready.', closedAt: closed.toISOString() })).toBe('Standup ready. (while Trace was closed, 06:05)');
+    const long = noteBody({ text: 'x'.repeat(400), untrusted: true }); expect(long).toHaveLength(200); expect(long.endsWith(`… ${OUTSIDE_LABEL}`)).toBe(true);
+    expect(noteBody({ text: '   ' })).toBe('');
+  });
+});
+
+describe('bots-extra.json', () => {
+  const ROUTINE_2 = '66666666-6666-4666-8666-666666666666';
+  it('keeps each routine’s Tell me choice and the quiet hours, and forgets deleted routines', () => {
+    const { root } = setup(); const extra = new BotExtra(root);
+    expect(extra.notify(ROUTINE)).toBe('important'); expect(extra.quiet()).toBeNull();
+    extra.setNotify(ROUTINE, 'always'); extra.setNotify(ROUTINE_2, 'never'); extra.setQuiet({ from: '22:00', to: '07:00', timezone: 'Europe/London' });
+    const again = new BotExtra(root); expect(again.notify(ROUTINE)).toBe('always'); expect(again.notify(ROUTINE_2)).toBe('never'); expect(again.quiet()).toEqual({ from: '22:00', to: '07:00', timezone: 'Europe/London' });
+    again.forget([ROUTINE]); expect(again.data().routines).toEqual({ [ROUTINE_2]: { notify: 'never' } });
+    again.setQuiet(null); expect(again.quiet()).toBeNull();
+  });
+  it('refuses bad data, and leaves an unreadable file as it is', () => {
+    const { root } = setup(); const extra = new BotExtra(root);
+    expect(() => extra.setQuiet({ from: '25:00', to: '07:00', timezone: 'UTC' })).toThrow(); expect(() => extra.setQuiet({ from: '22:00', to: '07:00', timezone: 'Mars/Base' })).toThrow();
+    expect(() => extra.setNotify(ROUTINE, 'loud' as never)).toThrow(); expect(() => extra.setNotify('not-a-uuid', 'always')).toThrow();
+    const file = path.join(root, 'bots-extra.json'); expect(fs.existsSync(file)).toBe(false);
+    for (const bad of ['{', JSON.stringify({ routines: {}, quiet: null, extra: 1 }), JSON.stringify({ routines: { [ROUTINE]: { notify: 'loud' } }, quiet: null }), JSON.stringify({ routines: {}, quiet: { from: '22:00', to: '07:00' } })]) {
+      fs.writeFileSync(file, bad);
+      expect(() => extra.data()).toThrow(/could not be read/); expect(extra.notify(ROUTINE)).toBe('important'); expect(extra.quiet()).toBeNull();
+      expect(() => extra.setNotify(ROUTINE, 'always')).toThrow(/could not be read/); expect(fs.readFileSync(file, 'utf8')).toBe(bad);
+    }
+  });
+});

@@ -1,0 +1,87 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { inQuietHours, neutralised, type QuietHours } from '../../../shared/bot-notify';
+import { load, save } from '../workbench/local-store';
+import { redactSecrets } from './threats';
+
+/**
+ * Where a bot's news goes (docs/bots.md, section 14). `quiet`: what quiet hours do to it: `hold` keeps it and sends one
+ * "While you were away" when they end (the phone), `drop` leaves it out (desktop notifications). Discord joins this list
+ * in a later release, as one more sink.
+ */
+export interface BotNote { botId: string | null; title: string; body: string }
+export interface NotifySink { quiet: 'hold' | 'drop'; send(note: BotNote): unknown }
+/** What one run tells: `untrusted`: the run read outside text; `closedAt`: it ran in the runner while Trace was closed, ending then. */
+export interface BotTell { botId: string; routineId: string; title: string; text: string; untrusted?: boolean; closedAt?: string }
+export type Told = { told: string; held: boolean } | { skipped: 'duplicate' | 'capped' | 'empty' };
+
+const SEEN = 'bot-notify-seen.json'; const PENDING = 'bot-notify-pending.json';
+export const SEEN_MS = 24 * 3_600_000; export const PER_BOT = 6; export const PER_HOUR = 20; const HOUR = 3_600_000;
+/** What a phone and a desktop notification show of a body. */
+export const NOTE_BODY = 200;
+export const OUTSIDE_LABEL = '(from a run that read outside text)';
+const seenSchema = z.record(z.string().regex(/^[a-f0-9]{64}$/), z.number());
+const noteSchema = z.object({ botId: z.uuid().nullable(), title: z.string().max(200), body: z.string().max(NOTE_BODY) }).strict();
+const pendingSchema = z.object({ notes: z.array(noteSchema).max(500) }).strict();
+const normal = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
+const clockOf = (iso: string) => { const at = new Date(iso); return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
+
+/**
+ * A told text as it is shown: keys and tokens masked (redactSecrets); from a run that read outside text, links and
+ * mentions neutralised and the text labelled; from the runner, marked with when it ran. At most 200 characters, the marks
+ * kept whole.
+ */
+export function noteBody(tell: Pick<BotTell, 'text' | 'untrusted' | 'closedAt'>): string {
+  let text = redactSecrets(tell.text.replace(/\s+/g, ' ').trim()).text; if (tell.untrusted) text = neutralised(text).replace(/\s+/g, ' ').trim();
+  const marks = [tell.untrusted ? OUTSIDE_LABEL : '', tell.closedAt ? `(while Trace was closed, ${clockOf(tell.closedAt)})` : ''].filter(Boolean).join(' ');
+  const room = NOTE_BODY - (marks ? marks.length + 1 : 0);
+  return [text.length > room ? `${text.slice(0, room - 1)}…` : text, marks].filter(Boolean).join(' ');
+}
+
+/**
+ * Tells the person what bots have to say: once per text a day (sha256 of the bot, routine and text, kept 24 hours in
+ * bot-notify-seen.json), at most 6 a bot and 20 in all each clock hour, then one "More updates on the Bots page" and
+ * silence until the hour rolls; during quiet hours phone alerts wait in bot-notify-pending.json (so a restart keeps them)
+ * and go as one when they end, and desktop notifications are left out.
+ */
+export class BotNotifier {
+  private hour = { start: -1, total: 0, perBot: new Map<string, number>(), over: false };
+  constructor(private root: string, private sinks: NotifySink[], private quiet: () => QuietHours | null, private now = () => new Date()) {}
+
+  tell(tell: BotTell): Told {
+    const body = noteBody(tell); if (!body) return { skipped: 'empty' };
+    const at = this.now().getTime(); const key = createHash('sha256').update(`${tell.botId}\n${tell.routineId}\n${normal(tell.text)}`).digest('hex');
+    let seen: Record<string, number> = {}; try { seen = load(this.root, SEEN, seenSchema, {}); } catch { /* Unreadable: started again. */ }
+    for (const [hash, when] of Object.entries(seen)) if (at - when > SEEN_MS || when > at) delete seen[hash];
+    if (seen[key]) return { skipped: 'duplicate' };
+    const hour = Math.floor(at / HOUR); if (hour !== this.hour.start) this.hour = { start: hour, total: 0, perBot: new Map(), over: false };
+    const count = this.hour.perBot.get(tell.botId) ?? 0;
+    if (this.hour.total >= PER_HOUR || count >= PER_BOT) {
+      if (!this.hour.over) { this.hour.over = true; this.deliver({ botId: null, title: 'More updates on the Bots page', body: 'Bots have more to tell you this hour. Trace waits until the hour is over before it tells you more.' }); }
+      return { skipped: 'capped' };
+    }
+    this.hour.total++; this.hour.perBot.set(tell.botId, count + 1);
+    seen[key] = at; try { save(this.root, SEEN, seen); } catch { /* Told; a repeat may be told again. */ }
+    return { told: body, held: this.deliver({ botId: tell.botId, title: tell.title.slice(0, 200), body }) };
+  }
+
+  /** To every sink, or held for the phone and left out of the desktop during quiet hours. Whether it was held. */
+  private deliver(note: BotNote): boolean {
+    const quiet = inQuietHours(this.quiet(), this.now());
+    for (const sink of this.sinks) if (!quiet) { try { void Promise.resolve(sink.send(note)).catch(() => {}); } catch { /* One sink failing leaves the others. */ } }
+    if (!quiet || !this.sinks.some((sink) => sink.quiet === 'hold')) return false;
+    try { const pending = load(this.root, PENDING, pendingSchema, { notes: [] }); save(this.root, PENDING, { notes: [...pending.notes, note].slice(-500) }); } catch { return false; }
+    return true;
+  }
+
+  /** At the clock's tick: once quiet hours are over, what waited goes as one "While you were away: N updates". */
+  flush() {
+    if (inQuietHours(this.quiet(), this.now())) return;
+    let notes: BotNote[]; try { notes = load(this.root, PENDING, pendingSchema, { notes: [] }).notes; } catch { return; } if (!notes.length) return;
+    // Emptied first: a note is never told twice, even if a sink throws.
+    try { save(this.root, PENDING, { notes: [] }); } catch { return; }
+    const bots = new Set(notes.map((note) => note.botId));
+    const note: BotNote = notes.length === 1 ? notes[0] : { botId: bots.size === 1 ? notes[0].botId : null, title: `While you were away: ${notes.length} updates`, body: notes.map((item) => item.title).filter((title, index, all) => all.indexOf(title) === index).join('; ').slice(0, NOTE_BODY) };
+    for (const sink of this.sinks) if (sink.quiet === 'hold') { try { void Promise.resolve(sink.send(note)).catch(() => {}); } catch { /* As above. */ } }
+  }
+}
