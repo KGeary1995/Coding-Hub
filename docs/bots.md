@@ -1259,7 +1259,9 @@ stands). **Connect Discord** shows the steps, each ticked off as it is done:
 1. Make a private server: Add a Server → Create My Own → For me and my friends.
 2. Developer Portal (**Open the Developer Portal**, `https://discord.com/developers/applications`): New Application, named Trace.
 3. The app's Bot page: Reset Token → Copy; **Message Content Intent** on; **Public Bot** off; Save Changes.
-4. Paste the token in Trace (a password box; **Check and save**).
+4. Paste the token in Trace (a password box; **Check and save**). This step says plainly that from then on bots' alerts, and
+   their answers if chosen, are sent to Discord and stored by Discord, on its servers (as does **Also post each finished
+   run's whole answer** in a bot's settings: the owner's decision of 2026-12-09, from the release review).
 5. **Open the invite link** Trace makes, choose the server, Authorize.
 6. Type the 6-digit code Trace shows in any channel of that server.
 
@@ -1280,18 +1282,25 @@ syncs none of the bots' files), the phone's data, logs or handoffs. It is decryp
 and kept in memory; the Authorization header is built in one place (`DiscordRest.headers`) and errors never carry it.
 `redactSecrets` masks a Discord bot token wherever Trace masks keys (`threats.ts`). A token this computer can no longer
 decrypt stops Discord with "Replace the token". Another app's token starts afresh (no server, owners or channels kept).
-Disconnect closes the Gateway (code 1000), deletes `discord-secret.json` and `discord.json`, and leaves the bot and its
-channels in Discord; connecting again takes up the same server and, by name under the Trace category, its channels.
+Disconnect closes the Gateway (code 1000), deletes `discord-secret.json` and `discord.json` (not `discord-identify.json`:
+Discord counts a token's sessions per day whatever Trace forgets), and leaves the bot and its channels in Discord;
+connecting again takes up the same server and, by name under the Trace category, its channels.
 
 ### 18.3 The invite
 
-`https://discord.com/oauth2/authorize?client_id=<app id>&scope=bot&permissions=536996880`: View Channels (1 << 10), Send
+`https://discord.com/oauth2/authorize?client_id=<app id>&scope=bot&permissions=805432336`: View Channels (1 << 10), Send
 Messages (1 << 11), Read Message History (1 << 16), Attach Files (1 << 15), Embed Links (1 << 14), Manage Channels (1 << 4),
-Manage Webhooks (1 << 29) and Manage Messages (1 << 13), summed (`DISCORD_PERMISSIONS`, tested against a BigInt OR). Manage
+Manage Roles (1 << 28), Manage Webhooks (1 << 29) and Manage Messages (1 << 13), summed (`DISCORD_PERMISSIONS`, tested
+against a BigInt OR). Manage Roles is for the private channels (18.7): Create Guild Channel takes `permission_overwrites`
+with Manage Channels alone ("only permissions your bot has in the guild can be allowed/denied"), but Edit and Delete Channel
+Permission, which an owner added or removed needs, "require the MANAGE_ROLES permission"
+(`https://docs.discord.com/developers/resources/channel`); so Manage Channels is not enough to keep them in step. Manage
 Webhooks is asked for now so release 4 does not need a second invite; nothing uses it yet.
 
-**One server.** The first server the bot joins is remembered (`discord.json` `guild`); with several already joined when
-Trace first connects, the one joined earliest (`joined_at`). Any other server it is in or is added to is left at once
+**One server.** A server is chosen once (`discord.json` `guild`). When the bot is in one server and none is chosen, that
+one is. When it is in several (already when Trace first connects, or added to a second before an owner paired), none is
+chosen by itself: Settings says which servers it is in, a pairing code waits, and the server the code is typed in is
+chosen; the others are then left. Once one is chosen, any other server it is in or is added to is left at once
 (`DELETE /users/@me/guilds/{id}`) and a desktop notification says so. The bot removed from its server (`GUILD_DELETE`
 without `unavailable`, or READY not listing it) forgets the server, its owners and channels, and says to invite it again.
 
@@ -1301,8 +1310,12 @@ Node's own `WebSocket` (Electron 44's Node is 24.22, which has it; checked with 
 `typeof WebSocket` in Electron's own Node), no library. `GET /gateway/bot` gives the address; the connection is
 `<url>/?v=10&encoding=json`. Hello → the first heartbeat after `heartbeat_interval × a random fraction`, then one each
 interval with the last sequence; a heartbeat not acknowledged by the next is a dead connection: closed with 4000 (not 1000
-or 1001, which end the session) and resumed. Identify with the intents GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES |
-MESSAGE_CONTENT (37377); Resume (op 6) at READY's `resume_gateway_url` with `session_id` and the last sequence; op 1
+or 1001, which end the session) and resumed. A second Hello replaces the first one's beats, and a beat belonging to a socket
+let go never fires. No Hello within 20 seconds of connecting: the connection is let go and tried again. Identify with the
+intents GUILDS | GUILD_MESSAGES | MESSAGE_CONTENT (33281; not DIRECT_MESSAGES: nothing sent to the bot directly is used);
+Resume (op 6) at READY's `resume_gateway_url` with `session_id` and the last sequence, only when that address and the one
+`GET /gateway/bot` gives are wss on discord.gg or a subdomain (`gatewayAllowed`; otherwise Trace does not connect, or
+identifies afresh instead of resuming); three resumes in a row that never came back RESUMED drop the session; op 1
 answered at once; op 7 (Reconnect) resumes; op 9 (Invalid Session) resumes when `d` is true, else identifies afresh after
 1 to 5 seconds. Close codes Discord marks "reconnect: false" stop it and say what to do: 4004 (the token: replace it), 4014
 (Message Content Intent off: turn it on, then **Try again**), 4010 to 4013; 4003, 4007 and 4009 identify afresh; any other
@@ -1310,7 +1323,7 @@ reconnects after 1 s, 2 s, 4 s … up to 5 minutes, each between half and all of
 socket is let go (its events ignored) before a new one opens.
 
 **Identify budget.** Discord allows 1,000 IDENTIFY calls a day and resets the token past them. Trace counts its own per day
-of this computer's clock in `discord.json` (`identify`) and stops at 100 ("Choose Try again tomorrow"); a resume does not
+of this computer's clock in `discord-identify.json`, which Disconnect keeps, and stops at 100 ("Choose Try again tomorrow"); a resume does not
 count. `GET /gateway/bot`'s `session_start_limit.remaining` under 5 stops it too, until its `reset_after`.
 
 ### 18.5 HTTP (`rest.ts`)
@@ -1326,25 +1339,36 @@ bans the address for a while). One request at a time per route, in order.
 ### 18.6 Pairing and owners
 
 When the server is first locked, and with **Make a pairing code** or **Add an owner**, Trace shows a random 6-digit code
-(`crypto.randomInt`), single-use, valid 10 minutes, kept in memory only. The first message in the locked server holding it
-(six digits on their own, compared in constant time) makes its author an owner (id and display name; at most 3; each
-removable in Settings), deletes that message (Manage Messages; skipped if refused) and answers once in that channel. A
-message with another six-digit number is a wrong try; the fifth cancels the code ("Make a new code"). Messages from bots,
-from other servers and direct messages are never acted on. Other messages in the server get no answer in this release:
-an owner's are counted (`ownerMessages`), anyone else's and direct messages as ignored (`ignored`); Settings shows both.
+(`crypto.randomInt`), single-use, valid 10 minutes, kept in memory only. A message in the server holding exactly one
+six-digit number (on its own), and that number the code (compared in constant time), makes its author an owner (id and
+name; at most 3; each removable in Settings), deletes that message (Manage Messages; skipped if refused) and answers once in
+that channel. Any other message with six-digit numbers, one or many, is one wrong try, so packing guesses into a message
+gains nothing; the fifth cancels the code ("Make a new code"). **Make a pairing code** is refused while Discord is stopped
+(no message could be read). Messages from bots and webhooks (`webhook_id`) and from other servers are never acted on. Other
+messages in the server get no answer in this release: an owner's are counted (`ownerMessages`), anyone else's as ignored
+(`ignored`); the counts are kept in memory and written within 30 seconds, not at each message. Settings shows both.
+
+**Owners stay current.** At each connection and every hour, each owner is looked up in the server (`GET
+/guilds/{id}/members/{user}`, which needs no privileged intent; member events would need GUILD_MEMBERS): their name follows
+their server nickname or display name, and one no longer in the server (10007 Unknown Member) is removed, with a desktop
+notification. An owner removed either way loses the channels at the next sync (18.7). With no owner left, Trace posts
+nothing and Settings says to pair one.
 
 ### 18.7 Channels
 
 Once an owner is paired, each bot whose **Post to Discord** is on (a bot's settings, kept in `bots-extra.json` as
 `bots.<id>.discord: { full?, handoffs? }`; the entry means on) gets a text channel named after it (`channelSlug`: lower
 case, letters and digits with dashes) under a **Trace** category Trace makes (or finds by name), with a topic and a welcome
-post. A channel of that name already under the category (from an earlier connection) is taken up rather than doubled. The
+post. **The category and the channels are private:** made with overwrites that deny @everyone View Channel (the @everyone
+role's id is the server's) and allow the bot and each owner View Channel, Send Messages and Read Message History. As owners
+are added or removed, each channel's overwrites follow (`discord.json` `access` says which owners each channel lets in); a
+channel taken up, or made before this, is made private the same way. A channel of that name already under the category (from an earlier connection) is taken up rather than doubled. The
 bot renamed: its channel is renamed (not when the person renamed the channel in Discord: Trace keeps their name). Its
 channel deleted in Discord (`CHANNEL_DELETE`, or found missing at the next sync, or a post answered 10003 Unknown Channel):
 Trace does not make it again against the person's delete; Post to Discord turns off with a note on the bot's card, in its
 settings and in Settings → Discord, and a desktop notification; turning it on again makes a new channel. A deleted bot's
-channel is forgotten and left in Discord with its history. A 403 making or renaming a channel says to invite the bot again
-(it needs Manage Channels).
+channel is forgotten and left in Discord with its history. A 403 making, renaming or changing a channel's overwrites sets
+Settings' warning (which permission to check, and to invite the bot again) and tells the desktop once.
 
 ### 18.8 What is posted
 
@@ -1364,7 +1388,10 @@ Through `BotNotifier` (section 14): Discord is one more sink, `quiet: 'silent'`.
   first two, then a third message with the whole text attached as `result.md` (`discordMessages`). `allowed_mentions:
   { parse: [] }` (no one is pinged, `@everyone` included) and `SUPPRESS_EMBEDS` (no link previews). **Quiet hours** do not
   hold a post: it goes at once with `SUPPRESS_NOTIFICATIONS` (no push or sound). One post at a time per bot, so a long one's
-  parts stay together; at most 30 posts an hour per bot, then one "More this hour is on the Bots page in Trace".
+  parts stay together; at most 30 posts an hour per bot, then one "More this hour is on the Bots page in Trace". A post
+  that fails part of the way says how far it went ("was cut short: 1 of its 2 messages went"), in Settings, and on the
+  desktop once until a post to that bot's channel goes through again; a 403 says "Trace can't post in #x: check the bot's
+  permissions there", once. Nothing is posted while no owner is paired.
 - **When:** only while Trace runs (the Gateway and the posts are Trace's; the runner does not post). A run the runner made
   while Trace was closed is posted when Trace collects it, marked with when it ran.
 
@@ -1381,10 +1408,12 @@ Through `BotNotifier` (section 14): Discord is one more sink, `quiet: 'silent'`.
 
 ### 18.10 Files
 
-`discord-secret.json` (`{ token }`, encrypted) and `discord.json` (the app and bot ids and name, the locked server, the
-category, each bot's channel id, name and the name it was made for, Trace's notes, owners, the day's IDENTIFY count, the
-counts of messages not acted on), both through `local-store.ts` (temp file and rename, mode 0600, links refused). Not in
-backups, sync or the phone's data. `CODING_HUB_TEST_DISCORD` points Trace at a stand-in Discord on `http://127.0.0.1`, and only
+`discord-secret.json` (`{ token }`, encrypted), `discord.json` (the app and bot ids and name, the locked server, the
+category, each bot's channel id, name and the name it was made for, Trace's notes, owners, which owners each private channel
+lets in, the counts of messages not acted on; nested objects drop keys a later Trace adds) and `discord-identify.json` (the
+day's IDENTIFY count, kept through Disconnect), all through `local-store.ts` (temp file and rename, mode 0600, links refused). Not in
+backups, sync or the phone's data. An unreadable `discord.json` is not written over: Settings says so (Disconnect and
+connect again to start afresh). `CODING_HUB_TEST_DISCORD` points Trace at a stand-in Discord on `http://127.0.0.1`, and only
 in a copy run from source (`app.isPackaged` false): an installed Trace never sends the token anywhere but Discord.
 
 **Older Trace on this computer:** it ignores both files, drops `bots.<id>.discord` when it reads `bots-extra.json` (an
@@ -1409,20 +1438,30 @@ unknown key of an entry), and if it writes that file each bot's Post to Discord 
   channel types 0 and 4: `https://docs.discord.com/developers/resources/channel`.
 - The base URL, `Authorization: Bot <token>`, `User-Agent: DiscordBot ($url, $versionNumber)`, uploading files:
   `https://docs.discord.com/developers/reference`.
-- Not stated in those pages, so not relied on: whether Discord lowercases a text channel's name (Trace names it in lower
+- Create Guild Channel takes `permission_overwrites` ("only permissions your bot has in the guild can be allowed/denied");
+  Edit and Delete Channel Permission require Manage Roles; an overwrite is `{ id, type: 0 role | 1 member, allow, deny }`:
+  `https://docs.discord.com/developers/resources/guild`, `https://docs.discord.com/developers/resources/channel`. "The
+  @everyone role has the same ID as the guild it belongs to", and Manage Roles is 1 << 28:
+  `https://docs.discord.com/developers/topics/permissions`.
+- Get Guild Member names no intent (List Guild Members needs the privileged GUILD_MEMBERS), 10007 is Unknown Member, and
+  GUILD_MEMBER_REMOVE needs GUILD_MEMBERS: `https://docs.discord.com/developers/resources/guild`,
+  `https://docs.discord.com/developers/topics/opcodes-and-status-codes`, `https://docs.discord.com/developers/events/gateway-events`.
+  A message's `webhook_id` is set when a webhook made it: `https://docs.discord.com/developers/resources/message`.
+- Not stated in those pages, so not relied on: the Gateway's host (Trace accepts wss on discord.gg and its subdomains, which
+  is what Discord's examples use); whether Discord lowercases a text channel's name (Trace names it in lower
   case itself and keeps whatever name Discord answers with).
 
 ### 18.12 Tests, and not tried
 
 Tests: `shared/bot-discord.test.ts` (the intents and permission integers, the invite link, splitting at 2,000 with fences,
-long lines and surrogate pairs, more than three parts), `rest.test.ts` (a stubbed fetch: the header and User-Agent, buckets,
+long lines and surrogate pairs, a space at exactly index 2,000, a seeded fuzz of 400 texts, more than three parts), `rest.test.ts` (a stubbed fetch: the header and User-Agent, buckets,
 429 and a global 429, a 401 that stops everything, a 403 that stops one route, 50 a second, multipart),
-`gateway.test.ts` (a stand-in Gateway over a real WebSocket: Identify with 37377, jitter, a zombie connection resumed at
+`gateway.test.ts` (a stand-in Gateway over a real WebSocket: Identify with 33281, jitter, one beat stream after a second Hello, a Hello timeout, three failed resumes, a resume address not on discord.gg refused, a zombie connection resumed at
 `resume_gateway_url`, op 7, op 9 true and false, op 1, 4004 and 4014 stop, backoff, the day's limit, never two connections),
 `discord/service.test.ts` (the token refused without encryption, by shape, by Discord and while Public Bot is on; never in
 any file but encrypted, the view or backups; lost on this computer; the day's limit across restarts; the server lock and
 leaving another; the earliest-joined server; pairing, its expiry, five wrong tries, non-owners and direct messages counted;
-channels made, taken up, renamed and deleted; posts with no mentions and no previews, silent, split, as a file; the hourly
+channels made, taken up, renamed and deleted; private channels and owners' access kept in step; an owner who left or was removed, names followed, the last owner gone; several codes in one message, webhook messages; a post cut short and a 403 told once; counts written on a timer; Try again not stacking; the day's count kept through Disconnect; an unreadable discord.json; a Gateway address off discord.gg; posts with no mentions and no previews, silent, split, as a file; the hourly
 cap; hand-off notices; Send a test; a revoked token), `service.test.ts` (Post to Discord kept in `bots-extra.json` and not
 in `bots.json`, the phone's `{ linked, channel }`, alerts, whole answers, quiet hours, Never, outside text, hand-offs),
 `notify.test.ts` (the silent sink), `threats.test.ts` (a token masked), `BotsPanel.test.tsx`.
