@@ -144,7 +144,7 @@ describe('BotService', () => {
     const settings = (run: string[]) => JSON.parse(run[run.indexOf('--settings') + 1]) as { permissions?: { allow: string[] }; disableClaudeAiConnectors?: boolean };
     expect(settings(args[0]).permissions?.allow).toContain('Bash(gh pr list:*)'); expect(settings(args[1]).permissions).toBeUndefined(); expect(settings(args[1]).disableClaudeAiConnectors).toBe(true);
     // With its switch on, a run takes no settings for its own, so one with no read-only commands has none.
-    await service.execute({ action: 'bot-outside', botId: bot.id, on: true }); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
+    await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), outside: true }); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
     expect(args[2]).not.toContain('--settings'); expect((await service.execute({ action: 'bot-list' }) as BotData).bots[0].outside).toBe(true);
   });
   it('leaves the extra line out of a task whose details would pass 2,000 characters', async () => {

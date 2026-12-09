@@ -78,15 +78,14 @@ export const HOLD_LIMIT_MS = 30 * 60_000;
 export const SEAL_EVERY_MS = 10 * 60_000;
 export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-list') }).strict(),
-  z.object({ action: z.literal('bot-save'), bot: botInputSchema }).strict(),
+  // `outside`: its "Use my Claude.ai connectors and plugins too" switch, kept in bots-extra.json (docs/bots.md, section 15); left as it was when absent.
+  z.object({ action: z.literal('bot-save'), bot: botInputSchema, outside: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('bot-delete'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-pause'), id: z.uuid(), paused: z.boolean() }).strict(),
   z.object({ action: z.literal('bot-pause-all'), paused: z.boolean() }).strict(),
   // `notify`: the routine's "Tell me" choice, kept in bots-extra.json, not in the routine (docs/bots.md, section 14).
   z.object({ action: z.literal('bot-routine-save'), botId: z.uuid(), routine: routineInputSchema, notify: notifyPolicySchema.optional() }).strict(),
   z.object({ action: z.literal('bot-quiet-hours'), quiet: quietHoursSchema.nullable() }).strict(),
-  // "Use my Claude.ai connectors and plugins too" (docs/bots.md, section 15), kept in bots-extra.json.
-  z.object({ action: z.literal('bot-outside'), botId: z.uuid(), on: z.boolean() }).strict(),
   z.object({ action: z.literal('bot-routine-delete'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-routine-secret'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   // `extra`: a line the window adds after the instruction for this run only (the New bot wizard's first run); the person's own words, so not fenced.
@@ -265,11 +264,14 @@ export class BotService {
     if (request.action === 'bot-list') return this.data();
     if (learningRequest(request)) return this.learn(request);
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
-    if (request.action === 'bot-save') { const saved = this.store.saveBot(request.bot as never); this.reseal(saved.id); return this.data(); }
+    if (request.action === 'bot-save') {
+      const saved = this.store.saveBot(request.bot as never); let warning: string | undefined;
+      // Its runs' arguments change with it: resealed below. A chat takes it when it next starts.
+      if (request.outside !== undefined) { try { this.extra.setOutside(saved.id, request.outside); } catch (error) { warning = `The bot was saved, but not its Claude.ai connectors and plugins switch: ${error instanceof HubError ? error.message : 'it could not be written.'}`; } }
+      this.reseal(saved.id); return { ...this.data(), ...(warning ? { warning } : {}) };
+    }
     if (request.action === 'bot-delete') { this.dropQueued((item) => item.botId === request.id, 'Skipped: its bot was deleted.'); let routines: string[] = []; try { routines = this.store.bot(request.id).routines.map((item) => item.id); } catch { /* Gone already. */ } this.store.deleteBot(request.id); this.learning.remove(request.id); this.extra.forget(routines); this.extra.forgetBot(request.id); this.reseal(); return this.data(); }
     if (request.action === 'bot-quiet-hours') { this.extra.setQuiet(request.quiet); this.host.changed(); return this.data(); }
-    // Its runs' arguments change: the runner's sealed spawns are sealed again. A chat takes it when it next starts.
-    if (request.action === 'bot-outside') { this.store.bot(request.botId); this.extra.setOutside(request.botId, request.on); this.reseal(request.botId); return this.data(); }
     if (request.action === 'bot-pause') { this.store.setPaused(request.id, request.paused); if (request.paused) this.dropQueued((item) => item.botId === request.id && !item.manual, 'Skipped: the bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-save') {

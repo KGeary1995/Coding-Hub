@@ -63,6 +63,13 @@ describe('the Bots page', () => {
     expect(routines).toContain('Allow edits'); expect(routines).not.toContain('Full access');
   });
 
+  it('offers Claude Code and Codex bots the switch for Claude.ai connectors and plugins, off unless turned on, and no other agent', () => {
+    const editor = (form: Parameters<typeof BotEditor>[0]['form']) => renderToStaticMarkup(<BotEditor form={form} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    const off = editor(NEW_BOT()); expect(off).toContain('Use my Claude.ai connectors and plugins too'); expect(off).toContain('Off: this bot uses only the skills and apps you give it here.'); expect(off).not.toMatch(/type="checkbox" checked=""[^>]*\/>Use my Claude/);
+    expect(editor({ ...NEW_BOT(), outside: true })).toMatch(/type="checkbox" checked=""[^>]*\/>Use my Claude/);
+    expect(editor({ ...NEW_BOT(), engine: { engine: 'custom', agentId: 'hermes', model: '' } })).not.toContain('Use my Claude.ai connectors');
+  });
+
   it('lists what a bot learned with its kind, run and date, and the buttons each state allows', () => {
     const run = { id: '55555555-5555-4555-8555-555555555555', at: '2026-12-07T08:00:00.000Z' }; const skill = { name: 'Morning check', description: 'How Ops does it.', instructions: 'Check the board.' };
     const view: BotLearningView = { on: true, items: [

@@ -39,7 +39,8 @@ export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'ava
   return bot.avatar.kind === 'image' ? <img className="bot-avatar" style={style} src={bot.avatar.data} alt="" /> : <span className={`bot-avatar ${botTone(bot.avatar.color)}`} style={style} aria-hidden="true">{bot.name.trim().charAt(0).toUpperCase() || '?'}</span>;
 }
 
-type BotForm = BotInput & { factsText: string };
+type BotForm = BotInput & { factsText: string;
+  /** "Use my Claude.ai connectors and plugins too" (bots-extra.json, docs/bots.md section 15), and what it was when opened (sent only when changed). */ outside?: boolean; outsideWas?: boolean };
 export const NEW_BOT = (): BotForm => ({ name: '', title: '', avatar: { kind: 'initial', color: BOT_COLORS[0] }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], factsText: '', skills: [], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } });
 type RoutineForm = { id?: string; name: string; instruction: string; kind: 'schedule' | 'github' | 'webhook'; pick: CronPick | null; cron: string; timezone: string; repos: string; events: GitHubEvent[]; target: RoutineTarget; paused: boolean;
   /** Its "Tell me" choice (bots-extra.json, docs/bots.md section 14), and the one it had when opened (sent only when changed). */ notify: NotifyPolicy; notifyWas?: NotifyPolicy;
@@ -88,7 +89,7 @@ export function BotsPanel() {
   };
   const chatAgents = agents.filter((agent) => agent.active && agent.definition?.acp);
   // Only the fields a bot is saved with: a bot opened from the roster also carries its routines, state and next run.
-  const saveBot = () => { if (!bot) return; const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText } = bot; void act({ action: 'bot-save', bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) } }, () => setBot(null)); };
+  const saveBot = () => { if (!bot) return; const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText, outside = false, outsideWas = false } = bot; void act({ action: 'bot-save', bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) }, ...(outside !== outsideWas ? { outside } : {}) }, (value) => { setBot(null); if (value.warning) setError(value.warning); }); };
   const saveRoutine = () => { if (!routine) return; void act(routineSave(routine.botId, routine.form, routine.engine), (value) => { setRoutine(null); if (value.secret) setSecret(value.secret); if (value.warning) setError(value.warning); }); };
   const open = (view: BotView) => { setError(''); void openBotChat(view).then((why) => { if (why) setError(why); }); };
   const history = (view: BotView) => workbench<BotRun[]>({ action: 'bot-runs', botId: view.id }).then((list) => setRuns({ bot: view, runs: list })).catch((e: Error) => setError(e.message));
@@ -122,11 +123,11 @@ export function BotsPanel() {
         <small>{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
         <span className={`ui-badge ${view.state === 'running' ? 'accent' : view.state === 'paused' ? 'neutral' : view.state === 'held' ? 'warning' : 'success'}`}>{STATE[view.state]}</span></div>
       <p className="ui-hint">{view.lastRun ? `Last run ${when(view.lastRun.endedAt ?? view.lastRun.at)}: ${RESULT[view.lastRun.result]}.` : 'No runs yet.'} {view.nextAt ? `Next: ${when(view.nextAt)}.` : ''}</p>
-      <BotLearningNote view={view} onOpen={() => { if (wizard) return; setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
+      <BotLearningNote view={view} onOpen={() => { if (wizard) return; setBot({ ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true }); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
       <div className="bot-card-actions">
         {botHasChat(view.engine.engine) && <button type="button" className="button primary small" onClick={() => open(view)}><MessageSquare aria-hidden="true" />Open chat</button>}
         <button type="button" className="quiet-button small" disabled={busy} onClick={() => void act({ action: 'bot-pause', id: view.id, paused: !view.paused })}>{view.paused ? <><Play aria-hidden="true" />Resume</> : <><Pause aria-hidden="true" />Pause</>}</button>
-        <button type="button" className="quiet-button small" disabled={wizard} onClick={() => { setBot({ ...view, factsText: view.facts.join('\n') }); void openLearned(view.id); }}><Settings2 aria-hidden="true" />Settings</button>
+        <button type="button" className="quiet-button small" disabled={wizard} onClick={() => { setBot({ ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true }); void openLearned(view.id); }}><Settings2 aria-hidden="true" />Settings</button>
         <button type="button" className="quiet-button small" onClick={() => void history(view)}><History aria-hidden="true" />Runs</button>
         {removing === view.id ? <ConfirmStep question="Delete this bot and its routines? Its chat channel and memory notes stay." action="Delete bot" busy={busy} onCancel={() => setRemoving(null)} onConfirm={() => { setRemoving(null); void act({ action: 'bot-delete', id: view.id }); }} />
           : <button type="button" className="icon-button" aria-label={`Delete ${view.name}`} disabled={busy} onClick={() => setRemoving(view.id)}><Trash2 size={14} aria-hidden="true" /></button>}
@@ -241,6 +242,8 @@ export function BotEditor({ form, setForm, agents, busy, onSave, onCancel }: { f
       {picking === 'app' ? <AppPicker directory={directory} have={form.apps} onPick={(app) => setForm({ ...form, apps: [...form.apps, app] })} onClose={() => setPicking(null)} />
         : form.apps.length < 10 && <div className="bot-pick-actions"><button type="button" className="button secondary small" onClick={() => setPicking('app')}><Plug aria-hidden="true" />Choose an app</button><button type="button" className="quiet-button small" onClick={() => setForm({ ...form, apps: [...form.apps, { name: '', url: '' }] })}><Plus aria-hidden="true" />Add by address</button></div>}
       <small className="ui-hint">{form.engine.engine === 'claude' ? 'Claude Code connects to them in the bot’s chat.' : 'Only Claude Code bots connect to apps in this release; this bot is told of them.'}</small></fieldset>
+    {(form.engine.engine === 'claude' || form.engine.engine === 'codex') && <div className="ui-field"><label className="ui-check"><input type="checkbox" checked={form.outside === true} onChange={(e) => setForm({ ...form, outside: e.target.checked })} />Use my Claude.ai connectors and plugins too</label>
+      <small className="ui-hint">Off: this bot uses only the skills and apps you give it here. On: it can also use your Claude.ai connectors (like Gmail or Drive), plugins and skills installed on this computer.{form.engine.engine === 'codex' ? ' For a Codex bot: your ChatGPT apps, its plugins, skills and MCP servers.' : ''}</small></div>}
     {form.engine.engine === 'custom' && <p className="ui-hint">A custom agent takes its instructions only where its definition says how; Hermes Agent gets them with each routine message, not with what you type.</p>}
     <div className="ui-actions"><button className="button primary" disabled={busy || !form.name.trim() || form.folder.kind === 'project' && !form.folder.directory.trim()}>{form.id ? 'Save' : 'Add bot'}</button><button type="button" className="quiet-button" onClick={onCancel}>Cancel</button></div>
   </form>;

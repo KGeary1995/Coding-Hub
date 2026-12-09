@@ -84,13 +84,12 @@ export interface BotSaved extends BotData { secret?: { routineId: string; secret
 
 export type BotRequest =
   | { action: 'bot-list' }
-  | { action: 'bot-save'; bot: BotInput }
+  | { action: 'bot-save'; bot: BotInput; /** "Use my Claude.ai connectors and plugins too" (bots-extra.json); left as it was when absent. */ outside?: boolean }
   | { action: 'bot-delete'; id: string }
   | { action: 'bot-pause'; id: string; paused: boolean }
   | { action: 'bot-pause-all'; paused: boolean }
   | { action: 'bot-routine-save'; botId: string; routine: RoutineInput; /** Its "Tell me" choice (bots-extra.json); left as it was when absent. */ notify?: import('./bot-notify').NotifyPolicy }
   | { action: 'bot-quiet-hours'; quiet: import('./bot-notify').QuietHours | null }
-  | { action: 'bot-outside'; botId: string; on: boolean }
   | { action: 'bot-routine-delete'; botId: string; routineId: string }
   | { action: 'bot-routine-secret'; botId: string; routineId: string }
   | { action: 'bot-run-now'; botId: string; routineId: string; /** A line after the instruction, for this run only (at most MAX_RUN_EXTRA characters; the wizard's first run). */ extra?: string }

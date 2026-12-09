@@ -98,6 +98,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
         <BotModelField engine={answers.engine} directory={template?.routine ? answers.directory : null} onChange={(model) => set({ engine: { ...answers.engine, model } })} /></div>
       {!template?.routine && !botHasChat(answers.engine.engine) && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>Gemini CLI has no chat in Trace. Choose another agent to talk to this bot.</span></p>}</>}
     {step === 'review' && answers && id && <WizardReview id={id} answers={answers} agents={agents} />}
+    {step === 'review' && answers && (answers.engine.engine === 'claude' || answers.engine.engine === 'codex') && <p className="ui-hint">It uses only the skills and apps it comes with, not your Claude.ai connectors or plugins. To let it use those too, turn on Use my Claude.ai connectors and plugins too in its settings.</p>}
     {step === 'review' && pausedAll && template?.routine && <p className="ui-hint">Every bot is paused, so it cannot try a run now. Create it, then resume bots.</p>}
     {error && <p className="error-message" role="alert">{error}</p>}
     {problem && step !== 'template' && <small className="ui-hint" role="status">{problem}</small>}
