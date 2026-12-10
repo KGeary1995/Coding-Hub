@@ -3,7 +3,7 @@ import type { PlanLimits } from '../../../shared/plan-limits';
 import type { Session } from '../../../shared/types';
 import { useAllProjects, useWorktrees } from '../../state/projects';
 import { useWorkspaceStore } from '../../state/workspace-store';
-import { accountWarnings, jumpToChannel, planReading, scrollToTile, statusProject } from './StatusBar';
+import { accountWarnings, jumpToChannel, planEngines, planReading, scrollToTile, statusProject } from './StatusBar';
 
 const reading = (extra: Partial<PlanLimits> = {}): PlanLimits => ({ engine: 'claude', account: 'Default', windows: [], plan: null, checkedAt: '2026-11-18T10:00:00.000Z', error: null, ...extra });
 const window = (label: string, usedPercent: number) => ({ label, usedPercent, resets: null });
@@ -77,4 +77,13 @@ describe('jumping to a channel of another project', () => {
   };
   it('opens that project, so its tile is in the grid', () => { expect(jump(false)).toBe('/code/beta'); });
   it('keeps the open project while All projects shows its tile already', () => { expect(jump(true)).toBe('/code/alpha'); expect(useAllProjects.getState().on).toBe(true); });
+});
+
+describe('which engines have a plan cell', () => {
+  const on = { claude: true, codex: false, gemini: true };
+  it('shows the engines used here, and Hermes once its readings have limits', () => {
+    expect(planEngines(on, [])).toEqual(['claude', 'gemini']);
+    expect(planEngines(on, [reading({ engine: 'hermes', error: 'no usage endpoint' })])).toEqual(['claude', 'gemini']);
+    expect(planEngines(on, [reading({ engine: 'hermes', windows: [window('Day', 8)], kept: 'gateway gone' })])).toEqual(['claude', 'gemini', 'hermes']);
+  });
 });

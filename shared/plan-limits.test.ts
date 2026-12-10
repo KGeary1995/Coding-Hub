@@ -123,7 +123,16 @@ describe('an earlier Hermes reading kept while its source cannot be read (keptHe
     // And it stays forgotten when the gateway then goes.
     expect(check(signedOut.last, onNous, 'unreached').shown[0].windows).toEqual([]);
     const free = { plan: 'Free', windows: [], credit: null, reason: 'free tier' };
-    expect(check(first.last, onNous, free).shown[0]).toMatchObject({ windows: [], error: 'free tier' });
+    const onFree = check(first.last, onNous, free); expect(onFree.shown[0]).toMatchObject({ windows: [], error: 'free tier' }); expect(onFree.last.nous).toBeNull();
+  });
+  it('clears the old plan at once when it is cancelled: signed in, but no plan left (even with a balance), or moved to the free tier', () => {
+    const first = check(none, onNous, plus, Date.parse(at));
+    for (const answer of [{ ok: true, logged_in: true, balance_usd: 0 }, { ok: true, logged_in: true, balance_usd: 4.2 }, { ok: true, logged_in: true, free_tier_account: true }, { ok: true, logged_in: false }]) {
+      const cancelled = check(first.last, onNous, parseNousBilling(answer));
+      expect(cancelled.shown[0].windows).toEqual([]); expect(cancelled.shown[0].kept).toBeUndefined(); expect(cancelled.last.nous).toBeNull();
+      // Nor does it come back when the gateway is gone afterwards.
+      expect(check(cancelled.last, onNous, 'unreached').shown[0].windows).toEqual([]);
+    }
   });
   it('keeps the provider’s reading only when its check failed, never over its answer (no usage endpoint)', () => {
     const first = check(none, anthropic, 'unreached', Date.parse(at));
@@ -147,5 +156,13 @@ describe('an earlier Hermes reading kept while its source cannot be read (keptHe
     expect(check(first.last, onNous, 'unreached', Date.parse('2026-12-11T01:00:00.000Z')).shown[0]).toMatchObject({ windows: [week], kept: NOUS_UNREACHED });
     const dayOnly = check(none, onNous, { ...plus, windows: [day] }, Date.parse(at));
     const after = check(dayOnly.last, onNous, 'unreached', Date.parse('2026-12-11T01:00:00.000Z')); expect(after.shown[0].windows).toEqual([]); expect(after.last.nous).toBeNull();
+  });
+  it('drops a failed provider’s kept reading a day after it was read, and its windows that have reset', () => {
+    const resets = { label: 'Session', usedPercent: 60, resets: '2026-12-10T15:00:00.000Z' }; const weekly = { label: 'Week', usedPercent: 38, resets: '2026-12-14T00:00:00.000Z' };
+    const first = check(none, { ...anthropic, windows: [resets, weekly] }, 'unreached', Date.parse(at));
+    expect(check(first.last, failed, 'unreached').shown[0]).toMatchObject({ windows: [resets, weekly], kept: failed.error });
+    const reset = check(first.last, failed, 'unreached', Date.parse('2026-12-10T16:00:00.000Z')); expect(reset.shown[0]).toMatchObject({ windows: [weekly], kept: failed.error });
+    // A day on: the failed check's own reading, and nothing left to keep.
+    const old = check(first.last, failed, 'unreached', Date.parse(at) + HERMES_KEPT_FOR + 1); expect(old.shown).toEqual([failed]); expect(old.last.provider).toBeNull();
   });
 });

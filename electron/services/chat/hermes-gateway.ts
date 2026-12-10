@@ -98,6 +98,15 @@ export async function openGateway(executable: Executable, env: Record<string, st
  * `session.usage`, `message.complete` and reasoning events, and a viewer that attached after `hermes acp` was ended got the
  * rest of that turn. It never answers the gateway's requests (openSocket) and never starts a gateway. `close` detaches.
  */
+/**
+ * `listener`, telling `up` once, when the watched session's first stats come (watchHermesSession sends them once the
+ * gateway answered): main.ts reads Nous Portal's plan then, instead of at the next five minutes.
+ */
+export function onGatewayUp(listener: (type: string, payload: Record<string, unknown>) => void, up: () => void) {
+  let told = false;
+  return (type: string, payload: Record<string, unknown>) => { if (type === 'trace.stats' && !told) { told = true; up(); } listener(type, payload); };
+}
+
 export function watchHermesSession(executable: Executable, env: Record<string, string>, sessionId: string, onEvent: (type: string, payload: Record<string, unknown>) => void, dependencies: HermesGatewayDependencies = {}): { close(): void } {
   let closed = false; let connection: GatewayConnection | null = null; let subscription = '';
   const close = () => { if (!connection) return; const open = connection; connection = null; if (subscription) void open.rpc('session.detach', { session_id: sessionId, subscription_id: subscription }).catch(() => {}).finally(() => open.close()); else open.close(); };

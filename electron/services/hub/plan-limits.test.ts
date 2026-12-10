@@ -161,27 +161,41 @@ describe('Hermes Agent’s plan limits (docs/hermes.md)', () => {
     expect(claudeReads).toBe(1); expect(hermesReads).toBe(2);
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  /** Gateway answers the test gives when it likes: `release(value, call)` answers that call (0 the first). */
-  const held = () => { const waiting: ((value: Nous) => void)[] = []; return { nous: () => new Promise<Nous>((resolve) => waiting.push(resolve)), release: (value: Nous, call = waiting.length - 1) => waiting[call](value), calls: () => waiting.length }; };
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  /** Gateway answers the test gives when it likes: `release(value, call)` answers that call (0 the first); `arrived(n)` waits for the n-th call. */
+  const held = () => {
+    const waiting: ((value: Nous) => void)[] = []; const wanted: [number, () => void][] = [];
+    const nous = () => new Promise<Nous>((resolve) => { waiting.push(resolve); for (const [n, done] of wanted) if (waiting.length >= n) done(); });
+    return { nous, release: (value: Nous, call: number) => waiting[call](value), arrived: (n: number) => new Promise<void>((done) => { if (waiting.length >= n) done(); else wanted.push([n, done]); }) };
+  };
+  const quiet = () => ({ claude: false, codex: false, gemini: false });
   it('waits for a full read under way before reading Hermes alone', async () => {
-    const gate = held(); const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => noEndpoint, () => null, gate.nous);
-    const full = service.refresh(true); await settle(); const alone = service.refreshHermes(); await settle();
-    expect(gate.calls()).toBe(1);
-    gate.release('unreached', 0); await full; await settle(); expect(gate.calls()).toBe(2);
-    gate.release(plus, 1); expect((await alone)[0].windows).toEqual(plus.windows);
+    const gate = held(); let fullDone = false; const order: boolean[] = [];
+    const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, quiet, async () => noEndpoint, () => null, () => { order.push(fullDone); return gate.nous(); });
+    const full = service.refresh(true).then((limits) => { fullDone = true; return limits; }); await gate.arrived(1);
+    const alone = service.refreshHermes();
+    gate.release('unreached', 0); await full; await gate.arrived(2); gate.release(plus, 1);
+    expect((await alone)[0].windows).toEqual(plus.windows);
+    // The Hermes-only read asked the gateway only once the full read had finished.
+    expect(order).toEqual([false, true]);
   });
-  it('writes nothing from a Hermes-only read that a full read began after, or that Hermes was switched off during', async () => {
+  it('lets a full read begun after a Hermes-only read answer for Hermes, and writes nothing once Hermes is switched off', async () => {
     const gate = held(); let on = true;
-    const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => noEndpoint, () => null, gate.nous, () => on);
-    const alone = service.refreshHermes(); await settle();
-    const full = service.refresh(true); await settle();
-    // The Hermes-only read answers last, but the full read began after it: the full read's answer stands.
-    gate.release('unreached', 1); expect((await full)[0].windows).toEqual([]);
-    gate.release(plus, 0); expect((await alone)[0].windows).toEqual([]); expect(service.current()[0].windows).toEqual([]);
+    const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, quiet, async () => noEndpoint, () => null, gate.nous, () => on);
+    const alone = service.refreshHermes(); await gate.arrived(1);
+    const full = service.refresh(true); await gate.arrived(2);
+    // The Hermes-only read answers first, then the newer full read: the full read's answer stands.
+    gate.release(plus, 0); gate.release('unreached', 1);
+    expect((await full)[0].windows).toEqual([]); expect((await alone)[0].windows).toEqual([]); expect(service.current()[0].windows).toEqual([]);
     // Switched off while a Hermes-only read is out: nothing written, and nothing of Hermes shown.
-    const late = service.refreshHermes(); await settle(); on = false; gate.release(plus, 2);
+    const late = service.refreshHermes(); await gate.arrived(3); on = false; gate.release(plus, 2);
     expect(await late).toEqual([]); on = true; expect(service.current()).toEqual([]);
+  });
+  it('keeps a Hermes-only reading when the full read begun after it fails', async () => {
+    const gate = held(); let broken = false;
+    const service = new PlanLimitsService(() => [], (base) => base, () => { if (broken) throw new Error('PATH unreadable'); return {}; }, 2, () => null, quiet, async () => noEndpoint, () => null, gate.nous);
+    const alone = service.refreshHermes(); await gate.arrived(1);
+    broken = true; await expect(service.refresh(true)).rejects.toThrow('PATH unreadable');
+    gate.release(plus, 0); expect((await alone)[0].windows).toEqual(plus.windows); expect(service.current()[0].windows).toEqual(plus.windows);
   });
   it('reads billing.state and the open chat’s account usage over an attach ticket, and never starts a gateway', async () => {
     const calls: string[] = []; let closed = false; let attached = 0;

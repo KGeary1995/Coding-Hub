@@ -52,7 +52,7 @@ import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { chatHistory, chatText, resumedHistory, taskHistory } from './services/chat/transcript';
 import { thumbnails } from './services/chat/thumbnails';
-import { cancelHermesTurns, HermesTurnLedger, watchHermesSession } from './services/chat/hermes-gateway';
+import { cancelHermesTurns, HermesTurnLedger, onGatewayUp, watchHermesSession } from './services/chat/hermes-gateway';
 import { forWindow } from './services/remote/chat-replay';
 import { isSideChat, isSideConfig } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
@@ -234,7 +234,7 @@ const hermesWatched = new Set<string>();
 function watchHermes(sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void) {
   let closed = false; let handle: { close(): void } | null = null; hermesWatched.delete(sessionId); hermesWatched.add(sessionId);
   // Its first stats say the gateway is up: Nous Portal's plan is read then, not at the next five minutes (the gateway is never started for it).
-  const relay = (type: string, payload: Record<string, unknown>) => { if (type === 'trace.stats' && !closed) void planLimits.refreshHermes().then((limits) => sendToRenderer(IPC_CHANNELS.planLimitsChanged, limits), () => {}); listener(type, payload); };
+  const relay = onGatewayUp(listener, () => { if (!closed) void planLimits.refreshHermes().then((limits) => sendToRenderer(IPC_CHANNELS.planLimitsChanged, limits), () => {}); });
   void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, relay); })().catch(() => hostHealth?.record('hermes-watch-failed'));
   return { close() { closed = true; hermesWatched.delete(sessionId); handle?.close(); } };
 }

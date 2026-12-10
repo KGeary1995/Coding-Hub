@@ -141,10 +141,10 @@ export async function inBatches<T>(tasks: (() => Promise<T>)[], limit: number): 
  */
 export class PlanLimitsService {
   private latest: PlanLimits[] = []; private reading: Promise<PlanLimits[]> | null = null; private last = 0;
-  /** Hermes' last readings with limits, by source (keptHermes). In memory only: the owner has not decided on keeping them across restarts. */
+  /** Hermes' last readings with limits, by source (keptHermes). In memory only: the owner chose not to keep them across restarts (2026-12-10). */
   private hermesLast: HermesLast = { provider: null, nous: null };
-  /** Counts full reads: a Hermes-only read that a full read began after writes nothing (refreshHermes). */
-  private generation = 0; private hermesReading: Promise<PlanLimits[]> | null = null;
+  /** Counts full reads begun, and the last that finished (`written`): a Hermes-only read that a later full read answered writes nothing (refreshHermes). */
+  private generation = 0; private written = 0; private hermesReading: Promise<PlanLimits[]> | null = null;
   /**
    * `environment`: Windows' PATH as it is now (freshHostEnvironment), so a CLI installed while Trace runs is checked
    * without a restart. `inUse`: the engines the person uses (Settings → Agents); one switched off is not run at all.
@@ -164,7 +164,7 @@ export class PlanLimitsService {
     // Each check starts the CLIs, so only an explicit Check now reads more often than every five minutes.
     if (!force && Date.now() - this.last < 5 * 60000) return Promise.resolve(this.current());
     // Stamped as the read starts: the window asks every five minutes exactly, and a read that ended later would refuse every second request.
-    this.last = Date.now(); this.generation++;
+    this.last = Date.now(); const generation = ++this.generation;
     this.reading = (async () => {
       const env = await this.environment(); const accounts: (() => Promise<PlanLimits>)[] = [];
       let use = ALL_ENGINES_ON; try { use = this.inUse(); } catch { /* Unreadable preferences: every engine, as before. */ }
@@ -178,7 +178,7 @@ export class PlanLimitsService {
       }
       const [codex, gemini] = await Promise.all([find('codex'), find('gemini')]);
       const [claudeLimits, codexLimits, geminiLimits, hermes] = await Promise.all([inBatches(accounts, this.concurrency), codex ? guarded('codex', 'Default', 'Codex', () => readCodexLimits(codex, env)) : null, gemini ? guarded('gemini', 'Default', 'Gemini', () => readGeminiLimits(gemini, env)) : null, this.readHermes(env)]);
-      this.hermesLast = hermes.last;
+      this.hermesLast = hermes.last; this.written = generation;
       this.latest = [...claudeLimits, ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : []), ...hermes.readings];
       return this.current();
     })().catch((error: unknown) => { this.last = 0; throw error; }).finally(() => { this.reading = null; });
@@ -187,14 +187,16 @@ export class PlanLimitsService {
   /**
    * Hermes' readings alone, read again: a Hermes chat's gateway has just come up (main.ts watchHermes), so Nous Portal's
    * plan can be read now rather than at the next five minutes. After a full read under way (which may have missed the
-   * gateway); written only if no full read began meanwhile (it reads Hermes too, and later) and Hermes is still on.
+   * gateway). A full read begun meanwhile reads Hermes too, and later: it is waited for, and its answer stands; only if
+   * it failed is this one written. Never once Hermes is switched off.
    */
   refreshHermes(): Promise<PlanLimits[]> {
     this.hermesReading ??= (async () => {
       await this.reading?.catch(() => {});
       const generation = this.generation; const hermes = await this.readHermes(await this.environment());
+      await this.reading?.catch(() => {});
       let on = true; try { on = this.hermesOn(); } catch { on = false; }
-      if (generation === this.generation && on) { this.hermesLast = hermes.last; this.latest = [...this.latest.filter((item) => item.engine !== 'hermes'), ...hermes.readings]; }
+      if (this.written <= generation && on) { this.hermesLast = hermes.last; this.latest = [...this.latest.filter((item) => item.engine !== 'hermes'), ...hermes.readings]; }
       return this.current();
     })().finally(() => { this.hermesReading = null; });
     return this.hermesReading;
