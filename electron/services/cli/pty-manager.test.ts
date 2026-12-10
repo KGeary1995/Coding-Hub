@@ -799,9 +799,11 @@ describe('Chat channels', () => {
     const builder = await start('builder'); const planner = await start('planner'); const reviewer = await start('reviewer');
     const reference = { sessionId: builder.sessionId, runId: builder.runId }; const seat = (run: { sessionId: string; runId: string }) => ({ sessionId: run.sessionId, runId: run.runId });
     manager.chat(1, { action: 'table-open', kind: 'hierarchy', ...reference, partner: seat(reviewer), seats: [{ ...seat(builder), duties: ['build'] }, { ...seat(planner), duties: ['plan', 'final'] }, { ...seat(reviewer), duties: ['review'] }], driver: 'claude', rounds: 2 });
-    // A cap that would have lapsed by the clock (1 ms) before the reviewer's first step.
-    manager.capTurn(builder.sessionId, 'ask', ROUTINE, 1);
-    manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nAdd a footer.`, images: [] });
+    // A cap that would have lapsed by the clock (1 ms) before the reviewer's first step. The clock stands still until the
+    // routine's message is sent, so a slow machine cannot lapse the cap before the message goes (it then never holds).
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try { manager.capTurn(builder.sessionId, 'ask', ROUTINE, 1); manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nAdd a footer.`, images: [] }); }
+    finally { clock.mockRestore(); }
     expect(level(planner.runId)).toBe('ask');
     say(1, '1. Edit page.html\nPLAN READY'); await until(() => table()?.chain?.step === 'plan-review');
     await new Promise((resolve) => setTimeout(resolve, 20));
