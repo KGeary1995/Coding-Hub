@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import os from 'node:os';
-import { codexWindows, hermesNoEndpoint, hermesReadings, keptHermes, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, type NousReading, type PlanLimits } from '../../../shared/plan-limits';
+import { codexWindows, hermesNoEndpoint, hermesReadings, keptHermes, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, type HermesLast, type NousReading, type PlanLimits } from '../../../shared/plan-limits';
 import { openGateway, type HermesGatewayDependencies } from '../chat/hermes-gateway';
 import type { ClaudeAccountProfile } from '../../../shared/accounts';
 import { findExecutable, GEMINI_USAGE_ARGS, GEMINI_USAGE_COMMAND, closeInput, freshHostEnvironment, probeCLI, probeDirectory, type Executable } from '../cli/discovery';
@@ -68,23 +68,26 @@ export function readHermesLimits(executable: Executable, env: Record<string, str
  * `usage.bars` when that is refused) and, for the newest Hermes chat open here (`session`), `session.account_usage`, the
  * same account in numbers. No model request. Hermes' programmatic-integration.md (0.23.6) lists both as answered for an
  * attach ticket (it carries the full interactive grant); checked live 2026-12-07. Trace never starts a gateway for this:
- * with none running (no Hermes open), null, and Usage says when it shows.
+ * with none running (no Hermes open), or none answering in time, `'unreached'` (keptHermes keeps the last reading then);
+ * null when it answered with nothing to show (not signed in to Nous).
  */
-export async function readNousLimits(executable: Executable, env: Record<string, string>, session: string | null, dependencies: HermesGatewayDependencies = {}): Promise<NousReading | null> {
+export async function readNousLimits(executable: Executable, env: Record<string, string>, session: string | null, dependencies: HermesGatewayDependencies = {}): Promise<NousReading | null | 'unreached'> {
   let connection: { close(): void } | null = null; let timer: ReturnType<typeof setTimeout> | undefined; let over = false;
   const work = async () => {
-    const opened = await openGateway(executable, env, dependencies); if (!opened || opened === 'absent') return null;
+    const opened = await openGateway(executable, env, dependencies); if (!opened || opened === 'absent') return 'unreached' as const;
     // Opened after the time ran out: nobody reads it, and the finally below has already run, so it is closed here.
-    if (over) { opened.connection.close(); return null; }
+    if (over) { opened.connection.close(); return 'unreached' as const; }
     connection = opened.connection;
     const billing = await opened.connection.rpc('billing.state', {}).catch(() => null);
     // An older gateway without `billing.state`: the credit bars alone (`usage.bars`, which says whether Nous is signed in by `available`).
-    const bars = billing && billing.ok !== false ? null : await opened.connection.rpc('usage.bars', {}).catch(() => ({} as Record<string, unknown>));
+    const bars = billing && billing.ok !== false ? null : await opened.connection.rpc('usage.bars', {}).catch(() => null);
+    // Neither answered: the gateway was reached but could not be read, which is not an answer that Nous is signed out.
+    if (!bars && !(billing && billing.ok !== false)) return 'unreached' as const;
     const state = bars ? { logged_in: bars.available === true, usage: bars } : billing;
     const account = session ? await opened.connection.rpc('session.account_usage', { session_id: session }).catch(() => null) : null;
     return parseNousBilling(state, account ?? undefined);
   };
-  try { return await Promise.race([work().catch(() => null), new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), dependencies.timeoutMs ?? 30_000); })]); }
+  try { return await Promise.race([work().catch(() => 'unreached' as const), new Promise<'unreached'>((resolve) => { timer = setTimeout(() => resolve('unreached'), dependencies.timeoutMs ?? 30_000); })]); }
   finally { over = true; clearTimeout(timer); (connection as { close(): void } | null)?.close(); }
 }
 
@@ -138,20 +141,30 @@ export async function inBatches<T>(tasks: (() => Promise<T>)[], limit: number): 
  */
 export class PlanLimitsService {
   private latest: PlanLimits[] = []; private reading: Promise<PlanLimits[]> | null = null; private last = 0;
+  /** Hermes' last readings with limits, by source (keptHermes). In memory only: the owner has not decided on keeping them across restarts. */
+  private hermesLast: HermesLast = { provider: null, nous: null };
+  /** Counts full reads: a Hermes-only read that a full read began after writes nothing (refreshHermes). */
+  private generation = 0; private hermesReading: Promise<PlanLimits[]> | null = null;
   /**
    * `environment`: Windows' PATH as it is now (freshHostEnvironment), so a CLI installed while Trace runs is checked
    * without a restart. `inUse`: the engines the person uses (Settings → Agents); one switched off is not run at all.
    */
   /** `hermes`: Hermes Agent's program when its ready-made agent is added and turned on here (null otherwise: never run). */
   /** `hermesSession`: the newest Hermes chat session open here, whose account usage Nous Portal's reading adds (readNousLimits). `nous`: that reading (tests replace it). */
-  constructor(private profiles: () => ClaudeAccountProfile[], private profileEnvironment: (base: Record<string, string>, id?: string) => Record<string, string>, private environment: () => Record<string, string> | Promise<Record<string, string>> = freshHostEnvironment, private concurrency = 2, private defaultName: () => string | null = () => null, private inUse: () => EngineUse = () => ALL_ENGINES_ON, private hermes: (env: Record<string, string>) => Promise<Executable | null> = async () => null, private hermesSession: () => string | null = () => null, private nous: typeof readNousLimits = readNousLimits) {}
-  current() { return this.latest; }
+  /** `hermesOn`: whether Hermes' agent is turned on here now, so its readings, kept ones included, leave the moment it is switched off. */
+  constructor(private profiles: () => ClaudeAccountProfile[], private profileEnvironment: (base: Record<string, string>, id?: string) => Record<string, string>, private environment: () => Record<string, string> | Promise<Record<string, string>> = freshHostEnvironment, private concurrency = 2, private defaultName: () => string | null = () => null, private inUse: () => EngineUse = () => ALL_ENGINES_ON, private hermes: (env: Record<string, string>) => Promise<Executable | null> = async () => null, private hermesSession: () => string | null = () => null, private nous: typeof readNousLimits = readNousLimits, private hermesOn: () => boolean = () => true) {}
+  /** The last readings (the status bar, Usage and the phone read these). Hermes switched off: its readings and kept ones are dropped then and there. */
+  current() {
+    let on = true; try { on = this.hermesOn(); } catch { on = false; }
+    if (!on && (this.latest.some((item) => item.engine === 'hermes') || this.hermesLast.provider || this.hermesLast.nous)) { this.latest = this.latest.filter((item) => item.engine !== 'hermes'); this.hermesLast = { provider: null, nous: null }; }
+    return this.latest;
+  }
   refresh(force = false): Promise<PlanLimits[]> {
     if (this.reading) return this.reading;
     // Each check starts the CLIs, so only an explicit Check now reads more often than every five minutes.
-    if (!force && Date.now() - this.last < 5 * 60000) return Promise.resolve(this.latest);
+    if (!force && Date.now() - this.last < 5 * 60000) return Promise.resolve(this.current());
     // Stamped as the read starts: the window asks every five minutes exactly, and a read that ended later would refuse every second request.
-    this.last = Date.now();
+    this.last = Date.now(); this.generation++;
     this.reading = (async () => {
       const env = await this.environment(); const accounts: (() => Promise<PlanLimits>)[] = [];
       let use = ALL_ENGINES_ON; try { use = this.inUse(); } catch { /* Unreadable preferences: every engine, as before. */ }
@@ -165,33 +178,37 @@ export class PlanLimitsService {
       }
       const [codex, gemini] = await Promise.all([find('codex'), find('gemini')]);
       const [claudeLimits, codexLimits, geminiLimits, hermes] = await Promise.all([inBatches(accounts, this.concurrency), codex ? guarded('codex', 'Default', 'Codex', () => readCodexLimits(codex, env)) : null, gemini ? guarded('gemini', 'Default', 'Gemini', () => readGeminiLimits(gemini, env)) : null, this.readHermes(env)]);
-      this.latest = [...claudeLimits, ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : []), ...hermes];
-      return this.latest;
+      this.hermesLast = hermes.last;
+      this.latest = [...claudeLimits, ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : []), ...hermes.readings];
+      return this.current();
     })().catch((error: unknown) => { this.last = 0; throw error; }).finally(() => { this.reading = null; });
     return this.reading;
   }
   /**
-   * Hermes' readings alone, read again (after a full read under way, which may have missed the gateway): a Hermes chat's
-   * gateway has just come up (main.ts watchHermes), so Nous Portal's plan can be read now rather than at the next five minutes.
+   * Hermes' readings alone, read again: a Hermes chat's gateway has just come up (main.ts watchHermes), so Nous Portal's
+   * plan can be read now rather than at the next five minutes. After a full read under way (which may have missed the
+   * gateway); written only if no full read began meanwhile (it reads Hermes too, and later) and Hermes is still on.
    */
   refreshHermes(): Promise<PlanLimits[]> {
     this.hermesReading ??= (async () => {
       await this.reading?.catch(() => {});
-      const hermes = await this.readHermes(await this.environment());
-      this.latest = [...this.latest.filter((item) => item.engine !== 'hermes'), ...hermes];
-      return this.latest;
+      const generation = this.generation; const hermes = await this.readHermes(await this.environment());
+      let on = true; try { on = this.hermesOn(); } catch { on = false; }
+      if (generation === this.generation && on) { this.hermesLast = hermes.last; this.latest = [...this.latest.filter((item) => item.engine !== 'hermes'), ...hermes.readings]; }
+      return this.current();
     })().finally(() => { this.hermesReading = null; });
     return this.hermesReading;
   }
-  private hermesReading: Promise<PlanLimits[]> | null = null;
   /**
-   * Hermes' provider check and Nous Portal's plan. Nothing when its program is not found or its agent is switched off here,
-   * kept readings included. With it, an earlier reading the check could not read stays for a while (keptHermes).
+   * Hermes' provider check and Nous Portal's plan, with what the next check starts from. Nothing, kept readings included,
+   * when its program is not found or its agent is switched off here. Each source keeps its last reading only when it could
+   * not be read (keptHermes).
    */
-  private async readHermes(env: Record<string, string>): Promise<PlanLimits[]> {
-    const hermes = await this.hermes(env).catch(() => null); if (!hermes) return [];
+  private async readHermes(env: Record<string, string>): Promise<{ readings: PlanLimits[]; last: HermesLast }> {
+    const hermes = await this.hermes(env).catch(() => null); if (!hermes) return { readings: [], last: { provider: null, nous: null } };
     let session: string | null = null; try { session = this.hermesSession(); } catch { /* None. */ }
-    const [provider, nous] = await Promise.all([guarded('hermes', 'Default', 'Hermes', () => readHermesLimits(hermes, env)), this.nous(hermes, env, session).catch(() => null)]);
-    return keptHermes(this.latest, hermesReadings(provider, nous), nous === null || provider?.failed === true);
+    const [fresh, read] = await Promise.all([guarded('hermes', 'Default', 'Hermes', () => readHermesLimits(hermes, env)), this.nous(hermes, env, session).catch(() => 'unreached' as const)]);
+    const { provider, nous, last } = keptHermes(this.hermesLast, fresh, read);
+    return { readings: hermesReadings(provider, nous), last };
   }
 }

@@ -52,9 +52,11 @@ function EngineSwitch({ engine, withLabel = false }: { engine: CLIEngine; withLa
   const on = useEngineUse()[engine]; const save = useSave(); const label = `Use ${ENGINE_TITLE[engine]}`; const id = `use-${engine}${withLabel ? '-page' : ''}`;
   return <span className="tr-agent-on"><SavedNote shown={save.saved} />{withLabel && <label htmlFor={id}>{label}</label>}<Switch id={id} label={withLabel ? undefined : label} checked={on} busy={save.busy} onChange={(next) => void save.run(() => savePreferences({ [ENGINE_PREFERENCE[engine]]: next }, label, next ? 'On' : 'Off'))} />{save.error && <span className="error-message" role="alert">{save.error}</span>}</span>;
 }
+/** An earlier reading kept while the check cannot read it (keptHermes): when it was read, and why, as Usage says it. */
+function KeptNote({ limits }: { limits: PlanLimits }) { return limits.kept ? <small className="tr-agent-kept" title={limits.kept}>as of {readingTime(limits.checkedAt)}</small> : null; }
 function Limits({ limits, segments }: { limits: PlanLimits | null; segments: number }) {
   // Meters only where the CLI reports a share of a real limit (AGENTS.md rule 7).
-  return limits ? <>{limits.windows.map((window) => <span key={window.label} className="tr-agent-limit" title={limits.kept ? `As of ${readingTime(limits.checkedAt)}, the last reading: ${limits.kept}` : undefined}>{window.label} <LevelMeter percent={window.usedPercent} segments={segments} label={`${window.label} limit used`} /> {Math.round(window.usedPercent)}%</span>)}</> : null;
+  return limits ? <>{limits.windows.map((window) => <span key={window.label} className={`tr-agent-limit${limits.kept ? ' kept' : ''}`}>{window.label} <LevelMeter percent={window.usedPercent} segments={segments} label={`${window.label} limit used`} /> {Math.round(window.usedPercent)}%</span>)}<KeptNote limits={limits} /></> : null;
 }
 
 /** One agent's card: its on/off, sign-in, channels, plan limits where it has them, version, and its page. */
@@ -75,7 +77,7 @@ function YourAgents() {
       {BUILT_IN_ENGINES.map((engine) => { const info = engines.find((item) => item.engine === engine); const account = accountWord(accounts?.find((item) => item.provider === engine && !item.profileId)); const plan = limitsFor(limits, engine);
         return <AgentCard key={engine} name={ENGINE_TITLE[engine]} kind="Built in" avatar={<EngineAvatar engine={engine} size="large" />} tone={`var(--tr-ch-${engine})`} off={!use[engine]} toggle={<EngineSwitch engine={engine} />} page={`agent:${engine}`}
           facts={[['Account', <span className={`ui-badge dot ${account.tone}`}>{account.word}</span>], ['Channels', running(agentChannels(sessions, engine))], ...(plan ? [['Limits', <Limits limits={plan} segments={6} />] as [string, ReactNode]] : []), ['Version', info?.version ?? (info ? 'Not found' : 'Checking')]]} />; })}
-      {agents.map((agent) => { const state = customState(agent); const plan = agent.id === 'hermes' ? limitsFor(limits, 'hermes') : null;
+      {agents.map((agent) => { const state = customState(agent); const plan = agent.id === 'hermes' && agent.active ? limitsFor(limits, 'hermes') : null;
         return <AgentCard key={agent.id} name={agent.look.name} kind="Added" avatar={<EngineAvatar engine="custom" agentId={agent.id} size="large" />} tone={agent.look.color} off={!agent.active} page={`agent:${agent.id}`}
           toggle={<span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span></span>}
           facts={[['Account', agent.id === 'hermes' ? 'Signs in on its own' : 'Its own'], ['Channels', running(agentChannels(sessions, 'custom', agent.id))], ...(plan ? [['Limits', <Limits limits={plan} segments={6} />] as [string, ReactNode]] : []), ['Program', <code title={agent.program ?? undefined}>{agent.definition?.program.command ?? '—'}</code>]]} />; })}
@@ -115,7 +117,7 @@ function NowCard({ records, channels, limits, note }: { records: ReturnType<type
   return <SettingsCard title="Now" icon={ChartColumn}>
     <div className="tr-agent-stats"><div><small>Today</small><b>{tokens >= 1e6 ? `${(tokens / 1e6).toFixed(2)}M` : tokens >= 1e3 ? `${Math.round(tokens / 1e3)}k` : tokens}</b><small>new tokens on this computer</small></div><div><small>Cost today</small><b>{totals.cost === null ? '—' : `$${totals.cost.toFixed(2)}`}</b><small>estimated</small></div></div>
     <p className="tr-agent-channels">{channels.filter(({ session }) => live(session)).length ? channels.filter(({ session }) => live(session)).map(({ session, number }) => <span key={session.id}><b>CH{number}</b> {session.status === 'waiting' ? 'Needs you' : session.status === 'starting' ? 'Starting' : 'Working'}</span>) : <span>No channels running</span>}</p>
-    {limits ? <div className="tr-agent-limits" aria-label="Plan limits">{limits.windows.map((window) => <div key={window.label}><span>{window.label}</span><LevelMeter percent={window.usedPercent} segments={20} label={`${window.label} limit used`} /><b>{Math.round(window.usedPercent)}%</b></div>)}</div> : note && <p className="ui-hint">{note}</p>}
+    {limits ? <div className={`tr-agent-limits${limits.kept ? ' kept' : ''}`} aria-label="Plan limits">{limits.windows.map((window) => <div key={window.label}><span>{window.label}</span><LevelMeter percent={window.usedPercent} segments={20} label={`${window.label} limit used`} /><b>{Math.round(window.usedPercent)}%</b></div>)}<KeptNote limits={limits} /></div> : note && <p className="ui-hint">{note}</p>}
   </SettingsCard>;
 }
 /** How the settings every agent shares reach this one, each read from the setting itself; changed in What agents may do. */
@@ -165,7 +167,7 @@ export function AgentPage({ id }: { id: string }) {
       <span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span>{!custom.active && custom.definition && <TurnOn id={custom.id} />}</span></header>
     <AgentTabs current={custom.id} />
     <div className="tr-settings-cards three">
-      <NowCard records={usage.filter((record) => custom.id === 'hermes' ? record.engine === 'hermes' : record.engine === 'custom' && record.agent === custom.look.name)} channels={agentChannels(sessions, 'custom', custom.id)} limits={custom.id === 'hermes' ? limitsFor(limits, 'hermes') : null} note={custom.id === 'hermes' ? 'Hermes Agent signs in on its own; Trace never sees its credentials.' : undefined} />
+      <NowCard records={usage.filter((record) => custom.id === 'hermes' ? record.engine === 'hermes' : record.engine === 'custom' && record.agent === custom.look.name)} channels={agentChannels(sessions, 'custom', custom.id)} limits={custom.id === 'hermes' && custom.active ? limitsFor(limits, 'hermes') : null} note={custom.id === 'hermes' ? 'Hermes Agent signs in on its own; Trace never sees its credentials.' : undefined} />
       <SharedCard engine="custom" />
       <AgentDefinitionCard agentId={custom.id} />
     </div></>;

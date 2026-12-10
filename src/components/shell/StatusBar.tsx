@@ -11,6 +11,8 @@ import { dayTotal, refreshDayUsage, useDayUsage } from '../../state/day-usage-st
 import { NeedsYouCell } from './NeedsYou';
 import { Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useAccountStore } from '../../state/account-store';
+import { useAgentStore } from '../../state/agent-store';
+import { HERMES_ID } from '../../../shared/hermes';
 import { LevelMeter } from '../LevelMeter';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 import { channelProject, folderName, inActiveProject, useAllProjects, useWorktrees } from '../../state/projects';
@@ -96,6 +98,8 @@ export function accountWarnings(all: PlanLimits[], inUse: ReadonlySet<string>): 
  */
 function PlanLimitCells() {
   const limits = usePlanLimits((state) => state.limits); const stale = usePlanLimits((state) => state.stale); const use = useEngineUse();
+  // Hermes' cell only while its agent is on (Settings → Agents): switched off, it leaves at once, before the host's next check.
+  const hermesOn = useAgentStore((state) => !state.loaded || state.agents.some((agent) => agent.id === HERMES_ID && agent.active));
   // The Claude accounts this computer's channels run on, by the name their readings carry.
   const profiles = useAccountStore((state) => state.profiles); const sessions = useWorkspaceStore((state) => state.sessions);
   const inUse = new Set(sessions.flatMap((session) => { const id = session.config.engine === 'claude' ? session.config.accountProfileId : undefined; const name = id ? profiles.find((profile) => profile.id === id)?.name : undefined; return name ? [name] : []; }));
@@ -112,7 +116,7 @@ function PlanLimitCells() {
   // Only the engines used on this computer (Settings → Agents): one switched off is not checked, and a reading kept from before is not shown.
   // Hermes Agent's provider limits (docs/hermes.md) once it reported some (Nous Portal and Bedrock have none to report; Usage says so):
   // the host checks it only while its agent is turned on.
-  return <>{[...BUILT_IN_ENGINES.filter((engine) => use[engine]), ...(limits.some((item) => item.engine === 'hermes' && item.windows.length) ? ['hermes' as const] : [])].map((engine) => {
+  return <>{[...BUILT_IN_ENGINES.filter((engine) => use[engine]), ...(hermesOn && limits.some((item) => item.engine === 'hermes' && item.windows.length) ? ['hermes' as const] : [])].map((engine) => {
     const all = limits.filter((item) => item.engine === engine); const shown = planReading(all);
     if (!shown) return null;
     const worst = Math.max(0, ...shown.map((window) => window.usedPercent));

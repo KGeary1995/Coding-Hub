@@ -28,7 +28,8 @@ describe('a plan-limits reading without windows on the phone', () => {
   });
   it('shows nothing for a reading with windows', () => {
     expect(renderToStaticMarkup(<LimitNote limit={{ error: null, failed: true }} />)).toBe('');
-    // An earlier reading kept while Hermes' check cannot read it says so, and when it was read, instead of the check's words.
+  });
+  it('says an earlier reading kept while Hermes cannot be read, with when it was read, instead of the check’s words', () => {
     expect(renderToStaticMarkup(<LimitNote limit={{ error: null, failed: false, kept: 'No gateway.', checkedAt: new Date().toISOString() }} />)).toMatch(/^<p class="dim">As of .+, the last reading: No gateway\.<\/p>$/);
   });
 });
