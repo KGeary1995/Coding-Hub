@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { ArrowLeft, ChartColumn, ChevronLeft, ChevronRight, CircleUserRound, Bot, Monitor, Plus, Power, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { AccountConnection } from '../../../shared/accounts';
 import type { CLIEngine, Session } from '../../../shared/types';
-import type { PlanLimits } from '../../../shared/plan-limits';
+import { readingTime, type PlanLimits } from '../../../shared/plan-limits';
 import type { AgentEntry } from '../../../shared/agents';
 import { BUILT_IN_ENGINES, ENGINE_PREFERENCE, ENGINE_TITLE } from '../../../shared/engine-use';
 import { useHubStore } from '../../state/hub-store';
@@ -54,7 +54,7 @@ function EngineSwitch({ engine, withLabel = false }: { engine: CLIEngine; withLa
 }
 function Limits({ limits, segments }: { limits: PlanLimits | null; segments: number }) {
   // Meters only where the CLI reports a share of a real limit (AGENTS.md rule 7).
-  return limits ? <>{limits.windows.map((window) => <span key={window.label} className="tr-agent-limit">{window.label} <LevelMeter percent={window.usedPercent} segments={segments} label={`${window.label} limit used`} /> {Math.round(window.usedPercent)}%</span>)}</> : null;
+  return limits ? <>{limits.windows.map((window) => <span key={window.label} className="tr-agent-limit" title={limits.kept ? `As of ${readingTime(limits.checkedAt)}, the last reading: ${limits.kept}` : undefined}>{window.label} <LevelMeter percent={window.usedPercent} segments={segments} label={`${window.label} limit used`} /> {Math.round(window.usedPercent)}%</span>)}</> : null;
 }
 
 /** One agent's card: its on/off, sign-in, channels, plan limits where it has them, version, and its page. */

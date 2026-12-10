@@ -6,7 +6,7 @@ import { channelsOf, leadOf, useWorkspaceStore } from '../../state/workspace-sto
 import { useHubStore, formatNumber, dollars } from '../../state/hub-store';
 import { CHANNEL_STATES, channelState, channelTokensToday, todayTotals, usageFor } from '../../state/channel-state';
 import { focusTerminal } from '../../runtime/terminals';
-import { PLAN_NAME, type LimitWindow, type PlanLimits } from '../../../shared/plan-limits';
+import { PLAN_NAME, readingTime, type LimitWindow, type PlanLimits } from '../../../shared/plan-limits';
 import { dayTotal, refreshDayUsage, useDayUsage } from '../../state/day-usage-store';
 import { NeedsYouCell } from './NeedsYou';
 import { Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from 'lucide-react';
@@ -90,7 +90,6 @@ export function accountWarnings(all: PlanLimits[], inUse: ReadonlySet<string>): 
     .map((item) => ({ account: item.account, window: item.windows.reduce((fullest, window) => window.usedPercent > fullest.usedPercent ? window : fullest) }))
     .filter(({ window }) => limitLevel(window.usedPercent) !== 'ok');
 }
-const clock = (time: string) => new Date(time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 /**
  * Each agent's subscription limits, always in view: the 5-hour session and the week, each a small level meter and its used
  * percentage, which turn orange from 75% and red from 90%. The words say each limit, so the meters are not read out. Hover for every limit, account and reset; click for Usage.
@@ -106,7 +105,9 @@ function PlanLimitCells() {
     const timer = setInterval(() => void refreshPlanLimits(), 5 * 60000);
     const focus = () => void refreshPlanLimits();
     window.addEventListener('focus', focus);
-    return () => { clearInterval(timer); window.removeEventListener('focus', focus); };
+    // Read by the host on its own: Hermes' plan once a Hermes chat's gateway is up (main.ts watchHermes).
+    const unsubscribe = window.codingHub.onPlanLimitsChanged?.((limits) => usePlanLimits.setState({ limits }));
+    return () => { clearInterval(timer); window.removeEventListener('focus', focus); unsubscribe?.(); };
   }, []);
   // Only the engines used on this computer (Settings → Agents): one switched off is not checked, and a reading kept from before is not shown.
   // Hermes Agent's provider limits (docs/hermes.md) once it reported some (Nous Portal and Bedrock have none to report; Usage says so):
@@ -117,10 +118,12 @@ function PlanLimitCells() {
     const worst = Math.max(0, ...shown.map((window) => window.usedPercent));
     // The one window that stays when the bar is short (shell.css): the fullest, and of equals the first.
     const kept = shown.findIndex((window) => window.usedPercent === worst);
+    // The bar's reading is an earlier one, kept while the check cannot read it (keptHermes): dimmed as a stale one is, without the failure mark.
+    const older = Boolean((all.find((item) => item.account === 'Default') ?? all[0]).kept);
     const warnings = accountWarnings(all, inUse); const EngineIcon = ENGINE_ICONS[engine === 'hermes' ? 'custom' : engine];
     // When each reading was taken, and first of all that the last check failed: the numbers then are that old.
-    const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · checked ${clock(item.checkedAt)}\n${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}${item.credit ? `\n  ${item.credit} credit left` : ''}${item.note ? `\n  ${item.note}` : ''}`).join('\n\n');
-    return <button key={engine} className={`tr-sb-cell tr-sb-plan ${stale ? 'stale' : ''}`} title={title} onClick={() => useWorkspaceStore.getState().setView('usage')}>
+    const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · ${item.kept ? 'as of' : 'checked'} ${readingTime(item.checkedAt)}\n${item.kept ? `  The last reading, shown until a check reads it again: ${item.kept}\n` : ''}${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}${item.credit ? `\n  ${item.credit} credit left` : ''}${item.note ? `\n  ${item.note}` : ''}`).join('\n\n');
+    return <button key={engine} className={`tr-sb-cell tr-sb-plan ${stale || older ? 'stale' : ''}`} title={title} onClick={() => useWorkspaceStore.getState().setView('usage')}>
       {/* The engine's own mark, as on its tiles: a shape as well as a colour, so the chip still says whose limits these are when its name has left. */}
       <EngineIcon className={`tr-sb-engine tr-state ${engine}`} size={12} aria-hidden="true" /><span className="tr-sb-plan-name">{PLAN_NAME[engine]}</span>
       {shown.length ? shown.map((window, index) => <span key={window.label} className={`tr-sb-window ${limitLevel(window.usedPercent)} ${index === kept ? 'worst' : ''}`}><small>{SHORT[window.label] ?? window.label}</small><LevelMeter className="tr-sb-meter" percent={window.usedPercent} segments={5} decorative /> {Math.round(window.usedPercent)}%</span>) : <span className="tr-sb-window worst">no data</span>}

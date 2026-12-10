@@ -126,6 +126,30 @@ describe('Hermes Agent’s plan limits (docs/hermes.md)', () => {
     expect(await service.refresh(true)).toEqual([expect.objectContaining({ engine: 'hermes', account: 'Default', plan: 'Nous Portal · Hermes Plus', windows: [{ label: 'Day', usedPercent: 8, resets: null }], credit: '$7.50', error: null })]);
     expect(asked).toEqual([['local-chat']]);
   });
+  it('keeps the last good Nous Portal reading while no gateway runs, and drops it at once when Hermes is switched off or no longer found', async () => {
+    const noEndpoint = fake(`console.error("No account usage available for provider 'nous': the provider has no usage endpoint."); process.exit(1)`);
+    const plus = { plan: 'Hermes Plus', windows: [{ label: 'Day', usedPercent: 8, resets: null }], credit: null, reason: null };
+    let program: () => Promise<ReturnType<typeof fake> | null> = async () => noEndpoint; let gateway: typeof plus | null = plus;
+    const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), () => program(), () => null, async () => gateway);
+    const first = await service.refresh(true); expect(first[0]).toMatchObject({ windows: plus.windows, error: null }); expect(first[0].kept).toBeUndefined();
+    // The chat closed, and its gateway with it: the reading stays, marked as the last one, with when it was read.
+    gateway = null;
+    expect(await service.refresh(true)).toEqual([expect.objectContaining({ account: 'Default', windows: plus.windows, checkedAt: first[0].checkedAt, kept: expect.stringContaining('Hermes\' gateway runs') })]);
+    // Switched off in Settings → Agents (no program asked for): nothing, the kept reading included.
+    program = async () => null; expect(await service.refresh(true)).toEqual([]);
+    // Found again with a gateway, then no longer installed (the program is not found): nothing at once.
+    program = async () => noEndpoint; gateway = plus; await service.refresh(true); gateway = null; expect((await service.refresh(true))[0].kept).toBeTruthy();
+    program = async () => { throw new Error('hermes was not found'); }; expect(await service.refresh(true)).toEqual([]);
+  });
+  it('reads Hermes alone again when a chat’s gateway comes up, leaving the other readings as they were', async () => {
+    let gateway: { plan: string; windows: { label: string; usedPercent: number; resets: null }[]; credit: null; reason: null } | null = null; let providerReads = 0;
+    const provider = fake(`console.error("No account usage available for provider 'nous': the provider has no usage endpoint."); process.exit(1)`);
+    const service = new PlanLimitsService(() => [], (base) => base, () => ({}), 2, () => null, () => ({ claude: false, codex: false, gemini: false }), async () => { providerReads++; return provider; }, () => 'local-chat', async () => gateway);
+    expect((await service.refresh(true))[0].windows).toEqual([]);
+    gateway = { plan: 'Hermes Plus', windows: [{ label: 'Week', usedPercent: 3, resets: null }], credit: null, reason: null };
+    const [one, two] = [service.refreshHermes(), service.refreshHermes()]; expect(one).toBe(two);
+    expect(await one).toEqual([expect.objectContaining({ engine: 'hermes', windows: gateway.windows })]); expect(service.current()).toEqual(await one); expect(providerReads).toBe(2);
+  });
   it('reads billing.state and the open chat’s account usage over an attach ticket, and never starts a gateway', async () => {
     const calls: string[] = []; let closed = false; let attached = 0;
     const open = async () => ({ rpc: async (method: string) => { calls.push(method); return method === 'runtime.describe' ? DESCRIBE : method === 'billing.state' ? BILLING_WINDOWS : method === 'session.account_usage' ? ACCOUNT_USAGE : {}; }, close: () => { closed = true; } });

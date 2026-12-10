@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import os from 'node:os';
-import { codexWindows, hermesNoEndpoint, hermesReadings, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, type NousReading, type PlanLimits } from '../../../shared/plan-limits';
+import { codexWindows, hermesNoEndpoint, hermesReadings, keptHermes, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, type NousReading, type PlanLimits } from '../../../shared/plan-limits';
 import { openGateway, type HermesGatewayDependencies } from '../chat/hermes-gateway';
 import type { ClaudeAccountProfile } from '../../../shared/accounts';
 import { findExecutable, GEMINI_USAGE_ARGS, GEMINI_USAGE_COMMAND, closeInput, freshHostEnvironment, probeCLI, probeDirectory, type Executable } from '../cli/discovery';
@@ -163,12 +163,35 @@ export class PlanLimitsService {
         let profiles: ClaudeAccountProfile[] = []; try { profiles = this.profiles(); } catch { /* Unreadable registry: default account only. */ }
         for (const profile of profiles) accounts.push(async () => (await guarded('claude', profile.name, 'Claude Code', () => readClaudeLimits(claude, this.profileEnvironment(env, profile.id), profile.name)))!);
       }
-      const [codex, gemini, hermes] = await Promise.all([find('codex'), find('gemini'), this.hermes(env).catch(() => null)]);
-      let session: string | null = null; try { session = this.hermesSession(); } catch { /* None. */ }
-      const [claudeLimits, codexLimits, geminiLimits, hermesLimits, nous] = await Promise.all([inBatches(accounts, this.concurrency), codex ? guarded('codex', 'Default', 'Codex', () => readCodexLimits(codex, env)) : null, gemini ? guarded('gemini', 'Default', 'Gemini', () => readGeminiLimits(gemini, env)) : null, hermes ? guarded('hermes', 'Default', 'Hermes', () => readHermesLimits(hermes, env)) : null, hermes ? this.nous(hermes, env, session).catch(() => null) : null]);
-      this.latest = [...claudeLimits, ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : []), ...(hermes ? hermesReadings(hermesLimits, nous) : [])];
+      const [codex, gemini] = await Promise.all([find('codex'), find('gemini')]);
+      const [claudeLimits, codexLimits, geminiLimits, hermes] = await Promise.all([inBatches(accounts, this.concurrency), codex ? guarded('codex', 'Default', 'Codex', () => readCodexLimits(codex, env)) : null, gemini ? guarded('gemini', 'Default', 'Gemini', () => readGeminiLimits(gemini, env)) : null, this.readHermes(env)]);
+      this.latest = [...claudeLimits, ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : []), ...hermes];
       return this.latest;
     })().catch((error: unknown) => { this.last = 0; throw error; }).finally(() => { this.reading = null; });
     return this.reading;
+  }
+  /**
+   * Hermes' readings alone, read again (after a full read under way, which may have missed the gateway): a Hermes chat's
+   * gateway has just come up (main.ts watchHermes), so Nous Portal's plan can be read now rather than at the next five minutes.
+   */
+  refreshHermes(): Promise<PlanLimits[]> {
+    this.hermesReading ??= (async () => {
+      await this.reading?.catch(() => {});
+      const hermes = await this.readHermes(await this.environment());
+      this.latest = [...this.latest.filter((item) => item.engine !== 'hermes'), ...hermes];
+      return this.latest;
+    })().finally(() => { this.hermesReading = null; });
+    return this.hermesReading;
+  }
+  private hermesReading: Promise<PlanLimits[]> | null = null;
+  /**
+   * Hermes' provider check and Nous Portal's plan. Nothing when its program is not found or its agent is switched off here,
+   * kept readings included. With it, an earlier reading the check could not read stays for a while (keptHermes).
+   */
+  private async readHermes(env: Record<string, string>): Promise<PlanLimits[]> {
+    const hermes = await this.hermes(env).catch(() => null); if (!hermes) return [];
+    let session: string | null = null; try { session = this.hermesSession(); } catch { /* None. */ }
+    const [provider, nous] = await Promise.all([guarded('hermes', 'Default', 'Hermes', () => readHermesLimits(hermes, env)), this.nous(hermes, env, session).catch(() => null)]);
+    return keptHermes(this.latest, hermesReadings(provider, nous), nous === null || provider?.failed === true);
   }
 }

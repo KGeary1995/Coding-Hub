@@ -233,7 +233,9 @@ const hermesWatched = new Set<string>();
 /** A Hermes chat's session watched in its gateway with the confirmed program, until the chat ends. */
 function watchHermes(sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void) {
   let closed = false; let handle: { close(): void } | null = null; hermesWatched.delete(sessionId); hermesWatched.add(sessionId);
-  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, listener); })().catch(() => hostHealth?.record('hermes-watch-failed'));
+  // Its first stats say the gateway is up: Nous Portal's plan is read then, not at the next five minutes (the gateway is never started for it).
+  const relay = (type: string, payload: Record<string, unknown>) => { if (type === 'trace.stats' && !closed) void planLimits.refreshHermes().then((limits) => sendToRenderer(IPC_CHANNELS.planLimitsChanged, limits), () => {}); listener(type, payload); };
+  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, relay); })().catch(() => hostHealth?.record('hermes-watch-failed'));
   return { close() { closed = true; hermesWatched.delete(sessionId); handle?.close(); } };
 }
 const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram, () => [...hermesWatched].at(-1) ?? null);

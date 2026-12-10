@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { PLAN_NAME, type PlanLimits } from '../shared/plan-limits';
+import { PLAN_NAME, readingTime, type PlanLimits } from '../shared/plan-limits';
 import { botTone } from '../shared/bots';
 import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
 import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
@@ -42,7 +42,7 @@ function EngineMark({ engine }: { engine: 'claude' | 'codex' | 'gemini' | 'herme
 function Meter({ ratio, label }: { ratio: number; label: string }) { return <LevelMeter className="meter" percent={ratio * 100} segments={20} label={label} />; }
 
 /** Why a reading has no windows: a failed check in the danger colour, a fact dim. An older Trace's reading has no mark: a fact. */
-export function LimitNote({ limit }: { limit: Pick<PlanLimits, 'error' | 'failed'> }) { return limit.error ? <p className={limit.failed === true ? 'limit-failed' : 'dim'}>{limit.error}</p> : null; }
+export function LimitNote({ limit }: { limit: Pick<PlanLimits, 'error' | 'failed' | 'kept'> & Partial<Pick<PlanLimits, 'checkedAt'>> }) { return limit.kept && limit.checkedAt ? <p className="dim">As of {readingTime(limit.checkedAt)}, the last reading: {limit.kept}</p> : limit.error ? <p className={limit.failed === true ? 'limit-failed' : 'dim'}>{limit.error}</p> : null; }
 
 function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) { return <section className="phone-card"><h2>{title}{count !== undefined && <span className="count neutral">{count}</span>}</h2>{children}</section>; }
 /** No data yet: the card keeps its place, with a title and one line saying why. */

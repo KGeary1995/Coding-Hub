@@ -32,6 +32,8 @@ export interface PlanLimits {
   credit?: string | null;
   /** A fact beside the windows, such as that Hermes' model runs through a provider whose own limits Trace cannot read. */
   note?: string | null;
+  /** An earlier reading standing in for a check that could not read it (keptHermes): what that check said. `checkedAt` stays when it was read. */
+  kept?: string | null;
 }
 
 /** Parses Claude Code's `/usage` text ("Current session: 5% used · resets Oct 25 at 11:59pm (America/Los_Angeles)"). */
@@ -147,6 +149,34 @@ export function hermesReadings(provider: PlanLimits | null, nous: NousReading | 
   if (provider?.windows.length) return [provider, reading];
   const note = provider?.error && !/\(nous\)/.test(provider.error) ? provider.error : null;
   return [{ ...reading, account: 'Default', plan: nous.plan ? `Nous Portal · ${nous.plan}` : 'Nous Portal', ...(note ? { note } : {}) }];
+}
+
+/** How long an earlier Hermes reading may stand in (keptHermes): a day, Nous Portal's shortest window, so older numbers say little. */
+export const HERMES_KEPT_FOR = 24 * 60 * 60 * 1000;
+/**
+ * Hermes' readings after a check whose Hermes program was found (the caller never asks otherwise: an agent switched off or
+ * no longer installed shows nothing). `fresh`, except for an account an earlier reading (`previous`) had limits for and
+ * this check could not read (`unread`: Nous Portal's gateway runs only while a Hermes chat is open, or the check failed):
+ * that reading stays, marked `kept` with what the check said, so the status bar's Hermes cell does not come and go with
+ * Hermes' chats. Only for HERMES_KEPT_FOR after it was read, and without the windows that have reset since (their share is unknown).
+ */
+export function keptHermes(previous: PlanLimits[], fresh: PlanLimits[], unread: boolean, now = Date.now()): PlanLimits[] {
+  if (!unread) return fresh;
+  const result = [...fresh];
+  for (const old of previous) {
+    if (old.engine !== 'hermes' || !old.windows.length || result.some((item) => item.account === old.account && item.windows.length)) continue;
+    if (!(now - Date.parse(old.checkedAt) <= HERMES_KEPT_FOR)) continue;
+    const windows = old.windows.filter((window) => !window.resets || !/^\d{4}-/.test(window.resets) || !(Date.parse(window.resets) <= now)); if (!windows.length) continue;
+    const at = result.findIndex((item) => item.account === old.account);
+    const reading: PlanLimits = { ...old, windows, kept: old.kept ?? result[at]?.error ?? 'The latest check could not read it.' };
+    if (at >= 0) result[at] = reading; else result.push(reading);
+  }
+  return result;
+}
+/** When a reading was taken, as "3:12 PM" today or "Dec 9, 3:12 PM" before: a kept one can be from yesterday. */
+export function readingTime(checkedAt: string, now = new Date()) {
+  const at = new Date(checkedAt);
+  return at.toDateString() === now.toDateString() ? at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 /**
