@@ -44,7 +44,7 @@ export class FakeConnection {
 export interface FakeGuild { id: string; name: string; joined_at: string }
 export interface FakeOverwrite { id: string; type: number; allow: string; deny: string }
 export interface FakeChannel { id: string; name: string; type: number; parent_id: string | null; guild_id: string; permission_overwrites?: FakeOverwrite[] }
-export interface FakeMessage { id: string; channel_id: string; content: string; flags?: number; allowed_mentions?: unknown; file?: string }
+export interface FakeMessage { id: string; channel_id: string; content: string; flags?: number; allowed_mentions?: unknown; file?: string; components?: unknown[]; author?: { id: string; username: string; bot?: boolean }; attachments?: unknown[] }
 let nextId = 1_300_000_000_000_000_000n;
 export const snowflake = () => String(nextId++);
 
@@ -62,6 +62,8 @@ export class FakeDiscord {
   app = { id: '1098765432109876543', name: 'Trace', bot_public: false, flags: 1 << 19 };
   user = { id: '1098765432109876543', username: 'Trace', bot: true };
   guilds: FakeGuild[] = []; channels: FakeChannel[] = []; messages: FakeMessage[] = []; left: string[] = [];
+  /** People's messages (say), which Get Channel Messages returns with the bot's own; typing indicators and interaction callbacks asked for. */
+  said: FakeMessage[] = []; typing: string[] = []; callbacks: { id: string; token: string; body: { type: number; data?: Record<string, unknown> } }[] = [];
   sessionStart = { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 };
   /** Routes answered 403 (by "METHOD /path-prefix"). */
   forbid = new Set<string>();
@@ -76,7 +78,11 @@ export class FakeDiscord {
   /** A guild the bot joins now: a GUILD_CREATE to the live connection. */
   join(guild: Omit<FakeGuild, 'joined_at'> & { joined_at?: string }) { const full = { joined_at: new Date().toISOString(), ...guild }; this.guilds.push(full); this.dispatch('GUILD_CREATE', { ...full, unavailable: false, channels: this.channels.filter((channel) => channel.guild_id === full.id) }); }
   /** A person's message in a channel of a guild (or a DM: no guild). */
-  say(author: { id: string; username: string; global_name?: string; bot?: boolean }, content: string, channelId = '555555555555555555', guildId?: string, extra: Record<string, unknown> = {}) { const id = snowflake(); this.dispatch('MESSAGE_CREATE', { id, channel_id: channelId, guild_id: guildId, author, content, ...extra }); return id; }
+  say(author: { id: string; username: string; global_name?: string; bot?: boolean }, content: string, channelId = '555555555555555555', guildId?: string, extra: Record<string, unknown> = {}) { const id = snowflake(); this.said.push({ id, channel_id: channelId, content, author, ...extra }); this.dispatch('MESSAGE_CREATE', { id, channel_id: channelId, guild_id: guildId, author, content, ...extra }); return id; }
+  /** A message sent while Trace was away: kept for Get Channel Messages, no event. */
+  missed(author: { id: string; username: string; bot?: boolean }, content: string, channelId: string, extra: Record<string, unknown> = {}) { const id = snowflake(); this.said.push({ id, channel_id: channelId, content, author, ...extra }); return id; }
+  /** A button pressed: an INTERACTION_CREATE (a message component) from `user` in a guild. */
+  press(user: { id: string; username: string }, customId: string, channelId: string, guildId: string, messageId = '1') { const id = snowflake(); const token = `tok-${id}`; this.dispatch('INTERACTION_CREATE', { id, token, type: 3, application_id: this.app.id, guild_id: guildId, channel_id: channelId, member: { user }, data: { custom_id: customId, component_type: 2 }, message: { id: messageId } }); return { id, token }; }
 
   private upgrade(request: http.IncomingMessage, socket: Duplex) {
     const key = request.headers['sec-websocket-key']; if (!key) { socket.destroy(); return; }
@@ -124,6 +130,15 @@ export class FakeDiscord {
       const input = body as { content: string; flags?: number; allowed_mentions?: unknown; file?: string }; const message = { id: snowflake(), channel_id: match[1], ...input }; this.messages.push(message); return reply(200, message);
     }
     if ((match = /^\/channels\/(\d+)\/messages\/(\d+)$/.exec(path)) && method === 'DELETE') return reply(204);
+    if ((match = /^\/channels\/(\d+)\/messages\/(\d+)$/.exec(path)) && method === 'PATCH') { const message = this.messages.find((item) => item.id === match![2]); if (!message) return reply(404, { message: 'Unknown Message', code: 10008 }); Object.assign(message, body as object); return reply(200, message); }
+    if ((match = /^\/channels\/(\d+)\/messages(?:\?(.*))?$/.exec(path)) && method === 'GET') {
+      const query = new URLSearchParams(match[2] ?? ''); const after = query.get('after'); const limit = Number(query.get('limit') ?? 50);
+      const all = [...this.messages.map((item) => ({ author: { id: this.user.id, username: this.user.username, bot: true }, ...item })), ...this.said].filter((item) => item.channel_id === match![1] && (!after || BigInt(item.id) > BigInt(after)));
+      // Newest first, as Discord answers; with `after`, the oldest `limit` after it.
+      const sorted = all.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1)); const page = after ? sorted.slice(0, limit) : sorted.slice(-limit); return reply(200, page.reverse());
+    }
+    if ((match = /^\/channels\/(\d+)\/typing$/.exec(path)) && method === 'POST') { this.typing.push(match[1]); return reply(204); }
+    if ((match = /^\/interactions\/(\d+)\/([^/]+)\/callback$/.exec(path)) && method === 'POST') { this.callbacks.push({ id: match[1], token: match[2], body: body as { type: number } }); return reply(204); }
     if ((match = /^\/channels\/(\d+)\/permissions\/(\d+)$/.exec(path))) {
       const channel = this.channels.find((item) => item.id === match![1]); if (!channel) return reply(404, { message: 'Unknown Channel', code: 10003 });
       const others = (channel.permission_overwrites ?? []).filter((item) => item.id !== match![2]);

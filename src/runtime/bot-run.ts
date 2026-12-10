@@ -69,11 +69,11 @@ export async function botRun(request: BotRunRequest): Promise<{ held?: true; err
   const session: Session | undefined = sessionOf(request.sessionId);
   if (session?.status === 'running') {
     if (chatOccupied(session.id)) return { held: true };
-    return await sendToChannel(session, request.message) ? {} : { error: 'The message could not be sent to the bot’s chat.' };
+    return await sendToChannel(session, request.message, request.images) ? {} : { error: 'The message could not be sent to the bot’s chat.' };
   }
   if (session?.status === 'starting') return { held: true };
   const why = await prepareChat(request); if (why) return { error: why };
   // Sent once the agent is ready; the host's run waits for the reply's end (or its minutes).
-  void sendWhenReady(request.sessionId, request.message).catch(() => false);
+  void sendWhenReady(request.sessionId, request.message, (ready) => sendToChannel(ready, request.message, request.images)).catch(() => false);
   return {};
 }

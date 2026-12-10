@@ -25,6 +25,8 @@ describe('Discord REST', () => {
     expect(routeKey('DELETE', `/channels/${CHANNEL}/messages/333333333333333333`)).toBe(`DELETE /channels/${CHANNEL}/messages/:id`);
     expect(routeKey('DELETE', `/users/@me/guilds/${OTHER}`)).toBe(`DELETE /users/@me/guilds/${OTHER}`);
     expect(routeKey('GET', '/users/@me')).toBe('GET /users/@me');
+    // An interaction's callback: one route, which never keeps the interaction's token.
+    expect(routeKey('POST', '/interactions/1300000000000000001/aW50ZXJhY3Rpb246MTIz.secret/callback')).toBe('POST /interactions/:id/:token/callback');
   });
 
   it('waits out a bucket that is used up before the next request on its route', async () => {

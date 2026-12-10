@@ -14,7 +14,7 @@ import { commandList, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
 import { HANDOFF_ROUTINE, type HandoffSettings } from '../../shared/bot-handoff';
 import { BotDiscordField, BotHandoffField, BotSendField, type HookValue } from './BotLinks';
-import type { DiscordBotSettings, DiscordView } from '../../shared/bot-discord';
+import { APPROVAL_MINUTES, type DiscordBotSettings, type DiscordView } from '../../shared/bot-discord';
 import { openSettings } from '../state/settings-section';
 import { DISCORD_STATE } from './DiscordSetup';
 import type { WebhookInput, WebhookView } from '../../shared/bot-webhook';
@@ -72,7 +72,8 @@ export const botForm = (view: BotView): BotForm => { const handoff: HandoffSetti
   const discord = discordOf(view.discord);
   return { ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '', handoff, handoffWas: JSON.stringify(handoff), discord, discordWas: JSON.stringify(discord), ...hookOf(view.webhook) }; };
 /** A bot's Discord choices as its form holds them: only the ones that are on, or null when it does not post. */
-const discordOf = (value: { on?: boolean; full?: boolean; handoffs?: boolean } | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}) } : null;
+/** Only what differs from the default, as the host keeps it: so a form opened and saved unchanged sends nothing. */
+const discordOf = (value: (DiscordBotSettings & { on?: boolean }) | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && value.minutes !== APPROVAL_MINUTES ? { minutes: value.minutes } : {}) } : null;
 const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY, hook?: WebhookView): RoutineForm => ({ ...NEW_ROUTINE(), ...hookOf(hook), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });

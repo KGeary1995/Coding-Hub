@@ -104,8 +104,70 @@ export function discordMessages(text: string, max = DISCORD_MAX): { messages: st
 /** Six digits on their own (not inside a longer number): what a pairing code may be. */
 export const codesIn = (text: string) => [...text.matchAll(/(?<!\d)\d{6}(?!\d)/g)].map((match) => match[0]);
 
-/** A bot's Discord choices (bots-extra.json `bots.<id>.discord`): an entry means Post to Discord is on. */
-export interface DiscordBotSettings { /** Each finished run's whole answer, not only its alerts. */ full?: boolean; /** "↪ from <bot>" when another bot hands it a job. */ handoffs?: boolean }
+/**
+ * A bot's Discord choices (bots-extra.json `bots.<id>.discord`): an entry means Post to Discord is on. Talking to it from
+ * Discord (release 4, docs/bots.md section 19) is on with it unless `talk` is false; its turns from Discord run at `level`
+ * (Ask unless Allow edits; never Full access, and never above the bot's own level), and an approval asked there that nobody
+ * answers counts as No after `minutes` (15 unless set).
+ */
+export interface DiscordBotSettings { /** Each finished run's whole answer, not only its alerts. */ full?: boolean; /** "↪ from <bot>" when another bot hands it a job. */ handoffs?: boolean;
+  /** False: the owners' messages in its channel are not sent to it. */ talk?: boolean; /** Its turns from Discord: Ask unless 'edits'. */ level?: DiscordLevel; /** Minutes an approval waits in Discord before it counts as No. */ minutes?: number }
+
+// ---- Talking to bots from Discord (release 4, docs/bots.md section 19) ----
+/** The most a turn from Discord may do (the owner's decision of 2026-12-09): edit files at most, asking before commands. */
+export type DiscordLevel = 'ask' | 'edits';
+/** Turns from Discord a bot takes in a day of this computer's clock, at most (they do not count toward its runs a day). */
+export const DISCORD_TURNS_PER_DAY = 60;
+/** How long an approval waits in Discord before it counts as No (the owner's decision: 15 minutes), and the range a bot may set. */
+export const APPROVAL_MINUTES = 15; export const APPROVAL_MIN = 5; export const APPROVAL_MAX = 60;
+/** Pictures an owner's message may bring, and their size: only from Discord's own file hosts. */
+export const MAX_IMAGES = 4; export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; export const IMAGE_HOSTS = ['cdn.discordapp.com', 'media.discordapp.net'] as const;
+/** Components (Components → Reference): an action row holds up to 5 buttons; a button's label is at most 80 characters, its custom_id 1 to 100. */
+export const COMPONENT = { ACTION_ROW: 1, BUTTON: 2 } as const; export const BUTTON_STYLE = { PRIMARY: 1, SECONDARY: 2, SUCCESS: 3, DANGER: 4 } as const;
+export const MAX_BUTTONS = 5; export const MAX_LABEL = 80;
+/** Interactions (Interactions → Receiving and Responding): a button press is type 3; it is answered within 3 seconds, here by 7 (edit that message) or 4 (a message, ephemeral: flag 1 << 6). */
+export const INTERACTION = { MESSAGE_COMPONENT: 3, CHANNEL_MESSAGE: 4, UPDATE_MESSAGE: 7, EPHEMERAL: 1 << 6 } as const;
+/** An approval's text in Discord, at most (inside its code block). */
+export const APPROVAL_TEXT = 1500;
+/** Whether the owners' messages in a bot's channel go to it: Post to Discord on, and Talk not turned off. */
+export const talksFromDiscord = (settings: DiscordBotSettings | null | undefined) => Boolean(settings) && settings!.talk !== false;
+/** A turn from Discord's level: Allow edits only when chosen and the bot's own level is at least that; Ask otherwise. Never Full access. */
+export const discordLevel = (settings: DiscordBotSettings | null | undefined, botLevel: 'ask' | 'edits' | 'full'): DiscordLevel => settings?.level === 'edits' && botLevel !== 'ask' ? 'edits' : 'ask';
+/** How long an approval waits in Discord: its bot's choice within 5 to 60 minutes, else 15. */
+export const approvalMinutes = (settings: DiscordBotSettings | null | undefined) => { const value = settings?.minutes; return typeof value === 'number' && Number.isInteger(value) && value >= APPROVAL_MIN && value <= APPROVAL_MAX ? value : APPROVAL_MINUTES; };
+/** A turn from Discord's first line, which tells the bot (and caps the turn: pty-manager capTurn). The name loses brackets and line breaks. */
+export const discordMarker = (name: string) => `[Discord · ${name.replace(/[[\]\r\n]+/g, ' ').trim().slice(0, 60) || 'Owner'}]`;
+/** What a message in a bot's channel asks of Trace itself, not of the agent. */
+export type DiscordCommand = { kind: 'help' | 'status' | 'pause' | 'resume' | 'resume-all' | 'stop' } | { kind: 'run'; routine: string | null };
+/**
+ * A command, read by Trace (no agent call): the whole message is `help`, `status`, `pause`, `resume`, `resume all`, `stop`
+ * or `run` (a leading `/` or `!` allowed, any case), or `run <routine>` naming one of the bot's routines exactly (any case).
+ * Anything else, "run the tests please" included when no routine has that name, is a message to the bot.
+ */
+export function discordCommand(text: string, routines: readonly string[]): DiscordCommand | null {
+  const words = text.trim().replace(/^[/!]/, '').replace(/\s+/g, ' '); const lower = words.toLowerCase();
+  if (lower === 'help' || lower === 'status' || lower === 'pause' || lower === 'resume' || lower === 'stop') return { kind: lower as 'help' | 'status' | 'pause' | 'resume' | 'stop' };
+  if (lower === 'resume all') return { kind: 'resume-all' };
+  if (lower === 'run') return { kind: 'run', routine: null };
+  if (!lower.startsWith('run ')) return null; const name = words.slice(4).trim().replace(/^["“](.*)["”]$/, '$1').toLowerCase();
+  const found = routines.find((routine) => routine.trim().toLowerCase() === name); return found ? { kind: 'run', routine: found } : null;
+}
+/** A picture's type from its first bytes (PNG, JPEG, GIF, WebP), whatever its name or Discord's content type say; null for anything else. */
+export function imageType(bytes: Uint8Array): 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | null {
+  const at = (index: number, ...values: number[]) => values.every((value, offset) => bytes[index + offset] === value);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
+  if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (at(0, 0x47, 0x49, 0x46, 0x38) && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'image/gif';
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
+  return null;
+}
+/** A picture's address Trace downloads: https on Discord's own file hosts only, no user or password in it. */
+export function imageHostAllowed(value: string): boolean {
+  let url: URL; try { url = new URL(value); } catch { return false; }
+  return url.protocol === 'https:' && (IMAGE_HOSTS as readonly string[]).includes(url.hostname) && !url.username && !url.password && !url.port;
+}
+/** Snowflakes compared as the numbers they are (their order is their time). */
+export const laterId = (a: string, b: string | null | undefined) => !b || BigInt(a) > BigInt(b);
 /**
  * Where Discord stands, as Settings and the Bots page show it: `off` (no token), `invite` (the bot is in no server yet),
  * `pairing` (in the server, no owner yet), `connected`, `connecting`, `away` (Trace cannot reach Discord now, and tries
@@ -124,8 +186,10 @@ export interface DiscordView {
   pairing: { code: string; expiresAt: string; triesLeft: number } | null;
   /** Each bot that posts: its channel's name once made, or why not. */
   channels: { botId: string; bot: string; channel: string | null; note: string | null }[];
-  /** Messages Trace did not act on: from people who are not owners (and direct messages), and owners' (two-way chat comes later). */
+  /** Messages Trace did not act on: from people who are not owners (and direct messages), and owners' outside the bots' channels. */
   ignored: number; ownerMessages: number;
+  /** Today (this computer's day): owners' messages sent to bots as turns, and approvals answered from Discord. */
+  turnsToday: number; approvalsToday: number;
 }
 export type DiscordRequest =
   | { action: 'discord-status' }

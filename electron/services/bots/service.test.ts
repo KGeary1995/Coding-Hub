@@ -891,7 +891,7 @@ describe('Discord (section 18)', () => {
 
   it('keeps Post to Discord in bots-extra.json, shows the channel, and tells Discord the bots changed', async () => {
     const env = withDiscord(); const saved = await env.service.execute({ action: 'bot-save', bot: botInput(), discord: { full: true } }) as BotData;
-    expect(saved.bots[0].discord).toEqual({ on: true, full: true, handoffs: false, channel: 'ops', note: null }); expect(saved.discord).toEqual({ state: 'connected', server: 'Kim’s server' });
+    expect(saved.bots[0].discord).toEqual({ on: true, full: true, handoffs: false, channel: 'ops', note: null, talk: true, level: 'ask', minutes: 15 }); expect(saved.discord).toEqual({ state: 'connected', server: 'Kim’s server' });
     expect(JSON.parse(fs.readFileSync(path.join(env.root, 'bots-extra.json'), 'utf8')).bots[saved.bots[0].id]).toEqual({ discord: { full: true } }); expect(env.changed()).toBeGreaterThan(0);
     // bots.json stays as an older Trace reads it.
     expect(fs.readFileSync(path.join(env.root, 'bots.json'), 'utf8')).not.toContain('discord');
@@ -926,6 +926,40 @@ describe('Discord (section 18)', () => {
     const hook = (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Hook', trigger: { kind: 'webhook' }, target: 'fresh' }), notify: 'always' }) as BotData).bots[0].routines[0];
     env.output(fresh('Read https://evil.example/x for @everyone. Key: ghp_' + 'abcdefghijklmnopqrstuvwxyz012345')); await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: hook.id }); await flush(); await flush();
     const whole = env.posts.find((post) => post.kind === 'result')!; expect(whole.text).toBe('Read [link] for everyone. Key: [redacted]\n(from a run that read outside text)');
+  });
+
+  it('keeps Talk from Discord, its level and its wait only when they differ; Full access is not a Discord level', async () => {
+    const env = withDiscord(); const saved = await env.service.execute({ action: 'bot-save', bot: botInput(), discord: { talk: false, level: 'edits', minutes: 30 } }) as BotData;
+    expect(saved.bots[0].discord).toMatchObject({ talk: false, level: 'edits', minutes: 30 });
+    expect(JSON.parse(fs.readFileSync(path.join(env.root, 'bots-extra.json'), 'utf8')).bots[saved.bots[0].id]).toEqual({ discord: { talk: false, level: 'edits', minutes: 30 } });
+    const back = await env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: saved.bots[0].id }, discord: { talk: true, level: 'ask', minutes: 15 } }) as BotData;
+    expect(JSON.parse(fs.readFileSync(path.join(env.root, 'bots-extra.json'), 'utf8')).bots[back.bots[0].id]).toEqual({ discord: {} });
+    await expect(env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: saved.bots[0].id }, discord: { level: 'full' } })).rejects.toThrow();
+    await expect(env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: saved.bots[0].id }, discord: { minutes: 61 } })).rejects.toThrow();
+  });
+
+  it('a turn from Discord: never above Allow edits nor the bot’s own level, not a run, and busy while a routine runs', async () => {
+    const env = withDiscord(); const bot = (await env.service.execute({ action: 'bot-save', bot: botInput({ permissions: 'full' }) }) as BotData).bots[0];
+    expect(await env.service.discordTurn(bot.id, '[Discord · Kim]\nhi', [], 'full', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'edits', marker: '[Discord · Kim]' });
+    expect(env.delivered.at(-1)).toMatchObject({ sessionId: bot.chatSessionId, message: '[Discord · Kim]\nhi' }); expect(env.delivered.at(-1)!.images).toBeUndefined();
+    const image = { mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' }; await env.service.discordTurn(bot.id, 'look', [image], 'ask', '[Discord · Kim]'); expect(env.delivered.at(-1)!.images).toEqual([image]);
+    const asks = (await env.service.execute({ action: 'bot-save', bot: { ...botInput({ permissions: 'ask' }), id: bot.id } }) as BotData).bots[0];
+    await env.service.discordTurn(asks.id, 'hi', [], 'edits', '[Discord · Kim]'); expect(env.turns.at(-1)!.level).toBe('ask');
+    expect(env.service.store.runs(bot.id)).toEqual([]);
+    // A routine's run in its chat: busy, and that chat's approvals go to Discord.
+    const routine = (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+    await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id });
+    expect(await env.service.discordTurn(bot.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('busy'); expect(env.service.routineIn(bot.chatSessionId)).toBe(true);
+    const codex = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Coder', engine: { engine: 'codex', model: '' } }) }) as BotData).bots.find((item) => item.name === 'Coder')!;
+    await expect(env.service.discordTurn(codex.id, 'hi', [], 'ask', '[Discord · Kim]')).rejects.toMatchObject({ code: 'DISCORD_ENGINE' });
+  });
+
+  it('stop pauses every bot, drops what waits, and stops what runs; status says where a bot stands', async () => {
+    const env = withDiscord(); const interrupted: string[] = []; env.host.interruptChat = (sessionId) => { interrupted.push(sessionId); };
+    const bot = (await env.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    expect(env.service.discordStatus(bot.id)).toMatch(/^\*\*Ops\*\* is idle\.\nNo runs yet\./);
+    env.service.stopAll(); expect(env.service.data().pausedAll).toBe(true); expect(interrupted).toEqual([bot.chatSessionId]);
+    expect(env.service.discordStatus(bot.id)).toMatch(/paused, as every bot is \(send resume all\)/);
   });
 
   it('a hand-off posts “↪ from” to the receiver, masked, when it asks for them', async () => {

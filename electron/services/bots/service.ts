@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { botMemoryKey, botPrompt, MAX_RUN_EXTRA, routineHead, routineMessage, type Bot, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotView, type Routine } from '../../../shared/bots';
+import type { ChatImage } from '../../../shared/chat';
+import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_RUN_EXTRA, routineHead, routineMessage, type Bot, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotView, type Routine } from '../../../shared/bots';
 export type { BotChatRequest } from '../../../shared/bots';
 import { dueRun, nextRunOf, RATE_LIMIT_PAUSE_MS, ROUTINE_TICK_MS } from '../../../shared/routine-clock';
 import type { EngineInfo } from '../../../shared/ipc';
@@ -23,7 +24,7 @@ import { routineAllowance } from '../../../shared/bot-templates';
 import { load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
 import { DEFAULT_NOTIFY, inQuietHours, neutralised, notifyInstruction, notifyMessage, parseNotify, replyBody, type RunEnd } from '../../../shared/bot-notify';
-import type { DiscordState } from '../../../shared/bot-discord';
+import { approvalMinutes, type DiscordBotSettings, type DiscordState } from '../../../shared/bot-discord';
 import { BotExtra, discordSchema, handoffSchema, notifyPolicySchema, quietHoursSchema, webhookInputSchema, type WebhookOwner } from './extra';
 import { checkUrl, sendWebhook, WebhookSecrets } from './send';
 import type { SecretCipher } from '../remote/screen-sharing';
@@ -50,6 +51,8 @@ export interface BotHost {
   hasConversation?(engine: 'claude', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
   stopChat?(sessionId: string): void;
+  /** Stops the reply under way in a bot's chat, if one is (Discord's stop: docs/bots.md, section 19). */
+  interruptChat?(sessionId: string): void;
   /** A bot's shared memory server as a `--mcp-config` file (AutoMemory.botServer): `key` its own, else the folder's; null without memory. */
   memoryServer?(bot: Bot, key: string | null, folder: string, ownOnly: boolean): string | null;
   /** A Claude account profile's folder (claude-profiles.ts); throws when the profile is gone. */
@@ -323,10 +326,10 @@ export class BotService {
       ...this.discordOf(bot.id, extra.bots[bot.id]?.discord) };
   }
   /** A bot's Post to Discord as its card and settings show it: on with its channel, or off with why Trace turned it off. */
-  private discordOf(botId: string, settings: { full?: boolean; handoffs?: boolean } | undefined): Pick<BotView, 'discord'> {
+  private discordOf(botId: string, settings: DiscordBotSettings | undefined): Pick<BotView, 'discord'> {
     let shown: { channel: string | null; note: string | null } = { channel: null, note: null }; try { shown = this.host.discord?.channelOf(botId) ?? shown; } catch { /* Shown without its channel. */ }
     if (!settings && !shown.note) return {};
-    return { discord: { on: Boolean(settings), full: settings?.full === true, handoffs: settings?.handoffs === true, channel: settings ? shown.channel : null, note: settings ? null : shown.note } };
+    return { discord: { on: Boolean(settings), full: settings?.full === true, handoffs: settings?.handoffs === true, channel: settings ? shown.channel : null, note: settings ? null : shown.note, talk: settings?.talk !== false, level: settings?.level === 'edits' ? 'edits' : 'ask', minutes: approvalMinutes(settings) } };
   }
   /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
   private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } }; } }
@@ -714,7 +717,7 @@ export class BotService {
       this.delivering++;
       let answer: 'sent' | 'held';
       // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
-      try { answer = await this.host.deliver({ botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.store.folderOf(bot), permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), message }, { level: bot.routineLevel, marker: head }); }
+      try { answer = await this.host.deliver(this.chatRequest(bot, message), { level: bot.routineLevel, marker: head }); }
       finally { this.delivering--; }
       if (answer === 'held') {
         item.heldSince ??= this.now().getTime();
@@ -735,6 +738,45 @@ export class BotService {
     this.active.set(bot.id, { runId: item.id, where, stop: run.stop });
     this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Running on its own.' }); this.host.changed();
     void run.done.then(({ exitCode, output, stderr, timedOut }) => this.fresh(bot, routine, item, readFresh(engine, output, stderr, exitCode), timedOut), () => this.finish(item, { result: 'failed', note: 'The run could not be read.' }));
+  }
+
+  /** A message for the bot's chat: opened on its settings (folder, level, memory key, account) when it is not running. */
+  private chatRequest(bot: Bot, message: string): BotChatRequest { return { botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.store.folderOf(bot), permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), message }; }
+
+  // ---- Discord (docs/bots.md, section 19) ----
+  /**
+   * An owner's message from Discord as a turn in the bot's chat, at no more than `level` (the caller's: Ask or Allow edits,
+   * never above the bot's own level). 'busy' while one of its routines is being started or runs (one at a time per bot);
+   * 'held' when the window holds it (the person writes there, it replies, or it waits on an approval). Not a run: it does
+   * not count toward runsPerDay. Only Claude Code bots (talk.ts says why).
+   */
+  async discordTurn(botId: string, message: string, images: ChatImage[], level: BotLevel, marker: string): Promise<'sent' | 'held' | 'busy'> {
+    const bot = this.store.bot(botId); if (bot.engine.engine !== 'claude') throw new HubError('DISCORD_ENGINE', 'From Discord, only Claude Code bots take messages.');
+    const capped: BotLevel = LEVEL_ORDER[level] > LEVEL_ORDER.edits ? 'edits' : LEVEL_ORDER[level] > LEVEL_ORDER[bot.permissions] ? bot.permissions : level;
+    if (this.active.has(botId) || this.starting.has(botId)) return 'busy';
+    this.delivering++;
+    try { return await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker }); } finally { this.delivering--; }
+  }
+  /** Whether a routine's run (or a job from another bot) is in this chat now: its approvals go to Discord too. */
+  routineIn(sessionId: string): boolean { return [...this.active.values()].some((item) => item.where === 'chat' && item.sessionId === sessionId); }
+  /** The bot in a few plain lines, for Discord's status: its state, last and next run, and whether it or every bot is paused. */
+  discordStatus(botId: string): string {
+    const data = this.data(); const view = data.bots.find((item) => item.id === botId); if (!view) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
+    const words: Record<BotView['state'], string> = { idle: 'idle', running: 'running a routine', queued: 'waiting to run a routine', held: 'waiting: its chat is busy', paused: 'paused' };
+    const at = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    const last = view.lastRun ? `Last run: ${this.routineOf(view, view.lastRun.routineId)?.name ?? 'a routine'}, ${view.lastRun.result} (${at(view.lastRun.endedAt ?? view.lastRun.at)}).` : 'No runs yet.';
+    return [`**${view.name.replace(/[\\*_~`|>]/g, '\\$&')}** is ${data.pausedAll ? 'paused, as every bot is (send resume all)' : words[view.state]}.`, last, view.nextAt ? `Next run: ${at(view.nextAt)}.` : 'No run scheduled.'].join('\n');
+  }
+  /**
+   * Discord's stop: Pause all (queued runs dropped, the runner's table sent paused), then what runs is stopped too, which
+   * Pause all alone lets finish: each fresh run Trace started, and the reply under way in every bot's chat. The runner's
+   * runs going while Trace was away are its own and finish.
+   */
+  stopAll() {
+    this.store.setPausedAll(true); this.dropQueued(() => true, 'Skipped: every bot was stopped from Discord.');
+    for (const active of this.active.values()) if (active.where === 'fresh') active.stop?.();
+    for (const bot of this.store.bots()) { try { this.host.interruptChat?.(bot.chatSessionId); } catch { /* Not running. */ } }
+    this.reseal();
   }
 
   /**

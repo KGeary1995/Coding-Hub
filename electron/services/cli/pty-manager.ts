@@ -931,6 +931,8 @@ export class PtyManager {
    * and what it causes goes to the owning window as if sent there. Whether the device may open a Round Table is the
    * remote server's check.
    */
+  /** Stops the reply under way in a chat, as its Stop does, when one is (Discord's stop, docs/bots.md section 19): whether there was one. */
+  interruptTurn(sessionId: string): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt(); return true; }
   /** Whether a run leads an open Round Table of either kind, so a message to it goes to the table (`table-send`). */
   leadsTable(runId: string) { return this.tables.leads(runId) || this.chains.has(runId); }
   chatRemote(payload: unknown) {

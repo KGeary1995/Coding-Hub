@@ -19,6 +19,8 @@ export const GLOBAL_PER_SECOND = 50; export const REST_TRIES = 3;
  * parameters", whose limits are kept apart per id).
  */
 export function routeKey(method: string, path: string): string {
+  // An interaction's callback names its token: one route for all of them, so no token is kept as a route's name.
+  if (/^\/interactions\/\d{15,21}\/[^/]+\/callback$/.test(path.split('?')[0])) return `${method} /interactions/:id/:token/callback`;
   const parts = path.split('?')[0].split('/'); return `${method} ${parts.map((part, index) => /^\d{15,21}$/.test(part) && !['channels', 'guilds', 'webhooks'].includes(parts[index - 1]) ? ':id' : part).join('/')}`;
 }
 /** The id a route's limit is kept apart by (its channel, guild or webhook), or ''. */

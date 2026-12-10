@@ -495,6 +495,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (envelope.event.type === 'done' && !envelope.event.isError) checkEvent('turn-ended', envelope.sessionId);
   // A routine run sent to a bot's chat ends with that chat's reply (docs/bots.md, section 4).
   if (envelope.event.type === 'done') try { bots?.chatEvent(envelope.sessionId, 'done', envelope.event.isError); } catch { hostHealth?.record('bots-event-failed'); }
+  // Turns from Discord end with their reply there, and bots' approvals go to Discord and back (docs/bots.md, section 19).
+  if (['user', 'assistant', 'done', 'permission', 'permission-done'].includes(envelope.event.type)) try { discord?.chatEvent(envelope.sessionId, envelope.runId, envelope.event); } catch { hostHealth?.record('discord-event-failed'); }
   // Its text, for the routine run's summary and its lessons (docs/bots.md, section 12): only a bot's chat or a task routine's channel keeps it.
   if (envelope.event.type === 'assistant') try { bots?.chatEvent(envelope.sessionId, 'assistant', false, envelope.event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n')); } catch { hostHealth?.record('bots-event-failed'); }
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
@@ -1465,7 +1467,24 @@ else app.whenReady().then(() => {
    * window; its state changes tell the window as the bots' do.
    */
   discord = new DiscordService(storageRoot, { version: app.getVersion(), cipher: systemCipher, ...(testDiscord() ?? {}),
-    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } return saved.map((bot) => ({ id: bot.id, name: bot.name, discord: bots!.extra.discord(bot.id) })); },
+    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } return saved.map((bot) => ({ id: bot.id, name: bot.name, discord: bots!.extra.discord(bot.id), engine: bot.engine.engine, permissions: bot.permissions, chatSessionId: bot.chatSessionId, routines: bot.routines.map((routine) => routine.name), minutesPerRun: bot.budgets.minutesPerRun })); },
+    // Owners talk to bots from Discord (docs/bots.md, section 19): their messages are capped turns in the bot's chat, a few
+    // words are commands, and approvals are answered here as from a phone (chatRemote), never raising a chat's level.
+    talk: {
+      turn: (botId, text, images, level, marker) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots.discordTurn(botId, text, images, level, marker); },
+      run: async (botId, name) => {
+        if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
+        const routine = bots.store.bot(botId).routines.find((item) => item.name === name); if (!routine) throw new HubError('ROUTINE_MISSING', 'That routine is no longer here.');
+        await bots.execute({ action: 'bot-run-now', botId, routineId: routine.id });
+      },
+      pause: async (botId, paused) => { await bots?.execute({ action: 'bot-pause', id: botId, paused }); },
+      resumeAll: async () => { await bots?.execute({ action: 'bot-pause-all', paused: false }); },
+      stop: () => bots?.stopAll(),
+      status: (botId) => bots?.discordStatus(botId) ?? 'Bots are unavailable on this computer.',
+      routineIn: (sessionId) => Boolean(bots?.routineIn(sessionId)),
+      answer: (reference, requestId, allow, allowEdits, answers) => manager.chatRemote({ action: 'answer', ...reference, requestId, allow, ...(allowEdits ? { allowEdits: true } : {}), ...(answers ? { answers } : {}) }),
+      notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
+    },
     switchOff: (botId) => { bots?.extra.setBot(botId, { discord: null }); sendToRenderer(IPC_CHANNELS.botsChanged, null); },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'settings', section: 'discord' } }, true),
     changed: () => sendToRenderer(IPC_CHANNELS.botsChanged, null),
@@ -1489,6 +1508,7 @@ else app.whenReady().then(() => {
     tailnet: async () => { if (tailnetRead && Date.now() - tailnetRead.at < 60_000) return tailnetRead.addresses; const addresses = await tailnetAddresses(tailscaleRunner()).catch(() => null); tailnetRead = { at: Date.now(), addresses }; return addresses; },
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
+    interruptChat: (sessionId) => { manager.interruptTurn(sessionId); },
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     prepare: async (bot, args, stdin) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.
