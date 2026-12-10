@@ -101,6 +101,22 @@ describe('a Claude Code chat kept in the runner, taken up again', () => {
     vi.advanceTimersByTime(15_000); expect(later.events.filter((event) => event.type === 'done')).toHaveLength(1);
   });
 
+  it('numbers the held reply’s timer as before the watch, so a journal from an earlier version is still taken up after an update', () => {
+    vi.useFakeTimers();
+    const first = live(claude); first.stream.start(); first.stream.send('go', []);
+    first.cli({ type: 'system', subtype: 'init', session_id: 'conv-1', model: 'm' }); first.cli({ type: 'user', isReplay: true, uuid: uuidOf(first.written[1]), message: { role: 'user', content: [] } });
+    // A message never taken in: the result sets the watch (a timer an earlier version never set) before the held reply's timer.
+    first.stream.send('lost', []); first.cli({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+    first.cli({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'An agent reported.' }] } });
+    first.cli({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_type: 'local_agent' }] });
+    first.cli({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }); first.cli({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    vi.advanceTimersByTime(15_000); expect(first.events.filter((event) => event.type === 'done')).toHaveLength(1);
+    // Its note is timer 1, the number an earlier version gave it: such a journal finds it.
+    const notes = decodeJournal(first.journal.encode()).entries.filter((entry) => entry.dir === 'note').map((entry) => JSON.parse(entry.data.subarray(6).toString('utf8')) as ChatAction);
+    expect(notes.filter((note) => note.do === 'timer')).toEqual([{ do: 'timer', n: 1 }]);
+    const again = reopen(claude, first.journal); expect(again.failure).toBeNull(); expect(again.events.filter((event) => event.type === 'done')).toHaveLength(1);
+  });
+
   it('is not taken up when the replay does not write what the journal says Trace wrote', () => {
     const first = live(claude); first.stream.start(); first.stream.send('hi', []);
     // A write the replay cannot make (a different stream, a lost note): the chat is stopped and resumed instead.
