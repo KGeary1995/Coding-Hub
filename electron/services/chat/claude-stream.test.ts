@@ -168,8 +168,8 @@ describe('Claude chat protocol', () => {
         lifecycle(second, 'started'); push({ type: 'system', subtype: 'status', status: 'compacting' });
         vi.advanceTimersByTime(60000); expect(dones()).toBe(0);
         push({ type: 'system', subtype: 'compact_boundary' }); echo(second); result({ user_message_uuids: [second] }); expect(dones()).toBe(1);
-        // A Claude that marks nothing: its turn's start (`status`) is enough.
-        echo(send('third')); const fourth = send('fourth'); result(); push({ type: 'system', subtype: 'status', status: 'compacting' });
+        // A Claude that marks nothing: its turn's `init` is enough (a `status` alone is not: see the next test).
+        echo(send('third')); const fourth = send('fourth'); result(); push({ type: 'system', subtype: 'init', session_id: 's', model: 'm' });
         vi.advanceTimersByTime(60000); expect(dones()).toBe(1); echo(fourth); result(); expect(dones()).toBe(2);
       } finally { vi.useRealTimers(); }
     });
@@ -190,13 +190,15 @@ describe('Claude chat protocol', () => {
         stream.interrupt(); vi.advanceTimersByTime(60000); expect(dones()).toBe(3); expect(vi.getTimerCount()).toBe(0);
       } finally { vi.useRealTimers(); }
     });
-    it('does not end at Stop a turn under way, however long its result takes: the message waiting is answered next', () => {
+    it('does not end at Stop a turn under way while it still answers: the message waiting is answered next', () => {
       vi.useFakeTimers();
       try {
         const { events, stream, push, echo, lifecycle, result, send, dones } = setup();
-        echo(send('first')); push({ type: 'assistant', message: { id: 'a', content: [{ type: 'text', text: 'Working.' }] } });
+        const first = send('first'); echo(first); push({ type: 'assistant', message: { id: 'a', content: [{ type: 'text', text: 'Working.' }] } });
         const second = send('second'); lifecycle(second, 'queued'); stream.interrupt();
-        vi.advanceTimersByTime(10000); expect(dones()).toBe(0);
+        // Each line of the stopped turn gives it STOP_QUIET_MS more; the stopped message is cancelled, not waiting.
+        vi.advanceTimersByTime(9000); push({ type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } }); vi.advanceTimersByTime(9000); expect(dones()).toBe(0);
+        lifecycle(first, 'cancelled');
         result({ subtype: 'error_during_execution', is_error: true, result: '' });
         expect(events.at(-1)).toEqual({ type: 'notice', text: 'Stopped. Claude goes on with the message you sent since.' }); expect(dones()).toBe(0);
         lifecycle(second, 'started'); echo(second); vi.advanceTimersByTime(60000); result(); expect(dones()).toBe(1);
@@ -221,6 +223,47 @@ describe('Claude chat protocol', () => {
         const next = send('next'); result({ subtype: 'error_during_execution', is_error: true, result: '' });
         expect(events.at(-1)).toEqual({ type: 'notice', text: 'Stopped. Claude goes on with the message you sent since.' });
         echo(next); result(); expect(dones()).toBe(2); expect(events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
+      } finally { vi.useRealTimers(); }
+    });
+    it('is not put off by a line Claude sends while idle (a mode change’s status, a request that is not an approval)', () => {
+      vi.useFakeTimers();
+      try {
+        const { stream, push, echo, result, send, dones } = setup();
+        echo(send('first')); send('lost'); result();
+        // As 2.1.339 answers set_permission_mode while idle (checked 2026-12-10): its control_response, then a status.
+        vi.advanceTimersByTime(1000); stream.setPermissions('edits'); push({ type: 'system', subtype: 'status', status: null, permissionMode: 'acceptEdits' });
+        push({ type: 'control_request', request_id: 'x1', request: { subtype: 'mcp_message', server_name: 's' } });
+        vi.advanceTimersByTime(13999); expect(dones()).toBe(0); vi.advanceTimersByTime(1); expect(dones()).toBe(1);
+      } finally { vi.useRealTimers(); }
+    });
+    it('makes Stop end a reply whose turn seemed to begin but never sent a result, and keeps waiting while it answers', () => {
+      vi.useFakeTimers();
+      try {
+        const { events, stream, push, echo, result, send, dones } = setup();
+        echo(send('first')); send('lost'); result();
+        push({ type: 'assistant', message: { id: 'a', content: [{ type: 'text', text: 'Partial.' }] } }); vi.advanceTimersByTime(600000); expect(dones()).toBe(0);
+        // Stop: nothing of a turn comes for STOP_QUIET_MS, and the reply ends as Stopped; pressed again meanwhile, it keeps its time.
+        stream.interrupt(); vi.advanceTimersByTime(5000); stream.interrupt(); vi.advanceTimersByTime(4999); expect(dones()).toBe(0);
+        vi.advanceTimersByTime(1); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' }); expect(vi.getTimerCount()).toBe(0);
+      } finally { vi.useRealTimers(); }
+    });
+    it('keeps the owed reply’s error when a notification’s turn comes before the watch ends it', () => {
+      vi.useFakeTimers();
+      try {
+        const { events, push, echo, result, send } = setup();
+        echo(send('first')); send('lost'); result({ subtype: 'error_during_execution', is_error: true, result: 'It broke.' });
+        push({ type: 'assistant', message: { id: 'n', content: [{ type: 'text', text: 'The build finished.' }] } }); result({ origin: { kind: 'task-notification' } });
+        vi.advanceTimersByTime(15000); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'It broke.' });
+      } finally { vi.useRealTimers(); }
+    });
+    it('does not say Stopped for a later error once a reply Stop ended itself is behind a turn that began since', () => {
+      vi.useFakeTimers();
+      try {
+        const { events, stream, echo, lifecycle, result, send, dones } = setup();
+        echo(send('first')); send('lost'); result(); stream.interrupt(); vi.advanceTimersByTime(3000); expect(dones()).toBe(1);
+        const next = send('next'); lifecycle(next, 'started'); echo(next); send('more');
+        result({ subtype: 'error_during_execution', is_error: true, result: 'It failed.' });
+        expect(events.at(-1)).toEqual({ type: 'notice', text: 'It failed.' });
       } finally { vi.useRealTimers(); }
     });
     it('ends a turn held for a background subagent when a message sent meanwhile never shows up', () => {
