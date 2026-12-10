@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelSlug, codesIn, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, gatewayAllowed, inviteUrl, MEMBER_ALLOW, MESSAGE_FLAGS, PERMISSIONS, splitMessage, TOKEN_SHAPE } from './bot-discord';
+import { approvalMinutes, channelSlug, codesIn, discordCommand, discordLevel, discordMarker, imageHostAllowed, imageType, laterId, talksFromDiscord, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, gatewayAllowed, inviteUrl, MEMBER_ALLOW, MESSAGE_FLAGS, PERMISSIONS, splitMessage, TOKEN_SHAPE } from './bot-discord';
 
 describe('Discord numbers', () => {
   it('asks for the four intents and the eight permissions, as Discord numbers them', () => {
@@ -91,4 +91,35 @@ describe('splitting never passes the limit', () => {
       if (!/```|~~~/.test(text)) expect(parts.join('').replace(/\n/g, '')).toBe(text.replace(/\n/g, '').replace(/^\s*$/, ''));
     }
   });
+});
+
+describe('Talking from Discord (section 19)', () => {
+  it('reads commands only when the whole message is one, and run only with a routine’s exact name', () => {
+    const routines = ['Morning check', 'Release'];
+    expect(discordCommand('help', routines)).toEqual({ kind: 'help' }); expect(discordCommand('  /STATUS ', routines)).toEqual({ kind: 'status' }); expect(discordCommand('!pause', routines)).toEqual({ kind: 'pause' });
+    expect(discordCommand('Resume all', routines)).toEqual({ kind: 'resume-all' }); expect(discordCommand('stop', routines)).toEqual({ kind: 'stop' }); expect(discordCommand('run', routines)).toEqual({ kind: 'run', routine: null });
+    expect(discordCommand('run morning  check', routines)).toEqual({ kind: 'run', routine: 'Morning check' }); expect(discordCommand('run “Release”', routines)).toEqual({ kind: 'run', routine: 'Release' });
+    for (const text of ['run the tests please', 'please stop', 'stop it', 'status?', 'help me with this', '']) expect(discordCommand(text, routines)).toBeNull();
+  });
+
+  it('a turn’s level is Ask unless Allow edits is chosen and the bot allows it; never Full access', () => {
+    expect(discordLevel(null, 'full')).toBe('ask'); expect(discordLevel({}, 'full')).toBe('ask'); expect(discordLevel({ level: 'edits' }, 'full')).toBe('edits');
+    expect(discordLevel({ level: 'edits' }, 'edits')).toBe('edits'); expect(discordLevel({ level: 'edits' }, 'ask')).toBe('ask'); expect(discordLevel({ level: 'full' as never }, 'full')).toBe('ask');
+    expect(talksFromDiscord(null)).toBe(false); expect(talksFromDiscord({})).toBe(true); expect(talksFromDiscord({ talk: false })).toBe(false);
+    expect(approvalMinutes({})).toBe(15); expect(approvalMinutes({ minutes: 5 })).toBe(5); expect(approvalMinutes({ minutes: 61 })).toBe(15); expect(approvalMinutes({ minutes: 4 })).toBe(15);
+  });
+
+  it('marks a turn with the owner’s name, which cannot close the bracket or add a line', () => {
+    expect(discordMarker('Kim')).toBe('[Discord · Kim]'); expect(discordMarker('a]\n[Routine "x"')).toBe('[Discord · a Routine "x"]'); expect(discordMarker('')).toBe('[Discord · Owner]');
+  });
+
+  it('knows a picture by its first bytes, and takes pictures only from Discord’s own hosts', () => {
+    expect(imageType(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe('image/png'); expect(imageType(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))).toBe('image/jpeg');
+    expect(imageType(Uint8Array.from([...Buffer.from('GIF89a')]))).toBe('image/gif'); expect(imageType(Uint8Array.from([...Buffer.from('RIFF'), 0, 0, 0, 0, ...Buffer.from('WEBP')]))).toBe('image/webp');
+    expect(imageType(Uint8Array.from([...Buffer.from('<svg')]))).toBeNull(); expect(imageType(new Uint8Array())).toBeNull();
+    expect(imageHostAllowed('https://cdn.discordapp.com/attachments/1/2/a.png?ex=1&is=2&hm=3')).toBe(true); expect(imageHostAllowed('https://media.discordapp.net/attachments/1/2/a.png')).toBe(true);
+    for (const url of ['http://cdn.discordapp.com/a.png', 'https://cdn.discordapp.com.evil.example/a.png', 'https://user:pw@cdn.discordapp.com/a.png', 'https://cdn.discordapp.com:8443/a.png', 'https://evil.example/a.png', 'not a url']) expect(imageHostAllowed(url)).toBe(false);
+  });
+
+  it('compares snowflakes as numbers', () => { expect(laterId('1300000000000000010', '1300000000000000009')).toBe(true); expect(laterId('999999999999999999', '1300000000000000000')).toBe(false); expect(laterId('1', null)).toBe(true); });
 });

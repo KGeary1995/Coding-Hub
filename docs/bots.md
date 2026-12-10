@@ -10,7 +10,7 @@ feature like Hermes' Bot Mode and xAI's GrokBot, and chose for the first release
 Messaging apps (Telegram and others) and importing GrokBot or Hermes bots come later. The model below is shaped so both
 fit without a change of format (section 9).
 
-Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`). Section 14 is its second: bots reach you (branch `bots-notify`). Section 15 is what a bot can use (only its own skills and apps unless its switch lets in the rest), Settings → Tools by source, and a Claude Code bot's account. Section 16 is bots handing work to each other, and section 17 results sent to a web address (branch `bots-handoff`). Section 18 is Discord, one way: bots post to their own channels in the person's private server (branch `bots-discord`).
+Section 11 says what is built, what is not, and what has not been tried in the running app. Section 12 is how bots learn from their runs (branch `feat-bot-learning`). Section 13 is Bots v2's first release: templates and a guided first run (branch `bots-pickers`). Section 14 is its second: bots reach you (branch `bots-notify`). Section 15 is what a bot can use (only its own skills and apps unless its switch lets in the rest), Settings → Tools by source, and a Claude Code bot's account. Section 16 is bots handing work to each other, and section 17 results sent to a web address (branch `bots-handoff`). Section 18 is Discord, one way: bots post to their own channels in the person's private server (branch `bots-discord`). Section 19 is Discord two-way: owners talk to bots there, send commands and answer approvals with buttons (branch `bots-discord-chat`).
 
 ## 1. What the others do, and what Trace takes
 
@@ -1243,9 +1243,8 @@ each 5 seconds and 20 an hour per address (`testLimit`, in memory), and says wha
 ## 18. Discord, one way
 
 Bots v2, release 3 (the owner approved the design on 2026-12-09; branch `bots-discord`). Discord is the first messaging app:
-one Discord app the person makes and names Trace, their own private server, one text channel per bot. In this release
-Trace only posts; it reads messages only to pair an owner. Two-way chat and approval buttons are release 4: the Gateway
-connection, the owners and each bot's channel are already what that needs, but no inbound message does anything else yet.
+one Discord app the person makes and names Trace, their own private server, one text channel per bot. In release 3
+Trace only posts; it reads messages only to pair an owner. Two-way chat and approval buttons are release 4 (section 19).
 Code: `shared/bot-discord.ts` (pure: intents, permissions, the invite link, splitting), `electron/services/bots/discord/`
 (`rest.ts`, `gateway.ts`, `store.ts`, `service.ts`; `discord.fixture.ts` is a stand-in Discord for tests and screenshots),
 `DiscordCard` in `src/components/DiscordSetup.tsx`, `BotDiscordField` in `src/components/BotLinks.tsx`.
@@ -1468,3 +1467,208 @@ in `bots.json`, the phone's `{ linked, channel }`, alerts, whole answers, quiet 
 
 Not tried against the real Discord: every test and screenshot used the stand-in. The owner's first live setup is the
 first real check of the token, the invite, the Gateway (heartbeat, resume, 4014), pairing, channels and posts.
+
+## 19. Discord, two way
+
+Bots v2, release 4 (branch `bots-discord-chat`). The owner's decisions (2026-12-09): from Discord a bot may at most edit
+files and must ask before commands, never Full access; an approval nobody answers in Discord counts as No after 15
+minutes; only bots' approvals go to Discord, never those of the person's own turns in Trace; one Discord app, one private
+server, one channel per bot (section 18). Code: `electron/services/bots/discord/talk.ts` (`DiscordTalk`), wired in
+`discord/service.ts` (MESSAGE_CREATE, INTERACTION_CREATE, READY), `BotService.discordTurn`, `routineIn`, `discordStatus`
+and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events to `discord.chatEvent`). Pure parts in
+`shared/bot-discord.ts` (`discordCommand`, `discordLevel`, `discordMarker`, `imageType`, `imageHostAllowed`).
+
+### 19.1 An owner's message becomes a turn
+
+- **Whose:** only a MESSAGE_CREATE of type 0 (DEFAULT) or 19 (REPLY), live or read at a catch-up, in the locked server, in
+  a bot's channel, from a paired owner; that is checked before any pairing code is looked for, so an owner's six digits in
+  a bot's channel go to the bot. Bots, webhooks (`webhook_id`), Trace's own bot, direct messages, joins, pins and other
+  people are never acted on (others are counted as before). While the bot, or every bot, is paused, a message is not sent:
+  "Bots are paused; send resume all." (or "<bot> is paused; send resume.").
+- **The turn:** sent through the same path as a routine's chat run (`BotHost.deliver` → the window's `bot-run`, which
+  opens the chat when needed and holds while the person writes in it, it replies or waits on an approval), with
+  `[Discord · <owner name>]` as its first line (the name loses brackets and line breaks) and, when read at a reconnect,
+  ` (sent while Trace was away)` after it (closed, asleep or offline). `botPrompt` tells the bot a `[Discord` message is the person writing from
+  Discord: answer briefly, in plain text. The owner's words are the person's own, so they are not fenced.
+- **The cap:** `PtyManager.capTurn` with that first line as the marker, at the bot's **Discord level**: Ask unless its
+  settings say Allow edits and its chat's own level is at least Allow edits (`discordLevel`); `BotService.discordTurn` lowers
+  anything above Allow edits, or above the bot's level, again. Never Full access, whatever the bot's level.
+- **What each level does unasked** (the owner's rule: from Discord a bot may edit files and must ask before commands). At
+  **Ask** it asks before editing files or running commands; read-only commands run without asking, as in Claude's default
+  mode. At **Allow edits** it edits files, and Claude Code's own accept-edits file commands inside its folder (mkdir, touch,
+  rm, rmdir, mv, cp, sed) run without asking, as file edits; it asks before any other command, and read-only commands run
+  without asking. The same words are in `DISCORD_LEVEL_WORDS` (shared/bot-discord.ts), which `help` and the bot's settings show.
+- **Ask is Claude's default mode.** Claude's Ask is otherwise the mode the person's own settings start it in (`ownMode`,
+  claude-stream.ts), which may be acceptEdits or bypassPermissions. A Discord turn's cap is strict (`capTurn(…, strict)`):
+  while it holds, Ask sends `set_permission_mode` `default` explicitly (`ClaudeStream.strictAsk`; nothing is sent when the
+  own mode is default already), and the person's mode comes back when the cap ends. A fresh chat's init comes only after
+  its first message, so before any init has been seen, a strict Ask sends `default` whatever the own mode; the side effect:
+  the person's own mode is then not learned for that chat (a mode was set before its init), so its Ask stays Claude's
+  default until the chat restarts (stricter, never looser). A chat that cannot (not a Claude chat) refuses the message
+  ("This chat cannot be made to ask …"). Claude refusing any lowering sent while the strict cap holds (Ask's default mode,
+  or accept edits for an Allow edits turn) stops that turn (`interrupt`) with `STRICT_REFUSED`; the chat's `notice` events
+  reach Discord's side (main.ts), so the owner is told why in the channel. The change is sent just before the message, so
+  Claude takes it first. Caps live in memory: a chat the runner kept whose journal ends with strict on has it cleared when
+  Trace takes it up (`adoptChat`), so the person's mode comes back after a restart.
+- **A chat at a Round Table** (leading it or seated) takes no message from Discord: "<bot> is at a Round Table; message it
+  in Trace." Sent there, it would go to every seat.
+- **No safe commands while Talk is on.** A Claude Code bot's chat starts without Trace's safe-command allow rules (npm
+  test, builds and the like: `safeActionRules`, which Allow edits otherwise adds) whenever its Talk to this bot from
+  Discord is on (`claudeSafeRules`, main.ts). The chat is shared by its routines and the person's own messages, so the whole
+  chat goes without them while Talk is on: **routines that run in a Talk-on bot's chat now ask before npm test, builds and
+  the other safe commands** too. The switch is part of `launchStamp`, so **turning Post to Discord or Talk on or off
+  restarts the bot's chat** (any reply in progress stops). A turn from Discord also compares the running chat's stamp
+  (`PtyManager.stampOf`, recorded when it started) with the bot's settings now, Talk and isolation included, and stops and
+  starts the chat again first when they differ (busy if it has not stopped within 10 seconds), so no Discord turn runs in a
+  chat that still has the safe commands. The
+  person's own allow rules in `~/.claude/settings.json` and the project's settings still apply: checked, `claudeOwnSettings`
+  / `withClaudeOwn` (isolate.ts) turn off connectors, synced skills and plugins, plugins and skills, and drop no permission
+  rule (isolate.test.ts). The bot's settings say so.
+- **Only Claude Code bots.** Checked in `codex-stream.ts`: Codex's Ask "keeps what Codex started with", the approval policy
+  and sandbox of the person's own Codex settings, which may be `never` and full access; and its Allow edits is
+  `on-request` with `workspace-write`, which runs commands in the sandbox without asking. A custom agent's levels are the
+  modes its definition names, or none. Neither keeps "ask before commands", so a Codex, custom agent or Gemini CLI bot's
+  message is refused with why (`refusal`); commands work for every bot. Forcing a stricter Codex policy (`untrusted`) for
+  Discord turns was not chosen: how Codex's `untrusted` treats file edits was not verified.
+- **Not a run:** it does not count toward `runsPerDay` and makes no run record. At most **60 a day per bot** (this
+  computer's day, `discord.json` `today.turns`); past that, Trace says so and sends nothing.
+- **One at a time per bot:** up to 5 messages wait; the queue and the day's limit are checked before any picture is
+  downloaded, and a message turned away is said once a day (this computer's day), the rest summed up in one reply when the
+  queue drains. While one of
+  its routines runs or is being started, or Trace holds every run (an update installing, a backup) (`busy`), or the
+  window holds it (`held`), Trace answers once "Busy with a routine; I'll answer after." (or "Busy in Trace right now"),
+  tries again every 30 seconds, and after 30 minutes says it was not sent. A routine due meanwhile is held by the window
+  (the chat is replying), as for any chat turn.
+- **The reply:** the turn's last assistant text, with keys and passwords masked (`redactSecrets`), posted in the channel
+  when its `done` comes (split as posts are, no mentions, no previews; not counted toward the 30 posts an hour). A `done`
+  counts only after the chat's `user` event carrying the marker, so an earlier turn's end is never taken for it. No reply
+  within the bot's minutes a run: Trace says so. While it works, `POST /channels/{id}/typing` every 8 seconds (Discord's
+  indicator lasts 10). Steps are not streamed.
+- **Pictures:** only attachments whose address is https on `cdn.discordapp.com` or `media.discordapp.net` (no port, user
+  or password), at most 4, at most 5 MB each (Discord's `size` and the bytes read), downloaded with no Trace credential, no
+  redirect followed and 15 seconds, and kept only when their first bytes are a PNG, JPEG, GIF or WebP. Other files: "Send
+  files from Trace for now." What was left out is said in one line.
+
+### 19.2 Commands
+
+Read by Trace, no agent call, when the whole message is one (a leading `/` or `!` allowed, any case): `help`, `status`
+(state, last and next run, and the day's messages), `pause` / `resume` (this bot, `bot-pause`), `resume all`, `stop`,
+`run` (lists the routines) and `run <routine>` with a routine's exact name (the Run now path, at the routine's own level;
+a bot whose routines run with Full access is refused: "That routine runs with Full access; run it from Trace",
+`BotService.discordRun`). "run the tests please" is a message to the bot unless a routine has that name. A command's
+error is posted only when it is Trace's own sentence (a HubError); anything else is "something went wrong in Trace", so a
+path or a program's words never reach Discord. **`stop`** runs at once, outside the channel's order (a message ahead of it
+may wait minutes for its chat), and is Pause all (queued runs
+dropped, the runner's table resent paused), and then what Pause all alone lets finish is stopped too: each fresh run Trace
+started, the reply under way in every bot's chat (`interruptTurn`, only when one is), every message waiting to go to a
+bot, and every approval posted in Discord, answered No. A desktop notice and a line in every bot's chat say "Stopped from
+Discord by <owner>". The runner's runs going while Trace was away finish. `resume all` undoes it. A `run` or `stop` read at
+a catch-up and sent more than 10 minutes earlier (its `timestamp`, else its snowflake's time) is not done, and the reply
+says so; other late messages and commands are answered. Commands work while Talk is off, and for every agent.
+
+### 19.3 Approvals as buttons
+
+- **Which:** a `permission` event of a bot's chat whose bot talks from Discord (Post to Discord on and Talk not off), during
+  a turn from Discord in it or while a routine's (or a hand-off job's) chat run is in it (`routineIn`). Never the person's
+  own turns in Trace.
+- **The message:** `**<bot>** wants to use **<tool>**:` and the request itself in a code block: `toolSummary` (a Bash
+  request's whole command, a file's path, a search), masked, its backtick fences broken, with the description under it
+  (Claude's Bash requests often have none). One over 1,500 characters is not shown cut: the message says it is too long
+  and to answer in Trace, with no buttons (nobody approves what they cannot read). Then "Answer within N minutes, or it
+  counts as No.", and an action row: **Yes** (success), **No** (danger) and, when the request allows it and the bot's chat
+  may edit (not a bot at Ask), **Yes, and allow edits for this chat** (secondary). An AskUserQuestion with one
+  single-choice question of up to 5 options, each with a label: one button per option (at most 80 characters); any other
+  question: "Answer in Trace", no buttons and no timer.
+- **custom_id:** `ap:<32 hex: 128 random bits>:<y|n|e|0-4>`, mapped in memory to the bot, chat, run, request, channel
+  and message; only the choices its message offered count (y or n on an approval, e only when its allow-edits button was
+  shown, which is kept with it; an option's number on a question), so a hand-made `:e` is refused.
+  The interaction token must look like one (`INTERACTION_TOKEN`) before it goes in a path. A restart forgets the mapping;
+  the approval messages still showing buttons are kept in `discord.json` `pending` (channel, message, text; at most 50),
+  and at the first connection after a restart each is edited to "Trace restarted: answer in Trace." with its buttons
+  removed. Try again and Replace token let go of the approvals in memory too; their messages are edited at the next
+  connection to "Trace reconnected to Discord: answer in Trace.". Their approvals still wait in Trace.
+- **A press** (INTERACTION_CREATE, type 3): from someone not an owner now, or outside the locked server, answered
+  ephemeral (type 4, flag 64) "Only the owner can answer."; an unknown or used nonce, "This was answered already, or it
+  waited too long.". An owner's press is used up at once, answered through `PtyManager.chatRemote` (as a phone's answer,
+  so it never raises a chat's level beyond Allow edits for this chat), and only then the message updated in the
+  interaction's reply (type 7, components `[]`): "Approved by Kim, 14:02." (Declined, Answered "x", or, when Trace had it
+  answered already, "Answered in Trace."). Answering first means the message never claims what did not happen; both are
+  well inside Discord's 3 seconds. A desktop notice says "Approved from Discord" (or Declined, Answered) with the bot and
+  the request. The day's count is in `discord.json` `today.approvals`.
+- **Answered in Trace** (`permission-done`, also when the chat ends): the message is edited (PATCH, buttons removed) to
+  "Answered in Trace.", also when that came while it was being posted.
+- **Nobody answers** within the bot's wait (5 to 60 minutes, default 15): answered No, the message says "No answer in 15
+  min, so I said no.", and a desktop notice says so. The interaction token (15 minutes) is not needed for this: the bot
+  edits its own message.
+
+### 19.4 Catching up
+
+At each READY (a new session, after a restart, sleep or a lost connection; a resume replays missed events itself), each
+talking bot's channel is read with `GET /channels/{id}/messages?after=<newest message taken>&limit=100` (`discord.json`
+`seen`), page after page until one has fewer than 100 (20 pages at most). Through the same checks as a live message
+(type 0 or 19, an owner's), the newest 20 owner messages are taken, oldest first, each marked "(sent while Trace was
+away)"; how many older ones were not answered is said once. Then `seen` moves past everything read, so nothing is read
+twice. A channel with nothing taken yet only notes its newest message, so history from before this release is never answered. Each channel's messages are taken one at a time in order (a lane), so a live
+message during the catch-up comes after it and none is taken twice.
+
+### 19.5 Settings
+
+**Existing users:** a Trace that already had a bot posting to Discord when it updated (`discord.json` with channels and no
+`talkNotice`) shows a notice once in Settings → Discord: talking is on for every bot that posts, those chats now ask before
+the safe commands, and how to keep a bot one way; **Got it** (`discord-talk-notice`) marks it seen. Connecting afresh marks
+it seen at once. Talk on by default stays: the owner chose it, and approvals go to Discord only while it is on.
+
+`bots-extra.json` `bots.<id>.discord` gains `talk: false` (Talk off), `level: 'edits'` and `minutes` (only what differs
+from on, Ask and 15 is kept; `level` cannot be `full`: the schema has only `ask` and `edits`). A bot's settings show
+**Talk to this bot from Discord**, **From Discord it may** (Allow edits disabled while its chat may only ask) and **An
+approval waits (minutes)**; a Codex or custom agent bot is told only Claude Code bots take messages. The card says "you can
+write to it there". Settings → Discord shows **Messages to bots today** and **Approvals from Discord today**, and setup's
+step 3 says to leave the app's **Interactions Endpoint URL** empty: with one set, Discord sends interactions there and not
+over the Gateway. An older Trace drops the new keys (a later Trace's keys are dropped, section 14.5).
+
+### 19.6 Discord's API, as checked (2026-12-09)
+
+- Interactions over the Gateway as INTERACTION_CREATE, and HTTP endpoint and Gateway "mutually exclusive"; callback `POST
+  /interactions/<id>/<token>/callback` within 3 seconds; types 4 (message) and 7 (UPDATE_MESSAGE, components only);
+  tokens valid 15 minutes; EPHEMERAL 1 << 6; `member` in a guild, `user` in a DM; MESSAGE_COMPONENT is 3; callbacks not
+  bound to the global rate limit: `https://docs.discord.com/developers/interactions/receiving-and-responding`.
+- INTERACTION_CREATE is in no intent's list, and "Any events not listed … will always be sent":
+  `https://docs.discord.com/developers/events/gateway`.
+- Action row 1 (up to 5 buttons), button 2, styles 1 to 4, label at most 80, custom_id 1 to 100; legacy messages carry
+  content with up to 5 top-level action rows without IS_COMPONENTS_V2: `https://docs.discord.com/developers/components/reference`.
+- Trigger Typing Indicator (`POST /channels/{id}/typing`, 204, lasts 10 s): `https://docs.discord.com/developers/resources/channel`.
+- Get Channel Messages (`after`, `limit` 1 to 100, newest first, needs Read Message History), Edit Message (the author
+  may edit content and components), attachments' `url`, `size`, `content_type`, IS_COMPONENTS_V2 forbidding content:
+  `https://docs.discord.com/developers/resources/message`.
+- The CDN host `cdn.discordapp.com`, attachment URLs signed and expiring, a snowflake's time `(id >> 22) + 1420070400000`:
+  `https://docs.discord.com/developers/reference`. Message types DEFAULT 0 and REPLY 19, and a message's `timestamp`:
+  `https://docs.discord.com/developers/resources/message`.
+- **Not stated** in those pages, so to check live: that PATCH with `components: []` removes the buttons (the page says
+  parameters are optional and nullable); that attachments are served from `media.discordapp.net` as well as the CDN (only
+  stickers are documented there; Trace allows both); whether the CDN redirects (Trace follows no redirect, so a picture
+  would be left out, said so).
+
+### 19.7 Tests, and not tried
+
+Tests: `discord/talk.test.ts` (against the stand-in Discord: an owner's message to a turn with its marker at Ask, the
+reply masked, typing; a `done` before the message was taken; Allow edits only when chosen and allowed; strangers, bots and
+webhooks ignored; one at a time, busy said once and tried again; 60 a day; pictures by host, size, count and bytes, other
+files; a Codex bot refused, its commands working; every command; Yes, No, Allow edits, a used nonce, a non-owner's
+ephemeral refusal; answered in Trace; no answer counting as No; question buttons, and Answer in Trace past 5; a routine's
+approvals posted and the person's own not; catch-up after a restart, late, once), `service.test.ts` (the settings kept in
+`bots-extra.json` only when they differ, Full access refused; `discordTurn` never above Allow edits or the bot's level, not
+a run, busy during a routine or while Trace holds runs, Codex refused; `stopAll` naming who, `discordStatus`; `run` of a
+Full access routine refused; Talk restarting the chat), `talk.test.ts`'s release-review block (the command shown with no
+description, masked, too long left to Trace; no Allow edits button at Ask; a digit on a Yes/No approval and a bad token
+refused; an empty option label; approvals only while Talk is on; message types; six digits to the bot, not pairing; stop
+at once with its notice; paused bots; the queue before pictures and one summary; catch-up paging, the newest 20, the skipped
+said, `seen` past all; old run and stop refused; stale approvals edited after a restart; Claude refusing to ask; the
+one-time notice), `claude-stream.test.ts` (strictAsk: default sent, restored, a refusal interrupting), `pty-manager.test.ts`
+(a strict cap's strictAsk on and off), `isolate.test.ts` (no permission rule dropped), `shared/safe-actions.test.ts`
+(`claudeSafeRules`), `shared/bot-discord.test.ts` (commands,
+levels, markers, picture types and hosts, snowflakes), `rest.test.ts` (one route for every interaction callback, no token
+kept), `BotsPanel.test.tsx` (the new fields).
+
+Not tried against the real Discord: buttons drawn and pressed in a real client, the 3-second answer over a real
+connection, editing with `components: []`, a picture from a phone, catch-up after a real gap, and a real Claude Code
+turn's approvals. The owner's first live run is the first real check.

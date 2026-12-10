@@ -14,7 +14,7 @@ import { commandList, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
 import { HANDOFF_ROUTINE, type HandoffSettings } from '../../shared/bot-handoff';
 import { BotDiscordField, BotHandoffField, BotSendField, type HookValue } from './BotLinks';
-import type { DiscordBotSettings, DiscordView } from '../../shared/bot-discord';
+import { APPROVAL_MINUTES, type DiscordBotSettings, type DiscordView } from '../../shared/bot-discord';
 import { openSettings } from '../state/settings-section';
 import { DISCORD_STATE } from './DiscordSetup';
 import type { WebhookInput, WebhookView } from '../../shared/bot-webhook';
@@ -72,7 +72,8 @@ export const botForm = (view: BotView): BotForm => { const handoff: HandoffSetti
   const discord = discordOf(view.discord);
   return { ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '', handoff, handoffWas: JSON.stringify(handoff), discord, discordWas: JSON.stringify(discord), ...hookOf(view.webhook) }; };
 /** A bot's Discord choices as its form holds them: only the ones that are on, or null when it does not post. */
-const discordOf = (value: { on?: boolean; full?: boolean; handoffs?: boolean } | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}) } : null;
+/** Only what differs from the default, as the host keeps it: so a form opened and saved unchanged sends nothing. */
+const discordOf = (value: (DiscordBotSettings & { on?: boolean }) | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && value.minutes !== APPROVAL_MINUTES ? { minutes: value.minutes } : {}) } : null;
 const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY, hook?: WebhookView): RoutineForm => ({ ...NEW_ROUTINE(), ...hookOf(hook), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
@@ -172,7 +173,7 @@ export function BotsPanel() {
         <small>{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
         <span className={`ui-badge ${view.state === 'running' ? 'accent' : view.state === 'paused' ? 'neutral' : view.state === 'held' ? 'warning' : 'success'}`}>{STATE[view.state]}</span></div>
       <p className="ui-hint">{view.lastRun ? `Last run ${when(view.lastRun.endedAt ?? view.lastRun.at)}: ${RESULT[view.lastRun.result]}.` : 'No runs yet.'} {view.nextAt ? `Next: ${when(view.nextAt)}.` : ''}</p>
-      {view.discord?.on && <p className="ui-hint">Posts to Discord{view.discord.channel ? ` in #${view.discord.channel}` : ', once its channel is made'}.</p>}
+      {view.discord?.on && <p className="ui-hint">Posts to Discord{view.discord.channel ? ` in #${view.discord.channel}` : ', once its channel is made'}{view.discord.talk && view.engine.engine === 'claude' && view.discord.channel ? '; you can write to it there' : ''}.</p>}
       {view.discord?.note && <p className="error-message bot-routine-note" role="status">{view.discord.note}</p>}
       {view.handoff && view.handoff.acceptsFrom.length > 0 && <p className="ui-hint">Takes jobs from {view.handoff.acceptsFrom.map((id) => data.bots.find((item) => item.id === id)?.name).filter(Boolean).join(', ')}{view.handoff.paused ? ' (paused)' : ''}.</p>}
       <BotLearningNote view={view} onOpen={() => { if (wizard) return; setBot(botForm(view)); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
@@ -303,7 +304,7 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, onSave, onCa
       <small className="ui-hint">Off: this bot uses only the skills and apps you give it here. On: it can also use your Claude.ai connectors (like Gmail or Drive), plugins and skills installed on this computer.{form.engine.engine === 'codex' ? ' For a Codex bot: your ChatGPT apps, its plugins, skills and MCP servers.' : ''}{form.id ? ' Saving a change stops its chat, and any reply in progress; it starts again with the change.' : ''}</small></div>}
     <BotSendField legend="Send results to a web address" value={form.webhook ?? null} onChange={(webhook) => setForm({ ...form, webhook })} saved={hookSaved(form)} busy={busy} onTest={onTest} onSecret={onSecret} />
     <BotHandoffField id={form.id} engine={form.engine.engine} bots={bots} value={form.handoff ?? null} onChange={(handoff) => setForm({ ...form, handoff })} />
-    {discord && <BotDiscordField value={form.discord ?? null} onChange={(value) => setForm({ ...form, discord: value })} state={discord.state} channel={discord.channel ?? null} note={discord.note ?? null} saved={Boolean(form.id) && JSON.stringify(discordOf(form.discord)) === (form.discordWas ?? 'null')} busy={busy} onTest={discord.test} onConnect={() => openSettings('discord')} />}
+    {discord && <BotDiscordField value={form.discord ?? null} onChange={(value) => setForm({ ...form, discord: value })} state={discord.state} channel={discord.channel ?? null} note={discord.note ?? null} saved={Boolean(form.id) && JSON.stringify(discordOf(form.discord)) === (form.discordWas ?? 'null')} busy={busy} onTest={discord.test} onConnect={() => openSettings('discord')} engine={form.engine.engine} level={form.permissions} />}
     {form.engine.engine === 'custom' && <p className="ui-hint">A custom agent takes its instructions only where its definition says how; Hermes Agent gets them with each routine message, not with what you type.</p>}
     <div className="ui-actions"><button className="button primary" disabled={busy || !form.name.trim() || form.folder.kind === 'project' && !form.folder.directory.trim()}>{form.id ? 'Save' : 'Add bot'}</button><button type="button" className="quiet-button" onClick={onCancel}>Cancel</button></div>
   </form>;

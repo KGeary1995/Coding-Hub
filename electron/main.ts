@@ -76,7 +76,8 @@ import { ChannelTools } from './services/cli/channel-tools';
 import { Drafts, type MessageDelivery } from './services/cli/drafts';
 import { EventHooks } from './services/workbench/event-hooks';
 import { AutoChecks } from './services/workbench/auto-checks';
-import { claudeLookOnlyRules, claudeMemoryRules, geminiSafeSettings, LOOK_ONLY_TOOLS, safeActionRules } from '../shared/safe-actions';
+import { claudeLookOnlyRules, claudeMemoryRules, claudeSafeRules, geminiSafeSettings, LOOK_ONLY_TOOLS } from '../shared/safe-actions';
+import { talksFromDiscord } from '../shared/bot-discord';
 import { heldInput as heldFailure, TurnGate, TurnSnapshots } from './services/repository/turn-snapshots';
 import { PreviewOffers } from './services/workbench/preview-offers';
 import { AppPreview } from './services/workbench/app-preview';
@@ -495,6 +496,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (envelope.event.type === 'done' && !envelope.event.isError) checkEvent('turn-ended', envelope.sessionId);
   // A routine run sent to a bot's chat ends with that chat's reply (docs/bots.md, section 4).
   if (envelope.event.type === 'done') try { bots?.chatEvent(envelope.sessionId, 'done', envelope.event.isError); } catch { hostHealth?.record('bots-event-failed'); }
+  // Turns from Discord end with their reply there, and bots' approvals go to Discord and back (docs/bots.md, section 19).
+  if (['user', 'assistant', 'done', 'permission', 'permission-done', 'notice'].includes(envelope.event.type)) try { discord?.chatEvent(envelope.sessionId, envelope.runId, envelope.event); } catch { hostHealth?.record('discord-event-failed'); }
   // Its text, for the routine run's summary and its lessons (docs/bots.md, section 12): only a bot's chat or a task routine's channel keeps it.
   if (envelope.event.type === 'assistant') try { bots?.chatEvent(envelope.sessionId, 'assistant', false, envelope.event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n')); } catch { hostHealth?.record('bots-event-failed'); }
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
@@ -563,7 +566,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // At Allow edits, the safe commands run without asking unless the person turned that off (shared/safe-actions.ts).
     // Trace's tools that only look, and its shared memory tools, run without asking at every level, as for Codex (the
     // owner's decisions of 2026-11-25). A rule for a server this run does not have matches nothing.
-    const allow = [...(permissionLevel(config) === 'edits' && preference((saved) => saved.safeActions !== false, true) ? safeActionRules() : []), ...(toolsUrl && info.supportsMcpConfig ? claudeLookOnlyRules() : []), ...(info.supportsMcpConfig && !side ? claudeMemoryRules() : [])];
+    // A bot's chat that takes messages from Discord goes without them (docs/bots.md, section 19).
+    const discordTalk = Boolean(ownBot && config.engine === 'claude' && talksFromDiscord(bots?.extra.discord(ownBot.id)));
+    const allow = [...claudeSafeRules(permissionLevel(config), preference((saved) => saved.safeActions !== false, true), discordTalk), ...(toolsUrl && info.supportsMcpConfig ? claudeLookOnlyRules() : []), ...(info.supportsMcpConfig && !side ? claudeMemoryRules() : [])];
     if (url) { launch.args.push('--settings', claudeAttentionSettings(url, supportsSessionHook(info.version) ? systemCurl() : null, statusLine, allow)); Object.assign(launch.env, withLoopbackNoProxy({ ...process.env, ...launch.env })); }
   }
   if (config.engine === 'codex' && info.supportsConfig) for (const value of CODEX_ATTENTION_CONFIG) launch.args.push('--config', value);
@@ -1465,7 +1470,24 @@ else app.whenReady().then(() => {
    * window; its state changes tell the window as the bots' do.
    */
   discord = new DiscordService(storageRoot, { version: app.getVersion(), cipher: systemCipher, ...(testDiscord() ?? {}),
-    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } return saved.map((bot) => ({ id: bot.id, name: bot.name, discord: bots!.extra.discord(bot.id) })); },
+    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } return saved.map((bot) => ({ id: bot.id, name: bot.name, discord: bots!.extra.discord(bot.id), engine: bot.engine.engine, permissions: bot.permissions, chatSessionId: bot.chatSessionId, routines: bot.routines.map((routine) => routine.name), minutesPerRun: bot.budgets.minutesPerRun })); },
+    // Owners talk to bots from Discord (docs/bots.md, section 19): their messages are capped turns in the bot's chat, a few
+    // words are commands, and approvals are answered here as from a phone (chatRemote), never raising a chat's level.
+    talk: {
+      turn: (botId, text, images, level, marker) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots.discordTurn(botId, text, images, level, marker); },
+      run: async (botId, name) => {
+        if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
+        await bots.discordRun(botId, name);
+      },
+      paused: (botId) => { try { return bots?.discordPaused(botId) ?? null; } catch { return null; } },
+      pause: async (botId, paused) => { await bots?.execute({ action: 'bot-pause', id: botId, paused }); },
+      resumeAll: async () => { await bots?.execute({ action: 'bot-pause-all', paused: false }); },
+      stop: (by) => bots?.stopAll(by),
+      status: (botId) => bots?.discordStatus(botId) ?? 'Bots are unavailable on this computer.',
+      routineIn: (sessionId) => Boolean(bots?.routineIn(sessionId)),
+      answer: (reference, requestId, allow, allowEdits, answers) => manager.chatRemote({ action: 'answer', ...reference, requestId, allow, ...(allowEdits ? { allowEdits: true } : {}), ...(answers ? { answers } : {}) }),
+      notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
+    },
     switchOff: (botId) => { bots?.extra.setBot(botId, { discord: null }); sendToRenderer(IPC_CHANNELS.botsChanged, null); },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'settings', section: 'discord' } }, true),
     changed: () => sendToRenderer(IPC_CHANNELS.botsChanged, null),
@@ -1478,7 +1500,7 @@ else app.whenReady().then(() => {
     // The routine's turn is capped at the routine level here, where the chat runs (docs/bots.md, section 7): the window
     // only sends the message. A message not sent (held, or the chat could not open) lifts the cap at once.
     deliver: async (request, turn) => {
-      manager.capTurn(request.sessionId, turn.level, turn.marker);
+      manager.capTurn(request.sessionId, turn.level, turn.marker, undefined, turn.strict);
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
@@ -1489,6 +1511,8 @@ else app.whenReady().then(() => {
     tailnet: async () => { if (tailnetRead && Date.now() - tailnetRead.at < 60_000) return tailnetRead.addresses; const addresses = await tailnetAddresses(tailscaleRunner()).catch(() => null); tailnetRead = { at: Date.now(), addresses }; return addresses; },
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
+    interruptChat: (sessionId) => { manager.interruptTurn(sessionId); },
+    chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     prepare: async (bot, args, stdin) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.

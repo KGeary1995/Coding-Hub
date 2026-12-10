@@ -220,4 +220,15 @@ describe('Discord in a bot’s settings (section 18)', () => {
     // The New bot wizard's editor has no Discord field.
     expect(renderToStaticMarkup(<BotEditor form={NEW_BOT()} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />)).not.toContain('Post to Discord');
   });
+
+  it('talking from Discord: on with posting, its level (Allow edits only when the chat may edit), its wait, kept only when they differ', () => {
+    const editor = (form: object) => renderToStaticMarkup(<BotEditor form={{ ...NEW_BOT(), id: bot, name: 'Ops', ...form } as never} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} discord={{ state: 'connected', channel: 'ops', note: null, test: async () => null }} />);
+    const asks = editor({ discord: {} }); expect(asks).toMatch(/checked=""[^>]*\/>Talk to this bot from Discord/); expect(asks).toContain('aria-label="Discord level"'); expect(asks).toMatch(/<option value="edits" disabled="">/); expect(asks).toContain('value="15"');
+    const edits = editor({ permissions: 'full', discord: { level: 'edits', minutes: 30 } }); expect(edits).toMatch(/<option value="edits" selected="">/); expect(edits).toContain('value="30"'); expect(edits).not.toContain('Full access from Discord<');
+    const codex = editor({ engine: { engine: 'codex', model: '' }, discord: {} }); expect(codex).toContain('Only Claude Code bots take messages from Discord'); expect(codex).not.toContain('aria-label="Discord level"');
+    expect(editor({ discord: { talk: false } })).not.toContain('aria-label="Discord level"');
+    const view = botForm({ ...NEW_BOT(), id: bot, routines: [], discord: { on: true, full: false, handoffs: false, channel: 'ops', note: null, talk: true, level: 'ask', minutes: 15 } } as unknown as BotView);
+    expect(view.discord).toEqual({}); expect(botSave(view)).not.toHaveProperty('discord');
+    expect(botSave({ ...view, discord: { talk: false, level: 'edits', minutes: 20 } })).toMatchObject({ discord: { talk: false, level: 'edits', minutes: 20 } });
+  });
 });

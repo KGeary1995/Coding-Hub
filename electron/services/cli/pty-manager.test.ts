@@ -537,6 +537,22 @@ describe('Chat channels', () => {
     await until(() => chats.some((chat) => chat.event.type === 'done'));
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('a turn from Discord (a strict cap) makes Ask Claude’s default mode until that turn ends, and caps the chat at its level', async () => {
+    const chats: ChatEnvelope[] = []; const written: string[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: (file, args, options) => { const child = spawnChatProcess(file, args, options); const write = child.write.bind(child); child.write = (data: string) => { written.push(data); write(data); }; return child; } });
+    managers.push(manager);
+    const base = chatRequest('chat-discord'); const session = await manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } });
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    const chat = (manager as unknown as { runs: Map<string, { chat: { strictAsk?: (on: boolean) => void } }> }).runs.get(session.sessionId)!.chat; const strict: boolean[] = []; const real = chat.strictAsk!.bind(chat); chat.strictAsk = (on) => { strict.push(on); real(on); };
+    manager.capTurn(session.sessionId, 'ask', '[Discord · Kim]', undefined, true);
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '[Discord · Kim]\nTidy the readme.', images: [] });
+    expect(strict).toEqual([true]);
+    await until(() => chats.some((item) => item.event.type === 'done')); expect(strict).toEqual([true, false]);
+    // The person's own next message: no strict mode.
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'thanks', images: [] }); expect(strict).toEqual([true, false]);
+    await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+  });
   it('ends a bot routine’s cap with its run: a chat stopped mid-routine starts again at the person’s level', async () => {
     const chats: ChatEnvelope[] = []; const written: string[] = [];
     const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
@@ -1348,6 +1364,20 @@ describe('chats kept in the background runner', () => {
       await second.manager.dispose(false); holder.quit();
       const third = trace(holder, { kept: () => holder.take() }); await third.manager.start(1, chatRequest('kept'));
       expect(third.chats.map((chat) => chat.event.type)).toEqual(['history', 'ready', 'commands']); expect(third.said('history')[0]).not.toHaveProperty('working');
+    } finally { holder.child?.kill(); }
+  });
+
+  it('a kept chat whose journal ends in a Discord turn’s strict Ask has it cleared when taken up (no cap outlives a restart)', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('strict-kept'));
+      first.manager.capTurn('strict-kept', 'ask', '[Discord · Kim]', undefined, true);
+      first.manager.chat(1, { action: 'send', sessionId: 'strict-kept', runId: session.runId, text: '[Discord · Kim]\nslow-fixture-reply', images: [] });
+      await first.manager.dispose(false); holder.quit();
+      const second = trace(holder, { kept: () => holder.take() }); await second.manager.start(1, chatRequest('strict-kept'));
+      const strict = decodeJournal(holder.journal.encode()).entries.filter((entry) => entry.dir === 'note').map((entry) => JSON.parse(entry.data.subarray(6).toString()) as { do: string; value?: boolean }).filter((note) => note.do === 'strict').map((note) => note.value);
+      expect(strict).toEqual([true, false]);
+      expect(second.manager.stampOf('strict-kept')).toBeNull(); expect(second.manager.stampOf('nothing-here')).toBeUndefined(); expect(second.manager.seatedAtTable('strict-kept')).toBe(false);
     } finally { holder.child?.kill(); }
   });
 

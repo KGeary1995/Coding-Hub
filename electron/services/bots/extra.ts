@@ -4,7 +4,7 @@ import { CLOCK_TIME, DEFAULT_NOTIFY, NOTIFY_POLICIES, type NotifyPolicy, type Qu
 import { validZone } from '../../../shared/cron';
 import { MAX_HANDOFF_INSTRUCTION, type HandoffSettings } from '../../../shared/bot-handoff';
 import { MAX_WEBHOOK_URL, SEND_POLICIES, type SendPolicy, type WebhookDestination } from '../../../shared/bot-webhook';
-import type { DiscordBotSettings } from '../../../shared/bot-discord';
+import { APPROVAL_MAX, APPROVAL_MIN, APPROVAL_MINUTES, type DiscordBotSettings } from '../../../shared/bot-discord';
 import { load, save } from '../workbench/local-store';
 import { HubError } from '../cli/engine-adapter';
 
@@ -21,8 +21,12 @@ const clock = z.string().regex(CLOCK_TIME, 'Use a time such as 22:00.');
 export const quietHoursSchema = z.object({ from: clock, to: clock, timezone: z.string().max(64).refine(validZone, 'Choose a time zone such as Europe/London.') }).strict();
 /** A receiver's hand-off opt-in (docs/bots.md, section 16); keys a later Trace adds are dropped, not a reason to refuse the file. */
 export const handoffSchema = z.object({ acceptsFrom: z.array(z.uuid()).max(MAX_BOTS), instruction: z.string().max(MAX_HANDOFF_INSTRUCTION), target: z.enum(['chat', 'fresh']), paused: z.boolean(), acceptsOutside: z.boolean().optional() }).strip();
-/** Post to Discord (docs/bots.md, section 18): the entry means on; keys a later Trace adds are dropped. */
-export const discordSchema = z.object({ full: z.boolean().optional(), handoffs: z.boolean().optional() }).strip();
+/**
+ * Post to Discord (docs/bots.md, section 18): the entry means on; keys a later Trace adds are dropped. Talking from Discord
+ * (section 19): `talk` false turns it off, `level` is Ask or Allow edits (never Full access: not a value it may take), `minutes`
+ * how long an approval waits there.
+ */
+export const discordSchema = z.object({ full: z.boolean().optional(), handoffs: z.boolean().optional(), talk: z.boolean().optional(), level: z.enum(['ask', 'edits']).optional(), minutes: z.number().int().min(APPROVAL_MIN).max(APPROVAL_MAX).optional() }).strip();
 const MAX_ENTRIES = MAX_BOTS * MAX_ROUTINES;
 /** Where a routine's (or a bot's) results also go (docs/bots.md, section 17); its secret is kept apart, encrypted (send.ts). */
 export const webhookInputSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL).optional(), send: z.enum(SEND_POLICIES as [SendPolicy, ...SendPolicy[]]), local: z.boolean() }).strict();
@@ -42,6 +46,8 @@ const extraSchema = z.object({
   webhooks: z.object({ routines: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many web addresses.'), bots: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many web addresses.') }).strip().default({ routines: {}, bots: {} }),
 }).strip();
 type Extra = z.infer<typeof extraSchema>;
+/** Only what differs from the default is kept: whole answers, hand-offs, Talk off, Allow edits, another wait than 15 minutes. */
+const discordEntry = (value: DiscordBotSettings): DiscordBotSettings => ({ ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && value.minutes !== APPROVAL_MINUTES ? { minutes: value.minutes } : {}) });
 const EMPTY = (): Extra => ({ routines: {}, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } });
 
 export class BotExtra {
@@ -80,7 +86,7 @@ export class BotExtra {
     const outside = change.outside ?? was.outside === true; const profile = change.profile === undefined ? was.profile : change.profile ?? undefined;
     const given = change.handoff === undefined ? was.handoff : change.handoff ?? undefined; const handoff = given && (given.acceptsFrom.length || given.instruction.trim() || given.paused) ? given : undefined;
     const discord = change.discord === undefined ? was.discord : change.discord ?? undefined;
-    const entry = { ...(outside ? { outside: true as const } : {}), ...(profile ? { profile } : {}), ...(handoff ? { handoff } : {}), ...(discord ? { discord: { ...(discord.full ? { full: true } : {}), ...(discord.handoffs ? { handoffs: true } : {}) } } : {}) };
+    const entry = { ...(outside ? { outside: true as const } : {}), ...(profile ? { profile } : {}), ...(handoff ? { handoff } : {}), ...(discord ? { discord: discordEntry(discord) } : {}) };
     this.write({ ...data, bots: Object.keys(entry).length ? { ...bots, [botId]: entry } : bots });
   }
   /** A deleted bot's entry goes with it, and so does its place in other bots' hand-off lists. */

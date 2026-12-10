@@ -23,7 +23,7 @@ import type { ChatStream } from './claude-stream';
 export type ChatAction =
   | { do: 'start' } | { do: 'send'; text: string; images: ChatImage[] } | { do: 'compact' } | { do: 'interrupt' }
   | { do: 'answer'; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string }
-  | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'timer'; n: number } | { do: 'table' };
+  | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'timer'; n: number } | { do: 'table' };
 
 /** The timers a stream sets (Claude's wait for a held reply's end): a replay sets them where the first run did and fires them where it fired them. */
 export interface ChatTimers { set(run: () => void, ms: number): unknown; clear(handle: unknown): void }
@@ -91,6 +91,7 @@ export class ChatTape {
       push: (data) => this.push(stream, data),
       ...(stream.awaiting ? { awaiting: () => stream.awaiting!() } : {}),
       ...(stream.compact ? { compact: () => { this.record({ do: 'compact' }); return stream.compact!(); } } : {}),
+      ...(stream.strictAsk ? { strictAsk: (value: boolean) => { this.record({ do: 'strict', value }); stream.strictAsk!(value); } } : {}),
     };
     return wrapped;
   }

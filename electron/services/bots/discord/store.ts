@@ -29,11 +29,19 @@ const stateSchema = z.object({
   /** Each private channel Trace made (the category and the bots' channels): the owners it lets in now. A channel not listed is not private yet. */
   access: z.record(id, z.array(id).max(MAX_OWNERS)).refine((value) => Object.keys(value).length <= MAX_BOTS * 2 + 1, 'Too many channels.').default({}),
   ignored: z.number().int().min(0), ownerMessages: z.number().int().min(0),
+  /** Each bot channel's newest owner message Trace has taken (docs/bots.md, section 19): a reconnect reads what came after it. */
+  seen: z.record(id, id).refine((value) => Object.keys(value).length <= MAX_BOTS * 2, 'Too many channels.').default({}),
+  /** This computer's day, and that day's turns from Discord per bot (at most 60 each) and approvals answered there. */
+  today: z.object({ day: z.string().max(10), turns: z.record(z.uuid(), z.number().int().min(0)).refine((value) => Object.keys(value).length <= MAX_BOTS * 2, 'Too many bots.'), approvals: z.number().int().min(0) }).strip().default({ day: '', turns: {}, approvals: 0 }),
+  /** Approval messages posted with buttons and not yet settled: a restart says each is to be answered in Trace now. */
+  pending: z.array(z.object({ channel: id, message: id, content: z.string().max(4000) }).strip()).max(50).default([]),
+  /** The one-time notice that talking to bots came on (for those who used Discord before it): due, or seen. */
+  talkNotice: z.enum(['due', 'seen']).optional(),
 }).strip();
 export type DiscordState = z.infer<typeof stateSchema>;
 const secretSchema = z.object({ token: z.string().min(1).max(16384) }).strict();
 const identifySchema = z.object({ day: z.string().max(10), count: z.number().int().min(0) }).strip();
-export const EMPTY_STATE = (): DiscordState => ({ appId: null, bot: null, guild: null, category: null, channels: {}, notes: {}, owners: [], access: {}, ignored: 0, ownerMessages: 0 });
+export const EMPTY_STATE = (): DiscordState => ({ appId: null, bot: null, guild: null, category: null, channels: {}, notes: {}, owners: [], access: {}, ignored: 0, ownerMessages: 0, seen: {}, today: { day: '', turns: {}, approvals: 0 }, pending: [] });
 
 export class DiscordStore {
   constructor(private root: string, private cipher?: SecretCipher) {}

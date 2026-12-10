@@ -1,5 +1,14 @@
 ## What's new
 
+1.70.0 lets you talk to your bots from Discord, and answer their approvals there with Yes and No buttons.
+
+- **Talk to a bot in its channel.** A message you post in a Claude Code bot's Discord channel goes to that bot's chat, and its reply is posted back (with "typing…" while it works). Pictures you send go along too. Turn this on or off per bot with **Talk to this bot from Discord**. Codex and added agents such as Hermes can't be made to reliably ask first, so they explain that and don't take messages from Discord.
+- **Quick commands.** `run <routine>`, `pause`, `resume`, `resume all`, `stop` (pauses every bot and stops what they're doing, at once), `status` and `help`, handled by Trace itself.
+- **Approvals as buttons.** When a bot needs permission, Discord shows the exact command with **Yes**, **No** and, where it applies, **Yes, and allow edits for this chat**. Only the bot's owners can answer; no answer within the wait (15 minutes by default, 5–60) counts as No; answering in Trace updates the message; and every Discord approval also shows a notice in Trace.
+- **Kept safe from Discord.** A bot asked from Discord can at most edit files and asks before running commands, never Full access (a routine set to Full access can't be run from Discord). Claude's own file operations inside the project and read-only commands count as allowed; your own Claude Code allow rules still apply. Your own Trace chats' approvals never go to Discord.
+- **Messages while Trace was away** are answered when it's back (the newest 20), marked as such; a `run` or `stop` older than 10 minutes isn't carried out.
+- **Note:** with **Talk to this bot from Discord** on, routines in that bot's chat now ask before `npm test`, builds and similar commands, and an unanswered request counts as No. Turning **Post to Discord** or **Talk** on or off restarts the bot's chat.
+
 1.69.0 connects your bots to Discord: each bot gets a private channel in your own Discord server, where it posts its alerts and, if you like, its answers.
 
 - **Connect Discord.** **Settings → Discord** (or **Connect Discord** on the Bots page) walks you through it: make a private server, create an app named Trace on Discord's developer site, copy its token (with Message Content Intent on and Public Bot off), paste it into Trace, open the invite link Trace makes, and type the 6-digit code Trace shows in your server so it knows the account is yours. You can add up to 3 owners.

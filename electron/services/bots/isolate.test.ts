@@ -11,6 +11,14 @@ const temp = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-own
 const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
 const all = { supportsSettings: true, supportsStrictMcpConfig: true, supportsDisableSlashCommands: true };
 
+describe('a bot kept to its own leaves the person’s permission rules alone (docs/bots.md, section 19)', () => {
+  it('drops no allow rule: the person’s own ~/.claude/settings.json rules still apply to a bot’s chat', () => {
+    const home = temp(); write(path.join(home, 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(npm run deploy:*)'] } }));
+    const own = claudeOwnSettings(temp(), home); expect(own).not.toHaveProperty('permissions');
+    expect(JSON.parse(withClaudeOwn(['--settings', JSON.stringify({ permissions: { allow: ['mcp__coding-hub-memory__read_memory'] } })], own, all, false)[1])).toMatchObject({ permissions: { allow: ['mcp__coding-hub-memory__read_memory'] } });
+  });
+});
+
 describe('a bot keeps to its own skills and apps', () => {
   it('turns off Claude.ai connectors, synced skills and plugins, the plugins turned on, and the person’s and project’s skills', () => {
     const home = temp(); const folder = temp();

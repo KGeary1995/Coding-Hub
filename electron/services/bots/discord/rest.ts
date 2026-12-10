@@ -19,6 +19,8 @@ export const GLOBAL_PER_SECOND = 50; export const REST_TRIES = 3;
  * parameters", whose limits are kept apart per id).
  */
 export function routeKey(method: string, path: string): string {
+  // An interaction's callback names its token: one route for all of them, so no token is kept as a route's name.
+  if (/^\/interactions\/\d{15,21}\/[^/]+\/callback$/.test(path.split('?')[0])) return `${method} /interactions/:id/:token/callback`;
   const parts = path.split('?')[0].split('/'); return `${method} ${parts.map((part, index) => /^\d{15,21}$/.test(part) && !['channels', 'guilds', 'webhooks'].includes(parts[index - 1]) ? ':id' : part).join('/')}`;
 }
 /** The id a route's limit is kept apart by (its channel, guild or webhook), or ''. */
@@ -82,7 +84,8 @@ export class DiscordRest {
         await this.sleep(wait); continue;
       }
       if (response.status === 401) { this.halted = 'Discord did not accept the bot token. Replace it in Settings → Discord (Reset Token in the Developer Portal, then Copy).'; throw new DiscordError(401, code, this.halted); }
-      if (response.status === 403) { this.forbidden.add(key); throw new DiscordError(403, code, `Discord refused it: ${data?.message ?? 'missing permission'}.`); }
+      // A 403 stops that route, except an interaction's callback: one route for all of them, so one refused press must not stop the next.
+      if (response.status === 403) { if (!key.startsWith('POST /interactions/')) this.forbidden.add(key); throw new DiscordError(403, code, `Discord refused it: ${data?.message ?? 'missing permission'}.`); }
       if (response.status >= 500 && attempt < REST_TRIES) { await this.sleep(1000 * attempt); continue; }
       throw new DiscordError(response.status, code, `Discord answered HTTP ${response.status}${data?.message ? `: ${data.message}` : ''}.`);
     }

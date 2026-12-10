@@ -57,3 +57,9 @@ export const claudeLookOnlyRules = () => LOOK_ONLY_TOOLS.map((tool) => `mcp__tra
 export const claudeMemoryRules = () => MEMORY_TOOLS.map((tool) => `mcp__coding-hub-memory__${tool}`);
 /** The Claude Code permission rules for those commands. */
 export const safeActionRules = () => SAFE_COMMANDS.map((command) => `Bash(${command}:*)`);
+/**
+ * The safe commands a Claude Code launch allows unasked: at Allow edits with the person's setting on, and never in a bot's
+ * chat that takes messages from Discord (docs/bots.md, section 19: from Discord a bot asks before commands; the chat is
+ * shared by its routines and the desk, so the whole chat goes without them while Talk is on).
+ */
+export const claudeSafeRules = (level: string, safeOn: boolean, discordTalk: boolean) => level === 'edits' && safeOn && !discordTalk ? safeActionRules() : [];

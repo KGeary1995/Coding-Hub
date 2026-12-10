@@ -25,6 +25,8 @@ describe('Discord REST', () => {
     expect(routeKey('DELETE', `/channels/${CHANNEL}/messages/333333333333333333`)).toBe(`DELETE /channels/${CHANNEL}/messages/:id`);
     expect(routeKey('DELETE', `/users/@me/guilds/${OTHER}`)).toBe(`DELETE /users/@me/guilds/${OTHER}`);
     expect(routeKey('GET', '/users/@me')).toBe('GET /users/@me');
+    // An interaction's callback: one route, which never keeps the interaction's token.
+    expect(routeKey('POST', '/interactions/1300000000000000001/aW50ZXJhY3Rpb246MTIz.secret/callback')).toBe('POST /interactions/:id/:token/callback');
   });
 
   it('waits out a bucket that is used up before the next request on its route', async () => {
@@ -57,6 +59,12 @@ describe('Discord REST', () => {
     expect(calls).toHaveLength(1);
     await rest.request('POST', `/channels/${CHANNEL}/messages`, { content: 'still fine' }); expect(calls).toHaveLength(2);
     rest.reset(); await rest.request('DELETE', `/channels/${CHANNEL}/messages/444444444444444444`).catch(() => {}); expect(calls).toHaveLength(3);
+  });
+
+  it('a 403 on one interaction’s callback does not stop the next press’s', async () => {
+    const { rest, calls } = harness((url) => url.includes('/interactions/') ? { status: 403, body: { message: 'Missing Access', code: 50001 } } : { status: 200, body: {} });
+    await expect(rest.request('POST', '/interactions/1300000000000000001/tok-one/callback', { type: 7 })).rejects.toMatchObject({ status: 403 });
+    await expect(rest.request('POST', '/interactions/1300000000000000002/tok-two/callback', { type: 7 })).rejects.toMatchObject({ status: 403 }); expect(calls).toHaveLength(2);
   });
 
   it('sends at most 50 requests in a second', async () => {
