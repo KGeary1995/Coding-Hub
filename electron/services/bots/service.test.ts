@@ -965,6 +965,15 @@ describe('Discord (section 18)', () => {
     env.host.held = () => null; expect(await env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'ask', marker: '[Discord · Kim]', strict: true });
   });
 
+  it('a turn from Discord restarts a chat set up before Talk or isolation changed, and refuses a chat at a Round Table', async () => {
+    const env = withDiscord(); const stopped: string[] = []; let running: string | null | undefined = 'stale'; let table = false;
+    env.host.stopChat = (id) => { stopped.push(id); setTimeout(() => { running = undefined; }, 50); }; env.host.chatStamp = () => running; env.host.atTable = () => table;
+    const bot = (await env.service.execute({ action: 'bot-save', bot: botInput(), discord: {} }) as BotData).bots[0];
+    expect(await env.service.discordTurn(bot.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('sent'); expect(stopped).toEqual([bot.chatSessionId]);
+    running = env.service.launchStamp(env.service.store.bot(bot.id)); await env.service.discordTurn(bot.id, 'again', [], 'ask', '[Discord · Kim]'); expect(stopped).toHaveLength(1);
+    table = true; await expect(env.service.discordTurn(bot.id, 'hi', [], 'ask', '[Discord · Kim]')).rejects.toThrow('Ops is at a Round Table; message it in Trace.');
+  });
+
   it('turning Talk from Discord on or off restarts a Claude Code bot’s chat (it starts without the safe commands while on)', async () => {
     const env = withDiscord(); const stopped: string[] = []; env.host.stopChat = (id) => { stopped.push(id); };
     const bot = (await env.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const quiet = env.service.launchStamp(env.service.store.bot(bot.id));

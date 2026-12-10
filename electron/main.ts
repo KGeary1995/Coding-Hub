@@ -497,7 +497,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // A routine run sent to a bot's chat ends with that chat's reply (docs/bots.md, section 4).
   if (envelope.event.type === 'done') try { bots?.chatEvent(envelope.sessionId, 'done', envelope.event.isError); } catch { hostHealth?.record('bots-event-failed'); }
   // Turns from Discord end with their reply there, and bots' approvals go to Discord and back (docs/bots.md, section 19).
-  if (['user', 'assistant', 'done', 'permission', 'permission-done'].includes(envelope.event.type)) try { discord?.chatEvent(envelope.sessionId, envelope.runId, envelope.event); } catch { hostHealth?.record('discord-event-failed'); }
+  if (['user', 'assistant', 'done', 'permission', 'permission-done', 'notice'].includes(envelope.event.type)) try { discord?.chatEvent(envelope.sessionId, envelope.runId, envelope.event); } catch { hostHealth?.record('discord-event-failed'); }
   // Its text, for the routine run's summary and its lessons (docs/bots.md, section 12): only a bot's chat or a task routine's channel keeps it.
   if (envelope.event.type === 'assistant') try { bots?.chatEvent(envelope.sessionId, 'assistant', false, envelope.event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n')); } catch { hostHealth?.record('bots-event-failed'); }
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
@@ -1512,6 +1512,7 @@ else app.whenReady().then(() => {
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
     interruptChat: (sessionId) => { manager.interruptTurn(sessionId); },
+    chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     prepare: async (bot, args, stdin) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.

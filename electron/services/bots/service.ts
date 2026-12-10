@@ -53,6 +53,10 @@ export interface BotHost {
   stopChat?(sessionId: string): void;
   /** Stops the reply under way in a bot's chat, if one is (Discord's stop: docs/bots.md, section 19). */
   interruptChat?(sessionId: string): void;
+  /** A running chat's launch stamp (null: none), or undefined when it does not run (PtyManager.stampOf). */
+  chatStamp?(sessionId: string): string | null | undefined;
+  /** Whether that chat leads or sits at a Round Table (a turn from Discord is not sent to a table). */
+  atTable?(sessionId: string): boolean;
   /** A bot's shared memory server as a `--mcp-config` file (AutoMemory.botServer): `key` its own, else the folder's; null without memory. */
   memoryServer?(bot: Bot, key: string | null, folder: string, ownOnly: boolean): string | null;
   /** A Claude account profile's folder (claude-profiles.ts); throws when the profile is gone. */
@@ -759,6 +763,15 @@ export class BotService {
     const capped: BotLevel = LEVEL_ORDER[level] > LEVEL_ORDER.edits ? 'edits' : LEVEL_ORDER[level] > LEVEL_ORDER[bot.permissions] ? bot.permissions : level;
     // Busy while one of its routines starts or runs, and while Trace holds every run (an update installing, a backup).
     if (this.active.has(botId) || this.starting.has(botId) || this.host.held()) return 'busy';
+    if (this.host.atTable?.(bot.chatSessionId)) throw new HubError('DISCORD_TABLE', `${bot.name} is at a Round Table; message it in Trace.`);
+    // A chat set up before its Talk or isolation changed (it started without or with the safe commands, its own or all
+    // tools) is stopped and started again on the settings now, as a saved change does, before the owner's message goes.
+    const stamp = this.host.chatStamp?.(bot.chatSessionId);
+    if (stamp !== undefined && stamp !== this.launchStamp(bot)) {
+      this.host.stopChat?.(bot.chatSessionId);
+      for (let wait = 0; wait < 50 && this.host.chatStamp?.(bot.chatSessionId) !== undefined; wait++) await new Promise((resolve) => setTimeout(resolve, 200));
+      if (this.host.chatStamp?.(bot.chatSessionId) !== undefined) return 'busy';
+    }
     this.delivering++;
     try { return await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker, strict: true }); } finally { this.delivering--; }
   }

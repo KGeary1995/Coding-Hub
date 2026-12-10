@@ -55,8 +55,8 @@ export interface ChatStream {
    */
   strictAsk?(on: boolean): void;
 }
-/** The notice a chat gives when Claude refused to ask as its default mode during a turn from Discord (that turn is stopped). */
-export const STRICT_REFUSED = 'Claude did not switch to asking before edits and commands, so Trace stopped this turn from Discord.';
+/** The notice a chat gives when Claude refused a lowering sent during a turn from Discord (Ask's default mode, or accept edits): that turn is stopped. */
+export const STRICT_REFUSED = 'Claude did not lower its permissions for this turn from Discord, so Trace stopped the turn.';
 
 /** Claude's limit windows (rate_limit_event's rateLimitType), as a person says them. */
 const LIMIT_NAME: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly', seven_day_opus: 'weekly Opus', seven_day_sonnet: 'weekly Sonnet' };
@@ -107,9 +107,17 @@ export class ClaudeStream implements ChatStream {
   /** Ask means the person's own mode, or Claude's default mode while strictAsk holds. */
   private strict = false;
   private mode() { return this.level === 'ask' ? this.strict ? 'default' : this.ownMode : CLAUDE_MODE[this.level]; }
-  private setMode(mode: string, previous: PermissionLevel = this.level) { this.modeChanged = true; const id = this.ids(); this.modeRequests.set(id, { previous, seq: ++this.modeSeq, strict: this.strict && this.level === 'ask' && mode === 'default' }); this.line({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }); }
-  /** Sent only when it changes the mode: at Ask with the person's own mode not Claude's default, and not while read-only. */
-  strictAsk(on: boolean) { if (on === this.strict) return; this.strict = on; if (this.level === 'ask' && !this.readOnly && this.ownMode !== 'default') this.setMode(this.mode()); }
+  /** Any change sent while strictAsk holds (Ask's default mode, or a lowering to accept edits) is marked: refused, it stops the turn. */
+  private setMode(mode: string, previous: PermissionLevel = this.level) { this.modeChanged = true; const id = this.ids(); this.modeRequests.set(id, { previous, seq: ++this.modeSeq, strict: this.strict }); this.line({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }); }
+  /** Whether Claude's init has come: before it, the person's own mode is not known yet. */
+  private initSeen = false;
+  /**
+   * Sent when it may change the mode: at Ask, not read-only, with the person's own mode not Claude's default, or not known
+   * yet. A fresh chat's init comes only after its first message, so a strict first turn sends default unasked; the
+   * person's own mode is then never learned for that chat (a mode was set before its init), so its Ask stays Claude's
+   * default until the chat restarts: stricter, never looser.
+   */
+  strictAsk(on: boolean) { if (on === this.strict) return; this.strict = on; if (this.level === 'ask' && !this.readOnly && (on && !this.initSeen || this.ownMode !== 'default')) this.setMode(this.mode()); }
 
   /** A Round Table reviewer's plan mode wins over the channel's permissions until it drives again. */
   setReadOnly(readOnly: boolean) {
@@ -198,7 +206,7 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     // Started with the person's own settings (no mode flag): that mode is what Ask returns to.
-    if (type === 'system' && message.subtype === 'init') { this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
+    if (type === 'system' && message.subtype === 'init') { this.initSeen = true; this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
       // Started at Auto, Claude names the mode it took: its settings (or the model) can turn Auto off, and then it asks as usual.
       if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
     // The whole list again once it changed (2.1.339: an MCP server's prompts arriving after the start).

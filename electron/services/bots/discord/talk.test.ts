@@ -225,9 +225,12 @@ describe('Discord: the release review’s fixes', () => {
     expect(buttons(last(ops)).map((button) => button.label)).toEqual(['Yes', 'No']);
     const nonce = buttons(last(ops))[0].custom_id.split(':')[1]; fake.press(PERSON, `ap:${nonce}:0`, ops, GUILD); await until(() => fake.callbacks.length === 1);
     expect(fake.callbacks[0].body).toMatchObject({ type: 4, data: { flags: 64 } }); expect(answers).toEqual([]);
+    // A hand-made allow-edits press, when that button was not offered, is refused too.
+    fake.press(PERSON, `ap:${nonce}:e`, ops, GUILD); await until(() => fake.callbacks.length === 2);
+    expect(fake.callbacks[1].body).toMatchObject({ type: 4, data: { flags: 64 } }); expect(answers).toEqual([]);
     // A token not shaped as Discord's is not put in a path.
     fake.dispatch('INTERACTION_CREATE', { id: '1300000000000000099', token: 'a/../../x', type: 3, guild_id: GUILD, channel_id: ops, member: { user: PERSON }, data: { custom_id: buttons(last(ops))[0].custom_id } });
-    await new Promise((resolve) => setTimeout(resolve, 150)); expect(fake.callbacks).toHaveLength(1); expect(answers.some((item) => item.allow)).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 150)); expect(fake.callbacks).toHaveLength(2); expect(answers.some((item) => item.allow)).toBe(false);
   });
 
   it('a question whose choice has an empty label is answered in Trace; approvals go to Discord only while Talk is on', async () => {
@@ -299,12 +302,30 @@ describe('Discord: the release review’s fixes', () => {
 
   it('Claude refusing to ask stops the turn, and the owner is told', async () => {
     const ops = await inTurn(); chat({ type: 'notice', text: STRICT_REFUSED }); chat({ type: 'done', isError: false, error: null });
-    await until(() => /Claude refused to switch to asking before edits and commands/.test(last(ops)?.content ?? ''));
+    await until(() => /Claude refused to lower its permissions for this turn/.test(last(ops)?.content ?? ''));
   });
 
   it('those who used Discord before talking came are told once that it is on; a new connection is not', async () => {
     await paired(); const state = JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')); expect(state.talkNotice).toBe('seen'); expect(service.view().talkNotice).toBe(false);
     delete state.talkNotice; fs.writeFileSync(path.join(root, STATE_FILE), JSON.stringify(state)); service.close(); service = make();
     expect(service.view().talkNotice).toBe(true); expect((await service.execute({ action: 'discord-talk-notice' })).talkNotice).toBe(false);
+  });
+});
+
+describe('Discord: the last round', () => {
+  const permission = (requestId: string): ChatEvent => ({ type: 'permission', requestId, toolName: 'Bash', description: '', input: { command: 'npm test' }, canAllowEdits: true });
+  const buttons = (message: { components?: unknown[] } | undefined) => ((message?.components ?? []) as { components: { custom_id: string }[] }[]).flatMap((row) => row.components);
+  it('after Try again, approval messages whose buttons no longer answer say to answer in Trace', async () => {
+    await paired(); const ops = channelOf('ops'); fake.say(PERSON, 'go', ops, GUILD); await until(() => turns.length === 1); chat({ type: 'user', text: turns[0].text, images: 0 });
+    chat(permission('r1')); await until(() => buttons(last(ops)).length > 0); const id = last(ops)!.id;
+    await service.execute({ action: 'discord-retry' });
+    await until(() => /Trace reconnected to Discord: answer in Trace\./.test(fake.messages.find((message) => message.id === id)!.content)); expect(fake.messages.find((message) => message.id === id)!.components).toEqual([]);
+  });
+  it('a turned-away message is said again on a new day', async () => {
+    await paired(); const ops = channelOf('ops'); answer = 'busy';
+    for (let i = 0; i < 6; i++) fake.say(PERSON, `m${i}`, ops, GUILD);
+    await until(() => posts(ops).filter((message) => /already has 5 messages waiting/.test(message.content)).length === 1);
+    now = new Date('2026-12-10T08:00:00'); fake.say(PERSON, 'next day', ops, GUILD);
+    await until(() => posts(ops).filter((message) => /already has 5 messages waiting/.test(message.content)).length === 2);
   });
 });

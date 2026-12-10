@@ -417,3 +417,24 @@ describe('a turn from Discord: Ask as Claude’s default mode (docs/bots.md, sec
     expect(events).toContainEqual({ type: 'notice', text: STRICT_REFUSED }); expect(written.at(-1)).toMatchObject({ request: { subtype: 'interrupt' } });
   });
 });
+
+describe('strict Ask on a fresh chat, and any lowering refused while it holds', () => {
+  it('sends default for the first message, before Claude’s init; the person’s own mode is then not learned for that chat', () => {
+    const written: { request?: { subtype?: string; mode?: string } }[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {}, 'ask');
+    const modes = () => written.filter((line) => line.request?.subtype === 'set_permission_mode').map((line) => line.request!.mode);
+    // As a fresh chat runs (fixtures/claude/reply.json): the message goes, and Claude's init comes after it.
+    stream.strictAsk(true); stream.send('[Discord · Kim]\nhello', []); expect(modes()).toEqual(['default']);
+    stream.push(JSON.stringify({ type: 'system', subtype: 'init', permissionMode: 'bypassPermissions', session_id: 's' }) + '\n');
+    // Ask stays Claude's default after the cap: stricter until the chat restarts, never looser.
+    stream.strictAsk(false); stream.setPermissions('edits'); stream.setPermissions('ask'); expect(modes()).toEqual(['default', 'acceptEdits', 'default']);
+  });
+  it('a refused lowering to accept edits while strict holds also stops the turn', () => {
+    const written: { request?: { subtype?: string; mode?: string }; request_id?: string }[] = []; const events: ChatEvent[] = [];
+    const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), 'full');
+    stream.push(JSON.stringify({ type: 'system', subtype: 'init', permissionMode: 'bypassPermissions', session_id: 's' }) + '\n');
+    stream.strictAsk(true); stream.setPermissions('edits'); stream.send('[Discord · Kim]\ntidy', []);
+    const id = written.find((line) => line.request?.mode === 'acceptEdits')!.request_id;
+    stream.push(JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'no' } }) + '\n');
+    expect(events).toContainEqual({ type: 'notice', text: STRICT_REFUSED }); expect(written.at(-1)).toMatchObject({ request: { subtype: 'interrupt' } });
+  });
+});

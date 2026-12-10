@@ -1367,6 +1367,20 @@ describe('chats kept in the background runner', () => {
     } finally { holder.child?.kill(); }
   });
 
+  it('a kept chat whose journal ends in a Discord turn’s strict Ask has it cleared when taken up (no cap outlives a restart)', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('strict-kept'));
+      first.manager.capTurn('strict-kept', 'ask', '[Discord · Kim]', undefined, true);
+      first.manager.chat(1, { action: 'send', sessionId: 'strict-kept', runId: session.runId, text: '[Discord · Kim]\nslow-fixture-reply', images: [] });
+      await first.manager.dispose(false); holder.quit();
+      const second = trace(holder, { kept: () => holder.take() }); await second.manager.start(1, chatRequest('strict-kept'));
+      const strict = decodeJournal(holder.journal.encode()).entries.filter((entry) => entry.dir === 'note').map((entry) => JSON.parse(entry.data.subarray(6).toString()) as { do: string; value?: boolean }).filter((note) => note.do === 'strict').map((note) => note.value);
+      expect(strict).toEqual([true, false]);
+      expect(second.manager.stampOf('strict-kept')).toBeNull(); expect(second.manager.stampOf('nothing-here')).toBeUndefined(); expect(second.manager.seatedAtTable('strict-kept')).toBe(false);
+    } finally { holder.child?.kill(); }
+  });
+
   it('hears output that came after the journal only once the window has the run, so an approval and a done in it are not lost', async () => {
     const holder = new Holder();
     try {

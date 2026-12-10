@@ -204,6 +204,8 @@ interface ManagedRun {
   restoreLevel?: PermissionLevel;
   /** A turn from Discord made its Ask Claude's default mode (strictAsk), until its cap ends. */
   strict?: boolean;
+  /** How a bot's chat was set up when it started (BotService.launchStamp), so a turn from Discord can tell it is stale. */
+  stamp?: string;
   /** Called once with that turn's `done` (Stop waits for it: terminate). */
   turnEnded?: () => void;
   /** A Hermes chat's session, once a turn went out in it: what Hermes' gateway is asked to stop (hermes-gateway.ts). */
@@ -609,7 +611,7 @@ export class PtyManager {
       session.pid = pty.pid;
       let resolveExit!: () => void;
       const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(stamp ? { stamp } : {}), ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
       if (held) run.held = true; else if (this.dependencies.jobs) { run.job = true; void this.dependencies.jobs.add(pty.pid); }
       if (request.config.engine === 'custom') { run.agentName = agentName; run.agentId = request.config.agentId; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
       // The first request went in as arguments: the agent's first turn is under way without an Enter, and is not typed again.
@@ -848,7 +850,7 @@ export class PtyManager {
     else if (action.do === 'interrupt') { run.stopped = true; chat.interrupt(); }
     else if (action.do === 'permissions') chat.setPermissions(action.level);
     else if (action.do === 'read-only') chat.setReadOnly(action.value);
-    else if (action.do === 'strict') chat.strictAsk?.(action.value);
+    else if (action.do === 'strict') { chat.strictAsk?.(action.value); run.strict = action.value; }
   }
 
   /**
@@ -862,7 +864,7 @@ export class PtyManager {
     const { meta, pty, journal } = held; const config = meta.config; const kept = meta.chat;
     const session: RunningSession = { ...meta.session, pid: pty.pid };
     let resolveExit!: () => void; const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-    const run: ManagedRun = { owner, session, pty, ...(meta.nativeKey ? { nativeKey: meta.nativeKey } : {}), outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, held: true };
+    const run: ManagedRun = { owner, session, pty, ...(meta.nativeKey ? { nativeKey: meta.nativeKey } : {}), outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, held: true, ...(typeof meta.launchStamp === 'string' ? { stamp: meta.launchStamp } : {}) };
     const usable = journal && !journal.overflowed && kept && SEED.test(kept.seed) && isChatRun(config) && (config.engine === 'claude' || (config.engine === 'codex' && kept.codex));
     const replayed = usable ? this.attachChat(run, pty as ChatProcess, config.engine === 'codex' ? { codex: kept.codex! } : {}, kept.level, { seed: kept.seed, note: (bytes) => (pty as unknown as NotedChat).note(bytes) }, journal.entries) : null;
     if (!replayed || typeof replayed === 'string') {
@@ -871,6 +873,8 @@ export class PtyManager {
       return `This chat kept running while Trace was closed, but Trace could not take it up (${why}), so it stopped it and started the conversation again. A reply it was writing then was cut off.`;
     }
     this.runs.set(session.sessionId, run);
+    // Its journal may end with a Discord turn's strict Ask on (strictAsk), but no cap outlives a restart: the person's mode comes back.
+    if (run.strict && !this.caps.has(session.sessionId)) { run.strict = false; run.chat?.strictAsk?.(false); }
     if (config.engine === 'codex') void this.codexShot(run);
     pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));
     try { this.dependencies.onAdopted?.(session, meta, owner); } catch { this.dependencies.onEventError?.(); }
@@ -939,6 +943,10 @@ export class PtyManager {
    * and what it causes goes to the owning window as if sent there. Whether the device may open a Round Table is the
    * remote server's check.
    */
+  /** A running chat's launch stamp (null: none), or undefined when no chat runs on that session (docs/bots.md, section 19). */
+  stampOf(sessionId: string): string | null | undefined { const run = this.runs.get(sessionId); return run && !run.finished && !run.stopping ? run.stamp ?? null : undefined; }
+  /** Whether the chat on that session leads or sits at a Round Table: a turn from Discord is not sent to a table. */
+  seatedAtTable(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run && this.leadsTableOrSeat(run.session.runId)); }
   /** Stops the reply under way in a chat, as its Stop does, when one is (Discord's stop, docs/bots.md section 19): whether there was one. */
   interruptTurn(sessionId: string): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt(); return true; }
   /** Whether a run leads an open Round Table of either kind, so a message to it goes to the table (`table-send`). */

@@ -62,7 +62,7 @@ interface Waiting { text: string; images: ChatImage[]; author: string; late: boo
 /** A turn from Discord under way: `seen` once the chat said it took the message (its first line), so the next `done` is its end. */
 interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; reply: string; problem?: string; typing: ReturnType<typeof setInterval>; limit: ReturnType<typeof setTimeout> }
 /** An approval posted in Discord: what answers it, the message that shows it, who may answer, and when it counts as No. */
-interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: ReturnType<typeof setTimeout> | null; settled: boolean }
+interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: ReturnType<typeof setTimeout> | null; settled: boolean; /** Whether "Yes, and allow edits for this chat" was offered: a press of `e` counts only then. */ edits: boolean }
 /** How long a message waits while its bot is busy, how often it is tried again, and how often the typing indicator is sent (Discord's lasts 10 s). */
 export const WAIT_LIMIT_MS = 30 * 60_000; export const RETRY_MS = 30_000; export const TYPING_MS = 8_000;
 /** Messages that may wait for one bot at a time; pages a catch-up reads per channel at most. */
@@ -86,16 +86,18 @@ export class DiscordTalk {
   /** A stop done at once, outside its channel's lane: its lane only notes it as taken. */
   private handled = new Set<string>();
   /** Messages not sent because a bot's queue was full: the first is answered, the rest summed up once it drains. */
-  private rejected = new Map<string, number>();
+  private rejected = new Map<string, { count: number; day: string }>();
   /** Approval messages an earlier Trace posted: said to be answered in Trace at the first connection. */
   private stale: PendingApproval[];
+  /** Approval messages let go by close() (Try again, Replace token): their buttons no longer answer, said at the next connection. */
+  private dropped: PendingApproval[] = [];
   constructor(private port: TalkPort, private host: TalkHost) { try { this.stale = port.pending(); } catch { this.stale = []; } }
   private bot(botId: string) { return this.port.bots().find((item) => item.id === botId) ?? null; }
 
   /** Trace is closing, or Discord disconnected: timers stop; approvals waiting in Discord are left to Trace (their chats still ask there). */
   close() {
     for (const turn of this.turns.values()) { clearInterval(turn.typing); clearTimeout(turn.limit); } for (const timer of this.retries.values()) clearTimeout(timer);
-    for (const approval of this.approvals.values()) if (approval.timer) clearTimeout(approval.timer);
+    for (const approval of this.approvals.values()) { if (approval.timer) clearTimeout(approval.timer); if (approval.messageId) this.dropped.push({ channel: approval.channelId, message: approval.messageId, content: approval.content }); }
     this.turns.clear(); this.retries.clear(); this.waiting.clear(); this.approvals.clear(); this.byRequest.clear(); this.sending.clear(); this.rejected.clear();
   }
   /** The waiting and the turns under way, for tests and the window. */
@@ -139,7 +141,8 @@ export class DiscordTalk {
   }
   /** A message not sent: the first says why; later ones while it lasts are counted and summed up once in a reply. */
   private async reject(bot: TalkBot, full: boolean) {
-    const count = this.rejected.get(bot.id) ?? 0; this.rejected.set(bot.id, count + 1); if (count) return;
+    // Counted per day of this computer's clock: a new day's first one is said again.
+    const day = this.port.now().toDateString(); const was = this.rejected.get(bot.id); const count = was?.day === day ? was.count : 0; this.rejected.set(bot.id, { count: count + 1, day }); if (count) return;
     await this.port.reply(bot.id, full ? `${plain(bot.name)} already has ${MAX_WAITING} messages waiting, so this one was not sent. Send it again once it has answered.` : `${plain(bot.name)} has had its ${DISCORD_TURNS_PER_DAY} messages from Discord today, so this one was not sent. Write to it in Trace, or here again tomorrow.`);
   }
   /**
@@ -180,7 +183,7 @@ export class DiscordTalk {
     if (!next) {
       this.waiting.delete(botId);
       // Drained: messages turned away meanwhile are summed up once.
-      const turned = (this.rejected.get(botId) ?? 0) - 1; this.rejected.delete(botId); const bot = this.bot(botId);
+      const turned = (this.rejected.get(botId)?.count ?? 0) - 1; this.rejected.delete(botId); const bot = this.bot(botId);
       if (turned > 0 && bot) await this.port.reply(botId, `${turned} more ${turned === 1 ? 'message was' : 'messages were'} not sent to ${plain(bot.name)} while it was busy. Send again what still matters.`);
       return;
     }
@@ -218,8 +221,8 @@ export class DiscordTalk {
     const turn = [...this.turns.values()].find((item) => item.sessionId === sessionId);
     if (event.type === 'user') { if (turn && !turn.seen && event.text.includes(turn.marker)) turn.seen = true; return; }
     if (event.type === 'assistant') { if (turn?.seen) { const text = event.blocks.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n\n'); if (text.trim()) turn.reply = text; } return; }
-    // Claude refused Ask as its default mode for this turn, and the chat stopped it (claude-stream): said with its reply.
-    if (event.type === 'notice') { if (turn && event.text === STRICT_REFUSED) turn.problem = 'Claude refused to switch to asking before edits and commands, so Trace stopped this turn. Talk to it in Trace, or check its permission settings.'; return; }
+    // Claude refused a lowering for this turn (Ask's default mode, or accept edits), and the chat stopped it (claude-stream): said with its reply.
+    if (event.type === 'notice') { if (turn && event.text === STRICT_REFUSED) turn.problem = 'Claude refused to lower its permissions for this turn (to ask before edits and commands, or to edit files only), so Trace stopped it. Talk to it in Trace, or check its permission settings.'; return; }
     if (event.type === 'done') { if (turn?.seen) void this.finish(turn, event.isError ? `The reply ended with an error${event.error ? `: ${redactSecrets(event.error.slice(0, 300)).text}` : '.'}` : undefined).catch(() => {}); return; }
     if (event.type === 'permission') { void this.ask(sessionId, runId, event, Boolean(turn?.seen)).catch(() => {}); return; }
     if (event.type === 'permission-done') this.settled(sessionId, event.requestId);
@@ -249,7 +252,7 @@ export class DiscordTalk {
     const buttons = question ? question.options.map((option, index) => ({ type: COMPONENT.BUTTON, style: BUTTON_STYLE.PRIMARY, label: option.label.slice(0, MAX_LABEL), custom_id: id(String(index)) }))
       : [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SUCCESS, label: 'Yes', custom_id: id('y') }, { type: COMPONENT.BUTTON, style: BUTTON_STYLE.DANGER, label: 'No', custom_id: id('n') }, ...(edits ? [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SECONDARY, label: 'Yes, and allow edits for this chat', custom_id: id('e') }] : [])];
     const minutes = approvalMinutes(bot.discord);
-    const approval: Approval = { botId: bot.id, bot: bot.name, sessionId, runId, requestId: event.requestId, channelId, messageId: null, content: `${content}\nAnswer within ${minutes} minutes, or it counts as No.`, what: `${event.toolName}: ${summary}`.slice(0, 120), minutes, options: question ? question.options.map((option) => option.label) : null, question: question?.question ?? null, timer: null, settled: false };
+    const approval: Approval = { botId: bot.id, bot: bot.name, sessionId, runId, requestId: event.requestId, channelId, messageId: null, content: `${content}\nAnswer within ${minutes} minutes, or it counts as No.`, what: `${event.toolName}: ${summary}`.slice(0, 120), minutes, options: question ? question.options.map((option) => option.label) : null, question: question?.question ?? null, timer: null, settled: false, edits: !question && edits };
     this.approvals.set(nonce, approval); this.byRequest.set(`${sessionId}:${event.requestId}`, nonce);
     approval.timer = setTimeout(() => void this.expire(nonce).catch(() => {}), this.host.timing?.approvalMs?.(minutes) ?? minutes * 60_000); approval.timer.unref?.();
     const posted = await this.post(channelId, approval.content, [{ type: COMPONENT.ACTION_ROW, components: buttons }]).catch(() => null);
@@ -299,7 +302,7 @@ export class DiscordTalk {
     const match = CUSTOM_ID.exec(item.data?.custom_id ?? ''); const approval = match ? this.approvals.get(match[1]) : undefined;
     if (!owner || item.guild_id !== this.port.guild()) { await only('Only the owner can answer.'); return; }
     // Only a choice its message offered: Yes, No or Allow edits on an approval, an option's number on a question.
-    const choice = match?.[2]; const offered = approval && choice !== undefined && (approval.options ? /^\d$/.test(choice) && Number(choice) < approval.options.length : /^[yne]$/.test(choice));
+    const choice = match?.[2]; const offered = approval && choice !== undefined && (approval.options ? /^\d$/.test(choice) && Number(choice) < approval.options.length : /^[yn]$/.test(choice) || choice === 'e' && approval.edits);
     if (!match || !approval || !offered || item.channel_id !== approval.channelId) { await only('This was answered already, or it waited too long.'); return; }
     this.forget(match[1]);
     const option = approval.options ? approval.options[Number(choice)] : undefined;
@@ -348,9 +351,9 @@ export class DiscordTalk {
    * is read twice. A channel with none taken yet only notes its newest message, so history from before is never answered.
    */
   async catchUp(owner: (message: InboundMessage & { author?: { id: string; bot?: boolean }; webhook_id?: string }) => { id: string; name: string } | null) {
-    const stale = this.stale.splice(0);
-    for (const item of stale) await this.port.rest.request('PATCH', `/channels/${item.channel}/messages/${item.message}`, { content: `${item.content}\n\nTrace restarted: answer in Trace.`, components: [], allowed_mentions: { parse: [] } }).catch(() => {});
-    if (stale.length) { const gone = new Set(stale.map((item) => item.message)); try { this.port.setPending((list) => list.filter((item) => !gone.has(item.message))); } catch { /* Edited already; said again at the next start. */ } }
+    const stale = [...this.stale.splice(0).map((item) => ({ item, said: 'Trace restarted' })), ...this.dropped.splice(0).map((item) => ({ item, said: 'Trace reconnected to Discord' }))];
+    for (const { item, said } of stale) await this.port.rest.request('PATCH', `/channels/${item.channel}/messages/${item.message}`, { content: `${item.content}\n\n${said}: answer in Trace.`, components: [], allowed_mentions: { parse: [] } }).catch(() => {});
+    if (stale.length) { const gone = new Set(stale.map(({ item }) => item.message)); try { this.port.setPending((list) => list.filter((item) => !gone.has(item.message))); } catch { /* Edited already; said again at the next start. */ } }
     for (const bot of this.port.bots()) {
       if (!talksFromDiscord(bot.discord)) continue; const channelId = this.port.channel(bot.id); if (!channelId) continue;
       // In the channel's lane, so a live message that comes meanwhile is taken after these (and one among them only once).
