@@ -9,6 +9,7 @@ import { FakeDiscord } from './discord.fixture';
 import { DiscordService } from './service';
 import { STATE_FILE } from './store';
 import type { TalkBot, TalkHost } from './talk';
+import { STRICT_REFUSED } from '../../chat/claude-stream';
 
 const TOKEN = 'MTA5ODc2NTQzMjEwOTg3NjU0MzIx' + '.GaBcDe.' + 'abcdefghijklmnopqrstuvwxyz0123456789AB';
 const OPS = '11111111-1111-4111-8111-111111111111'; const CODEX = '22222222-2222-4222-8222-222222222222';
@@ -20,12 +21,12 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 
 
 let root = ''; let fake: FakeDiscord; let api = ''; let service: DiscordService; let now = new Date('2026-12-09T10:00:00');
 let bots: TalkBot[]; let turns: { botId: string; text: string; images: ChatImage[]; level: DiscordLevel; marker: string }[]; let answer: 'sent' | 'held' | 'busy';
-let answers: { requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }[]; let did: string[]; let notes: { title: string; body: string }[]; let routineIn: boolean; let downloads: string[];
+let answers: { requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }[]; let did: string[]; let notes: { title: string; body: string }[]; let routineIn: boolean; let downloads: string[]; let pausedState: 'bot' | 'all' | null; let hold: Promise<void> | null;
 function talkHost(): TalkHost {
   return {
-    turn: async (botId, text, images, level, marker) => { if (answer === 'sent') turns.push({ botId, text, images, level, marker }); return answer; },
-    run: async (botId, routine) => { if (routine === 'Broken') throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going.'); did.push(`run ${routine}`); },
-    pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); }, resumeAll: () => { did.push('resume all'); }, stop: () => { did.push('stop'); },
+    turn: async (botId, text, images, level, marker) => { if (hold) await hold; if (answer === 'sent') turns.push({ botId, text, images, level, marker }); return answer; },
+    run: async (botId, routine) => { if (routine === 'Broken') throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going.'); if (routine === 'Leaky') throw new Error('ENOENT C:\Users\kim\secret.txt'); did.push(`run ${routine}`); },
+    pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); }, resumeAll: () => { did.push('resume all'); }, stop: (by) => { did.push(`stop by ${by}`); }, paused: () => pausedState,
     status: () => '**Ops** is idle.', routineIn: () => routineIn,
     answer: (reference, requestId, allow, allowEdits, given) => { if (requestId === 'gone') throw new HubError('ANSWERED', 'That request was already answered.'); answers.push({ requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(given ? { answers: given } : {}) }); },
     notify: (title, body) => notes.push({ title, body }),
@@ -35,9 +36,9 @@ function talkHost(): TalkHost {
 }
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-talk-')); fake = new FakeDiscord(TOKEN); api = (await fake.listen()).api; fake.heartbeatInterval = 60_000;
-  bots = [{ id: OPS, name: 'Ops', discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken'], minutesPerRun: 30 },
+  bots = [{ id: OPS, name: 'Ops', discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
     { id: CODEX, name: 'Coder', discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
-  turns = []; answer = 'sent'; answers = []; did = []; notes = []; routineIn = false; downloads = []; now = new Date('2026-12-09T10:00:00');
+  turns = []; answer = 'sent'; answers = []; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; now = new Date('2026-12-09T10:00:00');
   fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make();
 });
@@ -122,13 +123,14 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
 describe('Discord: commands', () => {
   it('help, status, pause, resume, run, stop and resume all, answered by Trace without the agent', async () => {
     await paired(); const ops = channelOf('ops');
-    fake.say(PERSON, 'help', ops, GUILD); await until(() => /Commands:/.test(last(ops)?.content ?? '')); expect(last(ops)!.content).toMatch(/Routines: Morning check, Broken/);
+    fake.say(PERSON, 'help', ops, GUILD); await until(() => /Commands:/.test(last(ops)?.content ?? '')); expect(last(ops)!.content).toMatch(/Routines: Morning check, Broken, Leaky/); expect(last(ops)!.content).toMatch(/Ask: it asks before editing files or running commands \(read-only commands run without asking, as in Claude’s default mode\)/); expect(last(ops)!.content).toMatch(/safe commands \(npm test, build and the like\) are not allowed unasked/);
     fake.say(PERSON, 'Status', ops, GUILD); await until(() => /is idle/.test(last(ops)?.content ?? '')); expect(last(ops)!.content).toMatch(/Messages from Discord today: 0 of 60/);
     fake.say(PERSON, '/pause', ops, GUILD); await until(() => did.includes(`pause ${OPS}`));
     fake.say(PERSON, 'resume', ops, GUILD); await until(() => did.includes(`resume ${OPS}`));
     fake.say(PERSON, 'run morning check', ops, GUILD); await until(() => did.includes('run Morning check')); await until(() => /Running Morning check now/.test(last(ops)?.content ?? ''));
     fake.say(PERSON, 'run Broken', ops, GUILD); await until(() => /Not done: This routine’s last run is still going/.test(last(ops)?.content ?? ''));
-    fake.say(PERSON, 'stop', ops, GUILD); await until(() => did.includes('stop')); fake.say(PERSON, 'resume all', ops, GUILD); await until(() => did.includes('resume all'));
+    fake.say(PERSON, 'run Leaky', ops, GUILD); await until(() => /Not done: something went wrong in Trace\./.test(last(ops)?.content ?? '')); expect(posts(ops).some((message) => message.content.includes('secret.txt'))).toBe(false);
+    fake.say(PERSON, 'stop', ops, GUILD); await until(() => did.includes('stop by Kim')); fake.say(PERSON, 'resume all', ops, GUILD); await until(() => did.includes('resume all'));
     expect(turns).toEqual([]);
     // Not a routine's name: a message to the bot.
     fake.say(PERSON, 'run the tests please', ops, GUILD); await until(() => turns.length === 1);
@@ -144,7 +146,7 @@ describe('Discord: approvals as buttons', () => {
   }
 
   it('posts Yes, No and Allow edits; an owner’s Yes answers it and updates the message within the interaction', async () => {
-    const { ops, message } = await asked(); expect(message.content).toMatch(/\*\*Ops\*\* wants to:\n```\nBash: npm test\n```/);
+    const { ops, message } = await asked(); expect(message.content).toMatch(/^\*\*Ops\*\* wants to use \*\*Bash\*\*:\n```\nnpm test\n```\nAnswer within 15 minutes/);
     const buttons = customIds(message); expect(buttons.map((button) => [button.label, button.style])).toEqual([['Yes', 3], ['No', 4], ['Yes, and allow edits for this chat', 2]]);
     expect(buttons[0].custom_id).toMatch(/^ap:[0-9a-f]{32}:y$/);
     fake.press(PERSON, buttons[0].custom_id, ops, GUILD, message.id); await until(() => fake.callbacks.length === 1);
@@ -196,10 +198,113 @@ describe('Discord: catching up after Trace was closed', () => {
     service.close(); service = make();
     fake.missed(PERSON, 'while closed one', ops); fake.missed(STRANGER, 'not an owner', ops); fake.missed(PERSON, 'status', ops);
     service.start(); await until(() => turns.length === 2);
-    expect(turns[1].text).toBe('[Discord · Kim] (sent while Trace was closed)\nwhile closed one');
-    await until(() => posts(ops).some((message) => /^\(sent while Trace was closed\) \*\*Ops\*\* is idle/.test(message.content)));
-    reply('Late answer.'); await until(() => /^\(sent while Trace was closed\)\n\nLate answer\.$/.test(last(ops)?.content ?? ''));
+    expect(turns[1].text).toBe('[Discord · Kim] (sent while Trace was away)\nwhile closed one');
+    await until(() => posts(ops).some((message) => /^\(sent while Trace was away\) \*\*Ops\*\* is idle/.test(message.content)));
+    reply('Late answer.'); await until(() => /^\(sent while Trace was away\)\n\nLate answer\.$/.test(last(ops)?.content ?? ''));
     // A reconnect reads nothing twice.
     service.close(); service = make(); service.start(); await until(() => service.view().state === 'connected'); await new Promise((resolve) => setTimeout(resolve, 200)); expect(turns).toHaveLength(2);
+  });
+});
+
+describe('Discord: the release review’s fixes', () => {
+  const permission = (requestId: string, extra: Partial<Extract<ChatEvent, { type: 'permission' }>> = {}): ChatEvent => ({ type: 'permission', requestId, toolName: 'Bash', description: '', input: { command: 'rm -rf build && npm publish' }, canAllowEdits: true, ...extra });
+  const buttons = (message: { components?: unknown[] } | undefined) => ((message?.components ?? []) as { components: { custom_id: string; label: string }[] }[]).flatMap((row) => row.components);
+  const inTurn = async () => { await paired(); const ops = channelOf('ops'); fake.say(PERSON, 'go', ops, GUILD); await until(() => turns.length === 1); chat({ type: 'user', text: turns[0].text, images: 0 }); return ops; };
+
+  it('an approval shows the command itself, also with no description; one too long is left to Trace', async () => {
+    const ops = await inTurn(); chat(permission('r1')); await until(() => buttons(last(ops)).length > 0);
+    expect(last(ops)!.content).toMatch(/wants to use \*\*Bash\*\*:\n```\nrm -rf build && npm publish\n```/);
+    chat(permission('r2', { input: { command: 'echo token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' }, description: 'Prints the token' })); await until(() => /Prints the token/.test(last(ops)?.content ?? ''));
+    expect(last(ops)!.content).toContain('[redacted]'); expect(last(ops)!.content).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789');
+    chat(permission('r3', { input: { command: `echo ${'x'.repeat(1600)}` } })); await until(() => /too long to show here\. Answer in Trace\./.test(last(ops)?.content ?? '')); expect(buttons(last(ops))).toEqual([]);
+  });
+
+  it('no Allow edits button for a bot whose chat may only ask; a digit pressed on a Yes/No approval is refused', async () => {
+    bots = bots.map((bot) => bot.id === OPS ? { ...bot, permissions: 'ask' } : bot);
+    const ops = await inTurn(); chat(permission('r1')); await until(() => buttons(last(ops)).length > 0);
+    expect(buttons(last(ops)).map((button) => button.label)).toEqual(['Yes', 'No']);
+    const nonce = buttons(last(ops))[0].custom_id.split(':')[1]; fake.press(PERSON, `ap:${nonce}:0`, ops, GUILD); await until(() => fake.callbacks.length === 1);
+    expect(fake.callbacks[0].body).toMatchObject({ type: 4, data: { flags: 64 } }); expect(answers).toEqual([]);
+    // A token not shaped as Discord's is not put in a path.
+    fake.dispatch('INTERACTION_CREATE', { id: '1300000000000000099', token: 'a/../../x', type: 3, guild_id: GUILD, channel_id: ops, member: { user: PERSON }, data: { custom_id: buttons(last(ops))[0].custom_id } });
+    await new Promise((resolve) => setTimeout(resolve, 150)); expect(fake.callbacks).toHaveLength(1); expect(answers.some((item) => item.allow)).toBe(false);
+  });
+
+  it('a question whose choice has an empty label is answered in Trace; approvals go to Discord only while Talk is on', async () => {
+    const ops = await inTurn();
+    chat({ type: 'permission', requestId: 'q', toolName: 'AskUserQuestion', description: '', canAllowEdits: false, input: { questions: [{ question: 'Which?', header: '', multiSelect: false, options: [{ label: 'a', description: '' }, { label: '  ', description: '' }] }] } });
+    await until(() => /Answer in Trace/.test(last(ops)?.content ?? '')); expect(buttons(last(ops))).toEqual([]);
+    bots = bots.map((bot) => bot.id === OPS ? { ...bot, discord: { talk: false } } : bot); routineIn = true; const before = posts(ops).length;
+    chat(permission('r9')); await new Promise((resolve) => setTimeout(resolve, 150)); expect(posts(ops)).toHaveLength(before);
+  });
+
+  it('only ordinary messages and replies are taken; an owner’s six digits in a bot’s channel go to the bot, not to pairing', async () => {
+    await paired(); const ops = channelOf('ops');
+    fake.say(PERSON, 'joined', ops, GUILD, { type: 7 }); fake.say(PERSON, 'pinned', ops, GUILD, { type: 6 }); await new Promise((resolve) => setTimeout(resolve, 150)); expect(turns).toEqual([]);
+    fake.say(PERSON, 'a reply', ops, GUILD, { type: 19 }); await until(() => turns.length === 1); reply('ok'); await until(() => last(ops)?.content === 'ok');
+    const code = (await service.execute({ action: 'discord-pair' })).pairing!; fake.say(PERSON, `call 123456 back`, ops, GUILD); await until(() => turns.length === 2);
+    expect(service.view().pairing?.triesLeft).toBe(code.triesLeft);
+  });
+
+  it('stop goes at once, ahead of a message waiting for its chat, and names who stopped; paused bots say so', async () => {
+    await paired(); const ops = channelOf('ops'); let release!: () => void; hold = new Promise((resolve) => { release = resolve; });
+    fake.say(PERSON, 'slow one', ops, GUILD); await new Promise((resolve) => setTimeout(resolve, 100));
+    fake.say(PERSON, 'stop', ops, GUILD); await until(() => did.includes('stop by Kim')); expect(turns).toEqual([]);
+    await until(() => posts(ops).some((message) => /^Stopped: every bot is paused/.test(message.content)));
+    hold = null; release(); pausedState = 'all';
+    fake.say(PERSON, 'are you there?', ops, GUILD); await until(() => last(ops)?.content === 'Bots are paused; send resume all.');
+    expect(did.filter((item) => item.startsWith('stop'))).toEqual(['stop by Kim']);
+  });
+
+  it('a full queue turns messages away before any picture is downloaded, once, then sums them up', async () => {
+    await paired(); const ops = channelOf('ops'); answer = 'busy';
+    for (let i = 0; i < 5; i++) fake.say(PERSON, `m${i}`, ops, GUILD);
+    await until(() => posts(ops).some((message) => /Busy with a routine/.test(message.content)));
+    fake.say(PERSON, 'with a picture', ops, GUILD, { attachments: [{ id: 'a', filename: 'a.png', size: 10, url: 'https://cdn.discordapp.com/a.png', content_type: 'image/png' }] }); fake.say(PERSON, 'm6', ops, GUILD);
+    await until(() => posts(ops).some((message) => /already has 5 messages waiting/.test(message.content))); await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(downloads).toEqual([]); expect(posts(ops).filter((message) => /already has 5 messages waiting/.test(message.content))).toHaveLength(1);
+    answer = 'sent'; for (let i = 0; i < 5; i++) { await until(() => turns.length === i + 1); reply(`r${i}`); }
+    await until(() => /^1 more message was not sent to Ops while it was busy/.test(last(ops)?.content ?? ''));
+  });
+
+  it('a catch-up reads every page, answers the newest 20, says how many were skipped, and refuses an old run or stop', async () => {
+    await paired(); const ops = channelOf('ops'); fake.say(PERSON, 'status', ops, GUILD); await until(() => /is idle/.test(last(ops)?.content ?? ''));
+    service.close(); service = make();
+    const old = new Date(now.getTime() - 20 * 60_000).toISOString();
+    fake.missed(PERSON, 'stop', ops, { timestamp: old }); fake.missed(PERSON, 'run Morning check', ops, { timestamp: old });
+    for (let i = 0; i < 120; i++) fake.missed(STRANGER, `noise ${i}`, ops);
+    for (let i = 0; i < 22; i++) fake.missed(PERSON, 'status', ops);
+    service.start(); await until(() => posts(ops).filter((message) => /^\(sent while Trace was away\) \*\*Ops\*\* is idle/.test(message.content)).length === 20, 10_000);
+    expect(posts(ops).some((message) => /4 older messages were not answered; only the newest 20 were/.test(message.content))).toBe(true);
+    expect(did).toEqual([]);
+    // Read past every page: a restart reads none of it again.
+    const count = posts(ops).length; service.close(); service = make(); service.start(); await until(() => service.view().state === 'connected'); await new Promise((resolve) => setTimeout(resolve, 300)); expect(posts(ops)).toHaveLength(count);
+  });
+
+  it('an old run or stop read at a catch-up is refused, saying so; a recent one is done', async () => {
+    await paired(); const ops = channelOf('ops'); fake.say(PERSON, 'status', ops, GUILD); await until(() => /is idle/.test(last(ops)?.content ?? ''));
+    service.close(); service = make();
+    fake.missed(PERSON, 'stop', ops, { timestamp: new Date(now.getTime() - 20 * 60_000).toISOString() }); fake.missed(PERSON, 'run Morning check', ops, { timestamp: new Date(now.getTime() - 60_000).toISOString() });
+    service.start(); await until(() => did.includes('run Morning check'));
+    expect(posts(ops).some((message) => /That stop was not done: it was sent more than 10 minutes before Trace read it/.test(message.content))).toBe(true); expect(did).not.toContain('stop by Kim');
+  });
+
+  it('a restart says approvals still showing buttons are to be answered in Trace', async () => {
+    const ops = await inTurn(); chat(permission('r1')); await until(() => buttons(last(ops)).length > 0); const id = last(ops)!.id;
+    expect(JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).pending).toHaveLength(1);
+    service.close(); service = make(); service.start();
+    await until(() => /Trace restarted: answer in Trace\./.test(fake.messages.find((message) => message.id === id)!.content));
+    expect(fake.messages.find((message) => message.id === id)!.components).toEqual([]); await until(() => JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).pending.length === 0);
+  });
+
+  it('Claude refusing to ask stops the turn, and the owner is told', async () => {
+    const ops = await inTurn(); chat({ type: 'notice', text: STRICT_REFUSED }); chat({ type: 'done', isError: false, error: null });
+    await until(() => /Claude refused to switch to asking before edits and commands/.test(last(ops)?.content ?? ''));
+  });
+
+  it('those who used Discord before talking came are told once that it is on; a new connection is not', async () => {
+    await paired(); const state = JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')); expect(state.talkNotice).toBe('seen'); expect(service.view().talkNotice).toBe(false);
+    delete state.talkNotice; fs.writeFileSync(path.join(root, STATE_FILE), JSON.stringify(state)); service.close(); service = make();
+    expect(service.view().talkNotice).toBe(true); expect((await service.execute({ action: 'discord-talk-notice' })).talkNotice).toBe(false);
   });
 });

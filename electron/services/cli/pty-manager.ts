@@ -202,6 +202,8 @@ interface ManagedRun {
   turnOpen?: boolean;
   /** The level the person set, while a bot routine's turn runs this chat at less (capTurn): it goes back to it when the turn ends. */
   restoreLevel?: PermissionLevel;
+  /** A turn from Discord made its Ask Claude's default mode (strictAsk), until its cap ends. */
+  strict?: boolean;
   /** Called once with that turn's `done` (Stop waits for it: terminate). */
   turnEnded?: () => void;
   /** A Hermes chat's session, once a turn went out in it: what Hermes' gateway is asked to stop (hermes-gateway.ts). */
@@ -236,7 +238,8 @@ const LEVEL_WORDS: Record<PermissionLevel, string> = { ask: 'Ask', edits: 'Allow
 /** How long a routine's cap waits for its message (a chat that must start first: sendWhenReady waits up to 2 minutes). */
 export const TURN_CAP_MS = 5 * 60_000;
 /** A routine's cap on a chat (PtyManager.caps). `prior`: the cap a later routine's capTurn replaced, put back if that routine's message is not sent. */
-interface TurnCap { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string; prior?: TurnCap }
+interface TurnCap { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string; prior?: TurnCap;
+  /** A turn from Discord: Ask is Claude's default mode, whatever the person's own (strictAsk); a chat that cannot is refused. */ strict?: boolean }
 /**
  * Whether a Round Table is at rest, so a routine's hold on it ends (settleTable): closed, or done with the task: idle with
  * no message waiting and no task from Tasks still to start, and a hierarchy idle or done. A hierarchy stopped, needing the
@@ -768,11 +771,11 @@ export class PtyManager {
    * A bot routine's message is about to be sent to this chat (docs/bots.md, section 7): until the turn of the message
    * holding `marker` ends, whatever is sent there runs at no more than `level`. Lapses unsent after `ms`.
    */
-  capTurn(sessionId: string, level: PermissionLevel, marker: string, ms = TURN_CAP_MS) {
+  capTurn(sessionId: string, level: PermissionLevel, marker: string, ms = TURN_CAP_MS, strict = false) {
     // A cap still holding (an earlier routine's turn, or its table's hold) is kept under this one: the lower level of the
     // two, the table's hold and its run, and put back if this routine's message is not sent (uncapTurn).
     const prior = this.caps.get(sessionId);
-    this.caps.set(sessionId, { level: prior && LEVEL_RANK[prior.level] < LEVEL_RANK[level] ? prior.level : level, marker, until: Date.now() + ms, sent: false, ...(prior?.table ? { table: prior.table, runId: prior.runId } : {}), ...(prior ? { prior } : {}) });
+    this.caps.set(sessionId, { level: prior && LEVEL_RANK[prior.level] < LEVEL_RANK[level] ? prior.level : level, marker, until: Date.now() + ms, sent: false, ...(prior?.table ? { table: prior.table, runId: prior.runId } : {}), ...(prior ? { prior } : {}), ...(strict || prior?.strict ? { strict: true } : {}) });
   }
   /**
    * The routine's message was not sent (the chat was held, or could not open): the cap before it comes back, or with none,
@@ -781,13 +784,15 @@ export class PtyManager {
   uncapTurn(sessionId: string) {
     const cap = this.caps.get(sessionId); if (cap?.prior) { this.caps.set(sessionId, cap.prior); return; }
     const table = cap?.table; if (table) { this.settleTable(table); return; }
-    this.caps.delete(sessionId); const run = this.runs.get(sessionId); if (run && !run.turnOpen) this.restoreLevel(run);
+    this.caps.delete(sessionId); const run = this.runs.get(sessionId); if (run && !run.turnOpen) { this.restoreLevel(run); this.unstrict(run); }
   }
   /** Before a message goes to a chat: at most the routine level while a routine's cap holds; the person's level again once it lapsed. */
   private capSend(run: ManagedRun, text: string) {
     const id = run.session.sessionId; const cap = this.caps.get(id);
     if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
-    const live = this.caps.get(id); if (!live || !run.chat) { if (run.restoreLevel !== undefined && !run.turnOpen) this.restoreLevel(run); return; }
+    const live = this.caps.get(id); if (!live || !run.chat) { if (!run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); } return; }
+    // A turn from Discord asks as Claude's default mode, whatever the person's own; a chat that cannot is not sent to.
+    if (live.strict) { if (!run.chat.strictAsk) throw new HubError('STRICT_ASK', 'This chat cannot be made to ask before every edit and command, so the message from Discord was not sent.'); run.chat.strictAsk(true); run.strict = true; }
     if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
     run.restoreLevel ??= current; run.chat.setPermissions(live.level);
@@ -805,7 +810,7 @@ export class PtyManager {
     for (const runId of (this.chains.has(leadRunId) ? this.chains : this.tables).seats(leadRunId)) {
       const seat = this.chatRun(runId); if (!seat || seat === lead) continue;
       const own = this.caps.get(seat.session.sessionId); if (own && own.table !== leadRunId && LEVEL_RANK[own.level] <= LEVEL_RANK[cap.level]) continue;
-      this.caps.set(seat.session.sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false, runId, table: leadRunId });
+      this.caps.set(seat.session.sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false, runId, table: leadRunId, ...(cap.strict ? { strict: true } : {}) });
     }
     return began;
   }
@@ -820,14 +825,16 @@ export class PtyManager {
       // A later routine's cap still waiting for its message stays, as its own cap: its message may go after the table rests.
       if (cap.prior && !cap.sent) { this.caps.set(sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false }); continue; }
       this.caps.delete(sessionId);
-      const run = this.runs.get(sessionId); if (run && !run.turnOpen && run.restoreLevel !== undefined) this.restoreLevel(run);
+      const run = this.runs.get(sessionId); if (run && !run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); }
     }
   }
   /** A chat's turn ended: the routine's own turn ends its cap (not a table's: settleTable), and with no cap left the chat goes back to the person's level. */
   private turnCapEnded(run: ManagedRun) {
     const id = run.session.sessionId; const cap = this.caps.get(id); if (cap?.sent && !cap.table) this.caps.delete(id);
-    if (!this.caps.has(id) && run.restoreLevel !== undefined) this.restoreLevel(run);
+    if (!this.caps.has(id)) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); }
   }
+  /** A Discord turn's cap is over: Ask is the person's own mode again. */
+  private unstrict(run: ManagedRun) { if (!run.strict) return; run.strict = false; if (run.chat && !run.finished) run.chat.strictAsk?.(false); }
   private restoreLevel(run: ManagedRun) { const level = run.restoreLevel; run.restoreLevel = undefined; if (level !== undefined && run.chat && !run.finished) run.chat.setPermissions(level); }
   private tell(run: ManagedRun, text: string) { try { this.dependencies.onChat?.(run.owner, { sessionId: run.session.sessionId, runId: run.session.runId, event: { type: 'notice', text } }); } catch { this.dependencies.onEventError?.(); } }
 
@@ -841,6 +848,7 @@ export class PtyManager {
     else if (action.do === 'interrupt') { run.stopped = true; chat.interrupt(); }
     else if (action.do === 'permissions') chat.setPermissions(action.level);
     else if (action.do === 'read-only') chat.setReadOnly(action.value);
+    else if (action.do === 'strict') chat.strictAsk?.(action.value);
   }
 
   /**

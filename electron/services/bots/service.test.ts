@@ -26,7 +26,7 @@ const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: tr
 function setup(start = '2026-12-07T12:00:00Z') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-service-')); roots.push(root);
   const clock = { now: new Date(start) };
-  const delivered: BotChatRequest[] = []; const turns: { level: string; marker: string }[] = []; const notices: string[] = []; const alerts: string[] = []; const phone: { botId: string | null; title: string; body: string }[] = []; const notes: { key: string; title: string }[] = [];
+  const delivered: BotChatRequest[] = []; const turns: { level: string; marker: string; strict?: boolean }[] = []; const notices: string[] = []; const alerts: string[] = []; const phone: { botId: string | null; title: string; body: string }[] = []; const notes: { key: string; title: string }[] = [];
   let answer: 'sent' | 'held' = 'sent'; let output = { exitCode: 0, output: '{"type":"result","result":"Board is green.","is_error":false,"usage":{"input_tokens":10,"output_tokens":5},"total_cost_usd":0.01}', stderr: '', timedOut: false };
   const runner = { table: null as RunnerRoutine[] | null, fired: [] as FiredRun[], forgotten: [] as string[],
     setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: runner.fired.splice(0), forget: (ids: string[]) => { runner.forgotten.push(...ids); } }) };
@@ -940,7 +940,7 @@ describe('Discord (section 18)', () => {
 
   it('a turn from Discord: never above Allow edits nor the bot’s own level, not a run, and busy while a routine runs', async () => {
     const env = withDiscord(); const bot = (await env.service.execute({ action: 'bot-save', bot: botInput({ permissions: 'full' }) }) as BotData).bots[0];
-    expect(await env.service.discordTurn(bot.id, '[Discord · Kim]\nhi', [], 'full', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'edits', marker: '[Discord · Kim]' });
+    expect(await env.service.discordTurn(bot.id, '[Discord · Kim]\nhi', [], 'full', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'edits', marker: '[Discord · Kim]', strict: true });
     expect(env.delivered.at(-1)).toMatchObject({ sessionId: bot.chatSessionId, message: '[Discord · Kim]\nhi' }); expect(env.delivered.at(-1)!.images).toBeUndefined();
     const image = { mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' }; await env.service.discordTurn(bot.id, 'look', [image], 'ask', '[Discord · Kim]'); expect(env.delivered.at(-1)!.images).toEqual([image]);
     const asks = (await env.service.execute({ action: 'bot-save', bot: { ...botInput({ permissions: 'ask' }), id: bot.id } }) as BotData).bots[0];
@@ -954,11 +954,32 @@ describe('Discord (section 18)', () => {
     await expect(env.service.discordTurn(codex.id, 'hi', [], 'ask', '[Discord · Kim]')).rejects.toMatchObject({ code: 'DISCORD_ENGINE' });
   });
 
+  it('run from Discord keeps the routine’s level but never Full access; a turn is busy while Trace holds runs', async () => {
+    const env = withDiscord(); const bot = (await env.service.execute({ action: 'bot-save', bot: botInput({ permissions: 'full', routineLevel: 'full' }) }) as BotData).bots[0];
+    await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
+    await expect(env.service.discordRun(bot.id, 'Morning check')).rejects.toThrow('That routine runs with Full access; run it from Trace.'); expect(env.delivered).toEqual([]);
+    await env.service.execute({ action: 'bot-save', bot: { ...botInput({ permissions: 'full', routineLevel: 'edits' }), id: bot.id } });
+    await env.service.discordRun(bot.id, 'Morning check'); expect(env.turns.at(-1)).toMatchObject({ level: 'edits' });
+    const other = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Other' }) }) as BotData).bots.find((item) => item.name === 'Other')!;
+    env.host.held = () => 'Trace is installing an update.'; expect(await env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('busy');
+    env.host.held = () => null; expect(await env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'ask', marker: '[Discord · Kim]', strict: true });
+  });
+
+  it('turning Talk from Discord on or off restarts a Claude Code bot’s chat (it starts without the safe commands while on)', async () => {
+    const env = withDiscord(); const stopped: string[] = []; env.host.stopChat = (id) => { stopped.push(id); };
+    const bot = (await env.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const quiet = env.service.launchStamp(env.service.store.bot(bot.id));
+    await env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: bot.id }, discord: {} }); expect(stopped).toEqual([bot.chatSessionId]); expect(env.service.launchStamp(env.service.store.bot(bot.id))).not.toBe(quiet);
+    await env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: bot.id }, discord: { full: true } }); expect(stopped).toHaveLength(1);
+    await env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: bot.id }, discord: { talk: false } }); expect(stopped).toHaveLength(2); expect(env.service.launchStamp(env.service.store.bot(bot.id))).toBe(quiet);
+  });
+
   it('stop pauses every bot, drops what waits, and stops what runs; status says where a bot stands', async () => {
     const env = withDiscord(); const interrupted: string[] = []; env.host.interruptChat = (sessionId) => { interrupted.push(sessionId); };
     const bot = (await env.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     expect(env.service.discordStatus(bot.id)).toMatch(/^\*\*Ops\*\* is idle\.\nNo runs yet\./);
-    env.service.stopAll(); expect(env.service.data().pausedAll).toBe(true); expect(interrupted).toEqual([bot.chatSessionId]);
+    env.service.stopAll('Kim'); expect(env.service.data().pausedAll).toBe(true); expect(interrupted).toEqual([bot.chatSessionId]);
+    expect(env.notices).toContain('Stopped from Discord by Kim.'); expect(env.alerts.some((alert) => /^Stopped from Discord: Stopped from Discord by Kim/.test(alert))).toBe(true);
+    expect(env.service.discordPaused(bot.id)).toBe('all');
     expect(env.service.discordStatus(bot.id)).toMatch(/paused, as every bot is \(send resume all\)/);
   });
 

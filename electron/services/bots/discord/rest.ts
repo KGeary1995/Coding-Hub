@@ -84,7 +84,8 @@ export class DiscordRest {
         await this.sleep(wait); continue;
       }
       if (response.status === 401) { this.halted = 'Discord did not accept the bot token. Replace it in Settings → Discord (Reset Token in the Developer Portal, then Copy).'; throw new DiscordError(401, code, this.halted); }
-      if (response.status === 403) { this.forbidden.add(key); throw new DiscordError(403, code, `Discord refused it: ${data?.message ?? 'missing permission'}.`); }
+      // A 403 stops that route, except an interaction's callback: one route for all of them, so one refused press must not stop the next.
+      if (response.status === 403) { if (!key.startsWith('POST /interactions/')) this.forbidden.add(key); throw new DiscordError(403, code, `Discord refused it: ${data?.message ?? 'missing permission'}.`); }
       if (response.status >= 500 && attempt < REST_TRIES) { await this.sleep(1000 * attempt); continue; }
       throw new DiscordError(response.status, code, `Discord answered HTTP ${response.status}${data?.message ? `: ${data.message}` : ''}.`);
     }

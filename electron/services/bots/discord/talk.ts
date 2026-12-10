@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { askedQuestions, type ChatEvent, type ChatImage } from '../../../../shared/chat';
-import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, COMPONENT, discordCommand, discordLevel, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, talksFromDiscord, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
+import { askedQuestions, toolSummary, type ChatEvent, type ChatImage } from '../../../../shared/chat';
+import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, DISCORD_LEVEL_WORDS, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, sentAt, talksFromDiscord, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
 import { HubError } from '../../cli/engine-adapter';
+import { STRICT_REFUSED } from '../../chat/claude-stream';
 import { redactSecrets } from '../threats';
 import type { DiscordRest } from './rest';
 
@@ -17,14 +18,16 @@ export interface TalkBot { id: string; name: string; discord: DiscordBotSettings
 export interface TalkHost {
   /**
    * An owner's message as a turn in the bot's chat, at no more than `level`, `marker` its first line: 'busy' while one of its
-   * routines runs, 'held' while the person writes there, it replies or it waits on an approval. Throws HubError why not.
+   * routines runs or Trace holds runs, 'held' while the person writes there, it replies or it waits on an approval. Throws HubError why not.
    */
   turn(botId: string, text: string, images: ChatImage[], level: DiscordLevel, marker: string): Promise<'sent' | 'held' | 'busy'>;
-  /** A routine now (at its own level); throws HubError why not. */
+  /** A routine now, at its own level; refused (HubError) when that is Full access, which Discord never gets. */
   run(botId: string, routine: string): Promise<void>;
   pause(botId: string, paused: boolean): Promise<void> | void; resumeAll(): Promise<void> | void;
-  /** Pause all, and every bot's work under way stopped (its chat's turn, a run on its own). */
-  stop(): void;
+  /** Pause all, and every bot's work under way stopped (its chat's turn, a run on its own), with a notice naming who stopped it. */
+  stop(by: string): void;
+  /** Whether the bot is paused, or every bot is; null when neither. */
+  paused(botId: string): 'bot' | 'all' | null;
   /** The bot in a few plain lines: its state, last and next run. */
   status(botId: string): string;
   /** Whether a routine (or a job from another bot) runs in this chat now, so its approvals go to Discord too. */
@@ -36,6 +39,8 @@ export interface TalkHost {
   /** Tests: a picture's download, and shorter waits (a busy bot's retry; an approval's minutes as milliseconds). */
   download?: (url: string) => Promise<Uint8Array>; timing?: { retryMs?: number; approvalMs?: (minutes: number) => number };
 }
+/** An approval message posted in Discord, kept in discord.json so a restart can say it is no longer answered there. */
+export interface PendingApproval { channel: string; message: string; content: string }
 /** What talking needs of Discord itself (DiscordService). */
 export interface TalkPort {
   rest: DiscordRest; bots(): TalkBot[]; now(): Date;
@@ -47,70 +52,101 @@ export interface TalkPort {
   seen(channelId: string): string | null; setSeen(channelId: string, id: string): void;
   /** Today's turns from Discord of a bot, and counting a turn or an approval answered. */
   turnsToday(botId: string): number; count(kind: 'turn' | 'approval', botId?: string): void;
+  /** Approval messages posted and not yet settled (discord.json), and changing that list. */
+  pending(): PendingApproval[]; setPending(change: (list: PendingApproval[]) => PendingApproval[]): void;
 }
 export type Attachment = { id: string; filename?: string; size?: number; url?: string; content_type?: string };
-export type InboundMessage = { id: string; channel_id: string; content?: string; attachments?: Attachment[] };
-/** An owner's message waiting for its bot's chat; `late`: sent while Trace was closed (read at a reconnect). */
+export type InboundMessage = { id: string; channel_id: string; content?: string; attachments?: Attachment[]; type?: number; timestamp?: string };
+/** An owner's message waiting for its bot's chat; `late`: sent while Trace was away (read at a reconnect). */
 interface Waiting { text: string; images: ChatImage[]; author: string; late: boolean; since: number; told: boolean }
 /** A turn from Discord under way: `seen` once the chat said it took the message (its first line), so the next `done` is its end. */
-interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; reply: string; typing: ReturnType<typeof setInterval>; limit: ReturnType<typeof setTimeout> }
+interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; reply: string; problem?: string; typing: ReturnType<typeof setInterval>; limit: ReturnType<typeof setTimeout> }
 /** An approval posted in Discord: what answers it, the message that shows it, who may answer, and when it counts as No. */
 interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: ReturnType<typeof setTimeout> | null; settled: boolean }
 /** How long a message waits while its bot is busy, how often it is tried again, and how often the typing indicator is sent (Discord's lasts 10 s). */
 export const WAIT_LIMIT_MS = 30 * 60_000; export const RETRY_MS = 30_000; export const TYPING_MS = 8_000;
-/** Messages that may wait for one bot at a time. */
-export const MAX_WAITING = 5;
+/** Messages that may wait for one bot at a time; pages a catch-up reads per channel at most. */
+export const MAX_WAITING = 5; const CATCH_UP_PAGES = 20;
 const CUSTOM_ID = /^ap:([0-9a-f]{32}):(y|n|e|[0-4])$/;
+const AWAY = '(sent while Trace was away)';
 /** Markdown's marks in a name. */
 const plain = (text: string) => text.replace(/[\\*_~`|>]/g, '\\$&');
 /** A code block that its text cannot close. */
-const block = (text: string) => `\`\`\`\n${text.replace(/```/g, '`​``').slice(0, APPROVAL_TEXT)}\n\`\`\``;
+const block = (text: string) => `\`\`\`\n${text.replace(/```/g, '`​``')}\n\`\`\``;
 const clock = (at: Date) => `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
-const why = (error: unknown) => error instanceof HubError ? error.message : error instanceof Error ? error.message : 'something went wrong';
+/** Only Trace's own sentences (HubError) are posted; anything else could carry a path or a program's words. */
+const why = (error: unknown) => error instanceof HubError ? error.message : 'something went wrong in Trace.';
+const newest = (ids: string[]) => ids.reduce<string | null>((best, id) => laterId(id, best) ? id : best, null);
 
 export class DiscordTalk {
   private waiting = new Map<string, Waiting[]>(); private turns = new Map<string, Turn>(); private sending = new Set<string>(); private retries = new Map<string, ReturnType<typeof setTimeout>>();
   private approvals = new Map<string, Approval>(); private byRequest = new Map<string, string>();
   /** Each channel's messages are taken one at a time, in order, so a reconnect's catch-up and new messages never cross. */
   private lanes = new Map<string, Promise<unknown>>();
-  constructor(private port: TalkPort, private host: TalkHost) {}
+  /** A stop done at once, outside its channel's lane: its lane only notes it as taken. */
+  private handled = new Set<string>();
+  /** Messages not sent because a bot's queue was full: the first is answered, the rest summed up once it drains. */
+  private rejected = new Map<string, number>();
+  /** Approval messages an earlier Trace posted: said to be answered in Trace at the first connection. */
+  private stale: PendingApproval[];
+  constructor(private port: TalkPort, private host: TalkHost) { try { this.stale = port.pending(); } catch { this.stale = []; } }
   private bot(botId: string) { return this.port.bots().find((item) => item.id === botId) ?? null; }
 
   /** Trace is closing, or Discord disconnected: timers stop; approvals waiting in Discord are left to Trace (their chats still ask there). */
   close() {
     for (const turn of this.turns.values()) { clearInterval(turn.typing); clearTimeout(turn.limit); } for (const timer of this.retries.values()) clearTimeout(timer);
     for (const approval of this.approvals.values()) if (approval.timer) clearTimeout(approval.timer);
-    this.turns.clear(); this.retries.clear(); this.waiting.clear(); this.approvals.clear(); this.byRequest.clear(); this.sending.clear();
+    this.turns.clear(); this.retries.clear(); this.waiting.clear(); this.approvals.clear(); this.byRequest.clear(); this.sending.clear(); this.rejected.clear();
   }
   /** The waiting and the turns under way, for tests and the window. */
   get busy() { return { turns: [...this.turns.keys()], waiting: [...this.waiting].map(([botId, list]) => ({ botId, count: list.length })), approvals: this.approvals.size }; }
 
-  /** An owner's message in a bot's channel, in that channel's order; `late`: read at a reconnect, sent while Trace was closed. */
+  /**
+   * An owner's message in a bot's channel, in that channel's order; `late`: read at a reconnect. A live `stop` is done at once,
+   * not after the messages before it (a turn waiting for its chat can take minutes); its place in the lane only notes it.
+   */
   inbound(botId: string, message: InboundMessage, author: { id: string; name: string }, late = false): Promise<void> {
+    const bot = this.bot(botId);
+    if (!late && bot && discordCommand(message.content ?? '', bot.routines ?? [])?.kind === 'stop' && laterId(message.id, this.port.seen(message.channel_id)) && !this.handled.has(message.id)) {
+      this.handled.add(message.id); void this.port.reply(botId, this.stop(author.name)).catch(() => false);
+    }
     const lane = this.lanes.get(message.channel_id) ?? Promise.resolve(); const next = lane.then(() => this.take(botId, message, author, late), () => this.take(botId, message, author, late));
     this.lanes.set(message.channel_id, next.catch(() => {})); return next.catch(() => {});
   }
   private async take(botId: string, message: InboundMessage, author: { id: string; name: string }, late: boolean) {
     // Taken once: a message at or before the newest taken (a catch-up and a live event both bring it) is passed over.
     if (!laterId(message.id, this.port.seen(message.channel_id))) return; this.port.setSeen(message.channel_id, message.id);
+    if (this.handled.delete(message.id)) return;
     const bot = this.bot(botId); if (!bot) return; const text = (message.content ?? '').trim();
     const command = discordCommand(text, bot.routines ?? []);
-    if (command) { await this.port.reply(botId, await this.command(bot, command, late)); return; }
+    if (command) {
+      // A run or a stop sent long ago is not done now: the moment it was meant for has passed.
+      if (late && (command.kind === 'run' || command.kind === 'stop') && this.port.now().getTime() - sentAt(message) > LATE_COMMAND_MS) { await this.port.reply(botId, `${AWAY} ${command.kind === 'run' ? 'That run' : 'That stop'} was not done: it was sent more than 10 minutes before Trace read it. Send it again if you still want it.`); return; }
+      await this.port.reply(botId, await this.command(bot, command, late, author.name)); return;
+    }
     if (!talksFromDiscord(bot.discord)) { await this.port.reply(botId, `Talking to ${plain(bot.name)} from Discord is off, so this was not sent to it. Turn on Talk to this bot from Discord in its settings in Trace. Commands still work: send help.`); return; }
     const refused = this.refusal(bot); if (refused) { await this.port.reply(botId, refused); return; }
+    const paused = this.host.paused(botId);
+    if (paused) { await this.port.reply(botId, paused === 'all' ? 'Bots are paused; send resume all.' : `${plain(bot.name)} is paused; send resume.`); return; }
+    // The queue and the day's limit before any picture is downloaded: a message that cannot go costs nothing.
+    const list = this.waiting.get(botId) ?? [];
+    if (list.length >= MAX_WAITING || this.port.turnsToday(botId) + list.length >= DISCORD_TURNS_PER_DAY) { await this.reject(bot, list.length >= MAX_WAITING); return; }
     const { images, notes } = await this.pictures(message.attachments ?? []);
     if (notes.length) await this.port.reply(botId, notes.join(' '));
     if (!text && !images.length) return;
-    const list = this.waiting.get(botId) ?? [];
-    if (list.length >= MAX_WAITING) { await this.port.reply(botId, `${plain(bot.name)} already has ${MAX_WAITING} messages waiting. This one was not sent: send it again once it has answered.`); return; }
     list.push({ text: text || 'See the picture.', images, author: author.name, late, since: Date.now(), told: false }); this.waiting.set(botId, list);
     await this.pump(botId);
   }
+  /** A message not sent: the first says why; later ones while it lasts are counted and summed up once in a reply. */
+  private async reject(bot: TalkBot, full: boolean) {
+    const count = this.rejected.get(bot.id) ?? 0; this.rejected.set(bot.id, count + 1); if (count) return;
+    await this.port.reply(bot.id, full ? `${plain(bot.name)} already has ${MAX_WAITING} messages waiting, so this one was not sent. Send it again once it has answered.` : `${plain(bot.name)} has had its ${DISCORD_TURNS_PER_DAY} messages from Discord today, so this one was not sent. Write to it in Trace, or here again tomorrow.`);
+  }
   /**
-   * Why a bot cannot take a message from Discord, or null. Only Claude Code: its Ask and Allow edits ask before every command.
-   * Codex's Ask keeps the person's own Codex settings (codex-stream.ts), which may never ask, and at Allow edits it runs
-   * commands in its sandbox without asking; a custom agent's levels are its own modes. Neither keeps the owner's rule (edit
-   * at most, ask before commands), so their messages are refused, saying so; commands still work.
+   * Why a bot cannot take a message from Discord, or null. Only Claude Code: its Ask and Allow edits ask before every command
+   * that changes anything. Codex's Ask keeps the person's own Codex settings (codex-stream.ts), which may never ask, and at
+   * Allow edits it runs commands in its sandbox without asking; a custom agent's levels are its own modes. Neither keeps the
+   * owner's rule (edit at most, ask before commands), so their messages are refused, saying so; commands still work.
    */
   private refusal(bot: TalkBot): string | null {
     const name = plain(bot.name);
@@ -140,11 +176,18 @@ export class DiscordTalk {
 
   /** The bot's next waiting message, when its chat is free: sent as a turn, or tried again in 30 seconds (at most 30 minutes). */
   private async pump(botId: string): Promise<void> {
-    if (this.turns.has(botId) || this.sending.has(botId)) return; const list = this.waiting.get(botId); const next = list?.[0]; if (!next) { this.waiting.delete(botId); return; }
+    if (this.turns.has(botId) || this.sending.has(botId)) return; const list = this.waiting.get(botId); const next = list?.[0];
+    if (!next) {
+      this.waiting.delete(botId);
+      // Drained: messages turned away meanwhile are summed up once.
+      const turned = (this.rejected.get(botId) ?? 0) - 1; this.rejected.delete(botId); const bot = this.bot(botId);
+      if (turned > 0 && bot) await this.port.reply(botId, `${turned} more ${turned === 1 ? 'message was' : 'messages were'} not sent to ${plain(bot.name)} while it was busy. Send again what still matters.`);
+      return;
+    }
     const bot = this.bot(botId); if (!bot || !talksFromDiscord(bot.discord) || this.refusal(bot)) { this.waiting.delete(botId); return; }
     if (this.port.turnsToday(botId) >= DISCORD_TURNS_PER_DAY) { list!.shift(); await this.port.reply(botId, `${plain(bot.name)} has had its ${DISCORD_TURNS_PER_DAY} messages from Discord today, so this one was not sent. Write to it in Trace, or here again tomorrow.`); return this.pump(botId); }
     const marker = discordMarker(next.author); const level = discordLevel(bot.discord, bot.permissions ?? 'ask');
-    const text = `${marker}${next.late ? ' (sent while Trace was closed)' : ''}\n${next.text}`;
+    const text = `${marker}${next.late ? ` ${AWAY}` : ''}\n${next.text}`;
     this.sending.add(botId); let answer: 'sent' | 'held' | 'busy';
     try { answer = await this.host.turn(botId, text, next.images, level, marker); }
     catch (error) { list!.shift(); this.sending.delete(botId); await this.port.reply(botId, `This was not sent to ${plain(bot.name)}: ${why(error)}`); return this.pump(botId); }
@@ -165,47 +208,57 @@ export class DiscordTalk {
   /** A turn's end: its reply (keys and passwords masked) posted in the channel, then the next waiting message. */
   private async finish(turn: Turn, problem?: string) {
     if (this.turns.get(turn.botId) !== turn) return; this.turns.delete(turn.botId); clearInterval(turn.typing); clearTimeout(turn.limit);
-    const said = redactSecrets(turn.reply).text.trim(); const parts = [turn.late ? '(sent while Trace was closed)' : '', said || (problem ? '' : '(It ended without an answer.)'), problem ?? ''].filter(Boolean);
+    const said = redactSecrets(turn.reply).text.trim(); const note = turn.problem ?? problem;
+    const parts = [turn.late ? AWAY : '', said || (note ? '' : '(It ended without an answer.)'), note ?? ''].filter(Boolean);
     await this.port.reply(turn.botId, parts.join('\n\n')).catch(() => false); await this.pump(turn.botId);
   }
 
-  /** A chat's event (main.ts onChat): a turn from Discord taken, its text, its end; and approvals asked and answered. */
+  /** A chat's event (main.ts onChat): a turn from Discord taken, its text, its end; approvals asked and answered; Claude refusing to ask. */
   chatEvent(sessionId: string, runId: string, event: ChatEvent) {
     const turn = [...this.turns.values()].find((item) => item.sessionId === sessionId);
     if (event.type === 'user') { if (turn && !turn.seen && event.text.includes(turn.marker)) turn.seen = true; return; }
     if (event.type === 'assistant') { if (turn?.seen) { const text = event.blocks.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n\n'); if (text.trim()) turn.reply = text; } return; }
-    if (event.type === 'done') { if (turn?.seen) void this.finish(turn, event.isError ? `The reply ended with an error${event.error ? `: ${event.error.slice(0, 300)}` : '.'}` : undefined).catch(() => {}); return; }
+    // Claude refused Ask as its default mode for this turn, and the chat stopped it (claude-stream): said with its reply.
+    if (event.type === 'notice') { if (turn && event.text === STRICT_REFUSED) turn.problem = 'Claude refused to switch to asking before edits and commands, so Trace stopped this turn. Talk to it in Trace, or check its permission settings.'; return; }
+    if (event.type === 'done') { if (turn?.seen) void this.finish(turn, event.isError ? `The reply ended with an error${event.error ? `: ${redactSecrets(event.error.slice(0, 300)).text}` : '.'}` : undefined).catch(() => {}); return; }
     if (event.type === 'permission') { void this.ask(sessionId, runId, event, Boolean(turn?.seen)).catch(() => {}); return; }
     if (event.type === 'permission-done') this.settled(sessionId, event.requestId);
   }
 
   // ---- Approvals ----
   /**
-   * An approval asked in a bot's chat whose bot posts to Discord, during a turn from Discord or a routine's run there (never
-   * the person's own turns): posted with Yes, No and, where it can, "Yes, and allow edits for this chat". A question with one
-   * choice of up to 5 options gets one button each; any other says to answer in Trace.
+   * An approval asked in a bot's chat whose bot talks from Discord (Post to Discord on, Talk not off), during a turn from
+   * Discord or a routine's run there (never the person's own turns): the command itself (toolSummary: a Bash request's whole
+   * command, which its description may not say) with the description second, and Yes, No and, for a bot whose chat may edit,
+   * "Yes, and allow edits for this chat". One too long to show whole is left to Trace: nobody approves what they cannot read.
+   * A question with one choice of up to 5 options gets one button each; any other says to answer in Trace.
    */
   private async ask(sessionId: string, runId: string, event: Extract<ChatEvent, { type: 'permission' }>, discordTurn: boolean) {
-    const bot = this.port.bots().find((item) => item.chatSessionId === sessionId); if (!bot?.discord) return;
+    const bot = this.port.bots().find((item) => item.chatSessionId === sessionId); if (!bot || !talksFromDiscord(bot.discord)) return;
     if (!discordTurn && !this.host.routineIn(sessionId)) return;
     const channelId = this.port.channel(bot.id); if (!channelId || !this.port.owners().length) return;
-    const questions = askedQuestions(event.toolName, event.input); const question = questions?.length === 1 && !questions[0].multiSelect && questions[0].options.length >= 1 && questions[0].options.length <= MAX_BUTTONS ? questions[0] : null;
+    const questions = askedQuestions(event.toolName, event.input);
+    const question = questions?.length === 1 && !questions[0].multiSelect && questions[0].options.length >= 1 && questions[0].options.length <= MAX_BUTTONS && questions[0].options.every((option) => option.label.trim()) ? questions[0] : null;
     const name = plain(bot.name);
-    if (questions && !question) { await this.post(channelId, `**${name}** asks:\n${block(redactSecrets(questions[0].question).text)}\nAnswer in Trace: this question has more choices than buttons can show.`, []).catch(() => null); return; }
-    const what = question ? question.question : `${event.toolName}${event.description ? `: ${event.description}` : ''}`;
-    const content = question ? `**${name}** asks:\n${block(redactSecrets(what).text)}` : `**${name}** wants to:\n${block(redactSecrets(what).text)}`;
+    if (questions && !question) { const asked = redactSecrets(questions[0].question).text; await this.post(channelId, `**${name}** asks:\n${block(asked.length > APPROVAL_TEXT ? `${asked.slice(0, APPROVAL_TEXT)}…` : asked)}\nAnswer in Trace: this question’s choices can’t be shown as buttons.`, []).catch(() => null); return; }
+    const tool = event.tool ?? event.toolName; const summary = redactSecrets(question ? question.question : toolSummary(tool, event.input) || event.description).text; const described = question ? '' : redactSecrets(event.description).text.trim();
+    if (summary.length > APPROVAL_TEXT) { await this.post(channelId, `**${name}** wants to use **${plain(event.toolName)}**, with ${summary.length.toLocaleString('en')} characters that are too long to show here. Answer in Trace.`, []).catch(() => null); return; }
+    const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}`;
     const nonce = randomBytes(16).toString('hex'); const id = (choice: string) => `ap:${nonce}:${choice}`;
+    const edits = event.canAllowEdits && bot.permissions !== undefined && bot.permissions !== 'ask';
     const buttons = question ? question.options.map((option, index) => ({ type: COMPONENT.BUTTON, style: BUTTON_STYLE.PRIMARY, label: option.label.slice(0, MAX_LABEL), custom_id: id(String(index)) }))
-      : [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SUCCESS, label: 'Yes', custom_id: id('y') }, { type: COMPONENT.BUTTON, style: BUTTON_STYLE.DANGER, label: 'No', custom_id: id('n') }, ...(event.canAllowEdits ? [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SECONDARY, label: 'Yes, and allow edits for this chat', custom_id: id('e') }] : [])];
+      : [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SUCCESS, label: 'Yes', custom_id: id('y') }, { type: COMPONENT.BUTTON, style: BUTTON_STYLE.DANGER, label: 'No', custom_id: id('n') }, ...(edits ? [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SECONDARY, label: 'Yes, and allow edits for this chat', custom_id: id('e') }] : [])];
     const minutes = approvalMinutes(bot.discord);
-    const approval: Approval = { botId: bot.id, bot: bot.name, sessionId, runId, requestId: event.requestId, channelId, messageId: null, content: `${content}\nAnswer within ${minutes} minutes, or it counts as No.`, what: what.slice(0, 120), minutes, options: question ? question.options.map((option) => option.label) : null, question: question?.question ?? null, timer: null, settled: false };
+    const approval: Approval = { botId: bot.id, bot: bot.name, sessionId, runId, requestId: event.requestId, channelId, messageId: null, content: `${content}\nAnswer within ${minutes} minutes, or it counts as No.`, what: `${event.toolName}: ${summary}`.slice(0, 120), minutes, options: question ? question.options.map((option) => option.label) : null, question: question?.question ?? null, timer: null, settled: false };
     this.approvals.set(nonce, approval); this.byRequest.set(`${sessionId}:${event.requestId}`, nonce);
     approval.timer = setTimeout(() => void this.expire(nonce).catch(() => {}), this.host.timing?.approvalMs?.(minutes) ?? minutes * 60_000); approval.timer.unref?.();
     const posted = await this.post(channelId, approval.content, [{ type: COMPONENT.ACTION_ROW, components: buttons }]).catch(() => null);
     if (!posted) { this.forget(nonce); return; }
     approval.messageId = posted;
+    // Kept, so a Trace that restarts says it can no longer be answered here.
+    if (!approval.settled) { try { this.port.setPending((list) => [...list, { channel: channelId, message: posted, content: approval.content }].slice(-50)); } catch { /* Not kept: a restart leaves its buttons. */ } }
     // Answered in Trace while it was being posted: said so at once.
-    if (approval.settled) await this.edit(approval, 'Answered in Trace.');
+    else await this.edit(approval, 'Answered in Trace.');
   }
   private async post(channelId: string, content: string, components: unknown[]): Promise<string | null> {
     const made = await this.port.rest.request<{ id: string }>('POST', `/channels/${channelId}/messages`, { content, components, allowed_mentions: { parse: [] }, flags: MESSAGE_FLAGS.SUPPRESS_EMBEDS });
@@ -215,7 +268,11 @@ export class DiscordTalk {
   private edit(approval: Approval, outcome: string) {
     if (!approval.messageId) return Promise.resolve(); return this.port.rest.request('PATCH', `/channels/${approval.channelId}/messages/${approval.messageId}`, { content: `${approval.content}\n\n${outcome}`, components: [], allowed_mentions: { parse: [] } }).then(() => {}, () => {});
   }
-  private forget(nonce: string) { const approval = this.approvals.get(nonce); if (!approval) return null; if (approval.timer) clearTimeout(approval.timer); this.approvals.delete(nonce); this.byRequest.delete(`${approval.sessionId}:${approval.requestId}`); return approval; }
+  private forget(nonce: string) {
+    const approval = this.approvals.get(nonce); if (!approval) return null; if (approval.timer) clearTimeout(approval.timer); this.approvals.delete(nonce); this.byRequest.delete(`${approval.sessionId}:${approval.requestId}`);
+    if (approval.messageId) { const message = approval.messageId; try { this.port.setPending((list) => list.filter((item) => item.message !== message)); } catch { /* Said at the next start instead. */ } }
+    return approval;
+  }
   /** Answered in Trace (or the chat ended): the message says so and its buttons go. */
   private settled(sessionId: string, requestId: string) {
     const nonce = this.byRequest.get(`${sessionId}:${requestId}`); if (!nonce) return; const approval = this.forget(nonce); if (!approval) return;
@@ -230,39 +287,40 @@ export class DiscordTalk {
   }
   /**
    * A button pressed (INTERACTION_CREATE, a message component): only an owner's press in the approval's channel answers it,
-   * once. The answer is given first, then the message is updated within Discord's 3 seconds (type 7, buttons removed) to say
-   * how it went; anyone else is told, only to them (ephemeral), that only the owner can answer.
+   * once, with a choice its message offered. The answer is given first, then the message is updated within Discord's 3
+   * seconds (type 7, buttons removed) to say how it went; anyone else is told, only to them (ephemeral), that only the owner can answer.
    */
   async interaction(data: unknown) {
     const item = (data ?? {}) as { id?: string; token?: string; type?: number; guild_id?: string; channel_id?: string; member?: { user?: { id: string } }; user?: { id: string }; data?: { custom_id?: string } };
-    if (item.type !== INTERACTION.MESSAGE_COMPONENT || !item.id || !item.token || !/^\d{15,21}$/.test(item.id)) return;
+    if (item.type !== INTERACTION.MESSAGE_COMPONENT || !item.id || !item.token || !/^\d{15,21}$/.test(item.id) || !INTERACTION_TOKEN.test(item.token)) return;
     const respond = (body: unknown) => this.port.rest.request('POST', `/interactions/${item.id}/${item.token}/callback`, body).catch(() => {});
     const only = (content: string) => respond({ type: INTERACTION.CHANNEL_MESSAGE, data: { content, flags: INTERACTION.EPHEMERAL, allowed_mentions: { parse: [] } } });
     const user = item.member?.user ?? item.user; const owner = user ? this.port.owners().find((entry) => entry.id === user.id) : undefined;
     const match = CUSTOM_ID.exec(item.data?.custom_id ?? ''); const approval = match ? this.approvals.get(match[1]) : undefined;
     if (!owner || item.guild_id !== this.port.guild()) { await only('Only the owner can answer.'); return; }
-    if (!match || !approval || item.channel_id !== approval.channelId) { await only('This was answered already, or it waited too long.'); return; }
-    this.forget(match[1]); const choice = match[2];
-    const option = approval.options && /^\d$/.test(choice) ? approval.options[Number(choice)] : undefined;
-    if (approval.options && option === undefined) { await only('This was answered already, or it waited too long.'); return; }
+    // Only a choice its message offered: Yes, No or Allow edits on an approval, an option's number on a question.
+    const choice = match?.[2]; const offered = approval && choice !== undefined && (approval.options ? /^\d$/.test(choice) && Number(choice) < approval.options.length : /^[yne]$/.test(choice));
+    if (!match || !approval || !offered || item.channel_id !== approval.channelId) { await only('This was answered already, or it waited too long.'); return; }
+    this.forget(match[1]);
+    const option = approval.options ? approval.options[Number(choice)] : undefined;
     const allow = choice !== 'n'; const answers = option !== undefined && approval.question ? { [approval.question]: option } : undefined;
-    let outcome: string;
-    try { this.host.answer({ sessionId: approval.sessionId, runId: approval.runId }, approval.requestId, allow, choice === 'e' || undefined, answers); outcome = `${option !== undefined ? `Answered “${option}”` : choice === 'e' ? 'Approved, and edits allowed for this chat,' : allow ? 'Approved' : 'Declined'} by ${owner.name}, ${clock(this.port.now())}.`; this.port.count('approval'); }
+    let outcome: string; let answered = false;
+    try { this.host.answer({ sessionId: approval.sessionId, runId: approval.runId }, approval.requestId, allow, choice === 'e' || undefined, answers); outcome = `${option !== undefined ? `Answered “${plain(option)}”` : choice === 'e' ? 'Approved, and edits allowed for this chat,' : allow ? 'Approved' : 'Declined'} by ${plain(owner.name)}, ${clock(this.port.now())}.`; answered = true; this.port.count('approval'); }
     catch (error) { outcome = error instanceof HubError && error.code === 'ANSWERED' ? 'Answered in Trace.' : `Not answered: ${why(error)}`; }
     await respond({ type: INTERACTION.UPDATE_MESSAGE, data: { content: `${approval.content}\n\n${outcome}`, components: [], allowed_mentions: { parse: [] } } });
-    if (/ by /.test(outcome)) this.host.notify(`${allow ? option !== undefined ? 'Answered' : 'Approved' : 'Declined'} from Discord`, `${approval.bot}: ${approval.what}${option !== undefined ? ` → ${option}` : ''}`);
+    if (answered) this.host.notify(`${allow ? option !== undefined ? 'Answered' : 'Approved' : 'Declined'} from Discord`, `${approval.bot}: ${approval.what}${option !== undefined ? ` → ${option}` : ''}`);
   }
 
   // ---- Commands ----
-  private async command(bot: TalkBot, command: DiscordCommand, late: boolean): Promise<string> {
-    const name = plain(bot.name); const before = late ? '(sent while Trace was closed) ' : '';
+  private async command(bot: TalkBot, command: DiscordCommand, late: boolean, by: string): Promise<string> {
+    const name = plain(bot.name); const before = late ? `${AWAY} ` : '';
     try {
       if (command.kind === 'help') return this.help(bot);
       if (command.kind === 'status') return `${before}${this.host.status(bot.id)}\nMessages from Discord today: ${this.port.turnsToday(bot.id)} of ${DISCORD_TURNS_PER_DAY}.`;
       if (command.kind === 'pause') { await this.host.pause(bot.id, true); return `${before}${name} is paused: its routines don’t run until you send resume.`; }
       if (command.kind === 'resume') { await this.host.pause(bot.id, false); return `${before}${name} is on again.`; }
       if (command.kind === 'resume-all') { await this.host.resumeAll(); return `${before}Every bot is on again.`; }
-      if (command.kind === 'stop') { this.stopped(); this.host.stop(); return `${before}Stopped: every bot is paused and what they were doing was stopped. Send resume all to turn them back on.`; }
+      if (command.kind === 'stop') return `${before}${this.stop(by)}`;
       if (command.kind !== 'run') return '';
       if (!command.routine) return (bot.routines ?? []).length ? `Run which? ${name}’s routines: ${bot.routines!.map(plain).join(', ')}. Send run and its name.` : `${name} has no routines.`;
       await this.host.run(bot.id, command.routine); return `${before}Running ${plain(command.routine)} now, at its own level. Its results come here as its Tell me says.`;
@@ -270,31 +328,46 @@ export class DiscordTalk {
   }
   private help(bot: TalkBot) {
     const name = plain(bot.name); const talks = talksFromDiscord(bot.discord) && !this.refusal(bot);
-    return [talks ? `Write to ${name} here and it answers here. It works at ${discordLevel(bot.discord, bot.permissions ?? 'ask') === 'edits' ? 'Allow edits: it may edit files, and asks here before running a command' : 'Ask: it asks here before editing files or running a command'}; an approval nobody answers counts as No after ${approvalMinutes(bot.discord)} minutes.` : `Messages here don’t go to ${name}${this.refusal(bot) ? '' : ' (Talk to this bot from Discord is off in its settings)'}.`,
+    return [talks ? `Write to ${name} here and it answers here. It works at ${DISCORD_LEVEL_WORDS[discordLevel(bot.discord, bot.permissions ?? 'ask')]}. Trace’s safe commands (npm test, build and the like) are not allowed unasked while you can talk to it here. An approval nobody answers counts as No after ${approvalMinutes(bot.discord)} minutes.` : `Messages here don’t go to ${name}${this.refusal(bot) ? '' : ' (Talk to this bot from Discord is off in its settings)'}.`,
       'Commands: **run** <routine> · **pause** · **resume** · **resume all** · **stop** (pauses every bot and stops what they are doing) · **status** · **help**',
       (bot.routines ?? []).length ? `Routines: ${bot.routines!.map(plain).join(', ')}.` : ''].filter(Boolean).join('\n');
   }
-  /** Stop: what waits for the bots is dropped, and every approval posted here is answered No. */
-  private stopped() {
+  /** Stop: what waits for the bots is dropped, every approval posted here is answered No, then Pause all and the bots' work stopped. */
+  private stop(by: string): string {
     for (const timer of this.retries.values()) clearTimeout(timer); this.retries.clear(); this.waiting.clear();
     for (const nonce of [...this.approvals.keys()]) { const approval = this.forget(nonce); if (!approval) continue; try { this.host.answer({ sessionId: approval.sessionId, runId: approval.runId }, approval.requestId, false); } catch { /* Answered or ended. */ } void this.edit(approval, 'Stopped from Discord, so I said no.'); }
+    try { this.host.stop(by); } catch (error) { return `Not done: ${why(error)}`; }
+    return `Stopped: every bot is paused and what they were doing was stopped. Send resume all to turn them back on.`;
   }
 
   /**
-   * After a new session (READY): each talking bot's channel is read for owner messages sent while Trace was closed, after
-   * the newest one taken, oldest first, and each is taken as it would have been, answered late. A channel with none taken
-   * yet only notes its newest message, so history from before is never answered.
+   * After a new session (READY, also after sleep or a lost connection): approval messages an earlier Trace left are said to be
+   * answered in Trace; then each talking bot's channel is read for owner messages after the newest one taken, page by page
+   * (100 a page), and the newest 20 are answered, oldest first, through the same checks as a live message, each marked as sent
+   * while Trace was away; how many older ones were skipped is said. The newest message read becomes the one taken, so nothing
+   * is read twice. A channel with none taken yet only notes its newest message, so history from before is never answered.
    */
   async catchUp(owner: (message: InboundMessage & { author?: { id: string; bot?: boolean }; webhook_id?: string }) => { id: string; name: string } | null) {
+    const stale = this.stale.splice(0);
+    for (const item of stale) await this.port.rest.request('PATCH', `/channels/${item.channel}/messages/${item.message}`, { content: `${item.content}\n\nTrace restarted: answer in Trace.`, components: [], allowed_mentions: { parse: [] } }).catch(() => {});
+    if (stale.length) { const gone = new Set(stale.map((item) => item.message)); try { this.port.setPending((list) => list.filter((item) => !gone.has(item.message))); } catch { /* Edited already; said again at the next start. */ } }
     for (const bot of this.port.bots()) {
       if (!talksFromDiscord(bot.discord)) continue; const channelId = this.port.channel(bot.id); if (!channelId) continue;
       // In the channel's lane, so a live message that comes meanwhile is taken after these (and one among them only once).
       const work = async () => {
         const after = this.port.seen(channelId);
-        if (!after) { const newest = await this.port.rest.request<{ id: string }[]>('GET', `/channels/${channelId}/messages?limit=1`).catch(() => []); if (newest?.[0]?.id) this.port.setSeen(channelId, newest[0].id); return; }
-        const missed = await this.port.rest.request<(InboundMessage & { author?: { id: string; bot?: boolean }; webhook_id?: string })[]>('GET', `/channels/${channelId}/messages?after=${after}&limit=100`).catch(() => null);
-        // Newest first from Discord: taken oldest first, through the same checks as a live message (an owner's, not a bot's or a webhook's).
-        for (const message of [...missed ?? []].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))) { const author = owner(message); if (author) await this.take(bot.id, { ...message, channel_id: channelId }, author, true); }
+        if (!after) { const latest = await this.port.rest.request<{ id: string }[]>('GET', `/channels/${channelId}/messages?limit=1`).catch(() => []); if (latest?.[0]?.id) this.port.setSeen(channelId, latest[0].id); return; }
+        const read: (InboundMessage & { author?: { id: string; bot?: boolean }; webhook_id?: string })[] = []; let cursor = after;
+        for (let page = 0; page < CATCH_UP_PAGES; page++) {
+          const list = await this.port.rest.request<typeof read>('GET', `/channels/${channelId}/messages?after=${cursor}&limit=100`).catch(() => null); if (!list?.length) break;
+          read.push(...list); cursor = newest(list.map((message) => message.id)) ?? cursor; if (list.length < 100) break;
+        }
+        const mine = read.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1)).flatMap((message) => { const author = owner(message); return author ? [{ message: { ...message, channel_id: channelId }, author }] : []; });
+        const answered = mine.slice(-CATCH_UP_MAX); const skipped = mine.length - answered.length;
+        if (skipped) await this.port.reply(bot.id, `${AWAY} ${skipped} older ${skipped === 1 ? 'message was' : 'messages were'} not answered; only the newest ${CATCH_UP_MAX} were. Send again what still matters.`);
+        for (const { message, author } of answered) await this.take(bot.id, message, author, true);
+        // Everything read counts as taken, an older owner's message skipped or someone else's included.
+        const last = newest(read.map((message) => message.id)); if (last) this.port.setSeen(channelId, last);
       };
       const lane = this.lanes.get(channelId) ?? Promise.resolve(); const next = lane.then(work, work); this.lanes.set(channelId, next.catch(() => {})); await next.catch(() => {});
     }

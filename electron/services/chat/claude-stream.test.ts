@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatEvent } from '../../../shared/chat';
-import { ClaudeStream, limitNotice, resetTime } from './claude-stream';
+import { ClaudeStream, limitNotice, resetTime, STRICT_REFUSED } from './claude-stream';
 import { Lines, readLines } from './lines';
 
 describe('Claude chat protocol', () => {
@@ -387,5 +387,33 @@ describe('Claude Code’s suggested next message (--prompt-suggestions, 1.60)', 
     stream.send('One.', []); stream.push(RESULT); stream.send('Two.', []); stream.push(SUGGESTION);
     stream.push(RESULT); stream.push('{"type":"prompt_suggestion","suggestion":"  "}\n');
     expect(events.filter((event) => event.type === 'suggestion')).toEqual([]);
+  });
+});
+
+describe('a turn from Discord: Ask as Claude’s default mode (docs/bots.md, section 19)', () => {
+  const setup = (level: 'ask' | 'edits' = 'ask', own = 'acceptEdits') => {
+    const written: { request?: { subtype?: string; mode?: string }; request_id?: string }[] = []; const events: ChatEvent[] = [];
+    const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), level);
+    stream.push(JSON.stringify({ type: 'system', subtype: 'init', permissionMode: own, session_id: 's' }) + '\n');
+    const modes = () => written.filter((line) => line.request?.subtype === 'set_permission_mode').map((line) => line.request!.mode);
+    return { stream, written, events, modes };
+  };
+  it('sets default explicitly at Ask when the person’s own mode is not, and goes back to it after', () => {
+    const { stream, modes } = setup('ask', 'acceptEdits');
+    stream.strictAsk(true); expect(modes()).toEqual(['default']);
+    stream.strictAsk(false); expect(modes()).toEqual(['default', 'acceptEdits']);
+    // Lowered to Ask while strict: default, not the person's own mode.
+    const edits = setup('edits', 'default'); edits.stream.strictAsk(true); edits.stream.setPermissions('ask'); expect(edits.modes()).toEqual(['default']);
+  });
+  it('sends nothing when the own mode is default already, or at Allow edits', () => {
+    const plain = setup('ask', 'default'); plain.stream.strictAsk(true); expect(plain.modes()).toEqual([]);
+    const edits = setup('edits', 'bypassPermissions'); edits.stream.strictAsk(true); expect(edits.modes()).toEqual([]);
+  });
+  it('a refused lowering stops the turn and says so; another refused change only says it', () => {
+    const { stream, written, events } = setup('ask', 'bypassPermissions');
+    stream.send('[Discord · Kim]\nclean up', []); stream.strictAsk(true);
+    const id = written.find((line) => line.request?.subtype === 'set_permission_mode')!.request_id;
+    stream.push(JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'not allowed' } }) + '\n');
+    expect(events).toContainEqual({ type: 'notice', text: STRICT_REFUSED }); expect(written.at(-1)).toMatchObject({ request: { subtype: 'interrupt' } });
   });
 });

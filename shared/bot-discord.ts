@@ -166,6 +166,30 @@ export function imageHostAllowed(value: string): boolean {
   let url: URL; try { url = new URL(value); } catch { return false; }
   return url.protocol === 'https:' && (IMAGE_HOSTS as readonly string[]).includes(url.hostname) && !url.username && !url.password && !url.port;
 }
+/** Message types taken from an owner (Message → Message Types): DEFAULT 0 and REPLY 19; joins, pins, threads and the rest are not messages to a bot. */
+export const MESSAGE_TYPES = { DEFAULT: 0, REPLY: 19 } as const;
+export const takenType = (type: unknown) => type === MESSAGE_TYPES.DEFAULT || type === MESSAGE_TYPES.REPLY;
+/** When a message was sent: its `timestamp`, else its snowflake's ((id >> 22) + 1420070400000, the Discord Epoch: Reference → Snowflakes). */
+export function sentAt(message: { id: string; timestamp?: string }): number {
+  const stamped = message.timestamp ? Date.parse(message.timestamp) : NaN; if (Number.isFinite(stamped)) return stamped;
+  try { return Number((BigInt(message.id) >> 22n) + 1420070400000n); } catch { return 0; }
+}
+/** A `run` or `stop` read at a catch-up older than this is not done (said so); other late messages are still answered. */
+export const LATE_COMMAND_MS = 10 * 60_000;
+/** Owner messages a catch-up answers per channel at most: the newest ones; the older are said to be skipped. */
+export const CATCH_UP_MAX = 20;
+/** An interaction token as Discord gives it: Trace puts it in a path, so only these characters, and not too long. */
+export const INTERACTION_TOKEN = /^[A-Za-z0-9._-]{1,500}$/;
+/**
+ * What Claude Code does unasked at each Discord level (the owner's rule: edit files at most, ask before commands), said the
+ * same way wherever it is said. Accept-edits mode also runs Claude Code's own file commands inside the folder (mkdir,
+ * touch, rm, rmdir, mv, cp, sed) without asking, as file edits; read-only commands run unasked at both levels, as in
+ * Claude's default mode.
+ */
+export const DISCORD_LEVEL_WORDS: Record<DiscordLevel, string> = {
+  ask: 'Ask: it asks before editing files or running commands (read-only commands run without asking, as in Claude’s default mode)',
+  edits: 'Allow edits: it edits files, and runs Claude Code’s own file commands inside its folder (mkdir, touch, rm, rmdir, mv, cp, sed) without asking, as file edits; it asks before any other command (read-only commands run without asking, as in Claude’s default mode)',
+};
 /** Snowflakes compared as the numbers they are (their order is their time). */
 export const laterId = (a: string, b: string | null | undefined) => !b || BigInt(a) > BigInt(b);
 /**
@@ -190,10 +214,14 @@ export interface DiscordView {
   ignored: number; ownerMessages: number;
   /** Today (this computer's day): owners' messages sent to bots as turns, and approvals answered from Discord. */
   turnsToday: number; approvalsToday: number;
+  /** Once, for those who used Discord before talking came: talking to bots is on for every bot that posts. */
+  talkNotice: boolean;
 }
 export type DiscordRequest =
   | { action: 'discord-status' }
   /** Checks the token with Discord, then keeps it encrypted (never shown again). */
   | { action: 'discord-connect'; token: string }
   | { action: 'discord-invite' } | { action: 'discord-portal' } | { action: 'discord-pair' } | { action: 'discord-pair-cancel' }
-  | { action: 'discord-owner-remove'; id: string } | { action: 'discord-test'; botId: string } | { action: 'discord-retry' } | { action: 'discord-disconnect' };
+  | { action: 'discord-owner-remove'; id: string } | { action: 'discord-test'; botId: string } | { action: 'discord-retry' } | { action: 'discord-disconnect' }
+  /** The one-time notice about talking to bots, dismissed. */
+  | { action: 'discord-talk-notice' };

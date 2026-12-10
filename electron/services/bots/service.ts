@@ -24,7 +24,7 @@ import { routineAllowance } from '../../../shared/bot-templates';
 import { load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
 import { DEFAULT_NOTIFY, inQuietHours, neutralised, notifyInstruction, notifyMessage, parseNotify, replyBody, type RunEnd } from '../../../shared/bot-notify';
-import { approvalMinutes, type DiscordBotSettings, type DiscordState } from '../../../shared/bot-discord';
+import { approvalMinutes, talksFromDiscord, type DiscordBotSettings, type DiscordState } from '../../../shared/bot-discord';
 import { BotExtra, discordSchema, handoffSchema, notifyPolicySchema, quietHoursSchema, webhookInputSchema, type WebhookOwner } from './extra';
 import { checkUrl, sendWebhook, WebhookSecrets } from './send';
 import type { SecretCipher } from '../remote/screen-sharing';
@@ -46,7 +46,7 @@ export interface BotHost {
    * approval. Throws HubError why not. `turn`: that message's turn runs at no more than `level` (the routine level),
    * whatever the chat's own; `marker` is the message's first line (docs/bots.md, section 7).
    */
-  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string }): Promise<'sent' | 'held'>;
+  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode (pty-manager strictAsk). */ strict?: boolean }): Promise<'sent' | 'held'>;
   /** Whether a CLI's conversation is in an account's folder (null: the default login's), so a chat on it can resume it. */
   hasConversation?(engine: 'claude', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
@@ -366,8 +366,12 @@ export class BotService {
     const kept = resumeId && this.host.hasConversation?.('claude', resumeId, profile) ? { resumeId } : {};
     return { ...rest, ...(profile ? { accountProfileId: profile } : {}), ...kept };
   }
-  /** How a bot's chat is set up (its switch and account): a chat the runner kept with another one is started again (pty-manager `launchStamp`). */
-  launchStamp(bot: Bot): string { return JSON.stringify({ outside: this.extra.outside(bot.id), profile: this.profileOf(bot) }); }
+  /**
+   * How a bot's chat is set up (its switch, account, and for Claude Code whether it talks from Discord, which leaves out the
+   * safe commands: docs/bots.md, section 19): a chat the runner kept with another one is started again (pty-manager
+   * `launchStamp`), and a saved change stops it to start on the new one. `talk` only when on, so other bots' stamps stay as they were.
+   */
+  launchStamp(bot: Bot): string { const talk = bot.engine.engine === 'claude' && talksFromDiscord(this.extra.discord(bot.id)); return JSON.stringify({ outside: this.extra.outside(bot.id), profile: this.profileOf(bot), ...(talk ? { talk } : {}) }); }
   /** A Claude Code bot's shared memory server file for a run on its own, or null (`BotHost.memoryServer`). */
   private memoryFor(bot: Bot, info: EngineInfo): string | null {
     if (bot.engine.engine !== 'claude') return null; const folder = this.store.folderOf(bot);
@@ -753,9 +757,10 @@ export class BotService {
   async discordTurn(botId: string, message: string, images: ChatImage[], level: BotLevel, marker: string): Promise<'sent' | 'held' | 'busy'> {
     const bot = this.store.bot(botId); if (bot.engine.engine !== 'claude') throw new HubError('DISCORD_ENGINE', 'From Discord, only Claude Code bots take messages.');
     const capped: BotLevel = LEVEL_ORDER[level] > LEVEL_ORDER.edits ? 'edits' : LEVEL_ORDER[level] > LEVEL_ORDER[bot.permissions] ? bot.permissions : level;
-    if (this.active.has(botId) || this.starting.has(botId)) return 'busy';
+    // Busy while one of its routines starts or runs, and while Trace holds every run (an update installing, a backup).
+    if (this.active.has(botId) || this.starting.has(botId) || this.host.held()) return 'busy';
     this.delivering++;
-    try { return await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker }); } finally { this.delivering--; }
+    try { return await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker, strict: true }); } finally { this.delivering--; }
   }
   /** Whether a routine's run (or a job from another bot) is in this chat now: its approvals go to Discord too. */
   routineIn(sessionId: string): boolean { return [...this.active.values()].some((item) => item.where === 'chat' && item.sessionId === sessionId); }
@@ -772,11 +777,23 @@ export class BotService {
    * Pause all alone lets finish: each fresh run Trace started, and the reply under way in every bot's chat. The runner's
    * runs going while Trace was away are its own and finish.
    */
-  stopAll() {
-    this.store.setPausedAll(true); this.dropQueued(() => true, 'Skipped: every bot was stopped from Discord.');
+  stopAll(by: string) {
+    this.store.setPausedAll(true); this.dropQueued(() => true, `Skipped: every bot was stopped from Discord by ${by}.`);
     for (const active of this.active.values()) if (active.where === 'fresh') active.stop?.();
-    for (const bot of this.store.bots()) { try { this.host.interruptChat?.(bot.chatSessionId); } catch { /* Not running. */ } }
+    for (const bot of this.store.bots()) { try { this.host.interruptChat?.(bot.chatSessionId); } catch { /* Not running. */ } try { this.host.notice(bot.chatSessionId, `Stopped from Discord by ${by}.`); } catch { /* Its chat is not open. */ } }
+    this.host.notify('Stopped from Discord', `Stopped from Discord by ${by}: every bot is paused. Turn them back on with Resume all on the Bots page, or resume all in Discord.`);
     this.reseal();
+  }
+  /** Whether the bot is paused, or every bot is (a message from Discord is then not sent: talk.ts). */
+  discordPaused(botId: string): 'bot' | 'all' | null { const data = this.store.data(); if (data.pausedAll) return 'all'; return (data.bots as Bot[]).find((bot) => bot.id === botId)?.paused ? 'bot' : null; }
+  /**
+   * `run <routine>` from Discord: Run now, at the routine's own level, except a routine that runs with Full access (the
+   * owner's rule: never Full access from Discord), which is refused with where to run it.
+   */
+  async discordRun(botId: string, name: string) {
+    const bot = this.store.bot(botId); const routine = bot.routines.find((item) => item.name === name); if (!routine) throw new HubError('ROUTINE_MISSING', 'That routine is no longer here.');
+    if (bot.routineLevel === 'full') throw new HubError('DISCORD_FULL', 'That routine runs with Full access; run it from Trace.');
+    await this.execute({ action: 'bot-run-now', botId, routineId: routine.id });
   }
 
   /**

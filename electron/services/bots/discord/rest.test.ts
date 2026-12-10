@@ -61,6 +61,12 @@ describe('Discord REST', () => {
     rest.reset(); await rest.request('DELETE', `/channels/${CHANNEL}/messages/444444444444444444`).catch(() => {}); expect(calls).toHaveLength(3);
   });
 
+  it('a 403 on one interaction’s callback does not stop the next press’s', async () => {
+    const { rest, calls } = harness((url) => url.includes('/interactions/') ? { status: 403, body: { message: 'Missing Access', code: 50001 } } : { status: 200, body: {} });
+    await expect(rest.request('POST', '/interactions/1300000000000000001/tok-one/callback', { type: 7 })).rejects.toMatchObject({ status: 403 });
+    await expect(rest.request('POST', '/interactions/1300000000000000002/tok-two/callback', { type: 7 })).rejects.toMatchObject({ status: 403 }); expect(calls).toHaveLength(2);
+  });
+
   it('sends at most 50 requests in a second', async () => {
     const { rest, slept } = harness(() => ({ status: 200, body: {} }));
     await Promise.all(Array.from({ length: 50 }, (_, i) => rest.request('GET', `/channels/${String(100000000000000000n + BigInt(i))}`)));
