@@ -1,5 +1,13 @@
 ## What's new
 
+1.69.0 connects your bots to Discord: each bot gets a private channel in your own Discord server, where it posts its alerts and, if you like, its answers.
+
+- **Connect Discord.** **Settings → Discord** (or **Connect Discord** on the Bots page) walks you through it: make a private server, create an app named Trace on Discord's developer site, copy its token (with Message Content Intent on and Public Bot off), paste it into Trace, open the invite link Trace makes, and type the 6-digit code Trace shows in your server so it knows the account is yours. You can add up to 3 owners.
+- **Your token stays safe.** Trace checks it with Discord, then keeps it encrypted on this computer. It's never shown again, synced, backed up or written to any log; you can **Replace token** or **Disconnect** at any time. Trace only works in your one server and leaves any other it's added to.
+- **A private channel per bot.** Turn on **Post to Discord** in a bot's settings and it gets its own channel under a "Trace" category, visible only to you (the owners) and the bot. Renaming the bot renames its channel.
+- **Alerts and answers in Discord.** A bot posts what its routines would tell you (following each routine's **Tell me**), and if you choose, each run's whole answer and the jobs other bots hand it. Nobody is ever pinged, links show no preview, keys are hidden, and during quiet hours posts arrive silently. Long answers are split neatly or attached as a file. Note that what bots post is sent to and stored by Discord.
+- **Talking to your bots from Discord**, with Yes/No buttons for approvals, comes in a later release.
+
 1.68.0 brings a tidier top bar, command suggestions in chat, and bots that hand work to each other or send results to a web address.
 
 - **A tidier top bar.** The tabs are now Workspace · Changes · **Files** · Tasks · Bots, then **Activity** (Usage and Session history; this was Insight). The Projects page opens from the project menu's **Manage projects**. Search is the one box at the top right: type and pick **Search files and context for …** (or press Ctrl+Shift+F). Your other computers sit on the right as small buttons with a dot for connected or away, and the four layout buttons are one **Layout** menu. On a small screen, Files, Tasks, Bots and Activity fold into **More**.
