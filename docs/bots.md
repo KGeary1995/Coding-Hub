@@ -1501,13 +1501,26 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
 - **Ask is Claude's default mode.** Claude's Ask is otherwise the mode the person's own settings start it in (`ownMode`,
   claude-stream.ts), which may be acceptEdits or bypassPermissions. A Discord turn's cap is strict (`capTurn(…, strict)`):
   while it holds, Ask sends `set_permission_mode` `default` explicitly (`ClaudeStream.strictAsk`; nothing is sent when the
-  own mode is default already), and the person's mode comes back when the cap ends. A chat that cannot (not a Claude chat)
-  refuses the message ("This chat cannot be made to ask …"). Claude refusing the change stops that turn (`interrupt`) with
-  `STRICT_REFUSED`, and the owner is told in Discord. The change is sent just before the message, so Claude takes it first.
+  own mode is default already), and the person's mode comes back when the cap ends. A fresh chat's init comes only after
+  its first message, so before any init has been seen, a strict Ask sends `default` whatever the own mode; the side effect:
+  the person's own mode is then not learned for that chat (a mode was set before its init), so its Ask stays Claude's
+  default until the chat restarts (stricter, never looser). A chat that cannot (not a Claude chat) refuses the message
+  ("This chat cannot be made to ask …"). Claude refusing any lowering sent while the strict cap holds (Ask's default mode,
+  or accept edits for an Allow edits turn) stops that turn (`interrupt`) with `STRICT_REFUSED`; the chat's `notice` events
+  reach Discord's side (main.ts), so the owner is told why in the channel. The change is sent just before the message, so
+  Claude takes it first. Caps live in memory: a chat the runner kept whose journal ends with strict on has it cleared when
+  Trace takes it up (`adoptChat`), so the person's mode comes back after a restart.
+- **A chat at a Round Table** (leading it or seated) takes no message from Discord: "<bot> is at a Round Table; message it
+  in Trace." Sent there, it would go to every seat.
 - **No safe commands while Talk is on.** A Claude Code bot's chat starts without Trace's safe-command allow rules (npm
   test, builds and the like: `safeActionRules`, which Allow edits otherwise adds) whenever its Talk to this bot from
   Discord is on (`claudeSafeRules`, main.ts). The chat is shared by its routines and the person's own messages, so the whole
-  chat goes without them while Talk is on; the switch is part of `launchStamp`, so changing it restarts the chat. The
+  chat goes without them while Talk is on: **routines that run in a Talk-on bot's chat now ask before npm test, builds and
+  the other safe commands** too. The switch is part of `launchStamp`, so **turning Post to Discord or Talk on or off
+  restarts the bot's chat** (any reply in progress stops). A turn from Discord also compares the running chat's stamp
+  (`PtyManager.stampOf`, recorded when it started) with the bot's settings now, Talk and isolation included, and stops and
+  starts the chat again first when they differ (busy if it has not stopped within 10 seconds), so no Discord turn runs in a
+  chat that still has the safe commands. The
   person's own allow rules in `~/.claude/settings.json` and the project's settings still apply: checked, `claudeOwnSettings`
   / `withClaudeOwn` (isolate.ts) turn off connectors, synced skills and plugins, plugins and skills, and drop no permission
   rule (isolate.test.ts). The bot's settings say so.
@@ -1520,7 +1533,8 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
 - **Not a run:** it does not count toward `runsPerDay` and makes no run record. At most **60 a day per bot** (this
   computer's day, `discord.json` `today.turns`); past that, Trace says so and sends nothing.
 - **One at a time per bot:** up to 5 messages wait; the queue and the day's limit are checked before any picture is
-  downloaded, and a message turned away is said once, the rest summed up in one reply when the queue drains. While one of
+  downloaded, and a message turned away is said once a day (this computer's day), the rest summed up in one reply when the
+  queue drains. While one of
   its routines runs or is being started, or Trace holds every run (an update installing, a backup) (`busy`), or the
   window holds it (`held`), Trace answers once "Busy with a routine; I'll answer after." (or "Busy in Trace right now"),
   tries again every 30 seconds, and after 30 minutes says it was not sent. A routine due meanwhile is held by the window
@@ -1566,11 +1580,13 @@ says so; other late messages and commands are answered. Commands work while Talk
   single-choice question of up to 5 options, each with a label: one button per option (at most 80 characters); any other
   question: "Answer in Trace", no buttons and no timer.
 - **custom_id:** `ap:<32 hex: 128 random bits>:<y|n|e|0-4>`, mapped in memory to the bot, chat, run, request, channel
-  and message; only the choices its message offered count (y, n or e on an approval, an option's number on a question).
+  and message; only the choices its message offered count (y or n on an approval, e only when its allow-edits button was
+  shown, which is kept with it; an option's number on a question), so a hand-made `:e` is refused.
   The interaction token must look like one (`INTERACTION_TOKEN`) before it goes in a path. A restart forgets the mapping;
   the approval messages still showing buttons are kept in `discord.json` `pending` (channel, message, text; at most 50),
   and at the first connection after a restart each is edited to "Trace restarted: answer in Trace." with its buttons
-  removed. Their approvals still wait in Trace.
+  removed. Try again and Replace token let go of the approvals in memory too; their messages are edited at the next
+  connection to "Trace reconnected to Discord: answer in Trace.". Their approvals still wait in Trace.
 - **A press** (INTERACTION_CREATE, type 3): from someone not an owner now, or outside the locked server, answered
   ephemeral (type 4, flag 64) "Only the owner can answer."; an unknown or used nonce, "This was answered already, or it
   waited too long.". An owner's press is used up at once, answered through `PtyManager.chatRemote` (as a phone's answer,
