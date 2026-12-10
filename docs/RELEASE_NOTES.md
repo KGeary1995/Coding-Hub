@@ -1,5 +1,11 @@
 ## What's new
 
+1.70.1 fixes Claude chats that kept saying "working" after Claude had finished.
+
+- **No more stuck "working".** A message you sent while Claude was busy could be taken into its reply without Claude saying so, and Trace then waited for it for good: every later reply finished, but the chat stayed on "working" and blocked adding agents. Trace now notices the message was taken in, and if Claude goes quiet after a reply with nothing left to do, the chat stops "working" after 15 seconds.
+- **Stop always works.** Stop now ends the reply even when Claude has nothing running (within 3 seconds), or when a turn has gone silent (within 10 seconds). A message you sent before pressing Stop is still answered.
+- **A failed reply stays failed.** A reply that ended in an error is no longer reported as a success to a Round Table or a bot because a background task reported back in between, and an old error no longer carries over to a later reply.
+
 1.70.0 lets you talk to your bots from Discord, and answer their approvals there with Yes and No buttons.
 
 - **Talk to a bot in its channel.** A message you post in a Claude Code bot's Discord channel goes to that bot's chat, and its reply is posted back (with "typing…" while it works). Pictures you send go along too. Turn this on or off per bot with **Talk to this bot from Discord**. Codex and added agents such as Hermes can't be made to reliably ask first, so they explain that and don't take messages from Discord.

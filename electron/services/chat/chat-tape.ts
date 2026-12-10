@@ -25,8 +25,12 @@ export type ChatAction =
   | { do: 'answer'; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string }
   | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'timer'; n: number } | { do: 'table' };
 
-/** The timers a stream sets (Claude's wait for a held reply's end): a replay sets them where the first run did and fires them where it fired them. */
-export interface ChatTimers { set(run: () => void, ms: number): unknown; clear(handle: unknown): void }
+/**
+ * The timers a stream sets (Claude's wait for a held reply's end): a replay sets them where the first run did and fires
+ * them where it fired them. `series`: a kind of timer added later (Claude's watch, after 1.70.0), numbered apart (-1, -2, …), so
+ * a journal written before it, taken up after an update, still finds each of its timers by its number.
+ */
+export interface ChatTimers { set(run: () => void, ms: number, series?: 'watch'): unknown; clear(handle: unknown): void }
 export const realTimers: ChatTimers = { set: (run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return timer; }, clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) };
 
 /** A UUID, version 4: the shape of a seed. */
@@ -43,7 +47,7 @@ interface Timer { n: number; run: () => void; ms: number; timer?: ReturnType<typ
 
 export class ChatTape {
   /** Bytes of the program's output given to the stream so far: where a note says it was made. */
-  private seen = 0; private timerCount = 0;
+  private seen = 0; private timerCount = 0; private watchCount = 0;
   /** While a journal is replayed: what the stream wrote, and the timers it set that have not gone off. */
   private replaying: { written: string[]; timers: Map<number, Timer> } | null = null;
   constructor(private note: (bytes: Buffer) => void) {}
@@ -59,8 +63,8 @@ export class ChatTape {
 
   /** Timers whose going off is noted, so a replay fires each at the same point; numbered in the order they are set. */
   readonly timers: ChatTimers = {
-    set: (run, ms) => {
-      const handle: Timer = { n: ++this.timerCount, run, ms };
+    set: (run, ms, series) => {
+      const handle: Timer = { n: series ? -++this.watchCount : ++this.timerCount, run, ms };
       if (this.replaying) this.replaying.timers.set(handle.n, handle); else this.arm(handle);
       return handle;
     },
