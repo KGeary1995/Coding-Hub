@@ -152,7 +152,8 @@ describe('Discord: approvals as buttons', () => {
     fake.press(PERSON, buttons[0].custom_id, ops, GUILD, message.id); await until(() => fake.callbacks.length === 1);
     expect(answers).toEqual([{ requestId: 'r1', allow: true }]);
     expect(fake.callbacks[0].body).toMatchObject({ type: 7, data: { components: [] } }); expect(String(fake.callbacks[0].body.data!.content)).toMatch(/Approved by Kim, \d\d:\d\d\./);
-    expect(notes).toEqual([{ title: 'Approved from Discord', body: 'Ops: Bash: npm test' }]); expect(service.view().approvalsToday).toBe(1);
+    // Trace's notice follows Discord's answer to the update, and the fake counts the callback before it answers it.
+    await until(() => notes.length > 0); expect(notes).toEqual([{ title: 'Approved from Discord', body: 'Ops: Bash: npm test' }]); expect(service.view().approvalsToday).toBe(1);
     // Pressed again (the nonce is used up): told only to the presser.
     fake.press(PERSON, buttons[1].custom_id, ops, GUILD, message.id); await until(() => fake.callbacks.length === 2);
     expect(fake.callbacks[1].body).toMatchObject({ type: 4, data: { flags: 64, content: 'This was answered already, or it waited too long.' } }); expect(answers).toHaveLength(1);
