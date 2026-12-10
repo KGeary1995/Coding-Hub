@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bot as BotIcon, FolderOpen, History, MessageSquare, Pause, Play, Plug, Plus, Settings2, Sparkles, Trash2 } from 'lucide-react';
+import { Bot as BotIcon, FolderOpen, History, MessageSquare, MessagesSquare, Pause, Play, Plug, Plus, Settings2, Sparkles, Trash2 } from 'lucide-react';
 import { BOT_COLORS, BOT_HOOK_PORT, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
 import type { BotLearningView, LearnedItem } from '../../shared/bot-learning';
 import { cronOf, describeCron, localZone, nextCron, parseCron, pickOf, validZone, type CronPick } from '../../shared/cron';
@@ -13,7 +13,10 @@ import { BotWizard } from './BotWizard';
 import { commandList, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
 import { HANDOFF_ROUTINE, type HandoffSettings } from '../../shared/bot-handoff';
-import { BotHandoffField, BotSendField, type HookValue } from './BotLinks';
+import { BotDiscordField, BotHandoffField, BotSendField, type HookValue } from './BotLinks';
+import type { DiscordBotSettings, DiscordView } from '../../shared/bot-discord';
+import { openSettings } from '../state/settings-section';
+import { DISCORD_STATE } from './DiscordSetup';
 import type { WebhookInput, WebhookView } from '../../shared/bot-webhook';
 
 const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
@@ -45,7 +48,8 @@ export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'ava
 type BotForm = BotInput & { factsText: string;
   /** "Use my Claude.ai connectors and plugins too" (bots-extra.json, docs/bots.md section 15), and what it was when opened (sent only when changed). */ outside?: boolean; outsideWas?: boolean;
   /** A Claude Code bot's account profile ('' the default login), and what it was when opened (sent only when changed). */ profile?: string; profileWas?: string;
-  /** Which bots may hand it work (bots-extra.json, docs/bots.md section 16), and what it was when opened, as JSON (sent only when changed). */ handoff?: HandoffSettings | null; handoffWas?: string } & HookForm;
+  /** Which bots may hand it work (bots-extra.json, docs/bots.md section 16), and what it was when opened, as JSON (sent only when changed). */ handoff?: HandoffSettings | null; handoffWas?: string;
+  /** Post to Discord (bots-extra.json, docs/bots.md section 18), and what it was when opened, as JSON (sent only when changed). */ discord?: DiscordBotSettings | null; discordWas?: string } & HookForm;
 /** A web address results also go to (docs/bots.md, section 17), and what it was when opened, as JSON (sent only when changed). */
 type HookForm = { webhook?: HookValue | null; webhookWas?: string };
 /** The address's change for a save, or nothing when it is as it was (an empty address is none). */
@@ -65,7 +69,10 @@ type RoutineForm = { id?: string; name: string; instruction: string; kind: 'sche
 export const NEW_ROUTINE = (): RoutineForm => ({ name: '', instruction: '', kind: 'schedule', pick: { kind: 'weekdays', time: '08:00' }, cron: '0 8 * * 1-5', timezone: localZone(), repos: '', events: ['checks-failed'], target: 'chat', paused: false, notify: DEFAULT_NOTIFY });
 /** A saved bot as its settings form: only the settings, with what each extra choice was when opened. */
 export const botForm = (view: BotView): BotForm => { const handoff: HandoffSettings | null = view.handoff ? { acceptsFrom: view.handoff.acceptsFrom, instruction: view.handoff.instruction, target: view.handoff.target, paused: view.handoff.paused, ...(view.handoff.acceptsOutside ? { acceptsOutside: true } : {}) } : null;
-  return { ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '', handoff, handoffWas: JSON.stringify(handoff), ...hookOf(view.webhook) }; };
+  const discord = discordOf(view.discord);
+  return { ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '', handoff, handoffWas: JSON.stringify(handoff), discord, discordWas: JSON.stringify(discord), ...hookOf(view.webhook) }; };
+/** A bot's Discord choices as its form holds them: only the ones that are on, or null when it does not post. */
+const discordOf = (value: { on?: boolean; full?: boolean; handoffs?: boolean } | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}) } : null;
 const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY, hook?: WebhookView): RoutineForm => ({ ...NEW_ROUTINE(), ...hookOf(hook), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
@@ -77,8 +84,8 @@ const routineInput = (form: RoutineForm): RoutineInput => ({ ...(form.id ? { id:
  * run), and each choice kept in bots-extra.json only when it changed (docs/bots.md, sections 15 and 16).
  */
 export const botSave = (form: BotForm) => {
-  const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText, outside = false, outsideWas = false, profile = '', profileWas = '', handoff = null, handoffWas = 'null' } = form;
-  return { action: 'bot-save' as const, bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) }, ...(outside !== outsideWas ? { outside } : {}), ...(profile !== profileWas ? { profile: profile || null } : {}), ...(JSON.stringify(handoff) !== handoffWas ? { handoff } : {}), ...hookChange(form) };
+  const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText, outside = false, outsideWas = false, profile = '', profileWas = '', handoff = null, handoffWas = 'null', discordWas = 'null' } = form; const discord = discordOf(form.discord);
+  return { action: 'bot-save' as const, bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) }, ...(outside !== outsideWas ? { outside } : {}), ...(profile !== profileWas ? { profile: profile || null } : {}), ...(JSON.stringify(handoff) !== handoffWas ? { handoff } : {}), ...(JSON.stringify(discord) !== discordWas ? { discord } : {}), ...hookChange(form) };
 };
 /**
  * A routine's save: in a place its agent can run it, and its Tell me choice only when it changed (a new routine's only when
@@ -100,6 +107,8 @@ export function BotsPanel() {
   /** A web address's test and new secret (docs/bots.md, section 17): the bot's own address, or a routine's. */
   const hookTest = (botId: string, routineId?: string) => workbench<BotData & Partial<BotSaved>>({ action: 'bot-webhook-test', botId, ...(routineId ? { routineId } : {}) }).then((value) => { setData(value); return value.test ?? null; }).catch((e: Error) => ({ ok: false, text: e.message }));
   const hookSecret = (botId: string, routineId?: string) => void act({ action: 'bot-webhook-secret', botId, ...(routineId ? { routineId } : {}) }, (value) => { if (value.sendSecret) setSendSecret(value.sendSecret); }); const [runs, setRuns] = useState<{ bot: BotView; runs: BotRun[] } | null>(null); const [removing, setRemoving] = useState<string | null>(null);
+  /** Send a test to a bot's Discord channel (docs/bots.md, section 18). */
+  const discordTest = (botId: string) => workbench<DiscordView & { test?: { ok: boolean; text: string } }>({ action: 'discord-test', botId }).then((value) => value.test ?? null).catch((e: Error) => ({ ok: false, text: e.message }));
   const refresh = () => workbench<BotData>({ action: 'bot-list' }).then((value) => { setData(value); return value; }).catch((e: Error) => { setError(e.message); return null; });
   /** What a bot learned (docs/bots.md, section 12): shown under its settings; `offer` is a skill being reviewed before it is saved. */
   const [learned, setLearned] = useState<{ botId: string; view: BotLearningView } | null>(null); const [offer, setOffer] = useState<{ botId: string; name: string; routineId: string; routine: string; skill: BotSkill } | null>(null);
@@ -127,6 +136,9 @@ export function BotsPanel() {
   return <section className="ui-page wide bots-panel">
     <header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><BotIcon /></span><div><h1>Bots</h1><p>Named bots with their own chat, and routines they run on a schedule, on GitHub events or on a signed webhook.</p></div>
       <div className="ui-page-actions">
+        {/* Discord (docs/bots.md, section 18): connect it from here; once connected, where it stands opens Settings → Discord. */}
+        {data.discord && (data.discord.state === 'off' ? <button type="button" className="button secondary" onClick={() => openSettings('discord')}><MessagesSquare aria-hidden="true" />Connect Discord</button>
+          : <button type="button" className="quiet-button" onClick={() => openSettings('discord')}><MessagesSquare aria-hidden="true" />Discord: {data.discord.state === 'connected' && data.discord.server ? data.discord.server : DISCORD_STATE[data.discord.state][0]}</button>)}
         <button type="button" className="button secondary" disabled={busy} onClick={() => void act({ action: 'bot-pause-all', paused: !data.pausedAll })}>{data.pausedAll ? <><Play aria-hidden="true" />Resume all</> : <><Pause aria-hidden="true" />Pause all</>}</button>
         {!bot && !wizard && <button type="button" className="button primary" onClick={() => { setError(''); setWizard(true); }}><Plus aria-hidden="true" />New bot</button>}
       </div></header>
@@ -143,7 +155,8 @@ export function BotsPanel() {
       <div className="ui-actions"><button type="button" className="button secondary small" onClick={() => void navigator.clipboard?.writeText(sendSecret.secret)}>Copy secret</button><button type="button" className="quiet-button small" onClick={() => setSendSecret(null)}>I have copied it</button></div></div>}
     {wizard && <BotWizard bots={data.bots} pausedAll={data.pausedAll} agents={chatAgents.map((agent) => ({ id: agent.id, name: agent.look.name }))} onData={setData} onScratch={() => { setWizard(false); setBot(NEW_BOT()); }} onClose={() => setWizard(false)} />}
     {bot && <BotEditor form={bot} setForm={setBot} agents={chatAgents.map((agent) => ({ id: agent.id, name: agent.look.name }))} bots={data.bots.map((item) => ({ id: item.id, name: item.name }))} busy={busy} onSave={saveBot} onCancel={() => setBot(null)}
-      onTest={() => bot.id ? hookTest(bot.id) : Promise.resolve(null)} onSecret={() => { if (bot.id) hookSecret(bot.id); }} />}
+      onTest={() => bot.id ? hookTest(bot.id) : Promise.resolve(null)} onSecret={() => { if (bot.id) hookSecret(bot.id); }}
+      discord={{ state: data.discord?.state, ...(bot.id ? { channel: data.bots.find((item) => item.id === bot.id)?.discord?.channel ?? null, note: data.bots.find((item) => item.id === bot.id)?.discord?.note ?? null } : {}), test: () => bot.id ? discordTest(bot.id) : Promise.resolve(null) }} />}
     {offer && <SkillOfferEditor name={offer.name} routine={offer.routine} skill={offer.skill} setSkill={(skill) => setOffer({ ...offer, skill })} busy={busy}
       onSave={() => void learn({ action: 'bot-skill-save', botId: offer.botId, routineId: offer.routineId, skill: offer.skill }).then((done) => { if (done) setOffer(null); })}
       onDismiss={() => void learn({ action: 'bot-skill-dismiss', botId: offer.botId, routineId: offer.routineId }).then((done) => { if (done) setOffer(null); })} onCancel={() => setOffer(null)} />}
@@ -159,6 +172,8 @@ export function BotsPanel() {
         <small>{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
         <span className={`ui-badge ${view.state === 'running' ? 'accent' : view.state === 'paused' ? 'neutral' : view.state === 'held' ? 'warning' : 'success'}`}>{STATE[view.state]}</span></div>
       <p className="ui-hint">{view.lastRun ? `Last run ${when(view.lastRun.endedAt ?? view.lastRun.at)}: ${RESULT[view.lastRun.result]}.` : 'No runs yet.'} {view.nextAt ? `Next: ${when(view.nextAt)}.` : ''}</p>
+      {view.discord?.on && <p className="ui-hint">Posts to Discord{view.discord.channel ? ` in #${view.discord.channel}` : ', once its channel is made'}.</p>}
+      {view.discord?.note && <p className="error-message bot-routine-note" role="status">{view.discord.note}</p>}
       {view.handoff && view.handoff.acceptsFrom.length > 0 && <p className="ui-hint">Takes jobs from {view.handoff.acceptsFrom.map((id) => data.bots.find((item) => item.id === id)?.name).filter(Boolean).join(', ')}{view.handoff.paused ? ' (paused)' : ''}.</p>}
       <BotLearningNote view={view} onOpen={() => { if (wizard) return; setBot(botForm(view)); void openLearned(view.id); }} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
       <div className="bot-card-actions">
@@ -235,8 +250,9 @@ export function SkillOfferEditor({ name, routine, skill, setSkill, busy, onSave,
   </form>;
 }
 
-export function BotEditor({ form, setForm, agents, bots = [], busy, onSave, onCancel, onTest = () => Promise.resolve(null), onSecret = () => {} }: { form: BotForm; setForm: (form: BotForm) => void; agents: { id: string; name: string }[]; /** The bots there are, which may hand it work. */ bots?: { id: string; name: string }[]; busy: boolean; onSave: () => void; onCancel: () => void;
-  /** Its saved web address: a test request, and a new secret. */ onTest?: () => Promise<{ ok: boolean; text: string } | null>; onSecret?: () => void }) {
+export function BotEditor({ form, setForm, agents, bots = [], busy, onSave, onCancel, onTest = () => Promise.resolve(null), onSecret = () => {}, discord }: { form: BotForm; setForm: (form: BotForm) => void; agents: { id: string; name: string }[]; /** The bots there are, which may hand it work. */ bots?: { id: string; name: string }[]; busy: boolean; onSave: () => void; onCancel: () => void;
+  /** Its saved web address: a test request, and a new secret. */ onTest?: () => Promise<{ ok: boolean; text: string } | null>; onSecret?: () => void;
+  /** Discord's state, the bot's channel and Trace's note, and Send a test (docs/bots.md, section 18); none: no Discord field (the wizard). */ discord?: { state?: DiscordView['state']; channel?: string | null; note?: string | null; test: () => Promise<{ ok: boolean; text: string } | null> } }) {
   const [problem, setProblem] = useState(''); const [picking, setPicking] = useState<'skill' | 'app' | null>(null);
   // Skills and servers are listed for the bot's project too, and Codex lists its models there.
   const directory = form.folder.kind === 'project' && form.folder.directory.trim() || null;
@@ -287,6 +303,7 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, onSave, onCa
       <small className="ui-hint">Off: this bot uses only the skills and apps you give it here. On: it can also use your Claude.ai connectors (like Gmail or Drive), plugins and skills installed on this computer.{form.engine.engine === 'codex' ? ' For a Codex bot: your ChatGPT apps, its plugins, skills and MCP servers.' : ''}{form.id ? ' Saving a change stops its chat, and any reply in progress; it starts again with the change.' : ''}</small></div>}
     <BotSendField legend="Send results to a web address" value={form.webhook ?? null} onChange={(webhook) => setForm({ ...form, webhook })} saved={hookSaved(form)} busy={busy} onTest={onTest} onSecret={onSecret} />
     <BotHandoffField id={form.id} engine={form.engine.engine} bots={bots} value={form.handoff ?? null} onChange={(handoff) => setForm({ ...form, handoff })} />
+    {discord && <BotDiscordField value={form.discord ?? null} onChange={(value) => setForm({ ...form, discord: value })} state={discord.state} channel={discord.channel ?? null} note={discord.note ?? null} saved={Boolean(form.id) && JSON.stringify(discordOf(form.discord)) === (form.discordWas ?? 'null')} busy={busy} onTest={discord.test} onConnect={() => openSettings('discord')} />}
     {form.engine.engine === 'custom' && <p className="ui-hint">A custom agent takes its instructions only where its definition says how; Hermes Agent gets them with each routine message, not with what you type.</p>}
     <div className="ui-actions"><button className="button primary" disabled={busy || !form.name.trim() || form.folder.kind === 'project' && !form.folder.directory.trim()}>{form.id ? 'Save' : 'Add bot'}</button><button type="button" className="quiet-button" onClick={onCancel}>Cancel</button></div>
   </form>;

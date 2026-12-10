@@ -20,6 +20,7 @@ import { VSCodeCard } from '../VSCodeCard';
 import { EventHooksCard } from '../EventHooksCard';
 import { WorktreeManager } from '../WorktreeManager';
 import { PhoneAccessCard } from '../PhoneAccess';
+import { DiscordCard } from '../DiscordSetup';
 import { OtherComputersCard } from '../OtherComputers';
 import { DeviceSyncCard } from '../DeviceSync';
 import { UpdatesPanel } from '../UpdatesPanel';
@@ -184,6 +185,8 @@ export function SectionContent({ section, page, asked = null }: { section: Setti
   if (section === 'tasks') return <TasksSection />;
   if (section === 'devices') return <DevicesSection />;
   if (section === 'alerts') return <AlertsSection />;
+  // Bots' Discord (docs/bots.md, section 18): one wide card, its steps then where it stands.
+  if (section === 'discord') return <div className="tr-wide"><DiscordCard /></div>;
   if (section === 'appearance') return <AppearanceSection />;
   if (section === 'starting') return <StartingSection />;
   if (section === 'about') return <AboutSection />;

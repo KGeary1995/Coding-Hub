@@ -11,7 +11,7 @@ Instructions for AI coding agents (Codex reads this file; Claude Code reads it t
 - sync between computers
 - a phone web app reached over Tailscale
 
-Trace has no model API client and never touches credentials: the CLIs own sign-in, models, permissions and tools.
+Trace has no model API client and holds one credential of its own, a Discord bot token, encrypted with the OS, never shown, synced or logged; agents' credentials stay the CLIs'. The CLIs own sign-in, models, permissions and tools.
 
 - **Source:** this repository, `KGeary1995/Coding-Hub` (private). The package name is still `ai-coding-hub`.
 - **Downloads and update feed:** `KGeary1995/trace-releases` (public; release files only).

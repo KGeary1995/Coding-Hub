@@ -35,6 +35,11 @@ export function replySummary(reply: string | null | undefined): string {
   return (reply ?? '').split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !LESSON_LINE.test(line) && !NOTIFY_LINE.test(line) && !HANDOFF_LINE.test(line) && !taskSignal(line)).join(' ').replace(/\s+/g, ' ').trim();
 }
 
+/** A reply as a whole answer (Discord's Post whole answers): its lines kept, without the closing block's lines and a task's signal line. */
+export function replyBody(reply: string | null | undefined): string {
+  return (reply ?? '').split(/\r?\n/).filter((line) => { const text = line.trim(); return !LESSON_LINE.test(text) && !NOTIFY_LINE.test(text) && !HANDOFF_LINE.test(text) && !taskSignal(text); }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /** How a run ended, as far as telling the person goes. `denied`: an approval was declined; `blocked`: a task's TASK BLOCKED reason. */
 export interface RunEnd { result: BotRunResult; note: string; reply?: string | null; denied?: boolean; blocked?: string | null }
 /**

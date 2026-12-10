@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type FocusEvent as ReactFocusEvent } from 'react';
-import { Bell, BookOpen, Bot, Check, ChevronDown, CircleUserRound, Database, Info, ListChecks, Plug, Power, RefreshCw, Search, Smartphone, Type, type LucideIcon } from 'lucide-react';
+import { Bell, BookOpen, Bot, Check, ChevronDown, CircleUserRound, Database, Info, ListChecks, MessagesSquare, Plug, Power, RefreshCw, Search, Smartphone, Type, type LucideIcon } from 'lucide-react';
 import { BUILT_IN_ENGINES, ENGINE_TITLE } from '../../../shared/engine-use';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { useAdvanced } from '../../state/simple-mode';
@@ -11,7 +11,7 @@ import { findTools, useToolSearch } from '../../state/tool-search';
 import { savePreferences } from './SettingRows';
 
 /** Each section's mark in the list, and on the menu button that stands for the list in a narrow window. */
-const ICONS: Record<SettingsSectionId, LucideIcon> = { agents: Bot, accounts: CircleUserRound, memory: BookOpen, tools: Plug, tasks: ListChecks, devices: Smartphone, alerts: Bell, appearance: Type, starting: Power, about: RefreshCw, data: Database };
+const ICONS: Record<SettingsSectionId, LucideIcon> = { agents: Bot, accounts: CircleUserRound, memory: BookOpen, tools: Plug, tasks: ListChecks, devices: Smartphone, alerts: Bell, discord: MessagesSquare, appearance: Type, starting: Power, about: RefreshCw, data: Database };
 const sectionOf = (id: SettingsSectionId) => SETTINGS_SECTIONS.find((item) => item.id === id)!;
 /** What the panel beside the section says: the section, or the setting pointed at or focused. */
 type About = { label: string; help: string; applies: string } | null;

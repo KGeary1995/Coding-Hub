@@ -39,7 +39,8 @@ export function remoteBots(data: BotData, agentName: (id: string) => string, lea
   return { pausedAll: data.pausedAll, bots: data.bots.map((bot): RemoteBot => ({ id: bot.id, name: bot.name, title: bot.title, avatar: bot.avatar.kind === 'image' ? { image: bot.avatar.data } : { initial: bot.name.trim().charAt(0).toUpperCase() || '?', color: bot.avatar.color },
     agent: bot.engine.engine === 'custom' ? agentName(bot.engine.agent) : bot.engine.engine === 'claude' ? 'Claude Code' : bot.engine.engine === 'gemini' ? 'Gemini CLI' : 'Codex', state: bot.state, paused: bot.paused, ...(botHasChat(bot.engine.engine) ? {} : { chat: false as const }),
     lastRun: bot.lastRun ? { at: bot.lastRun.endedAt ?? bot.lastRun.at, result: bot.lastRun.result, note: bot.lastRun.note } : null, nextAt: bot.nextAt, chatSessionId: bot.chatSessionId,
-    routines: bot.routines.map((routine) => ({ id: routine.id, name: routine.name, trigger: trigger(routine), paused: routine.paused })), ...learnedOf(bot.id) })) };
+    routines: bot.routines.map((routine) => ({ id: routine.id, name: routine.name, trigger: trigger(routine), paused: routine.paused })), ...learnedOf(bot.id),
+    ...(bot.discord?.on ? { discord: { linked: Boolean(bot.discord.channel), channel: bot.discord.channel } } : {}) })) };
 }
 export const HISTORY_LIMIT = 100;
 /** The desktop's list (already newest first) under the names the person gave conversations there. */

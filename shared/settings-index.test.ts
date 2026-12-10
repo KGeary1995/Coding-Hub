@@ -13,7 +13,7 @@ describe('Find a setting', () => {
     expect(names('startup')).toEqual(['Open Trace when you sign in']);
     expect(names('theme')).toEqual(['Interface scale', 'Information density', 'Higher contrast']);
     expect(names('update')[0]).toBe('Application updates');
-    expect(names('pair')).toEqual(['Phone access']);
+    expect(names('pair')).toEqual(['Phone access', 'Discord']);
     expect(names('crash')).toContain('Application stability & crash diagnostics');
   });
   it('finds every setting of a section by the section\'s name, after the settings named so themselves', () => {

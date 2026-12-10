@@ -75,3 +75,5 @@
 /* A routine's name and trigger keep a readable width: its buttons wrap below them on a narrow card, and a note takes a line of its own. */
 .bot-routines .ui-row-main { flex: 1 1 180px; }
 .bot-routine-note { flex-basis: 100%; }
+/* Discord in a bot's settings (docs/bots.md, section 18): Connect Discord beside its words until Discord is connected. */
+.bot-discord-off { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }

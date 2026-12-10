@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { KeyRound, Replace, Send } from 'lucide-react';
+import { KeyRound, MessagesSquare, Replace, Send } from 'lucide-react';
 import type { BotEngine } from '../../shared/bots';
 import { MAX_WEBHOOK_URL, SEND_POLICIES, SEND_WORDS, SHAPE_WORDS, WEBHOOK_RULE, webhookShape, type SendPolicy } from '../../shared/bot-webhook';
 import { MAX_CHAIN_STEPS, MAX_HANDOFF_INSTRUCTION, NO_HANDOFF, type HandoffSettings, type HandoffTarget } from '../../shared/bot-handoff';
+import type { DiscordBotSettings, DiscordState } from '../../shared/bot-discord';
 
 const TARGETS: Record<HandoffTarget, string> = { chat: 'In its chat', fresh: 'On its own, then reports in its chat' };
 
@@ -67,6 +68,30 @@ export function BotSendField({ legend, value, onChange, saved, fallback, busy, o
     {saved && <div className="bot-pick-actions">
       <button type="button" className="button secondary small" disabled={busy} onClick={() => void onTest().then(setTested)}><Send aria-hidden="true" />Send a test</button>
       <button type="button" className="quiet-button small" disabled={busy} onClick={onSecret}><KeyRound aria-hidden="true" />New secret</button>
+      {tested && <small className={tested.ok ? 'ui-hint' : 'error-message'} role="status">{tested.text}</small>}</div>}
+  </fieldset>;
+}
+
+/**
+ * "Discord" in a bot's settings (docs/bots.md, section 18): Post to Discord, then whether each finished run's whole answer
+ * goes too and whether hand-offs to it are said, its channel once made (or why Trace turned it off), and Send a test.
+ * Until Discord is connected, it says so and offers Connect Discord.
+ */
+export function BotDiscordField({ value, onChange, state, channel, note, saved, busy, onTest, onConnect }: { value: DiscordBotSettings | null; onChange: (value: DiscordBotSettings | null) => void; state?: DiscordState;
+  /** Its channel's name once made, and why Trace turned Post to Discord off. */ channel: string | null; note: string | null; /** Saved as shown (a test goes to its channel). */ saved: boolean; busy: boolean; onTest: () => Promise<{ ok: boolean; text: string } | null>; onConnect: () => void }) {
+  const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null); const connected = state && state !== 'off';
+  const set = (change: Partial<DiscordBotSettings>) => { setTested(null); onChange({ ...(value ?? {}), ...change }); };
+  return <fieldset className="bot-list-field bot-discord"><legend>Discord</legend>
+    {!connected && <p className="ui-hint bot-discord-off">Connect Discord once, and each bot can post its news to a channel of its own in your server. <button type="button" className="button secondary small" onClick={onConnect}><MessagesSquare aria-hidden="true" />Connect Discord</button></p>}
+    <label className="ui-check"><input type="checkbox" checked={Boolean(value)} onChange={(e) => { setTested(null); onChange(e.target.checked ? {} : null); }} />Post to Discord</label>
+    {note && !value && <small className="error-message" role="status">{note}</small>}
+    {value && <>
+      <label className="ui-check"><input type="checkbox" checked={value.full === true} onChange={(e) => set({ full: e.target.checked })} />Also post each finished run’s whole answer</label>
+      <small className="ui-hint bot-discord-stored">Alerts and answers are sent to Discord and stored by Discord, on its servers, so post whole answers only from bots whose work you are happy to keep there.</small>
+      <label className="ui-check"><input type="checkbox" checked={value.handoffs === true} onChange={(e) => set({ handoffs: e.target.checked })} />Say when another bot hands it a job (↪ from …)</label>
+      <small className="ui-hint">{saved && channel ? `It posts in #${channel}. ` : connected ? 'Its channel is made when you save, once an owner is paired. ' : ''}What its routines’ Tell me tells goes there too (Never: nothing). In quiet hours posts are silent rather than held. Mentions never ping anyone, and links show no preview.</small>
+    </>}
+    {saved && value && channel && <div className="bot-pick-actions"><button type="button" className="button secondary small" disabled={busy} onClick={() => void onTest().then(setTested)}><Send aria-hidden="true" />Send a test</button>
       {tested && <small className={tested.ok ? 'ui-hint' : 'error-message'} role="status">{tested.text}</small>}</div>}
   </fieldset>;
 }

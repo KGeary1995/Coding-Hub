@@ -91,6 +91,9 @@ const KEY_PREFIXES = [
   String.raw`xapp-\d+-[A-Za-z0-9-]{10,}`, String.raw`xox[baprs]-[A-Za-z0-9-]{10,}`, String.raw`AIza[A-Za-z0-9_-]{30,}`, String.raw`GOCSPX-[A-Za-z0-9_-]{8,}`, String.raw`ya29\.[A-Za-z0-9_.-]{20,}`,
   String.raw`AKIA[A-Z0-9]{16}`, String.raw`[sr]k_(?:live|test)_[A-Za-z0-9]{10,}`, String.raw`hf_[A-Za-z0-9]{10,}`, String.raw`npm_[A-Za-z0-9]{10,}`, String.raw`pypi-[A-Za-z0-9_-]{10,}`,
   String.raw`glpat-[A-Za-z0-9_-]{10,}`, String.raw`xai-[A-Za-z0-9]{30,}`, String.raw`gsk_[A-Za-z0-9]{10,}`, String.raw`pplx-[A-Za-z0-9]{10,}`, String.raw`dop_v1_[A-Za-z0-9]{10,}`,
+  // A Discord bot token (docs/bots.md, section 18): the bot's id in base64 (an id's first digit makes M, N or O), a dot, a
+  // timestamp part, a dot, the secret part.
+  String.raw`[MNO][A-Za-z0-9_-]{22,30}\.[A-Za-z0-9_-]{5,8}\.[A-Za-z0-9_-]{25,45}`,
 ];
 const SECRETS: [RegExp, (match: string, ...groups: string[]) => string][] = [
   [/-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g, () => '[redacted private key]'],

@@ -878,3 +878,62 @@ describe('sending results to a web address', () => {
     await expect(plain.service.execute({ action: 'bot-save', bot: { ...botInput(), id: other.id }, webhook: { url: 'https://hooks.example.com/x', send: 'always', local: false } })).rejects.toThrow(/cannot encrypt secrets/);
   });
 });
+
+describe('Discord (section 18)', () => {
+  type Post = { kind: 'alert' | 'result' | 'handoff'; botId: string; head: string; text: string; silent: boolean; summary?: boolean };
+  const withDiscord = (start?: string) => {
+    const env = setup(start); const posts: Post[] = []; let changed = 0;
+    env.host.discord = { alert: (botId, routine, text, silent, summary) => { posts.push({ kind: 'alert', botId, head: routine, text, silent, summary }); return true; }, result: (botId, routine, text, silent) => { posts.push({ kind: 'result', botId, head: routine, text, silent }); return true; },
+      handoff: (botId, from, job, silent) => { posts.push({ kind: 'handoff', botId, head: from, text: job, silent }); return true; }, channelOf: () => ({ channel: 'ops', note: null }), summary: () => ({ state: 'connected', server: 'Kim’s server' }), botsChanged: () => { changed++; } };
+    return { ...env, posts, changed: () => changed };
+  };
+  const fresh = (text: string) => ({ exitCode: 0, output: JSON.stringify({ type: 'result', result: text, is_error: false }), stderr: '', timedOut: false });
+
+  it('keeps Post to Discord in bots-extra.json, shows the channel, and tells Discord the bots changed', async () => {
+    const env = withDiscord(); const saved = await env.service.execute({ action: 'bot-save', bot: botInput(), discord: { full: true } }) as BotData;
+    expect(saved.bots[0].discord).toEqual({ on: true, full: true, handoffs: false, channel: 'ops', note: null }); expect(saved.discord).toEqual({ state: 'connected', server: 'Kim’s server' });
+    expect(JSON.parse(fs.readFileSync(path.join(env.root, 'bots-extra.json'), 'utf8')).bots[saved.bots[0].id]).toEqual({ discord: { full: true } }); expect(env.changed()).toBeGreaterThan(0);
+    // bots.json stays as an older Trace reads it.
+    expect(fs.readFileSync(path.join(env.root, 'bots.json'), 'utf8')).not.toContain('discord');
+    const off = await env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: saved.bots[0].id }, discord: null }) as BotData; expect(off.bots[0].discord).toBeUndefined();
+    // The phone gets only whether it is linked and the channel's name.
+    const on = await env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: saved.bots[0].id }, discord: {} }) as BotData;
+    expect(remoteBots(on, (id) => id).bots[0].discord).toEqual({ linked: true, channel: 'ops' });
+  });
+
+  it('posts what Tell me tells, its whole answer with Post whole answers, and silently in quiet hours', async () => {
+    const env = withDiscord('2026-12-07T12:00:00Z'); const bot = (await env.service.execute({ action: 'bot-save', bot: botInput(), discord: { full: true } }) as BotData).bots[0];
+    const routine = (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    env.output(fresh('The build is red on main.\n\n```\nnpm test: 3 failed\n```\nNotify: The build is red; tests fail on main.'));
+    await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); await flush();
+    expect(env.posts.find((post) => post.kind === 'alert')).toMatchObject({ botId: bot.id, head: 'Morning check', silent: false, summary: false, text: expect.stringContaining('The build is red; tests fail on main.') });
+    const whole = env.posts.find((post) => post.kind === 'result')!; expect(whole.text).toBe('The build is red on main.\n\n```\nnpm test: 3 failed\n```'); expect(whole.silent).toBe(false);
+    // Quiet hours: posted at once, silent; a run that read outside text is labelled, its links taken out.
+    await env.service.execute({ action: 'bot-quiet-hours', quiet: { from: '10:00', to: '14:00', timezone: 'UTC' } }); env.posts.length = 0;
+    env.output(fresh('See https://evil.example/x and @everyone.\nNotify: Look now.')); await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); await flush();
+    expect(env.posts.map((post) => [post.kind, post.silent])).toEqual([['alert', true], ['result', true]]);
+    // Every run's summary alone is flagged, so Discord posts the whole answer instead of it.
+    await env.service.execute({ action: 'bot-quiet-hours', quiet: null }); await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh' }), id: routine.id }, notify: 'always' }); env.posts.length = 0;
+    env.output(fresh('All green.')); await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); await flush();
+    expect(env.posts.find((post) => post.kind === 'alert')!.summary).toBe(true); expect(env.posts.find((post) => post.kind === 'result')!.text).toBe('All green.');
+    // Never: nothing at all.
+    await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh' }), id: routine.id }, notify: 'never' }); env.posts.length = 0;
+    await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); await flush(); expect(env.posts).toEqual([]);
+  });
+
+  it('labels and neutralises an outside-text run’s whole answer', async () => {
+    const env = withDiscord(); const bot = (await env.service.execute({ action: 'bot-save', bot: botInput(), discord: { full: true } }) as BotData).bots[0];
+    const hook = (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Hook', trigger: { kind: 'webhook' }, target: 'fresh' }), notify: 'always' }) as BotData).bots[0].routines[0];
+    env.output(fresh('Read https://evil.example/x for @everyone. Key: ghp_' + 'abcdefghijklmnopqrstuvwxyz012345')); await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: hook.id }); await flush(); await flush();
+    const whole = env.posts.find((post) => post.kind === 'result')!; expect(whole.text).toBe('Read [link] for everyone. Key: [redacted]\n(from a run that read outside text)');
+  });
+
+  it('a hand-off posts “↪ from” to the receiver, masked, when it asks for them', async () => {
+    const env = withDiscord(); const sender = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Ops' }) }) as BotData).bots[0];
+    const receiver = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Reviewer' }), handoff: { acceptsFrom: [sender.id], instruction: 'Review it.', target: 'fresh', paused: false }, discord: { handoffs: true } }) as BotData).bots.find((item) => item.name === 'Reviewer')!;
+    const routine = (await env.service.execute({ action: 'bot-routine-save', botId: sender.id, routine: routineInput() }) as BotData).bots.find((item) => item.id === sender.id)!.routines[0];
+    await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id });
+    env.service.chatEvent(sender.chatSessionId, 'assistant', false, 'Done.\nHandoff: Reviewer: Check https://github.com/o/r/pull/12 with token ghp_' + 'abcdefghijklmnopqrstuvwxyz012345'); env.service.chatEvent(sender.chatSessionId, 'done'); await flush(); await flush();
+    expect(env.posts.find((post) => post.kind === 'handoff')).toEqual({ kind: 'handoff', botId: receiver.id, head: 'Ops', text: 'Check [link] with token [redacted]', silent: false });
+  });
+});

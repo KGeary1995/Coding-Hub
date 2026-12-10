@@ -199,3 +199,25 @@ describe('the Bots page', () => {
     expect(botSave({ ...botForm(view), webhook: { ...hook, local: true } })).toMatchObject({ webhook: { local: true } });
   });
 });
+
+describe('Discord in a bot’s settings (section 18)', () => {
+  const bot = '11111111-1111-4111-8111-111111111111';
+  it('sends Post to Discord only when it changed, as the choices that are on', () => {
+    const off = botForm({ ...NEW_BOT(), id: bot, routines: [] } as unknown as BotView); expect(botSave(off)).not.toHaveProperty('discord');
+    expect(botSave({ ...off, discord: {} })).toMatchObject({ discord: {} }); expect(botSave({ ...off, discord: { full: true, handoffs: false } })).toMatchObject({ discord: { full: true } });
+    const on = botForm({ ...NEW_BOT(), id: bot, routines: [], discord: { on: true, full: true, handoffs: false, channel: 'ops', note: null } } as unknown as BotView);
+    expect(on.discord).toEqual({ full: true }); expect(botSave(on)).not.toHaveProperty('discord'); expect(botSave({ ...on, discord: null })).toMatchObject({ discord: null });
+    // Turned off by Trace (its channel was deleted): off, with the note shown.
+    expect(botForm({ ...NEW_BOT(), id: bot, routines: [], discord: { on: false, full: false, handoffs: false, channel: null, note: 'Its channel #ops was deleted.' } } as unknown as BotView).discord).toBeNull();
+  });
+
+  it('offers Connect Discord until it is connected, then the choices, the channel and Send a test', () => {
+    const editor = (discord: Parameters<typeof BotEditor>[0]['discord'], form = { ...NEW_BOT(), id: bot, name: 'Ops' }) => renderToStaticMarkup(<BotEditor form={form} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} discord={discord} />);
+    const off = editor({ state: 'off', test: async () => null }); expect(off).toContain('Connect Discord'); expect(off).toContain('Post to Discord'); expect(off).not.toContain('whole answer');
+    const on = editor({ state: 'connected', channel: 'ops', note: null, test: async () => null }, { ...NEW_BOT(), id: bot, name: 'Ops', discord: { full: true }, discordWas: JSON.stringify({ full: true }) } as never);
+    expect(on).not.toContain('Connect Discord'); expect(on).toContain('It posts in #ops.'); expect(on).toContain('sent to Discord and stored by Discord'); expect(on).toContain('Send a test'); expect(on).toMatch(/checked=""[^>]*\/>Also post each finished run’s whole answer/);
+    const noted = editor({ state: 'connected', channel: null, note: 'Its channel #ops was deleted in Discord, so Post to Discord was turned off.', test: async () => null }); expect(noted).toContain('was deleted in Discord');
+    // The New bot wizard's editor has no Discord field.
+    expect(renderToStaticMarkup(<BotEditor form={NEW_BOT()} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />)).not.toContain('Post to Discord');
+  });
+});
