@@ -158,7 +158,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // Tools' items are searched too (a skill or server whose name or description says "theme" may list Tools as well).
     const matched = await page.locator('#settings-sections .tr-settings-name').allTextContents(); assert.ok(matched.includes('Appearance and keyboard') && matched.every((name) => ['Appearance and keyboard', 'Tools'].includes(name)), matched.join(', '));
     assert.equal(await page.locator('#settings-sections .tr-settings-link').filter({ hasText: 'Appearance and keyboard' }).locator('.ui-count').textContent(), '3'); await page.locator('.tr-hit').first().waitFor();
-    await page.keyboard.press('Escape'); assert.equal(await find.inputValue(), ''); assert.equal(await page.locator('#settings-sections .tr-settings-name').count(), 11);
+    await page.keyboard.press('Escape'); assert.equal(await find.inputValue(), ''); assert.equal(await page.locator('#settings-sections .tr-settings-name').count(), 12);
     await find.fill('connectors'); await page.locator('#settings-section-title').filter({ hasText: /^Tools$/ }).waitFor();
     await find.fill('crash diagnostics'); await page.locator('#settings-section-title').filter({ hasText: /^Updates and support$/ }).waitFor(); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
     await page.getByLabel('Application lifecycle report', { exact: true }).waitFor(); await find.fill('');
