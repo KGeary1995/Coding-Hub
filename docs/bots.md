@@ -1480,16 +1480,37 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
 
 ### 19.1 An owner's message becomes a turn
 
-- **Whose:** only a MESSAGE_CREATE in the locked server, in a bot's channel, from a paired owner. Bots, webhooks
-  (`webhook_id`), Trace's own bot, direct messages and other people are never acted on (others are counted as before).
+- **Whose:** only a MESSAGE_CREATE of type 0 (DEFAULT) or 19 (REPLY), live or read at a catch-up, in the locked server, in
+  a bot's channel, from a paired owner; that is checked before any pairing code is looked for, so an owner's six digits in
+  a bot's channel go to the bot. Bots, webhooks (`webhook_id`), Trace's own bot, direct messages, joins, pins and other
+  people are never acted on (others are counted as before). While the bot, or every bot, is paused, a message is not sent:
+  "Bots are paused; send resume all." (or "<bot> is paused; send resume.").
 - **The turn:** sent through the same path as a routine's chat run (`BotHost.deliver` → the window's `bot-run`, which
   opens the chat when needed and holds while the person writes in it, it replies or waits on an approval), with
   `[Discord · <owner name>]` as its first line (the name loses brackets and line breaks) and, when read at a reconnect,
-  ` (sent while Trace was closed)` after it. `botPrompt` tells the bot a `[Discord` message is the person writing from
+  ` (sent while Trace was away)` after it (closed, asleep or offline). `botPrompt` tells the bot a `[Discord` message is the person writing from
   Discord: answer briefly, in plain text. The owner's words are the person's own, so they are not fenced.
 - **The cap:** `PtyManager.capTurn` with that first line as the marker, at the bot's **Discord level**: Ask unless its
   settings say Allow edits and its chat's own level is at least Allow edits (`discordLevel`); `BotService.discordTurn` lowers
   anything above Allow edits, or above the bot's level, again. Never Full access, whatever the bot's level.
+- **What each level does unasked** (the owner's rule: from Discord a bot may edit files and must ask before commands). At
+  **Ask** it asks before editing files or running commands; read-only commands run without asking, as in Claude's default
+  mode. At **Allow edits** it edits files, and Claude Code's own accept-edits file commands inside its folder (mkdir, touch,
+  rm, rmdir, mv, cp, sed) run without asking, as file edits; it asks before any other command, and read-only commands run
+  without asking. The same words are in `DISCORD_LEVEL_WORDS` (shared/bot-discord.ts), which `help` and the bot's settings show.
+- **Ask is Claude's default mode.** Claude's Ask is otherwise the mode the person's own settings start it in (`ownMode`,
+  claude-stream.ts), which may be acceptEdits or bypassPermissions. A Discord turn's cap is strict (`capTurn(…, strict)`):
+  while it holds, Ask sends `set_permission_mode` `default` explicitly (`ClaudeStream.strictAsk`; nothing is sent when the
+  own mode is default already), and the person's mode comes back when the cap ends. A chat that cannot (not a Claude chat)
+  refuses the message ("This chat cannot be made to ask …"). Claude refusing the change stops that turn (`interrupt`) with
+  `STRICT_REFUSED`, and the owner is told in Discord. The change is sent just before the message, so Claude takes it first.
+- **No safe commands while Talk is on.** A Claude Code bot's chat starts without Trace's safe-command allow rules (npm
+  test, builds and the like: `safeActionRules`, which Allow edits otherwise adds) whenever its Talk to this bot from
+  Discord is on (`claudeSafeRules`, main.ts). The chat is shared by its routines and the person's own messages, so the whole
+  chat goes without them while Talk is on; the switch is part of `launchStamp`, so changing it restarts the chat. The
+  person's own allow rules in `~/.claude/settings.json` and the project's settings still apply: checked, `claudeOwnSettings`
+  / `withClaudeOwn` (isolate.ts) turn off connectors, synced skills and plugins, plugins and skills, and drop no permission
+  rule (isolate.test.ts). The bot's settings say so.
 - **Only Claude Code bots.** Checked in `codex-stream.ts`: Codex's Ask "keeps what Codex started with", the approval policy
   and sandbox of the person's own Codex settings, which may be `never` and full access; and its Allow edits is
   `on-request` with `workspace-write`, which runs commands in the sandbox without asking. A custom agent's levels are the
@@ -1498,7 +1519,9 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   Discord turns was not chosen: how Codex's `untrusted` treats file edits was not verified.
 - **Not a run:** it does not count toward `runsPerDay` and makes no run record. At most **60 a day per bot** (this
   computer's day, `discord.json` `today.turns`); past that, Trace says so and sends nothing.
-- **One at a time per bot:** up to 5 messages wait. While one of its routines runs or is being started (`busy`) or the
+- **One at a time per bot:** up to 5 messages wait; the queue and the day's limit are checked before any picture is
+  downloaded, and a message turned away is said once, the rest summed up in one reply when the queue drains. While one of
+  its routines runs or is being started, or Trace holds every run (an update installing, a backup) (`busy`), or the
   window holds it (`held`), Trace answers once "Busy with a routine; I'll answer after." (or "Busy in Trace right now"),
   tries again every 30 seconds, and after 30 minutes says it was not sent. A routine due meanwhile is held by the window
   (the chat is replying), as for any chat turn.
@@ -1516,24 +1539,38 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
 
 Read by Trace, no agent call, when the whole message is one (a leading `/` or `!` allowed, any case): `help`, `status`
 (state, last and next run, and the day's messages), `pause` / `resume` (this bot, `bot-pause`), `resume all`, `stop`,
-`run` (lists the routines) and `run <routine>` with a routine's exact name (the Run now path, at the routine's own level).
-"run the tests please" is a message to the bot unless a routine has that name. **`stop`** is Pause all (queued runs
+`run` (lists the routines) and `run <routine>` with a routine's exact name (the Run now path, at the routine's own level;
+a bot whose routines run with Full access is refused: "That routine runs with Full access; run it from Trace",
+`BotService.discordRun`). "run the tests please" is a message to the bot unless a routine has that name. A command's
+error is posted only when it is Trace's own sentence (a HubError); anything else is "something went wrong in Trace", so a
+path or a program's words never reach Discord. **`stop`** runs at once, outside the channel's order (a message ahead of it
+may wait minutes for its chat), and is Pause all (queued runs
 dropped, the runner's table resent paused), and then what Pause all alone lets finish is stopped too: each fresh run Trace
 started, the reply under way in every bot's chat (`interruptTurn`, only when one is), every message waiting to go to a
-bot, and every approval posted in Discord, answered No. The runner's runs going while Trace was away finish. `resume all`
-undoes it. Commands work while Talk is off, and for every agent.
+bot, and every approval posted in Discord, answered No. A desktop notice and a line in every bot's chat say "Stopped from
+Discord by <owner>". The runner's runs going while Trace was away finish. `resume all` undoes it. A `run` or `stop` read at
+a catch-up and sent more than 10 minutes earlier (its `timestamp`, else its snowflake's time) is not done, and the reply
+says so; other late messages and commands are answered. Commands work while Talk is off, and for every agent.
 
 ### 19.3 Approvals as buttons
 
-- **Which:** a `permission` event of a bot's chat whose bot posts to Discord, during a turn from Discord in it or while a
-  routine's (or a hand-off job's) chat run is in it (`routineIn`). Never the person's own turns in Trace.
-- **The message:** `**<bot>** wants to:` and `<tool>: <description>` in a code block (masked, at most 1,500 characters,
-  its backtick fences broken), "Answer within N minutes, or it counts as No.", and an action row: **Yes** (success),
-  **No** (danger) and, when the request allows it, **Yes, and allow edits for this chat** (secondary). An AskUserQuestion
-  with one single-choice question of up to 5 options: one button per option (its label, at most 80 characters); any other
+- **Which:** a `permission` event of a bot's chat whose bot talks from Discord (Post to Discord on and Talk not off), during
+  a turn from Discord in it or while a routine's (or a hand-off job's) chat run is in it (`routineIn`). Never the person's
+  own turns in Trace.
+- **The message:** `**<bot>** wants to use **<tool>**:` and the request itself in a code block: `toolSummary` (a Bash
+  request's whole command, a file's path, a search), masked, its backtick fences broken, with the description under it
+  (Claude's Bash requests often have none). One over 1,500 characters is not shown cut: the message says it is too long
+  and to answer in Trace, with no buttons (nobody approves what they cannot read). Then "Answer within N minutes, or it
+  counts as No.", and an action row: **Yes** (success), **No** (danger) and, when the request allows it and the bot's chat
+  may edit (not a bot at Ask), **Yes, and allow edits for this chat** (secondary). An AskUserQuestion with one
+  single-choice question of up to 5 options, each with a label: one button per option (at most 80 characters); any other
   question: "Answer in Trace", no buttons and no timer.
 - **custom_id:** `ap:<32 hex: 128 random bits>:<y|n|e|0-4>`, mapped in memory to the bot, chat, run, request, channel
-  and message. A restart forgets them; their approvals still wait in Trace.
+  and message; only the choices its message offered count (y, n or e on an approval, an option's number on a question).
+  The interaction token must look like one (`INTERACTION_TOKEN`) before it goes in a path. A restart forgets the mapping;
+  the approval messages still showing buttons are kept in `discord.json` `pending` (channel, message, text; at most 50),
+  and at the first connection after a restart each is edited to "Trace restarted: answer in Trace." with its buttons
+  removed. Their approvals still wait in Trace.
 - **A press** (INTERACTION_CREATE, type 3): from someone not an owner now, or outside the locked server, answered
   ephemeral (type 4, flag 64) "Only the owner can answer."; an unknown or used nonce, "This was answered already, or it
   waited too long.". An owner's press is used up at once, answered through `PtyManager.chatRemote` (as a phone's answer,
@@ -1550,14 +1587,20 @@ undoes it. Commands work while Talk is off, and for every agent.
 
 ### 19.4 Catching up
 
-At each READY (a new session; a resume replays missed events itself), each talking bot's channel is read with `GET
-/channels/{id}/messages?after=<newest owner message taken>&limit=100` (`discord.json` `seen`, set as each owner message is
-taken, before acting), oldest first, through the same owner checks, each answered with "(sent while Trace was closed)". A
-channel with nothing taken yet only notes its newest message, so history from before this release is never answered; at
-most 100 messages per channel are read. Each channel's messages are taken one at a time in order (a lane), so a live
+At each READY (a new session, after a restart, sleep or a lost connection; a resume replays missed events itself), each
+talking bot's channel is read with `GET /channels/{id}/messages?after=<newest message taken>&limit=100` (`discord.json`
+`seen`), page after page until one has fewer than 100 (20 pages at most). Through the same checks as a live message
+(type 0 or 19, an owner's), the newest 20 owner messages are taken, oldest first, each marked "(sent while Trace was
+away)"; how many older ones were not answered is said once. Then `seen` moves past everything read, so nothing is read
+twice. A channel with nothing taken yet only notes its newest message, so history from before this release is never answered. Each channel's messages are taken one at a time in order (a lane), so a live
 message during the catch-up comes after it and none is taken twice.
 
 ### 19.5 Settings
+
+**Existing users:** a Trace that already had a bot posting to Discord when it updated (`discord.json` with channels and no
+`talkNotice`) shows a notice once in Settings → Discord: talking is on for every bot that posts, those chats now ask before
+the safe commands, and how to keep a bot one way; **Got it** (`discord-talk-notice`) marks it seen. Connecting afresh marks
+it seen at once. Talk on by default stays: the owner chose it, and approvals go to Discord only while it is on.
 
 `bots-extra.json` `bots.<id>.discord` gains `talk: false` (Talk off), `level: 'edits'` and `minutes` (only what differs
 from on, Ask and 15 is kept; `level` cannot be `full`: the schema has only `ask` and `edits`). A bot's settings show
@@ -1581,7 +1624,9 @@ over the Gateway. An older Trace drops the new keys (a later Trace's keys are dr
 - Get Channel Messages (`after`, `limit` 1 to 100, newest first, needs Read Message History), Edit Message (the author
   may edit content and components), attachments' `url`, `size`, `content_type`, IS_COMPONENTS_V2 forbidding content:
   `https://docs.discord.com/developers/resources/message`.
-- The CDN host `cdn.discordapp.com`, attachment URLs signed and expiring: `https://docs.discord.com/developers/reference`.
+- The CDN host `cdn.discordapp.com`, attachment URLs signed and expiring, a snowflake's time `(id >> 22) + 1420070400000`:
+  `https://docs.discord.com/developers/reference`. Message types DEFAULT 0 and REPLY 19, and a message's `timestamp`:
+  `https://docs.discord.com/developers/resources/message`.
 - **Not stated** in those pages, so to check live: that PATCH with `components: []` removes the buttons (the page says
   parameters are optional and nullable); that attachments are served from `media.discordapp.net` as well as the CDN (only
   stickers are documented there; Trace allows both); whether the CDN redirects (Trace follows no redirect, so a picture
@@ -1596,7 +1641,15 @@ files; a Codex bot refused, its commands working; every command; Yes, No, Allow 
 ephemeral refusal; answered in Trace; no answer counting as No; question buttons, and Answer in Trace past 5; a routine's
 approvals posted and the person's own not; catch-up after a restart, late, once), `service.test.ts` (the settings kept in
 `bots-extra.json` only when they differ, Full access refused; `discordTurn` never above Allow edits or the bot's level, not
-a run, busy during a routine, Codex refused; `stopAll` and `discordStatus`), `shared/bot-discord.test.ts` (commands,
+a run, busy during a routine or while Trace holds runs, Codex refused; `stopAll` naming who, `discordStatus`; `run` of a
+Full access routine refused; Talk restarting the chat), `talk.test.ts`'s release-review block (the command shown with no
+description, masked, too long left to Trace; no Allow edits button at Ask; a digit on a Yes/No approval and a bad token
+refused; an empty option label; approvals only while Talk is on; message types; six digits to the bot, not pairing; stop
+at once with its notice; paused bots; the queue before pictures and one summary; catch-up paging, the newest 20, the skipped
+said, `seen` past all; old run and stop refused; stale approvals edited after a restart; Claude refusing to ask; the
+one-time notice), `claude-stream.test.ts` (strictAsk: default sent, restored, a refusal interrupting), `pty-manager.test.ts`
+(a strict cap's strictAsk on and off), `isolate.test.ts` (no permission rule dropped), `shared/safe-actions.test.ts`
+(`claudeSafeRules`), `shared/bot-discord.test.ts` (commands,
 levels, markers, picture types and hosts, snowflakes), `rest.test.ts` (one route for every interaction callback, no token
 kept), `BotsPanel.test.tsx` (the new fields).
 
