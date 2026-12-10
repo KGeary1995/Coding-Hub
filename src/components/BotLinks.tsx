@@ -3,7 +3,7 @@ import { KeyRound, MessagesSquare, Replace, Send } from 'lucide-react';
 import type { BotEngine, BotLevel } from '../../shared/bots';
 import { MAX_WEBHOOK_URL, SEND_POLICIES, SEND_WORDS, SHAPE_WORDS, WEBHOOK_RULE, webhookShape, type SendPolicy } from '../../shared/bot-webhook';
 import { MAX_CHAIN_STEPS, MAX_HANDOFF_INSTRUCTION, NO_HANDOFF, type HandoffSettings, type HandoffTarget } from '../../shared/bot-handoff';
-import { APPROVAL_MAX, APPROVAL_MIN, APPROVAL_MINUTES, type DiscordBotSettings, type DiscordState } from '../../shared/bot-discord';
+import { APPROVAL_MAX, APPROVAL_MIN, APPROVAL_MINUTES, DISCORD_LEVEL_WORDS, type DiscordBotSettings, type DiscordState } from '../../shared/bot-discord';
 
 const TARGETS: Record<HandoffTarget, string> = { chat: 'In its chat', fresh: 'On its own, then reports in its chat' };
 
@@ -101,7 +101,8 @@ export function BotDiscordField({ value, onChange, state, channel, note, saved, 
           <label className="ui-field">From Discord it may<select aria-label="Discord level" value={editsAllowed && value.level === 'edits' ? 'edits' : 'ask'} onChange={(e) => set({ level: e.target.value === 'edits' ? 'edits' : 'ask' })}><option value="ask">Ask before edits and commands</option><option value="edits" disabled={!editsAllowed}>Edit files, ask before commands</option></select></label>
           <label className="ui-field">An approval waits (minutes)<input type="number" aria-label="Discord approval wait" min={APPROVAL_MIN} max={APPROVAL_MAX} value={value.minutes ?? APPROVAL_MINUTES} onChange={(e) => set({ minutes: Math.round(Number(e.target.value)) || APPROVAL_MIN })} onBlur={() => set({ minutes: Math.min(APPROVAL_MAX, Math.max(APPROVAL_MIN, value.minutes ?? APPROVAL_MINUTES)) })} /></label>
         </div>
-        <small className="ui-hint">Write in its channel and it answers there. Its approvals come as Yes and No buttons, also for routines that run in its chat; one nobody answers in time counts as No. Never Full access from Discord{editsAllowed ? '' : ', and Ask while its chat may only ask'}. Send help there for commands.</small>
+        <small className="ui-hint">{DISCORD_LEVEL_WORDS[editsAllowed && value.level === 'edits' ? 'edits' : 'ask']}. Never Full access from Discord{editsAllowed ? '' : ', and Ask while its chat may only ask'}.</small>
+        <small className="ui-hint">While this is on, its whole chat (routines and your own messages in Trace too) runs without Trace’s safe commands, so npm test, builds and the like ask first. Your own allow rules in Claude Code’s settings still apply. Write in its channel and it answers there; its approvals come as Yes and No buttons, also for routines that run in its chat, and one nobody answers in time counts as No. Send help there for commands.</small>
       </>}
     </>}
     {saved && value && channel && <div className="bot-pick-actions"><button type="button" className="button secondary small" disabled={busy} onClick={() => void onTest().then(setTested)}><Send aria-hidden="true" />Send a test</button>

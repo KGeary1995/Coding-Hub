@@ -261,8 +261,8 @@
 
 /* Discord (docs/bots.md, section 18): its steps and pairing code take the phone card's look; the token box, the owners and
    the bots' channels are laid out here. A Try again sits at the end of its banner, under the words when it is narrow. */
-.discord-card .discord-problem { flex-wrap: wrap; align-items: center; }
-.discord-card .discord-problem > span { flex: 1 1 280px; }
+.discord-card :is(.discord-problem, .discord-talk-notice) { flex-wrap: wrap; align-items: center; }
+.discord-card :is(.discord-problem, .discord-talk-notice) > span { flex: 1 1 280px; }
 .discord-token { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .discord-token input { flex: 1 1 260px; max-width: 460px; min-width: 0; font-family: var(--tr-font-mono); }
 .discord-token input::placeholder { font-family: var(--tr-font-ui); }
