@@ -15,6 +15,8 @@ export const CHAT_ARGS = ['-p', '--input-format', 'stream-json', '--output-forma
 
 /** How long a held `done` waits, once the last background subagent has ended, for the result that would end the turn. */
 const HELD_DONE_MS = 15000;
+/** How long Stop waits for the result Claude ends a stopped turn with. With no turn running none comes (a reply held open by a lost message), so Stop ends it itself. */
+const STOP_DONE_MS = 3000;
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 /** Claude's suggestion to accept edits from now on: what offers "Allow edits". */
 const acceptsEdits = (item: unknown) => (item as { mode?: unknown } | null)?.mode === 'acceptEdits';
@@ -157,10 +159,29 @@ export class ClaudeStream implements ChatStream {
   private echoes = false;
   /** A message sent and not yet taken in, from a Claude known to echo them. */
   private queued() { return this.echoes && this.waiting.size > 0; }
+  /**
+   * The watch for a message that will never be echoed, set by a result (not a notification's) that left one waiting. One
+   * taken in mid-turn (Claude Code 2.1.339, absorbed_mid_turn, 2026-12-10) left no sign Trace read, and every later reply
+   * stayed "working". If Claude shows no sign of work and nothing is sent for HELD_DONE_MS, it is not coming: the turn
+   * ends. A message sent as a reply ends is started (command_lifecycle) and echoed within a second, which stops the watch.
+   */
+  private lost: unknown = null;
+  /** `stop`: Stop's own watch, which Claude's work does not stop and an open approval does not hold: Stop always ends the reply. */
+  private watch(end: { isError: boolean; error: string | null } | null, stop = false) {
+    this.timers.clear(this.lost); this.stopping = !!end && stop;
+    this.lost = end ? this.timers.set(() => { this.lost = null; this.stopping = false; if (this.pending.size && !stop) this.watch(end); else { this.finish(end.isError, end.error); this.stopEnded = stop; } }, stop ? STOP_DONE_MS : HELD_DONE_MS) : null;
+  }
+  /** Whether the watch is Stop's; whether Stop ended the reply itself, so a result that still comes for it ends nothing more. */
+  private stopping = false; private stopEnded = false;
+  /** Ends Trace's reply: nothing is owed or waiting any more. */
+  private finish(isError: boolean, error: string | null) {
+    this.stopped = false; this.stopNotice = false; this.release(false); this.watch(null); this.owed = 0; this.waiting.clear();
+    this.emit({ type: 'done', isError, error, ...this.stillOpen() });
+  }
   /** Claude Code takes /compact as a message in this mode too (seen with 2.1.332: a compact_boundary, then its result). */
   compact() { this.send('/compact', []); }
   send(message: string, images: ChatImage[]) {
-    this.stopNotice ||= this.stopped; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
+    this.watch(null); this.stopEnded = false; this.stopNotice ||= this.stopped; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
     const content = [...images.map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.line({ type: 'user', uuid, message: { role: 'user', content } });
   }
@@ -176,10 +197,13 @@ export class ClaudeStream implements ChatStream {
     const chosen = allow ? answersOf(answers) : undefined; this.emit({ type: 'permission-done', requestId, ...(chosen ? { answers: chosen } : {}) });
     return true;
   }
-  /** Stop while a turn's end is held for a background subagent ends the turn now: Claude may send no further result. */
-  interrupt() { this.stopped = true; this.control({ subtype: 'interrupt' }); this.release(true); }
+  /**
+   * Stop while a turn's end is held for a background subagent ends the turn now: Claude may send no further result. A reply
+   * still owed otherwise ends with Claude's result, or after STOP_DONE_MS without one (no turn was running to stop).
+   */
+  interrupt() { this.stopped = true; this.control({ subtype: 'interrupt' }); this.release(true); if (this.owed > 0) this.watch({ isError: true, error: 'Stopped.' }, true); }
   /** Requests still waiting when the run ends are closed in the window. */
-  close() { this.release(false); this.owed = 0; this.waiting.clear(); for (const requestId of this.pending.keys()) this.emit({ type: 'permission-done', requestId }); this.pending.clear(); }
+  close() { this.release(false); this.watch(null); this.owed = 0; this.waiting.clear(); for (const requestId of this.pending.keys()) this.emit({ type: 'permission-done', requestId }); this.pending.clear(); }
 
   /** Output from Claude: complete lines are parsed, a partial line waits for the rest. */
   push(data: string) { readLines(this.lines, data, 'Claude Code', this.emit, (message) => this.read(message)); }
@@ -189,6 +213,8 @@ export class ClaudeStream implements ChatStream {
 
   private read(message: Record<string, unknown>) {
     const type = message.type;
+    // Claude at work (a turn going on, or one starting for a waiting message): a result that turn sends watches again.
+    if (this.lost && !this.stopping && (type === 'assistant' || type === 'stream_event' || type === 'user' || type === 'control_request')) this.watch(null);
     // A subagent's messages carry its Agent call's id (the main agent's carry null): not the agent's own words, but its
     // subagent's steps, shown under that call's card. The Agent call and its result are the main agent's.
     if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) { this.subagent(text(message.parent_tool_use_id), message); return; }
@@ -211,6 +237,9 @@ export class ClaudeStream implements ChatStream {
       if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
     // The whole list again once it changed (2.1.339: an MCP server's prompts arriving after the start).
     if (type === 'system' && message.subtype === 'commands_changed') { this.commands(message.commands); return; }
+    // 2.1.339 says where each message is (`command_uuid`; state queued, started, completed). Started, it is taken in, as
+    // its echo says; started, a turn begins for it too, so a lost message's watch stops. Queued is not taken in yet.
+    if (type === 'command_lifecycle') { if (message.state === 'started' || message.state === 'completed') this.waiting.delete(text(message.command_uuid)); if (message.state === 'started' && !this.stopping) this.watch(null); return; }
     if (type === 'system' && message.subtype === 'background_tasks_changed') {
       // Only subagents hold a turn open: a background shell command may run for ever.
       this.agents = (Array.isArray(message.tasks) ? message.tasks as { task_type?: unknown }[] : []).filter((task) => task?.task_type === 'local_agent').length;
@@ -287,11 +316,16 @@ export class ClaudeStream implements ChatStream {
       const own = usage[this.model] ?? (Object.keys(usage).length === 1 ? Object.values(usage)[0] : undefined);
       if (own && typeof own.contextWindow === 'number' && own.contextWindow > 0) this.emit({ type: 'context-window', size: own.contextWindow });
       const isError = message.is_error === true || (typeof message.subtype === 'string' && message.subtype.startsWith('error'));
+      // The messages this result answered (2.1.339 lists them) were taken in, echoed or not.
+      if (Array.isArray(message.user_message_uuids)) for (const uuid of message.user_message_uuids) this.waiting.delete(text(uuid));
+      const notified = (message.origin as { kind?: unknown } | undefined)?.kind === 'task-notification';
       // A Stop or an error ends the turn at once. Otherwise a result while a background subagent runs is held until a later
       // one, and a result of a turn Claude started itself (a subagent's notification) ends no turn of Trace's.
+      // The result of a turn Stop already ended (it came late): nothing more ends, the display is told it settled.
+      if (this.stopEnded && this.owed === 0) { this.stopEnded = false; this.stopped = false; this.stopNotice = false; this.emit({ type: 'settled', ...this.stillOpen() }); return; }
       if (!isError && !this.stopped) {
         if (this.agents > 0) { this.held = true; return; }
-        if ((message.origin as { kind?: unknown } | undefined)?.kind === 'task-notification' && !this.held) {
+        if (notified && !this.held) {
           // It still wrote a reply, which the conversation shows as being written until it is told the reply ended:
           // dropped whole, "Claude Code is working" stayed on under a Round Table's "Your turn" (seen 2026-11-22, after
           // background commands reported back). With a reply of Trace's still owed, that reply's own end says so.
@@ -299,10 +333,11 @@ export class ClaudeStream implements ChatStream {
           return;
         }
       }
-      // A message Claude has not taken in yet starts the next reply: the reply goes on (after Stop too, and the thread says so).
-      if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped || this.stopNotice ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.stopNotice = false; this.release(false); return; }
-      this.stopped = false; this.stopNotice = false; this.release(false); this.owed = 0; this.waiting.clear();
-      this.emit({ type: 'done', isError, error: isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null , ...this.stillOpen() });
+      const error = isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null;
+      // A message Claude has not taken in yet starts the next reply: the reply goes on (after Stop too, and the thread says so),
+      // unless that message never shows up (watch).
+      if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped || this.stopNotice ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.stopNotice = false; this.release(false); if (!notified) this.watch({ isError, error }); return; }
+      this.finish(isError, error);
     }
   }
   /**
@@ -328,7 +363,8 @@ export class ClaudeStream implements ChatStream {
    */
   private hold() {
     this.timers.clear(this.timer);
-    this.timer = this.timers.set(() => { this.timer = null; if (this.pending.size) this.hold(); else this.release(true); }, HELD_DONE_MS);
+    // A message still waiting then is lost too (watch): Claude, idle that long, would have taken it in.
+    this.timer = this.timers.set(() => { this.timer = null; if (this.pending.size) this.hold(); else if (this.held && this.queued()) this.finish(false, null); else this.release(true); }, HELD_DONE_MS);
   }
   /** Drops the held `done` and its timer; with `emit`, sends it first. */
   private release(emit: boolean) {
