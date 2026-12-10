@@ -90,15 +90,6 @@ export async function openGateway(executable: Executable, env: Record<string, st
 }
 
 /**
- * A second viewer of a Hermes chat's session (docs/hermes.md, Gateway viewer): `session.resume` attaches another
- * subscriber to the session `hermes acp` drives (the ACP session id is the gateway's), whose events (`session.usage` with
- * the model that answered and any fallback, `subagent.*`) ACP does not carry. `onEvent` gets that session's events, then
- * once `trace.stats` (`session.stats`: the session's counters before Trace's next turn) and, when the gateway runs older
- * code than the program, `trace.stale`. Checked live 2026-12-07 with 0.23.6: a second viewer of an ACP session got its
- * `session.usage`, `message.complete` and reasoning events, and a viewer that attached after `hermes acp` was ended got the
- * rest of that turn. It never answers the gateway's requests (openSocket) and never starts a gateway. `close` detaches.
- */
-/**
  * `listener`, telling `up` once, when the watched session's first stats come (watchHermesSession sends them once the
  * gateway answered): main.ts reads Nous Portal's plan then, instead of at the next five minutes.
  */
@@ -107,6 +98,15 @@ export function onGatewayUp(listener: (type: string, payload: Record<string, unk
   return (type: string, payload: Record<string, unknown>) => { if (type === 'trace.stats' && !told) { told = true; up(); } listener(type, payload); };
 }
 
+/**
+ * A second viewer of a Hermes chat's session (docs/hermes.md, Gateway viewer): `session.resume` attaches another
+ * subscriber to the session `hermes acp` drives (the ACP session id is the gateway's), whose events (`session.usage` with
+ * the model that answered and any fallback, `subagent.*`) ACP does not carry. `onEvent` gets that session's events, then
+ * once `trace.stats` (`session.stats`: the session's counters before Trace's next turn) and, when the gateway runs older
+ * code than the program, `trace.stale`. Checked live 2026-12-07 with 0.23.6: a second viewer of an ACP session got its
+ * `session.usage`, `message.complete` and reasoning events, and a viewer that attached after `hermes acp` was ended got the
+ * rest of that turn. It never answers the gateway's requests (openSocket) and never starts a gateway. `close` detaches.
+ */
 export function watchHermesSession(executable: Executable, env: Record<string, string>, sessionId: string, onEvent: (type: string, payload: Record<string, unknown>) => void, dependencies: HermesGatewayDependencies = {}): { close(): void } {
   let closed = false; let connection: GatewayConnection | null = null; let subscription = '';
   const close = () => { if (!connection) return; const open = connection; connection = null; if (subscription) void open.rpc('session.detach', { session_id: sessionId, subscription_id: subscription }).catch(() => {}).finally(() => open.close()); else open.close(); };
