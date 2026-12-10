@@ -256,6 +256,33 @@ describe('Claude chat protocol', () => {
         vi.advanceTimersByTime(15000); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'It broke.' });
       } finally { vi.useRealTimers(); }
     });
+    it('forgets that error once the reply ends, a held turn’s end included, so a later reply does not report it', () => {
+      vi.useFakeTimers();
+      try {
+        const { events, push, echo, lifecycle, result, send, dones } = setup();
+        echo(send('first')); const second = send('second'); result({ subtype: 'error_during_execution', is_error: true, result: 'It broke.' });
+        // The message waiting starts its own reply, which a background subagent holds; the hold's timer ends it.
+        lifecycle(second, 'started'); echo(second); push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't', task_type: 'local_agent' }] }); result();
+        push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] }); vi.advanceTimersByTime(15000);
+        expect(dones()).toBe(1); expect(events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
+        // Much later a reply goes well, with a message lost: it ends as it went.
+        echo(send('third')); send('lost'); result(); vi.advanceTimersByTime(15000);
+        expect(dones()).toBe(2); expect(events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
+      } finally { vi.useRealTimers(); }
+    });
+    it('ends with how the reply since the last message went, whether a message was lost or not (the error was said already)', () => {
+      vi.useFakeTimers();
+      try {
+        const { events, echo, result, send } = setup();
+        // A message lost: an error, then the person writes again, and that goes well.
+        echo(send('first')); send('lost'); result({ subtype: 'error_during_execution', is_error: true, result: 'It broke.' });
+        expect(events.at(-1)).toEqual({ type: 'notice', text: 'It broke.' });
+        echo(send('again')); result(); vi.advanceTimersByTime(15000); expect(events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
+        // None lost: the same, at once.
+        echo(send('one')); const two = send('two'); result({ subtype: 'error_during_execution', is_error: true, result: 'It broke.' });
+        echo(two); result(); expect(events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
+      } finally { vi.useRealTimers(); }
+    });
     it('does not say Stopped for a later error once a reply Stop ended itself is behind a turn that began since', () => {
       vi.useFakeTimers();
       try {

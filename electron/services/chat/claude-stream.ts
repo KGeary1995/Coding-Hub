@@ -174,7 +174,8 @@ export class ClaudeStream implements ChatStream {
    *   Other lines leave it alone: Claude sends some while idle (a `status` answering a mode change, checked 2026-12-10).
    * - Gone off after HELD_DONE_MS, it ends the reply: Claude, idle that long, would have started any message still
    *   waiting. 2.1.339 marks one started 2 ms after the result before it, compacting or not (checked 2026-12-10). A
-   *   message Claude starts later than that is answered after the reply ended, with a done of its own (accepted).
+   *   message Claude starts later than that is answered after the reply ended, with a done of its own (accepted). So is a
+   *   turn that ignores Stop for STOP_QUIET_MS and then sends its result: a message waiting behind it gets a second done.
    * - Stop always ends the reply (see interrupt): Stop's watch.
    */
   private lost: unknown = null;
@@ -184,7 +185,11 @@ export class ClaudeStream implements ChatStream {
     this.timers.clear(this.lost); this.stopping = !!end && stop;
     this.lost = end ? this.timers.set(() => { this.lost = null; this.stopping = false; if (this.pending.size && !stop) this.watch(end); else { this.finish(end.isError, end.error); this.stopEnded = stop; } }, ms, 'watch') : null;
   }
-  /** How the owed reply ends if the watch ends it: the first error of Trace's turns since it began (a notification's success does not undo it). */
+  /**
+   * How the owed reply ends if the watch ends it: the first error of Trace's turns since the last message sent (a
+   * notification's success does not undo it). A message sent clears it, since that error was said as a notice already, as
+   * the end of a message that starts its own reply says only how that reply went. Every end of the reply clears it.
+   */
   private ending: { isError: boolean; error: string | null } | null = null;
   /** A turn begins: a message started (`command_lifecycle`), or its `init`. Its result follows. */
   private begins(message: Record<string, unknown>) { return (message.type === 'command_lifecycle' && message.state === 'started') || (message.type === 'system' && message.subtype === 'init'); }
@@ -204,7 +209,7 @@ export class ClaudeStream implements ChatStream {
   compact() { this.send('/compact', []); }
   send(message: string, images: ChatImage[]) {
     // Stop ended the reply itself just now: the stopped turn's result may still come, and say Stopped (stopNotice).
-    this.watch(null); this.stopNotice ||= this.stopped || this.stopEnded; this.stopEnded = false; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
+    this.watch(null); this.ending = null; this.stopNotice ||= this.stopped || this.stopEnded; this.stopEnded = false; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
     const content = [...images.map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.line({ type: 'user', uuid, message: { role: 'user', content } });
   }
@@ -401,7 +406,7 @@ export class ClaudeStream implements ChatStream {
   /** Drops the held `done` and its timer; with `emit`, sends it first. */
   private release(emit: boolean) {
     this.timers.clear(this.timer); this.timer = null;
-    const held = this.held; this.held = false; if (emit && held && !this.queued()) { this.owed = 0; this.emit({ type: 'done', isError: false, error: null, ...this.stillOpen() }); }
+    const held = this.held; this.held = false; if (emit && held && !this.queued()) { this.owed = 0; this.ending = null; this.emit({ type: 'done', isError: false, error: null, ...this.stillOpen() }); }
   }
   /** Background subagents running now, whether a `done` is held for them, the wait for a result after they end, and whether Stop was pressed since the last send. */
   private agents = 0; private held = false; private timer: unknown = null; private stopped = false;
