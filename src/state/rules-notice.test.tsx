@@ -31,4 +31,12 @@ describe('the notice of shared rules Trace applied by itself as a channel starte
     const after = useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)!;
     expect(after.status).toBe('running'); expect(after).not.toHaveProperty('rulesApplied');
   });
+  it('is told when the start failed after the rules were applied, since the files did change', async () => {
+    const session = createSession('codex');
+    (globalThis as { window?: unknown }).window = { codingHub: { startSession: vi.fn(async (request: { cwd: string }) => ({ ok: false, error: { code: 'RESUME_BUSY', message: 'This conversation is still active in another tile.', rulesApplied: { directory: request.cwd } } })) } };
+    useWorkspaceStore.setState({ sessions: [session], persistenceReady: true, rootDirectory: '/project' } as never);
+    await startSession(session.id);
+    expect(useRulesNotice.getState().applied).toEqual([{ directory: '/project' }]);
+    expect(useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)!.error).toContain('still active');
+  });
 });

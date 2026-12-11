@@ -395,6 +395,8 @@ let preferencesNoticed = false;
  * (startSession, below), so the window can say so.
  */
 const rulesApplied = new Map<string, RulesApplied>();
+/** A start's error after its shared rules were applied (launchRules): handle() passes `rulesApplied` on with it. */
+class LaunchError extends HubError { constructor(code: string, message: string, readonly rulesApplied: RulesApplied) { super(code, message); } }
 function launchRules(run: { sessionId: string; cwd: string }) {
   const done = hub?.rules.launchRules(run.cwd, preference((saved) => saved.autoApplyRules !== false, true));
   if (done) rulesApplied.set(run.sessionId, { directory: run.cwd, ...(done === 'removed' ? { removed: true as const } : {}) });
@@ -1109,7 +1111,7 @@ function handle<T>(channel: string, operation: (owner: number, payload: unknown)
       if ((delivery?.running || workflows?.running) && [IPC_CHANNELS.startSession, IPC_CHANNELS.projectChecks, IPC_CHANNELS.projectTools].some((item) => item === channel)) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before starting or changing local jobs.');
       return { ok: true, value: await timed(jobLabel(channel, payload), () => operation(event.sender.id, payload)) };
     } catch (error) {
-      return { ok: false, error: error instanceof z.ZodError ? { code: 'INVALID_REQUEST', message: error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(' ').slice(0, 1500) } : error instanceof HubError ? { code: error.code, message: error.message } : { code: 'HOST_ERROR', message: 'The native operation failed. Check file permissions and refresh before retrying.' } };
+      return { ok: false, error: error instanceof z.ZodError ? { code: 'INVALID_REQUEST', message: error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(' ').slice(0, 1500) } : error instanceof HubError ? { code: error.code, message: error.message, ...(error instanceof LaunchError ? { rulesApplied: error.rulesApplied } : {}) } : { code: 'HOST_ERROR', message: 'The native operation failed. Check file permissions and refresh before retrying.' } };
     }
   });
 }
@@ -2103,7 +2105,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     }
     // The shared rules Trace applied for this start by itself go with its reply (launchRules), never with its events.
     const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId;
-    return manager.start(owner, payload).then((started) => { const rules = typeof sessionId === 'string' ? rulesApplied.get(sessionId) : undefined; return rules ? { ...started, rulesApplied: rules } : started; })
+    // A start that fails after them still says so, since the files did change.
+    const rules = () => typeof sessionId === 'string' ? rulesApplied.get(sessionId) : undefined;
+    return manager.start(owner, payload).then((started) => { const applied = rules(); return applied ? { ...started, rulesApplied: applied } : started; },
+      (error: unknown) => { const applied = rules(); if (!applied) throw error; throw error instanceof HubError ? new LaunchError(error.code, error.message, applied) : new LaunchError('HOST_ERROR', 'The native operation failed. Check file permissions and refresh before retrying.', applied); })
       .finally(() => { if (typeof sessionId === 'string') rulesApplied.delete(sessionId); });
   });
   handle(IPC_CHANNELS.writeSession, (owner, payload) => {

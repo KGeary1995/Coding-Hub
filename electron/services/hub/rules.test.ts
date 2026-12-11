@@ -46,6 +46,12 @@ describe('one shared rules source for both engine instructions', () => {
   });
 });
 describe('shared rules regressions', () => {
+  it('Save and apply leaves a file that holds the current rules with CRLF line endings as it is', () => {
+    const { project, rules } = setup(); const initial = rules.read([project]); rules.save('Line one\nLine two', initial.revision, initial.targets);
+    const target = path.join(project, 'AGENTS.md'); const crlf = fs.readFileSync(target, 'utf8').replace(/\n/g, '\r\n'); fs.writeFileSync(target, crlf);
+    const again = rules.read([project]); rules.save('Line one\nLine two', again.revision, again.targets);
+    expect(fs.readFileSync(target, 'utf8')).toBe(crlf);
+  });
   it('accepts instruction files checked out with CRLF line endings', () => {
     const { project, rules } = setup(); const initial = rules.read([project]); rules.save('Line one\nLine two', initial.revision, initial.targets);
     for (const file of ['CLAUDE.md', 'AGENTS.md']) { const target = path.join(project, file); fs.writeFileSync(target, fs.readFileSync(target, 'utf8').replace(/\n/g, '\r\n')); }
@@ -197,6 +203,31 @@ describe('applying shared rules by themselves as a channel starts (launchRules)'
     const { root, project, rules } = setup();
     fs.writeFileSync(path.join(root, 'shared-rules.json'), JSON.stringify({ version: 1, content: 'Shared', directories: Array.from({ length: 100 }, (_, index) => path.join(root, `elsewhere-${index}`)) }));
     refusedAsToday(rules, project);
+  });
+  /** The block as Trace writes it, with CRLF line endings, as a Git for Windows checkout (core.autocrlf) gives it. */
+  const crlfBlock = (content: string) => `<!-- coding-hub-rules:start -->\r\n## Shared rules for Claude Code and Codex\r\n\r\n${content}\r\n<!-- coding-hub-rules:end -->\r\n`;
+  it('registers a folder whose files hold the current rules already, writing nothing and telling nothing', () => {
+    const { project, rules } = unapplied(); fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Mine\r\n\r\n' + crlfBlock('Shared instructions')); fs.writeFileSync(path.join(project, 'AGENTS.md'), crlfBlock('Shared instructions'));
+    const before = files(project);
+    // Not registered: today's check refuses it, and so does a start with the setting off.
+    expect(() => rules.verifyLaunch(project)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+    expect(() => rules.launchRules(project, false)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+    expect(rules.launchRules(project, true)).toBeNull();
+    expect(files(project)).toEqual(before); expect(fs.existsSync(backupFolder(path.join(project, 'AGENTS.md')))).toBe(false);
+    expect(rules.read([]).directories).toEqual([project]); expect(() => rules.verifyLaunch(project)).not.toThrow();
+  });
+  it('writes only the file whose rules differ, and leaves a current one byte for byte', () => {
+    const { project, rules } = unapplied(); fs.writeFileSync(path.join(project, 'CLAUDE.md'), crlfBlock('Shared instructions')); fs.writeFileSync(path.join(project, 'AGENTS.md'), crlfBlock('Older instructions'));
+    const [claude] = files(project);
+    expect(rules.launchRules(project, true)).toBe('applied');
+    expect(files(project)[0]).toEqual(claude); expect(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8')).toContain('Shared instructions');
+    expect(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8')).not.toContain('Older');
+  });
+  it('a current block on its own does not count as applied: a second, doubled block or another text still starts nothing', () => {
+    const { project, rules } = unapplied(); fs.writeFileSync(path.join(project, 'CLAUDE.md'), crlfBlock('Shared instructions') + crlfBlock('Shared instructions')); fs.writeFileSync(path.join(project, 'AGENTS.md'), crlfBlock('Shared instructions'));
+    refusedAsToday(rules, project);
+    fs.writeFileSync(path.join(project, 'CLAUDE.md'), crlfBlock('Shared instructions, edited')); expect(rules.launchRules(project, true)).toBe('applied');
+    expect(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8')).not.toContain('edited');
   });
   it('writes once when two channels start in the same folder, and lets another writer win without overwriting it', () => {
     const { project, rules } = unapplied(); const backups = () => fs.existsSync(backupFolder(path.join(project, 'CLAUDE.md'))) ? fs.readdirSync(backupFolder(path.join(project, 'CLAUDE.md'))).filter((name) => name !== ORIGINAL_NOTE).length : 0;

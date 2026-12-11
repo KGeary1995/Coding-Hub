@@ -13,6 +13,10 @@ describe('a section opened by an old view name', () => {
     expect(renderToStaticMarkup(<SectionContent section="memory" page={null} asked="rules" />)).toContain('Your shared instructions');
     // Applying the rules by themselves is everyone's to turn off: its switch is there in simple mode too.
     expect(renderToStaticMarkup(<SectionContent section="memory" page={null} />)).toContain('Apply shared rules automatically when a channel starts');
+    // With the Shared rules panel shown, the switch is in it, and the section has one Shared rules heading.
+    const shown = renderToStaticMarkup(<SectionContent section="memory" page={null} asked="rules" />);
+    expect(shown.match(/Apply shared rules automatically when a channel starts/g)).toHaveLength(2 /* its label and its row's name */);
+    expect(shown.match(/>Shared rules</g)).toHaveLength(1);
   });
   // Settings → Tools: what the agents can use, by source, comes first, with one Project context and Add server; Trace's
   // own plugins after it (docs/bots.md, section 15.4).

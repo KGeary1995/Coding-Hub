@@ -17,7 +17,8 @@ import type { ProjectToolsRequest, ProjectToolsResponse } from './project-tools'
 import type { UpdateRequest, UpdateStatus } from './updates';
 import type { HubRequest, HubResponse, UsageRecord } from './hub';
 
-export interface HostError { code: string; message: string }
+/** `rulesApplied`: a channel's start that failed after Trace had applied the shared rules to its folder (startSession). */
+export interface HostError { code: string; message: string; rulesApplied?: RulesApplied }
 export type HostResult<T> = { ok: true; value: T } | { ok: false; error: HostError };
 export interface EngineInfo {
   engine: CLIEngine;

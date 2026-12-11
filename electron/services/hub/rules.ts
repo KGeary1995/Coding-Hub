@@ -111,7 +111,8 @@ export class RulesService {
    * from the folder, or an old block left there after the rules were cleared, are first applied to that folder alone, as
    * Save and apply does (save(): hash checks, backups, atomic replace, the folder registered). Never where Save and apply
    * would refuse (a link in the path, a broken or doubled section, a file it cannot read, a file over 1 MiB, a missing
-   * folder, a full registry): the start is then refused as before. Says what it did, or null when nothing was needed.
+   * folder, a full registry): the start is then refused as before. Says what it did, or null when no file was written
+   * (files that hold the current rules already are never rewritten, only their folder registered).
    * All synchronous, so two channels starting in one folder cannot both write: the second finds the rules there.
    */
   launchRules(directory: string, apply: boolean): 'applied' | 'removed' | null {
@@ -120,6 +121,9 @@ export class RulesService {
       if (!apply || !(refused instanceof HubError) || refused.code !== 'RULES_NOT_APPLIED') throw refused;
       const { content, revision, targets: [target] } = this.read([directory]);
       if (!target || target.error) throw refused;
+      // Both files hold the current rules, and only the registry lacks the folder (a new worktree of a project whose
+      // files were committed with them): save() registers it without writing either file, and there is nothing to tell.
+      const current = ['CLAUDE.md', 'AGENTS.md'].every((name) => applied(this.readFile(path.join(target.directory, name)).text ?? '', content));
       try { this.save(content, revision, [{ directory: target.directory, claudeHash: target.claudeHash, codexHash: target.codexHash }]); }
       catch (error) {
         // A save whose undo failed is told as it is; otherwise the start is refused as before, unless the rules are there
@@ -128,7 +132,7 @@ export class RulesService {
         try { this.verifyLaunch(directory); return null; } catch { throw refused; }
       }
       this.verifyLaunch(directory);
-      return content.trim() ? 'applied' : 'removed';
+      return current ? null : content.trim() ? 'applied' : 'removed';
     }
   }
   save(content: string, revision: string, targets: RulesTargetReference[]): SharedRules {
@@ -143,7 +147,9 @@ export class RulesService {
       const before = this.readFile(path.join(target.directory, name)); if (before.fingerprint !== expected) throw new HubError('RULES_CHANGED', 'Project instructions changed since inspection. Reload to preserve those changes. Your unsaved rules remain in the editor.');
       const result = replaceRules(before.text ?? '', content); if (Buffer.byteLength(result) > 1024 * 1024) throw new HubError('RULES_FILE', 'Applying rules would exceed the 1 MiB instruction-file limit.');
       const after = before.text !== null && before.text.includes(START) && !result.trim() ? null : result;
-      if (before.text !== after && !(before.text === null && after === '')) writes.push({ before, after });
+      // A file that holds the current block already (applied() reads CRLF and LF alike) is left as it is: a worktree's
+      // checkout (core.autocrlf) would otherwise show a change of line endings only. The folder is still registered below.
+      if (before.text !== after && !(before.text === null && after === '') && !(before.text !== null && applied(before.text, content))) writes.push({ before, after });
     }
     // Drop deleted prepared coaching folders and worktrees so they cannot fill the registry. Never prune user projects:
     // a network share or removable drive can be briefly unreachable. A project saved again replaces its older spelling.

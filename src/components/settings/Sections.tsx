@@ -13,7 +13,7 @@ import { MAC } from '../platform';
 import { HowThisWorks } from '../HowThisWorks';
 import { AccessibilityControls } from '../AccessibilityControls';
 import { AccountsPanel } from '../AccountsPanel';
-import { RulesPanel } from '../RulesPanel';
+import { AutoApplyRules, RulesPanel } from '../RulesPanel';
 import { LocalStorageCard, MemoryPanel, PricingEditor, ToolsPanel } from '../HubPanels';
 import { TracePlugins } from '../TracePlugins';
 import { VSCodeCard } from '../VSCodeCard';
@@ -42,10 +42,8 @@ function MemorySection({ page, asked }: { page: string | null; asked: boolean })
         <div className="ui-actions"><button type="button" className="button secondary" onClick={() => openSettings('memory', 'notes')}>Open shared memory notes<ChevronRight aria-hidden="true" /></button></div>
       </BlockRow>
     </SettingsCard>
-    <SettingsCard title="Shared rules" icon={ScrollText} caption="The instructions both engines follow, kept in each project's CLAUDE.md and AGENTS.md.">
-      <PrefSwitch field="autoApplyRules" label="Apply shared rules automatically when a channel starts" hint="A project without your current rules gets them in its CLAUDE.md and AGENTS.md as its channel starts, and Trace tells you." applies="New channels use this." help="Off: a channel in a project without the current rules does not start until you press Apply shared rules. Either way, Trace never changes a file that Shared rules would refuse to change (a link in the path, a damaged rules section, a file over 1 MiB): that channel still asks you." />
-    </SettingsCard>
-    {advanced && <Embedded><RulesPanel /></Embedded>}
+    {/* With the Shared rules panel shown, the switch is in it (its When they take effect card). */}
+    {advanced ? <Embedded><RulesPanel /></Embedded> : <SettingsCard title="Shared rules" icon={ScrollText} caption="The instructions both engines follow, kept in each project's CLAUDE.md and AGENTS.md."><AutoApplyRules /></SettingsCard>}
   </>;
 }
 
