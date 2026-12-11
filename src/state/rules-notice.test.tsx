@@ -6,7 +6,7 @@ vi.mock('../runtime/terminals', async (original) => ({ ...(await original<typeof
 
 const { startSession } = await import('../runtime/use-native-host');
 const { createSession, useWorkspaceStore } = await import('./workspace-store');
-const { dismissRulesNotice, dismissRulesPending, rulesApplied, rulesAppliedText, useRulesNotice, useRulesPending } = await import('./rules-notice');
+const { announceSyncedRules, ANNOUNCED_KEY, dismissRulesNotice, dismissRulesPending, rulesApplied, rulesAppliedText, useRulesNotice, useRulesPending } = await import('./rules-notice');
 const { RulesNoticeCard, RulesPendingCard } = await import('../components/shell/Toasts');
 
 describe('the notice of shared rules Trace applied by itself as a channel started', () => {
@@ -45,7 +45,20 @@ describe('the notice of shared rules Trace applied by itself as a channel starte
     useWorkspaceStore.setState({ sessions: [session], persistenceReady: true, rootDirectory: '/project' } as never);
     await startSession(session.id);
     expect(useRulesPending.getState().message).toBe(message); expect(useRulesNotice.getState().applied).toEqual([]);
-    const html = renderToStaticMarkup(<RulesPendingCard message={message} onReview={() => {}} onDismiss={() => {}} />);
+    const html = renderToStaticMarkup(<RulesPendingCard title={useRulesPending.getState().title} message={message} onReview={() => {}} onDismiss={() => {}} />);
     expect(html).toContain('New shared rules are waiting'); expect(html).toContain('arrived from Laptop'); expect(html).toContain('Review the new rules');
+  });
+  it('announces rules synced from another computer once per arrival, not at every sync, and again for the next arrival', async () => {
+    const kept = new Map<string, string>(); const store = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
+    const rules = (pending?: { from: string; at: string }) => async () => ({ content: 'x', revision: 'r', directories: [], targets: [], ...(pending ? { pending } : {}) });
+    expect(await announceSyncedRules(rules(), store)).toBe(false); expect(useRulesPending.getState().message).toBeNull();
+    const laptop = { from: 'Laptop', at: '2026-12-10T10:00:00.000Z' };
+    expect(await announceSyncedRules(rules(laptop), store)).toBe(true);
+    expect(useRulesPending.getState().title).toBe('New shared rules arrived from Laptop'); expect(kept.get(ANNOUNCED_KEY)).toContain('Laptop');
+    const html = renderToStaticMarkup(<RulesPendingCard title={useRulesPending.getState().title} message={useRulesPending.getState().message!} onReview={() => {}} onDismiss={() => {}} />);
+    expect(html).toContain('New shared rules arrived from Laptop'); expect(html).toContain('Review the new rules');
+    // Dismissed: the next sync ticks, and a restart (the same storage), say nothing more.
+    dismissRulesPending(); expect(await announceSyncedRules(rules(laptop), store)).toBe(false); expect(await announceSyncedRules(rules(laptop), store)).toBe(false); expect(useRulesPending.getState().message).toBeNull();
+    expect(await announceSyncedRules(rules({ from: 'Desktop', at: '2026-12-10T12:00:00.000Z' }), store)).toBe(true); expect(useRulesPending.getState().title).toBe('New shared rules arrived from Desktop');
   });
 });

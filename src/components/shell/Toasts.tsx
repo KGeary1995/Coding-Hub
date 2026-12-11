@@ -215,16 +215,16 @@ export function RulesNoticeCard({ applied, onDismiss }: { applied: RulesApplied[
   </article>;
 }
 /** New shared rules from another computer wait for the person (a start was refused for them), with the way to them. */
-export function RulesPendingCard({ message, onReview, onDismiss }: { message: string; onReview(): void; onDismiss(): void }) {
-  return <article className="tr-toast" aria-label="New shared rules are waiting">
-    <header><strong>New shared rules are waiting</strong><button className="tr-toast-close icon-button small" aria-label="Dismiss the new shared rules notice" onClick={onDismiss}><X /></button></header>
+export function RulesPendingCard({ title, message, onReview, onDismiss }: { title: string; message: string; onReview(): void; onDismiss(): void }) {
+  return <article className="tr-toast" aria-label={title}>
+    <header><strong>{title}</strong><button className="tr-toast-close icon-button small" aria-label="Dismiss the new shared rules notice" onClick={onDismiss}><X /></button></header>
     <p>{message}</p>
     <footer><button className="tr-toast-action button small primary" onClick={onReview}>Review the new rules</button></footer>
   </article>;
 }
 function RulesPendingNotice() {
-  const message = useRulesPending((state) => state.message);
-  return message ? <RulesPendingCard message={message} onReview={() => { dismissRulesPending(); useWorkspaceStore.getState().setView('rules'); }} onDismiss={dismissRulesPending} /> : null;
+  const { title, message } = useRulesPending(useShallow((state) => ({ title: state.title, message: state.message })));
+  return message ? <RulesPendingCard title={title} message={message} onReview={() => { dismissRulesPending(); useWorkspaceStore.getState().setView('rules'); }} onDismiss={dismissRulesPending} /> : null;
 }
 function RulesNotice() {
   const applied = useRulesNotice((state) => state.applied);

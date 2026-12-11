@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorLines, errorText, setupTarget, SETUP_TARGETS } from './error-strip';
+import { errorLines, errorText, setupTarget, setupView, SETUP_TARGETS } from './error-strip';
 
 describe('where a channel’s error strip leads', () => {
   it('is Projects for a missing folder, as the host says it now and said it before', () => {
@@ -17,7 +17,9 @@ describe('where a channel’s error strip leads', () => {
     expect(setupTarget('Apply the current Shared rules to this project before starting a channel. Both engines must receive the same saved rules.', true)).toBe('rules');
     expect(setupTarget('Shared rules were cleared, but this project still has the old rules. Apply the change in Shared rules before starting a channel.', true)).toBe('rules');
     expect(setupTarget('An instruction file contains incomplete or duplicate shared-rules markers. Repair that section before applying rules.', true)).toBe('rules');
-    expect(SETUP_TARGETS.rules).toBe('Apply shared rules');
+    expect(SETUP_TARGETS.rules).toBe('Apply shared rules'); expect(SETUP_TARGETS.rulesPending).toBe('Review the new rules');
+    // Rules synced from another computer that wait for approval: reviewed on the Shared rules page.
+    expect(setupTarget('New shared rules arrived from Laptop and wait for you on this computer. Open Shared rules and choose Use the new rules, then start the channel again.', true)).toBe('rulesPending'); expect(setupView('rulesPending')).toBe('rules'); expect(setupView('rules')).toBe('rules');
   });
   it('is Accounts for a sign-in problem, in the CLI’s words or the host’s', () => {
     for (const tail of ['Not logged in · Please run /login', 'Error: 401 Unauthorized', 'OAuth token has expired', 'Please sign in again.']) expect(setupTarget(`CLI exited with code 1.\n${tail}`, true), tail).toBe('accounts');
