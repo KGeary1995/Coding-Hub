@@ -43,6 +43,11 @@ describe('Remove agent', () => {
     (question.props.onConfirm as () => void)(); expect(confirm).toHaveBeenCalledOnce(); (question.props.onCancel as () => void)(); expect(cancel).toHaveBeenCalledOnce();
     const html = renderToStaticMarkup(question); expect(html).toContain('>Remove agent</button>'); expect(html).toContain('>Keep</button>');
   });
+  it('can’t be pressed while the removal runs: the button, then the question’s Remove agent (Keep stays)', () => {
+    const busy = (asking: boolean) => renderToStaticMarkup(RemoveAgentStep({ name: 'Hermes Agent', asking, busy: true, error: '', onAsk: () => {}, onCancel: () => {}, onConfirm: () => {} }));
+    expect(busy(false)).toMatch(/<button type="button" class="button danger small" aria-label="Remove agent Hermes Agent" disabled="">/);
+    expect(busy(true)).toMatch(/class="button small danger solid" disabled="">Remove agent<\/button><button type="button" class="button small" autofocus="">Keep<\/button>/);
+  });
   it('shows what went wrong beside it', () => {
     expect(renderToStaticMarkup(RemoveAgentStep({ name: 'Hermes Agent', asking: false, busy: false, error: 'The agent could not be removed.', onAsk: () => {}, onCancel: () => {}, onConfirm: () => {} }))).toContain('role="alert">The agent could not be removed.');
   });
