@@ -7,6 +7,8 @@ import { RulesService, replaceRules } from './rules';
 import { hubRequestSchema } from './service';
 import { backupFolder, ORIGINAL_NOTE } from './file-backups';
 import { canSymlink } from './symlink.fixture';
+import { allowed } from '../workbench/backups';
+import { CoachingService } from '../coaching/service';
 const roots: string[] = [];
 /** The native spelling, as the service resolves folders: a temp folder reached by a short name (RUNNER~1) is expanded. */
 const setup = () => { const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-rules-'))); roots.push(root); const project = path.join(root, 'project'); fs.mkdirSync(project); return { root, project, rules: new RulesService(root) }; };
@@ -167,7 +169,7 @@ describe('applying shared rules by themselves as a channel starts (launchRules)'
   });
   it('takes out an old block once the rules were cleared, as applying the removal would', () => {
     const { project, rules } = setup(); fs.writeFileSync(path.join(project, 'AGENTS.md'), '# Codex\n');
-    const initial = rules.read([project]); rules.save('Old rules', initial.revision, initial.targets); rules.adopt('', { name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    const initial = rules.read([project]); rules.save('Old rules', initial.revision, initial.targets); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' }); rules.adopt('');
     expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING' }));
     rules.approve(rules.read([]).revision); expect(rules.launchRules(project, true)).toBe('removed');
     expect(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8')).toBe('# Codex\n'); expect(fs.existsSync(path.join(project, 'CLAUDE.md'))).toBe(false);
@@ -247,7 +249,7 @@ describe('applying shared rules by themselves as a channel starts (launchRules)'
 describe('shared rules synced from another computer wait for approval (adopt, approve)', () => {
   const LAPTOP = { name: 'Laptop', at: '2026-12-10T10:00:00.000Z' };
   /** A project with the rules applied, then newer rules synced from Laptop. */
-  const synced = () => { const made = setup(); fs.writeFileSync(path.join(made.project, 'CLAUDE.md'), '# Mine\n'); const initial = made.rules.read([made.project]); made.rules.save('Old rules', initial.revision, initial.targets); made.rules.adopt('New rules', LAPTOP); return made; };
+  const synced = () => { const made = setup(); fs.writeFileSync(path.join(made.project, 'CLAUDE.md'), '# Mine\n'); const initial = made.rules.read([made.project]); made.rules.save('Old rules', initial.revision, initial.targets); made.rules.syncedFrom = () => LAPTOP; made.rules.adopt('New rules'); return made; };
   const files = (project: string) => ['CLAUDE.md', 'AGENTS.md'].map((name) => fs.readFileSync(path.join(project, name), 'utf8'));
   it('refuses a start without writing, naming the computer and the button, until the person uses the new rules', () => {
     const { project, rules } = synced(); const before = files(project);
@@ -272,10 +274,56 @@ describe('shared rules synced from another computer wait for approval (adopt, ap
     rules.save('Mine now', state.revision, []); expect(rules.read([]).pending).toBeUndefined();
     expect(rules.launchRules(project, true)).toBe('applied'); for (const text of files(project)) expect(text).toContain('Mine now');
   });
-  it('a waiting mark that cannot be read counts as waiting; rules synced again replace the computer named', () => {
-    const { root, rules } = synced(); fs.writeFileSync(path.join(root, 'shared-rules-pending.json'), '{ broken');
+  it('an approval record that cannot be read counts as none (waiting), and one click on Use the new rules mends it', () => {
+    const { root, project, rules } = setup(); let state = rules.read([project]); state = rules.save('Only mine', state.revision, state.targets);
+    fs.writeFileSync(path.join(root, 'shared-rules-approved.json'), '{ broken');
     expect(rules.read([]).pending).toEqual({ from: 'another computer', at: '' });
-    rules.adopt('Newest rules', { name: 'Desktop', at: '2026-12-10T11:00:00.000Z' }); expect(rules.read([]).pending?.from).toBe('Desktop');
+    rules.approve(rules.read([]).revision); expect(rules.read([]).pending).toBeUndefined(); expect(() => rules.verifyLaunch(project)).not.toThrow();
+  });
+  it('device sync that cannot say where the text came from counts as synced', () => {
+    const { root, rules } = setup(); rules.save('Mine', rules.read([]).revision, []); fs.rmSync(path.join(root, 'shared-rules-approved.json'));
+    rules.syncedFrom = () => { throw new Error('device-sync.json could not be read'); };
+    expect(rules.read([]).pending).toEqual({ from: 'another computer', at: '' });
+  });
+  it('an approval that cannot be recorded says so in words a person can act on, and a later try works', () => {
+    const { rules } = synced(); const replace = fs.renameSync; let fail = true;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (fail && String(to).endsWith('shared-rules-approved.json')) throw new Error('Fixture lock'); replace(from, to); });
+    expect(() => rules.approve(rules.read([]).revision)).toThrow(expect.objectContaining({ code: 'RULES_APPROVE', message: expect.stringContaining('choose Use the new rules again') }));
+    expect(rules.read([]).pending).toBeDefined();
+    fail = false; expect(rules.approve(rules.read([]).revision).pending).toBeUndefined();
+  });
+  it('a save whose files were written but whose approval could not be recorded says that the rules were saved', () => {
+    const { project, rules } = synced(); const replace = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (String(to).endsWith('shared-rules-approved.json')) throw new Error('Fixture lock'); replace(from, to); });
+    const state = rules.read([project]);
+    expect(() => rules.save(state.content, state.revision, state.targets, true)).toThrow(expect.objectContaining({ code: 'RULES_APPROVE', message: expect.stringContaining('Your rules were saved') }));
+    for (const text of files(project)) expect(text).toContain('New rules');
+  });
+});
+describe('installs from before the approval record (update)', () => {
+  /** Rules saved as an older Trace leaves them: shared-rules.json without shared-rules-approved.json. */
+  const older = (content: string) => { const made = setup(); fs.writeFileSync(path.join(made.root, 'shared-rules.json'), JSON.stringify({ version: 1, content, directories: [] })); return made; };
+  it('treats the text as approved when it was made on this computer, and then waits for the next synced text', () => {
+    const { project, rules } = older('Made here'); expect(rules.read([]).pending).toBeUndefined();
+    expect(rules.launchRules(project, true)).toBe('applied');
+    rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' }); rules.adopt('From the laptop');
+    expect(rules.read([]).pending?.from).toBe('Laptop'); expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING' }));
+  });
+  it('keeps synced text that was never applied waiting (device sync names the computer), with nothing written', () => {
+    const { project, rules } = older('From the laptop'); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(rules.read([]).pending).toEqual({ from: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING' })); expect(fs.existsSync(path.join(project, 'CLAUDE.md'))).toBe(false);
+  });
+  it('a backup restore brings the approval record with the rules', () => {
+    expect(allowed('shared-rules-approved.json', false)).toBe(true); expect(allowed('shared-rules.json', false)).toBe(true);
+  });
+});
+describe('Trace\'s own automatic saves leave synced rules waiting', () => {
+  it('a prepared coaching folder gets no rules while they wait, and its start says so', () => {
+    const { root, rules } = setup(); rules.save('Old', rules.read([]).revision, []); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' }); rules.adopt('New');
+    const coaching = new CoachingService(root, rules); const prepared = coaching.execute({ action: 'prepare', report: 'Report' }) as { directory: string };
+    expect(fs.existsSync(path.join(prepared.directory, 'CLAUDE.md'))).toBe(false);
+    expect(() => rules.launchRules(prepared.directory, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING' }));
   });
 });
 describe('starts that apply the rules, and the rest of Trace', () => {

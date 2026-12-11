@@ -33,6 +33,10 @@ describe('starting a task in its own worktree', () => {
     await expect(startTaskInWorktree(task.id, 'claude')).resolves.toMatchObject({ rulesApplied: true });
     expect(rulesSaved).toEqual([{ action: 'rules-save', content: 'Never guess.', revision: 'r1', targets: [{ directory: '/worktrees/abc', claudeHash: 'c', codexHash: 'x' }] }]);
   });
+  it('leaves rules synced from another computer waiting: nothing is written, and the start says so', async () => {
+    const before = rules; rules = { ...rules, content: 'From the laptop.', pending: { from: 'Laptop', at: '2026-12-10T10:00:00.000Z' } } as typeof rules;
+    try { await expect(startTaskInWorktree(task.id, 'claude')).resolves.toMatchObject({ rulesApplied: false }); expect(rulesSaved).toEqual([]); } finally { rules = before; }
+  });
   it('applies the rules in the folder the host names, even when its spelling differs by more than letter case', async () => {
     rules = { ...rules, content: 'Never guess.', targets: [{ ...rules.targets[0], directory: 'D:\\WORKTR~1\\abc' }] };
     await expect(startTaskInWorktree(task.id, 'claude')).resolves.toMatchObject({ rulesApplied: true });

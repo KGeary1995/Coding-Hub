@@ -141,6 +141,8 @@ export class DeviceSync {
   /** Custom agents, once their store is open (main.ts); without it they are not synced. */
   agents: SyncedAgents | null = null;
   constructor(private root: string, private preferences: () => HubPreferences, private savePreferences: (preferences: HubPreferences) => void, private rules: RulesService, private localUsage: () => UsageRecord[] | null) {
+    // Shared rules synced from another computer wait for approval (rules.ts pending): where they came from.
+    rules.syncedFrom = () => this.rulesFrom();
     const name = (os.hostname() || 'This computer').slice(0, 100);
     // A damaged identity file must not stop the rest of the hub: keep the file, report it, and leave sync off. A
     // stand-in identity would publish this computer's history a second time under another name.
@@ -172,7 +174,7 @@ export class DeviceSync {
     return settingsSchema.parse(value) as SyncedValue[D];
   }
   private apply(document: SyncedDocument, held: Held, state: State) {
-    if (document === 'rules') { this.rules.adopt((held.value as SyncedValue['rules']).content, { name: held.machine.name, at: held.updatedAt }); state.rulesFrom = { name: held.machine.name, at: held.updatedAt }; return; }
+    if (document === 'rules') { this.rules.adopt((held.value as SyncedValue['rules']).content); state.rulesFrom = { name: held.machine.name, at: held.updatedAt }; return; }
     // Optional settings the other computer left unset go back to their defaults here too.
     this.savePreferences({ ...this.preferences(), terminalWebGL: undefined, automaticMemory: undefined, ...(held.value as SyncedValue['settings']) });
   }
@@ -443,6 +445,8 @@ export class DeviceSync {
     delete state.pending[document]; save(this.root, 'device-sync.json', state);
     return this.status();
   }
+  /** Where the saved rules text came from, while it is another computer's (shared rules' approval, rules.ts pending); throws when unreadable. */
+  rulesFrom() { return this.state().rulesFrom; }
   status(): DeviceSyncStatus {
     let preferences: HubPreferences; try { preferences = this.preferences(); } catch (error) { preferences = { ...DEFAULT_PREFERENCES, syncDevices: false }; this.error ??= (error as Error).message; }
     let state: State; try { state = this.state(); } catch (error) { state = structuredClone(EMPTY); this.error ??= (error as Error).message; }
