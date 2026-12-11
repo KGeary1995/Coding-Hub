@@ -74,7 +74,7 @@ Field rules (validated with zod in `shared/agent-definition.ts`; unknown fields 
 
 ## Adding one (the person's flow)
 
-Agent setup → **Agents**. Built-in agents are listed read-only, and custom ones with Edit and Remove. **Add an agent** starts with **Ready-made** agents, added with one click ([Ready-made agents](#ready-made-agents)), and offers three ways for any other:
+Agent setup → **Agents**. Built-in agents are listed read-only, and custom ones with Edit and **Remove agent** (in the agent's page title and on its card, after a question in place). **Add an agent** starts with **Ready-made** agents, added with one click ([Ready-made agents](#ready-made-agents)), and offers three ways for any other:
 
 1. **From a list:** shared definitions on GitHub with the topic `trace-agent`, fetched as plugins are (1.37). Each needs the same preview and confirmation.
 2. **Draft it for me:** the person names the program. After a confirmation, Trace runs `<program> --help` (and `--version`) itself, with a 10 s limit and 64 KB of output at most. It asks Claude Code in print mode (`claude -p`, the person's own CLI and sign-in; Trace has no model API of its own) to fill in a definition, using this document's format section and the help text. Trace validates the draft and shows it as a form, not raw JSON. When Claude Code is missing, the person starts from a blank form.

@@ -68,20 +68,35 @@ export function AddAgentCard() {
 
 /**
  * An added agent's own page (Settings → Agents → the agent): its state, Turn on (an agent copied in or changed on another
- * computer starts only once confirmed here), Edit, which opens its definition in the form, and Remove, after a question.
+ * computer starts only once confirmed here) and Edit, which opens its definition in the form. Remove agent is in the page's
+ * title (RemoveAgent): as an icon at the end of this row, in the page's last card, it went unfound (1.70.1).
  */
 export function AgentDefinitionCard({ agentId }: { agentId: string }) {
-  const agent = useAgentStore((state) => state.agents.find((item) => item.id === agentId)); const { form, setForm, busy, error, run } = useAgentWork(); const [removing, setRemoving] = useState(false);
+  const agent = useAgentStore((state) => state.agents.find((item) => item.id === agentId)); const { form, setForm, busy, error, run } = useAgentWork();
   if (!agent) return null;
   if (form) return <div className="tr-wide"><AgentDefinitionForm key={form.editing ?? 'new'} initial={form.draft} editing={form.editing} problems={form.problems} note={form.note} onSaved={(next) => { setAgents(next); setForm(null); }} onCancel={() => setForm(null)} /></div>;
   return <article className="ui-card" aria-label="Definition"><div className="ui-card-head"><FilePlus2 aria-hidden="true" /><h3>Definition</h3></div>
     {error && <p className="error-message" role="alert">{error}</p>}
-    <ul className="ui-list"><AgentRow agent={agent} busy={busy} removing={removing}
+    <ul className="ui-list agent-definition"><AgentRow agent={agent} busy={busy}
       onEdit={() => agent.definition && setForm({ draft: agent.definition as unknown as Draft, editing: agent.id })}
-      onActivate={() => void run(async () => setAgents(await workbench<AgentList>({ action: 'agent-activate', id: agent.id })))}
-      onRemove={() => setRemoving(true)} onCancelRemove={() => setRemoving(false)}
-      onConfirmRemove={() => { setRemoving(false); void run(async () => { setAgents(await workbench<AgentList>({ action: 'agent-remove', id: agent.id })); openSettings('agents'); }); }} /></ul>
+      onActivate={() => void run(async () => setAgents(await workbench<AgentList>({ action: 'agent-activate', id: agent.id })))} /></ul>
   </article>;
+}
+
+/**
+ * Remove agent, in words (an added agent's page title, and its card under Your agents): its question in place first, then
+ * the host's agent-remove, which keeps a private copy with the configuration backups; then back to Agents.
+ */
+export function RemoveAgent({ agent }: { agent: Pick<AgentEntry, 'id' | 'look'> }) {
+  const { busy, error, run } = useAgentWork(); const [asking, setAsking] = useState(false);
+  return <RemoveAgentStep name={agent.look.name} asking={asking} busy={busy} error={error} onAsk={() => setAsking(true)} onCancel={() => setAsking(false)}
+    onConfirm={() => { setAsking(false); void run(async () => { setAgents(await workbench<AgentList>({ action: 'agent-remove', id: agent.id })); openSettings('agents'); }); }} />;
+}
+/** RemoveAgent as drawn: the button or its question (ConfirmStep, with Keep focused), and what went wrong. */
+export function RemoveAgentStep({ name, asking, busy, error, onAsk, onCancel, onConfirm }: { name: string; asking: boolean; busy: boolean; error: string; onAsk: () => void; onCancel: () => void; onConfirm: () => void }) {
+  return <>{asking ? <ConfirmStep question={`Remove ${name}? Its channels can no longer start.`} action="Remove agent" busy={busy} onCancel={onCancel} onConfirm={onConfirm} />
+    : <button type="button" className="button danger small" aria-label={`Remove agent ${name}`} disabled={busy} onClick={onAsk}><Trash2 aria-hidden="true" />Remove agent</button>}
+    {error && <span className="error-message" role="alert">{error}</span>}</>;
 }
 
 /** Ready-made agents (shared/agent-catalog.ts): one click adds one, through the host's usual confirmation dialog. */
@@ -93,7 +108,7 @@ export function ReadyAgents({ added, busy, onAdd }: { added: string[]; busy: boo
   </section>;
 }
 
-function AgentRow({ agent, busy, removing, onEdit, onActivate, onRemove, onCancelRemove, onConfirmRemove }: { agent: AgentEntry; busy: boolean; removing: boolean; onEdit: () => void; onActivate: () => void; onRemove: () => void; onCancelRemove: () => void; onConfirmRemove: () => void }) {
+function AgentRow({ agent, busy, onEdit, onActivate }: { agent: AgentEntry; busy: boolean; onEdit: () => void; onActivate: () => void }) {
   const state = agent.problem ? { word: 'Needs a fix', tone: 'warning' } : agent.active ? { word: 'On', tone: 'success' } : { word: 'Off', tone: 'neutral' };
   return <li className="ui-row">
     <EngineAvatar engine="custom" agentId={agent.id} size="" />
@@ -101,7 +116,5 @@ function AgentRow({ agent, busy, removing, onEdit, onActivate, onRemove, onCance
     <span className={`ui-badge dot ${state.tone}`}>{state.word}</span>
     {!agent.active && agent.definition && <button type="button" className="quiet-button small" disabled={busy} onClick={onActivate}><Power size={12} aria-hidden="true" />Turn on</button>}
     {agent.definition && <button type="button" className="quiet-button small" disabled={busy} onClick={onEdit}><Pencil size={12} aria-hidden="true" />Edit</button>}
-    {removing ? <ConfirmStep question={`Remove ${agent.look.name}? Its channels can no longer start.`} action="Remove agent" busy={busy} onCancel={onCancelRemove} onConfirm={onConfirmRemove} />
-      : <button type="button" className="icon-button" aria-label={`Remove ${agent.look.name}`} disabled={busy} onClick={onRemove}><Trash2 size={14} aria-hidden="true" /></button>}
   </li>;
 }
