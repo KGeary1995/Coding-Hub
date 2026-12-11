@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { gzip, gunzip } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
+import { APPROVED_FILE, UNAPPROVED_RECORD } from '../hub/rules';
 import { z } from 'zod';
 import type { BackupRecord, BackupResult } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
@@ -24,7 +25,7 @@ const recordSchema = z.object({ id: z.uuid(), createdAt: z.iso.datetime(), appVe
 const entrySchema = z.object({ path: z.string().min(1).max(500), hash: z.string().regex(/^[a-f0-9]{64}$/), content: z.string().max(Math.ceil(MAX / 3) * 4).regex(/^[A-Za-z0-9+/]*={0,2}$/) }).strict();
 const manifestSchema = z.object({ version: z.literal(1), sourceRoot: z.string().max(4096).optional(), record: recordSchema, entries: z.array(entrySchema).max(10000) }).strict();
 /** design-annotations.json and designs/ belong to the removed Design workspace. They stay in backups so existing copies are kept and restore as before; nothing reads them now. */
-const exact = ['storage.db', 'telemetry/usage.db', 'preferences.json', 'shared-rules.json', 'shared-rules-approved.json', 'updates.json', 'worktrees.json', 'claude-profiles/profiles.json', 'tasks.json', 'experiments.json', 'verification.json', 'design-annotations.json', 'conversation-labels.json', 'project-templates.json'];
+const exact = ['storage.db', 'telemetry/usage.db', 'preferences.json', 'shared-rules.json', APPROVED_FILE, 'updates.json', 'worktrees.json', 'claude-profiles/profiles.json', 'tasks.json', 'experiments.json', 'verification.json', 'design-annotations.json', 'conversation-labels.json', 'project-templates.json'];
 export function allowed(name: string, logs: boolean) { return !name.includes('\\') && !name.startsWith('/') && !name.split('/').some((p) => !p || p === '.' || p === '..') && !name.includes(':') && (exact.includes(name) || ['memory/', 'designs/', 'coaching/', ...(logs ? ['logs/'] : [])].some((prefix) => name.startsWith(prefix))) && !name.endsWith('.credentials.json') && !name.endsWith('-wal') && !name.endsWith('-shm') && !name.endsWith('.tmp'); }
 export function resolveStorageRoot(base: string, profile: string) {
   try { const pointer = JSON.parse(fs.readFileSync(path.join(profile, 'storage-location.json'), 'utf8')); const prefix = path.join(base, 'restores') + path.sep; if (pointer.base === base && typeof pointer.directory === 'string' && pointer.directory.startsWith(prefix) && pointer.directory === path.join(base, 'restores', path.basename(pointer.directory)) && z.uuid().safeParse(path.basename(pointer.directory)).success && !fs.lstatSync(pointer.directory).isSymbolicLink() && fs.statSync(pointer.directory).isDirectory()) return pointer.directory; } catch {}
@@ -155,6 +156,9 @@ export class Backups {
       // Verify copied bytes before offering activation. Current storage is untouched.
       for (const entry of manifest.entries) if (createHash('sha256').update(await fs.promises.readFile(path.join(restored, entry.path))).digest('hex') !== entry.hash) throw new HubError('BACKUP_HASH', 'Restored bytes failed verification.');
       if (manifest.sourceRoot) this.rebase(restored, manifest.sourceRoot);
+      // Rules from a backup made before the approval record (rules.ts): nothing says where they came from, so they wait for
+      // one approval (fails closed) rather than counting as made here, as an update's own rules do.
+      if (fs.existsSync(path.join(restored, 'shared-rules.json')) && !fs.existsSync(path.join(restored, APPROVED_FILE))) save(restored, APPROVED_FILE, UNAPPROVED_RECORD);
       // This computer stays itself after the restore: same sync identity, paired phones and linked computers.
       for (const name of MACHINE_FILES) { const source = path.join(this.active, name); try { if (!fs.lstatSync(source).isFile()) continue; } catch { continue; } fs.copyFileSync(source, path.join(restored, name), fs.constants.COPYFILE_EXCL); }
       if (!await this.callbacks.confirmRestore(manifest.record)) { fs.rmSync(restored, { recursive: true, force: true }); return null; }

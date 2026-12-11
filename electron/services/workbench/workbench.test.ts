@@ -36,6 +36,19 @@ describe('backup and restore integrity', () => {
       expect(fs.existsSync(path.join(restored.restoredPath, 'claude-profiles/private/.credentials.json'))).toBe(false); expect(fs.readFileSync(path.join(active, 'claude-profiles/private/.credentials.json'), 'utf8')).toBe('NEVER EXPORT');
     } finally { db.close(); }
   });
+  it('restored rules from a backup made before the approval record wait for one approval; a newer backup keeps its own', async () => {
+    for (const older of [true, false]) {
+      const root = fixture(); const profile = path.join(root, 'profile'); const active = path.join(root, 'data'); fs.mkdirSync(active);
+      const rules = new RulesService(active); rules.save('Backed up rules', rules.read([]).revision, []); if (older) fs.rmSync(path.join(active, 'shared-rules-approved.json'));
+      const service = new Backups(active, active, profile, '1.6.0', { ready: async () => {}, exportFile: async () => null, importFile: async () => null, confirmRestore: async () => true });
+      const created = await service.execute({ action: 'backup-create', includeLogs: false }) as any; const restored = await service.execute({ action: 'backup-restore', id: created.record.id }) as any;
+      const back = new RulesService(restored.restoredPath); expect(back.read([]).content).toBe('Backed up rules');
+      if (older) { expect(back.read([]).pending).toEqual({ from: 'a restored backup', at: '' }); expect(back.approve(back.read([]).revision).pending).toBeUndefined(); }
+      else expect(back.read([]).pending).toBeUndefined();
+      // The update migration is unchanged: the same rules without a record, not restored, count as made here.
+      if (older) expect(rules.read([]).pending).toBeUndefined();
+    }
+  });
   it('rebases app-managed paths in restored SQLite while preserving external repositories', async () => {
     const root = fixture(); const active = path.join(root, 'data'); fs.mkdirSync(active); const report = path.join(active, 'coaching/reports/report');
     const db = new DatabaseSync(path.join(active, 'storage.db')); db.exec('CREATE TABLE workspace(id INTEGER PRIMARY KEY,snapshot TEXT); CREATE TABLE runs(runId TEXT,cwd TEXT);');

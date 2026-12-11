@@ -18,7 +18,13 @@ const revisionOf = (content: string) => createHash('sha256').update('rules:' + c
  * The rules text the person approved on this computer (shared-rules-approved.json, kept in backups): made here, used with
  * Use the new rules or Save and apply. Saved text with another revision came from another computer and waits (pending).
  */
-const approvedSchema = z.object({ version: z.literal(1), revision: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+const approvedSchema = z.object({ version: z.literal(1), revision: z.string().regex(/^[0-9a-f]{64}$/).nullable(), from: z.string().min(1).max(100).optional() }).strict();
+/**
+ * The record a restore writes for rules from a backup made before the approval record (backups.ts): no text is approved,
+ * so the restored rules wait for one approval, named as coming from the backup.
+ */
+export const UNAPPROVED_RECORD = { version: 1, revision: null, from: 'a restored backup' } as const;
+export const APPROVED_FILE = 'shared-rules-approved.json';
 /** Where synced rules came from, while they wait: device sync's rulesFrom; null when this computer made the text. */
 export type SyncedFrom = () => { name: string; at: string } | null;
 const stateSchema = z.object({ version: z.literal(1), content: z.string().max(60000), directories: z.array(z.string().min(1).max(4096)).max(200) }).strict();
@@ -69,7 +75,7 @@ export class RulesService {
   private approvedFile: string;
   /** Device sync's rulesFrom (HubService sets it): it throws when its record cannot be read, which counts as synced. */
   syncedFrom: SyncedFrom = () => null;
-  constructor(root: string) { this.file = path.join(root, 'shared-rules.json'); this.approvedFile = path.join(root, 'shared-rules-approved.json'); this.transientRoots = [path.join(root, 'coaching'), path.join(root, 'worktrees')]; }
+  constructor(root: string) { this.file = path.join(root, 'shared-rules.json'); this.approvedFile = path.join(root, APPROVED_FILE); this.transientRoots = [path.join(root, 'coaching'), path.join(root, 'worktrees')]; }
   /**
    * Prepared coaching folders and Trace's own task worktrees are registered but do not count as user projects, and are
    * dropped once deleted: each new worktree registers itself, so they would otherwise fill the registry.
@@ -254,9 +260,9 @@ export class RulesService {
     const approved = this.approval(); if (typeof approved === 'string' ? false : approved.revision === revisionOf(content)) return null;
     let from: { name: string; at: string } | null; let known = true; try { from = this.syncedFrom(); } catch { from = null; known = false; }
     if (approved === 'missing' && known && !from) return null;
-    return { from: from?.name || 'another computer', at: from?.at ?? '' };
+    return { from: from?.name || (typeof approved === 'string' ? undefined : approved.from) || 'another computer', at: from?.at ?? '' };
   }
-  private approval(): { revision: string } | 'missing' | 'bad' {
+  private approval(): { revision: string | null; from?: string } | 'missing' | 'bad' {
     let text: string | null; try { text = this.readFile(this.approvedFile).text; } catch { return 'bad'; }
     if (text === null) return 'missing';
     try { return approvedSchema.parse(JSON.parse(text)); } catch { return 'bad'; }
