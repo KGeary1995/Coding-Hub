@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codexWindow, codexWindows, hermesNoEndpoint, hermesReadings, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, PLAN_NAME, type PlanLimits } from './plan-limits';
+import { codexWindow, codexWindows, HERMES_KEPT_FOR, hermesNoEndpoint, hermesReadings, keptHermes, NOUS_UNREACHED, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, PLAN_NAME, type PlanLimits } from './plan-limits';
 import { ACCOUNT_USAGE, BARS_CREDITS, BILLING_WINDOWS } from '../electron/services/chat/fixtures/hermes-gateway-0.23.6';
 
 describe('plan limits', () => {
@@ -95,5 +95,74 @@ describe('Nous Portal through Hermes’ gateway (docs/hermes.md)', () => {
     // No gateway running: the provider's reading alone, saying when Nous Portal's plan shows.
     expect(hermesReadings(onNous, null, at)[0].error).toBe(`${hermesNoEndpoint('nous')} Nous Portal's plan shows here while Hermes' gateway runs (with a Hermes chat open).`);
     expect(hermesReadings(null, null, at)).toEqual([]);
+  });
+});
+
+describe('an earlier Hermes reading kept while its source cannot be read (keptHermes)', () => {
+  const at = '2026-12-10T12:00:00.000Z'; const now = Date.parse(at) + 60 * 60_000; const later = '2026-12-10T13:00:00.000Z';
+  const day = { label: 'Day', usedPercent: 8, resets: '2026-12-11T00:00:00.000Z' }; const week = { label: 'Week', usedPercent: 2, resets: '2026-12-14T00:00:00.000Z' };
+  const plus = { plan: 'Hermes Plus', windows: [day, week], credit: '$7.50', reason: null };
+  const onNous: PlanLimits = { engine: 'hermes', account: 'Default', windows: [], plan: null, checkedAt: later, error: hermesNoEndpoint('nous'), failed: false };
+  const anthropic: PlanLimits = { engine: 'hermes', account: 'Default', windows: [{ label: 'Week', usedPercent: 38, resets: null }], plan: 'Max', checkedAt: at, error: null };
+  const failed: PlanLimits = { engine: 'hermes', account: 'Default', windows: [], plan: null, checkedAt: later, error: 'Hermes did not report usage limits.', failed: true };
+  const none = { provider: null, nous: null };
+  /** One check after another, as the service makes them: what it shows, and what the next starts from. */
+  const check = (last: Parameters<typeof keptHermes>[0], provider: PlanLimits, nous: Parameters<typeof keptHermes>[2], when = now) => { const kept = keptHermes(last, provider, nous, when); return { shown: hermesReadings(kept.provider, kept.nous, later), last: kept.last }; };
+  it('keeps the last Nous Portal reading, marked and with when it was read, while the gateway cannot be reached', () => {
+    const first = check(none, onNous, plus, Date.parse(at));
+    const gone = check(first.last, onNous, 'unreached');
+    expect(gone.shown).toEqual([expect.objectContaining({ account: 'Default', plan: 'Nous Portal · Hermes Plus', windows: [day, week], checkedAt: at, kept: NOUS_UNREACHED })]);
+    // Still kept at the next check, from the same reading; a reading with limits replaces it.
+    expect(check(gone.last, onNous, 'unreached').shown[0]).toMatchObject({ checkedAt: at, kept: NOUS_UNREACHED });
+    expect(check(gone.last, onNous, { ...plus, windows: [week] }).shown[0]).toMatchObject({ windows: [week], checkedAt: later }); expect(check(gone.last, onNous, plus).shown[0].kept).toBeUndefined();
+  });
+  it('keeps nothing of Nous Portal once the gateway answered without limits: signed out, or the free tier', () => {
+    const first = check(none, onNous, plus, Date.parse(at));
+    const signedOut = check(first.last, onNous, null);
+    expect(signedOut.shown[0].windows).toEqual([]); expect(signedOut.shown[0].kept).toBeUndefined(); expect(signedOut.last.nous).toBeNull();
+    // And it stays forgotten when the gateway then goes.
+    expect(check(signedOut.last, onNous, 'unreached').shown[0].windows).toEqual([]);
+    const free = { plan: 'Free', windows: [], credit: null, reason: 'free tier' };
+    const onFree = check(first.last, onNous, free); expect(onFree.shown[0]).toMatchObject({ windows: [], error: 'free tier' }); expect(onFree.last.nous).toBeNull();
+  });
+  it('clears the old plan at once when it is cancelled: signed in, but no plan left (even with a balance), or moved to the free tier', () => {
+    const first = check(none, onNous, plus, Date.parse(at));
+    for (const answer of [{ ok: true, logged_in: true, balance_usd: 0 }, { ok: true, logged_in: true, balance_usd: 4.2 }, { ok: true, logged_in: true, free_tier_account: true }, { ok: true, logged_in: false }]) {
+      const cancelled = check(first.last, onNous, parseNousBilling(answer));
+      expect(cancelled.shown[0].windows).toEqual([]); expect(cancelled.shown[0].kept).toBeUndefined(); expect(cancelled.last.nous).toBeNull();
+      // Nor does it come back when the gateway is gone afterwards.
+      expect(check(cancelled.last, onNous, 'unreached').shown[0].windows).toEqual([]);
+    }
+  });
+  it('keeps the provider’s reading only when its check failed, never over its answer (no usage endpoint)', () => {
+    const first = check(none, anthropic, 'unreached', Date.parse(at));
+    // Non-Nous users never have a gateway answer: their provider's answer stands, and the old windows are forgotten.
+    const answered = check(first.last, { ...onNous, error: hermesNoEndpoint('openrouter') }, 'unreached');
+    expect(answered.shown).toEqual([expect.objectContaining({ windows: [], error: hermesNoEndpoint('openrouter') })]); expect(answered.last.provider).toBeNull();
+    const broke = check(first.last, failed, 'unreached');
+    expect(broke.shown).toEqual([{ ...anthropic, kept: 'Hermes did not report usage limits.' }]);
+  });
+  it('decides each source on its own: a failed provider beside a fresh Nous Portal reading keeps both, once each', () => {
+    const first = check(none, anthropic, plus, Date.parse(at));
+    expect(first.shown.map((item) => item.account)).toEqual(['Default', 'Nous Portal']);
+    const shown = check(first.last, failed, plus).shown;
+    expect(shown.map((item) => [item.account, item.kept ?? null, item.checkedAt])).toEqual([['Default', 'Hermes did not report usage limits.', at], ['Nous Portal', null, later]]);
+    // Both unreadable: both kept, the provider still the default reading.
+    expect(check(first.last, failed, 'unreached').shown.map((item) => [item.account, item.kept])).toEqual([['Default', 'Hermes did not report usage limits.'], ['Nous Portal', NOUS_UNREACHED]]);
+  });
+  it('drops a reading a day old, and the windows that have reset since it was read', () => {
+    const first = check(none, onNous, plus, Date.parse(at));
+    expect(check(first.last, onNous, 'unreached', Date.parse(at) + HERMES_KEPT_FOR + 1).shown[0].windows).toEqual([]);
+    expect(check(first.last, onNous, 'unreached', Date.parse('2026-12-11T01:00:00.000Z')).shown[0]).toMatchObject({ windows: [week], kept: NOUS_UNREACHED });
+    const dayOnly = check(none, onNous, { ...plus, windows: [day] }, Date.parse(at));
+    const after = check(dayOnly.last, onNous, 'unreached', Date.parse('2026-12-11T01:00:00.000Z')); expect(after.shown[0].windows).toEqual([]); expect(after.last.nous).toBeNull();
+  });
+  it('drops a failed provider’s kept reading a day after it was read, and its windows that have reset', () => {
+    const resets = { label: 'Session', usedPercent: 60, resets: '2026-12-10T15:00:00.000Z' }; const weekly = { label: 'Week', usedPercent: 38, resets: '2026-12-14T00:00:00.000Z' };
+    const first = check(none, { ...anthropic, windows: [resets, weekly] }, 'unreached', Date.parse(at));
+    expect(check(first.last, failed, 'unreached').shown[0]).toMatchObject({ windows: [resets, weekly], kept: failed.error });
+    const reset = check(first.last, failed, 'unreached', Date.parse('2026-12-10T16:00:00.000Z')); expect(reset.shown[0]).toMatchObject({ windows: [weekly], kept: failed.error });
+    // A day on: the failed check's own reading, and nothing left to keep.
+    const old = check(first.last, failed, 'unreached', Date.parse(at) + HERMES_KEPT_FOR + 1); expect(old.shown).toEqual([failed]); expect(old.last.provider).toBeNull();
   });
 });

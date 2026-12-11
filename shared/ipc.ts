@@ -1,6 +1,7 @@
 import type { SettingsSectionId } from './settings-index';
 import type { LinkedChatEvent, LinkedComputerEvent, RemoteControlRequest, RemoteResumeRequest, ScheduledRunRequest } from './remote';
 import type { BotRunRequest } from './bots';
+import type { PlanLimits } from './plan-limits';
 import type { ChatEnvelope, ChatRequest } from './chat';
 import type { WorkbenchRequest, WorkbenchResponse } from './workbench';
 import type { ScreenEvent, ScreenRequest, ScreenResponse } from './screen';
@@ -186,6 +187,8 @@ export interface CodingHubHost {
   onBotRun(listener: (request: BotRunRequest) => void): () => void;
   /** Bots or their runs changed on the host: the Bots page reads them again. */
   onBotsChanged(listener: () => void): () => void;
+  /** Plan limits read again by the host on its own (Hermes' readings once a Hermes chat's gateway is up): the status bar shows them. */
+  onPlanLimitsChanged(listener: (limits: PlanLimits[]) => void): () => void;
   finishRemoteControl(result: { requestId: string; error?: string; held?: true }): Promise<HostResult<null>>;
   /** The local path of a file dropped on the page, or '' when it has none. */
   pathForFile(file: File): string;
@@ -274,4 +277,5 @@ export const IPC_CHANNELS = {
   scheduledRun: 'coding-hub:scheduled-run',
   botRun: 'coding-hub:bot-run',
   botsChanged: 'coding-hub:bots-changed',
+  planLimitsChanged: 'coding-hub:plan-limits-changed',
 } as const;

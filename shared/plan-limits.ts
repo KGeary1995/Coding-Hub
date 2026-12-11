@@ -32,6 +32,8 @@ export interface PlanLimits {
   credit?: string | null;
   /** A fact beside the windows, such as that Hermes' model runs through a provider whose own limits Trace cannot read. */
   note?: string | null;
+  /** An earlier reading standing in for a check that could not read it (keptHermes): what that check said. `checkedAt` stays when it was read. */
+  kept?: string | null;
 }
 
 /** Parses Claude Code's `/usage` text ("Current session: 5% used · resets Oct 25 at 11:59pm (America/Los_Angeles)"). */
@@ -141,12 +143,52 @@ export const hermesNoEndpoint = (provider: string | null) => `Hermes' provider${
  * account beside it. Without, Nous Portal's plan is the default reading (the status bar's), and what the provider check
  * found is its note, unless that provider is Nous itself.
  */
-export function hermesReadings(provider: PlanLimits | null, nous: NousReading | null, checkedAt = new Date().toISOString()): PlanLimits[] {
+export function hermesReadings(provider: PlanLimits | null, nous: (NousReading & { checkedAt?: string; kept?: string }) | null, checkedAt = new Date().toISOString()): PlanLimits[] {
   if (!nous) return provider ? [provider.error && /\(nous\)/.test(provider.error) ? { ...provider, error: `${provider.error} Nous Portal's plan shows here while Hermes' gateway runs (with a Hermes chat open).` } : provider] : [];
-  const reading: PlanLimits = { engine: 'hermes', account: 'Nous Portal', windows: nous.windows, plan: nous.plan, credit: nous.credit, checkedAt, error: nous.windows.length ? null : nous.reason ?? (nous.credit ? null : 'Nous Portal reported no plan limits.') };
+  // A kept reading (keptHermes) keeps when it was read, and says why it stands in.
+  const reading: PlanLimits = { engine: 'hermes', account: 'Nous Portal', windows: nous.windows, plan: nous.plan, credit: nous.credit, checkedAt: nous.checkedAt ?? checkedAt, ...(nous.kept ? { kept: nous.kept } : {}), error: nous.windows.length ? null : nous.reason ?? (nous.credit ? null : 'Nous Portal reported no plan limits.') };
   if (provider?.windows.length) return [provider, reading];
   const note = provider?.error && !/\(nous\)/.test(provider.error) ? provider.error : null;
   return [{ ...reading, account: 'Default', plan: nous.plan ? `Nous Portal · ${nous.plan}` : 'Nous Portal', ...(note ? { note } : {}) }];
+}
+
+/** How long an earlier Hermes reading may stand in (keptHermes): a day, Nous Portal's shortest window, so older numbers say little. */
+export const HERMES_KEPT_FOR = 24 * 60 * 60 * 1000;
+/** What a kept Nous Portal reading says: why the check could not read it. */
+export const NOUS_UNREACHED = "Hermes' gateway is not running (it runs while a Hermes chat is open), so this is the last reading.";
+/** The last Hermes readings with limits, by where they came from: the provider check's, and Nous Portal's with when it was read. */
+export interface HermesLast { provider: PlanLimits | null; nous: (NousReading & { checkedAt: string }) | null }
+/** A reading's windows still worth showing: none once HERMES_KEPT_FOR has passed since `checkedAt`, and none that has reset since (its share is then unknown). */
+function stillShown(windows: LimitWindow[], checkedAt: string, now: number) {
+  if (!(now - Date.parse(checkedAt) <= HERMES_KEPT_FOR)) return [];
+  return windows.filter((window) => !window.resets || !/^\d{4}-/.test(window.resets) || !(Date.parse(window.resets) <= now));
+}
+/**
+ * Hermes' two sources after a check whose Hermes program was found (the caller never asks otherwise: an agent switched off
+ * or no longer installed shows nothing), each decided on its own, so the status bar's Hermes cell does not come and go
+ * with Hermes' chats. The provider check's last reading with limits stands in only when that check failed (`failed`):
+ * an answer, such as "no usage endpoint", is a fact and forgets it. Nous Portal's only when Hermes' gateway could not be
+ * reached (`'unreached'`): an answer without limits (signed out, the free tier) forgets it. A kept one is marked `kept`
+ * with why, keeps when it was read, and lasts as stillShown says. `last` is what the next check starts from.
+ */
+export function keptHermes(last: HermesLast, provider: PlanLimits | null, nous: NousReading | null | 'unreached', now = Date.now()): { provider: PlanLimits | null; nous: (NousReading & { checkedAt?: string; kept?: string }) | null; last: HermesLast } {
+  const next: HermesLast = { provider: provider?.windows.length ? provider : provider?.failed === true ? last.provider : null, nous: nous === 'unreached' ? last.nous : nous?.windows.length ? { ...nous, checkedAt: new Date(now).toISOString() } : null };
+  let shownProvider = provider;
+  if (provider && !provider.windows.length && next.provider) {
+    const windows = stillShown(next.provider.windows, next.provider.checkedAt, now);
+    if (windows.length) shownProvider = { ...next.provider, windows, kept: provider.error ?? 'Hermes did not report usage limits.' }; else next.provider = null;
+  }
+  let shownNous: (NousReading & { checkedAt?: string; kept?: string }) | null = nous === 'unreached' ? null : nous;
+  if (nous === 'unreached' && next.nous) {
+    const windows = stillShown(next.nous.windows, next.nous.checkedAt, now);
+    if (windows.length) shownNous = { ...next.nous, windows, kept: NOUS_UNREACHED }; else next.nous = null;
+  }
+  return { provider: shownProvider, nous: shownNous, last: next };
+}
+/** When a reading was taken, as "3:12 PM" today or "Dec 9, 3:12 PM" before: a kept one can be from yesterday. */
+export function readingTime(checkedAt: string, now = new Date()) {
+  const at = new Date(checkedAt);
+  return at.toDateString() === now.toDateString() ? at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 /**

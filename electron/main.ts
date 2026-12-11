@@ -52,7 +52,7 @@ import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { chatHistory, chatText, resumedHistory, taskHistory } from './services/chat/transcript';
 import { thumbnails } from './services/chat/thumbnails';
-import { cancelHermesTurns, HermesTurnLedger, watchHermesSession } from './services/chat/hermes-gateway';
+import { cancelHermesTurns, HermesTurnLedger, onGatewayUp, watchHermesSession } from './services/chat/hermes-gateway';
 import { forWindow } from './services/remote/chat-replay';
 import { isSideChat, isSideConfig } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
@@ -233,10 +233,12 @@ const hermesWatched = new Set<string>();
 /** A Hermes chat's session watched in its gateway with the confirmed program, until the chat ends. */
 function watchHermes(sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void) {
   let closed = false; let handle: { close(): void } | null = null; hermesWatched.delete(sessionId); hermesWatched.add(sessionId);
-  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, listener); })().catch(() => hostHealth?.record('hermes-watch-failed'));
+  // Its first stats say the gateway is up: Nous Portal's plan is read then, not at the next five minutes (the gateway is never started for it).
+  const relay = onGatewayUp(listener, () => { if (!closed) void planLimits.refreshHermes().then((limits) => sendToRenderer(IPC_CHANNELS.planLimitsChanged, limits), () => {}); });
+  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, relay); })().catch(() => hostHealth?.record('hermes-watch-failed'));
   return { close() { closed = true; hermesWatched.delete(sessionId); handle?.close(); } };
 }
-const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram, () => [...hermesWatched].at(-1) ?? null);
+const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram, () => [...hermesWatched].at(-1) ?? null, undefined, hermesInUse);
 const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: hermesProgram, profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);

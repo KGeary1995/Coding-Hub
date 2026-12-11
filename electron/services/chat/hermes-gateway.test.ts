@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cancelHermesTurns, HermesTurnLedger, openGateway, readAttach, watchHermesSession, type GatewayConnection, type GatewayEventListener } from './hermes-gateway';
+import { cancelHermesTurns, HermesTurnLedger, onGatewayUp, openGateway, readAttach, watchHermesSession, type GatewayConnection, type GatewayEventListener } from './hermes-gateway';
 import { ATTACH, DESCRIBE, SESSION_USAGE } from './fixtures/hermes-gateway-0.23.6';
 
 const hermes = { file: 'hermes', prefixArgs: [], extraEnv: {}, displayPath: 'hermes' };
@@ -79,6 +79,16 @@ describe('watching a Hermes chat’s session in its gateway (docs/hermes.md, Gat
     const watch = watchHermesSession(hermes, {}, 'local-mine', () => {}, { attach: () => new Promise((resolve) => { attach = resolve; }), open: async () => ({ rpc: async (method: string) => { calls.push(method); return method === 'runtime.describe' ? DESCRIBE : {}; }, close: () => { closed = true; } }) });
     watch.close(); attach(JSON.stringify(ATTACH)); await new Promise((resolve) => setTimeout(resolve, 10));
     expect(calls).toEqual(['runtime.describe']); expect(closed).toBe(true);
+  });
+});
+
+describe('reading Nous Portal’s plan once a chat’s gateway is up (main.ts watchHermes)', () => {
+  it('tells once, at the first stats, and passes every event on in order', () => {
+    const seen: string[] = []; let ups = 0;
+    const relay = onGatewayUp((type) => seen.push(type), () => { ups++; seen.push('up'); });
+    relay('message.delta', {}); expect(ups).toBe(0);
+    relay('trace.stats', {}); relay('trace.stats', {}); relay('message.complete', {});
+    expect(ups).toBe(1); expect(seen).toEqual(['message.delta', 'up', 'trace.stats', 'trace.stats', 'message.complete']);
   });
 });
 
