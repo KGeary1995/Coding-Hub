@@ -76,6 +76,7 @@ import { lookOf, useAgentStore } from '../state/agent-store';
 import { validResumeId } from '../../shared/agent-definition';
 import { channelDirectory } from '../state/channel-names';
 import { rememberProjects } from './recent-projects';
+import { rulesApplied } from '../state/rules-notice';
 
 export async function refreshEngines() {
   if (!window.codingHub) return;
@@ -309,10 +310,12 @@ export async function startSession(id: string, options: { firstRequest?: string 
     if (!result.ok) useWorkspaceStore.getState().setSessionError(id, result.error.message, true);
     else {
       prompted = result.value.prompted === true;
+      // Trace applied the shared rules to the channel's folder itself (launchRules): the person is told, once a folder.
+      const { rulesApplied: applied, ...started } = result.value; if (applied) rulesApplied(applied);
       // The started event usually precedes the invoke reply; never overwrite a later exit.
       if (useWorkspaceStore.getState().sessions.find((item) => item.id === id)?.status === 'starting') {
-        useWorkspaceStore.getState().applyEvent({ type: 'started', ...result.value });
-        routeTerminalEvent({ type: 'started', ...result.value });
+        useWorkspaceStore.getState().applyEvent({ type: 'started', ...started });
+        routeTerminalEvent({ type: 'started', ...started });
       }
       focusTerminal(id);
     }

@@ -9,8 +9,10 @@ afterEach(() => { vi.unstubAllGlobals(); });
 describe('a section opened by an old view name', () => {
   // Advanced tools are off by default (simple mode): G R or a link to Shared rules still shows the rules.
   it('shows the panel the view asked for while advanced tools are hidden', () => {
-    expect(renderToStaticMarkup(<SectionContent section="memory" page={null} />)).not.toContain('Shared rules');
-    expect(renderToStaticMarkup(<SectionContent section="memory" page={null} asked="rules" />)).toContain('Shared rules');
+    expect(renderToStaticMarkup(<SectionContent section="memory" page={null} />)).not.toContain('Your shared instructions');
+    expect(renderToStaticMarkup(<SectionContent section="memory" page={null} asked="rules" />)).toContain('Your shared instructions');
+    // Applying the rules by themselves is everyone's to turn off: its switch is there in simple mode too.
+    expect(renderToStaticMarkup(<SectionContent section="memory" page={null} />)).toContain('Apply shared rules automatically when a channel starts');
   });
   // Settings → Tools: what the agents can use, by source, comes first, with one Project context and Add server; Trace's
   // own plugins after it (docs/bots.md, section 15.4).

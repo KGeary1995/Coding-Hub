@@ -106,6 +106,31 @@ export class RulesService {
     const target = this.read([directory]).targets[0];
     if (!target.applied) throw new HubError('RULES_NOT_APPLIED', 'Apply the current Shared rules to this project before starting a channel. Both engines must receive the same saved rules.');
   }
+  /**
+   * verifyLaunch for a channel's start. With `apply` (Settings → Memory and rules, on unless off), saved rules missing
+   * from the folder, or an old block left there after the rules were cleared, are first applied to that folder alone, as
+   * Save and apply does (save(): hash checks, backups, atomic replace, the folder registered). Never where Save and apply
+   * would refuse (a link in the path, a broken or doubled section, a file it cannot read, a file over 1 MiB, a missing
+   * folder, a full registry): the start is then refused as before. Says what it did, or null when nothing was needed.
+   * All synchronous, so two channels starting in one folder cannot both write: the second finds the rules there.
+   */
+  launchRules(directory: string, apply: boolean): 'applied' | 'removed' | null {
+    try { this.verifyLaunch(directory); return null; }
+    catch (refused) {
+      if (!apply || !(refused instanceof HubError) || refused.code !== 'RULES_NOT_APPLIED') throw refused;
+      const { content, revision, targets: [target] } = this.read([directory]);
+      if (!target || target.error) throw refused;
+      try { this.save(content, revision, [{ directory: target.directory, claudeHash: target.claudeHash, codexHash: target.codexHash }]); }
+      catch (error) {
+        // A save whose undo failed is told as it is; otherwise the start is refused as before, unless the rules are there
+        // now (another Trace process applied them in between, which save's hash checks refused to overwrite).
+        if (error instanceof HubError && error.code === 'RULES_RESTORE') throw error;
+        try { this.verifyLaunch(directory); return null; } catch { throw refused; }
+      }
+      this.verifyLaunch(directory);
+      return content.trim() ? 'applied' : 'removed';
+    }
+  }
   save(content: string, revision: string, targets: RulesTargetReference[]): SharedRules {
     const { source, state } = this.state(); if (source.fingerprint !== revision) throw new HubError('RULES_CHANGED', 'Shared rules changed since you opened the editor. Reload before saving.');
     // Validate even when saving a draft without selected projects.

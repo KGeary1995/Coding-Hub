@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FocusEvent, type ReactNode } from 'react';
-import { ArrowLeft, Bell, BookOpen, ChevronRight, Cloud, Coins, Eye, GitPullRequest, Power, TerminalSquare } from 'lucide-react';
+import { ArrowLeft, Bell, BookOpen, ChevronRight, Cloud, Coins, Eye, GitPullRequest, Power, ScrollText, TerminalSquare } from 'lucide-react';
 import type { PriceRate } from '../../../shared/hub';
 import type { SettingsSectionId } from '../../../shared/settings-index';
 import type { BotData } from '../../../shared/bots';
@@ -41,6 +41,9 @@ function MemorySection({ page, asked }: { page: string | null; asked: boolean })
       <BlockRow label="Shared memory notes" hint="Pinned decisions, open items and handoffs, the project key, Google Drive sync, and memory for CLIs run outside Trace." help="The notes are what agents wrote, not settings: they open as their own page, as Needs you opens them.">
         <div className="ui-actions"><button type="button" className="button secondary" onClick={() => openSettings('memory', 'notes')}>Open shared memory notes<ChevronRight aria-hidden="true" /></button></div>
       </BlockRow>
+    </SettingsCard>
+    <SettingsCard title="Shared rules" icon={ScrollText} caption="The instructions both engines follow, kept in each project's CLAUDE.md and AGENTS.md.">
+      <PrefSwitch field="autoApplyRules" label="Apply shared rules automatically when a channel starts" hint="A project without your current rules gets them in its CLAUDE.md and AGENTS.md as its channel starts, and Trace tells you." applies="New channels use this." help="Off: a channel in a project without the current rules does not start until you press Apply shared rules. Either way, Trace never changes a file that Shared rules would refuse to change (a link in the path, a damaged rules section, a file over 1 MiB): that channel still asks you." />
     </SettingsCard>
     {advanced && <Embedded><RulesPanel /></Embedded>}
   </>;

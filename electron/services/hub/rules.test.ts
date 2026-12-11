@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { RulesService, replaceRules } from './rules';
 import { hubRequestSchema } from './service';
-import { backupFolder } from './file-backups';
+import { backupFolder, ORIGINAL_NOTE } from './file-backups';
 import { canSymlink } from './symlink.fixture';
 const roots: string[] = [];
 /** The native spelling, as the service resolves folders: a temp folder reached by a short name (RUNNER~1) is expanded. */
@@ -135,4 +135,78 @@ it('does not keep deleted task worktrees registered or count them toward the pro
   fs.rmSync(path.join(root, 'worktrees', 'tree-0'), { recursive: true });
   state = rules.read([project]); state = rules.save(state.content, state.revision, state.targets);
   expect(state.directories).not.toContain(trees[0]); expect(state.directories).toContain(trees[1]); expect(state.directories).toHaveLength(2);
+});
+describe('applying shared rules by themselves as a channel starts (launchRules)', () => {
+  /** Rules saved with no project selected, as when they were written or synced here but never applied to `project`. */
+  const unapplied = (content = 'Shared instructions') => { const made = setup(); made.rules.save(content, made.rules.read([]).revision, []); return made; };
+  const files = (project: string) => ['CLAUDE.md', 'AGENTS.md'].map((name) => { const file = path.join(project, name); return fs.existsSync(file) ? fs.statSync(file).isFile() ? fs.readFileSync(file) : 'folder' : null; });
+  /** The start is refused as verifyLaunch refuses it, and neither instruction file changed. */
+  const refusedAsToday = (rules: RulesService, project: string) => {
+    const before = files(project); let today: unknown; try { rules.verifyLaunch(project); } catch (e) { today = e; }
+    expect(today).toMatchObject({ code: 'RULES_NOT_APPLIED' });
+    expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED', message: (today as Error).message }));
+    expect(files(project)).toEqual(before);
+  };
+  it('applies the saved rules to the folder, keeps its own instructions and a backup, and then starts', () => {
+    const { project, rules } = unapplied(); fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Mine\n');
+    expect(rules.launchRules(project, true)).toBe('applied');
+    expect(() => rules.verifyLaunch(project)).not.toThrow();
+    for (const name of ['CLAUDE.md', 'AGENTS.md']) expect(fs.readFileSync(path.join(project, name), 'utf8')).toContain('Shared instructions');
+    expect(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8').startsWith('# Mine\n')).toBe(true);
+    expect(fs.readdirSync(backupFolder(path.join(project, 'CLAUDE.md'))).length).toBeGreaterThan(0);
+    expect(rules.read([]).directories).toEqual([project]);
+    // Applied already: nothing is written again.
+    const after = files(project); expect(rules.launchRules(project, true)).toBeNull(); expect(files(project)).toEqual(after);
+  });
+  it('takes out an old block once the rules were cleared, as applying the removal would', () => {
+    const { project, rules } = setup(); fs.writeFileSync(path.join(project, 'AGENTS.md'), '# Codex\n');
+    const initial = rules.read([project]); rules.save('Old rules', initial.revision, initial.targets); rules.adopt('');
+    expect(rules.launchRules(project, true)).toBe('removed');
+    expect(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8')).toBe('# Codex\n'); expect(fs.existsSync(path.join(project, 'CLAUDE.md'))).toBe(false);
+    expect(() => rules.verifyLaunch(project)).not.toThrow();
+  });
+  it('with the setting off, refuses the start exactly as before and writes nothing', () => {
+    const { project, rules } = unapplied(); const before = rules.read([]);
+    expect(() => rules.launchRules(project, false)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+    expect(files(project)).toEqual([null, null]); expect(rules.read([]).revision).toBe(before.revision);
+    // Nothing to apply: the start goes ahead either way.
+    const { project: other, rules: empty } = setup(); expect(empty.launchRules(other, false)).toBeNull();
+  });
+  it('keeps the error where Save and apply would refuse: broken or doubled sections, unreadable, irregular or oversized files, a missing folder', () => {
+    const { root, project, rules } = unapplied(); const claude = path.join(project, 'CLAUDE.md');
+    fs.writeFileSync(claude, '# Mine\n<!-- coding-hub-rules:start -->\nhalf a block\n'); refusedAsToday(rules, project);
+    const block = '<!-- coding-hub-rules:start -->\nold\n<!-- coding-hub-rules:end -->\n'; fs.writeFileSync(claude, block + block); refusedAsToday(rules, project);
+    fs.writeFileSync(claude, Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x0a])); refusedAsToday(rules, project);
+    fs.writeFileSync(claude, 'x'.repeat(1024 * 1024 + 1)); refusedAsToday(rules, project);
+    // Under 1 MiB now, over it with the rules added.
+    fs.writeFileSync(claude, 'x'.repeat(1024 * 1024 - 10)); refusedAsToday(rules, project);
+    fs.rmSync(claude); fs.mkdirSync(claude); refusedAsToday(rules, project); fs.rmdirSync(claude);
+    const missing = path.join(root, 'missing'); expect(() => rules.launchRules(missing, true)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' })); expect(fs.existsSync(missing)).toBe(false);
+    expect(files(project)).toEqual([null, null]); expect(rules.read([]).directories).toEqual([]);
+  });
+  it('keeps the error when cleared rules leave a broken section behind', () => {
+    const { project, rules } = setup(); const initial = rules.read([project]); rules.save('Old rules', initial.revision, initial.targets); rules.adopt('');
+    fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Mine\n<!-- coding-hub-rules:end -->\n'); refusedAsToday(rules, project);
+    expect(() => rules.verifyLaunch(project)).toThrow('Shared rules were cleared');
+  });
+  it.skipIf(!canSymlink)('keeps the error for an instruction file reached through a symbolic link', () => {
+    const { root, project, rules } = unapplied(); fs.writeFileSync(path.join(root, 'other.md'), '# Elsewhere\n'); fs.symlinkSync(path.join(root, 'other.md'), path.join(project, 'CLAUDE.md'));
+    refusedAsToday(rules, project); expect(fs.readFileSync(path.join(root, 'other.md'), 'utf8')).toBe('# Elsewhere\n');
+  });
+  it('keeps the error when the registry of projects is full', () => {
+    const { root, project, rules } = setup();
+    fs.writeFileSync(path.join(root, 'shared-rules.json'), JSON.stringify({ version: 1, content: 'Shared', directories: Array.from({ length: 100 }, (_, index) => path.join(root, `elsewhere-${index}`)) }));
+    refusedAsToday(rules, project);
+  });
+  it('writes once when two channels start in the same folder, and lets another writer win without overwriting it', () => {
+    const { project, rules } = unapplied(); const backups = () => fs.existsSync(backupFolder(path.join(project, 'CLAUDE.md'))) ? fs.readdirSync(backupFolder(path.join(project, 'CLAUDE.md'))).filter((name) => name !== ORIGINAL_NOTE).length : 0;
+    fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Mine\n');
+    // Starts are handled one at a time on the host, and launchRules is synchronous: the second finds the rules there.
+    expect([rules.launchRules(project, true), rules.launchRules(project, true)]).toEqual(['applied', null]); expect(backups()).toBe(1);
+    // Another Trace process applies them between this one's look and its save: save's hash check refuses, and the start goes on.
+    const { project: second, rules: here } = unapplied(); const other = new RulesService(path.dirname(second));
+    const save = here.save.bind(here); vi.spyOn(here, 'save').mockImplementation((...args) => { const seen = other.read([second]); other.save(seen.content, seen.revision, seen.targets); return save(...args); });
+    expect(here.launchRules(second, true)).toBeNull(); expect(() => here.verifyLaunch(second)).not.toThrow();
+    expect(fs.readFileSync(path.join(second, 'CLAUDE.md'), 'utf8').match(/coding-hub-rules:start/g)).toHaveLength(1);
+  });
 });

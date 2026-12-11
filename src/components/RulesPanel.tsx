@@ -4,7 +4,7 @@ import { ProjectValidation } from './ProjectValidation';
 import { Check, CircleAlert, Clock, FileText, FolderCheck, FolderOpen, RefreshCw, Save, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { DeviceSyncStatus, RulesTarget, SharedRules } from '../../shared/hub';
 import { useWorkspaceStore } from '../state/workspace-store';
-import { hubCall } from '../state/hub-store';
+import { hubCall, useHubStore } from '../state/hub-store';
 import { channelDirectory } from '../state/channel-names';
 
 const EXAMPLE = 'Preserve public APIs unless I explicitly request a breaking change.\nInspect existing code before adding a dependency.\nRun relevant tests after meaningful changes; report checks you could not run.\nDo not commit, push, deploy, or modify credentials unless I ask.\nBefore finishing, save a handoff with decisions, changed files, validation, and remaining work.';
@@ -79,13 +79,15 @@ export function RulesPanel() {
     catch (e) { setError(e instanceof Error ? e.message : 'The project could not be removed.'); }
     finally { setBusy(false); }
   }
+  /** Settings → Memory and rules: a project gets the rules as its next channel starts (on unless off). */
+  const automatic = useHubStore((state) => state.preferences.autoApplyRules !== false);
   async function save() {
     if (!snapshot) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const applied = await hubCall<SharedRules>({ action: 'rules-save', content, revision: snapshot.revision, targets: snapshot.targets.filter((t) => selected.includes(t.directory) && !t.error).map(({ directory, claudeHash, codexHash }) => ({ directory, claudeHash, codexHash })) });
       setSnapshot({ ...applied, targets: [...applied.targets, ...snapshot.targets.filter((t) => !selected.includes(t.directory)).map((t) => ({ ...t, applied: false }))] });
-      setNotice(selected.length ? `Shared rules saved and applied to both engines in ${selected.length} project${selected.length === 1 ? '' : 's'}. Restart running channels to load them.` : 'Shared rules saved locally. Apply them to a project before starting its channels.');
+      setNotice(selected.length ? `Shared rules saved and applied to both engines in ${selected.length} project${selected.length === 1 ? '' : 's'}. Restart running channels to load them.` : automatic ? 'Shared rules saved locally. Each project gets them when its next channel starts.' : 'Shared rules saved locally. Apply them to a project before starting its channels.');
     } catch (e) { setError(e instanceof Error ? e.message : 'Rules could not be saved.'); }
     finally { setBusy(false); }
   }

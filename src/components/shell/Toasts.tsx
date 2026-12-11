@@ -4,6 +4,8 @@ import { X } from 'lucide-react';
 import { channelsOf, leadOf, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
 import { useLinkedStore } from '../../state/linked-store';
 import { useHubStore } from '../../state/hub-store';
+import { dismissRulesNotice, rulesAppliedText, useRulesNotice } from '../../state/rules-notice';
+import type { RulesApplied } from '../../../shared/ipc';
 import { CHANNEL_STATES, channelAlerts } from '../../state/channel-state';
 import { startSession } from '../../runtime/use-native-host';
 import { channelTile, jumpToChannel } from './StatusBar';
@@ -184,7 +186,7 @@ export function Toasts() {
   const isSilent = (key: string, shows: TileShows) => silent.current.get(key) ?? !noticeSpeaks(shows, heard.current.has(key));
   useEffect(() => { silent.current = new Map(keyed.map(({ key, shows }) => [key, isSilent(key, shows)])); heard.current = new Set(active.map(({ key }) => key)); });
   // The restart notice shares the column, so notices never sit on top of each other (an empty column takes no space).
-  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Channel notifications" aria-live="polite"><ControlNotice /><RestartNotice /><LoadNotice /><ScaleNotice />
+  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Channel notifications" aria-live="polite"><ControlNotice /><RestartNotice /><LoadNotice /><RulesNotice /><ScaleNotice />
     {keyed.map(({ alert, session, key, shows }) => {
       const meta = CHANNEL_STATES[alert.state]; const channel = `CH${alert.channel}`;
       // One line with an ellipsis, so the whole text is also its tooltip.
@@ -203,6 +205,18 @@ export function Toasts() {
       </article>;
     })}
   </section>;
+}
+
+/** The folders Trace applied the shared rules to by itself as their channels started, until dismissed. */
+export function RulesNoticeCard({ applied, onDismiss }: { applied: RulesApplied[]; onDismiss(): void }) {
+  return <article className="tr-toast" aria-label="Shared rules applied">
+    <header><strong>Shared rules applied</strong><button className="tr-toast-close icon-button small" aria-label="Dismiss the shared rules notice" onClick={onDismiss}><X /></button></header>
+    {applied.map((item) => <p key={item.directory} title={item.directory}>{rulesAppliedText(item)}</p>)}
+  </article>;
+}
+function RulesNotice() {
+  const applied = useRulesNotice((state) => state.applied);
+  return applied.length ? <RulesNoticeCard applied={applied} onDismiss={dismissRulesNotice} /> : null;
 }
 
 /** What loading the saved workspace changed (Gemini channels removed, as Trace no longer runs Gemini), until dismissed. */
