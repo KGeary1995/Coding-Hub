@@ -111,7 +111,7 @@ export class RulesService {
       return { directory, claudeHash: claude.fingerprint, codexHash: codex.fingerprint, applied: state.directories.some((item) => folderKey(item) === folderKey(directory)) && applied(claude.text ?? '', state.content) && applied(codex.text ?? '', state.content) };
       } catch (e) { return { directory: input, claudeHash: hash(null), codexHash: hash(null), applied: false, error: e instanceof HubError ? e.message : 'Project rules could not be inspected.' }; }
     }).filter((target) => target !== null);
-    const pending = this.pending(state.content);
+    const pending = this.pending(state.content, state.directories);
     return { content: state.content, revision: revisionOf(state.content), directories: state.directories, targets, ...(pending ? { pending } : {}) };
   }
   verifyLaunch(directory: string) {
@@ -146,7 +146,7 @@ export class RulesService {
       const { content, revision, targets: [target], pending } = this.read([directory]);
       // Rules that came from another computer are applied by themselves only once the person approved them here; the
       // older rules are not used instead, since both engines must get the same saved rules (AGENTS.md).
-      if (pending) throw new HubError('RULES_PENDING', `New shared rules arrived from ${pending.from} and wait for you on this computer. Open Shared rules and choose Use the new rules, then start the channel again.`);
+      if (pending) throw new HubError('RULES_PENDING', `${pending.from ? `New shared rules arrived from ${pending.from} and wait` : 'New shared rules are waiting'} for you on this computer. Open Shared rules and choose Use the new rules, then start the channel again.`);
       if (!target || target.error) throw refused;
       // Both files hold the current rules, and only the registry lacks the folder (a new worktree of a project whose
       // files were committed with them): save() registers it without writing either file, and there is nothing to tell.
@@ -240,7 +240,7 @@ export class RulesService {
     // An install from before the approval record treats its text as approved (made here, pending): it is recorded now,
     // before the text changes, so the new text cannot pass for it.
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    if (this.approval() === 'missing' && !this.pending(state.content)) this.writeApproved(state.content);
+    if (this.approval() === 'missing' && !this.pending(state.content, state.directories)) this.writeApproved(state.content);
     if (source.text !== null) keepBackup(this.file, source.text);
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     this.replace(this.file, JSON.stringify({ version: 1, content, directories: state.directories }, null, 2) + '\n', source.mode);
@@ -254,14 +254,25 @@ export class RulesService {
   /**
    * Whether the saved text waits for approval, and where it came from: any text whose revision is not the approved one
    * (an approval record that cannot be read counts as none, so it fails closed). Without a record at all (an install from
-   * before it), the text is pending only if device sync says it came from another computer, or cannot say.
+   * before it), the text is pending only if device sync says it came from another computer, or cannot say, and no
+   * registered project holds it already (applied by hand on that older version: approved, and recorded so).
+   * `from` names where the text came from only when that is known: device sync's computer, or a restored backup; not
+   * for this computer's own save whose approval could not be recorded (`unrecorded`), nor when nothing can say.
    */
-  private pending(content: string): { from: string; at: string } | null {
+  private pending(content: string, directories: string[]): { from?: string; at: string } | null {
     const approved = this.approval(); if (typeof approved === 'string' ? false : approved.revision === revisionOf(content)) return null;
     let from: { name: string; at: string } | null; let known = true; try { from = this.syncedFrom(); } catch { from = null; known = false; }
     if (approved === 'missing' && known && !from) return null;
-    return { from: from?.name || (typeof approved === 'string' ? undefined : approved.from) || 'another computer', at: from?.at ?? '' };
+    if (approved === 'missing' && from && directories.some((directory) => this.holds(directory, content))) { try { this.writeApproved(content); } catch { /* Written at the next look. */ } return null; }
+    const source = this.unrecorded === revisionOf(content) ? undefined : from?.name || (typeof approved === 'string' ? undefined : approved.from);
+    return { ...(source ? { from: source } : {}), at: source && from ? from.at : '' };
   }
+  /** Both instruction files of a folder hold exactly `content`'s block; a folder that cannot be read does not. */
+  private holds(directory: string, content: string) {
+    try { return ['CLAUDE.md', 'AGENTS.md'].every((name) => { const text = this.readFile(path.join(directory, name)).text; return text !== null && applied(text, content); }); } catch { return false; }
+  }
+  /** This computer's saved text whose approval could not be recorded (save): told without naming another computer. */
+  private unrecorded: string | null = null;
   private approval(): { revision: string | null; from?: string } | 'missing' | 'bad' {
     let text: string | null; try { text = this.readFile(this.approvedFile).text; } catch { return 'bad'; }
     if (text === null) return 'missing';
@@ -269,7 +280,7 @@ export class RulesService {
   }
   private writeApproved(content: string) { this.replace(this.approvedFile, JSON.stringify({ version: 1, revision: revisionOf(content) }) + '\n', 0o600); }
   /** Records `content` as approved; a failure is told in `message`'s words, and another try writes it afresh. */
-  private recordApproved(content: string, message: string) { try { this.writeApproved(content); } catch { throw new HubError('RULES_APPROVE', message); } }
+  private recordApproved(content: string, message: string) { try { this.writeApproved(content); this.unrecorded = null; } catch { this.unrecorded = revisionOf(content); throw new HubError('RULES_APPROVE', message); } }
   private replace(file: string, text: string, mode: number) {
     const temporary = file + '.coding-hub-' + randomUUID();
     try { fs.writeFileSync(temporary, text, { mode, flag: 'wx' }); fs.renameSync(temporary, file); }

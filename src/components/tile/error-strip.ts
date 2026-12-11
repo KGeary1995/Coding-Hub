@@ -14,7 +14,7 @@ const FOLDER = /working (?:directory|folder)|\buse projects\b/i;
 /** The launch check of shared rules (rules.ts, verifyLaunch): the saved rules are not in this project, or cannot be read there. */
 const RULES = /\bshared[ -]rules\b/i;
 /** The launch check's words for rules synced from another computer that wait for approval (rules.ts launchRules, RULES_PENDING). */
-const RULES_PENDING = /^New shared rules arrived from /;
+const RULES_PENDING = /^New shared rules (?:arrived from |are waiting for you)/;
 
 /**
  * The setup page a channel's error names, or null when it names none (a plain exit code, a model the CLI refuses):

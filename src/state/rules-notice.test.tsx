@@ -52,6 +52,8 @@ describe('the notice of shared rules Trace applied by itself as a channel starte
     const kept = new Map<string, string>(); const store = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
     const rules = (pending?: { from: string; at: string }) => async () => ({ content: 'x', revision: 'r', directories: [], targets: [], ...(pending ? { pending } : {}) });
     expect(await announceSyncedRules(rules(), store)).toBe(false); expect(useRulesPending.getState().message).toBeNull();
+    // Rules waiting for no known source (a save whose approval was not recorded) are not an arrival.
+    expect(await announceSyncedRules(rules({ at: '' } as never), store)).toBe(false); expect(useRulesPending.getState().message).toBeNull();
     const laptop = { from: 'Laptop', at: '2026-12-10T10:00:00.000Z' };
     expect(await announceSyncedRules(rules(laptop), store)).toBe(true);
     expect(useRulesPending.getState().title).toBe('New shared rules arrived from Laptop'); expect(kept.get(ANNOUNCED_KEY)).toContain('Laptop');

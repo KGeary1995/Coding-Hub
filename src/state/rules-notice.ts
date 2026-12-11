@@ -24,7 +24,8 @@ export const ANNOUNCED_KEY = 'trace-shared-rules-announced';
  * minute's sync (use-native-host). Returns whether it announced.
  */
 export async function announceSyncedRules(read: () => Promise<SharedRules>, store: Pick<Storage, 'getItem' | 'setItem'> = localStorage): Promise<boolean> {
-  const { pending } = await read(); if (!pending) return false;
+  // Only an arrival names where it came from; rules that wait for another reason are told on the Shared rules page.
+  const { pending } = await read(); if (!pending?.from) return false;
   const key = `${pending.from}\n${pending.at}`; if (store.getItem(ANNOUNCED_KEY) === key) return false;
   store.setItem(ANNOUNCED_KEY, key);
   rulesPending('They wait for you before Trace applies them to your projects. Until then, a channel in a project without them does not start.', `New shared rules arrived from ${pending.from}`);

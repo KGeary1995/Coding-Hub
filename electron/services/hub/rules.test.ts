@@ -193,7 +193,8 @@ describe('applying shared rules by themselves as a channel starts (launchRules)'
     fs.rmSync(claude); fs.mkdirSync(claude); refusedAsToday(rules, project); fs.rmdirSync(claude);
     const missing = path.join(root, 'missing'); expect(() => rules.launchRules(missing, true)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' })); expect(fs.existsSync(missing)).toBe(false);
     expect(files(project)).toEqual([null, null]); expect(rules.read([]).directories).toEqual([]);
-  });
+    // Several 1 MiB instruction files, each read at every check: about 3 s alone, more with the whole suite running.
+  }, 30_000);
   it('keeps the error when cleared rules leave a broken section behind', () => {
     const { project, rules } = setup(); const initial = rules.read([project]); rules.save('Old rules', initial.revision, initial.targets); rules.adopt(''); rules.approve(rules.read([]).revision);
     fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Mine\n<!-- coding-hub-rules:end -->\n'); refusedAsToday(rules, project);
@@ -277,13 +278,14 @@ describe('shared rules synced from another computer wait for approval (adopt, ap
   it('an approval record that cannot be read counts as none (waiting), and one click on Use the new rules mends it', () => {
     const { root, project, rules } = setup(); let state = rules.read([project]); state = rules.save('Only mine', state.revision, state.targets);
     fs.writeFileSync(path.join(root, 'shared-rules-approved.json'), '{ broken');
-    expect(rules.read([]).pending).toEqual({ from: 'another computer', at: '' });
+    expect(rules.read([]).pending).toEqual({ at: '' });
+    const fresh = path.join(root, 'fresh'); fs.mkdirSync(fresh); expect(() => rules.launchRules(fresh, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING', message: expect.stringMatching(/^New shared rules are waiting for you on this computer/) }));
     rules.approve(rules.read([]).revision); expect(rules.read([]).pending).toBeUndefined(); expect(() => rules.verifyLaunch(project)).not.toThrow();
   });
   it('device sync that cannot say where the text came from counts as synced', () => {
     const { root, rules } = setup(); rules.save('Mine', rules.read([]).revision, []); fs.rmSync(path.join(root, 'shared-rules-approved.json'));
     rules.syncedFrom = () => { throw new Error('device-sync.json could not be read'); };
-    expect(rules.read([]).pending).toEqual({ from: 'another computer', at: '' });
+    expect(rules.read([]).pending).toEqual({ at: '' });
   });
   it('an approval that cannot be recorded says so in words a person can act on, and a later try works', () => {
     const { rules } = synced(); const replace = fs.renameSync; let fail = true;
@@ -299,6 +301,14 @@ describe('shared rules synced from another computer wait for approval (adopt, ap
     expect(() => rules.save(state.content, state.revision, state.targets, true)).toThrow(expect.objectContaining({ code: 'RULES_APPROVE', message: expect.stringContaining('Your rules were saved') }));
     for (const text of files(project)) expect(text).toContain('New rules');
   });
+  it('a local edit whose approval could not be recorded waits without naming the computer the older rules came from', () => {
+    const { project, rules } = synced(); const replace = fs.renameSync; let fail = true;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (fail && String(to).endsWith('shared-rules-approved.json')) throw new Error('Fixture lock'); replace(from, to); });
+    const state = rules.read([]); expect(() => rules.save('Edited here', state.revision, [])).toThrow(expect.objectContaining({ code: 'RULES_APPROVE' }));
+    expect(rules.read([]).pending).toEqual({ at: '' });
+    expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING', message: expect.not.stringContaining('Laptop') }));
+    fail = false; rules.approve(rules.read([]).revision); expect(rules.launchRules(project, true)).toBe('applied');
+  });
 });
 describe('installs from before the approval record (update)', () => {
   /** Rules saved as an older Trace leaves them: shared-rules.json without shared-rules-approved.json. */
@@ -313,6 +323,22 @@ describe('installs from before the approval record (update)', () => {
     const { project, rules } = older('From the laptop'); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
     expect(rules.read([]).pending).toEqual({ from: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
     expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING' })); expect(fs.existsSync(path.join(project, 'CLAUDE.md'))).toBe(false);
+  });
+  it('synced text that a registered project already holds was applied by hand: approved, and recorded', () => {
+    const { root, project, rules } = setup(); let state = rules.read([project]); state = rules.save('Applied by hand', state.revision, state.targets);
+    fs.rmSync(path.join(root, 'shared-rules-approved.json')); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(rules.read([]).pending).toBeUndefined(); expect(fs.existsSync(path.join(root, 'shared-rules-approved.json'))).toBe(true);
+    // A project with other text, or only one of its two files, does not count.
+    const other = setup(); let next = other.rules.read([other.project]); next = other.rules.save('Applied by hand', next.revision, next.targets);
+    fs.writeFileSync(path.join(other.project, 'AGENTS.md'), '# Codex\n'); fs.rmSync(path.join(other.root, 'shared-rules-approved.json')); other.rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(other.rules.read([]).pending?.from).toBe('Laptop');
+  });
+  it('a failed record of the older text stops adopt before the text changes; the next sync tries again', () => {
+    const { root, rules } = older('Made here'); const replace = fs.renameSync; let fail = true;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (fail && String(to).endsWith('shared-rules-approved.json')) throw new Error('Fixture lock'); replace(from, to); });
+    expect(() => rules.adopt('From the laptop')).toThrow(); expect(rules.content()).toBe('Made here'); expect(fs.existsSync(path.join(root, 'shared-rules-approved.json'))).toBe(false);
+    fail = false; rules.adopt('From the laptop'); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(rules.content()).toBe('From the laptop'); expect(rules.read([]).pending?.from).toBe('Laptop');
   });
   it('a backup restore brings the approval record with the rules', () => {
     expect(allowed('shared-rules-approved.json', false)).toBe(true); expect(allowed('shared-rules.json', false)).toBe(true);
