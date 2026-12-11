@@ -18,7 +18,8 @@ export async function setUpWorktree(directory: string): Promise<boolean> {
   // One folder was asked for, so its target is the only one. The host names it in the folder's native spelling, which
   // can differ from `directory` by more than letter case (8.3 names, subst or mapped drives).
   const target = rules.targets[0];
-  if (!rules.content.trim() || !target || target.applied) return false;
+  // Rules synced from another computer wait for the person (Use the new rules): the channel's start then says so.
+  if (!rules.content.trim() || !target || target.applied || rules.pending) return false;
   if (target.error) throw new Error(`The worktree is ready, but the shared rules could not be applied there: ${target.error}`);
   await hubCall<SharedRules>({ action: 'rules-save', content: rules.content, revision: rules.revision, targets: [{ directory: target.directory, claudeHash: target.claudeHash, codexHash: target.codexHash }] });
   return true;

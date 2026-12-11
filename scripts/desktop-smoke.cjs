@@ -419,8 +419,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     for (const checkbox of await ruleTargets.all()) await checkbox.uncheck();
     await page.getByRole('button', { name: 'Save and apply', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Shared rules saved locally.' }).waitFor();
+    // With Apply shared rules automatically off (on unless off), a start in a folder without the rules is refused as before.
+    assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { autoApplyRules: false } }))).ok, true);
     const blockedRules = await page.evaluate((cwd) => window.codingHub.startSession({ sessionId: 'rules-unapplied', cwd, config: { engine: 'codex', model: '', reasoningEffort: null }, cols: 80, rows: 24 }), projects[0]);
     assert.equal(blockedRules.ok, false); assert.equal(blockedRules.error.code, 'RULES_NOT_APPLIED');
+    assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: {}, unset: ['autoApplyRules'] }))).ok, true);
     for (const checkbox of await ruleTargets.all()) await checkbox.check();
     await page.getByRole('button', { name: 'Save and apply', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'applied to both engines in 2 projects' }).waitFor();
@@ -590,6 +593,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(check.ok, true); assert.equal(check.value.exitCode, 0); assert.ok(check.value.output.includes('456'));
     const audit = await restored.evaluate((directory) => window.codingHub.projectChecks({ action: 'inspect', directory }), projects[0]);
     assert.equal(audit.ok, true); assert.equal(audit.value.rulesApplied, true);
+    // Apply shared rules automatically (on): a start in a folder without them applies them there and says so in its reply.
+    // Here, after the counts of runs in history: its run is one more.
+    const autoRules = path.join(root, 'auto-rules-project'); await mkdir(autoRules);
+    const autoStart = await restored.evaluate((cwd) => window.codingHub.startSession({ sessionId: 'rules-auto', cwd, config: { engine: 'codex', model: '', reasoningEffort: null }, cols: 80, rows: 24 }), autoRules);
+    assert.equal(autoStart.ok, true, JSON.stringify(autoStart.error)); assert.equal(path.basename(autoStart.value.rulesApplied.directory), 'auto-rules-project'); assert.equal(autoStart.value.rulesApplied.removed, undefined);
+    for (const name of ['CLAUDE.md', 'AGENTS.md']) assert.match(await readFile(path.join(autoRules, name), 'utf8'), /Save a handoff\./);
+    assert.equal((await restored.evaluate((runId) => window.codingHub.stopSession({ sessionId: 'rules-auto', runId }), autoStart.value.runId)).ok, true);
     await openView(restored, 'Shared memory');
     await restored.getByLabel('Search handoffs', { exact: true }).fill('no-such-handoff');
     // The list filters as the person types; wait for that render rather than checking at once.

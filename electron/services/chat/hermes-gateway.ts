@@ -90,6 +90,15 @@ export async function openGateway(executable: Executable, env: Record<string, st
 }
 
 /**
+ * `listener`, telling `up` once, when the watched session's first stats come (watchHermesSession sends them once the
+ * gateway answered): main.ts reads Nous Portal's plan then, instead of at the next five minutes.
+ */
+export function onGatewayUp(listener: (type: string, payload: Record<string, unknown>) => void, up: () => void) {
+  let told = false;
+  return (type: string, payload: Record<string, unknown>) => { if (type === 'trace.stats' && !told) { told = true; up(); } listener(type, payload); };
+}
+
+/**
  * A second viewer of a Hermes chat's session (docs/hermes.md, Gateway viewer): `session.resume` attaches another
  * subscriber to the session `hermes acp` drives (the ACP session id is the gateway's), whose events (`session.usage` with
  * the model that answered and any fallback, `subagent.*`) ACP does not carry. `onEvent` gets that session's events, then

@@ -9,7 +9,7 @@ export const SETTINGS_GROUPS = ['Agents', 'Trace', 'This computer'] as const;
 export const SETTINGS_SECTIONS = [
   { id: 'agents', group: 'Agents', title: 'Agents', about: 'The coding agents your channels run, and what they may do by themselves.', fields: ['useClaude', 'useCodex', 'useGemini', 'safeActions', 'suggestReplies', 'suggestRepliesOthers', 'taskTools', 'channelTools'] },
   { id: 'accounts', group: 'Agents', title: 'Accounts', about: 'Sign in to the CLIs, and choose a Claude account for each channel.', fields: [] },
-  { id: 'memory', group: 'Agents', title: 'Memory and rules', about: 'What every agent remembers between channels, and the instructions they all follow.', fields: ['automaticMemory'] },
+  { id: 'memory', group: 'Agents', title: 'Memory and rules', about: 'What every agent remembers between channels, and the instructions they all follow.', fields: ['automaticMemory', 'autoApplyRules'] },
   { id: 'tools', group: 'Agents', title: 'Tools', about: 'MCP servers, skills, plugins, VS Code and event hooks: what your agents can reach.', fields: [] },
   { id: 'tasks', group: 'Agents', title: 'Tasks and checks', about: 'Checks after each turn, pull requests, and tidying up when work is merged.', fields: ['autoChecks', 'worktreeSetup', 'taskPullRequests', 'watchPullRequests', 'autoCleanup'] },
   { id: 'devices', group: 'Trace', title: 'Phone and computers', about: 'Use Trace from your phone, and share settings and channels between your computers.', fields: ['driveDirectory', 'folderId', 'syncDevices'] },
@@ -41,6 +41,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { section: 'accounts', name: 'Claude account profiles', words: 'profiles several logins work personal' },
   { section: 'memory', name: 'Automatic shared memory for every project', words: 'handoff notes remember' },
   { section: 'memory', name: 'Shared memory notes', words: 'handoffs decisions open items project key drive install' },
+  { section: 'memory', name: 'Apply shared rules automatically when a channel starts', words: 'instructions claude.md agents.md apply projects auto' },
   { section: 'memory', name: 'Shared rules', words: 'instructions claude.md agents.md apply projects', advanced: true },
   { section: 'tools', name: 'What your agents can use', words: 'mcp servers connectors stdio http server skills extensions plugins claude.ai chatgpt apps sources add server' },
   { section: 'tools', name: 'Trace plugins', words: 'trace plugins add-ons install github link folder actions' },

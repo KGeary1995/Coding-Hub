@@ -247,6 +247,7 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar:has(.tr-sb-plan) { --sb-plans: 1; }
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 2; }
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 3; }
+.tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 4; }
 .tr-statusbar:has(.needs-you) { --sb-needs: 124px; }
 /* The state glyphs come from one font, so they are one size. */
 .tr-sb-glyph, .tr-toast header > [aria-hidden] { font-family: var(--tr-font-mono); }

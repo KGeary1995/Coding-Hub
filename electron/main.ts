@@ -52,7 +52,7 @@ import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { chatHistory, chatText, resumedHistory, taskHistory } from './services/chat/transcript';
 import { thumbnails } from './services/chat/thumbnails';
-import { cancelHermesTurns, HermesTurnLedger, watchHermesSession } from './services/chat/hermes-gateway';
+import { cancelHermesTurns, HermesTurnLedger, onGatewayUp, watchHermesSession } from './services/chat/hermes-gateway';
 import { forWindow } from './services/remote/chat-replay';
 import { isSideChat, isSideConfig } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
@@ -61,6 +61,7 @@ import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSessio
 import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironment, hostEnvironment } from './services/cli/discovery';
 import { geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
+import { LaunchError, LaunchRules } from './services/hub/launch-rules';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
 import { isWithinDirectory, PtyManager } from './services/cli/pty-manager';
@@ -233,10 +234,12 @@ const hermesWatched = new Set<string>();
 /** A Hermes chat's session watched in its gateway with the confirmed program, until the chat ends. */
 function watchHermes(sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void) {
   let closed = false; let handle: { close(): void } | null = null; hermesWatched.delete(sessionId); hermesWatched.add(sessionId);
-  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, listener); })().catch(() => hostHealth?.record('hermes-watch-failed'));
+  // Its first stats say the gateway is up: Nous Portal's plan is read then, not at the next five minutes (the gateway is never started for it).
+  const relay = onGatewayUp(listener, () => { if (!closed) void planLimits.refreshHermes().then((limits) => sendToRenderer(IPC_CHANNELS.planLimitsChanged, limits), () => {}); });
+  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, relay); })().catch(() => hostHealth?.record('hermes-watch-failed'));
   return { close() { closed = true; hermesWatched.delete(sessionId); handle?.close(); } };
 }
-const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram, () => [...hermesWatched].at(-1) ?? null);
+const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram, () => [...hermesWatched].at(-1) ?? null, undefined, hermesInUse);
 const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: hermesProgram, profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
@@ -389,6 +392,11 @@ const herdrCore = () => { const hc = process.env.CODING_HUB_HERDR; return hc && 
  * channel, an update): its default instead, and the problem said once.
  */
 let preferencesNoticed = false;
+/**
+ * The shared rules check of a channel's start (launch-rules.ts): the saved rules applied to its folder first when the
+ * setting allows it. Unreadable or invalid preferences (preference's fallback, null) apply nothing.
+ */
+const launchRules = new LaunchRules(() => hub?.rules, () => preference((saved) => saved, null));
 function preference<T>(read: (preferences: ReturnType<HubService['preferences']>) => T, fallback: T): T {
   if (!hub) return fallback;
   try { return read(hub.preferences()); }
@@ -517,7 +525,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
   launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
-  hub?.rules.verifyLaunch(run.cwd);
+  launchRules.check(run);
   // Gemini CLI resumes agy's own conversation. Its usage is read from that conversation's file once the run has started
   // (telemetry.startGemini). Shared memory and the channel tools come from Trace's agy plugin (gemini-plugin.ts), told
   // this run's notes and channel through agy's environment; the memory key is always the folder's own.
@@ -670,7 +678,7 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
   if (config.forkOf && (!config.chat || config.resumeId)) throw new HubError('INVALID_FORK', 'A side chat is a chat of its own that starts from a copy of the conversation.');
   const { definition, executable } = await customAgents.launchable(config.agentId, base);
   return timed('launch-prepare', () => {
-    hub?.rules.verifyLaunch(run.cwd);
+    launchRules.check(run);
     const servers: Record<string, McpServer> = {}; let instructions: string | null = null;
     // An ACP chat takes MCP servers in its protocol (every ACP agent must take stdio servers), whatever its terminal takes.
     // A side question's copy (forkOf) gets neither shared memory nor the channel tools, as Claude's and Codex's do not.
@@ -1099,7 +1107,7 @@ function handle<T>(channel: string, operation: (owner: number, payload: unknown)
       if ((delivery?.running || workflows?.running) && [IPC_CHANNELS.startSession, IPC_CHANNELS.projectChecks, IPC_CHANNELS.projectTools].some((item) => item === channel)) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before starting or changing local jobs.');
       return { ok: true, value: await timed(jobLabel(channel, payload), () => operation(event.sender.id, payload)) };
     } catch (error) {
-      return { ok: false, error: error instanceof z.ZodError ? { code: 'INVALID_REQUEST', message: error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(' ').slice(0, 1500) } : error instanceof HubError ? { code: error.code, message: error.message } : { code: 'HOST_ERROR', message: 'The native operation failed. Check file permissions and refresh before retrying.' } };
+      return { ok: false, error: error instanceof z.ZodError ? { code: 'INVALID_REQUEST', message: error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(' ').slice(0, 1500) } : error instanceof HubError ? { code: error.code, message: error.message, ...(error instanceof LaunchError ? { rulesApplied: error.rulesApplied } : {}) } : { code: 'HOST_ERROR', message: 'The native operation failed. Check file permissions and refresh before retrying.' } };
     }
   });
 }
@@ -2091,7 +2099,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       const config = (payload as { config?: { engine?: string; accountProfileId?: string } }).config;
       if (config?.engine === 'claude' && config.accountProfileId && accounts.activeProfileId === config.accountProfileId) throw new HubError('PROFILE_BUSY', 'Finish or cancel this profile’s login before starting a channel.');
     }
-    return manager.start(owner, payload);
+    // The shared rules Trace applied for this start by itself go with its reply, or its error (launch-rules.ts), never its events.
+    return launchRules.start((payload as { sessionId?: unknown } | null)?.sessionId, () => manager.start(owner, payload));
   });
   handle(IPC_CHANNELS.writeSession, (owner, payload) => {
     // Enter in a terminal that is not mid-turn starts a turn: it waits for Undo's snapshot (turnGate); other keys go at once.

@@ -79,7 +79,7 @@ describe('device sync', () => {
     a.sync.sync(); const status = b.sync.sync();
     // A computer that never changed its own settings takes the other's instead of reporting a conflict.
     expect(b.preferences).toMatchObject({ terminalFontSize: 16, driveDirectory: drive, syncDevices: true }); expect(b.preferences.prices).toHaveLength(1);
-    expect(b.rules.content()).toBe('Run the tests.'); expect(status.conflicts).toEqual([]); expect(status.rulesFrom?.name).toBe('desk');
+    expect(b.rules.content()).toBe('Run the tests.'); expect(status.conflicts).toEqual([]); expect(status.rulesFrom?.name).toBe('desk'); /* They wait for approval here before a start applies them (rules.ts adopt). */ expect(b.rules.read([]).pending?.from).toBe('desk');
     // Then a change on the laptop reaches the desk.
     b.preferences = { ...b.preferences, terminalFontSize: 12 }; b.sync.sync(); a.sync.sync();
     expect(a.preferences.terminalFontSize).toBe(12);

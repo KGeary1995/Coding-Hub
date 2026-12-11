@@ -1,5 +1,11 @@
 ## What's new
 
+1.70.2 applies your shared rules by itself when a channel starts, and keeps the Hermes usage meter steady.
+
+- **Shared rules apply themselves.** Starting a channel in a folder that doesn't have your current shared rules no longer stops at **Apply shared rules**: Trace writes them into that folder's `CLAUDE.md` and `AGENTS.md` (the same safe way Apply does), starts the channel, and tells you it did. A folder that already has them is left untouched, so worktrees don't show changes. Turn it off in **Settings → Memory and rules → Apply shared rules automatically when a channel starts**. Trace still asks instead when it can't write safely (a linked file, a broken rules section, an unreadable file).
+- **Rules from your other computers wait for you once.** Rules changed on another computer arrive with a notice and wait until you choose **Use the new rules** on this computer; then they apply automatically as usual. Until then, channels in projects without them don't start (bots and schedules included). Rules you change on this computer apply right away.
+- **The Hermes meter stays put.** When Hermes can't be checked (no Hermes chat open), the status bar keeps its last numbers, dimmed, with "as of" the time they were read, for up to a day; it checks again as soon as a Hermes chat starts. Switching Hermes off removes its meter at once, and a cancelled or signed-out Nous Portal plan clears it.
+
 1.70.1 fixes Claude chats that kept saying "working" after Claude had finished.
 
 - **No more stuck "working".** A message you sent while Claude was busy could be taken into its reply without Claude saying so, and Trace then waited for it for good: every later reply finished, but the chat stayed on "working" and blocked adding agents. Trace now notices the message was taken in, and if Claude goes quiet after a reply with nothing left to do, the chat stops "working" after 15 seconds.

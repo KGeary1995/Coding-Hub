@@ -62,6 +62,18 @@ describe('durable workflow records and bounded search',()=>{
    expect(item.workspace.sessions[1].config.resumeId).toBeUndefined();expect(item.workspace.sessions[0].preparedRequest).toBeUndefined();const applied=await service.execute({action:'flow-template-apply',id:item.id,directory:target,applyRules:false,applyChecks:true}) as SavedWorkspace;expect(applied.rootDirectory).toBe(target);expect(applied.sessions[0].id).not.toBe(original.sessions[0].id);expect(applied.sessions[0].budget?.tokens).toBe(100);expect(new Workflows(data,new NativeSessions(new ClaudeProfiles(data)),checks,rules,storage,async()=>false).templates()).toHaveLength(1);
   }finally{storage.close();}
  });
+ it('leaves shared rules synced from another computer waiting when a template keeps the current rules, and applies its own',async()=>{
+  const data=root();const project=root();const target=root();const storage=new WorkspaceStorage(data);try{const rules=new RulesService(data);rules.save('Old',rules.read([]).revision,[]);rules.syncedFrom=()=>({name:'Laptop',at:'2026-12-10T10:00:00.000Z'});rules.adopt('From the laptop');
+   const service=new Workflows(data,new NativeSessions(new ClaudeProfiles(data)),new Verification(data,async()=>true),rules,storage,async()=>true);
+   const item=await service.execute({action:'flow-template-save',name:'Plain',description:'',workspace:workspace(project),includeRules:false,includeChecks:false}) as any;
+   await service.execute({action:'flow-template-apply',id:item.id,directory:target,applyRules:false,applyChecks:false});
+   expect(fs.existsSync(path.join(target,'CLAUDE.md'))).toBe(false);expect(rules.read([]).pending?.from).toBe('Laptop');
+   // A template's own rules are a change made here: written, and approved.
+   rules.save('Template rules',rules.read([]).revision,[],true);const withRules=await service.execute({action:'flow-template-save',name:'Own2',description:'',workspace:workspace(project),includeRules:true,includeChecks:false}) as any;
+   rules.adopt('Newer from the laptop');await service.execute({action:'flow-template-apply',id:withRules.id,directory:target,applyRules:true,applyChecks:false});
+   expect(fs.readFileSync(path.join(target,'CLAUDE.md'),'utf8')).toContain('Template rules');expect(rules.read([]).pending).toBeUndefined();
+  }finally{storage.close();}
+ });
  it('applies a template saved while a channel led a hierarchy Round Table, with its seats and without the table’s work',async()=>{
   const data=root();const project=root();const target=root();const storage=new WorkspaceStorage(data);try{const rules=new RulesService(data);const checks=new Verification(data,async()=>true);const service=new Workflows(data,new NativeSessions(new ClaudeProfiles(data)),checks,rules,storage,async()=>true);
    const original=workspace(project);const [lead,reviewer]=original.sessions;const planner={...lead,id:randomUUID(),title:'Planner'};original.sessions.push(planner);original.tiles=[{...original.tiles[0],w:12}];

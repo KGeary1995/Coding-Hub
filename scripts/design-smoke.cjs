@@ -62,13 +62,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       // The 2 × 2 grid fills the canvas without scrolling: each row takes about half of it. At 1100 × 800 / 125% a
       // tile is about 266 px under xvfb and 254 px on Windows, whose window frame takes part of the 800 px.
       assert.ok(bounds.gridBottom <= bounds.canvasBottom + 1, `grid overflows the canvas at ${width}px / ${scale}%: ${JSON.stringify(bounds)}`);
-      // All three engines' plan limits in the bar, as StatusBar draws them (no CLI answers here, so they are put in, and
+      // All four engines' plan limits in the bar (Hermes' an earlier reading kept, dimmed: keptHermes), as StatusBar draws them (no CLI answers here, so they are put in, and
       // any real ones set aside meanwhile): each chip is drawn and none reaches past the bar's end, at every size.
       const plans = await page.evaluate(() => {
         const footer = document.querySelector('.app-statusbar'); const real = [...footer.querySelectorAll('.tr-sb-plan')]; for (const chip of real) chip.style.display = 'none';
         const meter = (level, lit) => `<span class="ui-level ${level} tr-sb-meter" aria-hidden="true">${'<i class="on"></i>'.repeat(lit)}${'<i></i>'.repeat(5 - lit)}</span>`;
         const chip = (engine, name) => `<button class="tr-sb-cell tr-sb-plan" data-smoke><svg class="tr-sb-engine tr-state ${engine}" width="12" height="12"></svg><span class="tr-sb-plan-name">${name}</span><span class="tr-sb-window ok"><small>5h</small>${meter('ok', 3)} 42%</span><span class="tr-sb-window critical worst"><small>wk</small>${meter('critical', 5)} 100%</span></button>`;
-        footer.querySelector('.tr-sb-today').insertAdjacentHTML('afterend', chip('claude', 'Claude') + chip('codex', 'Codex') + chip('gemini', 'Gemini'));
+        footer.querySelector('.tr-sb-today').insertAdjacentHTML('afterend', chip('claude', 'Claude') + chip('codex', 'Codex') + chip('gemini', 'Gemini') + chip('hermes', 'Hermes').replace('tr-sb-plan"', 'tr-sb-plan stale"'));
         // The widest a chip gets: a named account in use near its cap after the default login's limits, and the mark of a
         // failed check (StatusBar draws both inside the chip, after its limits).
         const widest = footer.querySelector('.tr-sb-plan[data-smoke]'); widest.classList.add('stale'); widest.insertAdjacentHTML('beforeend', '<span class="tr-sb-account critical">Work 92%</span><svg class="tr-sb-stale" width="12" height="12"></svg>');
@@ -77,8 +77,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
         footer.querySelectorAll('[data-smoke]').forEach((node) => node.remove()); for (const chip of real) chip.style.display = '';
         return { end, chips, past };
       });
-      assert.equal(plans.chips.length, 3);
-      assert.ok(plans.chips.every((chip) => chip.width > 1 && chip.right <= plans.end + 1) && plans.past.length === 0, `three plan chips at ${width}px / ${scale}%: ${JSON.stringify(plans)}`);
+      assert.equal(plans.chips.length, 4);
+      assert.ok(plans.chips.every((chip) => chip.width > 1 && chip.right <= plans.end + 1) && plans.past.length === 0, `four plan chips at ${width}px / ${scale}%: ${JSON.stringify(plans)}`);
       // However far a chip collapses, the limit it keeps is named ("wk"), not a bare percentage.
       assert.ok(plans.chips.every((chip) => chip.label > 1), `a plan chip's fullest limit has lost its name at ${width}px / ${scale}%: ${JSON.stringify(plans.chips)}`);
       assert.ok(bounds.tiles.every((tile) => tile.width > 200 && tile.height >= 220 && tile.share >= 0.45), `tiles at ${width}px / ${scale}%: ${JSON.stringify(bounds.tiles)}`);

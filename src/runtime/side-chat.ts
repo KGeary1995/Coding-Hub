@@ -7,6 +7,7 @@ import { chatBusy, chatEnded, chatFailed, chatSent, chatStarted, forgetChat, use
 import { useHubStore } from '../state/hub-store';
 import { leadOfSide, setSide, sideOf, updateSide, useSideChats } from '../state/side-chats';
 import { useWorkspaceStore } from '../state/workspace-store';
+import { rulesApplied, rulesOfFailure } from '../state/rules-notice';
 
 /**
  * Side chats (T3 Code's `/btw`, docs/reference.md "Side questions"): a quick question about a Claude or Codex chat, asked
@@ -68,9 +69,12 @@ export async function askAside(leadId: string, question = ''): Promise<string | 
   const result = await window.codingHub.startSession({ sessionId: id, cwd: lead.runningCwd, config: sideConfig(lead.config, conversation), cols: 80, rows: 24 }).catch(() => null);
   // Closed while it started: a question for it was not asked, and saying so lets the box keep it (it was cleared as sent).
   if (sideOf(leadId)?.id !== id) { if (result?.ok) void window.codingHub.stopSession({ sessionId: id, runId: result.value.runId }).catch(() => {}); return question.trim() ? NOT_ASKED : null; }
+  // Trace applied the shared rules to the folder as it started (launch-rules.ts): said as for a channel, also when it then failed.
+  if (result && !result.ok) rulesOfFailure(result.error);
   if (!result?.ok) { updateSide(leadId, { status: 'exited', error: result?.error.message ?? 'The side chat could not start.' }); return result?.error.message ?? 'The side chat could not start.'; }
+  const { rulesApplied: applied, ...started } = result.value; if (applied) rulesApplied(applied);
   // The started event usually comes first; if not, the run is taken up here.
-  if (sideOf(leadId)?.status === 'starting') sideEvent({ type: 'started', ...result.value });
+  if (sideOf(leadId)?.status === 'starting') sideEvent({ type: 'started', ...started });
   return question ? sendAside(leadId, question) : null;
 }
 /** Once the chat is not answering, or its side chat `id` was closed or replaced (its channel stopped: watchSideChats). */
