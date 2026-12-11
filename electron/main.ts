@@ -57,10 +57,11 @@ import { forWindow } from './services/remote/chat-replay';
 import { isSideChat, isSideConfig } from '../shared/chat';
 import { macScreenLock } from './services/remote/screen-lock';
 import { POWERSHELL, windowsPowerShellEnv } from './services/remote/screen-input';
-import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSession, type HostResult, type RulesApplied, type SessionEvent } from '../shared/ipc';
+import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSession, type HostResult, type SessionEvent } from '../shared/ipc';
 import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironment, hostEnvironment } from './services/cli/discovery';
 import { geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
+import { LaunchError, LaunchRules } from './services/hub/launch-rules';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
 import { isWithinDirectory, PtyManager } from './services/cli/pty-manager';
@@ -390,17 +391,10 @@ const herdrCore = () => { const hc = process.env.CODING_HUB_HERDR; return hc && 
  */
 let preferencesNoticed = false;
 /**
- * The shared rules check of a channel's start: the saved rules applied to its folder first when they are not there
- * (Settings → Memory and rules, on unless off; rules.ts launchRules). What was applied is kept for the start's reply
- * (startSession, below), so the window can say so.
+ * The shared rules check of a channel's start (launch-rules.ts): the saved rules applied to its folder first when the
+ * setting allows it. Unreadable or invalid preferences (preference's fallback, null) apply nothing.
  */
-const rulesApplied = new Map<string, RulesApplied>();
-/** A start's error after its shared rules were applied (launchRules): handle() passes `rulesApplied` on with it. */
-class LaunchError extends HubError { constructor(code: string, message: string, readonly rulesApplied: RulesApplied) { super(code, message); } }
-function launchRules(run: { sessionId: string; cwd: string }) {
-  const done = hub?.rules.launchRules(run.cwd, preference((saved) => saved.autoApplyRules !== false, true));
-  if (done) rulesApplied.set(run.sessionId, { directory: run.cwd, ...(done === 'removed' ? { removed: true as const } : {}) });
-}
+const launchRules = new LaunchRules(() => hub?.rules, () => preference((saved) => saved, null));
 function preference<T>(read: (preferences: ReturnType<HubService['preferences']>) => T, fallback: T): T {
   if (!hub) return fallback;
   try { return read(hub.preferences()); }
@@ -529,7 +523,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
   launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
-  launchRules(run);
+  launchRules.check(run);
   // Gemini CLI resumes agy's own conversation. Its usage is read from that conversation's file once the run has started
   // (telemetry.startGemini). Shared memory and the channel tools come from Trace's agy plugin (gemini-plugin.ts), told
   // this run's notes and channel through agy's environment; the memory key is always the folder's own.
@@ -682,7 +676,7 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
   if (config.forkOf && (!config.chat || config.resumeId)) throw new HubError('INVALID_FORK', 'A side chat is a chat of its own that starts from a copy of the conversation.');
   const { definition, executable } = await customAgents.launchable(config.agentId, base);
   return timed('launch-prepare', () => {
-    launchRules(run);
+    launchRules.check(run);
     const servers: Record<string, McpServer> = {}; let instructions: string | null = null;
     // An ACP chat takes MCP servers in its protocol (every ACP agent must take stdio servers), whatever its terminal takes.
     // A side question's copy (forkOf) gets neither shared memory nor the channel tools, as Claude's and Codex's do not.
@@ -2103,13 +2097,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       const config = (payload as { config?: { engine?: string; accountProfileId?: string } }).config;
       if (config?.engine === 'claude' && config.accountProfileId && accounts.activeProfileId === config.accountProfileId) throw new HubError('PROFILE_BUSY', 'Finish or cancel this profile’s login before starting a channel.');
     }
-    // The shared rules Trace applied for this start by itself go with its reply (launchRules), never with its events.
-    const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId;
-    // A start that fails after them still says so, since the files did change.
-    const rules = () => typeof sessionId === 'string' ? rulesApplied.get(sessionId) : undefined;
-    return manager.start(owner, payload).then((started) => { const applied = rules(); return applied ? { ...started, rulesApplied: applied } : started; },
-      (error: unknown) => { const applied = rules(); if (!applied) throw error; throw error instanceof HubError ? new LaunchError(error.code, error.message, applied) : new LaunchError('HOST_ERROR', 'The native operation failed. Check file permissions and refresh before retrying.', applied); })
-      .finally(() => { if (typeof sessionId === 'string') rulesApplied.delete(sessionId); });
+    // The shared rules Trace applied for this start by itself go with its reply, or its error (launch-rules.ts), never its events.
+    return launchRules.start((payload as { sessionId?: unknown } | null)?.sessionId, () => manager.start(owner, payload));
   });
   handle(IPC_CHANNELS.writeSession, (owner, payload) => {
     // Enter in a terminal that is not mid-turn starts a turn: it waits for Undo's snapshot (turnGate); other keys go at once.

@@ -9,6 +9,13 @@ import { keepBackup } from './file-backups';
 const START = '<!-- coding-hub-rules:start -->';
 const END = '<!-- coding-hub-rules:end -->';
 const hash = (text: string | null) => createHash('sha256').update(text === null ? 'absent' : 'file:' + text).digest('hex');
+/**
+ * The revision an editor's draft is checked against: the rules text alone. The registered folders change by themselves
+ * (a channel's start registers its folder, launchRules), and save() reads them afresh, so they do not invalidate a draft.
+ */
+const revisionOf = (content: string) => createHash('sha256').update('rules:' + content).digest('hex');
+/** Rules synced from another computer, waiting for the person to approve them here (adopt, approve): the revision they are for. */
+const pendingSchema = z.object({ version: z.literal(1), from: z.string().min(1).max(100), at: z.string().max(40), revision: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 const stateSchema = z.object({ version: z.literal(1), content: z.string().max(60000), directories: z.array(z.string().min(1).max(4096)).max(200) }).strict();
 interface FileState { file: string; text: string | null; fingerprint: string; mode: number }
 /** One folder however it is spelled: Windows and macOS compare folder names without regard to letter case. */
@@ -54,7 +61,8 @@ function applied(text: string, content: string) {
 export class RulesService {
   private file: string;
   private transientRoots: string[];
-  constructor(root: string) { this.file = path.join(root, 'shared-rules.json'); this.transientRoots = [path.join(root, 'coaching'), path.join(root, 'worktrees')]; }
+  private pendingFile: string;
+  constructor(root: string) { this.file = path.join(root, 'shared-rules.json'); this.pendingFile = path.join(root, 'shared-rules-pending.json'); this.transientRoots = [path.join(root, 'coaching'), path.join(root, 'worktrees')]; }
   /**
    * Prepared coaching folders and Trace's own task worktrees are registered but do not count as user projects, and are
    * dropped once deleted: each new worktree registers itself, so they would otherwise fill the registry.
@@ -90,7 +98,8 @@ export class RulesService {
       return { directory, claudeHash: claude.fingerprint, codexHash: codex.fingerprint, applied: state.directories.some((item) => folderKey(item) === folderKey(directory)) && applied(claude.text ?? '', state.content) && applied(codex.text ?? '', state.content) };
       } catch (e) { return { directory: input, claudeHash: hash(null), codexHash: hash(null), applied: false, error: e instanceof HubError ? e.message : 'Project rules could not be inspected.' }; }
     }).filter((target) => target !== null);
-    return { content: state.content, revision: source.fingerprint, directories: state.directories, targets };
+    const pending = this.pending(state.content);
+    return { content: state.content, revision: revisionOf(state.content), directories: state.directories, targets, ...(pending ? { pending } : {}) };
   }
   verifyLaunch(directory: string) {
     const { state } = this.state();
@@ -113,13 +122,18 @@ export class RulesService {
    * would refuse (a link in the path, a broken or doubled section, a file it cannot read, a file over 1 MiB, a missing
    * folder, a full registry): the start is then refused as before. Says what it did, or null when no file was written
    * (files that hold the current rules already are never rewritten, only their folder registered).
+   * Rules synced from another computer and not yet approved here (adopt, approve) are not applied: the start is refused
+   * with RULES_PENDING, which names the computer and the button.
    * All synchronous, so two channels starting in one folder cannot both write: the second finds the rules there.
    */
   launchRules(directory: string, apply: boolean): 'applied' | 'removed' | null {
     try { this.verifyLaunch(directory); return null; }
     catch (refused) {
       if (!apply || !(refused instanceof HubError) || refused.code !== 'RULES_NOT_APPLIED') throw refused;
-      const { content, revision, targets: [target] } = this.read([directory]);
+      const { content, revision, targets: [target], pending } = this.read([directory]);
+      // Rules that came from another computer are applied by themselves only once the person approved them here; the
+      // older rules are not used instead, since both engines must get the same saved rules (AGENTS.md).
+      if (pending) throw new HubError('RULES_PENDING', `New shared rules arrived from ${pending.from} and wait for you on this computer. Open Shared rules and choose Use the new rules, then start the channel again.`);
       if (!target || target.error) throw refused;
       // Both files hold the current rules, and only the registry lacks the folder (a new worktree of a project whose
       // files were committed with them): save() registers it without writing either file, and there is nothing to tell.
@@ -135,8 +149,12 @@ export class RulesService {
       return current ? null : content.trim() ? 'applied' : 'removed';
     }
   }
-  save(content: string, revision: string, targets: RulesTargetReference[]): SharedRules {
-    const { source, state } = this.state(); if (source.fingerprint !== revision) throw new HubError('RULES_CHANGED', 'Shared rules changed since you opened the editor. Reload before saving.');
+  /**
+   * `approve`: the person saved on the Shared rules page, which also approves rules synced from another computer. Every
+   * other save (a channel's start, a new worktree, a coaching folder) leaves them waiting.
+   */
+  save(content: string, revision: string, targets: RulesTargetReference[], approve = false): SharedRules {
+    const { source, state } = this.state(); if (revisionOf(state.content) !== revision) throw new HubError('RULES_CHANGED', 'Shared rules changed since you opened the editor. Reload before saving.');
     // Validate even when saving a draft without selected projects.
     replaceRules('', content);
     const selected = targets.map((target) => ({ ...target, directory: this.directory(target.directory) }));
@@ -173,6 +191,7 @@ export class RulesService {
       if (error instanceof HubError) throw error;
       throw new HubError('RULES_SAVE', 'Rules could not be saved. Changes from this save were restored. Check file permissions and retry.');
     }
+    if (approve) this.clearPending();
     return this.read(selected.map((t) => t.directory));
   }
   /**
@@ -194,17 +213,38 @@ export class RulesService {
   /** The saved rules text, without project targets (device sync compares and carries only this). */
   content() { return this.state().state.content; }
   /**
-   * Replaces the saved rules text with a version from another computer. Project files are not touched: until the person
-   * applies the new rules to a project, that project shows as not applied and its sessions do not start.
+   * Replaces the saved rules text with a version from another computer (`from`: its name and when it saved them). Project
+   * files are not touched, and the new rules wait for the person: until they choose Use the new rules (approve) or Save
+   * and apply on the Shared rules page, channels in a project without them do not start, and none applies them by
+   * itself. The older rules are not used meanwhile, since both engines must get the same saved rules.
    */
-  adopt(content: string) {
+  adopt(content: string, from: { name: string; at: string } = { name: 'another computer', at: new Date().toISOString() }) {
     replaceRules('', content);
     const { source, state } = this.state(); if (state.content === content) return;
     if (this.readFile(this.file).fingerprint !== source.fingerprint) throw new HubError('RULES_CHANGED', 'Shared rules changed during sync. It will retry.');
+    // Marked waiting before the text changes, so new rules are never there without it (a mark for other text is ignored).
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    this.replace(this.pendingFile, JSON.stringify({ version: 1, from: from.name.slice(0, 100) || 'another computer', at: from.at.slice(0, 40), revision: revisionOf(content) }) + '\n', 0o600);
     if (source.text !== null) keepBackup(this.file, source.text);
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     this.replace(this.file, JSON.stringify({ version: 1, content, directories: state.directories }, null, 2) + '\n', source.mode);
   }
+  /** Use the new rules: the person approves rules synced from another computer, which channels' starts then apply. */
+  approve(revision: string): SharedRules {
+    if (revisionOf(this.state().state.content) !== revision) throw new HubError('RULES_CHANGED', 'Shared rules changed since you opened them. Reload and review them again.');
+    this.clearPending(); return this.read([]);
+  }
+  /**
+   * The computer synced rules came from while they wait for approval, or null. The mark counts only for the rules text it
+   * was made for: a change made here since replaces them. One that cannot be read counts as waiting (fails closed).
+   */
+  private pending(content: string): { from: string; at: string } | null {
+    let text: string | null; try { text = this.readFile(this.pendingFile).text; } catch { return { from: 'another computer', at: '' }; }
+    if (text === null) return null;
+    try { const mark = pendingSchema.parse(JSON.parse(text)); return mark.revision === revisionOf(content) ? { from: mark.from, at: mark.at } : null; }
+    catch { return { from: 'another computer', at: '' }; }
+  }
+  private clearPending() { fs.rmSync(this.pendingFile, { force: true }); }
   private replace(file: string, text: string, mode: number) {
     const temporary = file + '.coding-hub-' + randomUUID();
     try { fs.writeFileSync(temporary, text, { mode, flag: 'wx' }); fs.renameSync(temporary, file); }

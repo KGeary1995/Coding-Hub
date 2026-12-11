@@ -6,11 +6,11 @@ vi.mock('../runtime/terminals', async (original) => ({ ...(await original<typeof
 
 const { startSession } = await import('../runtime/use-native-host');
 const { createSession, useWorkspaceStore } = await import('./workspace-store');
-const { dismissRulesNotice, rulesApplied, rulesAppliedText, useRulesNotice } = await import('./rules-notice');
-const { RulesNoticeCard } = await import('../components/shell/Toasts');
+const { dismissRulesNotice, dismissRulesPending, rulesApplied, rulesAppliedText, useRulesNotice, useRulesPending } = await import('./rules-notice');
+const { RulesNoticeCard, RulesPendingCard } = await import('../components/shell/Toasts');
 
 describe('the notice of shared rules Trace applied by itself as a channel started', () => {
-  beforeEach(() => dismissRulesNotice());
+  beforeEach(() => { dismissRulesNotice(); dismissRulesPending(); });
   it('says which folder got them, and which had the cleared rules taken out', () => {
     expect(rulesAppliedText({ directory: 'C:\\Users\\me\\Coding-Hub' })).toBe('Applied your shared rules to Coding-Hub (CLAUDE.md and AGENTS.md).');
     expect(rulesAppliedText({ directory: '/home/me/site/', removed: true })).toBe('Took the cleared shared rules out of site (CLAUDE.md and AGENTS.md).');
@@ -38,5 +38,14 @@ describe('the notice of shared rules Trace applied by itself as a channel starte
     await startSession(session.id);
     expect(useRulesNotice.getState().applied).toEqual([{ directory: '/project' }]);
     expect(useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)!.error).toContain('still active');
+  });
+  it('says new rules from another computer are waiting when a start is refused for them, with the way to them', async () => {
+    const session = createSession('codex'); const message = 'New shared rules arrived from Laptop and wait for you on this computer. Open Shared rules and choose Use the new rules, then start the channel again.';
+    (globalThis as { window?: unknown }).window = { codingHub: { startSession: vi.fn(async () => ({ ok: false, error: { code: 'RULES_PENDING', message } })) } };
+    useWorkspaceStore.setState({ sessions: [session], persistenceReady: true, rootDirectory: '/project' } as never);
+    await startSession(session.id);
+    expect(useRulesPending.getState().message).toBe(message); expect(useRulesNotice.getState().applied).toEqual([]);
+    const html = renderToStaticMarkup(<RulesPendingCard message={message} onReview={() => {}} onDismiss={() => {}} />);
+    expect(html).toContain('New shared rules are waiting'); expect(html).toContain('arrived from Laptop'); expect(html).toContain('Review the new rules');
   });
 });

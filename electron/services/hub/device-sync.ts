@@ -172,7 +172,7 @@ export class DeviceSync {
     return settingsSchema.parse(value) as SyncedValue[D];
   }
   private apply(document: SyncedDocument, held: Held, state: State) {
-    if (document === 'rules') { this.rules.adopt((held.value as SyncedValue['rules']).content); state.rulesFrom = { name: held.machine.name, at: held.updatedAt }; return; }
+    if (document === 'rules') { this.rules.adopt((held.value as SyncedValue['rules']).content, { name: held.machine.name, at: held.updatedAt }); state.rulesFrom = { name: held.machine.name, at: held.updatedAt }; return; }
     // Optional settings the other computer left unset go back to their defaults here too.
     this.savePreferences({ ...this.preferences(), terminalWebGL: undefined, automaticMemory: undefined, ...(held.value as SyncedValue['settings']) });
   }

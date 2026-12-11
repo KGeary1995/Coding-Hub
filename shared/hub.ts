@@ -4,7 +4,10 @@ import type { ChatEngine, CLIEngine, MCPConfig, LocalExtension } from './types';
 export interface ConfigInventory { servers: MCPConfig[]; extensions: (LocalExtension & { preview: string; enabled: boolean | null })[]; warnings: string[]; notes?: import('./tool-sources').ToolNote[] }
 export type HubRequest =
   | { action: 'rules-read'; directories: string[] }
-  | { action: 'rules-save'; content: string; revision: string; targets: RulesTargetReference[] }
+  /** `approve`: saved by the person on the Shared rules page, which also approves rules synced from another computer. */
+  | { action: 'rules-save'; content: string; revision: string; targets: RulesTargetReference[]; approve?: true }
+  /** Use the new rules: rules synced from another computer, approved for channels' starts to apply (rules.ts approve). */
+  | { action: 'rules-approve'; revision: string }
   /** Removes a registered project whose folder was deleted from the shared-rules registry; refused while the folder exists. */
   | { action: 'rules-forget'; directory: string }
   | { action: 'inventory'; directory: string | null; /** False: no file text (Settings → Tools reads one with extension-preview). */ previews?: boolean }
@@ -97,7 +100,8 @@ export interface DeviceSyncStatus { enabled: boolean; connected: boolean; machin
 export interface DriveStatus { connected: boolean; clientConfigured: boolean; persistent: boolean; folderId: string; problem?: string | null }
 export interface RulesTargetReference { directory: string; claudeHash: string; codexHash: string }
 export interface RulesTarget extends RulesTargetReference { applied: boolean; error?: string }
-export interface SharedRules { content: string; revision: string; directories: string[]; targets: RulesTarget[] }
+/** `pending`: these rules came from another computer (`from`) and wait for the person to approve them here; channels' starts do not apply them until then. */
+export interface SharedRules { content: string; revision: string; directories: string[]; targets: RulesTarget[]; pending?: { from: string; at: string } }
 /**
  * A coding-hub-memory entry in a project's own settings; `key` and `root` are null when Trace did not write it, and
  * `current` says whether it uses this computer's notes folder and the folder's automatic key.

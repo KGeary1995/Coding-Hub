@@ -76,7 +76,7 @@ import { lookOf, useAgentStore } from '../state/agent-store';
 import { validResumeId } from '../../shared/agent-definition';
 import { channelDirectory } from '../state/channel-names';
 import { rememberProjects } from './recent-projects';
-import { rulesApplied } from '../state/rules-notice';
+import { rulesApplied, rulesOfFailure } from '../state/rules-notice';
 
 export async function refreshEngines() {
   if (!window.codingHub) return;
@@ -307,7 +307,7 @@ export async function startSession(id: string, options: { firstRequest?: string 
   const firstRequest = session.config.engine === 'custom' && options.firstRequest && promptFits(options.firstRequest) ? options.firstRequest : undefined;
   try {
     const result = await window.codingHub.startSession({ sessionId: id, cwd, config: session.config, ...terminalDimensions(id), ...(firstRequest ? { firstRequest } : {}) });
-    if (!result.ok) { useWorkspaceStore.getState().setSessionError(id, result.error.message, true); if (result.error.rulesApplied) rulesApplied(result.error.rulesApplied); }
+    if (!result.ok) { useWorkspaceStore.getState().setSessionError(id, result.error.message, true); rulesOfFailure(result.error); }
     else {
       prompted = result.value.prompted === true;
       // Trace applied the shared rules to the channel's folder itself (launchRules): the person is told, once a folder.

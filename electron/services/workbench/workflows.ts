@@ -86,7 +86,8 @@ export class Workflows {
    const checked = savedWorkspaceSchema.safeParse(workspace); if (!checked.success) throw new HubError('TEMPLATE_INVALID', `This template cannot be applied: ${checked.error.issues[0]?.message ?? 'its layout is not valid'}. Nothing was changed. Delete it and save the workspace as a template again.`);
    if (!await this.confirm('Apply project template', detail)) return null;
    if (JSON.stringify(this.templates().find((item) => item.id === selected.id)) !== JSON.stringify(selected)) throw new HubError('TEMPLATE_CHANGED', 'The template changed after review.');
-   this.rules.save(request.applyRules ? selected.rules : instructions.content, instructions.revision, instructions.targets);
+   // Rules synced from another computer that wait for approval are not applied here (rules.ts adopt): its channels then say so.
+   if (request.applyRules || !instructions.pending) this.rules.save(request.applyRules ? selected.rules : instructions.content, instructions.revision, instructions.targets);
    for (const item of checks) await this.verification.execute({ action: 'verification-save', ...item, directory: cwd });
    return checked.data as SavedWorkspace;
   } finally { this.busy = false; }
