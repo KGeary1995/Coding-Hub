@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { SIGN_IN } from '../../../shared/productivity';
 
 /** The setup pages a channel's error strip can lead to, each with its button's words. */
-export const SETUP_TARGETS = { projects: 'Choose project', rules: 'Apply shared rules', accounts: 'Account setup' } as const;
+export const SETUP_TARGETS = { projects: 'Choose project', rules: 'Apply shared rules', rulesPending: 'Review the new rules', accounts: 'Account setup' } as const;
 export type SetupTarget = keyof typeof SETUP_TARGETS;
+/** The view each setup target opens: rules synced from another computer are reviewed on the Shared rules page too. */
+export const setupView = (target: SetupTarget) => target === 'rulesPending' ? 'rules' as const : target;
 
 /** An exit diagnostic (PtyManager.finish): this sentence, then the CLI's last output, which can hold any words. */
 const EXIT = /^CLI exited with code \d+\./;
@@ -11,6 +13,8 @@ const EXIT = /^CLI exited with code \d+\./;
 const FOLDER = /working (?:directory|folder)|\buse projects\b/i;
 /** The launch check of shared rules (rules.ts, verifyLaunch): the saved rules are not in this project, or cannot be read there. */
 const RULES = /\bshared[ -]rules\b/i;
+/** The launch check's words for rules synced from another computer that wait for approval (rules.ts launchRules, RULES_PENDING). */
+const RULES_PENDING = /^New shared rules (?:arrived from |are waiting for you)/;
 
 /**
  * The setup page a channel's error names, or null when it names none (a plain exit code, a model the CLI refuses):
@@ -23,6 +27,7 @@ export function setupTarget(error: string, hasFolder: boolean): SetupTarget | nu
   if (!hasFolder) return 'projects';
   const own = !EXIT.test(error);
   if (own && FOLDER.test(error)) return 'projects';
+  if (own && RULES_PENDING.test(error)) return 'rulesPending';
   if (own && RULES.test(error)) return 'rules';
   return SIGN_IN.test(error) ? 'accounts' : null;
 }

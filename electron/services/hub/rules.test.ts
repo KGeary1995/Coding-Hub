@@ -2,10 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { RulesService, replaceRules } from './rules';
 import { hubRequestSchema } from './service';
-import { backupFolder } from './file-backups';
+import { backupFolder, ORIGINAL_NOTE } from './file-backups';
 import { canSymlink } from './symlink.fixture';
+import { allowed } from '../workbench/backups';
+import { CoachingService } from '../coaching/service';
 const roots: string[] = [];
 /** The native spelling, as the service resolves folders: a temp folder reached by a short name (RUNNER~1) is expanded. */
 const setup = () => { const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-rules-'))); roots.push(root); const project = path.join(root, 'project'); fs.mkdirSync(project); return { root, project, rules: new RulesService(root) }; };
@@ -46,6 +49,12 @@ describe('one shared rules source for both engine instructions', () => {
   });
 });
 describe('shared rules regressions', () => {
+  it('Save and apply leaves a file that holds the current rules with CRLF line endings as it is', () => {
+    const { project, rules } = setup(); const initial = rules.read([project]); rules.save('Line one\nLine two', initial.revision, initial.targets);
+    const target = path.join(project, 'AGENTS.md'); const crlf = fs.readFileSync(target, 'utf8').replace(/\n/g, '\r\n'); fs.writeFileSync(target, crlf);
+    const again = rules.read([project]); rules.save('Line one\nLine two', again.revision, again.targets);
+    expect(fs.readFileSync(target, 'utf8')).toBe(crlf);
+  });
   it('accepts instruction files checked out with CRLF line endings', () => {
     const { project, rules } = setup(); const initial = rules.read([project]); rules.save('Line one\nLine two', initial.revision, initial.targets);
     for (const file of ['CLAUDE.md', 'AGENTS.md']) { const target = path.join(project, file); fs.writeFileSync(target, fs.readFileSync(target, 'utf8').replace(/\n/g, '\r\n')); }
@@ -135,4 +144,252 @@ it('does not keep deleted task worktrees registered or count them toward the pro
   fs.rmSync(path.join(root, 'worktrees', 'tree-0'), { recursive: true });
   state = rules.read([project]); state = rules.save(state.content, state.revision, state.targets);
   expect(state.directories).not.toContain(trees[0]); expect(state.directories).toContain(trees[1]); expect(state.directories).toHaveLength(2);
+});
+describe('applying shared rules by themselves as a channel starts (launchRules)', () => {
+  /** Rules saved with no project selected, as when they were written or synced here but never applied to `project`. */
+  const unapplied = (content = 'Shared instructions') => { const made = setup(); made.rules.save(content, made.rules.read([]).revision, []); return made; };
+  const files = (project: string) => ['CLAUDE.md', 'AGENTS.md'].map((name) => { const file = path.join(project, name); return fs.existsSync(file) ? fs.statSync(file).isFile() ? fs.readFileSync(file) : 'folder' : null; });
+  /** The start is refused as verifyLaunch refuses it, and neither instruction file changed. */
+  const refusedAsToday = (rules: RulesService, project: string) => {
+    const before = files(project); let today: unknown; try { rules.verifyLaunch(project); } catch (e) { today = e; }
+    expect(today).toMatchObject({ code: 'RULES_NOT_APPLIED' });
+    expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED', message: (today as Error).message }));
+    expect(files(project)).toEqual(before);
+  };
+  it('applies the saved rules to the folder, keeps its own instructions and a backup, and then starts', () => {
+    const { project, rules } = unapplied(); fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Mine\n');
+    expect(rules.launchRules(project, true)).toBe('applied');
+    expect(() => rules.verifyLaunch(project)).not.toThrow();
+    for (const name of ['CLAUDE.md', 'AGENTS.md']) expect(fs.readFileSync(path.join(project, name), 'utf8')).toContain('Shared instructions');
+    expect(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8').startsWith('# Mine\n')).toBe(true);
+    expect(fs.readdirSync(backupFolder(path.join(project, 'CLAUDE.md'))).length).toBeGreaterThan(0);
+    expect(rules.read([]).directories).toEqual([project]);
+    // Applied already: nothing is written again.
+    const after = files(project); expect(rules.launchRules(project, true)).toBeNull(); expect(files(project)).toEqual(after);
+  });
+  it('takes out an old block once the rules were cleared, as applying the removal would', () => {
+    const { project, rules } = setup(); fs.writeFileSync(path.join(project, 'AGENTS.md'), '# Codex\n');
+    const initial = rules.read([project]); rules.save('Old rules', initial.revision, initial.targets); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' }); rules.adopt('');
+    expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING' }));
+    rules.approve(rules.read([]).revision); expect(rules.launchRules(project, true)).toBe('removed');
+    expect(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8')).toBe('# Codex\n'); expect(fs.existsSync(path.join(project, 'CLAUDE.md'))).toBe(false);
+    expect(() => rules.verifyLaunch(project)).not.toThrow();
+  });
+  it('with the setting off, refuses the start exactly as before and writes nothing', () => {
+    const { project, rules } = unapplied(); const before = rules.read([]);
+    expect(() => rules.launchRules(project, false)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+    expect(files(project)).toEqual([null, null]); expect(rules.read([]).revision).toBe(before.revision);
+    // Nothing to apply: the start goes ahead either way.
+    const { project: other, rules: empty } = setup(); expect(empty.launchRules(other, false)).toBeNull();
+  });
+  it('keeps the error where Save and apply would refuse: broken or doubled sections, unreadable, irregular or oversized files, a missing folder', () => {
+    const { root, project, rules } = unapplied(); const claude = path.join(project, 'CLAUDE.md');
+    fs.writeFileSync(claude, '# Mine\n<!-- coding-hub-rules:start -->\nhalf a block\n'); refusedAsToday(rules, project);
+    const block = '<!-- coding-hub-rules:start -->\nold\n<!-- coding-hub-rules:end -->\n'; fs.writeFileSync(claude, block + block); refusedAsToday(rules, project);
+    fs.writeFileSync(claude, Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x0a])); refusedAsToday(rules, project);
+    fs.writeFileSync(claude, 'x'.repeat(1024 * 1024 + 1)); refusedAsToday(rules, project);
+    // Under 1 MiB now, over it with the rules added.
+    fs.writeFileSync(claude, 'x'.repeat(1024 * 1024 - 10)); refusedAsToday(rules, project);
+    fs.rmSync(claude); fs.mkdirSync(claude); refusedAsToday(rules, project); fs.rmdirSync(claude);
+    const missing = path.join(root, 'missing'); expect(() => rules.launchRules(missing, true)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' })); expect(fs.existsSync(missing)).toBe(false);
+    expect(files(project)).toEqual([null, null]); expect(rules.read([]).directories).toEqual([]);
+    // Several 1 MiB instruction files, each read at every check: about 3 s alone, more with the whole suite running.
+  }, 30_000);
+  it('keeps the error when cleared rules leave a broken section behind', () => {
+    const { project, rules } = setup(); const initial = rules.read([project]); rules.save('Old rules', initial.revision, initial.targets); rules.adopt(''); rules.approve(rules.read([]).revision);
+    fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Mine\n<!-- coding-hub-rules:end -->\n'); refusedAsToday(rules, project);
+    expect(() => rules.verifyLaunch(project)).toThrow('Shared rules were cleared');
+  });
+  it.skipIf(!canSymlink)('keeps the error for an instruction file reached through a symbolic link', () => {
+    const { root, project, rules } = unapplied(); fs.writeFileSync(path.join(root, 'other.md'), '# Elsewhere\n'); fs.symlinkSync(path.join(root, 'other.md'), path.join(project, 'CLAUDE.md'));
+    refusedAsToday(rules, project); expect(fs.readFileSync(path.join(root, 'other.md'), 'utf8')).toBe('# Elsewhere\n');
+  });
+  it('keeps the error when the registry of projects is full', () => {
+    const { root, project, rules } = setup();
+    fs.writeFileSync(path.join(root, 'shared-rules.json'), JSON.stringify({ version: 1, content: 'Shared', directories: Array.from({ length: 100 }, (_, index) => path.join(root, `elsewhere-${index}`)) }));
+    refusedAsToday(rules, project);
+  });
+  /** The block as Trace writes it, with CRLF line endings, as a Git for Windows checkout (core.autocrlf) gives it. */
+  const crlfBlock = (content: string) => `<!-- coding-hub-rules:start -->\r\n## Shared rules for Claude Code and Codex\r\n\r\n${content}\r\n<!-- coding-hub-rules:end -->\r\n`;
+  it('registers a folder whose files hold the current rules already, writing nothing and telling nothing', () => {
+    const { project, rules } = unapplied(); fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Mine\r\n\r\n' + crlfBlock('Shared instructions')); fs.writeFileSync(path.join(project, 'AGENTS.md'), crlfBlock('Shared instructions'));
+    const before = files(project);
+    // Not registered: today's check refuses it, and so does a start with the setting off.
+    expect(() => rules.verifyLaunch(project)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+    expect(() => rules.launchRules(project, false)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+    expect(rules.launchRules(project, true)).toBeNull();
+    expect(files(project)).toEqual(before); expect(fs.existsSync(backupFolder(path.join(project, 'AGENTS.md')))).toBe(false);
+    expect(rules.read([]).directories).toEqual([project]); expect(() => rules.verifyLaunch(project)).not.toThrow();
+  });
+  it('writes only the file whose rules differ, and leaves a current one byte for byte', () => {
+    const { project, rules } = unapplied(); fs.writeFileSync(path.join(project, 'CLAUDE.md'), crlfBlock('Shared instructions')); fs.writeFileSync(path.join(project, 'AGENTS.md'), crlfBlock('Older instructions'));
+    const [claude] = files(project);
+    expect(rules.launchRules(project, true)).toBe('applied');
+    expect(files(project)[0]).toEqual(claude); expect(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8')).toContain('Shared instructions');
+    expect(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8')).not.toContain('Older');
+  });
+  it('a current block on its own does not count as applied: a second, doubled block or another text still starts nothing', () => {
+    const { project, rules } = unapplied(); fs.writeFileSync(path.join(project, 'CLAUDE.md'), crlfBlock('Shared instructions') + crlfBlock('Shared instructions')); fs.writeFileSync(path.join(project, 'AGENTS.md'), crlfBlock('Shared instructions'));
+    refusedAsToday(rules, project);
+    fs.writeFileSync(path.join(project, 'CLAUDE.md'), crlfBlock('Shared instructions, edited')); expect(rules.launchRules(project, true)).toBe('applied');
+    expect(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8')).not.toContain('edited');
+  });
+  it('writes once when two channels start in the same folder, and lets another writer win without overwriting it', () => {
+    const { project, rules } = unapplied(); const backups = () => fs.existsSync(backupFolder(path.join(project, 'CLAUDE.md'))) ? fs.readdirSync(backupFolder(path.join(project, 'CLAUDE.md'))).filter((name) => name !== ORIGINAL_NOTE).length : 0;
+    fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Mine\n');
+    // Starts are handled one at a time on the host, and launchRules is synchronous: the second finds the rules there.
+    expect([rules.launchRules(project, true), rules.launchRules(project, true)]).toEqual(['applied', null]); expect(backups()).toBe(1);
+    // Another Trace process applies them between this one's look and its save: save's hash check refuses, and the start goes on.
+    const { project: second, rules: here } = unapplied(); const other = new RulesService(path.dirname(second));
+    const save = here.save.bind(here); vi.spyOn(here, 'save').mockImplementation((...args) => { const seen = other.read([second]); other.save(seen.content, seen.revision, seen.targets); return save(...args); });
+    expect(here.launchRules(second, true)).toBeNull(); expect(() => here.verifyLaunch(second)).not.toThrow();
+    expect(fs.readFileSync(path.join(second, 'CLAUDE.md'), 'utf8').match(/coding-hub-rules:start/g)).toHaveLength(1);
+  });
+});
+
+describe('shared rules synced from another computer wait for approval (adopt, approve)', () => {
+  const LAPTOP = { name: 'Laptop', at: '2026-12-10T10:00:00.000Z' };
+  /** A project with the rules applied, then newer rules synced from Laptop. */
+  const synced = () => { const made = setup(); fs.writeFileSync(path.join(made.project, 'CLAUDE.md'), '# Mine\n'); const initial = made.rules.read([made.project]); made.rules.save('Old rules', initial.revision, initial.targets); made.rules.syncedFrom = () => LAPTOP; made.rules.adopt('New rules'); return made; };
+  const files = (project: string) => ['CLAUDE.md', 'AGENTS.md'].map((name) => fs.readFileSync(path.join(project, name), 'utf8'));
+  it('refuses a start without writing, naming the computer and the button, until the person uses the new rules', () => {
+    const { project, rules } = synced(); const before = files(project);
+    expect(rules.read([]).pending).toEqual({ from: 'Laptop', at: LAPTOP.at });
+    expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING', message: expect.stringMatching(/arrived from Laptop.*Use the new rules/) }));
+    // The old rules are not used instead, and with the setting off the start is refused as before.
+    expect(() => rules.verifyLaunch(project)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+    expect(() => rules.launchRules(project, false)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+    expect(files(project)).toEqual(before);
+    // Other automatic saves leave them waiting too; only the person's own save or approval ends it.
+    const state = rules.read([]); rules.save(state.content, state.revision, []); expect(rules.read([]).pending).toBeDefined();
+    expect(() => rules.approve('0'.repeat(64))).toThrow(expect.objectContaining({ code: 'RULES_CHANGED' }));
+    expect(rules.approve(rules.read([]).revision).pending).toBeUndefined();
+    expect(rules.launchRules(project, true)).toBe('applied'); for (const text of files(project)) expect(text).toContain('New rules');
+  });
+  it('Save and apply on the Shared rules page approves them as well', () => {
+    const { project, rules } = synced(); const state = rules.read([project]);
+    rules.save(state.content, state.revision, state.targets, true); expect(rules.read([]).pending).toBeUndefined(); expect(() => rules.verifyLaunch(project)).not.toThrow();
+  });
+  it('rules changed on this computer apply at once, whatever waited before', () => {
+    const { project, rules } = synced(); const state = rules.read([]);
+    rules.save('Mine now', state.revision, []); expect(rules.read([]).pending).toBeUndefined();
+    expect(rules.launchRules(project, true)).toBe('applied'); for (const text of files(project)) expect(text).toContain('Mine now');
+  });
+  it('an approval record that cannot be read counts as none (waiting), and one click on Use the new rules mends it', () => {
+    const { root, project, rules } = setup(); let state = rules.read([project]); state = rules.save('Only mine', state.revision, state.targets);
+    fs.writeFileSync(path.join(root, 'shared-rules-approved.json'), '{ broken');
+    expect(rules.read([]).pending).toEqual({ at: '' });
+    const fresh = path.join(root, 'fresh'); fs.mkdirSync(fresh); expect(() => rules.launchRules(fresh, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING', message: expect.stringMatching(/^New shared rules are waiting for you on this computer/) }));
+    rules.approve(rules.read([]).revision); expect(rules.read([]).pending).toBeUndefined(); expect(() => rules.verifyLaunch(project)).not.toThrow();
+  });
+  it('device sync that cannot say where the text came from counts as synced', () => {
+    const { root, rules } = setup(); rules.save('Mine', rules.read([]).revision, []); fs.rmSync(path.join(root, 'shared-rules-approved.json'));
+    rules.syncedFrom = () => { throw new Error('device-sync.json could not be read'); };
+    expect(rules.read([]).pending).toEqual({ at: '' });
+  });
+  it('an approval that cannot be recorded says so in words a person can act on, and a later try works', () => {
+    const { rules } = synced(); const replace = fs.renameSync; let fail = true;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (fail && String(to).endsWith('shared-rules-approved.json')) throw new Error('Fixture lock'); replace(from, to); });
+    expect(() => rules.approve(rules.read([]).revision)).toThrow(expect.objectContaining({ code: 'RULES_APPROVE', message: expect.stringContaining('choose Use the new rules again') }));
+    expect(rules.read([]).pending).toBeDefined();
+    fail = false; expect(rules.approve(rules.read([]).revision).pending).toBeUndefined();
+  });
+  it('a save whose files were written but whose approval could not be recorded says that the rules were saved', () => {
+    const { project, rules } = synced(); const replace = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (String(to).endsWith('shared-rules-approved.json')) throw new Error('Fixture lock'); replace(from, to); });
+    const state = rules.read([project]);
+    expect(() => rules.save(state.content, state.revision, state.targets, true)).toThrow(expect.objectContaining({ code: 'RULES_APPROVE', message: expect.stringContaining('Your rules were saved') }));
+    for (const text of files(project)) expect(text).toContain('New rules');
+  });
+  it('a local edit whose approval could not be recorded waits without naming the computer the older rules came from', () => {
+    const { project, rules } = synced(); const replace = fs.renameSync; let fail = true;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (fail && String(to).endsWith('shared-rules-approved.json')) throw new Error('Fixture lock'); replace(from, to); });
+    const state = rules.read([]); expect(() => rules.save('Edited here', state.revision, [])).toThrow(expect.objectContaining({ code: 'RULES_APPROVE' }));
+    expect(rules.read([]).pending).toEqual({ at: '' });
+    expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING', message: expect.not.stringContaining('Laptop') }));
+    fail = false; rules.approve(rules.read([]).revision); expect(rules.launchRules(project, true)).toBe('applied');
+  });
+});
+describe('installs from before the approval record (update)', () => {
+  /** Rules saved as an older Trace leaves them: shared-rules.json without shared-rules-approved.json. */
+  const older = (content: string) => { const made = setup(); fs.writeFileSync(path.join(made.root, 'shared-rules.json'), JSON.stringify({ version: 1, content, directories: [] })); return made; };
+  it('treats the text as approved when it was made on this computer, and then waits for the next synced text', () => {
+    const { project, rules } = older('Made here'); expect(rules.read([]).pending).toBeUndefined();
+    expect(rules.launchRules(project, true)).toBe('applied');
+    rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' }); rules.adopt('From the laptop');
+    expect(rules.read([]).pending?.from).toBe('Laptop'); expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING' }));
+  });
+  it('keeps synced text that was never applied waiting (device sync names the computer), with nothing written', () => {
+    const { project, rules } = older('From the laptop'); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(rules.read([]).pending).toEqual({ from: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING' })); expect(fs.existsSync(path.join(project, 'CLAUDE.md'))).toBe(false);
+  });
+  it('synced text that a registered project already holds was applied by hand: approved, and recorded', () => {
+    const { root, project, rules } = setup(); let state = rules.read([project]); state = rules.save('Applied by hand', state.revision, state.targets);
+    fs.rmSync(path.join(root, 'shared-rules-approved.json')); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(rules.read([]).pending).toBeUndefined(); expect(fs.existsSync(path.join(root, 'shared-rules-approved.json'))).toBe(true);
+    // A project with other text, or only one of its two files, does not count.
+    const other = setup(); let next = other.rules.read([other.project]); next = other.rules.save('Applied by hand', next.revision, next.targets);
+    fs.writeFileSync(path.join(other.project, 'AGENTS.md'), '# Codex\n'); fs.rmSync(path.join(other.root, 'shared-rules-approved.json')); other.rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(other.rules.read([]).pending?.from).toBe('Laptop');
+  });
+  it('a failed record of the older text stops adopt before the text changes; the next sync tries again', () => {
+    const { root, rules } = older('Made here'); const replace = fs.renameSync; let fail = true;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (fail && String(to).endsWith('shared-rules-approved.json')) throw new Error('Fixture lock'); replace(from, to); });
+    expect(() => rules.adopt('From the laptop')).toThrow(); expect(rules.content()).toBe('Made here'); expect(fs.existsSync(path.join(root, 'shared-rules-approved.json'))).toBe(false);
+    fail = false; rules.adopt('From the laptop'); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' });
+    expect(rules.content()).toBe('From the laptop'); expect(rules.read([]).pending?.from).toBe('Laptop');
+  });
+  it('a backup restore brings the approval record with the rules', () => {
+    expect(allowed('shared-rules-approved.json', false)).toBe(true); expect(allowed('shared-rules.json', false)).toBe(true);
+  });
+});
+describe('Trace\'s own automatic saves leave synced rules waiting', () => {
+  it('a prepared coaching folder gets no rules while they wait, and its start says so', () => {
+    const { root, rules } = setup(); rules.save('Old', rules.read([]).revision, []); rules.syncedFrom = () => ({ name: 'Laptop', at: '2026-12-10T10:00:00.000Z' }); rules.adopt('New');
+    const coaching = new CoachingService(root, rules); const prepared = coaching.execute({ action: 'prepare', report: 'Report' }) as { directory: string };
+    expect(fs.existsSync(path.join(prepared.directory, 'CLAUDE.md'))).toBe(false);
+    expect(() => rules.launchRules(prepared.directory, true)).toThrow(expect.objectContaining({ code: 'RULES_PENDING' }));
+  });
+});
+describe('starts that apply the rules, and the rest of Trace', () => {
+  it('a folder registered by a start does not invalidate a draft of the rules text', () => {
+    const { root, project, rules } = setup(); let state = rules.read([]); state = rules.save('Shared', state.revision, []);
+    const draft = rules.read([]); expect(rules.launchRules(project, true)).toBe('applied');
+    const other = path.join(root, 'other'); fs.mkdirSync(other); const target = rules.read([other]).targets[0];
+    const saved = rules.save('Edited in the panel', draft.revision, [target], true);
+    expect(saved.directories.sort()).toEqual([other, project].sort());
+    // A change of the text itself still does.
+    expect(() => rules.save('Stale draft', draft.revision, [])).toThrow(expect.objectContaining({ code: 'RULES_CHANGED' }));
+  });
+  it('a write that fails rolls back and refuses the start as before, and a retry keeps one backup, not one per try', () => {
+    const { project, rules } = setup(); rules.save('Shared', rules.read([]).revision, []); fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Original\n');
+    const rename = fs.renameSync; vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (String(to).endsWith('AGENTS.md')) throw new Error('Fixture file lock'); rename(from, to); });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+      expect(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8')).toBe('# Original\n'); expect(fs.existsSync(path.join(project, 'AGENTS.md'))).toBe(false);
+    }
+    expect(fs.readdirSync(backupFolder(path.join(project, 'CLAUDE.md'))).filter((name) => name !== ORIGINAL_NOTE)).toHaveLength(1);
+    expect(rules.read([]).directories).toEqual([]);
+  });
+  it('a rollback that fails is told as it is (RULES_RESTORE)', () => {
+    const { project, rules } = setup(); rules.save('Shared', rules.read([]).revision, []); fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# Original\n');
+    const rename = fs.renameSync; let claude = 0;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (String(to).endsWith('AGENTS.md')) throw new Error('Fixture file lock'); if (String(to).endsWith('CLAUDE.md') && ++claude > 1) throw new Error('Fixture restore lock'); rename(from, to); });
+    expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_RESTORE' }));
+  });
+  it.skipIf(process.platform !== 'win32' && process.getuid?.() === 0)('keeps the error for an instruction file it is not allowed to read', () => {
+    const { project, rules } = setup(); rules.save('Shared', rules.read([]).revision, []); const claude = path.join(project, 'CLAUDE.md'); fs.writeFileSync(claude, '# Private\n');
+    const user = process.env.USERNAME ?? os.userInfo().username;
+    const lock = () => process.platform === 'win32' ? execFileSync('icacls', [claude, '/deny', `${user}:(R)`], { stdio: 'ignore' }) : fs.chmodSync(claude, 0);
+    const unlock = () => process.platform === 'win32' ? execFileSync('icacls', [claude, '/remove:d', user], { stdio: 'ignore' }) : fs.chmodSync(claude, 0o600);
+    lock();
+    try {
+      let readable = true; try { fs.readFileSync(claude); } catch { readable = false; }
+      if (readable) return; // An account that reads it anyway (an administrator's override) cannot show this.
+      expect(() => rules.launchRules(project, true)).toThrow(expect.objectContaining({ code: 'RULES_NOT_APPLIED' }));
+      expect(fs.existsSync(path.join(project, 'AGENTS.md'))).toBe(false);
+    } finally { unlock(); }
+    expect(fs.readFileSync(claude, 'utf8')).toBe('# Private\n');
+  });
 });

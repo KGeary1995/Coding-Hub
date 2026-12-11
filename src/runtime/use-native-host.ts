@@ -59,7 +59,7 @@ function turnDone(sessionId: string) {
 import { permissionsRefused, setPermissions } from './permissions';
 import { askForHandoff } from './auto-handoff';
 import { hiddenSeatIds } from '../../shared/table-seats';
-import type { UsageRecord, HubPreferences } from '../../shared/hub';
+import type { UsageRecord, HubPreferences, SharedRules } from '../../shared/hub';
 import { isAgentConfig, isChatRun } from '../../shared/types';
 import { AGENT_NAME } from '../components/chat/seat-view';
 import { autoStartInOrder, sendWhenReady } from './start-order';
@@ -76,6 +76,7 @@ import { lookOf, useAgentStore } from '../state/agent-store';
 import { validResumeId } from '../../shared/agent-definition';
 import { channelDirectory } from '../state/channel-names';
 import { rememberProjects } from './recent-projects';
+import { announceSyncedRules, rulesApplied, rulesOfFailure } from '../state/rules-notice';
 
 export async function refreshEngines() {
   if (!window.codingHub) return;
@@ -132,7 +133,10 @@ export function useNativeHost() {
     void hubCall<HubPreferences>({ action: 'preferences' }).then((preferences) => { if (!cancelled) useHubStore.getState().setPreferences(preferences); }).catch(() => {});
     void hubCall<{ asOf: string; claudeModels: string[] }>({ action: 'catalog' }).then((catalog) => { if (!cancelled) useHubStore.setState({ catalog }); }).catch(() => { /* The built-in list. */ });
     // Settings and usage from other computers arrive through the background sync; pick them up once a minute.
-    const syncTimer = setInterval(() => { if (useHubStore.getState().preferences.syncDevices) void refreshSynced().catch(() => { /* Tried again next minute. */ }); }, 60000);
+    // Shared rules synced from another computer wait for approval: announced once per arrival (rules-notice.ts), also ones that came while Trace was closed.
+    const announce = () => void announceSyncedRules(() => hubCall<SharedRules>({ action: 'rules-read', directories: [] })).catch(() => { /* Tried again next minute. */ });
+    announce();
+    const syncTimer = setInterval(() => { if (useHubStore.getState().preferences.syncDevices) { void refreshSynced().catch(() => { /* Tried again next minute. */ }); announce(); } }, 60000);
     const unsubscribeChat = host.onChatEvent((envelope) => {
       // The agent refused a permission change: the control shows the level still in effect.
       if (envelope.event.type === 'permissions') { void permissionsRefused(envelope.sessionId, envelope.runId, envelope.event.level); return; }
@@ -306,13 +310,15 @@ export async function startSession(id: string, options: { firstRequest?: string 
   const firstRequest = session.config.engine === 'custom' && options.firstRequest && promptFits(options.firstRequest) ? options.firstRequest : undefined;
   try {
     const result = await window.codingHub.startSession({ sessionId: id, cwd, config: session.config, ...terminalDimensions(id), ...(firstRequest ? { firstRequest } : {}) });
-    if (!result.ok) useWorkspaceStore.getState().setSessionError(id, result.error.message, true);
+    if (!result.ok) { useWorkspaceStore.getState().setSessionError(id, result.error.message, true); rulesOfFailure(result.error); }
     else {
       prompted = result.value.prompted === true;
+      // Trace applied the shared rules to the channel's folder itself (launchRules): the person is told, once a folder.
+      const { rulesApplied: applied, ...started } = result.value; if (applied) rulesApplied(applied);
       // The started event usually precedes the invoke reply; never overwrite a later exit.
       if (useWorkspaceStore.getState().sessions.find((item) => item.id === id)?.status === 'starting') {
-        useWorkspaceStore.getState().applyEvent({ type: 'started', ...result.value });
-        routeTerminalEvent({ type: 'started', ...result.value });
+        useWorkspaceStore.getState().applyEvent({ type: 'started', ...started });
+        routeTerminalEvent({ type: 'started', ...started });
       }
       focusTerminal(id);
     }

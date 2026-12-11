@@ -140,7 +140,9 @@
 
 /* Shared rules: the editor beside the projects it applies to. */
 .rules-confirm, .rules-synced { align-items: center; margin-bottom: 16px; }
-.rules-confirm > span { flex: 1; }
+.rules-confirm > span, .rules-synced > span { flex: 1; }
+/* Use the new rules keeps its words on one line beside the banner's text. */
+.rules-synced > .button { flex: none; white-space: nowrap; }
 .rules-columns { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 16px; }
 .rules-columns > div { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .rules-columns .hub-form { margin-bottom: 0; }

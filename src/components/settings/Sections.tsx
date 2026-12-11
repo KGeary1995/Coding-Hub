@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FocusEvent, type ReactNode } from 'react';
-import { ArrowLeft, Bell, BookOpen, ChevronRight, Cloud, Coins, Eye, GitPullRequest, Power, TerminalSquare } from 'lucide-react';
+import { ArrowLeft, Bell, BookOpen, ChevronRight, Cloud, Coins, Eye, GitPullRequest, Power, ScrollText, TerminalSquare } from 'lucide-react';
 import type { PriceRate } from '../../../shared/hub';
 import type { SettingsSectionId } from '../../../shared/settings-index';
 import type { BotData } from '../../../shared/bots';
@@ -13,7 +13,7 @@ import { MAC } from '../platform';
 import { HowThisWorks } from '../HowThisWorks';
 import { AccessibilityControls } from '../AccessibilityControls';
 import { AccountsPanel } from '../AccountsPanel';
-import { RulesPanel } from '../RulesPanel';
+import { AutoApplyRules, RulesPanel } from '../RulesPanel';
 import { LocalStorageCard, MemoryPanel, PricingEditor, ToolsPanel } from '../HubPanels';
 import { TracePlugins } from '../TracePlugins';
 import { VSCodeCard } from '../VSCodeCard';
@@ -42,7 +42,8 @@ function MemorySection({ page, asked }: { page: string | null; asked: boolean })
         <div className="ui-actions"><button type="button" className="button secondary" onClick={() => openSettings('memory', 'notes')}>Open shared memory notes<ChevronRight aria-hidden="true" /></button></div>
       </BlockRow>
     </SettingsCard>
-    {advanced && <Embedded><RulesPanel /></Embedded>}
+    {/* With the Shared rules panel shown, the switch is in it (its When they take effect card). */}
+    {advanced ? <Embedded><RulesPanel /></Embedded> : <SettingsCard title="Shared rules" icon={ScrollText} caption="The instructions both engines follow, kept in each project's CLAUDE.md and AGENTS.md."><AutoApplyRules /></SettingsCard>}
   </>;
 }
 

@@ -6,6 +6,7 @@ import { latestAnswer, sideOf, useSideChats } from '../state/side-chats';
 import { useHubStore } from '../state/hub-store';
 import { createSession, useWorkspaceStore } from '../state/workspace-store';
 import { askAside, canAskAside, closeAside, sendAside, sideEvent, watchSideChats } from './side-chat';
+import { dismissRulesNotice, dismissRulesPending, useRulesNotice, useRulesPending } from '../state/rules-notice';
 
 const RUN = '11111111-1111-4111-8111-111111111111'; const CONVERSATION = '22222222-2222-4222-8222-222222222222';
 afterEach(() => { vi.unstubAllGlobals(); useChatStore.setState({ threads: {} }); useSideChats.setState({ sides: {} }); useHubStore.setState({ usage: [] }); });
@@ -134,5 +135,24 @@ describe('a side question', () => {
     expect(latestAnswer(useChatStore.getState().threads[id])).toBeNull();
     applyChatEvent({ sessionId: id, runId: 'r', event: { type: 'done', isError: false, error: null } });
     expect(latestAnswer(useChatStore.getState().threads[id])).toEqual({ question: 'second?', answer: 'Two,\n\nand more.' });
+  });
+});
+describe('a side chat\'s start and the shared rules', () => {
+  it('says that Trace applied the rules to the folder, as a channel does, and keeps the field out of its run', async () => {
+    dismissRulesNotice(); const lead = chat(); const { starts } = host();
+    const start = window.codingHub!.startSession as unknown as ReturnType<typeof vi.fn>;
+    start.mockImplementationOnce(async (request: { sessionId: string; cwd: string; config: Record<string, unknown> }) => { starts.push(request); return { ok: true, value: { sessionId: request.sessionId, runId: '55555555-5555-4555-8555-555555555555', pid: 8, cwd: request.cwd, engine: 'claude', rulesApplied: { directory: '/project' } } }; });
+    expect(await askAside(lead.id, '')).toBeNull();
+    expect(useRulesNotice.getState().applied).toEqual([{ directory: '/project' }]); expect(sideOf(lead.id)).toMatchObject({ status: 'running', runId: '55555555-5555-4555-8555-555555555555' });
+    expect(sideOf(lead.id)).not.toHaveProperty('rulesApplied');
+  });
+  it('says so when it failed after the rules were applied, or because new rules wait for approval', async () => {
+    dismissRulesNotice(); dismissRulesPending(); const lead = chat(); host();
+    const start = window.codingHub!.startSession as unknown as ReturnType<typeof vi.fn>;
+    start.mockImplementationOnce(async () => ({ ok: false, error: { code: 'NATIVE_SESSION', message: 'Claude has not saved this conversation yet.', rulesApplied: { directory: '/project' } } }));
+    expect(await askAside(lead.id, '')).toBe('Claude has not saved this conversation yet.'); expect(useRulesNotice.getState().applied).toEqual([{ directory: '/project' }]);
+    await closeAside(lead.id);
+    start.mockImplementationOnce(async () => ({ ok: false, error: { code: 'RULES_PENDING', message: 'New shared rules arrived from Laptop and wait for you on this computer.' } }));
+    await askAside(lead.id, ''); expect(useRulesPending.getState().message).toContain('Laptop');
   });
 });

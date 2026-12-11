@@ -18,7 +18,8 @@ import type { ProjectToolsRequest, ProjectToolsResponse } from './project-tools'
 import type { UpdateRequest, UpdateStatus } from './updates';
 import type { HubRequest, HubResponse, UsageRecord } from './hub';
 
-export interface HostError { code: string; message: string }
+/** `rulesApplied`: a channel's start that failed after Trace had applied the shared rules to its folder (startSession). */
+export interface HostError { code: string; message: string; rulesApplied?: RulesApplied }
 export type HostResult<T> = { ok: true; value: T } | { ok: false; error: HostError };
 export interface EngineInfo {
   engine: CLIEngine;
@@ -63,6 +64,11 @@ export interface RunningSession extends RunReference { accountProfileId?: string
   imposed?: { accountProfileId?: string; resumeId?: string };
   /** The start request's `firstRequest` went to the program as arguments, so it is not typed after. */
   prompted?: true }
+/**
+ * The shared rules Trace applied by itself to a channel's folder as it started (rules.ts launchRules), or took out of it
+ * once they were cleared (`removed`). Only in the start's reply (startSession), never in its events.
+ */
+export interface RulesApplied { directory: string; removed?: true }
 /** A run of an agent (Claude Code, Codex, Gemini CLI or a custom agent), which history follows; Terminal channels never reach them. */
 export type AgentRunningSession = RunningSession & { engine: CLIEngine | 'custom' };
 /** A run of a built-in CLI, whose usage and memory files Trace reads. */
@@ -129,7 +135,7 @@ export interface CodingHubHost {
   finishWorkspaceFlush(request: { requestId: string; workspace?: SavedWorkspace }): Promise<HostResult<null>>;
   pickDirectory(): Promise<string | null>;
   discoverEngines(): Promise<HostResult<EngineInfo[]>>;
-  startSession(request: StartSessionRequest): Promise<HostResult<RunningSession>>;
+  startSession(request: StartSessionRequest): Promise<HostResult<RunningSession & { rulesApplied?: RulesApplied }>>;
   writeSession(request: RunReference & { data: string }): Promise<HostResult<null>>;
   /**
    * Trace's own request typed into a terminal and sent (a task, a bot task routine's, the handoff request): 'held' while the

@@ -21,7 +21,8 @@ export const hubRequestSchema = z.discriminatedUnion('action', [
   // The registry holds up to 200 folders (100 projects plus prepared coaching folders) and the panel adds workspace folders.
   z.object({ action: z.literal('rules-read'), directories: z.array(dir).max(250) }).strict(),
   z.object({ action: z.literal('rules-forget'), directory: dir }).strict(),
-  z.object({ action: z.literal('rules-save'), content: z.string().max(60000), revision: z.string().regex(/^[a-f0-9]{64}$/), targets: z.array(z.object({ directory: dir, claudeHash: z.string().regex(/^[a-f0-9]{64}$/), codexHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(250) }).strict(),
+  z.object({ action: z.literal('rules-save'), content: z.string().max(60000), revision: z.string().regex(/^[a-f0-9]{64}$/), targets: z.array(z.object({ directory: dir, claudeHash: z.string().regex(/^[a-f0-9]{64}$/), codexHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(250), approve: z.literal(true).optional() }).strict(),
+  z.object({ action: z.literal('rules-approve'), revision: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   z.object({ action: z.literal('inventory'), directory: dir.nullable(), previews: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('extension-preview'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('toggle-server'), id, enabled: z.boolean() }).strict(),
@@ -135,7 +136,8 @@ export class HubService {
     const parsed = hubRequestSchema.safeParse(input); if (!parsed.success) throw new HubError('INVALID_HUB_REQUEST', parsed.error.issues.map((i) => i.message).join(' ')); const request = parsed.data as HubRequest;
     switch (request.action) {
       case 'rules-read': return this.rules.read(request.directories);
-      case 'rules-save': return this.rules.save(request.content, request.revision, request.targets);
+      case 'rules-save': return this.rules.save(request.content, request.revision, request.targets, request.approve === true);
+      case 'rules-approve': return this.rules.approve(request.revision);
       case 'rules-forget': this.rules.forget(request.directory); return null;
       case 'inventory': return this.configs.inventory(request.directory, request.previews !== false);
       case 'extension-preview': return this.configs.preview(request.id);

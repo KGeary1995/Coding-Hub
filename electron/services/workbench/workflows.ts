@@ -73,7 +73,7 @@ export class Workflows {
    const instructions = this.rules.read([cwd]);
    const checks = request.applyChecks ? selected.checks : [];
    if (checks.length + this.verification.data().profiles.length > 100) throw new HubError('TEMPLATE_CHECKS', 'There is no room for these verification profiles.');
-   const detail = `${selected.name}\nProject: ${cwd}\nAll template tiles will use this project. No CLI launches or checks run automatically${workspace.sessions.some((session) => session.startup) ? ': channels with a Start in order step start, in order, as soon as it is applied' : ''}.\n${request.applyRules ? 'This replaces the canonical shared rules and applies them to this project. Other registered projects may require reapplication.\n' + selected.rules : 'Existing shared rules are retained and applied to this project.'}\nVerification profiles: ${checks.map((item) => item.name).join(', ') || 'None'}`;
+   const detail = `${selected.name}\nProject: ${cwd}\nAll template tiles will use this project. No CLI launches or checks run automatically${workspace.sessions.some((session) => session.startup) ? ': channels with a Start in order step start, in order, as soon as it is applied' : ''}.\n${request.applyRules ? 'The template’s rules become your shared rules and are applied to this project. Your other projects get them when their next channel starts.\n' + selected.rules : 'Existing shared rules are retained and applied to this project.'}\nVerification profiles: ${checks.map((item) => item.name).join(', ') || 'None'}`;
    // The workspace is built and checked before anything is written, so a template that cannot be applied changes nothing.
    workspace.rootDirectory = cwd; workspace.focusedSessionId = null;
    const ids = new Map<string, string>();
@@ -86,7 +86,8 @@ export class Workflows {
    const checked = savedWorkspaceSchema.safeParse(workspace); if (!checked.success) throw new HubError('TEMPLATE_INVALID', `This template cannot be applied: ${checked.error.issues[0]?.message ?? 'its layout is not valid'}. Nothing was changed. Delete it and save the workspace as a template again.`);
    if (!await this.confirm('Apply project template', detail)) return null;
    if (JSON.stringify(this.templates().find((item) => item.id === selected.id)) !== JSON.stringify(selected)) throw new HubError('TEMPLATE_CHANGED', 'The template changed after review.');
-   this.rules.save(request.applyRules ? selected.rules : instructions.content, instructions.revision, instructions.targets);
+   // Rules synced from another computer that wait for approval are not applied here (rules.ts adopt): its channels then say so.
+   if (request.applyRules || !instructions.pending) this.rules.save(request.applyRules ? selected.rules : instructions.content, instructions.revision, instructions.targets);
    for (const item of checks) await this.verification.execute({ action: 'verification-save', ...item, directory: cwd });
    return checked.data as SavedWorkspace;
   } finally { this.busy = false; }
