@@ -41,7 +41,7 @@ import { CLAUDE_MODELS, modelChoices } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
 import { AccountLoginManager } from './services/cli/account-login-manager';
-import { app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { autoUpdater as squirrel, app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
@@ -874,6 +874,24 @@ async function remoteUpdate(from: string): Promise<string> {
   if (updates && updates.status().phase !== 'disabled') return updates.remoteInstall(from);
   if (process.platform !== 'darwin' || !app.isPackaged) throw new HubError('UPDATES_DISABLED', 'This copy of Trace is updated by hand (a portable or source copy).');
   return (await macScriptUpdate(from)).message;
+}
+/** macOS's installer (Squirrel) has taken in the downloaded update: installing it is then a quit and a restart. */
+let squirrelHas = false;
+/** How long the installer may take to take in an update before Trace restarts anyway (quitAndInstall then waits for it). */
+const STAGE_LIMIT_MS = 10 * 60_000;
+/**
+ * Hands the downloaded update to macOS's installer and waits until it has it (UpdateService `stage`): electron-updater
+ * serves it to Squirrel from a local server set up when the download ended, and Squirrel fetches it on checkForUpdates.
+ * Before this, quitAndInstall did it after Trace had begun refusing new channels for the restart.
+ */
+function stageMacUpdate(): Promise<boolean> {
+  if (squirrelHas) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = (ok: boolean) => { clearTimeout(timer); squirrel.off('update-downloaded', yes); squirrel.off('error', no); if (ok) squirrelHas = true; resolve(ok); };
+    const yes = () => done(true); const no = () => done(false); const timer = setTimeout(() => done(false), STAGE_LIMIT_MS);
+    squirrel.on('update-downloaded', yes); squirrel.on('error', no);
+    try { squirrel.checkForUpdates(); } catch { done(false); }
+  });
 }
 /** The Mac install script's update (a copy not signed with the Developer ID): `current` when there is nothing newer. */
 async function macScriptUpdate(from: string): Promise<{ current: boolean; version: string; message: string }> {
@@ -1988,6 +2006,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     updater: autoUpdater,
     publish: (status) => { sendToRenderer(IPC_CHANNELS.updateStatus, status); },
     hasSessions: () => busyJobs(),
+    ...(process.platform === 'darwin' ? { stage: stageMacUpdate } : {}),
     installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); },
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
@@ -2010,6 +2029,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       } catch (error) { updateRestart = false; throw error; }
     },
   });
+  // A new download is served to macOS's installer afresh: what it took in before is an older one.
+  if (process.platform === 'darwin') autoUpdater.on('update-downloaded', () => { squirrelHas = false; });
   handle(IPC_CHANNELS.updates, (_owner, payload) => updates!.execute(payload));
   handle(IPC_CHANNELS.hub, async (_owner, payload) => {
     if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Local integrations require a writable storage folder.');

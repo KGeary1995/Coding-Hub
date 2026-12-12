@@ -41,9 +41,15 @@ interface Dependencies {
   remoteInstalling?: (from: string, version: string | null) => void;
   /** Opens the public downloads page, for editions that are updated by hand. */
   openDownloads?: () => Promise<void>;
+  /**
+   * A Mac: hands the downloaded update to macOS's installer (Squirrel) and resolves once it has taken it in (false when it
+   * could not). Done before Trace says it is restarting, which refuses new channels: taking in the update takes a minute
+   * or more, and quitAndInstall alone did it after, so channels could not start all that time (2026-12-12).
+   */
+  stage?: () => Promise<boolean>;
 }
 /** An update another computer asked for: its rules, read again when it is ready to install, and whether kept channels it would stop may stop. */
-type Asked = { refusal: () => Refusal | null; stopKept: boolean; from: string };
+type Asked = { refusal: () => Refusal | null; stopKept: boolean; from: string; staged?: boolean };
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['status', 'check', 'download', 'install', 'downloads']) }).strict(),
   z.object({ action: z.enum(['automatic', 'install-on-quit']), enabled: z.boolean() }).strict(),
@@ -125,6 +131,8 @@ export class UpdateService {
   private remoteQuitAndInstall(from: string, version: string | null) {
     this.dependencies.remoteInstalling?.(from, version); this.dependencies.updater.autoRunAppAfterInstall = true; this.dependencies.updater.quitAndInstall(true, true);
   }
+  /** A Mac's installer is taking the update in for an install another computer asked for (stage). */
+  private staging = false;
   /** An update another computer asked for, to install once downloaded: its rules, read again then (remote-update.ts). */
   private asked: Asked | null = null;
   /** Restart to install, or the older update from a linked computer, is under way and installs by itself: nothing is asked beside it. */
@@ -136,6 +144,13 @@ export class UpdateService {
     // This is the answer to every request waiting on it: installed or refused, none is kept for a later download.
     this.asked = null; const version = this.state.availableVersion; const refused = asked.refusal();
     if (refused) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${refused.message}`; return { state: 'refused', ...refused, version }; }
+    // A Mac's installer takes the update in first, after the answer, with channels still free to start: one that starts
+    // meanwhile holds the install back (refusal, asked again), and it installs when Trace next quits.
+    if (this.dependencies.stage && !asked.staged) {
+      this.busy = true; this.staging = true; this.set({ message: 'Getting the update ready to install…' });
+      void this.dependencies.stage().catch(() => false).then(() => { this.busy = false; this.staging = false; this.set({ message: this.readyMessage() }); return this.installAsked({ ...asked, staged: true }); }).catch(() => {});
+      return { state: 'installing', version, message: `Getting Trace ${version ?? 'update'} ready to install there. It restarts in a minute or two, unless a channel starts there meanwhile.` };
+    }
     try { if (!await this.dependencies.prepareRestart(true, asked.stopKept)) throw new HubError('UPDATE_FAILED', 'Trace there could not get ready to restart.'); }
     catch (error) { this.note = `Trace ${version ?? 'update'} is downloaded there but not installed: ${error instanceof HubError ? error.message : 'it could not get ready to restart.'}`; return { state: 'refused', reason: 'saving', version, message: this.note }; }
     this.note = null; this.set({ phase: 'installing', message: 'Restarting to install the update…' });
@@ -151,6 +166,7 @@ export class UpdateService {
   async remoteUpdate(refusal: () => Refusal | null, stopKept = false, from = 'another computer'): Promise<LinkedUpdateAnswer> {
     if (!this.dependencies.enabled) return { state: 'refused', reason: 'manual', version: null, message: this.state.message };
     let step = remoteStep(this.state.phase, this.recoveryPhase, this.busy); const version = () => this.state.availableVersion;
+    if (this.staging) return { state: 'installing', version: version(), message: 'Trace there is getting the update ready to install.' };
     if (step === 'busy') return { state: 'installing', version: version(), message: 'Trace there is already installing an update.' };
     if (step === 'install' && !refusal()) {
       // One downloaded earlier may no longer be the newest (as for Restart to install): asked again first, for at most
@@ -310,6 +326,9 @@ export class UpdateService {
         await this.recheck(true);
         if (this.state.phase === 'available') { this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the newest update…' }); await this.download(); }
         if (this.state.phase !== 'ready') return this.status();
+        // A Mac's installer takes the update in before the restart refuses new channels (stage); prepareRestart then
+        // refuses if one started meanwhile.
+        if (this.dependencies.stage) { this.set({ message: 'Getting the update ready to install…' }); await this.dependencies.stage().catch(() => false); this.set({ message: this.readyMessage() }); }
         if (!await this.dependencies.prepareRestart()) return this.status();
         this.set({ phase: 'installing', message: 'Restarting to install the update…' });
         this.dependencies.updater.quitAndInstall(false, true);

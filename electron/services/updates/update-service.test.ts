@@ -346,3 +346,36 @@ describe('an update another computer asks for (after 1.63.1)', () => {
     await expect(service.remoteUpdate(none)).rejects.toMatchObject({ code: 'UPDATE_FAILED' }); expect(service.status().phase).toBe('error');
   });
 });
+describe('a Mac update gets ready before Trace refuses new channels (2026-12-12)', () => {
+  /** macOS's installer taking the update in, finished when the test says. */
+  const staging = () => { let finish!: (ok: boolean) => void; const stage = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; })); return { stage, finish: (ok = true) => finish(ok) }; };
+  it('asked for by another computer: answers at once, and starts the restart only once the installer has the update', async () => {
+    vi.useFakeTimers(); const { stage, finish } = staging(); const { service, updater, prepareRestart } = fixture(true, 'darwin');
+    (service as unknown as { dependencies: { stage: typeof stage } }).dependencies.stage = stage;
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    expect(await service.remoteUpdate(() => null)).toMatchObject({ state: 'installing', message: expect.stringContaining('ready to install') });
+    expect(stage).toHaveBeenCalledOnce(); expect(prepareRestart).not.toHaveBeenCalled();
+    // Asked again meanwhile: it is under way, nothing staged twice.
+    expect(await service.remoteUpdate(() => null)).toMatchObject({ state: 'installing' }); expect(stage).toHaveBeenCalledOnce();
+    finish(); await vi.advanceTimersByTimeAsync(0);
+    expect(prepareRestart).toHaveBeenCalledWith(true, false); await vi.advanceTimersByTimeAsync(1500); expect(updater.quitAndInstall).toHaveBeenCalledOnce();
+  });
+  it('a channel started while it got ready holds the install back, and says why', async () => {
+    vi.useFakeTimers(); const { stage, finish } = staging(); const { service, updater, prepareRestart } = fixture(true, 'darwin');
+    (service as unknown as { dependencies: { stage: typeof stage } }).dependencies.stage = stage;
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    let started = false; const refusal = () => started ? { reason: 'running' as const, message: 'A channel is running there.' } : null;
+    expect(await service.remoteUpdate(refusal)).toMatchObject({ state: 'installing' });
+    started = true; finish(); await vi.advanceTimersByTimeAsync(2000);
+    expect(prepareRestart).not.toHaveBeenCalled(); expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    expect(service.remoteNote).toMatch(/downloaded there but not installed: A channel is running there\./); expect(service.status().phase).toBe('ready');
+  });
+  it('Restart to install here: the installer takes the update in first, then the restart', async () => {
+    const { stage, finish } = staging(); const { service, updater, prepareRestart } = fixture(true, 'darwin');
+    (service as unknown as { dependencies: { stage: typeof stage } }).dependencies.stage = stage;
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
+    const installing = service.execute({ action: 'install' });
+    await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce()); expect(prepareRestart).not.toHaveBeenCalled();
+    finish(); await installing; expect(prepareRestart).toHaveBeenCalledOnce(); expect(updater.quitAndInstall).toHaveBeenCalledOnce();
+  });
+});
