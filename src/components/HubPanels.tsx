@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { HelpTip } from './HelpTip';
 import { allCommitRefs, describeCommits, MAX_REFS, type CommitStatus } from '../../shared/commit-refs';
 import { decisions, decisionTitle, itemTitle, MAX_DECISION_TEXT, MAX_ITEM_TEXT, OPEN_PREFIX, openItems, resolvedTitle, retiredTitle } from '../../shared/memory-items';
@@ -18,7 +19,7 @@ export function useOperation() {
 }
 export function Feedback({ error, notice }: { error: string; notice: string }) { return <>{error && <div className="hub-feedback error-message" role="alert">{error}</div>}{notice && <div className="hub-feedback success" role="status"><Check size={15} />{notice}</div>}</>; }
 function ProjectSelect({ directory, onChange }: { directory: string | null; onChange: (directory: string | null) => void }) {
-  const { rootDirectory, sessions } = useWorkspaceStore(); const directories = [...new Set([rootDirectory, ...sessions.map((s) => channelDirectory(s, rootDirectory))].filter((d): d is string => !!d))];
+  const { rootDirectory, sessions } = useWorkspaceStore(useShallow((s) => ({ rootDirectory: s.rootDirectory, sessions: s.sessions }))); const directories = [...new Set([rootDirectory, ...sessions.map((s) => channelDirectory(s, rootDirectory))].filter((d): d is string => !!d))];
   return <label className="ui-field hub-project">Project context<select value={directory ?? ''} onChange={(e) => onChange(e.target.value || null)}><option value="">User configuration only</option>{directories.map((d) => <option key={d} value={d}>{d}</option>)}</select></label>;
 }
 /** The page heading (ui-page-head): an icon, the title, one line, actions; inside Settings the title names the page within its section. */
@@ -136,7 +137,7 @@ export function MemoryPanel() {
 
 /** Where the workspace is kept, and what the recorded output may hold. */
 export function LocalStorageCard() {
-  const { storageInfo, persistenceStatus, persistenceError, logError } = useWorkspaceStore();
+  const { storageInfo, persistenceStatus, persistenceError, logError } = useWorkspaceStore(useShallow((s) => ({ storageInfo: s.storageInfo, persistenceStatus: s.persistenceStatus, persistenceError: s.persistenceError, logError: s.logError })));
   return <article className="storage-card ui-card settings-card"><div className="ui-card-head"><Database aria-hidden="true" /><h3>Local storage</h3><span className={`ui-badge dot storage-status ${persistenceStatus} ${persistenceStatus === 'saved' ? 'success' : persistenceStatus === 'error' ? 'danger' : 'neutral'}`}>{persistenceStatus === 'saved' ? 'Workspace saved' : persistenceStatus[0].toUpperCase() + persistenceStatus.slice(1)}</span></div>{storageInfo ? <><dl className="settings-facts"><dt>SQLite database</dt><dd><code>{storageInfo.databasePath}</code></dd><dt>Session output</dt><dd><code>{storageInfo.logsDirectory}</code></dd><dt>Retention</dt><dd>Up to {storageInfo.maxCompletedRuns} completed runs for {storageInfo.retentionDays} days · {storageInfo.maxLogBytes / 1024 / 1024} MiB per run</dd></dl><p className="ui-hint ui-help-line">Saved output holds anything a CLI prints. Memory sync sends curated notes only.<HelpTip label="Help: what is saved" text="Environment variables and what you type are not collected separately." /></p></> : <p className="ui-hint">Local persistence requires a writable storage folder.</p>}{(persistenceError || logError) && <p className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{persistenceError || logError}</span></p>}</article>;
 }
 

@@ -29,7 +29,7 @@ export function GettingStarted() {
   const { loaded, seen } = useHubStore(useShallow((state) => ({ loaded: state.preferencesLoaded, seen: state.preferences.guideSeen === true })));
   const { root, running, view } = useWorkspaceStore(useShallow((state) => ({ root: state.rootDirectory, running: state.sessions.some((session) => isAgentConfig(session.config) && session.status === 'running'), view: state.activeView })));
   const checked = useAutoCheckStore((state) => state.ran);
-  const { turned, phoneSeen, open } = useGuideStore(); const [error, setError] = useState('');
+  const { turned, phoneSeen, open } = useGuideStore(useShallow((s) => ({ turned: s.turned, phoneSeen: s.phoneSeen, open: s.open }))); const [error, setError] = useState('');
   if (!loaded || seen || view !== 'workspace') return null;
   const hide = () => { void updatePreferences({ guideSeen: true }).catch((e: Error) => setError(e.message)); };
   const steps = guideSteps({ root, running, turned, checked, phoneSeen });

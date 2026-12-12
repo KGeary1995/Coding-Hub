@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useState } from 'react';
 import { Download, FilePlus2, Pencil, Plus, Power, Search, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import type { AgentDraft, AgentEntry, AgentFetched, AgentList } from '../../../shared/agents';
@@ -26,7 +27,7 @@ function useAgentWork() {
  * form takes the card's place and saves through a native confirmation that names the exact command.
  */
 export function AddAgentCard() {
-  const { agents, error: listError } = useAgentStore(); const { form, setForm, busy, error, run } = useAgentWork();
+  const { agents, error: listError } = useAgentStore(useShallow((s) => ({ agents: s.agents, error: s.error }))); const { form, setForm, busy, error, run } = useAgentWork();
   const [program, setProgram] = useState(''); const [noClaude, setNoClaude] = useState(false);
   const [repo, setRepo] = useState(''); const [list, setList] = useState<PluginBrowseItem[] | null>(null);
   const loadList = () => run(async () => setList(await workbench<PluginBrowseItem[]>({ action: 'agent-browse' })));

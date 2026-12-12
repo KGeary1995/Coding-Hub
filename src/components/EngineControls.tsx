@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import type { MemoryProject } from '../../shared/hub';
 import { hubCall, useHubStore } from '../state/hub-store';
@@ -68,7 +69,7 @@ export function EngineControls({ id, config, directory = null, onChange }: { id:
   return config.engine === 'custom' ? <CustomAgentControls config={config} directory={directory} onChange={onChange} /> : <BuiltInControls id={id} config={config} directory={directory} onChange={onChange} />;
 }
 function BuiltInControls({ id, config, directory, onChange }: { id: string; config: CLIEngineConfig; directory: string | null; onChange: (config: CLIEngineConfig) => void }) {
-  const { profiles, error } = useAccountStore();
+  const { profiles, error } = useAccountStore(useShallow((s) => ({ profiles: s.profiles, error: s.error })));
   useEffect(() => { void refreshClaudeProfiles(); }, []);
   const permissions = permissionLevel(config);
   /** Conversations set aside by an account change, by account, while Settings is open. */

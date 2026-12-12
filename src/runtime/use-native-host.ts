@@ -114,7 +114,8 @@ export async function restoreLayout(): Promise<string | null> {
 }
 
 export function useNativeHost() {
-  const sessions = useWorkspaceStore((state) => state.sessions);
+  // The channels' ids, joined: the list itself changes at every status, and only a channel leaving matters here.
+  const sessionIds = useWorkspaceStore((state) => state.sessions.map((session) => session.id).join('\n'));
   useEffect(() => {
     const host = window.codingHub;
     if (!host) { useWorkspaceStore.setState({ persistenceReady: true, persistenceStatus: 'browser' }); return; }
@@ -248,7 +249,7 @@ export function useNativeHost() {
     void refreshEngines();
     return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribeBots(); unsubscribePreview(); unsubscribeScreen(); };
   }, []);
-  useEffect(() => { releaseRemovedTerminals(sessions.map((session) => session.id)); }, [sessions]);
+  useEffect(() => { releaseRemovedTerminals(sessionIds ? sessionIds.split('\n') : []); }, [sessionIds]);
 }
 
 /**

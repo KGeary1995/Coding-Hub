@@ -22,7 +22,7 @@ export async function refreshUsageDays() {
 export async function refreshDayUsage() {
   if (reading) return; reading = true;
   // A long day's logs take more than one read: the next follows shortly, until they are caught up.
-  try { const usage = await workbench<DayUsage>({ action: 'usage-today' }); useDayUsage.setState({ usage }); if (!usage.complete) followUp ??= setTimeout(() => { followUp = null; void refreshDayUsage(); }, FOLLOW_UP_MS); }
+  try { const usage = await workbench<DayUsage>({ action: 'usage-today' }); if (JSON.stringify(usage) !== JSON.stringify(useDayUsage.getState().usage)) useDayUsage.setState({ usage }); if (!usage.complete) followUp ??= setTimeout(() => { followUp = null; void refreshDayUsage(); }, FOLLOW_UP_MS); }
   catch { /* Kept as it was; the status bar falls back to Trace's own runs. */ }
   finally { reading = false; }
 }

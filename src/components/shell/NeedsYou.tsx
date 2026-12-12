@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { useHubStore } from '../../state/hub-store';
 import { useTaskStore } from '../../state/task-store';
@@ -18,7 +19,8 @@ const ACTION: Record<NeedsYouItem['action'], string> = { answer: 'Answer', retry
 export function NeedsYouCell() {
   const sessions = useWorkspaceStore((s) => s.sessions); const records = useHubStore((s) => s.usage); const tasks = useTaskStore((s) => s.tasks); const computers = useLinkedStore((s) => s.computers);
   const [open, setOpen] = useState(false); const [, tick] = useState(0); const box = useRef<HTMLDivElement>(null);
-  const threads = useChatStore((s) => s.threads); const tables = Object.fromEntries(Object.entries(threads).map(([id, thread]) => [id, thread.table]));
+  // Each chat's table only: a reply streaming in changes its thread once a frame, and that need not draw the list again.
+  const tables = useChatStore(useShallow((s) => Object.fromEntries(Object.entries(s.threads).map(([id, thread]) => [id, thread.table]))));
   const phases = useHandoffStore((s) => s.bySession); const automaticMemory = useHubStore((s) => s.preferences.automaticMemory);
   const items = needsYou(sessions, records, tasks, tables, computers, { phases, automaticMemory });
   // Waiting times stay current while the list is open; Escape or a click elsewhere closes it.

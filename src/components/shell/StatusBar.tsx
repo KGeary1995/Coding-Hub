@@ -18,7 +18,8 @@ import { BUILT_IN_ENGINES, type EngineUse } from '../../../shared/engine-use';
 import { useEngineUse } from '../../state/engine-use';
 
 /** Compact token counts for status cells: 812, 48.2k, 1.3M. */
-export const compact = (value: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value).toLowerCase();
+const COMPACT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+export const compact = (value: number) => COMPACT.format(value).toLowerCase();
 
 /**
  * A channel's tile in the workspace's grid, or null where it is not drawn: another project's, behind a maximised one, or
@@ -162,8 +163,13 @@ export function StatusBar() {
     const observer = new ResizeObserver(measure); observer.observe(bar); observer.observe(box); measure();
     return () => observer.disconnect();
   }, []);
-  // The CLIs' logs are read every 15 s, and soon after Trace's own channels report usage.
-  useEffect(() => { void refreshDayUsage(); const timer = setInterval(() => void refreshDayUsage(), 15000); return () => clearInterval(timer); }, []);
+  // The CLIs' logs are read every 15 s while the window shows (each read blocks the host briefly), at once when it shows
+  // again, and soon after Trace's own channels report usage.
+  useEffect(() => {
+    void refreshDayUsage(); const timer = setInterval(() => { if (!document.hidden) void refreshDayUsage(); }, 15000);
+    const shown = () => { if (!document.hidden) void refreshDayUsage(); }; document.addEventListener('visibilitychange', shown);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', shown); };
+  }, []);
   useEffect(() => { const timer = setTimeout(() => void refreshDayUsage(), 2000); return () => clearTimeout(timer); }, [usage]);
   const allProjects = useAllProjects((state) => state.on); const project = statusProject(rootDirectory, allProjects);
   const channels = channelsOf(sessions);

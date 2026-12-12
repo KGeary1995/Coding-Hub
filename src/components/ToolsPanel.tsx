@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, Cable, ChevronDown, CircleAlert, FileText, Plus, RefreshCw, RotateCcw, Search, Sparkles, Puzzle, Webhook, Cloud, X } from 'lucide-react';
 import type { ConfigInventory, HubRequest, ToolCheck, ToolHealth } from '../../shared/hub';
@@ -82,7 +83,7 @@ const isEngine = (chip: Chip): chip is Engine => (ENGINES as readonly string[]).
  * Choosing a row opens its details beside the grid. Changes apply when a channel next starts, which the bar above says.
  */
 export function ToolsPanel() {
-  const { rootDirectory, sessions } = useWorkspaceStore(); const [directory, setDirectory] = useState(rootDirectory);
+  const { rootDirectory, sessions } = useWorkspaceStore(useShallow((s) => ({ rootDirectory: s.rootDirectory, sessions: s.sessions }))); const [directory, setDirectory] = useState(rootDirectory);
   const [inventory, setInventory] = useState<ConfigInventory>({ servers: [], extensions: [], warnings: [] });
   const [load, setLoad] = useState<{ state: 'loading' | 'ready' | 'failed'; error?: string }>({ state: 'loading' });
   const [selected, setSelected] = useState<string | null>(null); const [filter, setFilter] = useState(''); const [chip, setChip] = useState<Chip>('all');
