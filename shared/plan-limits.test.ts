@@ -108,6 +108,11 @@ describe('an earlier Hermes reading kept while its source cannot be read (keptHe
   const none = { provider: null, nous: null };
   /** One check after another, as the service makes them: what it shows, and what the next starts from. */
   const check = (last: Parameters<typeof keptHermes>[0], provider: PlanLimits, nous: Parameters<typeof keptHermes>[2], when = now) => { const kept = keptHermes(last, provider, nous, when); return { shown: hermesReadings(kept.provider, kept.nous, later), last: kept.last }; };
+  it('shows a fresh Nous Portal reading with the time it is kept with, so a kept copy later says the same time', () => {
+    // hermesReadings' own clock (`later`) runs after keptHermes' (`at`): a fresh reading took the later one (CI, 2026-12-12).
+    const first = check(none, onNous, plus, Date.parse(at));
+    expect(first.shown[0].checkedAt).toBe(at); expect(check(first.last, onNous, 'unreached').shown[0].checkedAt).toBe(first.shown[0].checkedAt);
+  });
   it('keeps the last Nous Portal reading, marked and with when it was read, while the gateway cannot be reached', () => {
     const first = check(none, onNous, plus, Date.parse(at));
     const gone = check(first.last, onNous, 'unreached');

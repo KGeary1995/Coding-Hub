@@ -178,7 +178,9 @@ export function keptHermes(last: HermesLast, provider: PlanLimits | null, nous: 
     const windows = stillShown(next.provider.windows, next.provider.checkedAt, now);
     if (windows.length) shownProvider = { ...next.provider, windows, kept: provider.error ?? 'Hermes did not report usage limits.' }; else next.provider = null;
   }
-  let shownNous: (NousReading & { checkedAt?: string; kept?: string }) | null = nous === 'unreached' ? null : nous;
+  // A fresh reading is shown as it is kept, with the same time: shown with a time of its own (hermesReadings' clock, a
+  // moment later), a kept copy of it later said it was read at another time than the one shown.
+  let shownNous: (NousReading & { checkedAt?: string; kept?: string }) | null = nous === 'unreached' ? null : next.nous ?? nous;
   if (nous === 'unreached' && next.nous) {
     const windows = stillShown(next.nous.windows, next.nous.checkedAt, now);
     if (windows.length) shownNous = { ...next.nous, windows, kept: NOUS_UNREACHED }; else next.nous = null;
