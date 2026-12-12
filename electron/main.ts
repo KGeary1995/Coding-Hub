@@ -1,3 +1,4 @@
+import { fitWindow } from './window-size';
 import { redactDiagnostic } from '../shared/productivity';
 import { Workflows } from './services/workbench/workflows';
 import { Delivery } from './services/workbench/delivery';
@@ -1223,12 +1224,14 @@ function updateTray() {
   tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Show Trace', click: showWindow }, { label: words, enabled: false }, { type: 'separator' }, ...(kept ? [{ label: 'Stop all channels and quit', click: () => void quitFromTrace(true) }] : []), { label: kept ? `Quit Trace (${kept} keep running)` : 'Quit Trace', click: () => void quitFromTrace() }]));
 }
 function createWindow(hidden = false) {
+  // On the screen the pointer is on, where the window opens: its size and minimum inside that screen's work area.
+  const fit = fitWindow(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea);
   window = new BrowserWindow({
     show: !hidden,
-    width: 1520,
-    height: 980,
-    minWidth: 900,
-    minHeight: 640,
+    width: fit.size.width,
+    height: fit.size.height,
+    minWidth: fit.minimum.width,
+    minHeight: fit.minimum.height,
     backgroundColor: '#060a14',
     title: 'Trace',
     autoHideMenuBar: true,
@@ -1269,7 +1272,9 @@ function createWindow(hidden = false) {
   // Smaller on a laptop's screen follows the display the window is on: told again when it moves to another one, or when
   // the displays change (a monitor plugged in or out, a lid closed).
   let builtIn = builtInScreen(current);
-  const recheckScreen = () => { const next = builtInScreen(current); if (next === builtIn) return; builtIn = next; sendToRenderer(IPC_CHANNELS.builtInScreenEvent, next, owner); };
+  // The smallest size follows the screen too: never bigger than its work area (window-size.ts).
+  const refitMinimum = () => { if (current.isDestroyed()) return; const { minimum } = fitWindow(screen.getDisplayMatching(current.getBounds()).workArea); current.setMinimumSize(minimum.width, minimum.height); };
+  const recheckScreen = () => { refitMinimum(); const next = builtInScreen(current); if (next === builtIn) return; builtIn = next; sendToRenderer(IPC_CHANNELS.builtInScreenEvent, next, owner); };
   current.on('moved', recheckScreen); screen.on('display-metrics-changed', recheckScreen); screen.on('display-added', recheckScreen); screen.on('display-removed', recheckScreen);
   current.on('closed', () => { screen.removeListener('display-metrics-changed', recheckScreen); screen.removeListener('display-added', recheckScreen); screen.removeListener('display-removed', recheckScreen); });
   current.webContents.on('render-process-gone', (_event, details) => {

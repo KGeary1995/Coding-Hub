@@ -4,7 +4,8 @@
 // Usage: node scripts/scale-tour.cjs <outDir> [--scales=100,125,150,200] [--screens=1280x720,...] [--only=usage,grid] [--interface=125]
 //   A screen is its size in physical pixels; at a display scale s the window's page is that size divided by s, in CSS
 //   pixels, as on Windows. Each scale is one launch with Chromium's --force-device-scale-factor, so text is drawn at that
-//   scale; a page narrower than 860 CSS px (Trace's minimum width) is left out.
+//   scale. Every size is shot: Trace's window fits any screen's work area (electron/window-size.ts), so a 1280x720
+//   laptop at 150% shows it at 853 CSS px.
 //   --interface   Settings → Interface scale (80–125) applied on top, as a person would.
 // Out: <outDir>/<scale>/<screen>-<view>.png and <outDir>/metrics.json: per shot, how far the view scrolls, how much of the
 // page's width its content uses, the smallest text in CSS and physical pixels, and the primary buttons out of view.
@@ -53,7 +54,7 @@ function measure() {
   const started = Date.now(); const out = path.resolve(process.argv[2] ?? 'scale-tour'); await mkdir(out, { recursive: true });
   const all = {}; let shots = 0;
   for (const scale of SCALES) {
-    const screens = SCREENS.map(([w, h]) => [w, h, Math.round(w / (scale / 100)), Math.round(h / (scale / 100))]).filter(([, , w]) => w >= 860);
+    const screens = SCREENS.map(([w, h]) => [w, h, Math.round(w / (scale / 100)), Math.round(h / (scale / 100))]);
     if (!screens.length) continue;
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'hub-scale-')));
     const project = path.join(root, 'tour-project'); const bin = path.join(root, 'bin'); const homes = { claude: path.join(root, 'claude'), codex: path.join(root, 'codex') }; const storage = path.join(root, 'storage');

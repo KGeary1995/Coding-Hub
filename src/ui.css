@@ -15,7 +15,8 @@
   --ui-chevron-down: linear-gradient(45deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)), linear-gradient(135deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)); }
 * { box-sizing: border-box; }
 /* After Tailwind's reset, which sets the line height back to the page's. */
-body { margin: 0; min-width: calc(860px / var(--display-scale, 1)); font: var(--tr-t-body); }
+/* 840 px: a 1280x720 screen at 150% gives a window 853 px wide (electron/window-size.ts fits the window to the screen). */
+body { margin: 0; min-width: calc(840px / var(--display-scale, 1)); font: var(--tr-t-body); }
 h1 { margin: 0; font: var(--tr-t-title); letter-spacing: -.01em; color: var(--tr-fg-strong); }
 h2 { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
 h3 { margin: 0; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
