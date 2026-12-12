@@ -499,6 +499,18 @@ describe('linked computers', () => {
     expect(refused.status).toBe(403); expect(pc.images).toHaveLength(1);
   });
 
+  it('brings text copied on the other computer (a Mac) while its screen shows here, and nothing copied before', async () => {
+    const pc = await computer(PC, 'MacBook-Air', 'pc-1'); let copied = 'copied before';
+    (pc.server as unknown as { host: { screenClipboard?: () => string } }).host.screenClipboard = () => copied;
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'Obsidian-Halo' }), () => [{ id: PC, name: 'MacBook-Air', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect(await mac.screenClipboard(PC)).toBeNull();
+    copied = 'a line copied on the Mac'; expect(await mac.screenClipboard(PC)).toBe('a line copied on the Mac');
+    expect(await mac.screenClipboard(PC)).toBeNull();
+    // A Trace there older than this (or closed) is not an error: nothing is copied.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
+    expect(await mac.screenClipboard(PC)).toBeNull();
+  });
   it('asks whether the other computer is locked, from linked computers only', async () => {
     const screen = { locked: true as boolean | null };
     const pc = await computer(PC, 'MacBook-Air', 'pc-1', undefined, screen);

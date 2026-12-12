@@ -19,7 +19,7 @@ import { screenProblem } from './screen-sharing';
 import { load, save } from '../workbench/local-store';
 import { phoneFile } from './phone-files';
 import { ScreenMirror } from './screen-mirror';
-import { MAX_DISPLAYS } from '../../../shared/screen';
+import { MAX_DISPLAYS, SCREEN_CLIPBOARD_LIMIT } from '../../../shared/screen';
 import { acceptKey, frame, FrameReader } from './websocket';
 import { pushEndpoint, pushSender, vapidKeys, type PushSender, type VapidKeys } from './web-push';
 import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
@@ -83,6 +83,11 @@ export interface RemoteHost {
   screenLocked?(): boolean | null | Promise<boolean | null>;
   /** A channel's conversation from its CLI's transcript, across restarts. */
   transcript?(sessionId: string): ChannelTranscript;
+  /**
+   * This computer's clipboard text, for a linked computer showing its screen straight from macOS Screen Sharing, which
+   * sends what is copied here only to Apple's own viewer (GET /api/screen-clipboard).
+   */
+  screenClipboard?(): string | Promise<string>;
   /** This computer's own screen-sharing server (macOS Screen Sharing on loopback), for a phone's Screen; null when there is none. */
   screenTarget?(): { host: string; port: number } | null;
   /**
@@ -118,6 +123,8 @@ export interface RemoteHost {
 }
 /** One-time tickets a phone opens its screen with: a browser's WebSocket cannot send the Authorization header. */
 const SCREEN_TICKET_MS = 30000; const MAX_SCREENS = 2;
+/** A linked computer that has not asked for this clipboard for this long has closed the screen: its next ask starts afresh. */
+export const CLIPBOARD_PAUSE_MS = 5000;
 /** Channels running on linked computers, which this computer passes on to its phones. */
 export interface RemoteRelay {
   /** Each with `computer` set. */
@@ -269,6 +276,8 @@ export class RemoteServer {
    * service: removing the phone closes all of its own, and taking its setting away closes those from the service.
    */
   private screenOwners = new Map<Duplex, { device: string; service: boolean }>();
+  /** Per linked computer showing this screen: the clipboard text it last saw (a hash), and when it last asked. */
+  private clipboardSeen = new Map<string, { hash: string; at: number }>();
   /** Why Trace's screen service last refused each phone, until it next lets that phone in. */
   private screenProblems = new Map<string, string>();
   /** Per phone, how many displays its last Screen found and which it showed: a browser cannot read the WebSocket's answer headers. */
@@ -1087,6 +1096,18 @@ export class RemoteServer {
       if (!this.local(sessionId) || !this.host.previewPicture) return this.send(response, 400, { error: 'Unknown channel.' });
       try { const picture = await this.host.previewPicture(sessionId); return this.send(response, 200, { image: `data:image/jpeg;base64,${picture.toString('base64')}`, url: this.host.preview?.(sessionId) ?? null }); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The app could not be pictured.' }); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/screen-clipboard') {
+      // A linked computer shows this screen straight from macOS Screen Sharing (over Tailscale, not through Trace), so Trace
+      // cannot see it open: the computer asks only while it shows it, once a second. Only a linked computer, which can
+      // always start and stop channels here (and so run commands here), never a phone. A first ask, or one after a pause,
+      // records the text already there, so opening the screen never replaces that computer's own clipboard with an older copy.
+      if (kind !== 'computer') return this.send(response, 403, { error: 'Only a linked computer can ask for this clipboard.' });
+      if (!this.host.screenClipboard) return this.send(response, 409, { error: 'This computer does not share its clipboard.' });
+      const text = String(await Promise.resolve(this.host.screenClipboard()).catch(() => '')).slice(0, SCREEN_CLIPBOARD_LIMIT); const hash = createHash('sha256').update(text).digest('hex');
+      const seen = this.clipboardSeen.get(device.id); const now = Date.now(); this.clipboardSeen.set(device.id, { hash, at: now });
+      const fresh = seen !== undefined && now - seen.at <= CLIPBOARD_PAUSE_MS && seen.hash !== hash && text !== '';
+      return this.send(response, 200, { text: fresh ? text : null });
     }
     if (request.method === 'GET' && url.pathname === '/api/screen-state') {
       // A locked Mac sends its screen to viewers other than Apple's as black: the linked computer says so instead.
