@@ -66,7 +66,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForFunction(()=>document.querySelectorAll('.budget-notice').length===1);
     // An event hook (1.33.1), added in Settings once confirmed, runs when a channel needs you, told which and why.
     const hookOut=path.join(root,'hook.txt');
-    await openSettings(page,'Tools');await page.getByLabel('Event hook event',{exact:true}).selectOption('needs-you');await page.getByLabel('Event hook program',{exact:true}).fill(process.execPath);
+    await openSettings(page,'Extend Trace');await page.getByLabel('Event hook event',{exact:true}).selectOption('needs-you');await page.getByLabel('Event hook program',{exact:true}).fill(process.execPath);
     await page.getByLabel('Event hook arguments',{exact:true}).fill(['-e',`require('fs').writeFileSync(${JSON.stringify(hookOut)}, [process.env.TRACE_EVENT, process.env.TRACE_CHANNEL, process.env.TRACE_MESSAGE].join('|'))`].join('\n'));
     await page.getByRole('button',{name:'Add event hook',exact:true}).click();await page.locator('.event-hooks li').first().waitFor();
     await openView(page,'Workspace');await tile.locator('.xterm-helper-textarea').focus();await page.keyboard.type('need-approval');await page.keyboard.press('Enter');
@@ -79,7 +79,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const pluginSays=async(pattern)=>{for(let i=0;i<150&&!pattern.test(await pluginOutput());i++)await new Promise((resolve)=>setTimeout(resolve,100));assert.match(await pluginOutput(),pattern);};
     const runPluginAction=async(title)=>{await page.keyboard.press('Control+Shift+P');await page.getByLabel('Search commands',{exact:true}).fill('Sample plugin');await page.getByRole('option').filter({hasText:`Sample plugin: ${title}`}).first().click();};
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},sample);
-    await openView(page,'Skills & plugins');await page.getByRole('button',{name:'Link a folder',exact:true}).click();await page.locator('.trace-plugin').filter({hasText:'Sample plugin'}).waitFor();
+    await openSettings(page,'Extend Trace');await page.getByRole('button',{name:'Link a folder',exact:true}).click();await page.locator('.trace-plugin').filter({hasText:'Sample plugin'}).waitFor();
     await runPluginAction('List channels');await pluginSays(/^list CH1:\w+,CH2:running/m);
     await runPluginAction('List channels with the trace helper');await pluginSays(/^helper \d+$/m);
     await runPluginAction('Try to message CH1');await pluginSays(/^send 409 Sample plugin did not ask for channels\.send/m);
@@ -135,7 +135,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await (await tileControl(acpTile,'Stop')).click();await page.waitForFunction((id)=>!document.querySelector(`.session-tile[data-session="${id}"][data-status="running"]`),acpSession);
     await (await tileControl(acpTile,'Close channel 3')).click();await acpTile.waitFor({state:'detached'});
     // Install from GitHub: a preview of everything it would run, then Install (the system dialog is answered above).
-    await openView(page,'Skills & plugins');await page.getByLabel('GitHub repository',{exact:true}).fill('owner/board');await page.getByRole('button',{name:'Preview',exact:true}).click();
+    await openSettings(page,'Extend Trace');await page.getByLabel('GitHub repository',{exact:true}).fill('owner/board');await page.getByRole('button',{name:'Preview',exact:true}).click();
     const preview=page.getByRole('region',{name:'Preview of GitHub board'});await preview.waitFor();assert.match(await preview.textContent(),/Action: Hello: .*hello\.js[\s\S]*nobody has reviewed it|nobody has reviewed it[\s\S]*Action: Hello: .*hello\.js/);
     await preview.getByRole('button',{name:'Install',exact:true}).click();await page.locator('.trace-plugin').filter({hasText:'GitHub board'}).filter({hasText:'GitHub: owner/board'}).waitFor();await preview.waitFor({state:'detached'});
     await openView(page,'Workspace');
