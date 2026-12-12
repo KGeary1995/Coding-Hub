@@ -927,7 +927,7 @@ async function remoteRestart(from: string): Promise<{ message: string; quit: () 
 }
 /**
  * Today's totals on this computer, with the other computers' for the same day (DeviceSync.otherDays), for the status bar
- * and the phone. Alerts and budgets on this computer still count its own (dayUsage.totals).
+ * the phone and the budget alerts (all computers count towards the daily budget, owner 2026-12-12).
  */
 function todayEverywhere(): DayUsageTotals { const today = dayUsage.totals(); return { ...today, others: hub?.devices.otherDays(today.day) ?? [] }; }
 /** Whether Trace's window is showing now: Restart and Update from another computer bring Trace back as it was. */
@@ -2162,7 +2162,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   setInterval(() => { if (!hub) return; void dayUsage.settled().then(() => timed('usage-alerts', () => {
     if (!hub) return;
     try {
-      const before = warned.size; const alerts = usageAlerts(dayUsage.totals(), planLimits.current(), hub.preferences(), warned);
+      const before = warned.size; const alerts = usageAlerts(todayEverywhere(), planLimits.current(), hub.preferences(), warned);
       for (const alert of alerts) desktopAlert(alert, true);
       if (warned.size !== before) fs.writeFileSync(warnedFile, JSON.stringify([...warned].slice(-300)), { mode: 0o600 });
     } catch { hostHealth?.record('usage-alerts-failed'); }

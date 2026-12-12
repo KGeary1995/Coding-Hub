@@ -44,36 +44,15 @@
 .hub-project { flex: 1; min-width: 232px; }
 .form-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 /* A new server's fields are as wide as a line of reading, not as the page. */
-.config-panel .hub-form > :is(label, .form-columns) { max-width: 560px; }
-.server-command { display: block; margin: 4px 0 8px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-meta); overflow-wrap: anywhere; }
-.server-card .ui-banner { align-items: center; margin-top: 12px; }
-.server-card .ui-banner > span { flex: 1; }
-.source-path { display: block; margin-top: 12px; color: var(--tr-fg-dim); font: var(--tr-t-meta); overflow-wrap: anywhere; }
-.hub-preview .source-path { margin: 0 0 8px; }
 /* The note on what saving does sits under the project field as its hint. */
-.config-panel > .hub-toolbar { margin-bottom: 4px; }
-.hub-panel p.config-note { margin-bottom: 16px; }
 /* An extension: its engine's avatar, the name and its state on one line, the kind and scope under the name. */
-.config-panel .extension-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 4px 8px; }
-.config-panel .extension-row > .muted { grid-column: 2 / -1; font-size: 12px; }
 .hub-inspector { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; min-height: 400px; }
 @container shell (max-width: 1180px) { .hub-inspector { grid-template-columns: 248px minmax(0, 1fr); } }
 /* Tools grouped by where each comes from (ToolGroups.tsx): a heading with its count and one line, which collapses; a
    plugin's skills indented under it; a line for connectors that live on claude.ai or in ChatGPT. */
 .tool-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 /* The list takes the page; choosing an item opens the inspector beside it (under it where the page is narrow). */
-.tool-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.tool-layout.inspecting { grid-template-columns: minmax(0, 1fr) minmax(360px, 520px); }
-.tool-layout .tool-inspector { position: sticky; top: 0; max-height: calc(100vh - 160px); overflow: auto; }
-.tool-inspector > header { display: flex; align-items: center; gap: 8px; }
-.tool-inspector > header > div { flex: 1; min-width: 0; }
-.tool-inspector.inline { display: none; }
-@container shell (max-width: 1180px) { .tool-layout.inspecting { grid-template-columns: minmax(0, 1fr); } .tool-inspector.side { display: none; } .tool-inspector.inline { display: block; position: static; max-height: none; margin: 4px 0 8px; } }
 /* A server's row: its name opens it, its switch is at hand. */
-.config-panel .server-card.extension-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 8px 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); }
-.config-panel .server-card.selected { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); }
-.tool-row-name { min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool-kind { font-weight: 500; }
 .tool-group { min-width: 0; border: 1px solid var(--tr-line); border-radius: var(--tr-r-inset); background: var(--tr-surface); }
 .tool-group > summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; list-style: none; }
 .tool-group > summary::-webkit-details-marker { display: none; }
@@ -83,14 +62,6 @@
 .tool-group-title small { color: var(--tr-fg-dim); font: var(--tr-t-small); }
 .tool-group-body { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 8px; min-width: 0; }
 .tool-group:not([open]) > summary { border-radius: var(--tr-r-inset); }
-.tool-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.config-panel .extension-row .tool-row-badges { display: inline-flex; gap: 4px; }
-.config-panel .extension-row > .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.config-panel .extension-row.nested { margin-left: 20px; width: calc(100% - 20px); }
-.tool-note { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg-muted); font: var(--tr-t-small); }
-.tool-note p { margin: 0; }
-.tool-note-names { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.tool-preview-about { margin: 0 0 8px; color: var(--tr-fg-muted); }
 
 /* Shared memory: the Drive folder, the decisions and open items, then the handoff form beside the notes. */
 .memory-connection { display: flex; align-items: center; gap: 16px; }
@@ -160,7 +131,7 @@
 .device-sync-conflict p { margin: 0; color: var(--tr-fg); }
 
 /* Higher contrast: the wells these pages draw themselves take the stronger line that shared rows take. */
-[data-contrast="high"] :is(.account-path, .account-command, .account-terminal, .server-command, .memory-project .memory-connection) { border-color: var(--tr-line-strong); }
+[data-contrast="high"] :is(.account-path, .account-command, .account-terminal, .memory-project .memory-connection) { border-color: var(--tr-line-strong); }
 
 /* Agents (1.40.0, docs/custom-agents.md): the definition form in sections, its JSON tab and what Test start printed. */
 .agent-form-section { display: grid; gap: 8px; margin: 0 0 12px; padding: 10px 12px 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-control); }
@@ -203,8 +174,14 @@
 
 /* The grid: rows are wells on the card; each agent's column holds its own switch, a dash where it lacks the tool. */
 .tools-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+/* The page stops at 1120 px (1500 with a tool's details beside the grid), so a tool's name and its switches stay close on a
+   wide screen (audit, 4K) and the toolbar lines up with the grid. One class heavier than settings.css's .tr-embed >
+   .feature-panel, which lifts a page's width cap and loads after this sheet. */
+.tr-embed > .feature-panel.tools-panel { max-width: 1120px; }
+.tr-embed > .feature-panel.tools-panel:has(.tools-layout.inspecting) { max-width: 1500px; }
 .tools-layout.inspecting { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); }
-@media (max-width: 1100px) { .tools-layout.inspecting { grid-template-columns: minmax(0, 1fr); } }
+/* Container queries, not the viewport's: CSS zoom (Interface scale) moves them with the room the section really has. */
+@container settings-content (max-width: 820px) { .tools-layout.inspecting { grid-template-columns: minmax(0, 1fr); } }
 .tools-grid-wrap { min-width: 0; overflow-x: auto; }
 .tools-grid { width: 100%; border-collapse: separate; border-spacing: 0 2px; font: 400 13px/20px var(--tr-font-ui); }
 .tools-grid thead th { padding: 0 10px 6px; text-align: left; font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); white-space: nowrap; }
@@ -274,9 +251,10 @@
 .tools-check.claude svg { color: var(--tr-ch-claude); } .tools-check.codex svg { color: var(--tr-ch-codex); } .tools-check.gemini svg { color: var(--tr-ch-gemini); }
 .tools-add-more summary { cursor: pointer; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
 [data-contrast="high"] :is(.tools-row > *, .tools-details, .tools-add) { box-shadow: inset 0 0 0 1px var(--tr-line-strong); }
-/* The grid needs the width more than the section's About column does (critique F44): below 1500 px Tools drops About,
-   as every section does on a narrow window, and keeps Changed while Trace is open under the grid. */
-@media (max-width: 1499px) {
+/* The grid needs the width more than the section's About column does (critique F44): in a Settings area (its list of
+   sections included) under 1500 px Tools drops About, as every section does on a narrow window, and keeps Changed while
+   Trace is open under the grid. A container query, so Interface scale moves it with the room really there. */
+@container settings (max-width: 1499px) {
   .tr-settings-page:has(.tools-panel) { grid-template-columns: minmax(0, 1fr); }
   .tr-settings-page:has(.tools-panel) .tr-settings-aside { position: static; }
   .tr-settings-page:has(.tools-panel) .tr-settings-aside > :first-child { display: none; }

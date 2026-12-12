@@ -6,6 +6,11 @@ const today = (tokens: number, cost: number | null = null) => ({ day: '2026-11-0
 const claude = (usedPercent: number, resets = '2026-11-03T09:00:00.000Z'): PlanLimits => ({ engine: 'claude', account: 'Default', windows: [{ label: 'Week', usedPercent, resets }], plan: null, checkedAt: '', error: null });
 
 describe('usage warnings', () => {
+  it('counts every computer towards the daily budget, as the Today chip does', () => {
+    const warned = new Set<string>(); const preferences = { dailyTokens: 500_000, dailyCost: 10, limitWarning: 80 };
+    const here = { ...today(300_000, 4), others: [{ machine: 'Mac', tokens: 300_000, cost: 7, updatedAt: '2026-11-02T10:00:00.000Z' }] };
+    expect(usageAlerts(here, [], preferences, warned).map((alert) => alert.title)).toEqual(["Today's token budget is used up", "Today's cost budget is used up"]);
+  });
   it('warn once at the warning share of a daily budget and again when it is used up', () => {
     const warned = new Set<string>(); const preferences = { dailyTokens: 1000000, dailyCost: 10 };
     expect(usageAlerts(today(500000, 2), [], preferences, warned)).toEqual([]);

@@ -1,4 +1,4 @@
-import type { DayUsage, HubPreferences } from '../../shared/hub';
+import { elsewhereTotal, type DayUsage, type HubPreferences } from '../../shared/hub';
 import { PLAN_NAME, type PlanLimits } from '../../shared/plan-limits';
 import type { AlertTarget } from '../../shared/ipc';
 
@@ -54,14 +54,16 @@ export function distinctAccounts(limits: PlanLimits[]): PlanLimits[] {
 export function usageAlerts(today: DayUsage, limits: PlanLimits[], preferences: Pick<HubPreferences, 'dailyTokens' | 'dailyCost' | 'limitWarning'>, warned: Set<string>): DesktopAlert[] {
   const alerts: DesktopAlert[] = []; const warning = (preferences.limitWarning ?? DEFAULT_WARNING) / 100;
   const once = (key: string, alert: DesktopAlert) => { if (warned.has(key)) return; warned.add(key); alerts.push(alert); };
-  const tokens = today.claude + today.codex + (today.gemini ?? 0) + (today.hermes ?? 0);
+  // Every computer's total for the day (`others`, from the sync folder), as the status bar's Today and its budget share count it (owner, 2026-12-12).
+  const elsewhere = elsewhereTotal(today.others); const tokens = today.claude + today.codex + (today.gemini ?? 0) + (today.hermes ?? 0) + elsewhere.tokens;
+  const cost = today.cost === null ? elsewhere.cost : today.cost + (elsewhere.cost ?? 0);
   const budget = (kind: 'tokens' | 'cost', used: number | null, limit: number | null | undefined, text: (value: number) => string) => {
     if (!limit || used === null) return;
     const share = used / limit; const level = share >= 1 ? 100 : share >= warning ? Math.round(warning * 100) : 0; if (!level) return;
     once(`${today.day}:${kind}:${level}`, { title: level === 100 ? `Today's ${kind === 'tokens' ? 'token' : 'cost'} budget is used up` : `${Math.round(share * 100)}% of today's ${kind === 'tokens' ? 'token' : 'cost'} budget used`, body: `${text(used)} of ${text(limit)} today on this computer.`, target: { view: 'usage' } });
   };
   budget('tokens', tokens, preferences.dailyTokens, (value) => `${compact(value)} tokens`);
-  budget('cost', today.cost, preferences.dailyCost, (value) => `$${value.toFixed(2)}`);
+  budget('cost', cost, preferences.dailyCost, (value) => `$${value.toFixed(2)}`);
   for (const plan of distinctAccounts(limits)) for (const window of plan.windows) {
     const share = window.usedPercent / 100; const level = share >= 1 ? 100 : share >= warning ? Math.round(warning * 100) : 0; if (!level) continue;
     const name = `${PLAN_NAME[plan.engine]}${plan.account !== 'Default' ? ` (${plan.account})` : ''} ${window.label.toLowerCase()} limit`;

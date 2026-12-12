@@ -1,7 +1,7 @@
-import { execFile } from 'node:child_process';
 import type { CLIEngine } from '../../../shared/types';
 import type { ToolCheck, ToolHealth } from '../../../shared/hub';
-import { closeInput, findExecutable, hostEnvironment, PROBE_ENVIRONMENT, probeDirectory, withoutAgentSession } from '../cli/discovery';
+import { findExecutable, hostEnvironment, PROBE_ENVIRONMENT, probeDirectory, withoutAgentSession } from '../cli/discovery';
+import { execFileTree, type TreeError } from '../repository/process-tree';
 
 /** The longest a check may take: Claude Code starts every server it checks, and a server's npx can download first. */
 const CHECK_TIMEOUT = 90_000;
@@ -39,11 +39,13 @@ export function parseCodexList(stdout: string): Record<string, ToolHealth> {
   return out;
 }
 
-function run(file: string, args: string[], env: Record<string, string>, cwd: string): Promise<{ stdout: string; failed: boolean; timedOut: boolean }> {
-  return new Promise((resolve) => {
-    const child = execFile(file, args, { cwd, env, timeout: CHECK_TIMEOUT, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout) => resolve({ stdout: String(stdout), failed: Boolean(error), timedOut: Boolean(error?.killed) }));
-    closeInput(child);
-  });
+/**
+ * Runs a CLI's list, ending its whole tree at the limit (execFileTree: on Windows taskkill /T), since Claude Code starts
+ * every server it checks and an npx server can hang while it downloads. `timedOut` is the limit only, not too much output.
+ */
+async function run(file: string, args: string[], env: Record<string, string>, cwd: string): Promise<{ stdout: string; failed: boolean; timedOut: boolean }> {
+  try { return { stdout: (await execFileTree(file, args, { cwd, env, timeout: CHECK_TIMEOUT, maxBuffer: 1024 * 1024, windowsHide: true })).stdout.toString(), failed: false, timedOut: false }; }
+  catch (error) { const failure = error as TreeError; return { stdout: failure.stdout?.toString() ?? '', failed: true, timedOut: failure.killed === true }; }
 }
 /** One agent's answer: its servers' states, or why it could not be asked. Never the CLI's own output. */
 async function checkEngine(engine: CLIEngine, cwd: string): Promise<ToolCheck['engines'][CLIEngine]> {

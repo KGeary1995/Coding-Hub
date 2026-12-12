@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, Cable, ChevronDown, CircleAlert, FileText, Plus, RefreshCw, RotateCcw, Search, Sparkles, Puzzle, Webhook, Cloud, X } from 'lucide-react';
 import type { ConfigInventory, HubRequest, ToolCheck, ToolHealth } from '../../shared/hub';
 import type { MCPConfig } from '../../shared/types';
@@ -9,7 +9,7 @@ import { channelDirectory } from '../state/channel-names';
 import { setToolInventory, useToolSearch } from '../state/tool-search';
 import { recordChange } from '../state/settings-section';
 import { workbench } from '../runtime/workbench';
-import { settled, startSession, stopSession } from '../runtime/use-native-host';
+import { remoteControl } from '../runtime/use-native-host';
 import { ENGINE_ICONS } from './tile/engine-icons';
 import { Switch } from './Switch';
 import { ConfirmStep } from './ConfirmStep';
@@ -73,6 +73,7 @@ const isOff = (row: Row) => ENGINES.some((e) => row.cells[e]?.enabled === false)
 const searchText = (row: Row) => [row.name, row.meta, kindInfo(row.kind).one, ...ENGINES.flatMap((e) => row.cells[e] ? [ENGINE_NAMES[e], TOOL_SOURCES[row.cells[e]!.origin].badge] : []), ...row.children.map((c) => c.name)].join(' ');
 
 type Chip = 'all' | 'off' | Kind | Engine;
+const isEngine = (chip: Chip): chip is Engine => (ENGINES as readonly string[]).includes(chip);
 
 /**
  * Settings → Tools (docs/reference.md, Tools; the owner chose option B of docs/design/proposals-tools-2026-12): what each
@@ -97,9 +98,9 @@ export function ToolsPanel() {
 
   const rows = useMemo(() => toolRows(inventory), [inventory]);
   const search = useToolSearch((state) => state.query).trim(); const query = filter.trim() || search;
-  const shown = rows.filter((row) => (chip === 'all' || (chip === 'off' ? isOff(row) : chip === 'claude' || chip === 'codex' ? Boolean(row.cells[chip]) : row.kind === chip)) && (!query || matchesWords(searchText(row), query)));
+  const shown = rows.filter((row) => (chip === 'all' || (chip === 'off' ? isOff(row) : isEngine(chip) ? Boolean(row.cells[chip]) : row.kind === chip)) && (!query || matchesWords(searchText(row), query)));
   const notes = (inventory.notes ?? []).filter((note) => note.origin !== 'trace');
-  const count = (c: Chip) => c === 'all' ? rows.length : c === 'off' ? rows.filter(isOff).length : c === 'claude' || c === 'codex' ? rows.filter((r) => r.cells[c]).length : rows.filter((r) => r.kind === c).length;
+  const count = (c: Chip) => c === 'all' ? rows.length : c === 'off' ? rows.filter(isOff).length : isEngine(c) ? rows.filter((r) => r.cells[c]).length : rows.filter((r) => r.kind === c).length;
   // Kept by its key across a refresh, so turning a tool off from its details leaves them open.
   const row = rows.find((r) => r.key === selected) ?? null;
   /** Each agent's channels running now, by id: they started before a change made now. */
@@ -112,7 +113,9 @@ export function ToolsPanel() {
     if (!answer) return { state: 'configured', text: 'Gemini CLI does not report whether a server works.' }; if (answer.state === 'unavailable') return { state: 'unknown', text: answer.message ?? 'Could not check.' };
     return answer.servers[r.name] ?? { state: 'unknown', text: 'Not reported by the check.' };
   };
-  const runCheck = async () => { setChecking(true); op.setError(''); try { setCheck(await hubCall<ToolCheck>({ action: 'tools-check', directory })); } catch (e) { op.setError(e instanceof Error ? e.message : 'The check failed.'); } finally { setChecking(false); } };
+  // A check takes up to 90 s: its answer is dropped if Showing changed meanwhile, so it never marks another folder's tools.
+  const shownFolder = useRef(directory); shownFolder.current = directory;
+  const runCheck = async () => { const asked = directory; setChecking(true); op.setError(''); try { const answer = await hubCall<ToolCheck>({ action: 'tools-check', directory: asked }); if (shownFolder.current === asked) setCheck(answer); } catch (e) { op.setError(e instanceof Error ? e.message : 'The check failed.'); } finally { setChecking(false); } };
   const directories = [...new Set([rootDirectory, ...sessions.map((s) => channelDirectory(s, rootDirectory))].filter((d): d is string => !!d))];
 
   /** Turns one agent's copy on or off, says so, and lists it with an Undo beside the section. */
@@ -155,7 +158,7 @@ export function ToolsPanel() {
       {visible.map(gridRow)}
       {visible.length < items.length && <tr className="tools-more"><td colSpan={COLUMNS}><button type="button" className="quiet-button small" onClick={() => setMore((now) => new Set([...now, kind]))}><ChevronDown aria-hidden="true" />Show {items.length - visible.length} more</button></td></tr>}</tbody>;
   };
-  const accounts = notes.length > 0 && (chip === 'all' || chip === 'claude' || chip === 'codex') && <tbody><tr className="tools-section"><th colSpan={COLUMNS} scope="colgroup"><h3><Cloud aria-hidden="true" />From your accounts</h3></th></tr>{notes.filter((n) => chip === 'all' || TOOL_SOURCES[n.origin].engine === chip).map((n) => <AccountRow key={n.text} note={n} />)}</tbody>;
+  const accounts = notes.length > 0 && (chip === 'all' || isEngine(chip)) && <tbody><tr className="tools-section"><th colSpan={COLUMNS} scope="colgroup"><h3><Cloud aria-hidden="true" />From your accounts</h3></th></tr>{notes.filter((n) => chip === 'all' || TOOL_SOURCES[n.origin].engine === chip).map((n) => <AccountRow key={n.text} note={n} />)}</tbody>;
 
   const status = load.state === 'loading' ? <div className="ui-empty" role="status"><RefreshCw className="spin" aria-hidden="true" /><h3>Reading your tools…</h3><p>Looking through Claude Code’s and Codex’s settings and folders, yours and the project’s.</p></div>
     : load.state === 'failed' ? <div className="ui-empty danger" role="alert"><CircleAlert aria-hidden="true" /><h3>Your tools could not be read</h3><p>{load.error}</p><button type="button" className="button secondary small" onClick={() => void op.run(refresh)}><RefreshCw aria-hidden="true" />Try again</button></div> : null;
@@ -171,11 +174,15 @@ export function ToolsPanel() {
       {ENGINES.map((e) => { const Glyph = ENGINE_ICONS[e]; return <button key={e} type="button" className={`tools-chip agent ${e}`} aria-pressed={chip === e} onClick={() => setChip(chip === e ? 'all' : e)}><Glyph aria-hidden="true" />{ENGINE_NAMES[e]}</button>; })}
     </div>
     {waiting.length > 0 && <WaitingBar waiting={waiting} restarting={restarting} onDone={() => setWaiting([])} onRestart={(ids) => void op.run(async () => {
-      // One at a time: each stops, then starts again on its conversation (a Round Table's lead brings its seats).
-      setRestarting(true); try { for (const id of ids) { await stopSession(id); await settled([id]); await startSession(id); } setWaiting([]); op.setNotice(`Restarted ${ids.length === 1 ? 'the channel' : `${ids.length} channels`}: they use the new setup.`); } finally { setRestarting(false); }
+      // One at a time, as another computer's Restart does (remoteControl: a Round Table's seats with it, and a reason when one does not start).
+      setRestarting(true); try {
+        const failed: string[] = []; for (const id of ids) { const why = await remoteControl(id, 'restart'); if (why) failed.push(why); }
+        if (failed.length) throw new Error(`${failed.length === ids.length ? 'No channel was restarted' : `${ids.length - failed.length} of ${ids.length} channels restarted`}: ${[...new Set(failed)].join(' ')}`);
+        setWaiting([]); op.setNotice(`Restarted ${ids.length === 1 ? 'the channel' : `${ids.length} channels`}: they use the new setup.`);
+      } finally { setRestarting(false); }
     })} />}
     <Feedback error={op.error} notice={op.notice} />{inventory.warnings.map((w) => <div className="hub-warning" key={w}>{w}</div>)}
-    {adding && <AddTool key={`${adding.name}:${adding.engines.join()}`} draft={adding} directory={directory} onCancel={() => setAdding(null)} onSaved={async (said, engines) => { setAdding(null); await refresh(); for (const e of engines) wait(said, e); op.setNotice(`Added ${said}.`); }} />}
+    {adding && <AddTool key={`${adding.name}:${adding.engines.join()}`} draft={adding} directory={directory} taken={(engine, name) => rows.some((r) => r.kind === 'mcp' && r.name.toLowerCase() === name.toLowerCase() && Boolean(r.cells[engine]))} onRefresh={refresh} onCancel={() => setAdding(null)} onSaved={async (said, engines) => { setAdding(null); await refresh(); for (const e of engines) wait(said, e); op.setNotice(`Added ${said}.`); }} />}
     {status ?? <div className={`tools-layout${row ? ' inspecting' : ''}`}>
       <div className="tools-grid-wrap">{shown.length || accounts ? <table className="tools-grid"><caption className="tr-visually-hidden">What each agent loads when a channel starts</caption>
         <thead><tr><th scope="col">Tool</th><th scope="col">From</th>{ENGINES.map((e) => { const Glyph = ENGINE_ICONS[e]; return <th key={e} scope="col" className={`tools-agent ${e}`}><Glyph aria-hidden="true" /><span>{ENGINE_NAMES[e]}</span></th>; })}<th scope="col" className="tools-status">Status</th></tr></thead>
@@ -302,7 +309,7 @@ export function readPasted(text: string): Pasted {
  * Add a server: one field for a command or an address, then for whom and where it is saved, said before it is. Only me
  * is the default; a project's file is shared with everyone who opens the project, so choosing it says so.
  */
-function AddTool({ draft, directory, onCancel, onSaved }: { draft: AddDraft; directory: string | null; onCancel: () => void; onSaved: (said: string, engines: Engine[]) => Promise<void> }) {
+function AddTool({ draft, directory, taken, onRefresh, onCancel, onSaved }: { draft: AddDraft; directory: string | null; taken: (engine: Engine, name: string) => boolean; onRefresh: () => Promise<void>; onCancel: () => void; onSaved: (said: string, engines: Engine[]) => Promise<void> }) {
   const [text, setText] = useState(draft.text); const [name, setName] = useState(draft.name || suggestName(draft.text)); const [named, setNamed] = useState(Boolean(draft.name));
   const [engines, setEngines] = useState<Engine[]>(draft.engines); const [scope, setScope] = useState<'user' | 'project'>('user'); const [env, setEnv] = useState(draft.envNames.join(', '));
   const op = useOperation(); const pasted = useMemo(() => readPasted(text), [text]);
@@ -312,7 +319,12 @@ function AddTool({ draft, directory, onCancel, onSaved }: { draft: AddDraft; dir
   const save = () => void op.run(async () => {
     if (!engines.length) throw new Error('Choose at least one agent.'); if ('error' in pasted) throw new Error(pasted.error); if (!pasted.url && !pasted.command) throw new Error('Paste the server’s command or address.');
     const names = [...new Set([...pasted.envNames, ...env.split(/[\s,]+/).filter(Boolean)])];
-    for (const engine of engines) await hubCall({ action: 'add-server', directory, engine, scope: engine === 'gemini' ? 'user' : scope, name: name.trim(), command: pasted.command, args: pasted.args, envNames: names, ...(pasted.url ? { url: pasted.url } : {}) });
+    // Everything that would refuse one agent's copy is said before any is saved, so an Add never saves only some of them.
+    const already = engines.filter((e) => taken(e, name.trim())); if (already.length) throw new Error(`${already.map((e) => ENGINE_NAMES[e]).join(' and ')} already ${already.length === 1 ? 'has' : 'have'} a server named ${name.trim()}. Choose another name, or remove that one first.`);
+    if (engines.includes('gemini') && names.length) throw new Error('Gemini CLI needs the values of environment variables in its own file. Add this server for Gemini CLI with agy mcp add -e in a terminal, or leave Gemini CLI out.');
+    const saved: Engine[] = [];
+    try { for (const engine of engines) { await hubCall({ action: 'add-server', directory, engine, scope: engine === 'gemini' ? 'user' : scope, name: name.trim(), command: pasted.command, args: pasted.args, envNames: names, ...(pasted.url ? { url: pasted.url } : {}) }); saved.push(engine); } }
+    catch (error) { if (saved.length) { await onRefresh().catch(() => {}); throw new Error(`${error instanceof Error ? error.message : 'It could not be saved.'} It was added for ${saved.map((e) => ENGINE_NAMES[e]).join(' and ')} already.`); } throw error; }
     await onSaved(`${name.trim()} for ${engines.map((e) => ENGINE_NAMES[e]).join(' and ')}`, engines);
   });
   return <form className="tools-add" aria-label="Add an MCP server" onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => { if (e.key === 'Escape') onCancel(); }}>

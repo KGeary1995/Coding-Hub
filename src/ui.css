@@ -230,7 +230,7 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
 /* ---------- Cards ---------- */
 /* Flat: the card's fill sets it off from the window, with no frame (--tr-card-line, which Higher contrast draws) and no
    shadow. */
-.ui-card, .storage-card, .hub-form, .hub-preview, .server-card, .memory-connection, .help-article { padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
+.ui-card, .storage-card, .hub-form, .hub-preview, .memory-connection, .help-article { padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
 .ui-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 12px; }
 .ui-card-head > svg { flex: none; width: 16px; height: 16px; color: var(--tr-accent); }
 /* A card's title is an h2, or an h3 where the page has section headings above its cards (Settings): the same look. */
@@ -241,8 +241,8 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
 .ui-caption { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 /* The cards the pages had before. */
 .storage-card { margin-top: 16px; }
-.server-card header, .hub-preview header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.server-card header > div, .hub-preview header > div { flex: 1; min-width: 0; }
+.hub-preview header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.hub-preview header > div { flex: 1; min-width: 0; }
 .storage-card dl { display: grid; grid-template-columns: 125px 1fr; gap: 8px 16px; margin: 16px 0; font-size: 13px; }
 .storage-card dt { color: var(--tr-fg-dim); }
 .storage-card dd { margin: 0; overflow-wrap: anywhere; }
@@ -402,13 +402,13 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
 /* ---------- Density and contrast (Settings > Display) ---------- */
 [data-density="compact"] :is(.ui-page, .feature-panel, .history-panel) { padding-top: 16px; }
 /* Not the cards drawn edge to edge (Changes and Files, the explorer): their parts carry their own padding. */
-[data-density="compact"] :is(.ui-card, .storage-card, .hub-form, .hub-preview, .server-card, .memory-connection):not(.repository-workbench, .workspace-explorer) { padding: 12px; }
+[data-density="compact"] :is(.ui-card, .storage-card, .hub-form, .hub-preview, .memory-connection):not(.repository-workbench, .workspace-explorer) { padding: 12px; }
 [data-density="compact"] .ui-grid { gap: 8px; }
 [data-density="compact"] .ui-row { min-height: 32px; padding: 4px 12px; }
 /* An error keeps its colour. Fields need no rule of their own: tokens.css raises --tr-line-control, and one here (before
    1.31.1) outweighed the focus and invalid borders, so a focused or invalid field looked like any other. */
 [data-contrast="high"] :is(.muted, .control-note, .eyebrow, .ui-hint):not(.error-message) { color: var(--tr-fg); }
-[data-contrast="high"] :is(.ui-card, .storage-card, .hub-form, .hub-preview, .server-card, .memory-connection, .help-article, .history-empty) { border-color: var(--tr-fg-dim); }
+[data-contrast="high"] :is(.ui-card, .storage-card, .hub-form, .hub-preview, .memory-connection, .help-article, .history-empty) { border-color: var(--tr-fg-dim); }
 [data-contrast="high"] :is(.ui-row, .hub-list, .diagnostic-step:not(.failed), .check-output) { border-color: var(--tr-line-strong); }
 /* The flat parts' frames come back, in their tone. */
 [data-contrast="high"] :is(.ui-badge, .ui-count, .ui-avatar, .ui-banner, .hub-feedback, .hub-warning, .persistence-alert) { border-color: color-mix(in srgb, var(--tone) 60%, transparent); }
