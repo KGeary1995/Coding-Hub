@@ -673,7 +673,8 @@ function showChannel(sessionId: string) {
   const selected = h('div', { className: 'select-bar', hidden: true, aria: { role: 'toolbar', label: 'Selected text' } });
   const computerSize = h('p', { id: 'computer-size', className: 'dim computer-size', hidden: true, aria: { role: 'status' } }, 'Shown at the computer’s size, where it was last used. Touch the screen to bring it to this phone.');
   app.replaceChildren(header(showList, title, switcherButton(), ...(channel ? [controlsBox(channel)] : [])), h('main', { className: 'channel-view', onpointerdown: useChannel }, waiting, computerSize, output, selected, problem, sendingLine, extra, tools, keys, form));
-  terminal = new Terminal({ cols: channel?.cols ?? 80, rows: channel?.rows ?? 24, fontFamily: TERMINAL_FONT, fontSize: textSize, lineHeight: 1.2, scrollback: 3000, cursorBlink: false, allowProposedApi: true,
+  // Always readable by VoiceOver or TalkBack: a phone shows one terminal at a time, so the accessibility tree costs little (audit P1).
+  terminal = new Terminal({ cols: channel?.cols ?? 80, rows: channel?.rows ?? 24, fontFamily: TERMINAL_FONT, fontSize: textSize, lineHeight: 1.2, scrollback: 3000, screenReaderMode: true, cursorBlink: false, allowProposedApi: true,
     theme: { ...TERMINAL_THEME, cursor: channel ? ENGINE_CURSOR[channel.engine] : TERMINAL_THEME.cursor } });
   measureLikeTheCLIs(terminal); fit = new FitAddon(); terminal.loadAddon(fit);
   terminal.open(output);

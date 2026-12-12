@@ -18,6 +18,7 @@ import { forgetChatsExcept } from '../state/chat-store';
 import { osc52Text, unwrapCopied, type CopiedRow } from './copy-text';
 import { inputPieces } from '../../shared/input-pieces';
 import { forgetTerminalInput, noteTerminalInput } from '../state/terminal-mentions';
+import { onScreenReader, screenReaderOn } from '../state/screen-reader';
 
 const MAC = /Mac/.test(navigator.userAgent);
 const WINDOWS = /Windows/.test(navigator.userAgent);
@@ -98,6 +99,8 @@ function attachDrop(id: string, element: HTMLElement, shell: boolean) {
 
 interface TerminalEntry { terminal: Terminal; element: HTMLDivElement; fit: FitAddon; run: RunReference | null; inputQueue: Promise<void>; webgl?: WebglAddon; webglRetry?: ReturnType<typeof setTimeout> }
 const terminals = new Map<string, TerminalEntry>();
+// Screen reader support (state/screen-reader.ts) reaches open terminals at once, not only new ones.
+onScreenReader((on) => { for (const entry of terminals.values()) entry.terminal.options.screenReaderMode = on; });
 useHubStore.subscribe((state, previous) => {
   // Terminals made before the preferences loaded, or before the setting changed, follow it now.
   if (state.preferences.terminalWebGL !== previous.preferences.terminalWebGL) for (const entry of terminals.values()) setWebGL(entry, webglWanted());
@@ -163,7 +166,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   element.className = 'terminal-surface';
   container?.appendChild(element);
   const terminal = new Terminal({
-    disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
+    disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true, screenReaderMode: screenReaderOn(),
     windowsPty: windowsPty(WINDOWS, window.codingHub?.windowsBuild),
     fontFamily: TERMINAL_FONT,
     fontSize: terminalFont(), lineHeight: 1.45,

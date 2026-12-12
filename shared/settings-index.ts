@@ -71,6 +71,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { section: 'appearance', name: 'Interface scale', words: 'zoom size bigger smaller display text theme appearance look' },
   { section: 'appearance', name: 'Information density', words: 'compact comfortable spacing display theme appearance look' },
   { section: 'appearance', name: 'Higher contrast', words: 'accessibility colour color display theme dark appearance look' },
+  { section: 'appearance', name: 'Screen reader support in terminals', words: 'accessibility screen reader voiceover nvda jaws narrator blind terminal output aria' },
   { section: 'appearance', name: 'Show advanced tools', words: 'simple mode hidden more settings coaching verification memory rules mcp' },
   { section: 'appearance', name: 'Keyboard shortcuts', at: 'Display and keyboard', words: 'keys hotkeys' },
   { section: 'appearance', name: 'Terminal font size', words: 'text size letters' },

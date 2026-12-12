@@ -10,10 +10,12 @@ import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
 import { CHANNEL_KEYS, channelKey } from './channel-key';
 import { MOD_KEY } from './platform';
 import { INTERFACE_SCALES, stepScale, zoomKey, zoomKeyIsTrace } from './interface-scale';
-export interface DisplaySettings { scale: number; density: 'comfortable' | 'compact'; contrast: boolean }
+import { setScreenReaderChoice, setScreenReaderSystem } from '../state/screen-reader';
+/** `screenReader`: terminals build xterm's accessibility tree even when the OS reports no screen reader (state/screen-reader.ts; absent before 1.70.4). */
+export interface DisplaySettings { scale: number; density: 'comfortable' | 'compact'; contrast: boolean; screenReader?: boolean }
 const defaults: DisplaySettings = { scale: 100, density: 'comfortable', contrast: false };
 function load(): DisplaySettings { try { const value = JSON.parse(localStorage.getItem('coding-hub-display') ?? 'null'); return value && (INTERFACE_SCALES as readonly number[]).includes(value.scale) && ['comfortable', 'compact'].includes(value.density) && typeof value.contrast === 'boolean' ? value : defaults; } catch { return defaults; } }
-function apply(value: DisplaySettings) { document.documentElement.style.zoom = String(value.scale / 100); document.documentElement.style.setProperty('--display-scale', String(value.scale / 100)); document.documentElement.dataset.density = value.density; document.documentElement.dataset.contrast = value.contrast ? 'high' : 'normal'; }
+function apply(value: DisplaySettings) { document.documentElement.style.zoom = String(value.scale / 100); document.documentElement.style.setProperty('--display-scale', String(value.scale / 100)); document.documentElement.dataset.density = value.density; document.documentElement.dataset.contrast = value.contrast ? 'high' : 'normal'; setScreenReaderChoice(value.screenReader === true); }
 /** Who hears of new display settings: the Settings card, which shows them, and the notice a zoom key raises (`byKey`). */
 const listeners = new Set<(value: DisplaySettings, saved: boolean, byKey: boolean) => void>();
 /** Applies display settings at once and keeps them in this Electron profile; `saved` false when they could not be kept. */
@@ -24,13 +26,15 @@ function store(next: DisplaySettings, byKey = false): boolean {
 }
 /** The one display setting a change made, as Settings lists it. */
 export function displayChange(before: DisplaySettings, next: DisplaySettings): { key: keyof DisplaySettings; label: string; shown: string } {
-  return next.scale !== before.scale ? { key: 'scale', label: 'Interface scale', shown: `${next.scale}%` } : next.density !== before.density ? { key: 'density', label: 'Information density', shown: next.density === 'compact' ? 'Compact' : 'Comfortable' } : { key: 'contrast', label: 'Higher contrast', shown: next.contrast ? 'On' : 'Off' };
+  return next.scale !== before.scale ? { key: 'scale', label: 'Interface scale', shown: `${next.scale}%` } : next.density !== before.density ? { key: 'density', label: 'Information density', shown: next.density === 'compact' ? 'Compact' : 'Comfortable' } : next.contrast !== before.contrast ? { key: 'contrast', label: 'Higher contrast', shown: next.contrast ? 'On' : 'Off' } : { key: 'screenReader', label: 'Screen reader support in terminals', shown: next.screenReader ? 'On' : 'Off' };
 }
 /** Undo of one display setting: only that one goes back, on top of the settings now (a later change to another stays). */
 export const undoDisplay = (now: DisplaySettings, before: DisplaySettings, key: keyof DisplaySettings): DisplaySettings => ({ ...now, [key]: before[key] });
 export function useAccessibility() {
   useEffect(() => {
     apply(load());
+    // The OS's screen reader turns terminals' accessibility tree on by itself, without a setting (host.onScreenReader).
+    const stopScreenReader = window.codingHub?.onScreenReader?.(setScreenReaderSystem);
     const handler = (event: KeyboardEvent) => {
       // Keys typed into another computer's screen are that computer's: this listener runs first (capture, on the window),
       // so it took Ctrl+Shift+F, F1 and Alt+1–8 and its page change closed the screen (before 1.31.1).
@@ -50,7 +54,7 @@ export function useAccessibility() {
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); event.stopPropagation(); openCommandMenu('files'); }
       if (event.key === 'F1') { event.preventDefault(); event.stopPropagation(); useWorkspaceStore.getState().setView('help'); }
     };
-    window.addEventListener('keydown', handler, true); return () => window.removeEventListener('keydown', handler, true);
+    window.addEventListener('keydown', handler, true); return () => { window.removeEventListener('keydown', handler, true); stopScreenReader?.(); };
   }, []);
 }
 /** The size a zoom key set, for a moment among the notices: the keys work anywhere, and Settings may be closed. */
@@ -80,7 +84,8 @@ export function AccessibilityControls() {
     recordChange(label, shown, async () => { if (!store(undoDisplay(load(), before, key))) throw new Error('Display settings could not be saved.'); });
   };
   return <article className="storage-card ui-card settings-card"><div className="ui-card-head"><Keyboard aria-hidden="true" /><h3>Display and keyboard</h3><HelpTip label="Help: display on a small window" text="On small windows, lower the scale or use compact density." /><SavedNote shown={saved} /></div>
-    <div className="settings-fields"><label className="ui-field">Interface scale<select aria-label="Interface scale" value={value.scale} onChange={(e) => update({ ...value, scale: Number(e.target.value) })}>{INTERFACE_SCALES.map((scale) => <option key={scale} value={scale}>{scale}%</option>)}</select></label><label className="ui-field">Information density<select aria-label="Information density" value={value.density} onChange={(e) => update({ ...value, density: e.target.value as DisplaySettings['density'] })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label><span className="ui-switch-line"><Switch id="higher-contrast" checked={value.contrast} onChange={(on) => update({ ...value, contrast: on })} /><label htmlFor="higher-contrast">Higher contrast</label></span></div>
+    <div className="settings-fields"><label className="ui-field">Interface scale<select aria-label="Interface scale" value={value.scale} onChange={(e) => update({ ...value, scale: Number(e.target.value) })}>{INTERFACE_SCALES.map((scale) => <option key={scale} value={scale}>{scale}%</option>)}</select></label><label className="ui-field">Information density<select aria-label="Information density" value={value.density} onChange={(e) => update({ ...value, density: e.target.value as DisplaySettings['density'] })}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label><span className="ui-switch-line"><Switch id="higher-contrast" checked={value.contrast} onChange={(on) => update({ ...value, contrast: on })} /><label htmlFor="higher-contrast">Higher contrast</label></span><span className="ui-switch-line"><Switch id="screen-reader-terminals" checked={value.screenReader === true} onChange={(on) => update({ ...value, screenReader: on })} describedBy="screen-reader-terminals-hint" /><label htmlFor="screen-reader-terminals">Screen reader support in terminals</label></span></div>
+    <p className="ui-hint" id="screen-reader-terminals-hint">Lets a screen reader read what agents write in terminal channels. On by itself while the computer reports a screen reader.</p>
     <p className="ui-hint">These apply at once and stay in this Electron profile. Terminal font size is below.</p>{error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
     <dl className="settings-facts settings-keys" aria-label="Keyboard shortcuts"><dt><kbd>{CHANNEL_KEYS}</kbd></dt><dd>Focuses a channel</dd><dt><kbd>F1</kbd></dt><dd>Opens help</dd><dt><kbd>{MOD_KEY}+=</kbd> <kbd>{MOD_KEY}+-</kbd></dt><dd>Makes all of Trace bigger or smaller (Interface scale); <kbd>{MOD_KEY}+0</kbd> goes back to 100%</dd><dt><kbd>{MOD_KEY}+Shift+F</kbd></dt><dd>Searches files, notes and rules from the command field</dd><dt><kbd>{MOD_KEY}+Shift+P</kbd></dt><dd>Opens commands</dd><dt><kbd>Tab</kbd></dt><dd>Follows keyboard focus; inside a terminal it passes to the CLI</dd></dl></article>;
 }

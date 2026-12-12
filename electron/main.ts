@@ -1263,6 +1263,8 @@ function createWindow(hidden = false) {
   // smaller with nothing saying why. Those keys now step Interface scale (the menu has no zoom; AccessibilityControls),
   // and a zoom saved by an older Trace is still undone here.
   current.webContents.once('did-finish-load', () => current.webContents.setZoomLevel(0));
+  // Whether a screen reader runs (Electron turns accessibility support on for one), after every load, so terminals build xterm's accessibility tree.
+  current.webContents.on('did-finish-load', () => sendToRenderer(IPC_CHANNELS.screenReader, app.isAccessibilitySupportEnabled()));
   const owner = current.webContents.id;
   // Smaller on a laptop's screen follows the display the window is on: told again when it moves to another one, or when
   // the displays change (a monitor plugged in or out, a lid closed).
@@ -2168,6 +2170,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     } catch { hostHealth?.record('usage-alerts-failed'); }
   })); }, 60000);
   // On a Mac, opening Trace from the Dock or Finder while it quits raises this, not second-instance: it opens afterwards.
+  // A screen reader started or stopped while Trace runs: terminals follow it at once.
+  app.on('accessibility-support-changed', (_event, on) => { sendToRenderer(IPC_CHANNELS.screenReader, on); });
   app.on('activate', () => { dropStartNote(storageRoot); if (TEST_HIDDEN) return; if (quitting) { if (!updateRestart && !scriptUpdate) { reopenAfterQuit = true; updates?.reopenAfterInstall(); } return; } if (BrowserWindow.getAllWindows().length === 0) createWindow(); else showWindow(); });
 }).catch(() => {
   // Without this, a failure while starting left Trace running with no window, and opening it again showed nothing.
