@@ -110,8 +110,10 @@ describe('phone remote', () => {
     // Two requests still sending their bodies hold the device's places.
     const open = () => { const req = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/chat', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }); const answer = new Promise<number>((resolve) => req.on('response', (response) => { response.resume(); resolve(response.statusCode!); })); req.on('error', () => {}); req.write('{"action":"send",'); return { req, answer }; };
     const chat = (key: string) => fetch(base(server) + '/api/chat', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: '{}' });
-    const first = open(); const second = open(); await new Promise((resolve) => setTimeout(resolve, 50));
-    const refused = await chat(token); expect(refused.status).toBe(429); expect(((await refused.json()) as { error: string }).error).toMatch(/still sending/);
+    // Asked until the two have reached the server (a fixed 50 ms was not always enough on a CI runner: 400, not 429).
+    const first = open(); const second = open(); let refused = await chat(token);
+    for (let i = 0; i < 100 && refused.status !== 429; i++) { await new Promise((resolve) => setTimeout(resolve, 20)); refused = await chat(token); }
+    expect(refused.status).toBe(429); expect(((await refused.json()) as { error: string }).error).toMatch(/still sending/);
     // Before, a Stop or an approval got 429 too while two sends (images, say) were in flight. Now it goes on (here to a channel that
     // takes no chat messages, 409); a send does not, nor anything larger than a steering request.
     const steer = (body: unknown) => fetch(base(server) + '/api/chat', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
