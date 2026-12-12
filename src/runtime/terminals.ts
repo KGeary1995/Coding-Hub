@@ -97,7 +97,7 @@ function attachDrop(id: string, element: HTMLElement, shell: boolean) {
   });
 }
 
-interface TerminalEntry { terminal: Terminal; element: HTMLDivElement; fit: FitAddon; run: RunReference | null; inputQueue: Promise<void>; webgl?: WebglAddon; webglRetry?: ReturnType<typeof setTimeout> }
+interface TerminalEntry { terminal: Terminal; element: HTMLDivElement; fit: FitAddon; run: RunReference | null; inputQueue: Promise<void>; webgl?: WebglAddon; webglRetry?: ReturnType<typeof setTimeout>; sizeTimer?: ReturnType<typeof setTimeout> }
 const terminals = new Map<string, TerminalEntry>();
 // Screen reader support (state/screen-reader.ts) reaches open terminals at once, not only new ones.
 onScreenReader((on) => { for (const entry of terminals.values()) entry.terminal.options.screenReaderMode = on; });
@@ -218,7 +218,9 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   }, true);
   attachDrop(session.id, element, session.config.engine === 'shell');
   attachCopy(terminal, element, () => { const config = useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)?.config; return Boolean(config && isAgentConfig(config)); });
-  terminal.onResize(({ cols, rows }) => sendSize(session.id, entry, cols, rows));
+  // Dragging the window or a tile resizes the grid many times a second; the CLI is told the size once it settles
+  // (each resize makes it redraw its whole screen, up to eight CLIs at once: audit P2).
+  terminal.onResize(() => { clearTimeout(entry.sizeTimer); entry.sizeTimer = setTimeout(() => sendSize(session.id, entry, entry.terminal.cols, entry.terminal.rows), SIZE_SETTLE_MS); });
   terminal.writeln(`\x1b[38;2;${{ claude: '241;211;93', codex: '92;208;234', gemini: '140;156;255', custom: '196;181;253', shell: '195;210;204' }[session.config.engine]}m${session.title}\x1b[0m  ·  local interactive terminal`);
   terminal.writeln('');
   terminal.writeln('Choose a project, then start this channel.');
@@ -228,7 +230,10 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   return entry;
 }
 
+/** How long a terminal's size must hold before the CLI is told it. */
+export const SIZE_SETTLE_MS = 100;
 function sendSize(id: string, entry: TerminalEntry, cols: number, rows: number) {
+  clearTimeout(entry.sizeTimer);
   if (entry.run && window.codingHub) void window.codingHub.resizeSession({ ...entry.run, cols: Math.min(500, Math.max(2, cols)), rows: Math.min(300, Math.max(1, rows)) }).then((result) => {
     if (!result.ok && result.error.code !== 'STALE_SESSION') reportInputError(id, result.error.message);
   }).catch(() => reportInputError(id, 'The native terminal connection was lost.'));
@@ -351,6 +356,6 @@ export function focusTerminal(id: string) {
 }
 export function releaseRemovedTerminals(ids: string[]) {
   const retained = new Set(ids);
-  for (const [id, entry] of terminals) if (!retained.has(id)) { setWebGL(entry, false); entry.terminal.dispose(); terminals.delete(id); forgetActivity(id); clearPastedImages(id); clearTerminalTitle(id); forgetTerminalInput(id); }
+  for (const [id, entry] of terminals) if (!retained.has(id)) { clearTimeout(entry.sizeTimer); setWebGL(entry, false); entry.terminal.dispose(); terminals.delete(id); forgetActivity(id); clearPastedImages(id); clearTerminalTitle(id); forgetTerminalInput(id); }
   forgetChatsExcept(retained);
 }
