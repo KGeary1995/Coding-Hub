@@ -17,8 +17,13 @@
 /* After Tailwind's reset, which sets the line height back to the page's. */
 /* 840 px: a 1280x720 screen at 150% gives a window 853 px wide (electron/window-size.ts fits the window to the screen). */
 body { margin: 0; min-width: calc(840px / var(--display-scale, 1)); font: var(--tr-t-body); }
+/* Read out, not drawn: a view's first heading where its look needs none. */
+.tr-sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 h1 { margin: 0; font: var(--tr-t-title); letter-spacing: -.01em; color: var(--tr-fg-strong); }
 h2 { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+/* No word left alone on a last line, and headings in even lines. A class that keeps text on one line still wins. */
+:where(p, li, dd, figcaption) { text-wrap: pretty; }
+:where(h1, h2, h3) { text-wrap: balance; }
 h3 { margin: 0; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
 h4, h5, h6 { margin: 0; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg); }
 strong, b { font-weight: 600; }
@@ -104,7 +109,7 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
 input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"])), select, textarea:where(:not(.xterm-helper-textarea)) { min-width: 0; min-height: 32px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg); font: 400 13px/16px var(--tr-font-ui); }
 input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"])):hover:not(:disabled, :focus), select:hover:not(:disabled, :focus), textarea:where(:not(.xterm-helper-textarea)):hover:not(:disabled, :focus) { border-color: var(--tr-line-strong); }
 /* Focus: an accent border and a 3 px soft ring. The ring is the outline, so a screen that sets `outline: none` loses both. */
-input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"])):focus, select:focus, textarea:where(:not(.xterm-helper-textarea)):focus { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); outline-offset: 0; }
+input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"])):focus, select:focus, textarea:where(:not(.xterm-helper-textarea)):focus { border-color: var(--tr-accent); outline: var(--tr-focus); outline-offset: 0; }
 input::placeholder, textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 /* A number field has no native stepper, which the browser drew over the value's end on hover and focus. It is still
    typed in, and the arrow keys still step it. */
@@ -423,3 +428,11 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
 .session-grid .react-grid-item { transition: none; }
 .react-grid-item.react-grid-placeholder { border: 1px dashed var(--tr-accent); border-radius: var(--tr-r-tile); background: var(--tr-accent); opacity: .12; }
 .react-resizable-handle::after { border-color: var(--tr-fg-mark) !important; }
+/* Windows high-contrast mode (forced colours) drops backgrounds and box-shadows, which drew the tiles' state edge and the
+   level meters' segments: both are drawn again in system colours, the edge marking a channel that is busy or needs you. */
+@media (forced-colors: active) {
+  .session-tile.tr-tile { border-left: 4px solid CanvasText; }
+  .session-tile.tr-tile:is(.state-working, .state-waiting, .state-failed, .state-limit) { border-left-color: Highlight; }
+  .ui-level > i { border: 1px solid CanvasText; }
+  .ui-level > i.on { forced-color-adjust: none; background: CanvasText; }
+}

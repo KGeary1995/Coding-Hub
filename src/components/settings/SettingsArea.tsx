@@ -79,6 +79,7 @@ export function SettingsArea() {
     <p className="tr-settings-found" aria-live="polite">{searching ? found.length ? `${found.length} ${found.length === 1 ? 'setting' : 'settings'} in ${counts.size} ${counts.size === 1 ? 'section' : 'sections'}` : 'No setting found' : ''}
       {searching && hidden > 0 && <button type="button" className="quiet-button small" onClick={() => { setFindError(''); void savePreferences({ advancedTools: true }, 'Show advanced tools', 'On').catch((e: Error) => setFindError(e.message)); }}>{hidden} more with advanced tools: show them</button>}</p>{findError && <p className="error-message" role="alert">{findError}</p>}</div>;
   return <div className={`tr-settings${menuOpen ? ' menu-open' : ''}${searching ? ' searching' : ''}`} onKeyDown={(e) => { if (e.key === 'Escape' && menuOpen) { setMenuOpen(false); menu.current?.focus(); } }}>
+    <h1 className="tr-sr-only">Settings</h1>
     <div className="tr-settings-frame">
       <button ref={menu} type="button" className="tr-settings-menu" aria-expanded={menuOpen} aria-controls="settings-sections" onClick={() => setMenuOpen(!menuOpen)}><Icon aria-hidden="true" />{current.title}{agentName && ` › ${agentName}`}<ChevronDown aria-hidden="true" /></button>
       {searchBox}

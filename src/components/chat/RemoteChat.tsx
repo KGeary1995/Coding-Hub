@@ -142,6 +142,6 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
       </div>
     </form>
     <QuoteButton root={root} onQuote={quote} disabled={!live} />
-    {viewing && <div className="phone-image" role="dialog" aria-label="Image"><button type="button" className="button secondary" onClick={() => setViewing(null)}>Close</button><img src={viewing} alt="" /></div>}
+    {viewing && <div className="phone-image" role="dialog" aria-label="Image"><button type="button" className="button secondary" onClick={() => setViewing(null)}>Close</button><img src={viewing} alt="The attached image, full size" /></div>}
   </div>;
 }

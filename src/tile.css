@@ -58,12 +58,15 @@
 .tr-tile .tile-drag-handle { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-inline: -5px; color: var(--tr-fg-mark); cursor: grab; }
 .tr-tile .tile-drag-handle:hover { color: var(--tr-fg-dim); }
 .tr-ch-badge { flex: none; color: var(--ch); font: 600 12px/16px var(--tr-font-ui); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* An added agent's colour is whatever its person picked, so its label is mixed toward the text colour: a dark pick still
+   reads on the card (the avatar does the same). */
+.session-tile.tr-tile.custom .tr-ch-badge { color: color-mix(in srgb, var(--ch) 50%, var(--tr-fg-strong)); }
 /* The engine's name is read out, not shown: the avatar beside the number shows it. */
 .tr-ch-engine { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* The name takes the spare width and is the last to shorten: the topic gives way first, then the model, then the account.
    The shrink factors are a million apart, so one gives way completely before the next loses a fraction of a pixel (which
    would already draw its ellipsis). */
-.tile-header strong, .tr-tile .tr-tile-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-name); color: var(--tr-fg-strong); }
+.tile-header strong, .tr-tile .tr-tile-name { margin: 0; flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-name); color: var(--tr-fg-strong); }
 /* What the channel is working on (from its CLI's terminal title), after its name. */
 .tr-tile-topic { flex: 0 1e18 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .tr-tile-head .tr-spacer { flex: 1 1 0; min-width: 0; }

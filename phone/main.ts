@@ -19,6 +19,11 @@ import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { dictationSupported, startDictation, withSpoken } from '../src/runtime/dictation';
 
+/** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
+const moreContrast = matchMedia('(prefers-contrast: more)');
+const followContrast = () => { document.documentElement.dataset.contrast = moreContrast.matches ? 'high' : 'normal'; };
+followContrast(); moreContrast.addEventListener('change', followContrast);
+
 /** Keys a CLI prompt usually needs, which a phone keyboard does not offer. */
 /** In three rows, all in view without scrolling and each key at least 44 px wide: the named keys, the arrows, the usual answers. */
 type Key = { label: string; name?: string; data: string };
@@ -183,9 +188,12 @@ function showPair(error = '') {
   leaveScreen(); stop?.(); stop = null; disposeTerminal(); current = null;
   const code = location.hash.startsWith(PAIRING_PREFIX) ? decoded(location.hash.slice(PAIRING_PREFIX.length)) : '';
   const agent = navigator.userAgent; const name = /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) ? 'iPad' : /Android/.test(agent) ? 'Android phone' : 'Phone';
-  const codeInput = h('input', { id: 'code', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true });
+  const codeInput = h('input', { id: 'code', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true, aria: { describedby: 'pair-error' } });
   const nameInput = h('input', { id: 'name', value: name, maxLength: 60 });
-  const message = h('p', { className: 'error', aria: { role: 'alert' } }, error);
+  const message = h('p', { id: 'pair-error', className: 'error', aria: { role: 'alert' } }, error);
+  // The code field is marked wrong while an error stands, and says which (WCAG 3.3.1).
+  const failed = (text: string) => { message.textContent = text; if (text) codeInput.setAttribute('aria-invalid', 'true'); else codeInput.removeAttribute('aria-invalid'); };
+  failed(error);
   const form = h('form', { className: 'pair' },
     mark(true),
     h('div', { className: 'pair-card' },
@@ -194,9 +202,9 @@ function showPair(error = '') {
       h('label', {}, 'Pairing code', codeInput), h('label', {}, 'Name for this phone', nameInput),
       h('button', { className: 'primary', type: 'submit' }, 'Pair'), message));
   form.onsubmit = async (event) => {
-    event.preventDefault(); message.textContent = '';
+    event.preventDefault(); failed('');
     try { await pair(codeInput.value.trim(), nameInput.value.trim()); history.replaceState(null, '', '/'); showList(); }
-    catch (e) { message.textContent = (e as Error).message; }
+    catch (e) { failed((e as Error).message); }
   };
   app.replaceChildren(form);
 }

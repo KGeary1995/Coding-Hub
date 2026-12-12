@@ -191,7 +191,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           <EngineAvatar engine={engine} agentId={agentId} title={engineName} />
           {/* The engine's name stays in the badge for screen readers; the avatar shows it. */}
           <span className="tr-ch-badge" title={engineName}>CH{channel}<span className="tr-ch-engine">{engineName}</span></span>
-          <strong className="tr-tile-name" title={topic ? `${name}: ${topic}` : name}>{name}</strong>
+          {/* A heading, so a screen reader can move from channel to channel. */}<h2 className="tr-tile-name" title={topic ? `${name}: ${topic}` : name}>{name}</h2>
           {topic && <span className="tr-tile-topic" title={topic}>{topic}</span>}
           <span className="tr-spacer" />
           {scope('head')}

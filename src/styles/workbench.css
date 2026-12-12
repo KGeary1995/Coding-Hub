@@ -106,7 +106,7 @@
 
 /* Help: a 240 px topic list beside the topic, whose text keeps a readable measure. */
 .help-search { display: flex; align-items: center; gap: 8px; min-height: 40px; margin-bottom: 12px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-dim); }
-.help-search:focus-within { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); }
+.help-search:focus-within { border-color: var(--tr-accent); outline: var(--tr-focus); }
 .help-search > svg { flex: none; width: 16px; height: 16px; }
 .help-search > small { flex: none; color: var(--tr-fg-dim); font-variant-numeric: tabular-nums; }
 [data-contrast="high"] .help-search { border-color: var(--tr-fg-dim); }

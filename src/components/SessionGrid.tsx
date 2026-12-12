@@ -52,6 +52,7 @@ export function SessionGrid() {
   const focused = sessions.find((session) => session.id === focusedSessionId); const focusedIndex = focused ? channels.indexOf(focused) : -1;
   return (
     <div ref={container} className="session-grid-container">
+    {/* Every view has a first heading; this one is only read out (the tiles name themselves). */}<h1 className="tr-sr-only">Channels</h1>
     {sessions.length === 0 && channels.length > 0 ? <div className="project-empty ui-card" role="status"><strong>No channels in this project yet</strong><p className="ui-hint">Add one with <b>+ Channel</b>. The other projects' {channels.length === 1 ? 'channel keeps' : `${channels.length} channels keep`} running: the project menu at the top left opens their project.</p></div>
     : focusedIndex >= 0 ? <div className="focused-session"><ErrorBoundary label={`Channel ${focusedIndex + 1}`}><SessionTile session={focused!} index={focusedIndex} /></ErrorBoundary></div> : width > 0 && <GridLayout
       className="session-grid"

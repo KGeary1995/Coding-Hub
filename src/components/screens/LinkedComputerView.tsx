@@ -96,7 +96,7 @@ function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: 
       <span className={`ui-avatar small ${channel.engine}`} title={ENGINE_NAME[channel.engine]} aria-hidden="true"><EngineIcon /></span>
       {/* The engine's name stays in the badge for screen readers; the avatar shows it. */}
       <span className="tr-ch-badge" title={ENGINE_NAME[channel.engine]}>CH{channel.channel}<span className="tr-ch-engine">{ENGINE_NAME[channel.engine]}</span></span>
-      <strong className="tr-tile-name" title={channel.title}>{channel.title}</strong>
+      <h2 className="tr-tile-name" title={channel.title}>{channel.title}</h2>
       {channel.account && <span className="tr-profile-chip account-profile-chip ui-badge" data-account={tone} title={`Claude account on ${computer.name}: ${channel.account.name}`}>{channel.account.name}</span>}
       <span className="tr-spacer" />
       {channel.running

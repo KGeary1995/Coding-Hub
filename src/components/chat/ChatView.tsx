@@ -310,7 +310,7 @@ export function ChatView({ session }: { session: Session }) {
       </div>
     </div>
     <dialog ref={dialog} className="pasted-viewer" onClose={() => setViewing(null)} onClick={(event) => { if (event.target === event.currentTarget) setViewing(null); }}>
-      {viewing && <><header><span>Image</span><button className="icon-button" aria-label="Close image" onClick={() => setViewing(null)}><X size={14} /></button></header><img src={viewing} alt="" /></>}
+      {viewing && <><header><span>Image</span><button className="icon-button" aria-label="Close image" onClick={() => setViewing(null)}><X size={14} /></button></header><img src={viewing} alt="The attached image, full size" /></>}
     </dialog>
     <QuoteButton root={root} onQuote={quote} disabled={!running || Boolean(seatedAt)} />
     {setup && <TableSetup mode={setup} onClose={() => setSetup(null)} />}
