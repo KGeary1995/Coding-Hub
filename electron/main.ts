@@ -127,6 +127,11 @@ const storageBase = process.env.CODING_HUB_STORAGE_DIR ? path.resolve(process.en
 // The app installed as "AI Coding Hub" before it was renamed Trace; its Electron profile (window and display settings,
 // a restored data folder) stays in the folder that name gave it, so the rename loses nothing.
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'AI Coding Hub'));
+/**
+ * A source run on a Mac with HOME pointed elsewhere (the smoke tests and tours keep a throwaway home): macOS looks for the
+ * keychain under that HOME, finds none and asks the person to reset theirs ("Keychain Not Found"). A mock keychain instead.
+ */
+if (process.platform === 'darwin' && !app.isPackaged && homedir() !== os.userInfo().homedir) app.commandLine.appendSwitch('use-mock-keychain');
 const profileRoot = app.commandLine.getSwitchValue('user-data-dir') || app.getPath('userData');
 const storageRoot = resolveStorageRoot(storageBase, profileRoot);
 /** The system's encryption (DPAPI on Windows, the Keychain on a Mac) for secrets Trace keeps: screen-sharing passwords, outgoing webhooks' signing secrets. */
