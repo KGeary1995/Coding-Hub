@@ -234,7 +234,7 @@ function showPreview(channel: RemoteChannel) {
   const picture = h('img', { className: 'preview-picture', alt: `The app at ${previewLabel(channel.preview ?? '')}`, hidden: true });
   const problem = h('p', { className: 'error', hidden: true, aria: { role: 'alert' } });
   let timer: ReturnType<typeof setTimeout> | null = null; let open = true;
-  const close = () => { open = false; if (timer) clearTimeout(timer); sheet.remove(); };
+  let close = () => {};
   const take = async () => {
     if (timer) { clearTimeout(timer); timer = null; } if (!open) return;
     if (document.visibilityState === 'visible') try {
@@ -246,9 +246,9 @@ function showPreview(channel: RemoteChannel) {
     timer = setTimeout(() => void take(), 2000);
   };
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'App preview' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, 'App preview'), status, h('button', { className: 'icon small', type: 'button', onclick: () => { status.textContent = 'Taking a picture…'; void take(); } }, 'Reload'), h('button', { className: 'icon small', type: 'button', onclick: close }, 'Done')),
+    h('div', { className: 'copy-bar' }, h('strong', {}, 'App preview'), status, h('button', { className: 'icon small', type: 'button', onclick: () => { status.textContent = 'Taking a picture…'; void take(); } }, 'Reload'), h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')),
     h('p', { className: 'dim' }, 'A picture of the app on the computer. It updates by itself.'), problem, h('div', { className: 'preview-frame' }, picture));
-  document.body.append(sheet); void take();
+  close = openSheet(sheet, () => { open = false; if (timer) clearTimeout(timer); }); void take();
 }
 /** Start, Stop and Restart for a channel on this computer, when this phone may start and stop agents. */
 function channelControls(channel: RemoteChannel): Node[] {
@@ -278,10 +278,10 @@ const PERMISSION_NOTE = { ask: 'The agent asks before edits and commands.', edit
  */
 async function showSettings(channel: RemoteChannel) {
   const status = h('span', { className: 'dim', aria: { live: 'polite' } }, 'Reading…'); const body = h('form', { className: 'settings-form' });
-  const close = () => sheet.remove();
+  let close = () => {};
   const sheet = h('div', { className: 'copy-sheet settings-sheet', aria: { role: 'dialog', modal: 'true', label: 'Channel settings' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} settings`), status, h('button', { className: 'icon small', type: 'button', onclick: close }, 'Done')), body);
-  document.body.append(sheet);
+    h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} settings`), status, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), body);
+  close = openSheet(sheet);
   try {
     const now = await channelSettings(channel.sessionId); status.textContent = '';
     const name = h('input', { value: now.title, maxLength: 100, autocomplete: 'off', aria: { label: 'Channel name' } });
@@ -796,15 +796,15 @@ function showCopy() {
   const text = lines.join('\n');
   const body = h('pre', { className: 'copy-text', tabIndex: 0 }, text || '(Nothing to copy yet.)');
   const status = h('span', { className: 'dim', aria: { live: 'polite' } });
-  const close = () => sheet.remove();
+  let close = () => {};
   const copyAll = h('button', { className: 'primary', type: 'button', onclick: async () => {
     try { await navigator.clipboard.writeText(text); status.textContent = 'Copied.'; }
     catch { const range = document.createRange(); range.selectNodeContents(body); const selection = getSelection(); selection?.removeAllRanges(); selection?.addRange(range); status.textContent = 'Selected: use Copy from the menu.'; }
   } }, 'Copy all');
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'Copy text' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, 'Copy text'), status, copyAll, h('button', { className: 'icon small', type: 'button', onclick: close }, 'Done')),
+    h('div', { className: 'copy-bar' }, h('strong', {}, 'Copy text'), status, copyAll, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')),
     h('p', { className: 'dim' }, 'Press and hold to select part of it, or copy it all.'), body);
-  document.body.append(sheet); body.scrollTop = body.scrollHeight;
+  close = openSheet(sheet); body.scrollTop = body.scrollHeight;
 }
 
 /**
@@ -815,8 +815,8 @@ async function showConversation(sessionId: string) {
   const status = h('span', { className: 'dim', aria: { live: 'polite' } }, 'Reading…');
   const body = h('div', { className: 'copy-text conversation', tabIndex: 0 });
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'Conversation' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, 'Conversation'), status, h('button', { className: 'icon small', type: 'button', onclick: () => sheet.remove() }, 'Done')), body);
-  document.body.append(sheet);
+    h('div', { className: 'copy-bar' }, h('strong', {}, 'Conversation'), status, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), body);
+  const close = openSheet(sheet);
   try {
     const { transcript } = await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript };
     if (!transcript?.messages.length) { status.textContent = ''; body.append(h('p', { className: 'dim' }, 'No saved conversation yet. It appears once the agent has answered in this channel.')); return; }
@@ -970,15 +970,30 @@ function updateSwitcher() {
   button.replaceChildren('☰', ...(waiting ? [h('span', { className: 'count waiting', aria: { label: `${waiting} need you` } }, String(waiting))] : []));
   button.setAttribute('aria-label', waiting ? `Switch channel, ${waiting} need you` : 'Switch channel');
 }
+/**
+ * Opens a sheet as the dialog it says it is: focus moves into it (its title, so a screen reader starts there), Escape
+ * closes it, and closing puts focus back on what opened it (WCAG 2.4.3; before, focus stayed outside an aria-modal sheet
+ * and fell to the page when it closed). `onClose` runs once, however it is closed. Returns the sheet's close.
+ */
+function openSheet(sheet: HTMLElement, onClose?: () => void): () => void {
+  const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; sheet.remove(); onClose?.(); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
+  sheet.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); close(); } });
+  document.body.append(sheet);
+  const title = sheet.querySelector<HTMLElement>('strong') ?? sheet.querySelector<HTMLElement>('button, input, select, textarea, [tabindex]');
+  if (title) { if (!title.matches('button, input, select, textarea, [tabindex]')) title.tabIndex = -1; title.focus({ preventScroll: true }); }
+  return close;
+}
 function showSwitcher() {
   document.getElementById('switch-sheet')?.remove();
-  const close = () => sheet.remove();
+  let close = () => {};
   const rows = switcherOrder(channels).map((item) => h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, onclick: () => { close(); if (item.sessionId !== current) showChannel(item.sessionId); } },
     h('span', { className: 'chip', dataset: { engine: item.engine } }, `CH${item.channel}`), h('span', { className: 'switch-name' }, item.title), badge(item)));
-  const sheet = h('div', { id: 'switch-sheet', className: 'switch-sheet', aria: { role: 'dialog', label: 'Switch channel' } },
-    h('div', { className: 'switch-panel' }, h('div', { className: 'switch-head' }, h('strong', {}, 'Channels'), h('button', { type: 'button', onclick: close }, 'Close')), ...rows));
+  const sheet = h('div', { id: 'switch-sheet', className: 'switch-sheet', aria: { role: 'dialog', modal: 'true', label: 'Switch channel' } },
+    h('div', { className: 'switch-panel' }, h('div', { className: 'switch-head' }, h('strong', {}, 'Channels'), h('button', { type: 'button', onclick: () => close() }, 'Close')), ...rows));
   sheet.addEventListener('click', (event) => { if (event.target === sheet) close(); });
-  document.body.append(sheet);
+  close = openSheet(sheet);
 }
 
 /** Opens the channel an alert was for: now if the phone knows it, otherwise once the next channel list includes it. */
