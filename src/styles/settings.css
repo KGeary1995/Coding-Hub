@@ -205,7 +205,7 @@
 
 /* ---- Agents: a card for each agent (option B's): its on/off, sign-in, channels, plan limits, version, and its page. */
 .tr-agent-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 4px; }
-.tr-agent-card { display: grid; gap: 12px; align-content: start; min-width: 0; padding: 14px; border-radius: var(--tr-r-panel); background: var(--tr-well); box-shadow: inset var(--tr-edge) 0 0 var(--edge); }
+.tr-agent-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-width: 0; padding: 14px; border-radius: var(--tr-r-panel); background: var(--tr-well); box-shadow: inset var(--tr-edge) 0 0 var(--edge); }
 .tr-agent-card.off { box-shadow: inset var(--tr-edge) 0 0 var(--tr-edge-idle); }
 .tr-agent-card.off :is(.ui-avatar, .tr-agent-facts) { opacity: .55; }
 .tr-agent-head { display: flex; align-items: center; gap: 12px; }
@@ -226,6 +226,11 @@
 :is(.tr-agent-limit, .tr-agent-limits).kept .ui-level { opacity: .45; }
 .tr-agent-kept { font-size: 12px; color: var(--tr-fg-faint); }
 .tr-agent-open { justify-self: start; }
+/* Its page and an added agent's Remove agent wrap rather than leave the card; so does Remove agent's question, here and in
+   an agent page's title. */
+.tr-agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+:is(.tr-agent-actions, .tr-agent-title) .confirm-step { flex-wrap: wrap; }
+:is(.tr-agent-actions, .tr-agent-title) .confirm-step-question { white-space: normal; }
 @container settings (max-width: 999px) { .tr-agent-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 [data-contrast="high"] .tr-agent-card { border: 1px solid var(--tr-line-strong); }
 
@@ -243,8 +248,12 @@
 .tr-crumb [aria-current] { color: var(--tr-fg-strong); font-weight: 600; }
 .tr-agent-title { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: inset var(--tr-edge) 0 0 var(--edge); }
 .tr-agent-title > div { flex: 1 1 260px; min-width: 0; }
+.tr-agent-title > .tr-agent-on { flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
 .tr-agent-title h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); }
 .tr-agent-title p { margin: 4px 0 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+/* An added agent's Definition row: Turn on and Edit go under its words in a narrow card, never out of it. */
+.agent-definition .ui-row { flex-wrap: wrap; }
+.agent-definition .ui-row-main { flex: 1 1 200px; }
 .tr-agent-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--tr-line-faint); }
 .tr-agent-tabs button { height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--tr-fg-dim); font: 500 13px/16px var(--tr-font-ui); white-space: nowrap; cursor: pointer; }
 .tr-agent-tabs button:hover { color: var(--tr-fg-strong); }

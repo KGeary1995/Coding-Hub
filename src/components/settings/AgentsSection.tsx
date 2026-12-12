@@ -23,7 +23,7 @@ import { LevelMeter } from '../LevelMeter';
 import { HowThisWorks } from '../HowThisWorks';
 import { EngineHealth } from '../EngineHealth';
 import { Switch } from '../Switch';
-import { AddAgentCard, AgentDefinitionCard } from '../agents/AgentsPanel';
+import { AddAgentCard, AgentDefinitionCard, RemoveAgent } from '../agents/AgentsPanel';
 import { PrefSwitch, SavedNote, SettingsCard, SwitchRow, savePreferences, useSave } from './SettingRows';
 
 /** The CLIs' sign-ins. Reading them runs each CLI, so they are read when Settings opens and again on leaving Accounts. */
@@ -59,12 +59,12 @@ function Limits({ limits, segments }: { limits: PlanLimits | null; segments: num
   return limits ? <>{limits.windows.map((window) => <span key={window.label} className={`tr-agent-limit${limits.kept ? ' kept' : ''}`}>{window.label} <LevelMeter percent={window.usedPercent} segments={segments} label={`${window.label} limit used`} /> {Math.round(window.usedPercent)}%</span>)}<KeptNote limits={limits} /></> : null;
 }
 
-/** One agent's card: its on/off, sign-in, channels, plan limits where it has them, version, and its page. */
-function AgentCard({ name, kind, avatar, tone, off, toggle, facts, page }: { name: string; kind: string; avatar: ReactNode; tone: string; off: boolean; toggle: ReactNode; facts: [string, ReactNode][]; page: string }) {
+/** One agent's card: its on/off, sign-in, channels, plan limits where it has them, version, its page, and an added one's Remove agent. */
+function AgentCard({ name, kind, avatar, tone, off, toggle, facts, page, actions }: { name: string; kind: string; avatar: ReactNode; tone: string; off: boolean; toggle: ReactNode; facts: [string, ReactNode][]; page: string; actions?: ReactNode }) {
   return <article className={`tr-agent-card${off ? ' off' : ''}`} style={{ '--edge': tone } as CSSProperties} data-setting={name} data-help={`${name}: its on/off, sign-in, channels and version. Its page has the rest.`}>
     <div className="tr-agent-head">{avatar}<div><strong>{name}</strong><small>{kind}</small></div>{toggle}</div>
     <dl className="tr-agent-facts">{facts.map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
-    <button type="button" className="button secondary small tr-agent-open" onClick={() => openSettings('agents', page)}>{name} settings<ChevronRight aria-hidden="true" /></button>
+    <div className="tr-agent-actions"><button type="button" className="button secondary small tr-agent-open" onClick={() => openSettings('agents', page)}>{name} settings<ChevronRight aria-hidden="true" /></button>{actions}</div>
   </article>;
 }
 function YourAgents() {
@@ -79,7 +79,7 @@ function YourAgents() {
           facts={[['Account', <span className={`ui-badge dot ${account.tone}`}>{account.word}</span>], ['Channels', running(agentChannels(sessions, engine))], ...(plan ? [['Limits', <Limits limits={plan} segments={6} />] as [string, ReactNode]] : []), ['Version', info?.version ?? (info ? 'Not found' : 'Checking')]]} />; })}
       {agents.map((agent) => { const state = customState(agent); const plan = agent.id === 'hermes' && agent.active ? limitsFor(limits, 'hermes') : null;
         return <AgentCard key={agent.id} name={agent.look.name} kind="Added" avatar={<EngineAvatar engine="custom" agentId={agent.id} size="large" />} tone={agent.look.color} off={!agent.active} page={`agent:${agent.id}`}
-          toggle={<span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span></span>}
+          toggle={<span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span></span>} actions={<RemoveAgent agent={agent} />}
           facts={[['Account', agent.id === 'hermes' ? 'Signs in on its own' : 'Its own'], ['Channels', running(agentChannels(sessions, 'custom', agent.id))], ...(plan ? [['Limits', <Limits limits={plan} segments={6} />] as [string, ReactNode]] : []), ['Program', <code title={agent.program ?? undefined}>{agent.definition?.program.command ?? '—'}</code>]]} />; })}
     </div>
   </SettingsCard>;
@@ -164,7 +164,7 @@ export function AgentPage({ id }: { id: string }) {
   const custom = agent!; const state = customState(custom);
   return <>{back}
     <header className="tr-agent-title" style={{ '--edge': custom.look.color } as CSSProperties}><EngineAvatar engine="custom" agentId={custom.id} size="large" /><div><h2 id="settings-page-title" tabIndex={-1}>{custom.look.name} <span className="ui-badge neutral">Added</span></h2><p>{custom.problem ?? custom.program ?? 'An agent you added.'}</p></div>
-      <span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span>{!custom.active && custom.definition && <TurnOn id={custom.id} />}</span></header>
+      <span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span>{!custom.active && custom.definition && <TurnOn id={custom.id} />}<RemoveAgent agent={custom} /></span></header>
     <AgentTabs current={custom.id} />
     <div className="tr-settings-cards three">
       <NowCard records={usage.filter((record) => custom.id === 'hermes' ? record.engine === 'hermes' : record.engine === 'custom' && record.agent === custom.look.name)} channels={agentChannels(sessions, 'custom', custom.id)} limits={custom.id === 'hermes' && custom.active ? limitsFor(limits, 'hermes') : null} note={custom.id === 'hermes' ? 'Hermes Agent signs in on its own; Trace never sees its credentials.' : undefined} />

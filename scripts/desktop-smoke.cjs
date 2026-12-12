@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
-const { realpath, mkdtemp, mkdir, readFile, writeFile } = require('node:fs/promises');
+const { realpath, mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
+const { existsSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -343,6 +344,29 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByLabel('cacheWrite price 1', { exact: true }).fill('2');
     await page.locator('#settings-section-title').focus();
     await waitForPage(page, async () => (await window.codingHub.hub({ action: 'preferences' })).value.prices.some((rate) => rate.model === 'fixture-model'), undefined, 'Your own rate was not saved when the table was left.');
+    // Remove agent, in words in an added agent's title and on its card: its question belongs to that agent's page (another
+    // agent's tab closes it), Remove sends agent-remove for that agent and goes back to Agents, and a failed removal says why
+    // until another agent is opened. stuck-agent is a folder where its definition should be: listed, and it can't be removed.
+    const agentsFolder = path.join(env.CODING_HUB_STORAGE_DIR, 'agents'); await mkdir(path.join(agentsFolder, 'stuck-agent.json'), { recursive: true });
+    for (const [id, name] of [['alpha-agent', 'Alpha Agent'], ['beta-agent', 'Beta Agent']]) await writeFile(path.join(agentsFolder, `${id}.json`), JSON.stringify({ schema: 1, id, name, program: { command: 'node' }, status: { quietSeconds: 4 } }));
+    await openSettings(page, 'Agents', false); await page.getByRole('button', { name: 'Alpha Agent settings', exact: true }).click();
+    const agentTitle = page.locator('header.tr-agent-title'); const question = (name) => agentTitle.getByRole('group', { name: `Remove ${name}? Its channels can no longer start.`, exact: true });
+    await agentTitle.getByRole('button', { name: 'Remove agent Alpha Agent', exact: true }).click(); await question('Alpha Agent').waitFor();
+    assert.equal(await question('Alpha Agent').getByRole('button', { name: 'Keep', exact: true }).evaluate((button) => button === document.activeElement), true, 'Keep has focus in Remove agent’s question.');
+    await page.getByRole('navigation', { name: 'Agents', exact: true }).getByRole('button', { name: 'Beta Agent', exact: false }).click(); await agentTitle.getByRole('heading', { name: /^Beta Agent/ }).waitFor();
+    assert.equal(await agentTitle.locator('.confirm-step').count(), 0, 'Remove agent’s question for Alpha Agent stayed open on Beta Agent’s page.');
+    await agentTitle.getByRole('button', { name: 'Remove agent Beta Agent', exact: true }).click(); await question('Beta Agent').getByRole('button', { name: 'Remove agent', exact: true }).click();
+    await page.locator('#settings-section-title').filter({ hasText: /^Agents$/ }).waitFor();
+    await page.locator('.tr-agent-card').filter({ hasText: 'Beta Agent' }).waitFor({ state: 'detached' });
+    assert.deepEqual([existsSync(path.join(agentsFolder, 'alpha-agent.json')), existsSync(path.join(agentsFolder, 'beta-agent.json'))], [true, false], 'Remove agent removed another agent than the one asked.');
+    await page.getByRole('button', { name: 'stuck-agent settings', exact: true }).click();
+    await agentTitle.getByRole('button', { name: 'Remove agent stuck-agent', exact: true }).click(); await question('stuck-agent').getByRole('button', { name: 'Remove agent', exact: true }).click();
+    await agentTitle.getByRole('alert').filter({ hasText: 'The agent could not be removed.' }).waitFor();
+    await page.getByRole('navigation', { name: 'Agents', exact: true }).getByRole('button', { name: 'Alpha Agent', exact: false }).click(); await agentTitle.getByRole('heading', { name: /^Alpha Agent/ }).waitFor();
+    assert.equal(await agentTitle.getByRole('alert').count(), 0, 'stuck-agent’s removal error stayed on Alpha Agent’s page.');
+    await openSettings(page, 'Agents', false); const alphaCard = page.locator('.tr-agent-card').filter({ hasText: 'Alpha Agent' });
+    await alphaCard.getByRole('button', { name: 'Remove agent Alpha Agent', exact: true }).click(); await alphaCard.getByRole('button', { name: 'Remove agent', exact: true }).click(); await alphaCard.waitFor({ state: 'detached' });
+    assert.equal(existsSync(path.join(agentsFolder, 'alpha-agent.json')), false); await rm(path.join(agentsFolder, 'stuck-agent.json'), { recursive: true });
     await openSettings(page, 'Phone and computers', false); const folderField = page.getByLabel('Local Drive folder', { exact: true }); await folderField.fill(driveFolder); await folderField.press('Enter');
     await waitForPage(page, async (folder) => (await window.codingHub.hub({ action: 'preferences' })).value.driveDirectory === folder, driveFolder, 'The Local Drive folder was not saved on Enter.');
     await page.getByRole('switch', { name: 'Sync settings, rules, templates and usage between computers', exact: true }).click();
