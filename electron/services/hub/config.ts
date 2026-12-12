@@ -83,6 +83,10 @@ function describe(kind: string, preview: string): string | undefined {
 
 /** How many inventories' handles are kept: the panels that read it at once, and a refresh or two. */
 const KEPT_INVENTORIES = 4;
+/** agy's global customization folder. With CODING_HUB_GEMINI_HOME (tests and smoke runs), a folder inside that one. */
+export const geminiConfigRoot = () => process.env.CODING_HUB_GEMINI_HOME ? path.join(process.env.CODING_HUB_GEMINI_HOME, 'config') : path.join(homedir(), '.gemini', 'config');
+/** Trace's own agy plugin (gemini-plugin.ts GEMINI_PLUGIN; not imported here, as that module imports this one). */
+const GEMINI_PLUGIN_NAME = 'trace';
 
 export class ConfigService {
   /**
@@ -190,9 +194,35 @@ export class ConfigService {
       }
     }
     if (directory) { inspect(path.join(directory, 'CLAUDE.md'), 'claude', 'project', 'memory', 'CLAUDE.md'); inspect(path.join(directory, 'CLAUDE.local.md'), 'claude', 'project', 'memory', 'CLAUDE.local.md'); inspect(path.join(directory, 'AGENTS.md'), 'codex', 'project', 'memory', 'AGENTS.md'); }
+    this.geminiTools(directory, inspect, result);
     result.notes = this.notes(directory);
     if (fs.existsSync(path.join(this.claudeHome, 'mcp.json'))) result.warnings.push('A legacy ~/.claude/mcp.json was found. Current Claude Code uses .claude.json / project .mcp.json; the legacy file is not automatically activated.');
     return result;
+  }
+  /**
+   * Gemini CLI's (agy's) own servers and plugins, all for every project (agy 1.5.18, checked 2026-12-12): servers in
+   * ~/.gemini/config/mcp_config.json (`mcpServers`, each `command`/`args`/`env` or `serverUrl`/`headers`, and `disabled`),
+   * plugins as folders in plugins/ with a plugin.json, switched in config.json (`plugins.<name>.enabled`). Trace's own
+   * plugin, `trace` (gemini-plugin.ts), is listed as Trace's.
+   */
+  private geminiTools(directory: string | null, inspect: (file: string, engine: CLIEngine, scope: 'user' | 'project', kind: 'plugin', name: string, at: { origin?: ToolOrigin; note?: string }) => string | null, result: ConfigInventory) {
+    const root = geminiConfigRoot(); const file = path.join(root, 'mcp_config.json');
+    try {
+      const { data, hash } = readConfig(file);
+      for (const [name, value] of Object.entries(object(data.mcpServers))) {
+        const raw = object(value); const id = randomUUID(); this.handles.set(id, { file, engine: 'gemini', scope: 'user', directory, slot: name, hash, kind: 'server' });
+        const transport: MCPConfig['transport'] = raw.serverUrl || raw.url ? { type: 'http', url: publicURL(String(raw.serverUrl ?? raw.url)), headerSecretNames: Object.keys(object(raw.headers)) } : { type: 'stdio', command: String(raw.command ?? ''), args: publicArgs(raw.args), envVariableNames: Object.keys(object(raw.env)) };
+        result.servers.push({ id, name, engine: 'gemini', enabled: raw.disabled !== true, transport, source: { path: file, scope: 'user', format: 'json' }, status: 'unknown', origin: 'gemini-computer' });
+      }
+    } catch (error) { result.warnings.push(error instanceof HubError ? error.message : `Cannot inspect ${file}.`); }
+    const switches = path.join(root, 'config.json'); let state: ReturnType<typeof readConfig> | null = null; try { state = readConfig(switches); } catch (error) { result.warnings.push(error instanceof HubError ? error.message : `Cannot inspect ${switches}.`); }
+    let folders: fs.Dirent[] = []; try { folders = fs.readdirSync(path.join(root, 'plugins'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).slice(0, 100); } catch { /* No plugins. */ }
+    for (const folder of folders) {
+      let servers: string[] = []; try { servers = Object.keys(object(readConfig(path.join(root, 'plugins', folder.name, 'mcp_config.json')).data.mcpServers)).slice(0, 20); } catch { /* No servers of its own. */ }
+      const id = inspect(path.join(root, 'plugins', folder.name, 'plugin.json'), 'gemini', 'user', 'plugin', folder.name, { origin: folder.name === GEMINI_PLUGIN_NAME ? 'trace' : 'gemini-computer', ...(servers.length ? { note: `Its MCP servers: ${servers.join(', ')}` } : {}) });
+      const listed = id && result.extensions.find((e) => e.id === id); if (!listed || !state) continue;
+      listed.enabled = object(object(state.data.plugins)[folder.name]).enabled !== false; this.handles.set(id, { file: switches, engine: 'gemini', scope: 'user', directory, hash: state.hash, slot: folder.name, kind: 'plugin' });
+    }
   }
   private configExtensions(data: ObjectMap, file: string, engine: CLIEngine, scope: 'user' | 'project', directory: string | null, hash: string, result: ConfigInventory) {
     const plugins = object(engine === 'claude' ? data.enabledPlugins : data.plugins);
@@ -230,11 +260,19 @@ export class ConfigService {
       if (!source.directory) throw new HubError('PROJECT_REQUIRED', 'Claude server enablement is scoped to a project. Select a project first.');
       const target = source.scope === 'project' ? path.join(source.directory, '.claude', 'settings.local.json') : this.file('claude', 'user', source.directory);
       updateConfig(target, target === source.file ? source.hash : null, (data) => { let config = data; let key = 'disabledMcpjsonServers'; if (source.scope === 'user') { data.projects ??= {}; const project = claudeProjectKey(data.projects, source.directory!); data.projects[project] ??= {}; config = data.projects[project]; key = 'disabledMcpServers'; } const names = new Set<string>(config[key] ?? []); request.enabled ? names.delete(source.slot) : names.add(source.slot); config[key] = [...names]; });
-    } else updateConfig(source.file, source.hash, (data) => { const key = source.engine === 'claude' ? 'mcpServers' : 'mcp_servers'; const servers = source.local && source.directory ? object(object(object(data.projects)[claudeProjectKey(data.projects, source.directory)]).mcpServers) : object(data[key]); if (request.action === 'remove-server') delete servers[source.slot]; else servers[source.slot].enabled = request.enabled; });
+    } else updateConfig(source.file, source.hash, (data) => { const key = source.engine === 'codex' ? 'mcp_servers' : 'mcpServers'; const servers = source.local && source.directory ? object(object(object(data.projects)[claudeProjectKey(data.projects, source.directory)]).mcpServers) : object(data[key]); if (request.action === 'remove-server') delete servers[source.slot]; else if (source.engine === 'gemini') servers[source.slot].disabled = !request.enabled; else servers[source.slot].enabled = request.enabled; });
     for (const handles of this.generations) handles.delete(request.id);
   }
   add(request: Extract<HubRequest, { action: 'add-server' }>) {
-    const directory = this.directory(request.directory); const file = this.file(request.engine, request.scope, directory);
+    const directory = this.directory(request.directory);
+    if (request.engine === 'gemini') {
+      // agy keeps servers for every project only, and takes environment values, not names: Trace never writes a value.
+      if (request.scope === 'project') throw new HubError('GEMINI_SCOPE', 'Gemini CLI keeps its servers for you, in every project. Choose Only me for it.');
+      if (request.envNames.length) throw new HubError('GEMINI_ENV', 'Gemini CLI needs the values of environment variables in its own file. Add this server for Gemini CLI with agy mcp add -e in a terminal.');
+      updateConfig(path.join(geminiConfigRoot(), 'mcp_config.json'), null, (data) => { data.mcpServers = object(data.mcpServers); if (Object.hasOwn(data.mcpServers, request.name)) throw new HubError('SERVER_EXISTS', 'A server with this name already exists. Remove it explicitly before replacing it.'); data.mcpServers[request.name] = request.url ? { serverUrl: request.url, disabled: false } : { command: request.command, args: request.args, disabled: false }; });
+      return;
+    }
+    const file = this.file(request.engine, request.scope, directory);
     updateConfig(file, null, (data) => { const key = request.engine === 'claude' ? 'mcpServers' : 'mcp_servers'; data[key] ??= {}; if (Object.hasOwn(data[key], request.name)) throw new HubError('SERVER_EXISTS', 'A server with this name already exists. Remove it explicitly before replacing it.');
       data[key][request.name] = request.url ? { ...(request.engine === 'claude' ? { type: 'http' } : {}), url: request.url } : { command: request.command, args: request.args, ...(request.engine === 'claude' ? { env: Object.fromEntries(request.envNames.map((name) => [name, '${' + name + '}'])) } : { env_vars: request.envNames }) };
     });

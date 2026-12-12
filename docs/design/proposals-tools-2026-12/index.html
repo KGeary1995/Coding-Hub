@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tools redesign: two layouts to choose from</title>
+<!-- The Tools redesign proposals (2026-12-12): both in the approved A+B Settings frame, after the impeccable critique (18/40). -->
+<link rel="stylesheet" href="../../../src/fonts/fonts.css">
+<link rel="stylesheet" href="../../../src/tokens.css">
+<style>
+  body { margin: 0; background: var(--tr-bg); color: var(--tr-fg); font: 400 14px/22px var(--tr-font-ui); }
+  main { max-width: 1600px; margin: 0 auto; padding: 32px; }
+  h1 { font: var(--tr-t-title); color: var(--tr-fg-strong); margin: 0 0 4px; }
+  h2 { font: var(--tr-t-heading); color: var(--tr-fg-strong); margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: var(--tr-fg-muted); max-width: 72ch; }
+  .both { display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 24px; margin-top: 24px; }
+  .opt { background: var(--tr-card); border-radius: var(--tr-r-panel); padding: 16px; }
+  .opt img { width: 100%; border-radius: 8px; display: block; margin: 8px 0 12px; }
+  ul { margin: 0 0 12px; padding-left: 18px; color: var(--tr-fg-muted); }
+  a { color: var(--tr-accent); }
+  .states { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tools: two layouts to choose from</h1>
+  <p>Both show the same tools, toolbar, filter chips, restart bar, Add and Remove; only the list differs. Trace plugins, event hooks and VS Code moved to a new section, Extend Trace. Mock data: a few MCP servers and about 150 skills, as on the owner’s computers.</p>
+  <div class="both">
+    <section class="opt">
+      <h2>A · Grouped by where each tool comes from</h2>
+      <a href="a-grouped.html"><img src="shots/A-1920x1080.png" alt="Option A at 1920 by 1080"></a>
+      <ul><li>Groups say who else gets a tool: Trace, this project (everyone who opens it), only me, plugins, your accounts.</li><li>One switch per tool; each agent’s own switch is in the side column.</li><li>Best when most tools reach one agent, as skills do.</li></ul>
+      <div class="states"><a href="a-grouped.html">Open</a><a href="a-grouped.html?add=1&clean=1">Add</a><a href="a-grouped.html?sel=github">A tool that needs sign-in</a><a href="a-grouped.html?remove=context7">Remove</a><a href="a-grouped.html?check=1">Checking</a><a href="a-grouped.html?section=extend">Extend Trace</a></div>
+    </section>
+    <section class="opt">
+      <h2>B · A grid of tools by agent</h2>
+      <a href="b-grid.html"><img src="shots/B-1920x1080.png" alt="Option B at 1920 by 1080"></a>
+      <ul><li>Claude Code, Codex and Gemini CLI as columns: each cell its own switch, a dash where it isn’t set up, and + to add a server for another agent.</li><li>Grouped by kind; where it comes from is a badge.</li><li>Best for “what does each agent get”, at the cost of many dashes on skills.</li></ul>
+      <div class="states"><a href="b-grid.html">Open</a><a href="b-grid.html?sel=github">A tool that needs sign-in</a><a href="b-grid.html?check=1">Checking</a><a href="b-grid.html?chip=skill">Skills only</a></div>
+    </section>
+  </div>
+  <p style="margin-top:24px">Screenshots at every size are in <code>shots/</code>; <code>node docs/design/proposals-tools-2026-12/capture.cjs</code> makes them again.</p>
+</main>
+</body>
+</html>

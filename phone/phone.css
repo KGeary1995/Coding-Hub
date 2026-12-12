@@ -47,12 +47,12 @@ button.small { position: relative; min-height: 36px; padding: 0 12px; font-size:
 button.small::after { content: ""; position: absolute; inset: -4px 0; }
 button.icon-only { width: 36px; padding: 0; } button.icon-only svg { width: 16px; height: 16px; }
 /* An attached image's remove button stays a small circle (src/styles/chat.css), with a larger area around it to tap. */
-.chat-attachments button { min-height: 0; } .chat-attachments button::after { content: ""; position: absolute; inset: -8px; }
+.chat-attachments button { min-height: 0; } .chat-attachments button::after { content: ""; position: absolute; inset: -12px; }
 
 /* ---------- Fields. 16 px text, not 13: below 16 px, iPhone Safari zooms the page into a field when it is tapped. ---------- */
 :where(input:not([type="checkbox"], [type="radio"]), select, textarea):where(:not(.phone-chat *)) { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg); font: 400 16px/20px var(--tr-font-ui); }
 :where(textarea) { padding: 12px; resize: none; }
-:where(input, select, textarea):focus { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); outline-offset: 0; }
+:where(input, select, textarea):focus { border-color: var(--tr-accent); outline: var(--tr-focus); outline-offset: 0; }
 ::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 /* A select draws its own chevron, the chat's too (as src/ui.css does, and forced for the same reason: a rule's background
    or padding shorthand would erase it or put the value under it). */
@@ -226,8 +226,8 @@ body.offline .terminal, body.offline .keys, body.offline .compose { opacity: 0.4
 .switcher { position: relative; flex: none; min-width: 40px; padding: 0 8px; font: 600 16px/16px var(--tr-font-ui); }
 .switcher .count { font-size: 12px; }
 .switcher .count { margin-left: 4px; padding: 0 6px; border-radius: 999px; font-variant-numeric: tabular-nums; }
-.switcher .count.waiting { background: var(--tr-st-waiting); color: var(--tr-term); }
-.switch-sheet { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; background: rgb(0 0 0 / 0.5); }
+.switcher .count.waiting { background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
+.switch-sheet { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; background: var(--tr-scrim); }
 .switch-panel { width: 100%; max-height: 80dvh; overflow: auto; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; background: var(--tr-surface); display: flex; flex-direction: column; gap: 6px; }
 .switch-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 4px; }
 .switch-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; text-align: left; }
@@ -296,7 +296,7 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 /* 16 px, off the size list on purpose: below 16 px, iPhone Safari zooms the page into a field when it is tapped. */
 .phone-chat .chat-input-row textarea { font-size: 16px; }
 /* iOS zooms the page into a field under 16 px when it is tapped: the Round Table's selects are 16 px here (1.31.4). */
-.phone-chat .table-rounds select { height: 32px; min-height: 32px; font-size: 16px; }
+.phone-chat .table-rounds select { height: 44px; min-height: 44px; font-size: 16px; }
 .phone-chat .chat-icon { min-width: 44px; min-height: 44px; }
 .phone-chat .table-bar { gap: 8px 12px; padding: 8px 16px; }
 .phone-chat .table-bar :is(.quiet-button, .button) { position: relative; min-height: 36px; padding: 0 8px; }

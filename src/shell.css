@@ -57,7 +57,7 @@
 .tr-computer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tr-computer-mark { position: relative; flex: none; display: inline-flex; color: var(--tr-fg-dim); }
 .tr-computer-mark::after { content: ""; position: absolute; right: -3px; bottom: -2px; width: 8px; height: 8px; border: 2px solid var(--tr-panel); border-radius: 50%; background: var(--tr-success); }
-.tr-computer-mark.off { color: var(--tr-fg-off); } .tr-computer-mark.off::after { background: var(--tr-fg-off); }
+.tr-computer-mark.off { color: var(--tr-fg-mark); } .tr-computer-mark.off::after { background: var(--tr-fg-mark); }
 .tr-menu-list .tr-computer-mark::after { border-color: var(--tr-card); }
 /* Two computers are buttons while there is room, one menu in a narrow window (below); more than two are always the menu. */
 .tr-computers.several + .tr-computers-menu { display: none; }
@@ -109,6 +109,8 @@
 .command-menu { width: min(640px, 100%); max-height: min(100%, 600px); margin: 0 auto; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-card); box-shadow: var(--tr-shadow-overlay); }
 .tr-command-input { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--tr-line); color: var(--tr-fg-dim); }
 .tr-command-input svg { flex: none; }
+/* Its field draws no frame of its own: the focus shows as an accent line under the row. */
+.tr-command-input:focus-within { border-bottom-color: var(--tr-accent); box-shadow: inset 0 -1px 0 var(--tr-accent); }
 /* The field has no frame of its own: the card around it is the frame. */
 .tr-command-input input, .tr-command-input input:focus { flex: 1; min-width: 0; min-height: 0; padding: 0; border: 0; outline: none; background: none; color: var(--tr-fg-strong); font: 400 15px/20px var(--tr-font-ui); }
 .tr-command-count { font: var(--tr-t-small); color: var(--tr-fg-faint); white-space: nowrap; }
@@ -291,7 +293,7 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4); }
 
 /* ---------- Needs you ---------- */
 /* An overlay card over the status bar: everything waiting for the person, each with its next step. */
-.needs-you-list { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 80; width: min(440px, 90vw); max-height: 60vh; overflow: auto; padding: 4px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-card); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); white-space: normal; }
+.needs-you-list { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 80; width: min(440px, calc(90vw / var(--display-scale, 1))); max-height: calc(60dvh / var(--display-scale, 1)); overflow: auto; padding: 4px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-card); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); white-space: normal; }
 .needs-you-list .needs-you-head { margin: 0; padding: 4px 8px 8px; font: var(--tr-t-small); font-weight: 600; color: var(--tr-fg-dim); }
 .needs-you-list ol { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 /* A row is a well; its left edge takes the colour of what it waits for. */
@@ -380,7 +382,7 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4); }
 [data-contrast="high"] :is(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button)) { color: var(--tr-fg-strong); }
 
 /* Getting started (1.39.0): a small panel over the bottom right of the workspace, above the status bar; folds to its title. */
-.getting-started { position: fixed; right: 16px; bottom: 40px; z-index: 20; width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 140px); overflow: auto; padding: 12px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); font: 400 13px/18px var(--tr-font-ui); }
+.getting-started { position: fixed; right: 16px; bottom: 40px; z-index: 20; width: min(340px, calc(100vw / var(--display-scale, 1) - 32px)); max-height: calc(100dvh / var(--display-scale, 1) - 140px); overflow: auto; padding: 12px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); font: 400 13px/18px var(--tr-font-ui); }
 .getting-started-head { display: flex; align-items: center; gap: 8px; } .getting-started-head > strong { flex: 1; }
 .getting-started ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
 .getting-started li { display: flex; gap: 8px; } .getting-started li > svg { flex: none; margin-top: 1px; color: var(--tr-fg-muted, var(--tr-fg)); }

@@ -15,9 +15,15 @@
   --ui-chevron-down: linear-gradient(45deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)), linear-gradient(135deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)); }
 * { box-sizing: border-box; }
 /* After Tailwind's reset, which sets the line height back to the page's. */
-body { margin: 0; min-width: calc(860px / var(--display-scale, 1)); font: var(--tr-t-body); }
+/* 840 px: a 1280x720 screen at 150% gives a window 853 px wide (electron/window-size.ts fits the window to the screen). */
+body { margin: 0; min-width: calc(840px / var(--display-scale, 1)); font: var(--tr-t-body); }
+/* Read out, not drawn: a view's first heading where its look needs none. */
+.tr-sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 h1 { margin: 0; font: var(--tr-t-title); letter-spacing: -.01em; color: var(--tr-fg-strong); }
 h2 { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+/* No word left alone on a last line, and headings in even lines. A class that keeps text on one line still wins. */
+:where(p, li, dd, figcaption) { text-wrap: pretty; }
+:where(h1, h2, h3) { text-wrap: balance; }
 h3 { margin: 0; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
 h4, h5, h6 { margin: 0; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg); }
 strong, b { font-weight: 600; }
@@ -103,7 +109,7 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
 input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"])), select, textarea:where(:not(.xterm-helper-textarea)) { min-width: 0; min-height: 32px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg); font: 400 13px/16px var(--tr-font-ui); }
 input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"])):hover:not(:disabled, :focus), select:hover:not(:disabled, :focus), textarea:where(:not(.xterm-helper-textarea)):hover:not(:disabled, :focus) { border-color: var(--tr-line-strong); }
 /* Focus: an accent border and a 3 px soft ring. The ring is the outline, so a screen that sets `outline: none` loses both. */
-input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"])):focus, select:focus, textarea:where(:not(.xterm-helper-textarea)):focus { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); outline-offset: 0; }
+input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"])):focus, select:focus, textarea:where(:not(.xterm-helper-textarea)):focus { border-color: var(--tr-accent); outline: var(--tr-focus); outline-offset: 0; }
 input::placeholder, textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 /* A number field has no native stepper, which the browser drew over the value's end on hover and focus. It is still
    typed in, and the arrow keys still step it. */
@@ -230,7 +236,7 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
 /* ---------- Cards ---------- */
 /* Flat: the card's fill sets it off from the window, with no frame (--tr-card-line, which Higher contrast draws) and no
    shadow. */
-.ui-card, .storage-card, .hub-form, .hub-preview, .server-card, .memory-connection, .help-article { padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
+.ui-card, .storage-card, .hub-form, .hub-preview, .memory-connection, .help-article { padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
 .ui-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 12px; }
 .ui-card-head > svg { flex: none; width: 16px; height: 16px; color: var(--tr-accent); }
 /* A card's title is an h2, or an h3 where the page has section headings above its cards (Settings): the same look. */
@@ -241,8 +247,8 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
 .ui-caption { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 /* The cards the pages had before. */
 .storage-card { margin-top: 16px; }
-.server-card header, .hub-preview header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.server-card header > div, .hub-preview header > div { flex: 1; min-width: 0; }
+.hub-preview header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.hub-preview header > div { flex: 1; min-width: 0; }
 .storage-card dl { display: grid; grid-template-columns: 125px 1fr; gap: 8px 16px; margin: 16px 0; font-size: 13px; }
 .storage-card dt { color: var(--tr-fg-dim); }
 .storage-card dd { margin: 0; overflow-wrap: anywhere; }
@@ -402,13 +408,13 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
 /* ---------- Density and contrast (Settings > Display) ---------- */
 [data-density="compact"] :is(.ui-page, .feature-panel, .history-panel) { padding-top: 16px; }
 /* Not the cards drawn edge to edge (Changes and Files, the explorer): their parts carry their own padding. */
-[data-density="compact"] :is(.ui-card, .storage-card, .hub-form, .hub-preview, .server-card, .memory-connection):not(.repository-workbench, .workspace-explorer) { padding: 12px; }
+[data-density="compact"] :is(.ui-card, .storage-card, .hub-form, .hub-preview, .memory-connection):not(.repository-workbench, .workspace-explorer) { padding: 12px; }
 [data-density="compact"] .ui-grid { gap: 8px; }
 [data-density="compact"] .ui-row { min-height: 32px; padding: 4px 12px; }
 /* An error keeps its colour. Fields need no rule of their own: tokens.css raises --tr-line-control, and one here (before
    1.31.1) outweighed the focus and invalid borders, so a focused or invalid field looked like any other. */
 [data-contrast="high"] :is(.muted, .control-note, .eyebrow, .ui-hint):not(.error-message) { color: var(--tr-fg); }
-[data-contrast="high"] :is(.ui-card, .storage-card, .hub-form, .hub-preview, .server-card, .memory-connection, .help-article, .history-empty) { border-color: var(--tr-fg-dim); }
+[data-contrast="high"] :is(.ui-card, .storage-card, .hub-form, .hub-preview, .memory-connection, .help-article, .history-empty) { border-color: var(--tr-fg-dim); }
 [data-contrast="high"] :is(.ui-row, .hub-list, .diagnostic-step:not(.failed), .check-output) { border-color: var(--tr-line-strong); }
 /* The flat parts' frames come back, in their tone. */
 [data-contrast="high"] :is(.ui-badge, .ui-count, .ui-avatar, .ui-banner, .hub-feedback, .hub-warning, .persistence-alert) { border-color: color-mix(in srgb, var(--tone) 60%, transparent); }
@@ -421,4 +427,12 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
 /* ---------- Workspace grid ---------- */
 .session-grid .react-grid-item { transition: none; }
 .react-grid-item.react-grid-placeholder { border: 1px dashed var(--tr-accent); border-radius: var(--tr-r-tile); background: var(--tr-accent); opacity: .12; }
-.react-resizable-handle::after { border-color: var(--tr-fg-off) !important; }
+.react-resizable-handle::after { border-color: var(--tr-fg-mark) !important; }
+/* Windows high-contrast mode (forced colours) drops backgrounds and box-shadows, which drew the tiles' state edge and the
+   level meters' segments: both are drawn again in system colours, the edge marking a channel that is busy or needs you. */
+@media (forced-colors: active) {
+  .session-tile.tr-tile { border-left: 4px solid CanvasText; }
+  .session-tile.tr-tile:is(.state-working, .state-waiting, .state-failed, .state-limit) { border-left-color: Highlight; }
+  .ui-level > i { border: 1px solid CanvasText; }
+  .ui-level > i.on { forced-color-adjust: none; background: CanvasText; }
+}

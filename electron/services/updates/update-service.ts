@@ -119,9 +119,11 @@ export class UpdateService {
   /**
    * Installs an update another computer asked for and starts Trace again: noted first (remoteInstalling, who asked and
    * whether to start hidden). On a Mac, Squirrel starts it again only with autoRunAppAfterInstall, which quitting turns off.
+   * Silent on Windows: nobody may be there, and the assisted installer's Finish page would wait for a click while the
+   * screen service it stopped cannot reach it. `--force-run` starts Trace once done; a Mac ignores both arguments.
    */
   private remoteQuitAndInstall(from: string, version: string | null) {
-    this.dependencies.remoteInstalling?.(from, version); this.dependencies.updater.autoRunAppAfterInstall = true; this.dependencies.updater.quitAndInstall(false, true);
+    this.dependencies.remoteInstalling?.(from, version); this.dependencies.updater.autoRunAppAfterInstall = true; this.dependencies.updater.quitAndInstall(true, true);
   }
   /** An update another computer asked for, to install once downloaded: its rules, read again then (remote-update.ts). */
   private asked: Asked | null = null;

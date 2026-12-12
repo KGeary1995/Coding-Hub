@@ -22,7 +22,7 @@ describe('Find a setting', () => {
     expect(findSettings('phone and computers').every((entry) => entry.section === 'devices')).toBe(true);
   });
   it('finds advanced settings too, marked as advanced', () => {
-    expect(findSettings('event hooks')).toEqual([expect.objectContaining({ name: 'Event hooks', section: 'tools', advanced: true })]);
+    expect(findSettings('event hooks')).toEqual([expect.objectContaining({ name: 'Event hooks', section: 'extend', advanced: true })]);
     expect(names('pricing')).toEqual(['Model pricing']);
     expect(names('advanced')).toEqual(['Show advanced tools']);
   });
@@ -31,7 +31,7 @@ describe('Find a setting', () => {
     expect(findSettings('phone backup')).toEqual([]);
   });
   it('finds what Agent setup held, now in Settings', () => {
-    expect(names('mcp')[0]).toBe('What your agents can use'); expect(names('sign in')).toContain('Accounts & connections');
+    expect(names('mcp')[0]).toBe('What your agents get'); expect(names('sign in')).toContain('Accounts & connections');
     expect(findSettings('aider')).toEqual([expect.objectContaining({ name: 'Add an agent', section: 'agents' })]);
     expect(names('rules')).toContain('Shared rules');
   });

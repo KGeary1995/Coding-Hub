@@ -1,108 +1,30 @@
+import { useShallow } from 'zustand/react/shallow';
 import { HelpTip } from './HelpTip';
 import { allCommitRefs, describeCommits, MAX_REFS, type CommitStatus } from '../../shared/commit-refs';
 import { decisions, decisionTitle, itemTitle, MAX_DECISION_TEXT, MAX_ITEM_TEXT, OPEN_PREFIX, openItems, resolvedTitle, retiredTitle } from '../../shared/memory-items';
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Cable, RefreshCw, Plus, Trash2, X, BookOpen, Cloud, ArrowUpRight, Check, Sparkles, FolderSync, FileText, TriangleAlert, Pin, ListTodo, PenLine, Coins, Database, CircleAlert } from 'lucide-react';
-import type { ConfigInventory, DriveStatus, MemoryConflict, MemoryEntry, MemoryNote, HubRequest, PriceRate } from '../../shared/hub';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Cable, RefreshCw, Plus, Trash2, BookOpen, Cloud, ArrowUpRight, Check, FolderSync, FileText, TriangleAlert, Pin, ListTodo, PenLine, Coins, Database, CircleAlert } from 'lucide-react';
+import type { DriveStatus, MemoryConflict, MemoryEntry, MemoryNote, PriceRate } from '../../shared/hub';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { hubCall, useHubStore } from '../state/hub-store';
 import { memoryKeySchema } from '../../shared/schemas';
-import { jsonField } from './json-field';
-import { ENGINE_ICONS } from './tile/engine-icons';
 import { useDraft } from '../state/drafts';
 import { channelDirectory } from '../state/channel-names';
-import { OriginBadge, ToolGroup, ToolNotes } from './ToolGroups';
-import { matchesWords, TOOL_ORIGINS, type ToolNote, type ToolOrigin } from '../../shared/tool-sources';
-import { setToolInventory, useToolSearch } from '../state/tool-search';
-import type { MCPConfig } from '../../shared/types';
 
-type Extension = ConfigInventory['extensions'][number];
-const KIND_WORDS: Record<Extension['kind'], string> = { memory: 'Instructions', skill: 'Skill', plugin: 'Plugin', hook: 'Hook' };
 
-function useOperation() {
+export function useOperation() {
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   async function run(action: () => Promise<void>) { if (busy) return; setBusy(true); setError(''); setNotice(''); try { await action(); } catch (e) { setError(e instanceof Error ? e.message : 'Operation failed.'); } finally { setBusy(false); } }
   return { busy, error, notice, setError, setNotice, run };
 }
-function Feedback({ error, notice }: { error: string; notice: string }) { return <>{error && <div className="hub-feedback error-message" role="alert">{error}</div>}{notice && <div className="hub-feedback success" role="status"><Check size={15} />{notice}</div>}</>; }
-/** How each engine is named on these pages; its avatar uses the same glyph as its channel tile. */
-const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' } as const;
+export function Feedback({ error, notice }: { error: string; notice: string }) { return <>{error && <div className="hub-feedback error-message" role="alert">{error}</div>}{notice && <div className="hub-feedback success" role="status"><Check size={15} />{notice}</div>}</>; }
 function ProjectSelect({ directory, onChange }: { directory: string | null; onChange: (directory: string | null) => void }) {
-  const { rootDirectory, sessions } = useWorkspaceStore(); const directories = [...new Set([rootDirectory, ...sessions.map((s) => channelDirectory(s, rootDirectory))].filter((d): d is string => !!d))];
+  const { rootDirectory, sessions } = useWorkspaceStore(useShallow((s) => ({ rootDirectory: s.rootDirectory, sessions: s.sessions }))); const directories = [...new Set([rootDirectory, ...sessions.map((s) => channelDirectory(s, rootDirectory))].filter((d): d is string => !!d))];
   return <label className="ui-field hub-project">Project context<select value={directory ?? ''} onChange={(e) => onChange(e.target.value || null)}><option value="">User configuration only</option>{directories.map((d) => <option key={d} value={d}>{d}</option>)}</select></label>;
 }
 /** The page heading (ui-page-head): an icon, the title, one line, actions; inside Settings the title names the page within its section. */
 function Heading({ title, description, icon: Icon, actions }: { title: string; description: string; icon: typeof Cable; actions?: ReactNode }) { return <header className="ui-page-head"><span className="ui-page-icon"><Icon aria-hidden="true" /></span><div><h2>{title}</h2><p>{description}</p></div>{actions && <div className="ui-page-actions">{actions}</div>}</header>; }
 /** Explanation that would otherwise be a paragraph in a card: closed until asked for (docs/design/midnight, section 7). */
-/** An engine's mark, the one its channel tile shows. */
-function EngineGlyph({ engine }: { engine: keyof typeof ENGINE_NAMES }) { const Glyph = ENGINE_ICONS[engine]; return <Glyph />; }
-
-/**
- * Settings → Tools → What your agents can use (docs/bots.md, section 15.4): one list for the whole page, by where each thing
- * comes from (shared/tool-sources.ts). Each source's group holds its MCP servers, skills, plugins (a plugin's skills under
- * it), instructions and hooks, each labelled, and its account's connectors line once; one Project context for all of it.
- * Choosing an item opens the inspector beside the list (under it on a narrow page). Files' text is read when chosen.
- */
-export function ToolsPanel() {
-  const root = useWorkspaceStore((s) => s.rootDirectory); const [directory, setDirectory] = useState(root); const [inventory, setInventory] = useState<ConfigInventory>({ servers: [], extensions: [], warnings: [] });
-  const [selected, setSelected] = useState<string | null>(null); const [adding, setAdding] = useState(false); const [remove, setRemove] = useState<string | null>(null);
-  /** The chosen file's text, read when it is chosen (the list comes without it: extension-preview). */
-  const [preview, setPreview] = useState<{ id: string; text: string | null; error?: string } | null>(null);
-  /** The first read of the configuration: the empty state waits for it, and a failure reads as one, not as "nothing found". */
-  const [load, setLoad] = useState<{ state: 'loading' | 'ready' | 'failed'; error?: string }>({ state: 'loading' });
-  const op = useOperation();
-  const read = () => hubCall<ConfigInventory>({ action: 'inventory', directory, previews: false });
-  async function refresh() { const next = await read(); setInventory(next); setToolInventory(next); setSelected(null); setPreview(null); setLoad({ state: 'ready' }); }
-  useEffect(() => { let active = true; setLoad({ state: 'loading' }); setSelected(null); read().then((value) => { if (active) { setInventory(value); setToolInventory(value); setLoad({ state: 'ready' }); } }).catch((e) => { if (active) setLoad({ state: 'failed', error: e.message }); }); return () => { active = false; }; }, [directory]);
-  const choose = (id: string | null) => {
-    setSelected(id); setRemove(null); setPreview(null);
-    if (id && inventory.extensions.some((e) => e.id === id)) { setPreview({ id, text: null }); void hubCall<string>({ action: 'extension-preview', id }).then((text) => setPreview((now) => now?.id === id ? { id, text } : now), (e: Error) => setPreview((now) => now?.id === id ? { id, text: '', error: e.message } : now)); }
-  };
-  const extension = inventory.extensions.find((e) => e.id === selected); const server = inventory.servers.find((s) => s.id === selected);
-  // A group whose items a search in Find a setting matches opens; with no search, a group of up to 12 starts open.
-  const query = useToolSearch((state) => state.query).trim(); const notes = inventory.notes ?? [];
-  const originOf = (item: { engine: string; origin?: ToolOrigin }): ToolOrigin => item.origin ?? (item.engine === 'codex' ? 'codex-computer' : 'claude-computer');
-  const nested = (id: string) => inventory.extensions.filter((e) => e.parent === id);
-  const origins = TOOL_ORIGINS.filter((origin) => inventory.servers.some((s) => originOf(s) === origin) || inventory.extensions.some((e) => !e.parent && originOf(e) === origin) || notes.some((note) => note.origin === origin));
-  const opens = (names: string[], said: ToolNote[]) => query ? [...names, ...said.flatMap((note) => note.names ?? [])].some((name) => matchesWords(name, query)) : names.length <= 12;
-  const toggleServer = (item: MCPConfig) => void op.run(async () => { await hubCall({ action: 'toggle-server', id: item.id, enabled: !item.enabled }); await refresh(); op.setNotice('Configuration saved. Restart channels to apply it.'); });
-  const kindOf = (e: Extension) => [KIND_WORDS[e.kind], e.description, e.note].filter(Boolean).join(' · ');
-  const extensionRow = (e: Extension, child = false) => <button key={e.id} type="button" className={`extension-row${child ? ' nested' : ''}${selected === e.id ? ' selected' : ''}`} data-setting={e.name} data-help={kindOf(e)} data-applies="When an agent next starts" aria-pressed={selected === e.id} onClick={() => choose(selected === e.id ? null : e.id)}><span className={`ui-avatar small ${e.engine}`} title={ENGINE_NAMES[e.engine]} aria-hidden="true"><EngineGlyph engine={e.engine} /></span><strong>{e.name}</strong><span className="tool-row-badges"><span className="ui-badge neutral tool-kind">{KIND_WORDS[e.kind]}</span>{e.enabled !== null && <span className={`ui-badge ${e.enabled ? 'success' : 'neutral'}`}>{e.enabled ? 'Enabled' : 'Disabled'}</span>}{!child && e.origin && <OriginBadge origin={e.origin} />}</span><span className="muted">{[ENGINE_NAMES[e.engine], e.description, e.note].filter(Boolean).join(' · ')}</span></button>;
-  const serverRow = (item: MCPConfig) => <div key={item.id} className={`extension-row server-card${selected === item.id ? ' selected' : ''}`} data-setting={item.name} data-help={`${ENGINE_NAMES[item.engine]} MCP server, from ${item.source.path}`} data-applies="When a channel next starts">
-    <span className={`ui-avatar small ${item.engine}`} title={ENGINE_NAMES[item.engine]} aria-hidden="true"><Cable /></span><button type="button" className="tool-row-name" aria-pressed={selected === item.id} onClick={() => choose(selected === item.id ? null : item.id)}><strong>{item.name}</strong></button>
-    <span className="tool-row-badges"><span className="ui-badge neutral tool-kind">MCP server</span><span className={`ui-badge dot ${item.enabled ? 'success' : 'neutral'}`}>{item.enabled ? 'Enabled' : 'Disabled'}</span>{item.origin && <OriginBadge origin={item.origin} />}<button type="button" className="button secondary small" disabled={op.busy} onClick={() => toggleServer(item)}>{item.enabled ? 'Disable' : 'Enable'}</button></span>
-    <span className="muted">{ENGINE_NAMES[item.engine]} · {item.transport.type === 'stdio' ? 'runs a program on this computer' : item.transport.url}</span></div>;
-  // Beside the list on a wide page; on a narrow one (one column), right under the chosen item, where it was clicked.
-  const inspect = (place: 'side' | 'inline') => extension ? <article className={`hub-preview tool-inspector ${place}`} aria-label={`About ${extension.name}`}><header><span className={`ui-avatar ${extension.engine}`} aria-hidden="true"><EngineGlyph engine={extension.engine} /></span><div><h2>{extension.name}</h2><span className="muted">{ENGINE_NAMES[extension.engine]} · {KIND_WORDS[extension.kind]}{extension.parent ? ` in ${inventory.extensions.find((e) => e.id === extension.parent)?.name ?? 'a plugin'}` : ''}</span></div>{extension.origin && <OriginBadge origin={extension.origin} />}{extension.enabled !== null && <button className="button secondary" disabled={op.busy} onClick={() => void op.run(async () => { await hubCall({ action: 'toggle-extension', id: extension.id, enabled: !extension.enabled }); await refresh(); op.setNotice('Activation saved. Restart the CLI to apply it.'); })}>{extension.enabled ? 'Disable' : 'Enable'}</button>}<button type="button" className="icon-button small" aria-label="Close" onClick={() => choose(null)}><X size={15} /></button></header>
-    {(extension.description || extension.note) && <p className="tool-preview-about">{[extension.description, extension.note].filter(Boolean).join(' · ')}</p>}<code className="source-path">{extension.path}</code>
-    {preview?.id === extension.id && (preview.text === null ? <p className="ui-hint" role="status">Reading…</p> : preview.error ? <p className="error-message" role="alert">{preview.error}</p> : <pre>{preview.text}</pre>)}</article>
-    : server ? <article className={`hub-preview tool-inspector ${place}`} aria-label={`About ${server.name}`}><header><span className={`ui-avatar ${server.engine}`} aria-hidden="true"><Cable /></span><div><h2>{server.name}</h2><span className="muted">{ENGINE_NAMES[server.engine]} · MCP server · {server.transport.type}</span></div>{server.origin && <OriginBadge origin={server.origin} />}<button type="button" className="icon-button small" aria-label="Close" onClick={() => choose(null)}><X size={15} /></button></header>
-      <code className="server-command">{server.transport.type === 'stdio' ? [server.transport.command, ...server.transport.args].join(' ') : server.transport.url}</code><p className="muted">{server.transport.type === 'stdio' ? `Environment names: ${server.transport.envVariableNames.join(', ') || 'none'}` : `Header names: ${server.transport.headerSecretNames.join(', ') || 'none'}`}</p><code className="source-path">{server.source.path}</code>
-      <div className="ui-actions"><button className="button secondary small" disabled={op.busy} onClick={() => toggleServer(server)}>{server.enabled ? 'Disable' : 'Enable'}</button><button className="button danger small" onClick={() => setRemove(remove === server.id ? null : server.id)}><Trash2 size={15} />Remove</button></div>
-      {remove === server.id && <div className="ui-banner warning"><TriangleAlert aria-hidden="true" /><span>Remove this server from its source configuration?</span><button className="button danger small" disabled={op.busy} onClick={() => void op.run(async () => { await hubCall({ action: 'remove-server', id: server.id }); setRemove(null); await refresh(); })}>Confirm removal</button></div>}</article> : null;
-  const groups = origins.map((origin) => {
-    const servers = inventory.servers.filter((s) => originOf(s) === origin); const tops = inventory.extensions.filter((e) => !e.parent && originOf(e) === origin); const said = notes.filter((note) => note.origin === origin);
-    const names = [...servers.map((s) => s.name), ...tops.flatMap((e) => [e.name, ...nested(e.id).map((child) => child.name)])];
-    return <ToolGroup key={origin} origin={origin} count={servers.length + tops.reduce((sum, e) => sum + 1 + nested(e.id).length, 0)} open={opens(names, said)}>
-      {servers.map((item) => <Fragment key={item.id}>{serverRow(item)}{selected === item.id && inspect('inline')}</Fragment>)}{tops.map((e) => <div key={e.id} className="tool-item">{extensionRow(e)}{selected === e.id && inspect('inline')}{nested(e.id).map((child) => <Fragment key={child.id}>{extensionRow(child, true)}{selected === child.id && inspect('inline')}</Fragment>)}</div>)}<ToolNotes notes={said} /></ToolGroup>;
-  });
-  const empty = load.state === 'loading' ? <div className="ui-empty" role="status"><RefreshCw className="spin" aria-hidden="true" /><h3>Reading the configuration…</h3><p>Looking through Claude Code’s and Codex’s settings and folders, yours and the project’s.</p></div>
-    : <div className="ui-empty danger" role="alert"><CircleAlert aria-hidden="true" /><h3>The configuration could not be read</h3><p>{load.error}</p></div>;
-  return <section className="feature-panel hub-panel config-panel tools-panel"><Heading title="What your agents can use" description="Claude Code’s and Codex’s MCP servers, skills and plugins, grouped by where each comes from. Restart channels after a change." icon={Sparkles} actions={<><button className="button secondary" disabled={op.busy} onClick={() => void op.run(refresh)}><RefreshCw size={15} />Refresh</button><button className="button primary" onClick={() => setAdding(!adding)}><Plus size={15} />Add server</button></>} />
-    <div className="hub-toolbar"><ProjectSelect directory={directory} onChange={setDirectory} /></div>
-    <p className="ui-hint config-note ui-help-line">Enabled means configured; the CLI checks connection and permissions when it starts. Discovery never runs hook commands.<HelpTip label="Help: how changes are written" text="Changes keep unknown fields and make private backups. TOML formatting and comments may be normalized." /></p>
-    <Feedback error={op.error} notice={op.notice} />{inventory.warnings.map((w) => <div className="hub-warning" key={w}>{w}</div>)}
-    {adding && <ServerForm directory={directory} onSaved={async () => { setAdding(false); await refresh(); }} />}
-    {/* A failed read says so even while an earlier project's list is still held: that list is not this project's. */}
-    {load.state !== 'ready' ? <div className="ui-card config-empty">{empty}</div> : <div className={`tool-layout${extension || server ? ' inspecting' : ''}`}><div className="tool-groups">{groups}</div>{inspect('side')}</div>}
-  </section>;
-}
-function ServerForm({ directory, onSaved }: { directory: string | null; onSaved: () => Promise<void> }) {
-  const [engine, setEngine] = useState<'claude' | 'codex'>('claude'); const [scope, setScope] = useState<'user' | 'project'>(directory ? 'project' : 'user'); const [transport, setTransport] = useState('stdio'); const [name, setName] = useState(''); const [command, setCommand] = useState(''); const [args, setArgs] = useState('[]'); const [env, setEnv] = useState(''); const [url, setURL] = useState(''); const op = useOperation();
-  // Said on the field as it is typed; Save still parses it and refuses it the same way.
-  const argsError = useMemo(() => { try { jsonField<string[]>(args, 'Arguments'); return ''; } catch (e) { return (e as Error).message; } }, [args]);
-  return <form className="hub-form" onSubmit={(e) => { e.preventDefault(); void op.run(async () => { const request: HubRequest = { action: 'add-server', directory, engine, scope, name, command, args: jsonField<string[]>(args, 'Arguments'), envNames: env.split(/[\s,]+/).filter(Boolean), ...(transport === 'http' ? { url } : {}) }; await hubCall(request); await onSaved(); }); }}><div className="ui-card-head"><Cable aria-hidden="true" /><h2>Configure an MCP server</h2></div><div className="form-columns"><label>Engine<select value={engine} onChange={(e) => setEngine(e.target.value as typeof engine)}><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label><label>Scope<select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}><option value="user">User</option><option value="project" disabled={!directory}>Project</option></select></label><label>Transport<select value={transport} onChange={(e) => setTransport(e.target.value)}><option value="stdio">stdio</option><option value="http">HTTP</option></select></label></div><label>Server name<input required value={name} onChange={(e) => setName(e.target.value)} placeholder="my-server" /></label>{transport === 'stdio' ? <><label>Executable<input required value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npx" /></label><label>Arguments<input aria-invalid={!!argsError} value={args} onChange={(e) => setArgs(e.target.value)} placeholder={'["-y", "my-mcp-package"]'} /><small className={`ui-hint ${argsError ? 'error-message' : ''}`}>{argsError || 'A JSON array of strings'}</small></label><label>Environment variable names<input value={env} onChange={(e) => setEnv(e.target.value)} placeholder="SERVICE_TOKEN" /><small className="ui-hint">Names only, separated by commas; the server inherits their values</small></label></> : <label>Server URL<input required type="url" value={url} onChange={(e) => setURL(e.target.value)} placeholder="https://example.com/mcp" /></label>}<Feedback error={op.error} notice={op.notice} /><button className="button primary" disabled={op.busy}>Save server</button></form>;
-}
 
 /** For a note naming commits: whether each is in this folder's clone and pushed, as Git knows since the last fetch. */
 function NoteCommits({ directory, content }: { directory: string | null; content: string }) {
@@ -215,7 +137,7 @@ export function MemoryPanel() {
 
 /** Where the workspace is kept, and what the recorded output may hold. */
 export function LocalStorageCard() {
-  const { storageInfo, persistenceStatus, persistenceError, logError } = useWorkspaceStore();
+  const { storageInfo, persistenceStatus, persistenceError, logError } = useWorkspaceStore(useShallow((s) => ({ storageInfo: s.storageInfo, persistenceStatus: s.persistenceStatus, persistenceError: s.persistenceError, logError: s.logError })));
   return <article className="storage-card ui-card settings-card"><div className="ui-card-head"><Database aria-hidden="true" /><h3>Local storage</h3><span className={`ui-badge dot storage-status ${persistenceStatus} ${persistenceStatus === 'saved' ? 'success' : persistenceStatus === 'error' ? 'danger' : 'neutral'}`}>{persistenceStatus === 'saved' ? 'Workspace saved' : persistenceStatus[0].toUpperCase() + persistenceStatus.slice(1)}</span></div>{storageInfo ? <><dl className="settings-facts"><dt>SQLite database</dt><dd><code>{storageInfo.databasePath}</code></dd><dt>Session output</dt><dd><code>{storageInfo.logsDirectory}</code></dd><dt>Retention</dt><dd>Up to {storageInfo.maxCompletedRuns} completed runs for {storageInfo.retentionDays} days · {storageInfo.maxLogBytes / 1024 / 1024} MiB per run</dd></dl><p className="ui-hint ui-help-line">Saved output holds anything a CLI prints. Memory sync sends curated notes only.<HelpTip label="Help: what is saved" text="Environment variables and what you type are not collected separately." /></p></> : <p className="ui-hint">Local persistence requires a writable storage folder.</p>}{(persistenceError || logError) && <p className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{persistenceError || logError}</span></p>}</article>;
 }
 

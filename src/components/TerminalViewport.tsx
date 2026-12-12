@@ -9,10 +9,12 @@ export function TerminalViewport({ session }: { session: Session }) {
     const entry = getTerminal(session, container.current);
     container.current.appendChild(entry.element);
     const fit = () => { if (entry.element.isConnected) { try { entry.fit.fit(); } catch { /* Detached/hidden terminals fit when shown again. */ } } };
-    const observer = new ResizeObserver(fit);
+    // At most one fit per frame: a drag reports many sizes in one frame, and each fit measures the page.
+    let frame = 0; const later = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; fit(); }); };
+    const observer = new ResizeObserver(later);
     observer.observe(container.current);
     fit();
-    return () => { observer.disconnect(); entry.element.remove(); };
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); entry.element.remove(); };
   // Session identity owns the terminal; configuration/status updates must not recreate it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id]);

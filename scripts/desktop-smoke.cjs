@@ -413,22 +413,19 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'Enable memory for both CLIs', exact: false }).click();
     await page.getByRole('button', { name: 'Install local memory server', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Memory configured for both CLIs.' }).waitFor();
-    // MCP servers and Skills & plugins are both on Settings → Tools (1.65), each reading the configuration as it opens:
-    // a server is disabled from what its panel read, with no Refresh first, although the other panel read after it (each
-    // read used to void the other's handles, so this failed with "Refresh configuration before editing").
+    // Settings → Tools is one grid (option B, 2026-12-12): a tool per row, each agent's own switch in its column. A
+    // server is turned off from what the grid read, with no Refresh first (each read used to void the other's handles).
     await openView(page, 'MCP servers');
-    await page.waitForFunction(() => document.querySelectorAll('.server-card').length === 2);
-    await page.locator('.server-card').first().getByRole('button', { name: 'Disable', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: 'Configuration saved' }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.tools-row [role="switch"]').length >= 2);
+    await page.locator('.tools-row').filter({ has: page.locator('strong', { hasText: /^coding-hub-memory$/ }) }).first().getByRole('switch').first().click();
+    await page.getByRole('status').filter({ hasText: 'Saved: coding-hub-memory off' }).waitFor();
     const inventory = await page.evaluate((directory) => window.codingHub.hub({ action: 'inventory', directory }), projects[0]);
     assert.equal(inventory.ok, true);
     assert.equal(inventory.value.servers.filter((s) => !s.enabled).length, 1);
     await openView(page, 'Skills & plugins');
-    await page.waitForFunction(() => document.querySelectorAll('.extension-row').length >= 2);
-    // By name: rows from the CLIs' own folders (and a developer's ~/.agents skills) come before the project's.
-    // Settings → Tools groups by source (1.67): the project's CLAUDE.md is in This project, its text read when chosen.
-    await page.locator('details[data-origin="claude-project"] .extension-row').filter({ has: page.locator('strong', { hasText: /^CLAUDE\.md$/ }) }).first().click();
-    await page.waitForFunction(() => document.querySelector('.hub-preview pre')?.textContent.includes('coding-hub-memory'));
+    // The project's CLAUDE.md is an Instructions row from This project; its text is read when it is chosen.
+    await page.locator('.tools-row').filter({ has: page.locator('strong', { hasText: /^CLAUDE\.md$/ }) }).filter({ hasText: 'Project' }).first().locator('.tools-name').click();
+    await page.waitForFunction(() => document.querySelector('.tools-details pre')?.textContent.includes('coding-hub-memory'));
     assert.deepEqual(await readFile(path.join(projects[0], '.git/index')), indexBeforeReview);
     await openView(page, 'Help & AI guide');
     await page.getByRole('heading', { name: 'How Trace works', exact: true }).waitFor();

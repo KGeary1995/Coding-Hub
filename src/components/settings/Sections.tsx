@@ -14,7 +14,8 @@ import { HowThisWorks } from '../HowThisWorks';
 import { AccessibilityControls } from '../AccessibilityControls';
 import { AccountsPanel } from '../AccountsPanel';
 import { AutoApplyRules, RulesPanel } from '../RulesPanel';
-import { LocalStorageCard, MemoryPanel, PricingEditor, ToolsPanel } from '../HubPanels';
+import { LocalStorageCard, MemoryPanel, PricingEditor } from '../HubPanels';
+import { ToolsPanel } from '../ToolsPanel';
 import { TracePlugins } from '../TracePlugins';
 import { VSCodeCard } from '../VSCodeCard';
 import { EventHooksCard } from '../EventHooksCard';
@@ -180,9 +181,10 @@ export function SectionContent({ section, page, asked = null }: { section: Setti
   if (section === 'agents') return page?.startsWith('agent:') ? <AgentPage id={page.slice(6)} /> : <AgentsSection />;
   if (section === 'accounts') return <Embedded flat><AccountsPanel /></Embedded>;
   if (section === 'memory') return <MemorySection page={page} asked={asked === 'rules'} />;
-  // What the agents can use comes first, by source (one list, one Project context); then Trace's own plugins, which are
-  // add-ons for Trace, not something the agents load; then VS Code and event hooks.
-  if (section === 'tools') return <><Embedded><ToolsPanel /></Embedded><Embedded><TracePlugins /></Embedded><VSCodeCard />{advanced && <EventHooksCard />}</>;
+  // What each agent loads, as one grid (docs/design/proposals-tools-2026-12, option B). Trace's own plugins, event hooks
+  // and VS Code are add-ons for Trace, not something the agents load: they are in Extend Trace (owner, 2026-12-12).
+  if (section === 'tools') return <Embedded flat><ToolsPanel /></Embedded>;
+  if (section === 'extend') return <><Embedded><TracePlugins /></Embedded><VSCodeCard />{advanced && <EventHooksCard />}</>;
   if (section === 'tasks') return <TasksSection />;
   if (section === 'devices') return <DevicesSection />;
   if (section === 'alerts') return <AlertsSection />;

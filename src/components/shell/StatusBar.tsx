@@ -18,7 +18,8 @@ import { BUILT_IN_ENGINES, type EngineUse } from '../../../shared/engine-use';
 import { useEngineUse } from '../../state/engine-use';
 
 /** Compact token counts for status cells: 812, 48.2k, 1.3M. */
-export const compact = (value: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value).toLowerCase();
+const COMPACT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+export const compact = (value: number) => COMPACT.format(value).toLowerCase();
 
 /**
  * A channel's tile in the workspace's grid, or null where it is not drawn: another project's, behind a maximised one, or
@@ -162,8 +163,13 @@ export function StatusBar() {
     const observer = new ResizeObserver(measure); observer.observe(bar); observer.observe(box); measure();
     return () => observer.disconnect();
   }, []);
-  // The CLIs' logs are read every 15 s, and soon after Trace's own channels report usage.
-  useEffect(() => { void refreshDayUsage(); const timer = setInterval(() => void refreshDayUsage(), 15000); return () => clearInterval(timer); }, []);
+  // The CLIs' logs are read every 15 s while the window shows (each read blocks the host briefly), at once when it shows
+  // again, and soon after Trace's own channels report usage.
+  useEffect(() => {
+    void refreshDayUsage(); const timer = setInterval(() => { if (!document.hidden) void refreshDayUsage(); }, 15000);
+    const shown = () => { if (!document.hidden) void refreshDayUsage(); }; document.addEventListener('visibilitychange', shown);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', shown); };
+  }, []);
   useEffect(() => { const timer = setTimeout(() => void refreshDayUsage(), 2000); return () => clearTimeout(timer); }, [usage]);
   const allProjects = useAllProjects((state) => state.on); const project = statusProject(rootDirectory, allProjects);
   const channels = channelsOf(sessions);
@@ -193,7 +199,7 @@ export function StatusBar() {
         around it (tr-sb-drop), so the chip is drawn inside it and leaves with it. */}
     <span ref={todayBox} className={`tr-sb-cell tr-sb-today tr-sb-drop ${budgetLevel} ${todayGone ? 'gone' : ''}`}>
       <button type="button" className="tr-sb-cell tr-sb-today-button" tabIndex={todayGone ? -1 : undefined} aria-hidden={todayGone || undefined} onClick={() => useWorkspaceStore.getState().setView('usage')}
-        title={`${budgetNote}New tokens today on this computer (input outside the cache, plus output)${today.logs ? `, from the agents' own records, in Trace or not: Claude ${today.logs.claude.toLocaleString()}, Codex ${today.logs.codex.toLocaleString()}${today.logs.gemini ? `, Gemini ${today.logs.gemini.toLocaleString()}` : ''}${today.logs.hermes ? `, Hermes ${today.logs.hermes.toLocaleString()}` : ''}` : ', in Trace channels'}. Click for Usage.`}>
+        title={`${budgetNote}New tokens today ${today.others.length ? 'on all your computers' : 'on this computer'} (input outside the cache, plus output)${today.others.length ? `: this computer ${today.here.toLocaleString()}, ${today.others.map((item) => `${item.machine} ${item.tokens.toLocaleString()}`).join(', ')}. This computer's` : ''}${today.logs ? `${today.others.length ? '' : ','} from the agents' own records, in Trace or not: Claude ${today.logs.claude.toLocaleString()}, Codex ${today.logs.codex.toLocaleString()}${today.logs.gemini ? `, Gemini ${today.logs.gemini.toLocaleString()}` : ''}${today.logs.hermes ? `, Hermes ${today.logs.hermes.toLocaleString()}` : ''}` : `${today.others.length ? '' : ','} in Trace channels`}. Click for Usage.`}>
         <span className="tr-sb-inner"><Coins size={12} aria-hidden="true" />Today <b>{compact(today.tokens)} tok</b></span>{today.cost === null ? null : <span className="tr-sb-cost">{dollars(today.cost)}</span>}
       </button>
     </span>

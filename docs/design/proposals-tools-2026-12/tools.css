@@ -1,0 +1,133 @@
+/* Tools redesign proposals: only what mock.css, a-one-list.css and ab-combined.css do not already draw. Midnight's tokens
+   only: blue for the interface, amber Claude, cyan Codex, periwinkle Gemini CLI, and the state colours. */
+
+/* The section is one card holding the list; on a wide window it keeps the whole width rather than a column. */
+.ab .a-cards > .t-card { column-span: all; }
+.t-card { display: grid; gap: 12px; padding: 12px 16px 16px; }
+
+/* Toolbar: what is shown, a filter, then Check and Add. */
+.t-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.t-scope { display: inline-flex; align-items: center; gap: 8px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.t-scope select { height: 32px; max-width: 280px; }
+.t-filter { flex: 1 1 180px; min-width: 160px; }
+.t-bar-actions { display: flex; gap: 8px; margin-left: auto; }
+
+/* Chips: one kind or one agent at a time; the counts say how much each holds. */
+.t-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.t-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--tr-line-control); background: none; color: var(--tr-fg-muted); font: 500 12px/16px var(--tr-font-ui); }
+.t-chip span { color: var(--tr-fg-dim); font-variant-numeric: tabular-nums; }
+.t-chip:hover { background: var(--tr-hover); color: var(--tr-fg); }
+.t-chip[aria-pressed=true] { background: var(--tr-accent-soft); border-color: transparent; color: var(--tr-accent); }
+.t-chip[aria-pressed=true] span { color: inherit; }
+.t-chip svg.i { width: 12px; height: 12px; }
+.t-chip-agent.c-claude svg { color: var(--tr-ch-claude); } .t-chip-agent.c-codex svg { color: var(--tr-ch-codex); } .t-chip-agent.c-gemini svg { color: var(--tr-ch-gemini); }
+.t-chip-sep { width: 1px; height: 16px; background: var(--tr-line); margin: 0 4px; }
+
+/* The restart bar: what changed since the channels started, and the one action that applies it. */
+.t-restart { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tr-warning) 10%, var(--tr-well)); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); }
+.t-restart > svg.i { color: var(--tr-warning); width: 16px; height: 16px; flex: none; }
+.t-restart b { color: var(--tr-fg-strong); font-weight: 600; }
+.t-restart > span:first-of-type { flex: 1 1 260px; }
+.t-restart-actions { display: flex; gap: 4px; }
+
+/* Add: one field first; what Trace worked out, then for whom and where it is saved. */
+.t-add { display: grid; gap: 8px; padding: 12px; border-radius: var(--tr-r-control); background: var(--tr-well); }
+.t-add textarea { width: 100%; resize: vertical; min-height: 52px; padding: 8px 10px; border-radius: var(--tr-r-control); border: 1px solid var(--tr-line-control); background: var(--tr-card); color: var(--tr-fg-strong); font: 400 13px/20px var(--tr-font-mono); }
+.t-parsed { margin: 0; }
+.t-parsed input { height: 26px; width: 220px; }
+.t-add-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.t-add-row > .s-label { min-width: 88px; }
+.t-check { display: inline-flex; align-items: center; gap: 6px; font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg); }
+.t-check svg.i { width: 14px; height: 14px; }
+.t-check.c-claude svg { color: var(--tr-ch-claude); } .t-check.c-codex svg { color: var(--tr-ch-codex); } .t-check.c-gemini svg { color: var(--tr-ch-gemini); }
+.t-where { display: block; }
+.t-where svg.i { width: 14px; height: 14px; vertical-align: -2px; margin-right: 6px; color: var(--tr-fg-dim); }
+
+/* A: groups by where each tool comes from. The title is a heading; the line says who else gets it. */
+.t-group { display: grid; gap: 4px; }
+.t-group[hidden] { display: none; }
+.t-ghead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 8px 4px 2px; }
+.t-ghead h4 { font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.t-count { font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); font-variant-numeric: tabular-nums; }
+.t-gwhere { font: var(--tr-t-small); color: var(--tr-fg-dim); flex-basis: 100%; }
+@media (min-width: 1100px) { .t-gwhere { flex-basis: auto; margin-left: auto; } }
+.t-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+
+/* A row: kind, name and one line, then the agents it reaches, its state and one switch. */
+.t-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto 68px 112px 32px; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border-radius: var(--tr-r-control); background: var(--tr-well); cursor: default; }
+.t-row:hover { background: var(--tr-hover); }
+.t-row[aria-selected=true] { box-shadow: inset 0 0 0 1px var(--tr-accent); }
+.t-row:focus-visible, .t-grow:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: 1px; }
+.t-row.is-off .t-main strong { color: var(--tr-fg-muted); }
+.t-row[hidden], .t-grow[hidden] { display: none; }
+.t-acct { grid-template-columns: 24px minmax(0, 1fr) auto; }
+.t-kind { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--tr-fg-dim); background: color-mix(in srgb, var(--tr-fg-dim) 10%, transparent); }
+.t-kind svg.i { width: 14px; height: 14px; }
+.t-main { min-width: 0; display: grid; }
+.t-main strong { font: 600 13px/18px var(--tr-font-ui); color: var(--tr-fg-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-main small { font: var(--tr-t-small); color: var(--tr-fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-main small code, .t-dname code, .t-confirm code, .t-where code, .t-add code { font: 400 12px/16px var(--tr-font-mono); color: var(--tr-fg-muted); }
+.t-agents { display: inline-flex; gap: 4px; }
+.t-glyph { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; }
+.t-glyph svg.i { width: 12px; height: 12px; }
+.t-glyph.c-claude { color: var(--tr-ch-claude); background: color-mix(in srgb, var(--tr-ch-claude) 14%, transparent); }
+.t-glyph.c-codex { color: var(--tr-ch-codex); background: color-mix(in srgb, var(--tr-ch-codex) 14%, transparent); }
+.t-glyph.c-gemini { color: var(--tr-ch-gemini); background: color-mix(in srgb, var(--tr-ch-gemini) 14%, transparent); }
+.t-glyph.off { color: var(--tr-fg-dim); background: none; box-shadow: inset 0 0 0 1px var(--tr-line); }
+.word.bad { color: var(--tr-danger); }
+.t-checking::before { animation: t-pulse 1s ease-in-out infinite; }
+@keyframes t-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .t-checking::before { animation: none; } }
+.t-cell-mark, .t-cell-state { justify-self: end; display: inline-flex; }
+.t-row .t-agents { justify-self: end; }
+.t-restart-mark { height: 18px; padding: 0 6px; }
+.t-more { display: inline-flex; align-items: center; gap: 6px; justify-self: start; height: 28px; padding: 0 10px; border: 0; border-radius: var(--tr-r-small); background: none; color: var(--tr-accent); font: 500 12px/16px var(--tr-font-ui); }
+.t-more:hover { background: var(--tr-hover); }
+.t-more svg.i { width: 14px; height: 14px; }
+.t-accounts .t-row { background: none; box-shadow: inset 0 0 0 1px var(--tr-line-faint); }
+
+/* B: the grid, tools down the side and the agents across the top. Each agent's own switch; a dash where it is not set up. */
+.t-grid-wrap { overflow-x: auto; }
+.t-grid { width: 100%; border-collapse: separate; border-spacing: 0 2px; font: 400 13px/20px var(--tr-font-ui); }
+.t-grid thead th { position: sticky; top: 0; z-index: 1; background: var(--tr-card); padding: 4px 10px 8px; text-align: left; font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); white-space: nowrap; }
+.t-grid thead th.t-ehead { text-align: center; width: 92px; }
+.t-ehead svg.i { width: 14px; height: 14px; display: block; margin: 0 auto 2px; }
+.t-ehead.c-claude svg { color: var(--tr-ch-claude); } .t-ehead.c-codex svg { color: var(--tr-ch-codex); } .t-ehead.c-gemini svg { color: var(--tr-ch-gemini); }
+.t-gsec-head th { padding: 14px 4px 4px; text-align: left; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.t-gsec-head svg.i { width: 14px; height: 14px; color: var(--tr-fg-dim); vertical-align: -2px; margin-right: 6px; }
+.t-gsec[hidden] { display: none; }
+.t-grow > * { background: var(--tr-well); padding: 6px 10px; vertical-align: middle; }
+.t-grow > :first-child { border-radius: var(--tr-r-control) 0 0 var(--tr-r-control); }
+.t-grow > :last-child { border-radius: 0 var(--tr-r-control) var(--tr-r-control) 0; }
+.t-grow:hover > * { background: var(--tr-hover); }
+.t-grow[aria-selected=true] > * { box-shadow: inset 0 1px 0 var(--tr-accent), inset 0 -1px 0 var(--tr-accent); }
+.t-grow th { text-align: left; font-weight: inherit; }
+.t-gname { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-width: 0; }
+.t-grid th[scope=row] { max-width: 0; width: 100%; }
+.t-from { white-space: nowrap; }
+.t-cell { text-align: center; }
+.t-none { color: var(--tr-fg-dim); }
+.t-add-agent { border: 0; background: none; color: var(--tr-fg-dim); width: 28px; height: 24px; border-radius: var(--tr-r-small); font: 600 14px/1 var(--tr-font-ui); }
+.t-add-agent:hover { background: var(--tr-hover); color: var(--tr-accent); }
+.t-add-agent svg.i { width: 14px; height: 14px; }
+.t-status { white-space: nowrap; text-align: right; }
+.t-more-row td { padding: 2px 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* The side column, holding one tool: its agents each with a switch, its file, and removal with a way back. */
+.t-dname { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.t-dagents { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; }
+.t-drow { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--tr-r-small); background: var(--tr-well); font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg); }
+.t-dfacts { margin-top: 10px; }
+.t-dfacts code { font: 400 12px/16px var(--tr-font-mono); word-break: break-all; }
+.t-note { font: var(--tr-t-small) !important; color: var(--tr-fg-dim) !important; }
+.t-note.warn { color: var(--tr-warning) !important; }
+.t-confirm { margin-top: 10px; padding: 10px; border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tr-danger) 10%, var(--tr-well)); }
+.t-confirm p { margin: 0 0 8px !important; color: var(--tr-fg) !important; }
+
+/* Extend Trace: an empty state with one way in, then the three ways it opens. */
+.t-empty { padding: 12px 0 8px; }
+.t-choose { margin-top: 4px; }
+
+/* A narrow window (or 150% on a laptop): rows drop the agents' glyphs before they drop the name. */
+@media (max-width: 1000px) { .t-row { grid-template-columns: 24px minmax(0, 1fr) 112px 32px; } .t-row .t-agents, .t-row .t-cell-mark { display: none; } .t-scope select { max-width: 200px; } }

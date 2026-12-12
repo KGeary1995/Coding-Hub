@@ -131,7 +131,8 @@ ${terminalFixture}
     // Restarting the channel on the computer starts the phone's view afresh, and typing reaches the new run.
     await (await tileControl(tile, 'Stop')).click();
     await (await tileControl(tile, 'Restart')).click();
-    await phone.waitForFunction(() => { const text = document.getElementById('output').textContent; return text.includes('READY') && !text.includes('ECHO:y'); });
+    // The drawn rows only: the terminal's screen-reader copy (screenReaderMode) can still hold what the last run printed.
+    await phone.waitForFunction(() => { const text = document.querySelector('#output .xterm-rows')?.textContent ?? ''; return text.includes('READY') && !text.includes('ECHO:y'); });
     // Restarted from the desktop tile, the channel is the desktop's (1.35.2: whoever last used a channel leads), until the
     // phone uses it: sending a message below takes it again.
     for (let i = 0; i < 50 && (await width()) <= 60; i++) await new Promise((resolve) => setTimeout(resolve, 100));

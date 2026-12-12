@@ -24,9 +24,18 @@ describe("today's counts", () => {
   it("use the CLIs' logs for the day, unless they are behind Trace's own runs or from another day", () => {
     const logs = { day: '2026-11-02', claude: 1000, codex: 200, cost: 0.5, complete: true };
     expect(dayTotal(logs, { tokens: 900, cost: null }, now)).toMatchObject({ tokens: 1200, cost: 0.5 });
-    expect(dayTotal(logs, { tokens: 1500, cost: null }, now)).toEqual({ tokens: 1500, cost: null, logs: null });
+    expect(dayTotal(logs, { tokens: 1500, cost: null }, now)).toEqual({ tokens: 1500, cost: null, logs: null, here: 1500, others: [] });
     expect(dayTotal({ ...logs, day: '2026-11-01' }, { tokens: 10, cost: null }, now).tokens).toBe(10);
     expect(dayTotal(null, { tokens: 10, cost: null }, now).tokens).toBe(10);
+  });
+  it("add in the other computers' totals for the same day, keeping this computer's apart", () => {
+    const others = [{ machine: 'Desk', tokens: 567_170, cost: 2.5, updatedAt: '2026-11-02T10:00:00.000Z' }, { machine: 'Laptop', tokens: 30, cost: null, updatedAt: '2026-11-02T10:00:00.000Z' }];
+    const logs = { day: '2026-11-02', claude: 100_000, codex: 21_769, cost: 0.5, complete: true, others };
+    expect(dayTotal(logs, { tokens: 0, cost: null }, now)).toMatchObject({ tokens: 688_969, cost: 3, here: 121_769, others });
+    // This computer unpriced: the others' cost still shows; Trace's own runs ahead of the logs still count here.
+    expect(dayTotal({ ...logs, cost: null }, { tokens: 200_000, cost: null }, now)).toMatchObject({ tokens: 767_200, cost: 2.5, here: 200_000, logs: null });
+    // Another day's answer (from before midnight) adds nobody.
+    expect(dayTotal({ ...logs, day: '2026-11-01' }, { tokens: 10, cost: null }, now)).toMatchObject({ tokens: 10, others: [] });
   });
 });
 

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { Check, ChevronDown, CircleAlert, RefreshCw, TerminalSquare } from 'lucide-react';
 import { ENGINE_ICONS } from './tile/engine-icons';
 import { useWorkspaceStore } from '../state/workspace-store';
@@ -6,7 +7,7 @@ import { BUILT_IN_ENGINES } from '../../shared/engine-use';
 import { useEngineUse } from '../state/engine-use';
 
 export function EngineHealth({ detailed = false }: { detailed?: boolean }) {
-  const { engines, discovering, discoveryError, sessions } = useWorkspaceStore(); const use = useEngineUse();
+  const { engines, discovering, discoveryError, sessions } = useWorkspaceStore(useShallow((s) => ({ engines: s.engines, discovering: s.discovering, discoveryError: s.discoveryError, sessions: s.sessions }))); const use = useEngineUse();
   const active = sessions.filter((session) => session.status === 'running').length;
   return <section className={`ui-card engine-health ${detailed ? 'detailed' : ''}`} aria-label="Local CLI health">
     <div className="ui-card-head"><TerminalSquare aria-hidden="true" /><h3>Local engines</h3><span className={`ui-badge dot ${active ? 'success' : 'neutral'}`}>{active} running</span><div className="ui-card-actions"><button className="button secondary small" onClick={() => useWorkspaceStore.getState().setView('accounts')}>Connect accounts</button><button className="icon-button small" aria-label="Refresh CLI detection" title="Refresh installed CLI detection" disabled={discovering || !window.codingHub} onClick={() => void refreshEngines()}><RefreshCw size={14} className={discovering ? 'spin' : ''} /></button></div></div>

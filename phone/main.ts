@@ -3,10 +3,9 @@ import '../src/fonts/fonts.css';
 import '@xterm/xterm/css/xterm.css';
 import '../src/tokens.css';
 import './phone.css';
-import { mountChat, receiveChat, receiveReplay } from './chat';
 import { ENGINE_ICON, iconSvg, mountScreen } from './screens';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
+import type { Terminal } from '@xterm/xterm';
+import type { FitAddon } from '@xterm/addon-fit';
 import { measureLikeTheCLIs } from '../shared/terminal-width';
 import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME } from '../src/runtime/terminal-theme';
 import { unlockKeys, type KeyStroke } from '../src/runtime/screen-channel';
@@ -19,6 +18,11 @@ import { addChannel, changeChannel, channelSettings, chat, control, meOn, whoAmI
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { dictationSupported, startDictation, withSpoken } from '../src/runtime/dictation';
+
+/** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
+const moreContrast = matchMedia('(prefers-contrast: more)');
+const followContrast = () => { document.documentElement.dataset.contrast = moreContrast.matches ? 'high' : 'normal'; };
+followContrast(); moreContrast.addEventListener('change', followContrast);
 
 /** Keys a CLI prompt usually needs, which a phone keyboard does not offer. */
 /** In three rows, all in view without scrolling and each key at least 44 px wide: the named keys, the arrows, the usual answers. */
@@ -50,6 +54,16 @@ const app = document.getElementById('app')!;
  */
 { const view = window.visualViewport; if (view) { const set = () => document.documentElement.style.setProperty('--seen-height', `${Math.round(view.height)}px`); view.addEventListener('resize', set); set(); } }
 let channels: RemoteChannel[] = []; let current: string | null = null; let run: string | null = null;
+/**
+ * xterm and the chat view load when a channel first needs them, not before the channel list (the bundle was one 683 kB
+ * file: audit P2), and are fetched in the background once the list is shown (preloadChannels), so a channel still opens at once.
+ */
+type ChatModule = typeof import('./chat'); type XtermModule = { Terminal: typeof import('@xterm/xterm').Terminal; FitAddon: typeof import('@xterm/addon-fit').FitAddon };
+let chatModule: ChatModule | null = null; let xtermModule: XtermModule | null = null;
+const loadChat = () => import('./chat').then((module) => { chatModule = module; return module; });
+const loadXterm = () => Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]).then(([xterm, fit]) => { xtermModule = { Terminal: xterm.Terminal, FitAddon: fit.FitAddon }; return xtermModule; });
+let preloaded = false;
+function preloadChannels() { if (preloaded) return; preloaded = true; setTimeout(() => { void loadXterm().catch(() => {}); void loadChat().catch(() => {}); }, 2000); }
 let stop: (() => void) | null = null; let terminal: Terminal | null = null; let fit: FitAddon | null = null; let connected = false;
 /** The other computer the phone is talking to directly while this app's own computer is off, if any. */
 let via: string | null = null;
@@ -174,9 +188,12 @@ function showPair(error = '') {
   leaveScreen(); stop?.(); stop = null; disposeTerminal(); current = null;
   const code = location.hash.startsWith(PAIRING_PREFIX) ? decoded(location.hash.slice(PAIRING_PREFIX.length)) : '';
   const agent = navigator.userAgent; const name = /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) ? 'iPad' : /Android/.test(agent) ? 'Android phone' : 'Phone';
-  const codeInput = h('input', { id: 'code', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true });
+  const codeInput = h('input', { id: 'code', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true, aria: { describedby: 'pair-error' } });
   const nameInput = h('input', { id: 'name', value: name, maxLength: 60 });
-  const message = h('p', { className: 'error', aria: { role: 'alert' } }, error);
+  const message = h('p', { id: 'pair-error', className: 'error', aria: { role: 'alert' } }, error);
+  // The code field is marked wrong while an error stands, and says which (WCAG 3.3.1).
+  const failed = (text: string) => { message.textContent = text; if (text) codeInput.setAttribute('aria-invalid', 'true'); else codeInput.removeAttribute('aria-invalid'); };
+  failed(error);
   const form = h('form', { className: 'pair' },
     mark(true),
     h('div', { className: 'pair-card' },
@@ -185,9 +202,9 @@ function showPair(error = '') {
       h('label', {}, 'Pairing code', codeInput), h('label', {}, 'Name for this phone', nameInput),
       h('button', { className: 'primary', type: 'submit' }, 'Pair'), message));
   form.onsubmit = async (event) => {
-    event.preventDefault(); message.textContent = '';
+    event.preventDefault(); failed('');
     try { await pair(codeInput.value.trim(), nameInput.value.trim()); history.replaceState(null, '', '/'); showList(); }
-    catch (e) { message.textContent = (e as Error).message; }
+    catch (e) { failed((e as Error).message); }
   };
   app.replaceChildren(form);
 }
@@ -234,7 +251,7 @@ function showPreview(channel: RemoteChannel) {
   const picture = h('img', { className: 'preview-picture', alt: `The app at ${previewLabel(channel.preview ?? '')}`, hidden: true });
   const problem = h('p', { className: 'error', hidden: true, aria: { role: 'alert' } });
   let timer: ReturnType<typeof setTimeout> | null = null; let open = true;
-  const close = () => { open = false; if (timer) clearTimeout(timer); sheet.remove(); };
+  let close = () => {};
   const take = async () => {
     if (timer) { clearTimeout(timer); timer = null; } if (!open) return;
     if (document.visibilityState === 'visible') try {
@@ -246,9 +263,9 @@ function showPreview(channel: RemoteChannel) {
     timer = setTimeout(() => void take(), 2000);
   };
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'App preview' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, 'App preview'), status, h('button', { className: 'icon small', type: 'button', onclick: () => { status.textContent = 'Taking a picture…'; void take(); } }, 'Reload'), h('button', { className: 'icon small', type: 'button', onclick: close }, 'Done')),
+    h('div', { className: 'copy-bar' }, h('strong', {}, 'App preview'), status, h('button', { className: 'icon small', type: 'button', onclick: () => { status.textContent = 'Taking a picture…'; void take(); } }, 'Reload'), h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')),
     h('p', { className: 'dim' }, 'A picture of the app on the computer. It updates by itself.'), problem, h('div', { className: 'preview-frame' }, picture));
-  document.body.append(sheet); void take();
+  close = openSheet(sheet, () => { open = false; if (timer) clearTimeout(timer); }); void take();
 }
 /** Start, Stop and Restart for a channel on this computer, when this phone may start and stop agents. */
 function channelControls(channel: RemoteChannel): Node[] {
@@ -278,10 +295,10 @@ const PERMISSION_NOTE = { ask: 'The agent asks before edits and commands.', edit
  */
 async function showSettings(channel: RemoteChannel) {
   const status = h('span', { className: 'dim', aria: { live: 'polite' } }, 'Reading…'); const body = h('form', { className: 'settings-form' });
-  const close = () => sheet.remove();
+  let close = () => {};
   const sheet = h('div', { className: 'copy-sheet settings-sheet', aria: { role: 'dialog', modal: 'true', label: 'Channel settings' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} settings`), status, h('button', { className: 'icon small', type: 'button', onclick: close }, 'Done')), body);
-  document.body.append(sheet);
+    h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} settings`), status, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), body);
+  close = openSheet(sheet);
   try {
     const now = await channelSettings(channel.sessionId); status.textContent = '';
     const name = h('input', { value: now.title, maxLength: 100, autocomplete: 'off', aria: { label: 'Channel name' } });
@@ -398,6 +415,7 @@ let inner = false;
 function enterInner() { if (!inner) { inner = true; history.pushState({ trace: 'inner' }, ''); } }
 window.addEventListener('popstate', () => { if (inner) { inner = false; showList(); } });
 function showList() {
+  preloadChannels();
   if (inner) { inner = false; if (history.state?.trace === 'inner') history.back(); }
   leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
   if (reloadWhenIdle()) return;
@@ -621,6 +639,15 @@ function fitText() {
 }
 
 function showChannel(sessionId: string) {
+  // What this channel draws with, loaded first: shown again once it is here, if it is still the channel asked for.
+  const wanted = channels.find((item) => item.sessionId === sessionId); const isChat = Boolean(wanted?.chat && wanted.engine !== 'shell');
+  if (isChat ? !chatModule : !xtermModule) {
+    // The channel shown before is left now, as below: once `current` names this one, the second pass would not leave it.
+    enterInner(); leaveScreen(); if (current !== sessionId) leaveChannel(); disposeTerminal(); closeChat(); shownChat = null; current = sessionId;
+    app.replaceChildren(h('p', { className: 'dim', aria: { role: 'status' } }, 'Opening…'));
+    void (isChat ? loadChat() : loadXterm()).then(() => { if (current === sessionId) showChannel(sessionId); }, () => { if (current === sessionId) app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, 'This channel could not be opened. Check the connection, then try again.')); });
+    return;
+  }
   enterInner(); leaveScreen();
   if (current !== sessionId) leaveChannel();
   current = sessionId; run = null; holding = true; granted = false; freshScreen = true; disposeTerminal();
@@ -635,9 +662,9 @@ function showChannel(sessionId: string) {
     const container = h('main', { className: 'chat-host' });
     // Where Start, Stop and Restart say why they failed: a chat has no send-error line of its own here.
     app.replaceChildren(header(showList, h('span', { className: 'title', id: 'channel-title' }), controlsBox(channel)), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
-    unmountChat = mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
+    unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
-      follow: (id) => follow(id, (event) => { if (event.type === 'chat') receiveChat(event.data); else if (event.type === 'chat-replay') receiveReplay(event.data); }, () => {}, () => {}) });
+      follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}) });
     renderChannel(); listen(sessionId);
     return;
   }
@@ -673,9 +700,10 @@ function showChannel(sessionId: string) {
   const selected = h('div', { className: 'select-bar', hidden: true, aria: { role: 'toolbar', label: 'Selected text' } });
   const computerSize = h('p', { id: 'computer-size', className: 'dim computer-size', hidden: true, aria: { role: 'status' } }, 'Shown at the computer’s size, where it was last used. Touch the screen to bring it to this phone.');
   app.replaceChildren(header(showList, title, switcherButton(), ...(channel ? [controlsBox(channel)] : [])), h('main', { className: 'channel-view', onpointerdown: useChannel }, waiting, computerSize, output, selected, problem, sendingLine, extra, tools, keys, form));
-  terminal = new Terminal({ cols: channel?.cols ?? 80, rows: channel?.rows ?? 24, fontFamily: TERMINAL_FONT, fontSize: textSize, lineHeight: 1.2, scrollback: 3000, cursorBlink: false, allowProposedApi: true,
+  // Always readable by VoiceOver or TalkBack: a phone shows one terminal at a time, so the accessibility tree costs little (audit P1).
+  terminal = new xtermModule!.Terminal({ cols: channel?.cols ?? 80, rows: channel?.rows ?? 24, fontFamily: TERMINAL_FONT, fontSize: textSize, lineHeight: 1.2, scrollback: 3000, screenReaderMode: true, cursorBlink: false, allowProposedApi: true,
     theme: { ...TERMINAL_THEME, cursor: channel ? ENGINE_CURSOR[channel.engine] : TERMINAL_THEME.cursor } });
-  measureLikeTheCLIs(terminal); fit = new FitAddon(); terminal.loadAddon(fit);
+  measureLikeTheCLIs(terminal); fit = new xtermModule!.FitAddon(); terminal.loadAddon(fit);
   terminal.open(output);
   // The terminal only shows the channel. Typed straight into it, a phone keyboard's autocorrect and predictions rewrite
   // words as they are typed and every rewrite reaches the CLI, garbling the text; so tapping the terminal opens the
@@ -795,15 +823,15 @@ function showCopy() {
   const text = lines.join('\n');
   const body = h('pre', { className: 'copy-text', tabIndex: 0 }, text || '(Nothing to copy yet.)');
   const status = h('span', { className: 'dim', aria: { live: 'polite' } });
-  const close = () => sheet.remove();
+  let close = () => {};
   const copyAll = h('button', { className: 'primary', type: 'button', onclick: async () => {
     try { await navigator.clipboard.writeText(text); status.textContent = 'Copied.'; }
     catch { const range = document.createRange(); range.selectNodeContents(body); const selection = getSelection(); selection?.removeAllRanges(); selection?.addRange(range); status.textContent = 'Selected: use Copy from the menu.'; }
   } }, 'Copy all');
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'Copy text' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, 'Copy text'), status, copyAll, h('button', { className: 'icon small', type: 'button', onclick: close }, 'Done')),
+    h('div', { className: 'copy-bar' }, h('strong', {}, 'Copy text'), status, copyAll, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')),
     h('p', { className: 'dim' }, 'Press and hold to select part of it, or copy it all.'), body);
-  document.body.append(sheet); body.scrollTop = body.scrollHeight;
+  close = openSheet(sheet); body.scrollTop = body.scrollHeight;
 }
 
 /**
@@ -814,8 +842,8 @@ async function showConversation(sessionId: string) {
   const status = h('span', { className: 'dim', aria: { live: 'polite' } }, 'Reading…');
   const body = h('div', { className: 'copy-text conversation', tabIndex: 0 });
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'Conversation' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, 'Conversation'), status, h('button', { className: 'icon small', type: 'button', onclick: () => sheet.remove() }, 'Done')), body);
-  document.body.append(sheet);
+    h('div', { className: 'copy-bar' }, h('strong', {}, 'Conversation'), status, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), body);
+  const close = openSheet(sheet);
   try {
     const { transcript } = await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript };
     if (!transcript?.messages.length) { status.textContent = ''; body.append(h('p', { className: 'dim' }, 'No saved conversation yet. It appears once the agent has answered in this channel.')); return; }
@@ -892,8 +920,9 @@ function micButton(field: HTMLInputElement, sessionId: string) {
 let sending = 0;
 
 function onEvent(event: StreamEvent) {
-  if (event.type === 'chat') { receiveChat(event.data); return; }
-  if (event.type === 'chat-replay') { receiveReplay(event.data); return; }
+  // A chat's events come only while its view (and so the chat module) is shown.
+  if (event.type === 'chat') { chatModule?.receiveChat(event.data); return; }
+  if (event.type === 'chat-replay') { chatModule?.receiveReplay(event.data); return; }
   if (event.type === 'me') { me = event.data; renderList(); if (current) showChannel(current); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
@@ -969,15 +998,30 @@ function updateSwitcher() {
   button.replaceChildren('☰', ...(waiting ? [h('span', { className: 'count waiting', aria: { label: `${waiting} need you` } }, String(waiting))] : []));
   button.setAttribute('aria-label', waiting ? `Switch channel, ${waiting} need you` : 'Switch channel');
 }
+/**
+ * Opens a sheet as the dialog it says it is: focus moves into it (its title, so a screen reader starts there), Escape
+ * closes it, and closing puts focus back on what opened it (WCAG 2.4.3; before, focus stayed outside an aria-modal sheet
+ * and fell to the page when it closed). `onClose` runs once, however it is closed. Returns the sheet's close.
+ */
+function openSheet(sheet: HTMLElement, onClose?: () => void): () => void {
+  const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; sheet.remove(); onClose?.(); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
+  sheet.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); close(); } });
+  document.body.append(sheet);
+  const title = sheet.querySelector<HTMLElement>('strong') ?? sheet.querySelector<HTMLElement>('button, input, select, textarea, [tabindex]');
+  if (title) { if (!title.matches('button, input, select, textarea, [tabindex]')) title.tabIndex = -1; title.focus({ preventScroll: true }); }
+  return close;
+}
 function showSwitcher() {
   document.getElementById('switch-sheet')?.remove();
-  const close = () => sheet.remove();
+  let close = () => {};
   const rows = switcherOrder(channels).map((item) => h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, onclick: () => { close(); if (item.sessionId !== current) showChannel(item.sessionId); } },
     h('span', { className: 'chip', dataset: { engine: item.engine } }, `CH${item.channel}`), h('span', { className: 'switch-name' }, item.title), badge(item)));
-  const sheet = h('div', { id: 'switch-sheet', className: 'switch-sheet', aria: { role: 'dialog', label: 'Switch channel' } },
-    h('div', { className: 'switch-panel' }, h('div', { className: 'switch-head' }, h('strong', {}, 'Channels'), h('button', { type: 'button', onclick: close }, 'Close')), ...rows));
+  const sheet = h('div', { id: 'switch-sheet', className: 'switch-sheet', aria: { role: 'dialog', modal: 'true', label: 'Switch channel' } },
+    h('div', { className: 'switch-panel' }, h('div', { className: 'switch-head' }, h('strong', {}, 'Channels'), h('button', { type: 'button', onclick: () => close() }, 'Close')), ...rows));
   sheet.addEventListener('click', (event) => { if (event.target === sheet) close(); });
-  document.body.append(sheet);
+  close = openSheet(sheet);
 }
 
 /** Opens the channel an alert was for: now if the phone knows it, otherwise once the next channel list includes it. */

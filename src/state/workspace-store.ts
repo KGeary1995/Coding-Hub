@@ -84,6 +84,15 @@ export function channelsFullNote(sessions: Session[]) {
 }
 
 /** The channels the person sees, laid out as the host lays out a migrated workspace (one copy of the rule). */
+/** A tile and its neighbour in reading order (top to bottom, then left to right) trade places and sizes; the same array when there is none. */
+export function moveTileIn(tiles: GridTile[], id: string, step: -1 | 1): GridTile[] {
+  const order = [...tiles].sort((a, b) => a.y - b.y || a.x - b.x); const at = order.findIndex((tile) => tile.sessionId === id); const other = order[at + step];
+  if (at < 0 || !other) return tiles; const self = order[at];
+  const place = (tile: GridTile) => ({ x: tile.x, y: tile.y, w: tile.w, h: tile.h });
+  return tiles.map((tile) => tile.sessionId === self.sessionId ? { ...tile, ...place(other) } : tile.sessionId === other.sessionId ? { ...tile, ...place(self) } : tile);
+}
+/** The place of a channel's tile in reading order and how many tiles there are, for Move earlier and Move later. */
+export function tilePlace(tiles: GridTile[], id: string) { const order = [...tiles].sort((a, b) => a.y - b.y || a.x - b.x); return { at: order.findIndex((tile) => tile.sessionId === id), count: order.length }; }
 export function arrangeTiles(all: Session[], mode: LayoutMode): GridTile[] {
   return arrangeChannels(channelsOf(all).map((session) => session.id), mode);
 }
@@ -175,6 +184,8 @@ interface WorkspaceState {
   resetCodexConfig: (id: string) => void;
   updateBinding: (id: string, binding: WorkspaceBinding) => void;
   setTiles: (tiles: GridTile[]) => void;
+  /** Swaps a tile's place with the one before or after it in reading order: dragging, for the keyboard (WCAG 2.1.1). */
+  moveTile: (id: string, step: -1 | 1) => void;
   arrange: (mode: LayoutMode) => void;
   toggleFocus: (id: string) => void;
   /** A turn ended in a channel the person is not looking at: it shows Done until they do (`seen`). */
@@ -309,6 +320,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     sessions: state.sessions.map((session) => session.id === id && session.status !== 'running' && session.status !== 'starting' ? { ...session, binding, error: null, runningCwd: null, status: session.status === 'error' ? 'idle' as const : session.status } : session),
   })),
   setTiles: (tiles) => set({ tiles }),
+  moveTile: (id, step) => set((state) => { const tiles = moveTileIn(state.tiles, id, step); return tiles === state.tiles ? {} : { tiles }; }),
   arrange: (layoutMode) => set((state) => ({ layoutMode, tiles: arrangeTiles(state.sessions, layoutMode) })),
   toggleFocus: (id) => set((state) => ({ focusedSessionId: state.focusedSessionId === id ? null : id })),
   markDone: (id) => set((state) => state.sessions.some((session) => session.id === id && session.status === 'running' && !session.unseen) ? { sessions: state.sessions.map((session) => session.id === id ? { ...session, unseen: true } : session) } : state),

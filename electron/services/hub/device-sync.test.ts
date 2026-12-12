@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_PREFERENCES, type HubPreferences, type UsageRecord } from '../../../shared/hub';
+import { DEFAULT_PREFERENCES, type DayUsage, type HubPreferences, type UsageRecord } from '../../../shared/hub';
 import type { ProjectTemplate } from '../../../shared/productivity';
 import { DeviceSync, githubRepository, SYNC_FOLDER } from './device-sync';
 import { execFileSync } from 'node:child_process';
@@ -258,6 +258,26 @@ describe('device sync', () => {
     const marked = JSON.parse(fs.readFileSync(own, 'utf8')); marked.updatedAt = '2026-01-01T00:00:00.000Z'; fs.writeFileSync(own, JSON.stringify(marked));
     const written = fs.readFileSync(own, 'utf8'); fs.rmSync(path.join(root, 'device-sync.json'));
     expect(sync.sync(true).error).toBeNull(); expect(fs.readFileSync(own, 'utf8')).toBe(written);
+  });
+  it('shares each computer’s total for the day, at most once a minute, only once its logs are read, and only for the same day', () => {
+    const drive = temporary(); const desk = computer(drive, 'desk'); const mac = computer(drive, 'mac');
+    let totals: DayUsage = { day: '2026-12-12', claude: 500_000, codex: 67_170, cost: 2.5, complete: false }; desk.sync.dayTotals = () => totals;
+    const own = path.join(drive, SYNC_FOLDER, 'usage', desk.sync.machine.id + '.days.json');
+    // A long day still being read is not published: the others would see too little.
+    desk.sync.sync(true); expect(fs.existsSync(own)).toBe(false);
+    totals = { ...totals, complete: true }; desk.sync.sync(true);
+    expect(JSON.parse(fs.readFileSync(own, 'utf8')).value).toEqual({ day: '2026-12-12', tokens: 567_170, cost: 2.5 });
+    mac.sync.sync(); expect(mac.sync.otherDays('2026-12-12')).toEqual([{ machine: 'desk', tokens: 567_170, cost: 2.5, updatedAt: expect.any(String) }]);
+    // Another day (one computer past midnight), or sync turned off: not counted. An older Trace's usage list skips the file.
+    expect(mac.sync.otherDays('2026-12-13')).toEqual([]); expect(mac.sync.otherUsage()).toEqual([]);
+    mac.preferences = { ...mac.preferences, syncDevices: false }; expect(mac.sync.otherDays('2026-12-12')).toEqual([]); mac.preferences = { ...mac.preferences, syncDevices: true };
+    // Growing: a plain tick within the minute writes nothing; after it, or for Sync now, the new total goes out.
+    totals = { ...totals, claude: 600_000 }; desk.sync.sync(); expect(JSON.parse(fs.readFileSync(own, 'utf8')).value.tokens).toBe(567_170);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    try { desk.sync.sync(); expect(JSON.parse(fs.readFileSync(own, 'utf8')).value.tokens).toBe(667_170); } finally { clock.mockRestore(); }
+    // An unreadable file from another computer is skipped, not an error; a removed one is forgotten.
+    fs.writeFileSync(own, '{'); mac.sync.sync(); expect(mac.sync.otherDays('2026-12-12')).toHaveLength(1);
+    fs.rmSync(own); mac.sync.sync(); expect(mac.sync.otherDays('2026-12-12')).toEqual([]);
   });
   it('reads another computer’s usage records that carry fields a newer version added', () => {
     const drive = temporary(); const a = computer(drive, 'desk'); const b = computer(drive, 'laptop', [record('run-b')]); b.sync.sync();

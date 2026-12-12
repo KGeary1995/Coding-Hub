@@ -18,12 +18,14 @@ describe('a section opened by an old view name', () => {
     expect(shown.match(/Apply shared rules automatically when a channel starts/g)).toHaveLength(2 /* its label and its row's name */);
     expect(shown.match(/>Shared rules</g)).toHaveLength(1);
   });
-  // Settings → Tools: what the agents can use, by source, comes first, with one Project context and Add server; Trace's
-  // own plugins after it (docs/bots.md, section 15.4).
-  it('puts what the agents can use first, with one Project context and Add server, then Trace plugins', () => {
-    const html = renderToStaticMarkup(<SectionContent section="tools" page={null} />);
-    expect(html.indexOf('What your agents can use')).toBeGreaterThan(-1); expect(html.indexOf('What your agents can use')).toBeLessThan(html.indexOf('Trace plugins'));
-    expect(html.match(/Project context/g)).toHaveLength(1); expect(html).toContain('Add server');
+  // Settings → Tools is only what the agents load (one grid, Add, no Project context paragraph); Trace's own plugins,
+  // VS Code and event hooks are in Extend Trace (owner, 2026-12-12).
+  it('shows what the agents get on Tools, and Trace plugins and VS Code on Extend Trace', () => {
+    const tools = renderToStaticMarkup(<SectionContent section="tools" page={null} />);
+    expect(tools).toContain('aria-label="What your agents get"'); expect(tools).toContain('Filter tools'); expect(tools).toContain('>Add<');
+    expect(tools).not.toContain('Trace plugins'); expect(tools).not.toContain('Project context');
+    const extend = renderToStaticMarkup(<SectionContent section="extend" page={null} />);
+    expect(extend).toContain('Trace plugins'); expect(extend).toContain('VS Code');
   });
 });
 

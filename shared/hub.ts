@@ -2,6 +2,10 @@ import type { ChatEngine, CLIEngine, MCPConfig, LocalExtension } from './types';
 
 /** `notes`: lines about groups that are not items (connectors that live on claude.ai or in ChatGPT: shared/tool-sources.ts). */
 export interface ConfigInventory { servers: MCPConfig[]; extensions: (LocalExtension & { preview: string; enabled: boolean | null })[]; warnings: string[]; notes?: import('./tool-sources').ToolNote[] }
+/** One server as an agent reported it at Check: ok (it connected), failed, signin, pending (a project server not approved yet), off, configured (the CLI does not check), unknown. `text`: its status and reason, never its command. */
+export interface ToolHealth { state: 'ok' | 'failed' | 'signin' | 'pending' | 'off' | 'configured' | 'unknown'; text: string }
+/** Check's answer: each agent asked, with its servers by name, or why it could not be asked. */
+export interface ToolCheck { checkedAt: string; engines: Partial<Record<import('./types').CLIEngine, { state: 'checked' | 'unavailable'; message?: string; servers: Record<string, ToolHealth> }>> }
 export type HubRequest =
   | { action: 'rules-read'; directories: string[] }
   /** `approve`: saved by the person on the Shared rules page, which also approves rules synced from another computer. */
@@ -16,6 +20,8 @@ export type HubRequest =
   | { action: 'remove-server'; id: string }
   | { action: 'add-server'; directory: string | null; engine: CLIEngine; scope: 'user' | 'project'; name: string; command: string; args: string[]; envNames: string[]; url?: string }
   | { action: 'toggle-extension'; id: string; enabled: boolean }
+  /** Settings → Tools' Check: asks the CLIs about their servers (electron/services/hub/tool-check.ts); answered by executeAsync. */
+  | { action: 'tools-check'; directory: string | null }
   | { action: 'drive-conflicts'; project: string }
   | { action: 'drive-resolve'; project: string; id: string; localHash: string; remoteHash: string }
   | { action: 'memory-list'; project: string }
@@ -111,7 +117,7 @@ export interface MemoryEntry { engine: CLIEngine; file: string; key: string | nu
 export interface MemoryProject { key: string; notes: number; latest: string }
 /** A project another computer opened: its folder's name, its GitHub owner/repository, and that computer's name. */
 export interface SyncedProject { name: string; repository: string; machine: string }
-export type HubResponse = SyncedProject[] | Pick<PublishedCatalog, 'asOf' | 'claudeModels'> | import('./commit-refs').CommitStatus | MemoryProject[] | MemoryEntry[] | string[] | MemoryConflict[] | SharedRules | ConfigInventory | MemoryNote[] | MemoryNote | UsageRecord[] | HubPreferences | DriveStatus | DeviceSyncStatus | string | { uploaded: number; downloaded: number } | null;
+export type HubResponse = SyncedProject[] | Pick<PublishedCatalog, 'asOf' | 'claudeModels'> | import('./commit-refs').CommitStatus | MemoryProject[] | MemoryEntry[] | string[] | MemoryConflict[] | SharedRules | ConfigInventory | ToolCheck | MemoryNote[] | MemoryNote | UsageRecord[] | HubPreferences | DriveStatus | DeviceSyncStatus | string | { uploaded: number; downloaded: number } | null;
 /** The most projects whose opening time is kept, and the most removed from the Projects page's list. */
 export const MAX_OPENED_AT = 50; export const MAX_HIDDEN_PROJECTS = 100;
 export const DEFAULT_DRIVE_FOLDER ='1X057crI-PHRV3ie1tl5btF4bUbuhxzwM';
@@ -130,7 +136,13 @@ export const localDay = (date: Date) => `${date.getFullYear()}-${String(date.get
 export const newTokens = (usage: Pick<UsageRecord, 'engine' | 'input' | 'cached' | 'output'> & { cacheWrite?: number }) => freshInput(usage) + usage.output;
 /** Today's new tokens on this computer from the CLIs' own logs, in Trace or not; `complete` is false while a long day is still being read. */
 /** `gemini`: from 1.28, read from Gemini CLI's own conversation files (absent from an older Trace). `hermes`: Hermes Agent's, from its state.db (docs/hermes.md). */
-export interface DayUsage { day: string; claude: number; codex: number; gemini?: number; hermes?: number; cost: number | null; complete: boolean }
+export interface DayUsage { day: string; claude: number; codex: number; gemini?: number; hermes?: number; cost: number | null; complete: boolean;
+  /** The other computers' totals for the same day, from what each published to the sync folder (DeviceSync.otherDays; after 1.70.3). */
+  others?: DayElsewhere[] }
+/** Another computer's new tokens and cost on a day, as it counts its own (DayUsage totals), published through device sync. */
+export interface DayElsewhere { machine: string; tokens: number; cost: number | null; updatedAt: string }
+/** The other computers' tokens and cost added up: cost null only when none of them has one. */
+export const elsewhereTotal = (others: readonly Pick<DayElsewhere, 'tokens' | 'cost'>[] = []) => ({ tokens: others.reduce((sum, item) => sum + item.tokens, 0), cost: others.reduce<number | null>((sum, item) => item.cost === null ? sum : (sum ?? 0) + item.cost, null) });
 /** How many local days of the CLIs' logs are kept: the Usage screen's longest window and the one before it. */
 export const LOG_DAYS = 60;
 /** One engine's usage on one day from the CLIs' logs; `input` is input outside the cache. */

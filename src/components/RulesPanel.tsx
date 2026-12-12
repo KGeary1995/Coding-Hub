@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { HelpTip } from './HelpTip';
 import { useEffect, useState } from 'react';
 import { ProjectValidation } from './ProjectValidation';
@@ -31,7 +32,7 @@ export function AutoApplyRules() {
   return <PrefSwitch field="autoApplyRules" label="Apply shared rules automatically when a channel starts" hint="A project without your current rules gets them in its CLAUDE.md and AGENTS.md as its channel starts, and Trace tells you." applies="New channels use this." help="Off: a channel in a project without the current rules does not start until you press Apply shared rules. Either way, Trace never changes a file that Shared rules would refuse to change (a link in the path, a damaged rules section, a file over 1 MiB): that channel still asks you." />;
 }
 export function RulesPanel() {
-  const { rootDirectory, sessions } = useWorkspaceStore();
+  const { rootDirectory, sessions } = useWorkspaceStore(useShallow((s) => ({ rootDirectory: s.rootDirectory, sessions: s.sessions })));
   const workspaceDirectories = [...new Set([rootDirectory, ...sessions.map((s) => channelDirectory(s, rootDirectory))].filter((d): d is string => !!d))];
   const [snapshot, setSnapshot] = useState<SharedRules | null>(null);
   const [content, setContent] = useState('');

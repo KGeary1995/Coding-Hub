@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useState } from 'react';
 import { Bot, CircleAlert, Cpu, Folder, FolderOpen, FolderPlus, Github, History, type LucideIcon } from 'lucide-react';
 import type { AccountConnection } from '../../../shared/accounts';
@@ -15,7 +16,7 @@ const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolea
 
 /** True until a project (or a channel's own folder) is chosen, unless the person skipped setup. */
 export function useProjectSetup() {
-  const { rootDirectory, sessions } = useWorkspaceStore();
+  const { rootDirectory, sessions } = useWorkspaceStore(useShallow((s) => ({ rootDirectory: s.rootDirectory, sessions: s.sessions })));
   const [skipped, setSkipped] = useState(() => { try { return localStorage.getItem(SETUP_KEY) === 'true'; } catch { return false; } });
   const hasProject = Boolean(rootDirectory || sessions.some((session) => session.binding.mode === 'independent' && absolute(session.binding.cwd)));
   const skip = () => { setSkipped(true); try { localStorage.setItem(SETUP_KEY, 'true'); } catch { /* This window still skips. */ } };
@@ -45,7 +46,7 @@ const ENGINE_MARKS: Record<AccountConnection['provider'], { icon: LucideIcon; to
 
 /** Workspace with no project: a centred welcome with the ways in, then recent folders and what is installed. */
 export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
-  const { setView } = useWorkspaceStore();
+  const { setView } = useWorkspaceStore(useShallow((s) => ({ setView: s.setView })));
   /** null while loading; the browser preview has no history, so it starts empty. */
   const [recent, setRecent] = useState<{ directory: string; at: string }[] | null>(() => window.codingHub ? null : []);
   const [engines, setEngines] = useState<AccountConnection[] | null>(null);

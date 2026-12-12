@@ -3,7 +3,7 @@ const SearchPage = lazy(() => import('./WorkflowCenter').then((module) => ({ def
 import { useWorkspaceStore } from '../state/workspace-store';
 // Screens load when first opened, keeping the window's start-up bundle to the workspace itself. Once the window has
 // settled they are fetched in the background (preloadScreens), so opening one is still instant.
-const screens = [() => import('./TasksPanel'), () => import('./VerificationPanel'), () => import('./CoachingPanel'),() => import('./ProjectsPanel'), () => import('./settings/SettingsArea'), () => import('./HelpPanel'), () => import('./HubPanels'), () => import('./screens/UsageScreen'), () => import('./WorkflowCenter'), () => import('./BotsPanel')];
+const screens = [() => import('./screens/LinkedComputerView'), () => import('./SessionHistory'), () => import('./RepositoryPanel'), () => import('./WorkspaceExplorer'), () => import('./TasksPanel'), () => import('./VerificationPanel'), () => import('./CoachingPanel'),() => import('./ProjectsPanel'), () => import('./settings/SettingsArea'), () => import('./HelpPanel'), () => import('./HubPanels'), () => import('./screens/UsageScreen'), () => import('./WorkflowCenter'), () => import('./BotsPanel')];
 export function preloadScreens() { for (const load of screens) void load().catch(() => {}); }
 const TasksPanel = lazy(() => import('./TasksPanel').then((module) => ({ default: module.TasksPanel })));
 const VerificationPanel = lazy(() => import('./VerificationPanel').then((module) => ({ default: module.VerificationPanel })));

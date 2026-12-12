@@ -215,7 +215,8 @@
 .app-preview-note p { margin: 0; }
 p.app-preview-note { flex-direction: row; }
 .app-preview-error { flex: none; margin: 0; padding: 8px 16px; border-top: 1px solid var(--tr-line-faint); }
-@media (max-width: 1180px) { .workspace-explorer { position: absolute; z-index: 4; inset: 0 auto 0 0; box-shadow: var(--tr-shadow-overlay); } }
+/* The shell's width, not the viewport's: CSS zoom (Interface scale) moves it with the room really there. */
+@container shell (max-width: 1180px) { .workspace-explorer { position: absolute; z-index: 4; inset: 0 auto 0 0; box-shadow: var(--tr-shadow-overlay); } }
 
 /* Worktrees: the controls in a tile's settings (src/tile.css lays them out there) and the list in Settings. */
 .worktree-controls { display: grid; gap: 8px; }

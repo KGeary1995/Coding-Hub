@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { createElement, useEffect, useState, type DragEvent } from 'react';
 import { ClipboardList, FolderOpen, GitBranch, GitPullRequest, Inbox, Plus, Send, CircleAlert, CircleCheck } from 'lucide-react';
 import { MenuButton } from './shell/MenuButton';
@@ -58,8 +59,8 @@ function TaskEverything({ task, channel, changed, check }: { task: Task; channel
 }
 
 export function TasksPanel() {
-  const { sessions, rootDirectory } = useWorkspaceStore(); const use = useEngineUse();
-  const { tasks, watch, draftFor, error } = useTaskStore();
+  const { sessions, rootDirectory } = useWorkspaceStore(useShallow((s) => ({ sessions: s.sessions, rootDirectory: s.rootDirectory }))); const use = useEngineUse();
+  const { tasks, watch, draftFor, error } = useTaskStore(useShallow((s) => ({ tasks: s.tasks, watch: s.watch, draftFor: s.draftFor, error: s.error })));
   // The form outlives the page (useDraft): opening another page or view and coming back keeps what was written.
   const [form, setForm] = useDraft('tasks:form', EMPTY_FORM); const [open, setOpen] = useDraft('tasks:open', false); const [busy, setBusy] = useState(false); const [note, setNote] = useState('');
   /** A new worktree whose dependencies are installing (Start in worktree), and a setup that failed: its channel started anyway. */

@@ -106,7 +106,7 @@
 
 /* Help: a 240 px topic list beside the topic, whose text keeps a readable measure. */
 .help-search { display: flex; align-items: center; gap: 8px; min-height: 40px; margin-bottom: 12px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-dim); }
-.help-search:focus-within { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); }
+.help-search:focus-within { border-color: var(--tr-accent); outline: var(--tr-focus); }
 .help-search > svg { flex: none; width: 16px; height: 16px; }
 .help-search > small { flex: none; color: var(--tr-fg-dim); font-variant-numeric: tabular-nums; }
 [data-contrast="high"] .help-search { border-color: var(--tr-fg-dim); }
@@ -119,7 +119,7 @@
 .help-workbench { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
 /* Help is read: its lines stop at 72ch, so a page wider than 1200 px only widened the empty side of the article's card. */
 .help-panel { max-width: 1200px; }
-.help-topics { position: sticky; top: 16px; max-height: calc(100vh - 140px); overflow-y: auto; }
+.help-topics { position: sticky; top: 16px; max-height: calc(100dvh / var(--display-scale, 1) - 140px); overflow-y: auto; }
 .help-topics .ui-row-main { gap: 0; }
 /* The list scrolls; its rows keep their height rather than shrink to fit it. */
 .help-topics > * { flex: none; }

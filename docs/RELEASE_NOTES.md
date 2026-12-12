@@ -1,5 +1,18 @@
 ## What's new
 
+1.71.0 redesigns Settings → Tools, counts every computer in Today and the budget, and makes Trace easier to use with a keyboard or screen reader.
+
+- **Settings → Tools, redesigned.** One grid lists every MCP server and plugin, with a column for each agent (Claude Code, Codex, Gemini CLI) showing whether it loads it. **Check** asks Claude Code and Codex whether each server actually connects or needs a sign-in. Gemini CLI's servers and plugins are listed and can be switched on and off. **Add** checks the name and what you paste before writing anything, and adds to your own settings, not the project's shared file.
+- **Extend Trace.** Trace plugins, VS Code and event hooks move to their own section, **Settings → Extend Trace**.
+- **Today counts every computer.** The status bar's Today total and the phone add in your other computers' usage for the day (from sync); the tooltip lists each one. The daily budget warning and the budget alert use the same total, so they agree.
+- **Updating another computer finishes on its own.** An update started from another computer or the phone now installs silently on Windows and starts Trace again, instead of stopping at the installer's Finish button.
+- **Screen readers.** Terminal channels can be read by a screen reader: on by itself when the computer reports one, or with **Settings → Appearance and keyboard → Screen reader support in terminals**. A chat reply that's still coming in isn't read out again at every word. Channels and Settings have headings to jump between.
+- **Keyboard.** Move a channel earlier or later from its menu, or with **Alt+Shift+Left/Right**, as well as by dragging. **F6** in a terminal or chat moves to that channel's buttons (Tab in a terminal still goes to the CLI). Focus is easier to see in fields and the command menu.
+- **Contrast.** Higher contrast now follows your computer's contrast setting until you choose it yourself, and makes more dividers visible. In Windows high-contrast mode, channels' status edges and the usage meters are drawn again. The phone follows the phone's contrast setting.
+- **Window size.** Trace opens at a size that fits the screen it's on, and its smallest size fits a 1280×720 screen at 150%.
+- **Phone.** Its panels take focus and close with Escape; the terminal and chat load only when you open one, so the app starts faster. Round Table menus and the remove-image button are easier to tap.
+- **Fixes.** The Changes page's Ship steps are circles again (they were stretched into ovals). Resizing a terminal is smoother. Interface scale no longer cuts off panels sized to the window. Trace does less work in the background while you're not looking at it.
+
 1.70.3 makes removing an added agent easy to find.
 
 - **Remove agent, labelled.** Every added agent (such as Hermes) now has a **Remove agent** button at the top of its page and on its card in **Settings → Agents**, with a question before it removes anything. Before, the only way was a small unlabelled trash icon at the bottom of the agent's page. Claude Code, Codex and Gemini can't be removed (turn them off instead). A chat of a removed agent finishes what it's doing, then can't start again, and says why.

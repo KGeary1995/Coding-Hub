@@ -19,9 +19,14 @@ function windowsBuild(): number | null {
   try { const build = Number(process.getSystemVersion().split('.')[2]); return Number.isInteger(build) && build > 0 ? build : null; } catch { return null; }
 }
 
+/** The OS's screen reader as the host last said (it says so after each page load and on every change): kept here, as the page's own listeners may start after the first word. */
+let screenReader = false; const screenReaderListeners = new Set<(on: boolean) => void>();
+ipcRenderer.on('coding-hub:screen-reader', (_event, on: unknown) => { screenReader = on === true; for (const listener of screenReaderListeners) listener(screenReader); });
+
 // Sandbox preloads cannot require project modules; keep the allowlisted channel literal here.
 const host: CodingHubHost = {
   windowsBuild: windowsBuild(),
+  onScreenReader: (listener) => { screenReaderListeners.add(listener); listener(screenReader); return () => { screenReaderListeners.delete(listener); }; },
   workbench: (request) => ipcRenderer.invoke('coding-hub:workbench', request),
   coaching: (request) => ipcRenderer.invoke('coding-hub:coaching', request),
   designs: (request) => ipcRenderer.invoke('coding-hub:designs', request),

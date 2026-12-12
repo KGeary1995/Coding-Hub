@@ -1,6 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
-import { LinkedComputerView } from './components/screens/LinkedComputerView';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { useAccessibility } from './components/AccessibilityControls';
 import { EmptyWorkspace, useProjectSetup } from './components/workspace/EmptyWorkspace';
@@ -9,9 +8,12 @@ import { FeaturePanel, preloadScreens } from './components/FeaturePanel';
 import { useWorkspaceStore } from './state/workspace-store';
 import { restoreLayout, useNativeHost } from './runtime/use-native-host';
 import { useViewShortcuts } from './runtime/view-shortcuts';
-import { SessionHistory } from './components/SessionHistory';
-import { RepositoryPanel } from './components/RepositoryPanel';
-import { WorkspaceExplorer } from './components/WorkspaceExplorer';
+// Views a step from the workspace load when first opened, as FeaturePanel's screens do, and are fetched in the background
+// once the window settles (preloadScreens): the start-up bundle was 926 kB with them (audit P2).
+const LinkedComputerView = lazy(() => import('./components/screens/LinkedComputerView').then((module) => ({ default: module.LinkedComputerView })));
+const SessionHistory = lazy(() => import('./components/SessionHistory').then((module) => ({ default: module.SessionHistory })));
+const RepositoryPanel = lazy(() => import('./components/RepositoryPanel').then((module) => ({ default: module.RepositoryPanel })));
+const WorkspaceExplorer = lazy(() => import('./components/WorkspaceExplorer').then((module) => ({ default: module.WorkspaceExplorer })));
 import { AppPreviewPanel } from './components/AppPreviewPanel';
 import { Topbar } from './components/shell/Topbar';
 import { StatusBar } from './components/shell/StatusBar';
@@ -25,7 +27,7 @@ function WorkspaceView({ explorer, onCloseExplorer }: { explorer: boolean; onClo
   if (needsProject) return <EmptyWorkspace onSkip={skip} />;
   return <section className="workspace-page">
     <div className="workspace-canvas">
-      {explorer && <WorkspaceExplorer onClose={onCloseExplorer} />}
+      {explorer && <Suspense fallback={null}><WorkspaceExplorer onClose={onCloseExplorer} /></Suspense>}
       <SessionGrid />
       <AppPreviewPanel />
     </div>
@@ -58,9 +60,9 @@ export function App() {
         <ErrorBoundary label="This view" resetKey={activeView}>
         {!persistenceReady ? <div className="history-empty">Restoring local workspace…</div>
           : activeView === 'workspace' ? <WorkspaceView explorer={explorer} onCloseExplorer={() => setExplorer(false)} />
-          : activeView === 'computer' ? <LinkedComputerView />
-          : activeView === 'history' ? <SessionHistory />
-            : activeView === 'files' || activeView === 'diff' ? <RepositoryPanel mode={activeView} />
+          : activeView === 'computer' ? <Suspense fallback={<div className="history-empty">Loading…</div>}><LinkedComputerView /></Suspense>
+          : activeView === 'history' ? <Suspense fallback={<div className="history-empty">Loading…</div>}><SessionHistory /></Suspense>
+            : activeView === 'files' || activeView === 'diff' ? <Suspense fallback={<div className="history-empty">Loading…</div>}><RepositoryPanel mode={activeView} /></Suspense>
               : <FeaturePanel />}
         </ErrorBoundary>
       </main>

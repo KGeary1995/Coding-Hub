@@ -8,14 +8,14 @@ import { budgetAlerts } from '../../shared/productivity';
 import { SETUP_NOTE_LABEL } from '../../shared/project-tools';
 import { peekCoachingPrompt, takeCoachingPrompt } from '../runtime/coaching';
 import { memo, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { Folder, FolderOpen, GripVertical, OctagonPause, CircleAlert, TriangleAlert, LoaderCircle, Play, Square, Ellipsis, RotateCcw, Settings2, Copy, Maximize2, Minimize2, MessagesSquare, X, ClipboardList, ChevronDown, Undo2, AppWindow, Info } from 'lucide-react';
+import { Folder, FolderOpen, GripVertical, OctagonPause, CircleAlert, TriangleAlert, LoaderCircle, Play, Square, Ellipsis, RotateCcw, Settings2, Copy, Maximize2, Minimize2, MessagesSquare, X, ClipboardList, ChevronDown, Undo2, AppWindow, Info, ArrowLeft, ArrowRight } from 'lucide-react';
 import { accountLabel, useAccountStore, refreshClaudeProfiles } from '../state/account-store';
 import type { CLIEngine, Session } from '../../shared/types';
 import { engineOffered, engineOffNote } from '../../shared/engine-use';
 import { hermesTerminalNote, isHermesConfig } from '../../shared/hermes';
 import { useEngineUse } from '../state/engine-use';
 import { freshInput, type UsageRecord } from '../../shared/hub';
-import { channelsOf, hiddenSeats, useWorkspaceStore } from '../state/workspace-store';
+import { channelsOf, hiddenSeats, tilePlace, useWorkspaceStore } from '../state/workspace-store';
 import { WorktreeControls } from './WorktreeControls';
 import { EngineControls } from './EngineControls';
 import { TerminalViewport } from './TerminalViewport';
@@ -124,6 +124,8 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   // A Round Table's hidden seat waiting on an approval holds this tile: its card is in this thread.
   const seatWaiting = useWorkspaceStore((s) => hiddenSeats(s.sessions, session.id).some((seat) => seat.status === 'running' && seat.attention));
   // Counts, not the list: a change to another channel then does not draw this tile again.
+  // Its place among the tiles, for Move earlier and Move later (only the two numbers: a drag elsewhere does not re-render every tile).
+  const placeAt = useWorkspaceStore((s) => tilePlace(s.tiles, session.id).at); const placeCount = useWorkspaceStore((s) => s.tiles.length);
   const sessionCount = useWorkspaceStore((s) => s.sessions.length); const channelCount = useWorkspaceStore((s) => channelsOf(s.sessions).length);
   const state = session.status === 'running' && seatWaiting ? 'waiting' as const : channelState(session, usage); const meta = CHANNEL_STATES[state];
   // Near its limit: what Trace is doing about the handoff, or (where it cannot ask) the person's button to write one. A
@@ -189,7 +191,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           <EngineAvatar engine={engine} agentId={agentId} title={engineName} />
           {/* The engine's name stays in the badge for screen readers; the avatar shows it. */}
           <span className="tr-ch-badge" title={engineName}>CH{channel}<span className="tr-ch-engine">{engineName}</span></span>
-          <strong className="tr-tile-name" title={topic ? `${name}: ${topic}` : name}>{name}</strong>
+          {/* A heading, so a screen reader can move from channel to channel. */}<h2 className="tr-tile-name" title={topic ? `${name}: ${topic}` : name}>{name}</h2>
           {topic && <span className="tr-tile-topic" title={topic}>{topic}</span>}
           <span className="tr-spacer" />
           {scope('head')}
@@ -212,6 +214,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           {tasked && <button className="tr-detail-button" title="Give this channel a task" aria-label={`Give channel ${channel} a task`} onClick={() => newTaskFor(session.id)}><ClipboardList size={13} className="tr-detail-icon" /><span className="tr-detail-label">Task</span></button>}
           {!shell && undoUnavailable && <button className="tr-detail-button" aria-disabled="true" title={undoUnavailable} aria-label={`Undo last turn is unavailable: ${undoUnavailable}`}><Undo2 size={13} className="tr-detail-icon" /><span className="tr-detail-label">Undo last turn</span></button>}
           {!switchedOff && <button className="tr-detail-button" title="Duplicate" aria-label={`Duplicate channel ${channel}`} disabled={sessionCount >= MAX_CHANNELS} onClick={() => addSession(engine, session.id)}><Copy size={13} className="tr-detail-icon" /><span className="tr-detail-label">Duplicate</span></button>}
+          {!focusedSessionId && placeCount > 1 && <><button className="tr-detail-button icon" title="Move earlier (Alt+Shift+Left)" aria-label={`Move channel ${channel} earlier`} disabled={placeAt <= 0} onClick={() => useWorkspaceStore.getState().moveTile(session.id, -1)}><ArrowLeft size={13} /></button><button className="tr-detail-button icon" title="Move later (Alt+Shift+Right)" aria-label={`Move channel ${channel} later`} disabled={placeAt < 0 || placeAt >= placeCount - 1} onClick={() => useWorkspaceStore.getState().moveTile(session.id, 1)}><ArrowRight size={13} /></button></>}
           <button className="tr-detail-button" title={focusedSessionId ? 'Restore grid' : 'Maximize'} aria-label={focusedSessionId ? 'Restore grid' : `Isolate channel ${channel}`} onClick={() => toggleFocus(session.id)}>{focusedSessionId ? <Minimize2 size={13} className="tr-detail-icon" /> : <Maximize2 size={13} className="tr-detail-icon" />}<span className="tr-detail-label">{focusedSessionId ? 'Restore' : 'Maximize'}</span></button>
           {confirmClose
             ? <ConfirmStep question={`Stop ${engineName} and close channel ${channel}?`} action="Stop and close" busy={stopping} onConfirm={() => { setConfirmClose(false); void close(); }} onCancel={() => setConfirmClose(false)} />

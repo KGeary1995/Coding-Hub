@@ -3,10 +3,10 @@
    thread it shows is drawn here, field focus included. */
 
 /* A pasted image, enlarged (desktop chat): an overlay. */
-.pasted-viewer { max-width: min(92vw, 1600px); max-height: 92vh; padding: 0; overflow: hidden; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
+.pasted-viewer { max-width: min(calc(92vw / var(--display-scale, 1)), 1600px); max-height: calc(92dvh / var(--display-scale, 1)); padding: 0; overflow: hidden; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
 .pasted-viewer::backdrop { background: var(--tr-scrim); }
 .pasted-viewer header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 4px 16px; border-bottom: 1px solid var(--tr-line); font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
-.pasted-viewer img { display: block; max-width: min(92vw, 1600px); max-height: calc(92vh - 38px); object-fit: contain; background: var(--tr-term); }
+.pasted-viewer img { display: block; max-width: min(calc(92vw / var(--display-scale, 1)), 1600px); max-height: calc(92dvh / var(--display-scale, 1) - 38px); object-fit: contain; background: var(--tr-term); }
 
 /* ---------- The thread ---------- */
 /* A conversation is read, not a terminal: it stands on the card's own lower surface inside the well's frame, as a
@@ -145,6 +145,7 @@
 .chat-attachments li { position: relative; flex-shrink: 0; }
 .chat-attachments img { display: block; height: 56px; max-width: 110px; object-fit: cover; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); }
 .chat-attachments button { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--tr-line-strong); border-radius: 50%; background: var(--tr-surface); color: var(--tr-fg-muted); }
+.chat-attachments button::after { content: ""; position: absolute; inset: -6px; } /* a 32 px area to hit (WCAG 2.5.8), as on the phone */
 .chat-input-row { display: flex; align-items: flex-end; gap: 8px; }
 /* The models after @Hermes- (MentionModels.tsx): a short list above the box, the chosen one marked. */
 .chat-mention-models { margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); font: 400 13px/20px var(--tr-font-mono); }
@@ -187,7 +188,7 @@
 .chat-input-row textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 /* A long hint stays on one line in a narrow tile: wrapped, it made the empty box grow and show a scroll bar. */
 .chat-input-row textarea:placeholder-shown { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.chat-input-row :is(textarea, select):focus { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); outline-offset: 0; }
+.chat-input-row :is(textarea, select):focus { border-color: var(--tr-accent); outline: var(--tr-focus); outline-offset: 0; }
 /* The composer's buttons: secondary icon buttons; Send is the one primary; Stop is the danger form. */
 .chat-icon { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-hover); color: var(--tr-fg); }
 .chat-icon:hover:not(:disabled) { border-color: var(--tr-line-strong); background: var(--tr-raised); color: var(--tr-fg-strong); }
@@ -280,7 +281,8 @@
 .table-findings ol { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 4px; }
 .table-findings small, .chain-challenges small { display: block; color: var(--tr-fg-dim); }
 .table-findings .finding-open strong { color: var(--tr-st-limit); }
-.table-findings .finding-verified { opacity: .7; }
+/* Settled findings recede by colour, not opacity, which took their small text under 4.5:1. */
+.table-findings .finding-verified, .table-findings .finding-verified :is(strong, small) { color: var(--tr-fg-faint); }
 .table-findings code { font-size: 11px; }
 /* A hierarchy Round Table: its steps (the current one is active, in the accent), and its seats' models. */
 .chain-steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; font: 500 12px/16px var(--tr-font-ui); }
@@ -330,9 +332,9 @@
 [data-contrast="high"] :is(.chat-tool, .chat-code-block, .chat-code-head, .chain-steps li) { border-color: var(--tr-line-strong); }
 
 /* The Round Table setup panel (TableSetup.tsx): a modal over the window, the preset and the seats, then Start or Apply. */
-.table-setup { width: min(720px, 94vw); max-height: 90vh; padding: 0; overflow: hidden; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
+.table-setup { width: min(720px, calc(94vw / var(--display-scale, 1))); max-height: calc(90dvh / var(--display-scale, 1)); padding: 0; overflow: hidden; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
 .table-setup::backdrop { background: var(--tr-scrim); }
-.table-setup > form { display: flex; flex-direction: column; max-height: 90vh; }
+.table-setup > form { display: flex; flex-direction: column; max-height: calc(90dvh / var(--display-scale, 1)); }
 .table-setup header, .table-setup footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 16px; }
 .table-setup header { justify-content: space-between; border-bottom: 1px solid var(--tr-line); }
 .table-setup h2 { margin: 0; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
@@ -357,4 +359,4 @@
 .table-setup-rounds select { align-self: flex-start; min-width: 80px; }
 .table-setup-presets { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--tr-line); }
 .table-setup-presets .ui-field { max-width: 360px; }
-@media (max-width: 520px) { .table-setup { width: 100vw; max-width: 100vw; max-height: 100vh; border-radius: 0; } .table-setup > form { max-height: 100vh; } }
+@media (max-width: 520px) { .table-setup { width: calc(100vw / var(--display-scale, 1)); max-width: calc(100vw / var(--display-scale, 1)); max-height: calc(100dvh / var(--display-scale, 1)); border-radius: 0; } .table-setup > form { max-height: calc(100dvh / var(--display-scale, 1)); } }

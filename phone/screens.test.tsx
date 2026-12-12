@@ -44,7 +44,7 @@ describe('Find a setting on the phone', () => {
     expect(found('cleanup')).toContain('<button type="button" class="setting-result"><strong>Clean up finished work by itself</strong><span class="meta">Tasks and checks</span></button>');
   });
   it('shows a computer-only setting with where it is changed, never as a button and never hidden', () => {
-    for (const [query, name, where] of [['backup', 'Local backup and recovery', 'Settings → Backup and data'], ['pair', 'Phone access', 'Settings → Phone and computers'], ['hooks', 'Event hooks', 'Settings → Tools'], ['drive folder', 'Local Drive folder', 'Settings → Phone and computers'], ['updates', 'Application updates', 'Settings → Updates and support'], ['advanced', 'Show advanced tools', 'Settings → Appearance and keyboard']]) {
+    for (const [query, name, where] of [['backup', 'Local backup and recovery', 'Settings → Backup and data'], ['pair', 'Phone access', 'Settings → Phone and computers'], ['hooks', 'Event hooks', 'Settings → Extend Trace'], ['drive folder', 'Local Drive folder', 'Settings → Phone and computers'], ['updates', 'Application updates', 'Settings → Updates and support'], ['advanced', 'Show advanced tools', 'Settings → Appearance and keyboard']]) {
       const markup = found(query);
       expect(markup, query).toContain(`<div class="setting-result"><strong>${name}</strong><span class="meta">Change this on your computer: ${where}</span></div>`);
       expect(markup, query).not.toContain(`<button type="button" class="setting-result"><strong>${name}`);

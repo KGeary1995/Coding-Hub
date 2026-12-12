@@ -138,7 +138,8 @@ function useClearPlace() {
       const under = share(next.under); const room = share(next.room);
       setPlace((current) => current.raised === next.raised && current.under === under && current.room === room ? current : { raised: next.raised, under, room });
     };
-    // One measure a frame at most. After the focus has left, it is on the page for a moment before the next element takes it.
+    // One measure a frame at most, also for focus and window resizes (every click into a terminal moves the focus). After
+    // the focus has left, it is on the page for a moment before the next element takes it.
     const later = () => { frame ||= requestAnimationFrame(() => { frame = 0; measure(); }); }; again.current = later;
     // A notice that comes or goes changes the height, and so what the corner covers.
     const observer = new ResizeObserver(later); if (column.current) observer.observe(column.current);
@@ -147,8 +148,8 @@ function useClearPlace() {
     // A grid scrolls where its tiles do not fit (rows, a small window), which brings a message row under the notices
     // with nothing resized. Only the grids: a terminal's own scrolling fires far more often and moves no tile.
     const scrolled = (event: Event) => { if (event.target instanceof Element && event.target.matches(GRIDS)) later(); };
-    document.addEventListener('focusin', measure); document.addEventListener('focusout', later); window.addEventListener('resize', measure); document.addEventListener('scroll', scrolled, { capture: true, passive: true });
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); for (const stop of stores) stop(); document.removeEventListener('focusin', measure); document.removeEventListener('focusout', later); window.removeEventListener('resize', measure); document.removeEventListener('scroll', scrolled, { capture: true }); };
+    document.addEventListener('focusin', later); document.addEventListener('focusout', later); window.addEventListener('resize', later); document.addEventListener('scroll', scrolled, { capture: true, passive: true });
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); for (const stop of stores) stop(); document.removeEventListener('focusin', later); document.removeEventListener('focusout', later); window.removeEventListener('resize', later); document.removeEventListener('scroll', scrolled, { capture: true }); };
   }, []);
   // Raised, they have moved: how far down they may reach is measured from where they now stand.
   useEffect(() => { if (place.raised) again.current(); }, [place.raised, place.under]);

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type FocusEvent as ReactFocusEvent } from 'react';
-import { Bell, BookOpen, Bot, Check, ChevronDown, CircleUserRound, Database, Info, ListChecks, MessagesSquare, Plug, Power, RefreshCw, Search, Smartphone, Type, type LucideIcon } from 'lucide-react';
+import { Bell, BookOpen, Bot, Check, ChevronDown, CircleUserRound, Database, Info, ListChecks, MessagesSquare, Plug, Power, RefreshCw, Search, Smartphone, Type, Zap, type LucideIcon } from 'lucide-react';
 import { BUILT_IN_ENGINES, ENGINE_TITLE } from '../../../shared/engine-use';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { useAdvanced } from '../../state/simple-mode';
@@ -11,7 +11,7 @@ import { findTools, useToolSearch } from '../../state/tool-search';
 import { savePreferences } from './SettingRows';
 
 /** Each section's mark in the list, and on the menu button that stands for the list in a narrow window. */
-const ICONS: Record<SettingsSectionId, LucideIcon> = { agents: Bot, accounts: CircleUserRound, memory: BookOpen, tools: Plug, tasks: ListChecks, devices: Smartphone, alerts: Bell, discord: MessagesSquare, appearance: Type, starting: Power, about: RefreshCw, data: Database };
+const ICONS: Record<SettingsSectionId, LucideIcon> = { agents: Bot, accounts: CircleUserRound, memory: BookOpen, tools: Plug, extend: Zap, tasks: ListChecks, devices: Smartphone, alerts: Bell, discord: MessagesSquare, appearance: Type, starting: Power, about: RefreshCw, data: Database };
 const sectionOf = (id: SettingsSectionId) => SETTINGS_SECTIONS.find((item) => item.id === id)!;
 /** What the panel beside the section says: the section, or the setting pointed at or focused. */
 type About = { label: string; help: string; applies: string } | null;
@@ -79,6 +79,7 @@ export function SettingsArea() {
     <p className="tr-settings-found" aria-live="polite">{searching ? found.length ? `${found.length} ${found.length === 1 ? 'setting' : 'settings'} in ${counts.size} ${counts.size === 1 ? 'section' : 'sections'}` : 'No setting found' : ''}
       {searching && hidden > 0 && <button type="button" className="quiet-button small" onClick={() => { setFindError(''); void savePreferences({ advancedTools: true }, 'Show advanced tools', 'On').catch((e: Error) => setFindError(e.message)); }}>{hidden} more with advanced tools: show them</button>}</p>{findError && <p className="error-message" role="alert">{findError}</p>}</div>;
   return <div className={`tr-settings${menuOpen ? ' menu-open' : ''}${searching ? ' searching' : ''}`} onKeyDown={(e) => { if (e.key === 'Escape' && menuOpen) { setMenuOpen(false); menu.current?.focus(); } }}>
+    <h1 className="tr-sr-only">Settings</h1>
     <div className="tr-settings-frame">
       <button ref={menu} type="button" className="tr-settings-menu" aria-expanded={menuOpen} aria-controls="settings-sections" onClick={() => setMenuOpen(!menuOpen)}><Icon aria-hidden="true" />{current.title}{agentName && ` › ${agentName}`}<ChevronDown aria-hidden="true" /></button>
       {searchBox}
@@ -102,7 +103,7 @@ export function SettingsArea() {
             <article className="ui-card">{about ? <><p className="tr-aside-title"><Info aria-hidden="true" />About this setting</p><h3>{about.label}</h3><span className="ui-badge accent">{about.applies}</span>{about.help && <p>{about.help}</p>}</>
               : <><p className="tr-aside-title"><Info aria-hidden="true" />About this {agentName ? 'agent' : 'section'}</p><h3>{agentName ?? current.title}</h3><p>{agentName ? 'Its account, what it is doing now, and what it may do. Settings every agent shares are changed once, in the Agents section.' : current.about}</p><p>Every setting here saves as soon as you change it and says Saved beside itself. One that needs Trace to restart says so.</p><p>Point at a setting, or move to it with Tab, to read more about it here.</p></>}</article>
             <article className="ui-card"><p className="tr-aside-title"><Check aria-hidden="true" />Changed while Trace is open</p>
-              {changes.length ? <ul className="tr-changes">{changes.map((change) => <li key={change.id}><span><b>{change.label}</b> · {change.value}</span><button type="button" className="quiet-button small" aria-label={`Undo ${change.label}`} onClick={() => { setUndoError(''); void change.undo().then(() => forgetChange(change.id), (e: Error) => setUndoError(e.message)); }}>Undo</button></li>)}</ul>
+              {changes.length ? <ul className="tr-change-list">{changes.map((change) => <li key={change.id}><span><b>{change.label}</b> · {change.value}</span><button type="button" className="quiet-button small" aria-label={`Undo ${change.label}`} onClick={() => { setUndoError(''); void change.undo().then(() => forgetChange(change.id), (e: Error) => setUndoError(e.message)); }}>Undo</button></li>)}</ul>
                 : <p className="ui-hint">Nothing yet. Every change saves at once; you can undo it here.</p>}{undoError && <p className="error-message" role="alert">{undoError}</p>}</article>
           </aside>
         </div>

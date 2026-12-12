@@ -319,7 +319,9 @@ export const Item = memo(function Item({ item, results, agents, agent, engine, a
         // Only tool calls are drawn as cards: a kind of block this version does not know (a newer linked computer's) is left out.
         // An Agent call's subagent, when its steps came, under its card.
         : block.type === 'tool' ? <Fragment key={block.id ?? index}><ToolCard block={block} result={results[block.id]} />{agents?.[block.id] && <SubagentSteps activity={agents[block.id]} />}</Fragment> : null)}
-    {item.streaming && <div className="chat-streaming"><Markdown text={item.streaming} /></div>}
+    {/* The text still coming is hidden from screen readers: in the thread's live region it was read again at every chunk.
+        They hear "Writing a reply" once, and the reply when it is whole (a block of its own then). */}
+    {item.streaming && <><div className="chat-streaming" aria-hidden="true"><Markdown text={item.streaming} /></div><span className="tr-visually-hidden">Writing a reply…</span></>}
   </div>;
   // Resolved at the click, so the handler (steady, see useSteady) uses the run current then, not at this draw.
   if (item.kind === 'permission') return <Permission item={item} agent={agent} engine={engine} answer={(allow, allowEdits, answers) => answer(item.id)(allow, allowEdits, answers)} />;
