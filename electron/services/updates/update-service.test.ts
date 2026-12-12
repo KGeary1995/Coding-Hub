@@ -24,12 +24,12 @@ function fixture(enabled = true, platform = 'win32') {
 }
 afterEach(() => { vi.useRealTimers(); directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true })); });
 describe('Windows update lifecycle', () => {
-  it('installs when a linked computer asks: checks, downloads, saves without a dialog, then restarts after answering', async () => {
+  it('installs when a linked computer asks: checks, downloads, saves without a dialog, then installs silently (no Finish page to click) and restarts after answering', async () => {
     vi.useFakeTimers(); const { service, updater, prepareRestart, hasSessions } = fixture();
     hasSessions.mockReturnValueOnce(true); await expect(service.remoteInstall()).rejects.toMatchObject({ code: 'ACTIVE_SESSIONS' });
     expect(await service.remoteInstall()).toMatch(/Installing Trace 1\.3\.0 there/);
     expect(updater.checkForUpdates).toHaveBeenCalled(); expect(updater.downloadUpdate).toHaveBeenCalled(); expect(prepareRestart).toHaveBeenCalledWith(true);
-    expect(updater.quitAndInstall).not.toHaveBeenCalled(); vi.advanceTimersByTime(1500); expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled(); vi.advanceTimersByTime(1500); expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
   });
   it('reports a failed restart asked for by a linked computer, rather than staying in "restarting"', async () => {
     vi.useFakeTimers(); const { service, updater, dependencies } = fixture(); updater.quitAndInstall.mockImplementationOnce(() => { throw new Error('Installer missing'); });
@@ -267,7 +267,7 @@ describe('an update another computer asks for (after 1.63.1)', () => {
     expect(await service.remoteUpdate(refusal)).toMatchObject({ state: 'downloading' }); expect(updater.downloadUpdate).toHaveBeenCalledOnce();
     release(); await vi.advanceTimersByTimeAsync(0);
     expect(refusal).toHaveBeenCalledTimes(3); expect(prepareRestart).toHaveBeenCalledWith(true, false); expect(service.status().phase).toBe('installing');
-    await vi.advanceTimersByTimeAsync(1500); expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+    await vi.advanceTimersByTimeAsync(1500); expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
   });
   it('is refused before anything downloads, and says why it was not installed when something started meanwhile', async () => {
     vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();
@@ -320,7 +320,7 @@ describe('an update another computer asks for (after 1.63.1)', () => {
       // A Mac's install on quit turned Squirrel's restart off earlier (and its quit was called off).
       updater.autoRunAppAfterInstall = false;
       expect(await service.remoteUpdate(() => null, false, 'Laptop')).toMatchObject({ state: 'installing' }); await vi.advanceTimersByTimeAsync(1500);
-      expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(false, true); expect(updater.autoRunAppAfterInstall).toBe(true);
+      expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, true); expect(updater.autoRunAppAfterInstall).toBe(true);
       // The Trace that starts on that version starts hidden in the tray, as after Restart, once; not quiet: its channels resume as designed.
       expect(takeUpdateStart(directory, '1.3.0')).toBe('hidden'); expect(startsHiddenAfterUpdate(directory, '1.3.0')).toBe(false);
       vi.useRealTimers();
