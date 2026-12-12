@@ -105,10 +105,11 @@
 .tr-settings-aside h3 { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
 .tr-settings-aside .ui-badge { margin-top: 8px; }
 .tr-settings-aside p:not(.tr-aside-title) { margin: 6px 0 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-muted); }
-.tr-changes { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.tr-changes li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/18px var(--tr-font-ui); color: var(--tr-fg); }
-.tr-changes li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-contrast="high"] .tr-changes li { border: 1px solid var(--tr-line-strong); }
+/* Changed while Trace is open. Not .tr-changes, the Changes page's own class: that name drew these rows over its Ship steps. */
+.tr-change-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.tr-change-list li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/18px var(--tr-font-ui); color: var(--tr-fg); }
+.tr-change-list li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-contrast="high"] .tr-change-list li { border: 1px solid var(--tr-line-strong); }
 
 @container settings (min-width: 1860px) {
   .tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three { display: block; columns: 2; column-gap: 12px; }
@@ -124,7 +125,7 @@
   .tr-settings-page { grid-template-columns: minmax(0, 1fr); }
   .tr-settings-aside { position: static; }
   .tr-settings-aside > :first-child { display: none; }
-  .tr-settings-aside:not(:has(.tr-changes)) { display: none; }
+  .tr-settings-aside:not(:has(.tr-change-list)) { display: none; }
 }
 @container settings (max-width: 999px) {
   .tr-settings-frame { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "menu find" "body body"; }
