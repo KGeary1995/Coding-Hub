@@ -881,7 +881,9 @@ describe('tailscale state', () => {
     const installed = new Set<string>(); const candidates = ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', 'tailscale'];
     expect(tailscaleExecutable((file) => installed.has(file), candidates)).toBe('tailscale');
     installed.add(candidates[0]);
-    expect(tailscaleExecutable((file) => installed.has(file), candidates)).toBe(candidates[0]);
+    expect(tailscaleExecutable((file) => installed.has(file), candidates, undefined)).toBe(candidates[0]);
+    // A test copy's own CLI (CODING_HUB_TAILSCALE) is the only one, even where the app is installed and it is not there yet.
+    expect(tailscaleExecutable((file) => installed.has(file), candidates, '/tmp/test-bin/tailscale')).toBe('/tmp/test-bin/tailscale');
   });
   it('runs Tailscale as a CLI when Trace was opened from the Dock, with no terminal environment', () => {
     expect(tailscaleEnvironment({ PATH: '/usr/bin' })).toEqual({ PATH: '/usr/bin', TERM: 'dumb' });

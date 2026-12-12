@@ -7,9 +7,14 @@ const CANDIDATES = process.platform === 'win32'
   ? [process.env.ProgramFiles && `${process.env.ProgramFiles}\\Tailscale\\tailscale.exe`, 'tailscale.exe']
   : process.platform === 'darwin' ? ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', 'tailscale'] : ['/usr/bin/tailscale', '/usr/local/bin/tailscale', 'tailscale'];
 
-/** The CLI to run, looked up on every call so Tailscale installed while Trace is open is found without a restart. */
-export const tailscaleExecutable = (exists: (file: string) => boolean = fs.existsSync, candidates: (string | undefined)[] = CANDIDATES) =>
-  candidates.find((candidate): candidate is string => Boolean(candidate) && (!candidate!.includes('/') && !candidate!.includes('\\') || exists(candidate!))) ?? 'tailscale';
+/**
+ * The CLI to run, looked up on every call so Tailscale installed while Trace is open is found without a restart.
+ * `CODING_HUB_TAILSCALE`, when set, is the only one: a test copy of Trace gets a path that does not exist, or its fake
+ * (scripts/lib/no-drive.cjs). Without it, the Mac's /Applications/Tailscale.app came before a fake on PATH, and the
+ * phone smoke pointed the person's own Tailscale Serve at the test's port, cutting their computers off (2026-12-12).
+ */
+export const tailscaleExecutable = (exists: (file: string) => boolean = fs.existsSync, candidates: (string | undefined)[] = CANDIDATES, only = process.env.CODING_HUB_TAILSCALE) =>
+  only ? only : candidates.find((candidate): candidate is string => Boolean(candidate) && (!candidate!.includes('/') && !candidate!.includes('\\') || exists(candidate!))) ?? 'tailscale';
 
 /** A failed CLI call: Tailscale's own words (it often writes them to stdout), and whether it was stopped for taking too long. */
 export interface TailscaleError extends Error { code?: string; output?: string; timedOut?: boolean }
