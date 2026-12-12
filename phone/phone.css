@@ -215,6 +215,9 @@ footer { padding: 0 16px 16px; text-align: center; }
 .terminal:not(.xterm) { flex: 1; min-height: 160px; overflow: auto; padding: 4px; border: 1px solid var(--tr-well-line); border-radius: var(--tr-r-tile); background: var(--tr-term); }
 .terminal .xterm-viewport { background: var(--tr-term) !important; }
 .terminal .xterm-screen { -webkit-touch-callout: none; }
+/* The screen reader's copy of the rows (screenReaderMode) sizes each row to its text in a plain monospace font: kept to
+   the terminal's width, so on a narrow phone it does not run past the screen (it is read in full all the same). */
+.terminal .xterm-accessibility-tree > div { max-width: 100%; overflow: hidden; }
 /* The channel's tools, then every key in view: rows whose keys share the width, rather than one row that scrolls sideways.
    A key is a 44 px target both ways (section 6); the rows are short enough that a 320 px phone still fits each. */
 .tools, .keys > div { display: flex; gap: 4px; }

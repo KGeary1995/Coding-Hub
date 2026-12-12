@@ -806,6 +806,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-watch'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-unwatch'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-screen-state'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-screen-clipboard'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-transcript'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-settings'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-change'), id: z.uuid(), change: channelChangeSchema }).strict(),
@@ -985,6 +986,8 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-coach-review') { await linked.coachReview(request.id, request.tip); return null; }
   if (request.action === 'linked-paste-image') { await linked.pasteImage(request.id, request.sessionId, request.runId, request.image); return null; }
   if (request.action === 'linked-screen-state') return linked.screenState(request.id);
+  // Written here, so the text never passes through the page: only whether something was copied goes back.
+  if (request.action === 'linked-screen-clipboard') { const text = await linked.screenClipboard(request.id); if (text) await clipboard.writeText(text); return { copied: Boolean(text) }; }
   if (request.action === 'linked-transcript') return linked.transcript(request.id, request.sessionId);
   if (request.action === 'linked-settings') return linked.settings(request.id, request.sessionId);
   if (request.action === 'linked-change') return linked.changeSettings(request.id, request.change);
@@ -1691,7 +1694,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     transcript: channelTranscript,
     // A phone's Screen reaches this Mac's own Screen Sharing on loopback, or, on Windows, Trace's screen service (when
     // Share this screen is on), signed in with Trace's own key and named as the phone.
-    ...(process.platform === 'darwin' ? { screenTarget: () => ({ host: '127.0.0.1', port: 5900 }) } : {}),
+    ...(process.platform === 'darwin' ? { screenTarget: () => ({ host: '127.0.0.1', port: 5900 }), screenClipboard: () => clipboard.readText() } : {}),
     ...(process.platform === 'win32' ? {
       screenService: () => shareEnabled(storageRoot),
       openScreenService: (viewer: string, display = 0) => { const token = localScreenToken(storageRoot); if (!token) throw new HubError('SCREEN_SERVICE', 'The screen service has not started yet.'); return openTraceScreen('This computer', `http://127.0.0.1:${testServicePort ?? SCREEN_SERVICE_PORT}/`, token, undefined, display, { 'X-Trace-Viewer': viewer }); },

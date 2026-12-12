@@ -274,7 +274,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.match(await page.getByLabel('Channel to send the comments to', { exact: true }).locator('option:checked').textContent(), /^CH1 · /);
     await page.getByRole('button', { name: 'Send to channel', exact: true }).click();
     await page.getByText('Sent the comment to CH1.', { exact: true }).waitFor();
-    await page.waitForFunction(() => { const data = window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join(''); return data.includes('ECHO:Review comments on your changes (one comment, from Changes in Trace):') && data.includes('Use the saved value here.'); });
+    // Compared without escapes or spacing: on Windows, ConPTY wraps a line longer than the channel is wide (a window fitted
+    // to a small screen, 1.71.0), so the echo arrives broken across lines with cursor moves between.
+    await page.waitForFunction(() => {
+      const flat = (text) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, '').replace(/\s+/g, '');
+      const data = flat(window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join(''));
+      return data.includes(flat('ECHO:Review comments on your changes (one comment, from Changes in Trace):')) && data.includes(flat('Use the saved value here.'));
+    });
     assert.equal(await page.locator('.diff-comment').count(), 0, 'sent comments are cleared');
     await page.getByRole('button', { name: 'Staged src/main.ts', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('"staged"'));
