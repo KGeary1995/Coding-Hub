@@ -1,5 +1,10 @@
 ## What's new
 
+1.70.3 makes removing an added agent easy to find.
+
+- **Remove agent, labelled.** Every added agent (such as Hermes) now has a **Remove agent** button at the top of its page and on its card in **Settings → Agents**, with a question before it removes anything. Before, the only way was a small unlabelled trash icon at the bottom of the agent's page. Claude Code, Codex and Gemini can't be removed (turn them off instead). A chat of a removed agent finishes what it's doing, then can't start again, and says why.
+- A long agent name no longer pushes its status badge out of its card.
+
 1.70.2 applies your shared rules by itself when a channel starts, and keeps the Hermes usage meter steady.
 
 - **Shared rules apply themselves.** Starting a channel in a folder that doesn't have your current shared rules no longer stops at **Apply shared rules**: Trace writes them into that folder's `CLAUDE.md` and `AGENTS.md` (the same safe way Apply does), starts the channel, and tells you it did. A folder that already has them is left untouched, so worktrees don't show changes. Turn it off in **Settings → Memory and rules → Apply shared rules automatically when a channel starts**. Trace still asks instead when it can't write safely (a linked file, a broken rules section, an unreadable file).
