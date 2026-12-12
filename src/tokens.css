@@ -32,7 +32,8 @@
   --tr-fg-muted: #b9c6de;      /* secondary body */
   --tr-fg-dim: #94a5c4;        /* labels, descriptions */
   --tr-fg-faint: #8192b4;      /* hints, placeholders: 4.5:1 on card, hover and a selected row */
-  --tr-fg-off: #3a4d73;        /* marks that are not text: idle trace, drag handle */
+  --tr-fg-off: #3a4d73;        /* decoration that is not text and says nothing alone: idle trace, a dot beside its word (2.1:1) */
+  --tr-fg-mark: var(--tr-edge-idle); /* a mark that carries meaning on its own (drag handle, resize handle, a computer away): 3.6:1 on a card, WCAG 1.4.11 */
   --tr-on-light: #06101f;      /* text on a light or engine-coloured fill */
   --tr-on-accent: #ffffff;     /* text on --tr-accent-solid */
   --tr-picture-bg: #ffffff;    /* behind a transparent picture shown at full size (the phone's preview) */
@@ -173,7 +174,7 @@
 /* Higher contrast (Settings > Display): tokens, not single rules, since later stylesheets draw the borders from them.
    Control outlines go from 3.4:1 to 7.3:1 on a card, the frames a flat card and tile go without come back at 5.4:1 on
    the window, and the dimmest marks (idle trace, drag handle, offline computer) become readable text. */
-:root[data-contrast="high"] { --tr-line-control: var(--tr-fg-dim); --tr-tile-border: var(--tr-line-strong); --tr-card-line: var(--tr-line-strong); --tr-well-line: var(--tr-line-strong); --tr-fg-off: var(--tr-fg-faint); }
+:root[data-contrast="high"] { --tr-line-control: var(--tr-fg-dim); --tr-tile-border: var(--tr-line-strong); --tr-card-line: var(--tr-line-strong); --tr-well-line: var(--tr-line-strong); --tr-fg-off: var(--tr-fg-faint); --tr-fg-mark: var(--tr-fg-faint); --tr-line-faint: var(--tr-line); }
 
 body { background: var(--tr-window); color: var(--tr-fg); font: var(--tr-t-body); -webkit-font-smoothing: antialiased; }
 :focus-visible { outline: var(--tr-focus); outline-offset: 2px; }

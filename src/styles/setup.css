@@ -145,7 +145,7 @@
 .plugin-install { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; gap: 8px 12px; margin-top: 12px; }
 .plugin-install label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
 .plugin-install .ui-hint { grid-column: 1 / -1; }
-@media (max-width: 900px) { .plugin-install { grid-template-columns: minmax(0, 1fr) auto; } .plugin-install label:first-child { grid-column: 1 / -1; } }
+@container settings-content (max-width: 600px) { .plugin-install { grid-template-columns: minmax(0, 1fr) auto; } .plugin-install label:first-child { grid-column: 1 / -1; } }
 
 /* Settings → Tools (docs/design/proposals-tools-2026-12, option B): what each agent loads, as a grid. The toolbar, the
    chips, the bar saying what waits for a restart, then tools down the side and the agents across the top. */

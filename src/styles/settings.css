@@ -208,7 +208,9 @@
 .tr-agent-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 4px; }
 .tr-agent-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-width: 0; padding: 14px; border-radius: var(--tr-r-panel); background: var(--tr-well); box-shadow: inset var(--tr-edge) 0 0 var(--edge); }
 .tr-agent-card.off { box-shadow: inset var(--tr-edge) 0 0 var(--tr-edge-idle); }
-.tr-agent-card.off :is(.ui-avatar, .tr-agent-facts) { opacity: .55; }
+/* Off is said by the idle edge and the switch; its facts stay readable (opacity took their labels to 3.1:1, WCAG 1.4.3): only the avatar dims. */
+.tr-agent-card.off .ui-avatar { opacity: .55; }
+.tr-agent-card.off .tr-agent-facts dd { color: var(--tr-fg-dim); }
 .tr-agent-head { display: flex; align-items: center; gap: 12px; }
 .tr-agent-head > div { flex: 1; min-width: 0; }
 .tr-agent-head strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }

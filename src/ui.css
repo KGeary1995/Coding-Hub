@@ -422,4 +422,4 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
 /* ---------- Workspace grid ---------- */
 .session-grid .react-grid-item { transition: none; }
 .react-grid-item.react-grid-placeholder { border: 1px dashed var(--tr-accent); border-radius: var(--tr-r-tile); background: var(--tr-accent); opacity: .12; }
-.react-resizable-handle::after { border-color: var(--tr-fg-off) !important; }
+.react-resizable-handle::after { border-color: var(--tr-fg-mark) !important; }
