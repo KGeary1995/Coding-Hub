@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -795,6 +795,21 @@ describe('phone screen of a Windows computer', () => {
     const { server } = await remote(); (server as unknown as { host: RemoteHost }).host.screenTarget = () => ({ host: '127.0.0.1', port: 5900 });
     await server.setEnabled(true);
     expect((await fetch(base(server) + '/api/phone-screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${await paired(server)}` } })).status).toBe(200);
+  });
+  it('gives a linked computer showing this Mac\'s screen only what is newly copied here, never a phone', async () => {
+    const { server } = await remote(); let copied = 'old secret'; (server as unknown as { host: RemoteHost }).host.screenClipboard = () => copied;
+    await server.setEnabled(true); const linked = await computer(server); const phone = await paired(server);
+    let now = 1_000_000; const clock = vi.spyOn(Date, 'now').mockImplementation(() => now); cleanup.push(() => clock.mockRestore());
+    const ask = async (token: string) => { const response = await fetch(base(server) + '/api/screen-clipboard', { headers: { Authorization: `Bearer ${token}` } }); return { status: response.status, text: (await response.json() as { text?: string | null }).text }; };
+    expect((await ask(phone)).status).toBe(403);
+    // Opening the screen: what was copied before stays here, so the other computer's own clipboard is not replaced.
+    expect(await ask(linked)).toEqual({ status: 200, text: null });
+    now += 1000; expect((await ask(linked)).text).toBeNull();
+    now += 1000; copied = 'copied on the Mac'; expect((await ask(linked)).text).toBe('copied on the Mac');
+    now += 1000; expect((await ask(linked)).text).toBeNull();
+    // Closed for a while, then opened again: it starts afresh, and a copy made meanwhile is not pushed over its clipboard.
+    now += 60_000; copied = 'copied while nobody watched'; expect((await ask(linked)).text).toBeNull();
+    now += 1000; copied = ''; expect((await ask(linked)).text).toBeNull();
   });
   it('says how to turn sharing on when the computer shares no screen', async () => {
     const { server } = await remote(); await server.setEnabled(true);

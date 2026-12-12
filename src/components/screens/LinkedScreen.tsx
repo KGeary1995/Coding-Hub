@@ -20,6 +20,8 @@ const RETRY_DELAYS = [1000, 3000, 6000];
 const RETRY_RESET_MS = 30000;
 /** How often an open screen asks whether that computer is locked, so the note comes and goes with it. */
 const LOCK_CHECK_MS = 5000;
+/** How often a Mac's clipboard is asked for while its screen shows here (Trace's own Windows screen checks as often). */
+export const CLIPBOARD_CHECK_MS = 1000;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * The modifier each side copies and pastes with differs, so one local key stands in for the other's: on Windows (whose
@@ -116,6 +118,15 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
   }, [computer.id, attempt]);
 
   useEffect(() => { if (rfb.current) rfb.current.viewOnly = !control; }, [control]);
+
+  // macOS Screen Sharing sends what is copied on the Mac only to Apple's own viewer: Trace there is asked while its screen
+  // shows here, one ask at a time, and new text lands on this computer's clipboard (main.ts writes it; the page never sees it).
+  useEffect(() => {
+    if (status !== 'connected' || kind !== 'system') return;
+    let asking = false;
+    const timer = setInterval(() => { if (asking) return; asking = true; void workbench({ action: 'linked-screen-clipboard', id: computer.id }).catch(() => {}).finally(() => { asking = false; }); }, CLIPBOARD_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [status, kind, computer.id]);
 
   // A locked Mac sends its screen black to every viewer but Apple's, and a locked Windows computer takes no keys or clicks
   // from Trace at its lock screen: ask Trace there, and say so here instead.

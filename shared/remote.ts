@@ -220,6 +220,8 @@ export type LinkedComputerRequest =
   | { action: 'linked-coach-review'; id: string; tip: string }
   /** Whether that computer's screen is locked, which its screen shows here as black (a Mac). */
   | { action: 'linked-screen-state'; id: string }
+  /** What was newly copied on that computer (a Mac) while its screen is open here, put on this computer's clipboard. */
+  | { action: 'linked-screen-clipboard'; id: string }
   /** A tile here shows that channel at its own size (`cols`/`rows`), or gives it back (without them). */
   | { action: 'linked-fit'; id: string; sessionId: string; runId: string; cols?: number; rows?: number }
   /** That channel's whole conversation (ChannelTranscript). */

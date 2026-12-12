@@ -12,6 +12,7 @@ import type { RemoteRelay } from './remote-server';
 import { ScreenMirror } from './screen-mirror';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import { agentLook, type AgentLook } from '../../../shared/agent-look';
+import { SCREEN_CLIPBOARD_LIMIT } from '../../../shared/screen';
 
 /** A computer found through the Drive sync folder: its sync identity, and its remote's address when it has one. */
 export interface AdvertisedComputer { id: string; name: string; url: string | null }
@@ -387,6 +388,15 @@ export class LinkedComputers implements RemoteRelay {
     const link = this.linked(id);
     try { const body = await (await this.request(link, 'api/screen-state', { signal: AbortSignal.timeout(5000) })).json() as { locked?: unknown }; return { locked: typeof body.locked === 'boolean' ? body.locked : null }; }
     catch (error) { if (error instanceof HubError && error.code === 'LINK_REVOKED') throw error; return { locked: null }; }
+  }
+  /**
+   * Text newly copied on that computer while its screen is open here through macOS Screen Sharing, which sends it only to
+   * Apple's own viewer; null when nothing new was copied, or it cannot say (Trace there is older than this, or closed).
+   */
+  async screenClipboard(id: string): Promise<string | null> {
+    const link = this.linked(id);
+    try { const body = await (await this.request(link, 'api/screen-clipboard', { signal: AbortSignal.timeout(5000) })).json() as { text?: unknown }; return typeof body.text === 'string' && body.text ? body.text.slice(0, SCREEN_CLIPBOARD_LIMIT) : null; }
+    catch (error) { if (error instanceof HubError && error.code === 'LINK_REVOKED') throw error; return null; }
   }
   /** A channel's whole conversation there, from its CLI's transcript. */
   async transcript(id: string, sessionId: string): Promise<ChannelTranscript> {
