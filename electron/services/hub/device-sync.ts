@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { z } from 'zod';
-import { DEFAULT_PREFERENCES, type DeviceSyncStatus, type HubPreferences, type SyncedComputer, type SyncedDocument, type SyncedProject, type UsageRecord } from '../../../shared/hub';
+import { DEFAULT_PREFERENCES, type DeviceSyncStatus, type HubPreferences, type SyncedComputer, type SyncedDocument, type SyncedProject, type UsageRecord, type DayUsage, type DayElsewhere } from '../../../shared/hub';
 import type { ProjectTemplate } from '../../../shared/productivity';
 import { AGENT_ID, agentDefinitionSchema, type AgentDefinition } from '../../../shared/agent-definition';
 import { HubError } from '../cli/engine-adapter';
@@ -76,6 +76,13 @@ const settingsDocument = versionedSchema(settingsSchema); const rulesDocument = 
 type SideDocument = z.ZodType<{ version: 1; machine: z.infer<typeof machineSchema>; updatedAt: string; value: object[] }>;
 const SIDE_USAGE: Record<'gemini' | 'hermes', { schema: z.ZodType<object>; document: SideDocument }> = { gemini: { schema: geminiUsageSchema, document: geminiUsageDocument }, hermes: { schema: hermesUsageSchema, document: hermesUsageDocument } };
 type Machine = z.infer<typeof machineSchema>;
+/**
+ * This computer's day total (`<id>.days.json`, after 1.70.3; an older Trace's usage names skip it): new tokens and cost
+ * from the CLIs' own logs, as its status bar counts them, so the other computers' Today adds it in (owner, 2026-12-12).
+ */
+const dayDocument = documentSchema(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), tokens: z.number().int().min(0), cost: z.number().min(0).nullable() }).strict());
+/** It is written at most this often while it grows, and at once for Sync now: each write is a Drive upload. */
+const DAY_EVERY = 60_000;
 type SyncedValue = { settings: z.infer<typeof settingsSchema>; rules: z.infer<typeof rulesSchema> };
 type Held = z.infer<typeof settingsDocument> | z.infer<typeof rulesDocument>;
 const stateSchema = z.object({
@@ -134,6 +141,9 @@ export class DeviceSync {
   private elsewhere: NonNullable<DeviceSyncStatus['elsewhere']> | null = null; private elsewhereChecked = { at: 0, folder: '' };
   private computers = new Map<string, SyncedComputer>();
   private remoteUsage = new Map<string, { mtime: number; records: UsageRecord[] }>();
+  private remoteDays = new Map<string, { mtime: number; machine: Machine; updatedAt: string; value: z.infer<typeof dayDocument>['value'] }>(); private dayPublished = { at: 0, folder: '', digest: '' };
+  /** This computer's totals today (main.ts: DayUsage.totals), published for the other computers' Today; null publishes nothing. */
+  dayTotals: () => DayUsage | null = () => null;
   private remoteProjects = new Map<string, { mtime: number; projects: SyncedProject[] }>(); private projectsHash = ''; private remotes = new Map<string, { repository: string | null; at: number }>(); private looking = new Map<string, Promise<void>>();
   private addresses = new Map<string, { id: string; name: string; url: string | null }>();
   /** This computer's phone remote address on the tailnet, when it has one; other computers link to it there. */
@@ -349,6 +359,36 @@ export class DeviceSync {
     }
     for (const id of this.remoteUsage.keys()) if (!present.has(id)) this.remoteUsage.delete(id);
   }
+  /** Publishes this computer's day total when it changed, and reads the other computers' (see dayDocument). */
+  private day(folder: string, now: boolean) {
+    const directory = path.join(folder, 'usage'); const own = path.join(directory, this.machine.id + '.days.json');
+    let totals: DayUsage | null = null; try { totals = this.dayTotals(); } catch { /* Nothing is published this time. */ }
+    // Only a finished read: a long day's first pass would give the other computers too small a number.
+    if (totals?.complete) {
+      const value = { day: totals.day, tokens: totals.claude + totals.codex + (totals.gemini ?? 0) + (totals.hermes ?? 0), cost: totals.cost }; const hash = digest([folder, value]);
+      const due = now || this.dayPublished.folder !== folder || Date.now() - this.dayPublished.at >= DAY_EVERY;
+      if (due && (hash !== this.dayPublished.digest || !fs.existsSync(own))) { writeJson(own, { version: 1, machine: this.machine, updatedAt: new Date().toISOString(), value }); this.dayPublished = { at: Date.now(), folder, digest: hash }; }
+    }
+    const present = new Set<string>();
+    for (const name of fs.readdirSync(directory)) {
+      const match = /^([0-9a-f-]{36})\.days\.json$/.exec(name); if (!match || match[1] === this.machine.id) continue;
+      present.add(name); const file = path.join(directory, name);
+      try {
+        const mtime = fs.statSync(file).mtimeMs; if (this.remoteDays.get(name)?.mtime === mtime) continue;
+        const document = readJson(file, dayDocument); if (!document || document.machine.id !== match[1]) continue;
+        this.remoteDays.set(name, { mtime, machine: document.machine, updatedAt: document.updatedAt, value: document.value });
+      } catch { /* Another computer's unreadable day file is skipped until it is rewritten. */ }
+    }
+    for (const name of this.remoteDays.keys()) if (!present.has(name)) this.remoteDays.delete(name);
+  }
+  /**
+   * The other computers' totals on `day` (this computer's local day, matched by its date: a computer in another time zone
+   * counts its own day), as of their last publish. A computer that has not published since its midnight is not counted.
+   */
+  otherDays(day: string): DayElsewhere[] {
+    try { if (!this.preferences().syncDevices) return []; } catch { return []; }
+    return [...this.remoteDays.values()].filter((item) => item.value.day === day).map((item) => ({ machine: item.machine.name, tokens: item.value.tokens, cost: item.value.cost, updatedAt: item.updatedAt }));
+  }
   /**
    * Two computers set to different folders of the same Drive each sync into their own `AI-Coding-Hub-Sync`, and nothing
    * says so: each sees the other's old files and its own new ones (a PC on `My Drive` and a Mac on `My Drive/Coding Hub`
@@ -422,7 +462,7 @@ export class DeviceSync {
     try {
       const state = this.state();
       // Each part runs even when another fails, so one unreadable file does not stop the rest from syncing.
-      for (const step of [() => this.reconcile(folder, 'settings', state), () => this.reconcile(folder, 'rules', state), () => this.templates(folder, state), () => this.syncAgents(folder, state), () => this.usage(folder, state, now), () => this.projects(folder), () => this.addressBook(folder), () => this.lookElsewhere(folder, now, state)]) {
+      for (const step of [() => this.reconcile(folder, 'settings', state), () => this.reconcile(folder, 'rules', state), () => this.templates(folder, state), () => this.syncAgents(folder, state), () => this.usage(folder, state, now), () => this.day(folder, now), () => this.projects(folder), () => this.addressBook(folder), () => this.lookElsewhere(folder, now, state)]) {
         try { step(); } catch (error) { this.prepared = null; this.error ??= error instanceof HubError ? error.message : 'Part of the sync failed. It will retry.'; }
       }
       state.lastSync = new Date().toISOString(); save(this.root, 'device-sync.json', state);

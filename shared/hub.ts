@@ -130,7 +130,13 @@ export const localDay = (date: Date) => `${date.getFullYear()}-${String(date.get
 export const newTokens = (usage: Pick<UsageRecord, 'engine' | 'input' | 'cached' | 'output'> & { cacheWrite?: number }) => freshInput(usage) + usage.output;
 /** Today's new tokens on this computer from the CLIs' own logs, in Trace or not; `complete` is false while a long day is still being read. */
 /** `gemini`: from 1.28, read from Gemini CLI's own conversation files (absent from an older Trace). `hermes`: Hermes Agent's, from its state.db (docs/hermes.md). */
-export interface DayUsage { day: string; claude: number; codex: number; gemini?: number; hermes?: number; cost: number | null; complete: boolean }
+export interface DayUsage { day: string; claude: number; codex: number; gemini?: number; hermes?: number; cost: number | null; complete: boolean;
+  /** The other computers' totals for the same day, from what each published to the sync folder (DeviceSync.otherDays; after 1.70.3). */
+  others?: DayElsewhere[] }
+/** Another computer's new tokens and cost on a day, as it counts its own (DayUsage totals), published through device sync. */
+export interface DayElsewhere { machine: string; tokens: number; cost: number | null; updatedAt: string }
+/** The other computers' tokens and cost added up: cost null only when none of them has one. */
+export const elsewhereTotal = (others: readonly Pick<DayElsewhere, 'tokens' | 'cost'>[] = []) => ({ tokens: others.reduce((sum, item) => sum + item.tokens, 0), cost: others.reduce<number | null>((sum, item) => item.cost === null ? sum : (sum ?? 0) + item.cost, null) });
 /** How many local days of the CLIs' logs are kept: the Usage screen's longest window and the one before it. */
 export const LOG_DAYS = 60;
 /** One engine's usage on one day from the CLIs' logs; `input` is input outside the cache. */

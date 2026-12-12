@@ -118,9 +118,10 @@ export type RemoteRequest =
 /**
  * What GET /api/usage gives a paired device: this computer's usage today from the CLIs' logs (as Usage and the status bar
  * show it), the plan limits the CLIs last reported, and the daily budgets set in Settings (null when neither is set;
- * `warnAt` is the share, 0–1, at which Trace warns first). Only this computer: linked computers are not added in.
+ * `warnAt` is the share, 0–1, at which Trace warns first). `others`: the other computers' totals for the same day, from
+ * the sync folder (after 1.70.3), which the phone's Today adds in; `tokens` and `cost` are this computer's.
  */
-export interface RemoteUsage { day: string; tokens: { claude: number; codex: number; /** From 1.28. */ gemini?: number; /** Hermes Agent's (docs/hermes.md). */ hermes?: number }; cost: number | null; complete: boolean; limits: PlanLimits[]; budget: { tokens: number | null; dollars: number | null; warnAt: number } | null }
+export interface RemoteUsage { day: string; tokens: { claude: number; codex: number; /** From 1.28. */ gemini?: number; /** Hermes Agent's (docs/hermes.md). */ hermes?: number }; cost: number | null; complete: boolean; others?: { machine: string; tokens: number; cost: number | null }[]; limits: PlanLimits[]; budget: { tokens: number | null; dollars: number | null; warnAt: number } | null }
 /**
  * A task on this computer's board (GET /api/tasks). `status` names the board's columns: todo (To do, stored `queued`),
  * working (`active`), review and done. `channel` is its channel's place here (1-based), null when it has none or that

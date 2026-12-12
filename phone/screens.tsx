@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PLAN_NAME, readingTime, type PlanLimits } from '../shared/plan-limits';
+import { elsewhereTotal } from '../shared/hub';
 import { botTone } from '../shared/bots';
 import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
 import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
@@ -52,11 +53,15 @@ function UsageScreen() {
   const [usage, error, reload] = useRoute<RemoteUsage>('/api/usage');
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!usage) return <p className="dim">Loading…</p>;
-  const gemini = usage.tokens.gemini ?? 0; const hermes = usage.tokens.hermes ?? 0; const total = usage.tokens.claude + usage.tokens.codex + gemini + hermes;
-  const budgetShare = usage.budget?.tokens ? total / usage.budget.tokens : usage.budget?.dollars && usage.cost !== null ? usage.cost / usage.budget.dollars : null;
+  const gemini = usage.tokens.gemini ?? 0; const hermes = usage.tokens.hermes ?? 0; const here = usage.tokens.claude + usage.tokens.codex + gemini + hermes;
+  // With the other computers' totals for the day added in (an older Trace sends none): the engine split stays this computer's.
+  const others = usage.others ?? []; const elsewhere = elsewhereTotal(others); const total = here + elsewhere.tokens;
+  const cost = usage.cost === null ? elsewhere.cost : usage.cost + (elsewhere.cost ?? 0);
+  const budgetShare = usage.budget?.tokens ? total / usage.budget.tokens : usage.budget?.dollars && cost !== null ? cost / usage.budget.dollars : null;
   return <>
     <Section title="Σ Today">
-      <div className="metrics"><p className="metric">{compact(total)} <small>tok</small></p>{usage.cost !== null && <span className="metric-side">${usage.cost.toFixed(2)}</span>}</div>
+      <div className="metrics"><p className="metric">{compact(total)} <small>tok</small></p>{cost !== null && <span className="metric-side">${cost.toFixed(2)}</span>}</div>
+      {others.length > 0 && <p className="split"><span>This computer {compact(here)}</span>{others.map((item) => <span key={item.machine}>{item.machine} {compact(item.tokens)}</span>)}</p>}
       <p className="split"><span className="claude"><i />Claude {compact(usage.tokens.claude)}</span><span className="codex"><i />Codex {compact(usage.tokens.codex)}</span>{gemini > 0 && <span className="gemini"><i />Gemini {compact(gemini)}</span>}{hermes > 0 && <span className="hermes"><i />Hermes {compact(hermes)}</span>}{!usage.complete && <span className="dim">Still reading logs</span>}</p>
       {budgetShare !== null && <div className="budget"><p className="measure"><span>Daily budget{usage.budget?.dollars ? ` of $${usage.budget.dollars}` : usage.budget?.tokens ? ` of ${compact(usage.budget.tokens)} tok` : ''}</span><b>{Math.round(budgetShare * 100)}%</b></p><Meter ratio={budgetShare} label={`Daily budget ${Math.round(budgetShare * 100)}% used`} /></div>}
     </Section>

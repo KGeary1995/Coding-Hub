@@ -9,7 +9,7 @@ import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
-import type { MemoryNote } from '../shared/hub';
+import type { MemoryNote, DayUsage as DayUsageTotals } from '../shared/hub';
 import { remoteBots } from './services/remote/phone-data';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
@@ -920,6 +920,11 @@ async function remoteRestart(from: string): Promise<{ message: string; quit: () 
   // Noted for the Trace that starts again (a quit called off removes it, quitAborted).
   return { message, quit: () => { if (quitting) return; restartAfterQuit = { hidden: !windowShowing() }; saveControlNote(storageRoot, 'restart', from); app.quit(); } };
 }
+/**
+ * Today's totals on this computer, with the other computers' for the same day (DeviceSync.otherDays), for the status bar
+ * and the phone. Alerts and budgets on this computer still count its own (dayUsage.totals).
+ */
+function todayEverywhere(): DayUsageTotals { const today = dayUsage.totals(); return { ...today, others: hub?.devices.otherDays(today.day) ?? [] }; }
 /** Whether Trace's window is showing now: Restart and Update from another computer bring Trace back as it was. */
 function windowShowing() { return Boolean(window && !window.isDestroyed() && window.isVisible()); }
 /**
@@ -1391,6 +1396,8 @@ else app.whenReady().then(() => {
     hub = new HubService(storageRoot);
     // Its sync tick waits out a backup copying storage and an update restart, as the window's writes do (refuseDataWrite).
     hub.held = () => Boolean(backups?.busy) || updateRestart;
+    // Today's total from the CLIs' logs goes to the sync folder, so the other computers' Today adds it in (todayEverywhere).
+    hub.devices.dayTotals = () => dayUsage.totals();
     // A newer price list and model names from the downloads page, once a day (an installed Trace only: tests and source runs keep what they were built with).
     if (app.isPackaged) { const catalog = hub.catalog; void catalog.refresh(); setInterval(() => void catalog.refresh(), 6 * 60 * 60 * 1000).unref(); }
     hub.telemetry = new TelemetryService(path.join(path.dirname(hub.preferencesPath), 'telemetry'), () => preference((saved) => saved.prices, []), (usage) => {
@@ -1684,7 +1691,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     usage: async () => {
       void planLimits.refresh().catch(() => {});
       let budget: { dailyTokens?: number | null; dailyCost?: number | null; limitWarning?: number } | null = null; try { budget = hub?.preferences() ?? null; } catch { /* Unreadable preferences: no budget shown. */ }
-      await dayUsage.settled(); return { today: dayUsage.totals(), limits: planLimits.current(), budget };
+      await dayUsage.settled(); return { today: todayEverywhere(), limits: planLimits.current(), budget };
     },
     tasks: () => tasks.list(),
     bots: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBots(bots.data(), (id) => customAgents?.look(id)?.name ?? id, (botId) => { try { return bots!.learning.view(bots!.store.bot(botId)).items; } catch { return []; } }); },
@@ -1838,7 +1845,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'channel-transcript') return channelTranscript(z.object({ action: z.literal('channel-transcript'), sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId);
     if (action === 'channel-task-transcript') { const request = z.object({ action: z.literal('channel-task-transcript'), sessionId: z.string().min(1).max(100), mark: z.string().regex(/^Task t-[0-9a-f]{8}:$/) }).strict().parse(payload); return taskTranscript(request.sessionId, request.mark); }
     // Waiting (at most 2 s) for the logs' latest growth answers with current numbers in one ask.
-    if (action === 'usage-today') { z.object({ action: z.literal('usage-today') }).strict().parse(payload); await dayUsage.settled(); return dayUsage.totals(); }
+    if (action === 'usage-today') { z.object({ action: z.literal('usage-today') }).strict().parse(payload); await dayUsage.settled(); return todayEverywhere(); }
     if (action === 'usage-days') { z.object({ action: z.literal('usage-days') }).strict().parse(payload); await dayUsage.settled(); return dayUsage.days(); }
     // A link in a chat reply: before the busy checks below, since opening a page changes nothing here. The window is
     // untrusted, so the host itself allows only web addresses.

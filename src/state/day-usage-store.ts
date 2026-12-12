@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { localDay, type DayUsage, type LogUsage } from '../../shared/hub';
+import { elsewhereTotal, localDay, type DayUsage, type LogUsage } from '../../shared/hub';
 import { workbench } from '../runtime/workbench';
 
 /** Today's usage from the CLIs' own logs (see DayUsage on the host), for the status bar's Today total. */
@@ -27,10 +27,14 @@ export async function refreshDayUsage() {
   finally { reading = false; }
 }
 /**
- * The day's total: the CLIs' logs, which include use outside Trace, or Trace's own runs when those are ahead (the logs
- * are read every few seconds, and a long day's first read takes more than one pass).
+ * The day's total: this computer's from the CLIs' logs, which include use outside Trace, or Trace's own runs when those are
+ * ahead (the logs are read every few seconds, and a long day's first read takes more than one pass), plus the other
+ * computers' for the same day (`others`, from the sync folder). `here` is this computer's alone.
  */
 export function dayTotal(logs: DayUsage | null, trace: { tokens: number; cost: number | null }, now = new Date()) {
-  const fromLogs = logs && logs.day === localDay(now) ? logs.claude + logs.codex + (logs.gemini ?? 0) + (logs.hermes ?? 0) : null;
-  return fromLogs === null || fromLogs < trace.tokens ? { ...trace, logs: null } : { tokens: fromLogs, cost: logs!.cost, logs };
+  const current = logs && logs.day === localDay(now) ? logs : null;
+  const fromLogs = current ? current.claude + current.codex + (current.gemini ?? 0) + (current.hermes ?? 0) : null;
+  const here = fromLogs === null || fromLogs < trace.tokens ? { ...trace, logs: null } : { tokens: fromLogs, cost: current!.cost, logs: current };
+  const others = current?.others ?? []; const elsewhere = elsewhereTotal(others);
+  return { ...here, tokens: here.tokens + elsewhere.tokens, cost: here.cost === null ? elsewhere.cost : here.cost + (elsewhere.cost ?? 0), here: here.tokens, others };
 }
