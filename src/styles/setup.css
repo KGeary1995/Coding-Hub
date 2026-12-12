@@ -175,3 +175,109 @@
 .plugin-install label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
 .plugin-install .ui-hint { grid-column: 1 / -1; }
 @media (max-width: 900px) { .plugin-install { grid-template-columns: minmax(0, 1fr) auto; } .plugin-install label:first-child { grid-column: 1 / -1; } }
+
+/* Settings → Tools (docs/design/proposals-tools-2026-12, option B): what each agent loads, as a grid. The toolbar, the
+   chips, the bar saying what waits for a restart, then tools down the side and the agents across the top. */
+.tools-panel { display: grid; gap: 12px; }
+.tools-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.tools-scope { display: inline-flex; align-items: center; gap: 8px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.tools-scope select { max-width: 300px; }
+.tools-filter { flex: 1 1 180px; min-width: 150px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-dim); }
+.tools-filter svg { width: 14px; height: 14px; flex: none; }
+.tools-filter input { flex: 1; min-width: 0; border: 0; background: none; color: var(--tr-fg-strong); font: 400 13px/20px var(--tr-font-ui); outline: none; }
+.tools-filter:focus-within { border-color: var(--tr-accent); }
+.tools-bar-actions { display: flex; gap: 8px; margin-left: auto; }
+.tools-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tools-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--tr-line-control); background: none; color: var(--tr-fg-muted); font: 500 12px/16px var(--tr-font-ui); }
+.tools-chip span { color: var(--tr-fg-dim); font-variant-numeric: tabular-nums; }
+.tools-chip:hover { background: var(--tr-hover); color: var(--tr-fg); }
+.tools-chip[aria-pressed="true"] { background: var(--tr-accent-soft); border-color: transparent; color: var(--tr-accent); }
+.tools-chip[aria-pressed="true"] span { color: inherit; }
+.tools-chip svg { width: 12px; height: 12px; }
+.tools-chip.agent.claude svg { color: var(--tr-ch-claude); } .tools-chip.agent.codex svg { color: var(--tr-ch-codex); } .tools-chip.agent.gemini svg { color: var(--tr-ch-gemini); }
+.tools-chip-gap { width: 1px; height: 16px; margin: 0 4px; background: var(--tr-line); }
+.tools-waiting { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tr-warning) 10%, var(--tr-well)); font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg); }
+.tools-waiting > svg { width: 16px; height: 16px; flex: none; color: var(--tr-warning); }
+.tools-waiting > span { flex: 1; min-width: 0; }
+.tools-waiting b { color: var(--tr-fg-strong); }
+
+/* The grid: rows are wells on the card; each agent's column holds its own switch, a dash where it lacks the tool. */
+.tools-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.tools-layout.inspecting { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); }
+@media (max-width: 1100px) { .tools-layout.inspecting { grid-template-columns: minmax(0, 1fr); } }
+.tools-grid-wrap { min-width: 0; overflow-x: auto; }
+.tools-grid { width: 100%; border-collapse: separate; border-spacing: 0 2px; font: 400 13px/20px var(--tr-font-ui); }
+.tools-grid thead th { padding: 0 10px 6px; text-align: left; font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); white-space: nowrap; }
+.tools-grid thead th.tools-agent { text-align: center; width: 88px; }
+.tools-agent svg { display: block; width: 14px; height: 14px; margin: 0 auto 2px; }
+.tools-agent.claude svg { color: var(--tr-ch-claude); } .tools-agent.codex svg { color: var(--tr-ch-codex); } .tools-agent.gemini svg { color: var(--tr-ch-gemini); }
+.tools-grid thead th.tools-status { text-align: right; }
+.tools-row td.tools-status { text-align: right; white-space: nowrap; }
+.tools-section th { padding: 12px 4px 4px; text-align: left; }
+.tools-section h3 { display: flex; align-items: center; gap: 8px; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.tools-section h3 svg { width: 14px; height: 14px; color: var(--tr-fg-dim); }
+.tools-row > * { padding: 4px 10px; background: var(--tr-well); vertical-align: middle; }
+.tools-row > :first-child { border-radius: var(--tr-r-control) 0 0 var(--tr-r-control); }
+.tools-row > :last-child { border-radius: 0 var(--tr-r-control) var(--tr-r-control) 0; }
+.tools-row:hover > * { background: var(--tr-hover); }
+.tools-row.selected > * { background: var(--tr-raised); }
+.tools-row th { width: 100%; max-width: 0; text-align: left; font-weight: inherit; }
+.tools-name { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; }
+.tools-name:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: 2px; border-radius: var(--tr-r-small); }
+.tools-kind { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--tr-fg-dim); background: color-mix(in srgb, var(--tr-fg-dim) 10%, transparent); }
+.tools-kind svg { width: 14px; height: 14px; }
+.tools-main { display: grid; min-width: 0; }
+.tools-main strong { font: 600 13px/18px var(--tr-font-ui); color: var(--tr-fg-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools-main small { font: var(--tr-t-small); color: var(--tr-fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools-main small.mono { font: 400 12px/16px var(--tr-font-mono); color: var(--tr-fg-muted); }
+.tools-row.off .tools-main strong { color: var(--tr-fg-muted); }
+.tools-from { white-space: nowrap; }
+.tools-cell { text-align: center; }
+.tools-cell .ui-switch { vertical-align: middle; }
+.tools-none { color: var(--tr-fg-dim); }
+.tools-always { font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.tools-give { display: inline-grid; place-items: center; width: 28px; height: 24px; border: 0; border-radius: var(--tr-r-small); background: none; color: var(--tr-fg-dim); }
+.tools-give:hover { background: var(--tr-hover); color: var(--tr-accent); }
+.tools-give svg { width: 14px; height: 14px; }
+.tools-more td { padding: 2px 0; }
+.tools-checked { margin-top: 8px; }
+.tools-waiting .confirm-step { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* One tool, beside the grid: each agent's copy with its switch and file, then the file's text. */
+.tools-details { position: sticky; top: 0; display: grid; gap: 10px; padding: 16px; border-radius: var(--tr-r-panel); background: var(--tr-card); border: 1px solid var(--tr-card-line); min-width: 0; }
+.tools-details header { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.tools-details h3 { font: var(--tr-t-heading); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
+.tools-details header small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tools-details h4 { font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.tools-command { display: block; padding: 8px 10px; border-radius: var(--tr-r-control); background: var(--tr-well); font: 400 12px/18px var(--tr-font-mono); color: var(--tr-fg); overflow-wrap: anywhere; }
+.tools-copies { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.tools-copies li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding: 6px 8px; border-radius: var(--tr-r-small); background: var(--tr-well); }
+.tools-copies .confirm-step, .tools-copies .tools-remove { grid-column: 2 / -1; justify-self: start; }
+.tools-copy-main { display: grid; min-width: 0; }
+.tools-copy-main strong { font: 600 13px/18px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.tools-copy-main small { font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
+.tools-copy-main code { font: 400 11px/16px var(--tr-font-mono); }
+.tools-children { margin: 0; padding-left: 18px; font: 400 12px/18px var(--tr-font-ui); color: var(--tr-fg-muted); max-height: 200px; overflow: auto; }
+.tools-details pre { max-height: 280px; overflow: auto; margin: 0; padding: 10px; border-radius: var(--tr-r-control); background: var(--tr-well); font: 400 12px/18px var(--tr-font-mono); white-space: pre-wrap; }
+
+/* Add: a command or an address first; what it understood; for whom and where it is saved. */
+.tools-add { display: grid; gap: 10px; padding: 12px; border-radius: var(--tr-r-control); background: var(--tr-well); }
+.tools-add input.mono { font-family: var(--tr-font-mono); }
+.tools-add-name { max-width: 280px; }
+.tools-parsed { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; margin: 0; font: 400 13px/20px var(--tr-font-ui); }
+.tools-parsed dt { color: var(--tr-fg-dim); } .tools-parsed dd { margin: 0; color: var(--tr-fg); }
+.tools-parsed code, .tools-add .ui-hint code { font: 400 12px/16px var(--tr-font-mono); }
+.tools-add-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; padding: 0; border: 0; }
+.tools-add-row legend { float: left; min-width: 88px; margin-right: 6px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.tools-check { display: inline-flex; align-items: center; gap: 6px; font: 500 13px/20px var(--tr-font-ui); color: var(--tr-fg); }
+.tools-check svg { width: 14px; height: 14px; }
+.tools-check.claude svg { color: var(--tr-ch-claude); } .tools-check.codex svg { color: var(--tr-ch-codex); } .tools-check.gemini svg { color: var(--tr-ch-gemini); }
+.tools-add-more summary { cursor: pointer; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+[data-contrast="high"] :is(.tools-row > *, .tools-details, .tools-add) { box-shadow: inset 0 0 0 1px var(--tr-line-strong); }
+/* The grid needs the width more than the section's About column does (critique F44): below 1500 px Tools drops About,
+   as every section does on a narrow window, and keeps Changed while Trace is open under the grid. */
+@media (max-width: 1499px) {
+  .tr-settings-page:has(.tools-panel) { grid-template-columns: minmax(0, 1fr); }
+  .tr-settings-page:has(.tools-panel) .tr-settings-aside { position: static; }
+  .tr-settings-page:has(.tools-panel) .tr-settings-aside > :first-child { display: none; }
+}

@@ -1,3 +1,4 @@
+import { checkTools } from './tool-check';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -28,7 +29,8 @@ export const hubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('toggle-server'), id, enabled: z.boolean() }).strict(),
   z.object({ action: z.literal('remove-server'), id }).strict(),
   z.object({ action: z.literal('toggle-extension'), id, enabled: z.boolean() }).strict(),
-  z.object({ action: z.literal('add-server'), directory: dir.nullable(), engine: z.enum(['claude', 'codex']), scope: z.enum(['user', 'project']), name, command: z.string().max(4096), args: z.array(z.string().max(4096)).max(100), envNames: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(100), url: z.url().refine((s) => ['http:', 'https:'].includes(new URL(s).protocol), 'Use an HTTP URL.').optional() }).strict().refine((r) => r.url || r.command.trim(), 'Provide a command or URL.'),
+  z.object({ action: z.literal('tools-check'), directory: dir.nullable() }).strict(),
+  z.object({ action: z.literal('add-server'), directory: dir.nullable(), engine: z.enum(['claude', 'codex', 'gemini']), scope: z.enum(['user', 'project']), name, command: z.string().max(4096), args: z.array(z.string().max(4096)).max(100), envNames: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(100), url: z.url().refine((s) => ['http:', 'https:'].includes(new URL(s).protocol), 'Use an HTTP URL.').optional() }).strict().refine((r) => r.url || r.command.trim(), 'Provide a command or URL.'),
   z.object({ action: z.literal('drive-conflicts'), project: projectSchema }).strict(),
   z.object({ action: z.literal('drive-resolve'), project: projectSchema, id, localHash: z.string().regex(/^[a-f0-9]{64}$/), remoteHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   z.object({ action: z.literal('memory-list'), project: projectSchema }).strict(),
@@ -119,6 +121,7 @@ export class HubService {
     const parsed = hubRequestSchema.safeParse(input); if (!parsed.success) return this.execute(input); const request = parsed.data as HubRequest;
     switch (request.action) {
       case 'memory-commits': return commitStatus(request.directory, request.shas);
+      case 'tools-check': return checkTools(request.directory);
       // Only a project with notes here or on Drive joins the 30-second sync, not each partial key typed in the Memory panel.
       // While Drive cannot be read (not mounted yet), it joins, so its notes arrive when Drive does.
       case 'memory-list': { const notes = await this.memory.listLater(request.project); if (notes.length || await this.drive.hasProject(request.project) !== false) this.projects.add(request.project); return notes; }
@@ -145,7 +148,7 @@ export class HubService {
       case 'add-server': this.configs.add(request); return null;
       case 'memory-key': return projectMemoryKey(request.directory);
       // Git and the Drive folder are read asynchronously: the IPC handler awaits them (see executeAsync).
-      case 'memory-commits': case 'memory-list': case 'memory-items': case 'memory-projects': case 'drive-conflicts': case 'drive-resolve': case 'drive-sync': case 'synced-projects': throw new HubError('HUB_ASYNC', `${request.action} is answered by executeAsync.`);
+      case 'memory-commits': case 'memory-list': case 'memory-items': case 'memory-projects': case 'drive-conflicts': case 'drive-resolve': case 'drive-sync': case 'synced-projects': case 'tools-check': throw new HubError('HUB_ASYNC', `${request.action} is answered by executeAsync.`);
       // The note is saved here at once; Drive gets it in the background (offline notes sync on the next retry).
       case 'memory-write': { const note = this.memory.write(request.project, request.title, request.content, request.author, request.supersedes); this.trackProject(request.project); return note; }
       // One Drive sync per project for the lot. Notes saved before a failure stay saved, and the message says how many.

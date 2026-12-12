@@ -5,7 +5,7 @@
  */
 import type { CLIEngine } from './types';
 
-export const TOOL_ORIGINS = ['trace', 'claude-project', 'claude-computer', 'claude-plugins', 'claude-account', 'codex-project', 'codex-computer', 'codex-account'] as const;
+export const TOOL_ORIGINS = ['trace', 'claude-project', 'claude-computer', 'claude-plugins', 'claude-account', 'codex-project', 'codex-computer', 'codex-account', 'gemini-computer'] as const;
 export type ToolOrigin = (typeof TOOL_ORIGINS)[number];
 export const TOOL_SOURCES: Record<ToolOrigin, { title: string; about: string; badge: string; engine: CLIEngine | null }> = {
   trace: { title: 'Added in Trace', about: 'What Trace sets up for your agents itself, such as shared memory. You can turn these off here.', badge: 'Trace', engine: null },
@@ -16,6 +16,7 @@ export const TOOL_SOURCES: Record<ToolOrigin, { title: string; about: string; ba
   'codex-project': { title: 'Codex: this project', about: 'Codex’s servers and skills saved with this project (.codex/config.toml and .agents/skills).', badge: 'Project', engine: 'codex' },
   'codex-computer': { title: 'Codex: this computer', about: 'Codex’s own servers, skills and plugins on this computer (~/.codex and ~/.agents), in every project.', badge: 'This computer', engine: 'codex' },
   'codex-account': { title: 'Codex: from your ChatGPT account', about: 'Apps you connect in ChatGPT, which Codex can use when it is signed in with ChatGPT.', badge: 'ChatGPT', engine: 'codex' },
+  'gemini-computer': { title: 'Gemini CLI: this computer', about: 'Gemini CLI’s own servers and plugins on this computer (~/.gemini/config), in every project.', badge: 'This computer', engine: 'gemini' },
 };
 /** A line about a group that is not one item: the connectors that live on claude.ai or in ChatGPT, with where to see them. */
 export interface ToolNote { origin: ToolOrigin; text: string; link?: { label: string; url: string }; names?: string[] }

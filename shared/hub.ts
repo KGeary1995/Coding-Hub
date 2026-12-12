@@ -2,6 +2,10 @@ import type { ChatEngine, CLIEngine, MCPConfig, LocalExtension } from './types';
 
 /** `notes`: lines about groups that are not items (connectors that live on claude.ai or in ChatGPT: shared/tool-sources.ts). */
 export interface ConfigInventory { servers: MCPConfig[]; extensions: (LocalExtension & { preview: string; enabled: boolean | null })[]; warnings: string[]; notes?: import('./tool-sources').ToolNote[] }
+/** One server as an agent reported it at Check: ok (it connected), failed, signin, pending (a project server not approved yet), off, configured (the CLI does not check), unknown. `text`: its status and reason, never its command. */
+export interface ToolHealth { state: 'ok' | 'failed' | 'signin' | 'pending' | 'off' | 'configured' | 'unknown'; text: string }
+/** Check's answer: each agent asked, with its servers by name, or why it could not be asked. */
+export interface ToolCheck { checkedAt: string; engines: Partial<Record<import('./types').CLIEngine, { state: 'checked' | 'unavailable'; message?: string; servers: Record<string, ToolHealth> }>> }
 export type HubRequest =
   | { action: 'rules-read'; directories: string[] }
   /** `approve`: saved by the person on the Shared rules page, which also approves rules synced from another computer. */
@@ -16,6 +20,8 @@ export type HubRequest =
   | { action: 'remove-server'; id: string }
   | { action: 'add-server'; directory: string | null; engine: CLIEngine; scope: 'user' | 'project'; name: string; command: string; args: string[]; envNames: string[]; url?: string }
   | { action: 'toggle-extension'; id: string; enabled: boolean }
+  /** Settings → Tools' Check: asks the CLIs about their servers (electron/services/hub/tool-check.ts); answered by executeAsync. */
+  | { action: 'tools-check'; directory: string | null }
   | { action: 'drive-conflicts'; project: string }
   | { action: 'drive-resolve'; project: string; id: string; localHash: string; remoteHash: string }
   | { action: 'memory-list'; project: string }
@@ -111,7 +117,7 @@ export interface MemoryEntry { engine: CLIEngine; file: string; key: string | nu
 export interface MemoryProject { key: string; notes: number; latest: string }
 /** A project another computer opened: its folder's name, its GitHub owner/repository, and that computer's name. */
 export interface SyncedProject { name: string; repository: string; machine: string }
-export type HubResponse = SyncedProject[] | Pick<PublishedCatalog, 'asOf' | 'claudeModels'> | import('./commit-refs').CommitStatus | MemoryProject[] | MemoryEntry[] | string[] | MemoryConflict[] | SharedRules | ConfigInventory | MemoryNote[] | MemoryNote | UsageRecord[] | HubPreferences | DriveStatus | DeviceSyncStatus | string | { uploaded: number; downloaded: number } | null;
+export type HubResponse = SyncedProject[] | Pick<PublishedCatalog, 'asOf' | 'claudeModels'> | import('./commit-refs').CommitStatus | MemoryProject[] | MemoryEntry[] | string[] | MemoryConflict[] | SharedRules | ConfigInventory | ToolCheck | MemoryNote[] | MemoryNote | UsageRecord[] | HubPreferences | DriveStatus | DeviceSyncStatus | string | { uploaded: number; downloaded: number } | null;
 /** The most projects whose opening time is kept, and the most removed from the Projects page's list. */
 export const MAX_OPENED_AT = 50; export const MAX_HIDDEN_PROJECTS = 100;
 export const DEFAULT_DRIVE_FOLDER ='1X057crI-PHRV3ie1tl5btF4bUbuhxzwM';

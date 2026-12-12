@@ -28,7 +28,7 @@ const wanted = (name) => !only.length || only.some((word) => name.includes(word)
 const VIEWS = [['changes', 'Changes'], ['tasks', 'Tasks'], ['projects', 'Projects'], ['usage', 'Usage'], ['history', 'Session history'], ['files', 'Files'], ['search', 'Search'],
   ['coaching', 'AI coaching'], ['verification', 'Verification profiles'], ['help', 'Help & AI guide'], ['settings', 'Settings']];
 /** Settings' sections (Agent setup's pages among them since 1.65), and pages a step below one: [part, section, button that opens the page]. */
-const SETTINGS = [['agents', 'Agents'], ['agent-claude', 'Agents', 'Claude Code settings'], ['accounts', 'Accounts'], ['memory', 'Memory and rules'], ['memory-notes', 'Memory and rules', 'Open shared memory notes'], ['tools', 'Tools'], ['tasks', 'Tasks and checks'],
+const SETTINGS = [['agents', 'Agents'], ['agent-claude', 'Agents', 'Claude Code settings'], ['accounts', 'Accounts'], ['memory', 'Memory and rules'], ['memory-notes', 'Memory and rules', 'Open shared memory notes'], ['tools', 'Tools'], ['extend', 'Extend Trace'], ['tasks', 'Tasks and checks'],
   ['devices', 'Phone and computers'], ['alerts', 'Alerts and budget'], ['appearance', 'Appearance and keyboard'], ['starting', 'Starting and quitting'], ['about', 'Updates and support'], ['data', 'Backup and data']];
 
 /** Measures the view as it stands: what scrolls, how wide its content is against its room, the smallest text, buttons out of view. */

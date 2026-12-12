@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
-import { readConfig, updateConfig } from './config';
+import { geminiConfigRoot, readConfig, updateConfig } from './config';
 import { LOOK_ONLY_TOOLS, MEMORY_TOOLS } from '../../../shared/safe-actions';
 
 /**
@@ -24,8 +23,7 @@ export const GEMINI_CHANNELS_SERVER = `${GEMINI_PLUGIN}_channels`;
  * runs them without asking, and the channel and task tools that only look, as for Codex. Sending, adding or updating asks.
  */
 export const GEMINI_TOOL_RULES: readonly string[] = [...MEMORY_TOOLS.map((tool) => `mcp(${GEMINI_MEMORY_SERVER}/${tool})`), ...LOOK_ONLY_TOOLS.map((tool) => `mcp(${GEMINI_CHANNELS_SERVER}/${tool})`)];
-/** agy's global customization folder. With CODING_HUB_GEMINI_HOME (tests and smoke runs), a folder inside that one. */
-export const geminiConfigRoot = () => process.env.CODING_HUB_GEMINI_HOME ? path.join(process.env.CODING_HUB_GEMINI_HOME, 'config') : path.join(homedir(), '.gemini', 'config');
+export { geminiConfigRoot };
 export interface GeminiPluginPrograms { executable: string; memoryServer: string; channelServer: string }
 /**
  * The plugin's rule, which agy puts in every conversation's instructions. It cannot carry a run's notes (one file for every
