@@ -106,17 +106,18 @@ describe('Gemini CLI tools (agy 1.5.18)', () => {
     const { root, project } = setup(); const before = process.env.CODING_HUB_GEMINI_HOME; const gemini = path.join(root, 'gemini'); process.env.CODING_HUB_GEMINI_HOME = gemini;
     try {
       const config = path.join(gemini, 'config'); fs.mkdirSync(path.join(config, 'plugins', 'trace'), { recursive: true }); fs.mkdirSync(path.join(config, 'plugins', 'deck'), { recursive: true });
-      fs.writeFileSync(path.join(config, 'mcp_config.json'), JSON.stringify({ mcpServers: { web: { serverUrl: 'https://example.com/mcp?token=secret', headers: { Authorization: 'Bearer x' }, disabled: false }, local: { command: 'node', args: ['srv.js'], env: { TOKEN: 'abc' }, disabled: true } } }));
+      fs.writeFileSync(path.join(config, 'mcp_config.json'), JSON.stringify({ mcpServers: { web: { serverUrl: 'https://example.com/mcp?token=secret', headers: { Authorization: 'Bearer x' }, disabled: false }, local: { command: 'node', args: ['srv.js'], env: { TOKEN: 'env-value-xyz' }, disabled: true } } }));
       fs.writeFileSync(path.join(config, 'plugins', 'trace', 'plugin.json'), '{"name":"trace"}'); fs.writeFileSync(path.join(config, 'plugins', 'deck', 'plugin.json'), '{"name":"deck"}');
       fs.writeFileSync(path.join(config, 'config.json'), JSON.stringify({ plugins: { deck: { enabled: false } } }));
       const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project);
       const servers = inventory.servers.filter((s) => s.engine === 'gemini');
       expect(servers.map((s) => [s.name, s.enabled, s.origin])).toEqual([['web', true, 'gemini-computer'], ['local', false, 'gemini-computer']]);
       // Names only: no header value, no environment value, no token in the address.
-      expect(JSON.stringify(servers)).not.toMatch(/Bearer x|abc|secret/);
+      // The values are ones a random id cannot hold ("abc" once matched a server's UUID).
+      expect(JSON.stringify(servers)).not.toMatch(/Bearer x|env-value-xyz|secret/);
       expect(inventory.extensions.filter((e) => e.engine === 'gemini').map((e) => [e.name, e.enabled, e.origin]).sort()).toEqual([['deck', false, 'gemini-computer'], ['trace', true, 'trace']]);
       service.mutate({ action: 'toggle-server', id: servers[1].id, enabled: true });
-      expect(JSON.parse(fs.readFileSync(path.join(config, 'mcp_config.json'), 'utf8')).mcpServers.local).toEqual({ command: 'node', args: ['srv.js'], env: { TOKEN: 'abc' }, disabled: false });
+      expect(JSON.parse(fs.readFileSync(path.join(config, 'mcp_config.json'), 'utf8')).mcpServers.local).toEqual({ command: 'node', args: ['srv.js'], env: { TOKEN: 'env-value-xyz' }, disabled: false });
       const deck = service.inventory(project).extensions.find((e) => e.name === 'deck')!; service.mutate({ action: 'toggle-extension', id: deck.id, enabled: true });
       expect(JSON.parse(fs.readFileSync(path.join(config, 'config.json'), 'utf8')).plugins.deck.enabled).toBe(true);
       const web = service.inventory(project).servers.find((s) => s.name === 'web')!; service.mutate({ action: 'remove-server', id: web.id });
