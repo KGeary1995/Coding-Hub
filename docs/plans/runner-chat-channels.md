@@ -125,7 +125,7 @@ Each step is its own release, as in background-runner.md.
 ## Open questions for the owner
 
 1. Is option B acceptable, given it needs a spike before any commitment?
-2. What journal cap is acceptable (memory per chat in the runner)? 8 chats can be open (`MAX_CHANNELS` in `shared/schemas.ts`). **Set to 8 MB a chat for now** (1.47.0); say if that should change.
+2. What journal cap is acceptable (memory per chat in the runner)? 8 chats can be open (`MAX_CHANNELS` in `shared/schemas.ts`). **Set to 8 MB a chat for now** (1.47.0; raised to 32 MB in 1.71.2, the owner's choice after a busy all-day chat passed 8 MB); say if that should change.
 3. Should Round Table seats be held in a later step, or never?
 4. Should a chat waiting for approval while Trace is closed raise a system notification from the runner? That would add UI code to the runner.
 

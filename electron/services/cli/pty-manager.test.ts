@@ -1424,7 +1424,7 @@ describe('chats kept in the background runner', () => {
       const second = trace(holder, { kept: () => holder.take(true), chatsHeld: false });
       const started = await second.manager.start(1, chatRequest('lost'));
       await until(() => holder.exited); expect(started.runId).not.toBe(session.runId);
-      expect(second.said('notice')).toEqual([{ type: 'notice', text: expect.stringContaining('passed the 8 MB') }]);
+      expect(second.said('notice')).toEqual([{ type: 'notice', text: expect.stringContaining('passed the 32 MB') }]);
     } finally { holder.child?.kill(); }
   });
 });

@@ -9,19 +9,25 @@
 export type JournalDirection = 'in' | 'out' | 'note';
 const CODE: Record<JournalDirection, number> = { in: 0, out: 1, note: 2 }; const DIRECTION: JournalDirection[] = ['in', 'out', 'note'];
 export interface JournalEntry { dir: JournalDirection; data: Buffer }
-/** 8 MB a chat: with Trace's eight channels at most, 64 MB in the runner. */
-export const JOURNAL_BYTES = 8 * 1024 * 1024;
+/**
+ * 32 MB a chat, as its `journal` frame carries it (each entry's 5-byte head counts): with Trace's eight channels at most,
+ * 256 MB in the runner. 8 MB until 1.71.2 (the owner's figure then); a busy chat kept all day passed it, so after an
+ * update it was started again on its conversation and its reply cut off. The owner chose 32 MB (2026-12-12).
+ */
+export const JOURNAL_BYTES = 32 * 1024 * 1024;
+/** What an entry's direction and length add to the frame. */
+const ENTRY_HEAD = 5;
 
 export class Journal {
   private entries: JournalEntry[] = []; private size = 0; private cut = false;
   constructor(private capacity = JOURNAL_BYTES) {}
   add(dir: JournalDirection, data: Buffer) {
     if (this.cut || !data.length) return;
-    if (this.size + data.length > this.capacity) { this.entries = []; this.size = 0; this.cut = true; return; }
-    const last = this.entries.at(-1);
+    const last = this.entries.at(-1); const joins = last?.dir === dir && dir !== 'note'; const adds = data.length + (joins ? 0 : ENTRY_HEAD);
+    if (this.size + adds > this.capacity) { this.entries = []; this.size = 0; this.cut = true; return; }
     // Output arrives in many small pieces: one direction's run of them is one entry.
-    if (last?.dir === dir && dir !== 'note') last.data = Buffer.concat([last.data, data]); else this.entries.push({ dir, data: Buffer.from(data) });
-    this.size += data.length;
+    if (joins) last!.data = Buffer.concat([last!.data, data]); else this.entries.push({ dir, data: Buffer.from(data) });
+    this.size += adds;
   }
   get overflowed() { return this.cut; }
   get length() { return this.size; }
