@@ -1,5 +1,9 @@
 ## What's new
 
+1.71.1 lets you keep working on a Mac while an update gets ready to install.
+
+- **No more waiting on a Mac update.** When an update installed on a Mac (Restart and install, or asked for from your other computer), Trace refused to start channels for a minute or more while macOS took in the update, saying it was preparing to install. macOS now takes it in first, while you keep working; Trace stops new channels only for the few seconds before it restarts. Start a channel meanwhile and the update waits: it installs the next time you quit Trace. This takes effect from the update after 1.71.1. Windows was not affected: there the wait is a few seconds, right before Trace closes.
+
 1.71.0 redesigns Settings → Tools, counts every computer in Today and the budget, and makes Trace easier to use with a keyboard or screen reader.
 
 - **Settings → Tools, redesigned.** One grid lists every MCP server and plugin, with a column for each agent (Claude Code, Codex, Gemini CLI) showing whether it loads it. **Check** asks Claude Code and Codex whether each server actually connects or needs a sign-in. Gemini CLI's servers and plugins are listed and can be switched on and off. **Add** checks the name and what you paste before writing anything, and adds to your own settings, not the project's shared file.
