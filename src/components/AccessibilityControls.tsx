@@ -11,7 +11,7 @@ import { CHANNEL_KEYS, channelKey } from './channel-key';
 import { MOD_KEY } from './platform';
 import { INTERFACE_SCALES, stepScale, zoomKey, zoomKeyIsTrace } from './interface-scale';
 import { setScreenReaderChoice, setScreenReaderSystem } from '../state/screen-reader';
-/** `screenReader`: terminals build xterm's accessibility tree even when the OS reports no screen reader (state/screen-reader.ts; absent before 1.70.4). */
+/** `screenReader`: terminals build xterm's accessibility tree even when the OS reports no screen reader (state/screen-reader.ts; absent before 1.71.0). */
 export interface DisplaySettings { scale: number; density: 'comfortable' | 'compact'; contrast: boolean; screenReader?: boolean }
 const defaults: DisplaySettings = { scale: 100, density: 'comfortable', contrast: false };
 /** Until the person chooses, Higher contrast follows the system's own setting (macOS Increase contrast, a Windows contrast theme). */
