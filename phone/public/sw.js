@@ -35,8 +35,12 @@ async function keep(cache, key, response, unseen) {
   if (key !== '/') return cache.put(key, response);
   const used = named(await response.clone().text());
   if (unseen) for (const path of used) if (!await cache.match(path)) { const file = await fetch(path); if (!file.ok) return; await cache.put(path, file); }
-  await cache.put('/', response); await prune(cache, used);
+  // Only a new page (an update) prunes: the same page again keeps the files it loads later (the terminal and the chat,
+  // loaded when a channel opens), which it does not name, so the app opens a channel while the computer is off.
+  const before = await cache.match('/'); const same = before ? sameSet(named(await before.text()), used) : false;
+  await cache.put('/', response); if (!same) await prune(cache, used);
 }
+const sameSet = (a, b) => a.size === b.size && [...a].every((item) => b.has(item));
 /** Each update ships new hashed files: once a new app page is saved, forget saved assets it no longer uses. */
 async function prune(cache, used) {
   // Scripts and styles only: fonts are named in the styles, not the page, and change rarely.

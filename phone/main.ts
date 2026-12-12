@@ -3,10 +3,9 @@ import '../src/fonts/fonts.css';
 import '@xterm/xterm/css/xterm.css';
 import '../src/tokens.css';
 import './phone.css';
-import { mountChat, receiveChat, receiveReplay } from './chat';
 import { ENGINE_ICON, iconSvg, mountScreen } from './screens';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
+import type { Terminal } from '@xterm/xterm';
+import type { FitAddon } from '@xterm/addon-fit';
 import { measureLikeTheCLIs } from '../shared/terminal-width';
 import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME } from '../src/runtime/terminal-theme';
 import { unlockKeys, type KeyStroke } from '../src/runtime/screen-channel';
@@ -50,6 +49,16 @@ const app = document.getElementById('app')!;
  */
 { const view = window.visualViewport; if (view) { const set = () => document.documentElement.style.setProperty('--seen-height', `${Math.round(view.height)}px`); view.addEventListener('resize', set); set(); } }
 let channels: RemoteChannel[] = []; let current: string | null = null; let run: string | null = null;
+/**
+ * xterm and the chat view load when a channel first needs them, not before the channel list (the bundle was one 683 kB
+ * file: audit P2), and are fetched in the background once the list is shown (preloadChannels), so a channel still opens at once.
+ */
+type ChatModule = typeof import('./chat'); type XtermModule = { Terminal: typeof import('@xterm/xterm').Terminal; FitAddon: typeof import('@xterm/addon-fit').FitAddon };
+let chatModule: ChatModule | null = null; let xtermModule: XtermModule | null = null;
+const loadChat = () => import('./chat').then((module) => { chatModule = module; return module; });
+const loadXterm = () => Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]).then(([xterm, fit]) => { xtermModule = { Terminal: xterm.Terminal, FitAddon: fit.FitAddon }; return xtermModule; });
+let preloaded = false;
+function preloadChannels() { if (preloaded) return; preloaded = true; setTimeout(() => { void loadXterm().catch(() => {}); void loadChat().catch(() => {}); }, 2000); }
 let stop: (() => void) | null = null; let terminal: Terminal | null = null; let fit: FitAddon | null = null; let connected = false;
 /** The other computer the phone is talking to directly while this app's own computer is off, if any. */
 let via: string | null = null;
@@ -398,6 +407,7 @@ let inner = false;
 function enterInner() { if (!inner) { inner = true; history.pushState({ trace: 'inner' }, ''); } }
 window.addEventListener('popstate', () => { if (inner) { inner = false; showList(); } });
 function showList() {
+  preloadChannels();
   if (inner) { inner = false; if (history.state?.trace === 'inner') history.back(); }
   leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
   if (reloadWhenIdle()) return;
@@ -621,6 +631,15 @@ function fitText() {
 }
 
 function showChannel(sessionId: string) {
+  // What this channel draws with, loaded first: shown again once it is here, if it is still the channel asked for.
+  const wanted = channels.find((item) => item.sessionId === sessionId); const isChat = Boolean(wanted?.chat && wanted.engine !== 'shell');
+  if (isChat ? !chatModule : !xtermModule) {
+    // The channel shown before is left now, as below: once `current` names this one, the second pass would not leave it.
+    enterInner(); leaveScreen(); if (current !== sessionId) leaveChannel(); disposeTerminal(); closeChat(); shownChat = null; current = sessionId;
+    app.replaceChildren(h('p', { className: 'dim', aria: { role: 'status' } }, 'Opening…'));
+    void (isChat ? loadChat() : loadXterm()).then(() => { if (current === sessionId) showChannel(sessionId); }, () => { if (current === sessionId) app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, 'This channel could not be opened. Check the connection, then try again.')); });
+    return;
+  }
   enterInner(); leaveScreen();
   if (current !== sessionId) leaveChannel();
   current = sessionId; run = null; holding = true; granted = false; freshScreen = true; disposeTerminal();
@@ -635,9 +654,9 @@ function showChannel(sessionId: string) {
     const container = h('main', { className: 'chat-host' });
     // Where Start, Stop and Restart say why they failed: a chat has no send-error line of its own here.
     app.replaceChildren(header(showList, h('span', { className: 'title', id: 'channel-title' }), controlsBox(channel)), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
-    unmountChat = mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
+    unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
-      follow: (id) => follow(id, (event) => { if (event.type === 'chat') receiveChat(event.data); else if (event.type === 'chat-replay') receiveReplay(event.data); }, () => {}, () => {}) });
+      follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}) });
     renderChannel(); listen(sessionId);
     return;
   }
@@ -674,9 +693,9 @@ function showChannel(sessionId: string) {
   const computerSize = h('p', { id: 'computer-size', className: 'dim computer-size', hidden: true, aria: { role: 'status' } }, 'Shown at the computer’s size, where it was last used. Touch the screen to bring it to this phone.');
   app.replaceChildren(header(showList, title, switcherButton(), ...(channel ? [controlsBox(channel)] : [])), h('main', { className: 'channel-view', onpointerdown: useChannel }, waiting, computerSize, output, selected, problem, sendingLine, extra, tools, keys, form));
   // Always readable by VoiceOver or TalkBack: a phone shows one terminal at a time, so the accessibility tree costs little (audit P1).
-  terminal = new Terminal({ cols: channel?.cols ?? 80, rows: channel?.rows ?? 24, fontFamily: TERMINAL_FONT, fontSize: textSize, lineHeight: 1.2, scrollback: 3000, screenReaderMode: true, cursorBlink: false, allowProposedApi: true,
+  terminal = new xtermModule!.Terminal({ cols: channel?.cols ?? 80, rows: channel?.rows ?? 24, fontFamily: TERMINAL_FONT, fontSize: textSize, lineHeight: 1.2, scrollback: 3000, screenReaderMode: true, cursorBlink: false, allowProposedApi: true,
     theme: { ...TERMINAL_THEME, cursor: channel ? ENGINE_CURSOR[channel.engine] : TERMINAL_THEME.cursor } });
-  measureLikeTheCLIs(terminal); fit = new FitAddon(); terminal.loadAddon(fit);
+  measureLikeTheCLIs(terminal); fit = new xtermModule!.FitAddon(); terminal.loadAddon(fit);
   terminal.open(output);
   // The terminal only shows the channel. Typed straight into it, a phone keyboard's autocorrect and predictions rewrite
   // words as they are typed and every rewrite reaches the CLI, garbling the text; so tapping the terminal opens the
@@ -893,8 +912,9 @@ function micButton(field: HTMLInputElement, sessionId: string) {
 let sending = 0;
 
 function onEvent(event: StreamEvent) {
-  if (event.type === 'chat') { receiveChat(event.data); return; }
-  if (event.type === 'chat-replay') { receiveReplay(event.data); return; }
+  // A chat's events come only while its view (and so the chat module) is shown.
+  if (event.type === 'chat') { chatModule?.receiveChat(event.data); return; }
+  if (event.type === 'chat-replay') { chatModule?.receiveReplay(event.data); return; }
   if (event.type === 'me') { me = event.data; renderList(); if (current) showChannel(current); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
