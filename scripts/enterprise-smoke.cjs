@@ -92,8 +92,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const feedbackRules = await page.evaluate((directory) => window.codingHub.hub({ action: 'rules-read', directories: [directory] }), feedback.directory);
     assert.equal(feedbackRules.ok, true); assert.equal(feedbackRules.value.targets[0].applied, true); assert.ok(feedbackRules.value.directories.includes(feedbackRules.value.targets[0].directory));
     await openView(page, 'Session history');
-    await page.getByRole('button', { name: 'View native CLI conversations', exact: true }).click();
-    await page.getByLabel('Search native conversations', { exact: true }).fill(conversation.id);
+    await page.getByRole('button', { name: 'Saved conversations', exact: true }).click();
+    await page.getByLabel('Search saved conversations', { exact: true }).fill(conversation.id);
     await page.getByRole('button', { name: 'Resume in new channel', exact: true }).click(); await page.locator('.session-tile').nth(2).waitFor();
     assert.equal(await page.locator('.session-tile[data-status="running"]').count(), 0, 'Resume preparation must remain idle');
     for (const name of ['Tasks', 'Verification profiles', 'AI coaching', 'Settings']) {

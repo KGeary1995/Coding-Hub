@@ -14,12 +14,14 @@ describe('a reading without limits on Usage', () => {
   it('shows a failed check as a failure', () => {
     const html = shown([reading({ error: 'Codex could not be started.', failed: true })]);
     expect(html).toMatch(/<p class="ui-banner danger"><svg[^>]*lucide-circle-alert[^>]*>.*<span>Codex could not be started\.<\/span><\/p>/);
+    // And what to try next, which a failed check never said.
+    expect(html).toContain('Check that Codex is installed and signed in, then press Check now.'); expect(html).toContain('Open Accounts');
   });
   it('shows a fact about the account as information, and so does an older reading that does not say which it is', () => {
     for (const item of [reading({ error: 'This Codex account has no usage limits to show.', failed: false }), reading({ error: 'This Codex account has no usage limits to show.' })]) {
       const html = shown([item]);
       expect(html).toMatch(/<p class="ui-banner info"><svg[^>]*lucide-info[^>]*>.*<span>This Codex account has no usage limits to show\.<\/span><\/p>/);
-      expect(html).not.toContain('ui-banner danger');
+      expect(html).not.toContain('ui-banner danger'); expect(html).not.toContain('Open Accounts');
     }
   });
 });

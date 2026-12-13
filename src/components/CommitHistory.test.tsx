@@ -22,7 +22,7 @@ describe('History rows', () => {
     const graph = layoutGraph([item]);
     const html = renderToStaticMarkup(<CommitRow commit={item} row={graph.rows[0]} width={graph.width} head selected onSelect={() => {}} />);
     expect(html).toMatch(/^<button type="button" class="commit-row selected" aria-pressed="true"/);
-    expect(html).toContain('<span class="ui-badge accent">HEAD</span>'); expect(html).toContain('title="Remote branch origin/main"'); expect(html).toContain('title="Tag v1"');
+    expect(html).toContain('title="HEAD: the commit you are on">Current</span>'); expect(html).toContain('title="Remote branch origin/main"'); expect(html).toContain('title="Tag v1"');
     // A fourth ref is folded into a count; the subject is text, never markup.
     expect(html).toContain('>+1</span>'); expect(html).toContain('Fix &lt;the&gt; thing'); expect(html).toContain('<code>ccccccc</code>');
     expect(commitLabel(item, true, now)).toBe('HEAD, main, origin/main, tag v1, tag old: Fix <the> thing, ccccccc by Ada, 2 h ago');

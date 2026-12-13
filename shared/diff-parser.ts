@@ -51,3 +51,16 @@ export function splitRows(rows: DiffRow[]): ({ full: DiffRow } | { left: DiffRow
   }
   flush(); return out;
 }
+
+/** A hunk's header in words, for the diff with Git's header lines hidden: "@@ -2,5 +2,7 @@ fn" reads "Lines 2–8 · fn". */
+export function hunkLabel(text: string): string {
+  const match = /^@@+ [^@]*?\+(\d+)(?:,(\d+))? @@+ ?(.*)$/.exec(text);
+  if (!match) return text;
+  const start = Number(match[1]); const count = match[2] === undefined ? 1 : Number(match[2]);
+  const where = count === 0 ? `Line ${start}` : count === 1 ? `Line ${start}` : `Lines ${start}–${start + count - 1}`;
+  return match[3].trim() ? `${where} · ${match[3].trim()}` : where;
+}
+/** The rows Changes draws: with `header` off, Git's file header lines are left out and each hunk header reads in words. */
+export function readableRows(rows: DiffRow[], header: boolean): DiffRow[] {
+  return header ? rows : rows.filter((row) => row.kind !== 'meta').map((row) => row.kind === 'hunk' ? { ...row, text: hunkLabel(row.text) } : row);
+}

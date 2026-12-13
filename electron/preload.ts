@@ -59,6 +59,7 @@ const host: CodingHubHost = {
   gitDiff: (request) => ipcRenderer.invoke('coding-hub:git-diff', request),
   gitLog: (request) => ipcRenderer.invoke('coding-hub:git-log', request),
   gitCommit: (request) => ipcRenderer.invoke('coding-hub:git-commit', request),
+  gitCommitFile: (request) => ipcRenderer.invoke('coding-hub:git-commit-file', request),
   loadWorkspace: () => ipcRenderer.invoke('coding-hub:load-workspace'),
   saveWorkspace: (workspace) => ipcRenderer.invoke('coding-hub:save-workspace', workspace),
   layoutBackup: () => ipcRenderer.invoke('coding-hub:layout-backup'),

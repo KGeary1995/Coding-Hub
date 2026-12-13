@@ -10,8 +10,8 @@
 /* A form inside a card is part of that card, not a second card in it. */
 .workbench-page :is(.storage-card, .workflow-record) .hub-form { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
 /* A well inside a card: search results, templates, prompt examples, coached prompts. */
-.workbench-page :is(.search-results > article, .template-list > article, .coaching-examples > article, .live-feed > article) { min-width: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
-[data-contrast="high"] .workbench-page :is(.search-results > article, .template-list > article, .coaching-examples > article, .live-feed > article) { border-color: var(--tr-line-strong); }
+.workbench-page :is(.search-results > article, .coaching-examples > article, .live-feed > article) { min-width: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
+[data-contrast="high"] .workbench-page :is(.search-results > article, .coaching-examples > article, .live-feed > article) { border-color: var(--tr-line-strong); }
 /* A card's line of text keeps its distance from the field or button after it. */
 .workbench-page .storage-card > p { margin: 0 0 12px; }
 .workbench-page .storage-card > p:last-child { margin-bottom: 0; }
@@ -35,14 +35,11 @@
 /* A failed run, opened: its folder, output, note and action, 8 px apart. */
 .workflow-record > :not(summary) + * { margin-top: 8px; }
 .search-results { display: grid; gap: 8px; margin-top: 12px; }
-.search-results header, .template-list header { display: flex; gap: 8px; align-items: center; min-width: 0; margin-bottom: 8px; }
-.search-results header strong, .template-list h3 { min-width: 0; overflow-wrap: anywhere; color: var(--tr-fg-strong); }
-.search-results header .quiet-button, .template-list header > span { flex-shrink: 0; margin-left: auto; }
+.search-results header { display: flex; gap: 8px; align-items: center; min-width: 0; margin-bottom: 8px; }
+.search-results header strong { min-width: 0; overflow-wrap: anywhere; color: var(--tr-fg-strong); }
+.search-results header .quiet-button { flex-shrink: 0; margin-left: auto; }
 .search-results pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tr-fg-muted); line-height: 20px; }
-.template-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-.template-list header > span { font: var(--tr-t-small); color: var(--tr-fg-dim); }
-.template-list .hub-toolbar { margin-bottom: 0; }
-@container shell (max-width: 1180px) { .workflow-columns, .template-list { grid-template-columns: minmax(0, 1fr); } }
+@container shell (max-width: 1180px) { .workflow-columns { grid-template-columns: minmax(0, 1fr); } }
 @container shell (max-width: 1000px) { .search-form { grid-template-columns: minmax(0, 1fr); } .search-form > .button { justify-self: start; } }
 
 /* AI coaching */

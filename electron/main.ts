@@ -2053,6 +2053,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.gitDiff, (owner, payload) => repositoryGit.diff(owner, payload));
   handle(IPC_CHANNELS.gitLog, (owner, payload) => repositoryGit.log(owner, payload));
   handle(IPC_CHANNELS.gitCommit, (owner, payload) => repositoryGit.commit(owner, payload));
+  handle(IPC_CHANNELS.gitCommitFile, (owner, payload) => repositoryGit.commitFile(owner, payload));
   handle(IPC_CHANNELS.loadWorkspace, async () => {
     const database = localStorage();
     const { workspace, removedChannels, rootDirectory } = database.loadMigrated();

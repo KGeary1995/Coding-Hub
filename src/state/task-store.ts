@@ -18,7 +18,7 @@ import { isAgentConfig, isChatEngineConfig, isChatRun, readsFromScreen } from '.
 export const TASK_COLUMNS: { status: Task['status']; label: string; hint: string }[] = [
   { status: 'queued', label: 'To do', hint: 'Not sent yet' },
   { status: 'active', label: 'Working', hint: 'The agent has it' },
-  { status: 'review', label: 'Ready for review', hint: 'The agent said TASK COMPLETE' },
+  { status: 'review', label: 'Ready for review', hint: 'The agent says it is finished' },
   { status: 'done', label: 'Done', hint: 'You checked it' },
 ];
 /**
