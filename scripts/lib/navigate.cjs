@@ -23,8 +23,8 @@ async function openView(page, name, advanced = true) {
     await page.locator('.tr-projects').first().waitFor(); return;
   }
   if (name === 'Search') { await runCommand(page, 'Search files, notes and rules'); return; }
-  const activity = page.getByRole('button', { name: 'Activity views', exact: true });
-  await (await activity.isVisible() ? activity : page.getByRole('button', { name: 'More views', exact: true })).click();
+  const activity = page.getByRole('button', { name: /^Activity views/ });
+  await (await activity.isVisible() ? activity : page.getByRole('button', { name: /^More views/ })).click();
   const item = page.getByRole('menuitem', { name, exact: true });
   if (await item.count()) { await item.click(); return; }
   await page.keyboard.press('Escape');

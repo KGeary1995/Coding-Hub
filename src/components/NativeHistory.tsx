@@ -1,5 +1,5 @@
 import type { ConversationLabel } from '../../shared/productivity';
-import { createElement, useEffect, useState } from 'react';
+import { createElement, useEffect, useMemo, useState } from 'react';
 import { History, Pin, Search, SearchX, CircleAlert, Info, TriangleAlert } from 'lucide-react';
 import { HelpTip } from './HelpTip';
 import { pathTail } from '../../shared/channel-name';
@@ -24,6 +24,11 @@ export function searchSummary({ query, results, partial, skipped }: NativeSearch
 export function SearchSnippets({ engine, snippets }: { engine: NativeConversation['engine']; snippets: NativeSnippet[] }) {
   return <ul className="native-history-snippets">{snippets.map((snippet, index) => <li key={index}><span className="native-history-role">{snippet.role === 'user' ? 'You' : AGENT_NAME[engine]}:</span> {snippet.before}<mark>{snippet.match}</mark>{snippet.after}</li>)}</ul>;
 }
+/** The list as filtered: words in a conversation's name, folder, id or agent, the pinned ones first. */
+export function filterConversations(items: NativeConversation[], labelOf: Map<string, ConversationLabel>, search: string) {
+  const words = search.toLowerCase();
+  return items.filter((item) => `${labelOf.get(item.key)?.name ?? item.title} ${item.directory} ${item.id} ${AGENT_NAME[item.engine]}`.toLowerCase().includes(words)).sort((a, b) => Number(labelOf.get(b.key)?.pinned ?? false) - Number(labelOf.get(a.key)?.pinned ?? false));
+}
 export function NativeHistory({ onBack }: { onBack: () => void }) {
   const [labels, setLabels] = useState<ConversationLabel[]>([]);
   const [items, setItems] = useState<NativeConversation[]>([]); const [search, setSearch] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(true); /* The list is read on opening, so the page starts out looking, not empty. */
@@ -40,12 +45,14 @@ export function NativeHistory({ onBack }: { onBack: () => void }) {
       // A Hermes session goes on in a Hermes chat (session/load), on the model it was on.
       const session = item.engine === 'hermes' ? createSession('custom', { mode: 'independent', cwd: prepared.directory }, { id: HERMES_ID, name: lookOf(useAgentStore.getState().agents, HERMES_ID).name }) : createSession(item.engine, { mode: 'independent', cwd: prepared.directory });
       session.config = item.engine === 'hermes' ? { engine: 'custom', agentId: HERMES_ID, chat: true, model: '', resumeId: item.id } : resumeConfig(item.engine, item.id, item.profileId);
-      session.title = labels.find((label) => label.key === item.key)?.name || (item.engine === 'hermes' ? 'Hermes · resumed' : RESUMED_TITLE[item.engine]);
+      session.title = labelOf.get(item.key)?.name || (item.engine === 'hermes' ? 'Hermes · resumed' : RESUMED_TITLE[item.engine]);
       const state = useWorkspaceStore.getState(); if (state.sessions.length >= MAX_CHANNELS) throw new Error('The workspace is now full. Close an idle channel.'); const sessions = [...state.sessions, session]; useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), activeView: 'workspace', layoutMode: 'grid', focusedSessionId: null });
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   // The agent's name is searched too ("codex" finds Codex's conversations).
-  const shown: (NativeConversation & Partial<NativeSearch['results'][number]>)[] = found ? found.results : items.filter((item) => `${labels.find((label) => label.key === item.key)?.name ?? item.title} ${item.directory} ${item.id} ${AGENT_NAME[item.engine]}`.toLowerCase().includes(search.toLowerCase())).sort((a, b) => Number(labels.find((label) => label.key === b.key)?.pinned ?? false) - Number(labels.find((label) => label.key === a.key)?.pinned ?? false));
+  // Labels by key, read once per change: a find per conversation (several per row, and in the sort) ran on every keystroke over up to 500.
+  const labelOf = useMemo(() => new Map(labels.map((label) => [label.key, label])), [labels]);
+  const shown: (NativeConversation & Partial<NativeSearch['results'][number]>)[] = useMemo(() => found ? found.results : filterConversations(items, labelOf, search), [found, items, labelOf, search]);
   return <section className="ui-page wide native-history">
     <header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><History /></span><div><h1>Saved conversations</h1><p>What Claude Code, Codex, Gemini and Hermes saved on this computer, to pick up again.</p></div>
       <div className="ui-page-actions"><button className="button secondary" disabled={busy} onClick={() => void refresh()}>Refresh</button><button className="button secondary" onClick={onBack}>Back to Session history</button></div></header>
@@ -55,11 +62,11 @@ export function NativeHistory({ onBack }: { onBack: () => void }) {
     {found && <p role="status" className={`ui-banner ${found.partial || found.skipped ? 'warning' : 'info'} native-history-found`}>{found.partial || found.skipped ? <TriangleAlert aria-hidden="true" /> : <Info aria-hidden="true" />}<span>{searchSummary(found)}</span><button className="quiet-button" onClick={() => setFound(null)}>Show all conversations</button></p>}
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
     <div className="ui-stack">{shown.map((item) => <article className="ui-card" key={item.key}>
-      <div className="ui-card-head"><span className={`ui-avatar small ${item.engine}`} aria-hidden="true">{createElement(iconOf(item.engine))}</span><h2>{labels.find((label) => label.key === item.key)?.pinned && <Pin size={14} className="native-history-pin" aria-label="Pinned" />}{labels.find((label) => label.key === item.key)?.name ?? item.title}</h2><span className="ui-card-actions native-history-date">{new Date(item.modifiedAt).toLocaleString()}</span></div>
+      <div className="ui-card-head"><span className={`ui-avatar small ${item.engine}`} aria-hidden="true">{createElement(iconOf(item.engine))}</span><h2>{labelOf.get(item.key)?.pinned && <Pin size={14} className="native-history-pin" aria-label="Pinned" />}{labelOf.get(item.key)?.name ?? item.title}</h2><span className="ui-card-actions native-history-date">{new Date(item.modifiedAt).toLocaleString()}</span></div>
       <code className="native-history-path" title={item.directory ?? undefined}>{item.directory ? pathTail(item.directory, 60) : 'Folder not recorded'}</code><p className="native-history-meta" title={`Conversation ${item.id}`}>{item.profileId ? 'Named Claude profile' : 'Your default account'}{item.matches !== undefined ? ` · ${item.matches} match${item.matches === 1 ? '' : 'es'}` : ''}</p>
       {item.snippets && <SearchSnippets engine={item.engine} snippets={item.snippets} />}
       <div className="ui-actions"><button className="button primary" disabled={busy} onClick={() => void resume(item, false)}>Resume in new channel</button><button className="button secondary" disabled={busy} onClick={() => void resume(item, true)}>Choose folder and resume</button></div>
-      <ConversationPreferences key={item.key} conversation={item} saved={labels.find((label) => label.key === item.key)} onSave={(label) => setLabels([...labels.filter((item) => item.key !== label.key), label])} /></article>)}
+      <ConversationPreferences key={item.key} conversation={item} saved={labelOf.get(item.key)} onSave={(label) => setLabels([...labels.filter((item) => item.key !== label.key), label])} /></article>)}
       {!items.length && <div className="ui-card ui-empty"><History aria-hidden="true" /><h3>{busy ? 'Looking for conversations…' : 'No saved conversations found'}</h3><p>{busy ? 'Reading what your agents saved on this computer.' : 'Conversations appear here once an agent has saved one on this computer.'}</p></div>}
       {items.length > 0 && !found && !shown.length && <div className="ui-card ui-empty"><SearchX aria-hidden="true" /><h3>No conversations match</h3><p>Filter by name, folder or agent, or use Search inside conversations to look through what was said.</p></div>}</div>
   </section>;

@@ -264,7 +264,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(metadata.ok, false);
     await page.evaluate((repositoryId) => window.codingHub.closeRepository({ repositoryId }), context.value.id);
     await page.getByRole('button', { name: 'Changes', exact: true }).click();
-    await page.getByRole('button', { name: 'Not included src/main.ts', exact: true }).click();
+    await page.getByRole('button', { name: /^src\/main\.ts, .+, Not included$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('working desktop edit'));
     // A comment on a diff line goes to the agent working in this repository, in one message, typed in (1.32.2).
     const commented = page.locator('[aria-label="Git diff"] .diff-line.addition').filter({ hasText: 'working desktop edit' }).first();
@@ -283,26 +283,26 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       return data.includes(flat('ECHO:Review comments on your changes (one comment, from Changes in Trace):')) && data.includes(flat('Use the saved value here.'));
     });
     assert.equal(await page.locator('.diff-comment').count(), 0, 'sent comments are cleared');
-    await page.getByRole('button', { name: 'Included src/main.ts', exact: true }).click();
+    await page.getByRole('button', { name: /^src\/main\.ts, .+, Included$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('"staged"'));
     assert.ok(await page.locator('.diff-line.deletion').count());
     if (process.env.CODING_HUB_TEST_DIFF_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_TEST_DIFF_SCREENSHOT, fullPage: true });
-    await page.getByRole('button', { name: 'New file scratch.md', exact: true }).click();
+    await page.getByRole('button', { name: /^scratch\.md, New file$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"]')?.textContent.includes('An untracked note.'));
-    await page.getByRole('button', { name: 'Not included binary.bin', exact: true }).click();
+    await page.getByRole('button', { name: /^binary\.bin, .+, Not included$/ }).click();
     await page.getByRole('heading', { name: 'Binary file changed', exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Binary file changed', exact: true }).isVisible(), true);
     await writeFile(path.join(projects[0], 'later.md'), 'Added while the view was open.\n');
     await page.getByRole('button', { name: 'Refresh changes', exact: true }).click();
-    await page.getByRole('button', { name: 'New file later.md', exact: true }).waitFor();
+    await page.getByRole('button', { name: /^later\.md, New file$/ }).waitFor();
     // The page's Refresh reaches the delivery reading too (before 1.30.3 it kept the files it had read before): the list offers to stage the new file.
     await page.getByRole('button', { name: 'Include later.md', exact: true }).waitFor({ timeout: 15000 });
     // History reads the commits and the chosen one's files, and only reads (the index is checked below).
     await page.getByRole('button', { name: 'History', exact: true }).click();
-    await page.getByRole('button', { name: /^HEAD, main: Desktop fixture baseline, [0-9a-f]{7} by Fixture, / }).waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: /^Current, main: Desktop fixture baseline, [0-9a-f]{7} · Fixture · / }).waitFor({ timeout: 15000 });
     await page.locator('.commit-files li').first().waitFor();
     await page.getByRole('button', { name: 'Uncommitted', exact: true }).click();
-    await page.getByRole('button', { name: 'New file later.md', exact: true }).waitFor();
+    await page.getByRole('button', { name: /^later\.md, New file$/ }).waitFor();
     // A file opened from the command menu shows in the Files tree, its folder opened to it (1.31.1).
     await page.keyboard.press('Control+Shift+P'); await page.getByLabel('Search commands', { exact: true }).fill('/working desktop edit');
     await page.getByRole('option').filter({ hasText: 'main.ts' }).first().click();
@@ -665,6 +665,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
     await openView(restored, 'Projects');
     await restored.getByRole('button', { name: 'Add project', exact: true }).click();
+    // One way to add at a time (2026-12 audit): New project's form shows once it is chosen.
+    await restored.getByRole('group', { name: 'How to add a project' }).getByRole('button', { name: 'New project', exact: true }).click();
     await restored.getByLabel('Project parent folder', { exact: true }).fill(root);
     await restored.getByLabel('New project name', { exact: true }).fill('new-desktop-project');
     await restored.getByLabel('Initialize a Git repository (requires Git)', { exact: true }).uncheck();

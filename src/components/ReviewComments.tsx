@@ -8,8 +8,12 @@ import { sendToChannel } from '../runtime/send-to-channel';
 import { channelNameNow } from '../state/channel-names';
 
 /** The button at the start of a diff line that opens a comment on it (1.32.2). */
-export function CommentButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return <button type="button" className="diff-comment-add" aria-label={`Comment on ${label}`} title="Comment on this line, to send to the agent" onClick={onClick}><MessageSquarePlus size={12} aria-hidden="true" /></button>;
+/**
+ * The diff's lines are one stop for Tab (`tabIndex` 0 on one line's button, -1 on the rest): the arrow keys move between
+ * them (DiffViewer), so a long diff is not hundreds of Tabs between the file list and Ship. `line` keys the button.
+ */
+export function CommentButton({ label, onClick, tabIndex, line, describedBy }: { label: string; onClick: () => void; tabIndex?: number; line?: string; describedBy?: string }) {
+  return <button type="button" className="diff-comment-add" aria-label={`Comment on ${label}`} title="Comment on this line, to send to the agent" tabIndex={tabIndex} data-line={line} aria-describedby={describedBy} onClick={onClick}><MessageSquarePlus size={12} aria-hidden="true" /></button>;
 }
 
 /** A comment being written, under its line: Enter with Ctrl (or Cmd) or Add keeps it, Escape or Cancel drops it. */

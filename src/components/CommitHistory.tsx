@@ -28,17 +28,21 @@ export function GraphCell({ row, width, head }: { row: GraphRow; width: number; 
 /** "3 days ago" for the last month, then the date: "400 days ago" says less than the day itself. */
 export function commitWhen(iso: string, now = Date.now()) { return now - new Date(iso).getTime() < 30 * 86_400_000 ? ago(iso, now) : new Date(iso).toLocaleDateString(); }
 const refTone = (ref: GitRef) => ref.current ? 'accent' : ref.kind === 'branch' ? 'success' : ref.kind === 'tag' ? 'warning' : 'neutral';
-/** Read out with the row: what points here, then the subject, author and when. */
+/**
+ * Read out with the row, in the words and order it shows (WCAG 2.5.3): Current, the first three refs (a tag says so in
+ * brackets) and +N for the rest (named in brackets), then the subject, short id, author and when.
+ */
 export function commitLabel(commit: GitCommit, head: boolean, now = Date.now()) {
-  const refs = [...head ? ['HEAD'] : [], ...commit.refs.map((ref) => ref.kind === 'tag' ? `tag ${ref.name}` : ref.name)];
-  return `${refs.length ? refs.join(', ') + ': ' : ''}${commit.subject || '(no subject)'}, ${commit.sha.slice(0, 7)} by ${commit.author}, ${commitWhen(commit.date, now)}`;
+  const named = (ref: GitRef) => ref.kind === 'tag' ? `${ref.name} (tag)` : ref.name; const rest = commit.refs.slice(3);
+  const refs = [...head ? ['Current'] : [], ...commit.refs.slice(0, 3).map(named), ...rest.length ? [`+${rest.length} (${rest.map(named).join(', ')})`] : []];
+  return `${refs.length ? refs.join(', ') + ': ' : ''}${commit.subject || '(no subject)'}, ${commit.sha.slice(0, 7)} · ${commit.author} · ${commitWhen(commit.date, now)}`;
 }
 
 /** A commit's list row: the graph, its badges and subject, then short id, author and when. */
 export function CommitRow({ commit, row, width, head, selected, onSelect }: { commit: GitCommit; row: GraphRow; width: number; head: boolean; selected: boolean; onSelect: () => void }) {
   return <button type="button" className={`commit-row${selected ? ' selected' : ''}`} aria-pressed={selected} aria-label={commitLabel(commit, head)} title={commit.subject} data-sha={commit.sha} onClick={onSelect}>
     <GraphCell row={row} width={width} head={head} />
-    <span className="commit-main"><span className="commit-subject">{head && <span className="ui-badge accent" title="HEAD: the commit you are on">Current</span>}{commit.refs.slice(0, 3).map((ref) => <span key={ref.kind + ref.name} className={`ui-badge ${refTone(ref)}`} title={ref.kind === 'tag' ? `Tag ${ref.name}` : ref.kind === 'remote' ? `Remote branch ${ref.name}` : `Branch ${ref.name}`}>{ref.name}</span>)}{commit.refs.length > 3 && <span className="ui-badge neutral" title={commit.refs.slice(3).map((ref) => ref.name).join(', ')}>+{commit.refs.length - 3}</span>}<strong>{commit.subject || '(no subject)'}</strong></span>
+    <span className="commit-main"><span className="commit-subject">{head && <span className="ui-badge accent" title="HEAD: the commit you are on">Current</span>}{head && ' '}{commit.refs.slice(0, 3).map((ref) => <span key={ref.kind + ref.name} className={`ui-badge ${refTone(ref)}`} title={ref.kind === 'tag' ? `Tag ${ref.name}` : ref.kind === 'remote' ? `Remote branch ${ref.name}` : `Branch ${ref.name}`}>{ref.name}</span>).flatMap((badge) => [badge, ' '])}{commit.refs.length > 3 && <span className="ui-badge neutral" title={commit.refs.slice(3).map((ref) => ref.name).join(', ')}>+{commit.refs.length - 3}</span>}{commit.refs.length > 3 && ' '}<strong>{commit.subject || '(no subject)'}</strong></span>{' '}
       <small><code>{commit.sha.slice(0, 7)}</code> · {commit.author} · <time dateTime={commit.date} title={new Date(commit.date).toLocaleString()}>{commitWhen(commit.date)}</time></small></span>
   </button>;
 }
@@ -101,7 +105,7 @@ export function CommitHistory({ repository, revision }: { repository: Repository
       <ol ref={list} className="commit-scroll" aria-label="Commits" onKeyDown={move}>{log.commits.map((commit, index) => <li key={commit.sha}><CommitRow commit={commit} row={graph.rows[index]} width={graph.width} head={commit.sha === log.head} selected={commit.sha === selected} onSelect={() => setSelected(commit.sha)} /></li>)}</ol>
       {log.limited && <footer className="ui-hint">Showing the latest {log.commits.length}. Use your local Git tools for older history.</footer>}</aside>
     <article className="file-preview commit-detail" aria-label="Commit details">
-      <header className="code-heading"><h2 title={selected ?? undefined}><GitCommitHorizontal size={16} />{selected ? selected.slice(0, 12) : 'Select a commit'}</h2>{shown && <span className="review-badge ui-badge neutral">{shown.parents.length > 1 ? 'Merge' : shown.parents.length ? 'Commit' : 'First commit'}</span>}</header>
+      <header className="code-heading"><h2 title={selected ?? undefined}><GitCommitHorizontal size={16} /><span>{selected ? selected.slice(0, 12) : 'Select a commit'}</span></h2>{shown && <span className="review-badge ui-badge neutral">{shown.parents.length > 1 ? 'Merge' : shown.parents.length ? 'Commit' : 'First commit'}</span>}</header>
       {detailError ? <div className="repository-empty ui-empty danger" role="alert"><CircleAlert size={34} /><h2>Commit unavailable</h2><p className="error-message">{detailError}</p></div>
         : !detail ? <div className="repository-empty ui-empty" role="status"><LoaderCircle size={34} className="spin" /><p>Loading commit…</p></div>
         : <div className="commit-body">
@@ -109,9 +113,9 @@ export function CommitHistory({ repository, revision }: { repository: Repository
           <pre className="commit-message">{detail.message || '(no message)'}</pre>
           {detail.parents.length > 1 && <div className="ui-banner info"><Info size={16} /><span>A merge: the files it changed on its first parent’s branch.</span></div>}
           {file ? <CommitFile path={file} diff={fileDiff} error={fileError} onBack={() => setFile(null)} /> : <><h3 className="commit-files-title">{detail.files.length} changed {detail.files.length === 1 ? 'file' : 'files'}{detail.limited ? ' (list cut short)' : ''}</h3>
-          <ul className="commit-files">{detail.files.map((item) => <li key={(item.originalPath ?? '') + item.path}><button type="button" className="commit-file" title={item.originalPath ? `${item.originalPath} → ${item.path}` : item.path} aria-label={`Show the changes to ${item.path}`} onClick={() => setFile(item.path)}>
+          <ul className="commit-files">{detail.files.map((item) => <li key={(item.originalPath ?? '') + item.path}><button type="button" className="commit-file" title={item.originalPath ? `${item.originalPath} → ${item.path}` : item.path} onClick={() => setFile(item.path)}>
             <span className="commit-file-path">{item.originalPath && <><span>{item.originalPath}</span><ArrowRight size={12} aria-label="renamed to" /></>}<span>{item.path}</span></span>
-            {item.additions === null ? <span className="ui-badge neutral">Binary</span> : <span className="diff-counts"><span>+{item.additions}</span><span>−{item.deletions}</span></span>}</button></li>)}</ul></>}
+            {item.additions === null ? <span className="ui-badge neutral">Binary</span> : <span className="diff-counts"><span>+{item.additions}</span><span>−{item.deletions}</span></span>}<span className="tr-visually-hidden">, show the changes</span></button></li>)}</ul></>}
         </div>}
     </article>
   </div></>;
