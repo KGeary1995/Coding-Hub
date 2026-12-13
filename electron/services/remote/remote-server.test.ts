@@ -4,6 +4,7 @@ import { WATCH_ONLY } from '../../../shared/settings-index';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import http from 'node:http';
 import net from 'node:net';
 import { Duplex } from 'node:stream';
@@ -81,6 +82,24 @@ describe('phone remote', () => {
     expect(asset.status).toBe(200); expect(asset.headers.get('content-type')).toMatch(/javascript/); expect(asset.headers.get('cache-control')).toMatch(/immutable/);
     expect((await fetch(base(server) + '/')).headers.get('content-security-policy')).toMatch(/script-src 'self';/);
     for (const pathname of ['/../secret.json', '/assets/../../secret.json', '/%2e%2e/secret.json', '/missing.js', '/assets/', '/.hidden.js', '/index.txt']) expect((await request(server, pathname)).status, pathname).toBe(404);
+  });
+
+  it('sends the build’s brotli or gzip copy to a phone that takes it, with Content-Encoding, and the plain file otherwise (audit A7)', async () => {
+    const { server } = await remote(); await server.setEnabled(true);
+    const phone = (server as unknown as { phoneRoot: string }).phoneRoot; const text = 'console.log("compressible");'.repeat(100);
+    fs.writeFileSync(path.join(phone, 'assets', 'big-9f8e.js'), text);
+    fs.writeFileSync(path.join(phone, 'assets', 'big-9f8e.js.br'), zlib.brotliCompressSync(text)); fs.writeFileSync(path.join(phone, 'assets', 'big-9f8e.js.gz'), zlib.gzipSync(text));
+    const raw = (encoding: string) => new Promise<{ headers: http.IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: server.address!, path: '/assets/big-9f8e.js', headers: encoding ? { 'Accept-Encoding': encoding } : {} }, (response) => { const chunks: Buffer[] = []; response.on('data', (chunk: Buffer) => chunks.push(chunk)); response.on('end', () => resolve({ headers: response.headers, body: Buffer.concat(chunks) })); });
+      req.on('error', reject); req.end();
+    });
+    const br = await raw('gzip, deflate, br'); expect(br.headers['content-encoding']).toBe('br'); expect(br.headers.vary).toMatch(/Accept-Encoding/); expect(zlib.brotliDecompressSync(br.body).toString()).toBe(text);
+    const gz = await raw('gzip'); expect(gz.headers['content-encoding']).toBe('gzip'); expect(zlib.gunzipSync(gz.body).toString()).toBe(text);
+    const plain = await raw(''); expect(plain.headers['content-encoding']).toBeUndefined(); expect(plain.body.toString()).toBe(text);
+    // A file with no copy (the test page) is sent as it is; a copy is never reached by its own name.
+    expect((await raw('br')).headers['content-type']).toMatch(/javascript/);
+    expect((await request(server, '/', { 'Accept-Encoding': 'br' })).body).toContain('Pair this phone');
+    expect((await request(server, '/assets/big-9f8e.js.br')).status).toBe(404);
   });
 
   it('refuses unknown host names, cross-site requests and Tailscale Funnel traffic', async () => {

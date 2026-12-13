@@ -212,7 +212,7 @@ Each run's hook URL carries a 32-byte secret, checked with `timingSafeEqual`.
 
 ## Phone app
 
-`phone/` is a TypeScript PWA (`main.ts`, `api.ts`, `public/sw.js`), with React for the chat view and some screens (`chat.tsx`, `screens.tsx`), built by `vite.phone.config.ts` into `dist/phone`. It reuses `src/tokens.css`, the terminal theme and the `shared/remote.ts` types.
+`phone/` is a TypeScript PWA (`main.ts`, `api.ts`, `public/sw.js`), with React for the chat view and some screens (`chat.tsx`, `screens.tsx`), built by `vite.phone.config.ts` into `dist/phone`. The channel list is plain DOM; xterm, the chat and the React screens each load when first needed (and in the background once the list is shown). The build writes brotli and gzip copies of its text files beside them, and `RemoteServer` sends the copy a phone's Accept-Encoding takes, with Content-Encoding (`phone-files.ts`). It reuses `src/tokens.css`, the terminal theme and the `shared/remote.ts` types.
 
 **Serving:** `RemoteServer` serves it, and Tailscale HTTPS exposes it on the tailnet.
 

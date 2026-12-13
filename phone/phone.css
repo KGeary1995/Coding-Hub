@@ -9,6 +9,32 @@ body { margin: 0; background: var(--tr-window); color: var(--tr-fg); font: var(-
    theme-color, index.html), not the window's, with no seam between them. */
 /* Native parts (select menus, scroll bars, date pickers) drawn dark, as the page is (1.31.4). */
 :root { color-scheme: dark; }
+/* Type follows the phone's text size (audit A5, WCAG 1.4.4): every size here is a multiple of --u, a sixteenth of the
+   root size, so it is 1 px at the browser's default and grows with a larger default font or browser text size. iOS
+   Safari takes Dynamic Type only through its system font: the root takes -apple-system-body (17 px at the default
+   size), and --u is a seventeenth of it there, so the default looks as it did. Capped at twice the size, past which
+   the 44 px controls and the 320 px layout stop holding. Sizes, gaps and targets stay in px. The desktop's type tokens
+   (src/tokens.css) are redrawn here in the same unit; the chat's own sizes (src/styles/chat.css, shared with the
+   desktop) follow through --text-scale (phone/text-scale.ts). */
+:root {
+  --u: min(calc(1rem / 16), 2px);
+  --tr-t-display: 700 calc(32 * var(--u))/calc(38 * var(--u)) var(--tr-font-display);
+  --tr-t-title: 600 calc(22 * var(--u))/calc(28 * var(--u)) var(--tr-font-display);
+  --tr-t-section: 600 calc(18 * var(--u))/calc(24 * var(--u)) var(--tr-font-ui);
+  --tr-t-heading: 600 calc(15 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui);
+  --tr-t-body: 400 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui);
+  --tr-t-control: 500 calc(13 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui);
+  --tr-t-small: 400 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui);
+  --tr-t-micro: 600 calc(11 * var(--u))/calc(14 * var(--u)) var(--tr-font-ui);
+  --tr-t-metric: 600 calc(28 * var(--u))/calc(32 * var(--u)) var(--tr-font-display);
+  --tr-t-name: 600 calc(15 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui);
+  --tr-t-meta: 400 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-mono);
+}
+@supports (font: -apple-system-body) { html { font: -apple-system-body; } :root { --u: min(calc(1rem / 17), 2px); } }
+/* Focus is never left under the sticky top bar or the fixed tab bar (WCAG 2.4.11, audit A4): the page scrolls a focused
+   control clear of both. */
+html { scroll-padding-top: calc(64px + env(safe-area-inset-top)); }
+html:has(.tabbar) { scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
 #app { display: flex; flex-direction: column; min-width: 0; min-height: 100dvh; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 /* A channel and a computer's screen fit the window: a terminal still at the desktop's size scrolls in its well, not the page. */
 #app:has(> .channel-view, > main.screen) { height: 100dvh; }
@@ -26,7 +52,7 @@ p { margin: 0; }
 
 /* ---------- Buttons: the secondary form by default; every named form below, and the chat's own, replace it ---------- */
 :where(button) { font: inherit; color: inherit; cursor: pointer; }
-:where(button:not(.chat-link, .chat-image, .chat-icon)) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-hover); color: var(--tr-fg); font: 600 14px/20px var(--tr-font-ui); white-space: nowrap;
+:where(button:not(.chat-link, .chat-image, .chat-icon)) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-hover); color: var(--tr-fg); font: 600 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); white-space: nowrap;
   transition: background-color var(--tr-d-fast) var(--tr-ease), border-color var(--tr-d-fast) var(--tr-ease), color var(--tr-d-fast) var(--tr-ease); }
 :where(button):disabled { opacity: .45; cursor: default; }
 :where(button):focus-visible, :where(input, select, textarea, summary):focus-visible { outline: var(--tr-focus); outline-offset: 2px; }
@@ -34,30 +60,33 @@ p { margin: 0; }
 .quiet-button, button.quiet { border-color: transparent; background: none; color: var(--tr-fg-dim); font-weight: 500; }
 /* The danger form: a channel's Stop here, and the chat's Stop and Stop both (.button.danger, as on the desktop). */
 button.stop, .button.danger { border-color: color-mix(in srgb, var(--tr-danger) 40%, transparent); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
-/* Allow, in an approval, is the blue primary, as every primary is (Midnight section 3); the card's frame carries the waiting colour. */
+/* Allow, in an approval, is the blue primary, as every primary is (Midnight section 3), in the chat's card and a terminal's
+   banner alike; the banner's tint carries the waiting colour. */
 @media (hover: hover) {
   :where(button:not(.chat-link, .chat-image, .chat-icon, .primary, .quiet, .quiet-button, .stop, .danger)):hover:not(:disabled) { border-color: var(--tr-line-strong); background: var(--tr-raised); color: var(--tr-fg-strong); }
   :is(.button.primary, button.primary):hover:not(:disabled) { border-color: var(--tr-accent-solid-hover); background: var(--tr-accent-solid-hover); }
   :is(.quiet-button, button.quiet):hover:not(:disabled) { background: var(--tr-hover); color: var(--tr-fg); }
 }
 /* A compact button (a channel's Start, Stop, Restart): 36 px drawn, 44 px to tap. */
-button.small { position: relative; min-height: 36px; padding: 0 12px; font-size: 13px; }
+button.small { position: relative; min-height: 36px; padding: 0 12px; font-size: calc(13 * var(--u)); }
 button.small::after { content: ""; position: absolute; inset: -4px 0; }
 button.icon-only { width: 36px; padding: 0; } button.icon-only svg { width: 16px; height: 16px; }
 /* An attached image's remove button stays a small circle (src/styles/chat.css), with a larger area around it to tap. */
 .chat-attachments button { min-height: 0; } .chat-attachments button::after { content: ""; position: absolute; inset: -12px; }
 
 /* ---------- Fields. 16 px text, not 13: below 16 px, iPhone Safari zooms the page into a field when it is tapped. ---------- */
-:where(input:not([type="checkbox"], [type="radio"]), select, textarea):where(:not(.phone-chat *)) { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg); font: 400 16px/20px var(--tr-font-ui); }
+:where(input:not([type="checkbox"], [type="radio"]), select, textarea):where(:not(.phone-chat *)) { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg); font: 400 max(16px, calc(16 * var(--u)))/calc(20 * var(--u)) var(--tr-font-ui); }
 :where(textarea) { padding: 12px; resize: none; }
 :where(input, select, textarea):focus { border-color: var(--tr-accent); outline: var(--tr-focus); outline-offset: 0; }
 ::placeholder { color: var(--tr-fg-faint); opacity: 1; }
+/* A field that cannot be changed (a watch-only phone's budgets) looks it, as a disabled button and switch do (audit A10). */
+:where(input, select, textarea):disabled { opacity: .45; cursor: not-allowed; }
 /* A select draws its own chevron, the chat's too (as src/ui.css does, and forced for the same reason: a rule's background
    or padding shorthand would erase it or put the value under it). */
 select:where(:not([multiple], [size])) { appearance: none; padding-right: 32px !important; background-repeat: no-repeat !important; background-size: 5px 5px !important; background-position: right 17px center, right 12px center !important;
   background-image: linear-gradient(45deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)), linear-gradient(135deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)) !important; }
 select option { background: var(--tr-surface); color: var(--tr-fg); }
-.field { display: grid; gap: 4px; margin: 0 0 12px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.field { display: grid; gap: 4px; margin: 0 0 12px; font: 500 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-dim); }
 /* A disclosure draws the desktop's chevron (src/ui.css), not the browser's triangle; a summary that starts with its own
    icon keeps that, and a note's summary is the note's whole card. */
 summary { display: flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; }
@@ -68,7 +97,7 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 /* ---------- Shared forms: card, badge, count, avatar, banner, meter, empty state ---------- */
 /* Flat, as on the computer: a card is its fill, with no frame or shadow; a badge, a banner and a well have no frame. */
 .phone-card, .alerts, .pair-card, .needs-you { margin: 0 0 16px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
-.badge, .account, .count { --tone: var(--tr-fg-dim); flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 20px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); font: var(--tr-t-micro); white-space: nowrap; }
+.badge, .account, .count { --tone: var(--tr-fg-dim); flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 20px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); font: var(--tr-t-micro); white-space: nowrap; }
 .badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
 .count { min-width: 24px; padding: 0 6px; border-radius: var(--tr-r-chip); font-variant-numeric: tabular-nums; }
 .avatar { --tone: var(--tr-accent); flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; border: 1px solid transparent; border-radius: var(--tr-r-tile); background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); }
@@ -80,16 +109,16 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 .ui-level > i { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: var(--tr-meter-off); box-shadow: inset 0 0 0 1px var(--tr-meter-off-line); }
 .ui-level > i.on { background: var(--tone); box-shadow: none; }
 .ui-level.warning { --tone: var(--tr-meter-warn); } .ui-level.critical { --tone: var(--tr-meter-hot); }
-.banner { --tone: var(--tr-accent); display: flex; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); overflow-wrap: anywhere; }
+.banner { --tone: var(--tr-accent); display: flex; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tr-fg); font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); overflow-wrap: anywhere; }
 /* The dot sits on the first line of text: an 8 px circle drawn in the middle of a 20 px line. */
 .banner::before { content: ""; flex: none; width: 8px; height: 20px; background: radial-gradient(circle, var(--tone) 3.5px, transparent 4px); }
 .banner[hidden] { display: none; }
-.empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); text-align: center; }
+.empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); color: var(--tr-fg-dim); font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); text-align: center; }
 .empty[hidden] { display: none; }
 .list > .empty, .screen-host > .empty { margin: 0 0 16px; }
 .phone-card .empty { padding: 16px 0 8px; border: 0; background: none; box-shadow: none; }
 .empty > svg { box-sizing: content-box; width: 20px; height: 20px; padding: 12px; border-radius: 50%; background: var(--tr-accent-soft); color: var(--tr-accent); }
-.empty > strong { margin-bottom: -8px; font: 600 15px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.empty > strong { margin-bottom: -8px; font: 600 calc(15 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 /* A banner with its own icon (a warning) shows that instead of the dot; the icon sits on the first 20 px line. */
 .banner > svg { flex: none; width: 16px; height: 20px; color: var(--tone); }
 .banner:has(> svg)::before { display: none; }
@@ -100,33 +129,34 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 
 /* ---------- Top bar: the keycap and "Trace", or Back and the channel; the link to the computer at the right ---------- */
 .bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 16px 0; border-bottom: 1px solid transparent; background: var(--tr-panel); }
-.bar .icon { flex: none; width: 44px; min-width: 44px; padding: 0; border-color: transparent; background: none; color: var(--tr-fg); font: 400 28px/1 var(--tr-font-ui); }
-.bar .title { flex: 1; display: grid; gap: 4px; min-width: 72px; overflow: hidden; white-space: nowrap; font: 600 15px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.bar .icon { flex: none; width: 44px; min-width: 44px; padding: 0; border-color: transparent; background: none; color: var(--tr-fg); font: 400 calc(28 * var(--u))/1 var(--tr-font-ui); }
+.bar .title { flex: 1; display: grid; gap: 4px; min-width: 72px; margin: 0; overflow: hidden; white-space: nowrap; font: 600 calc(15 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 .bar .title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .bar .title-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* A channel's buttons are redrawn as one box, which takes no room of its own. */
 .bar > .channel-controls { display: contents; }
-.bar .icon.small { width: auto; padding: 0 12px; font: 600 13px/16px var(--tr-font-ui); }
+.bar .icon.small { width: auto; padding: 0 12px; font: 600 calc(13 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); }
 /* The link: a dot and a word; beside a channel's own buttons, the dot alone (the word stays for screen readers). */
-.link { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); white-space: nowrap; }
+.link { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font: 500 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-dim); white-space: nowrap; }
 .link::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-warning); }
 .link.on { color: var(--tr-fg-muted); } .link.on::before { background: var(--tr-success); }
 /* The word in its own box, kept for screen readers but out of sight: the link's box is the dot's, not 8 px with its word
    running 39 px past it (the 2026-12 detector found it overflowing). */
 .bar:has(> .icon) .link-text { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bar > button.quiet { min-height: 44px; padding: 0 12px; }
-.mark { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/20px var(--tr-font-display); color: var(--tr-fg-strong); }
+.mark { display: inline-flex; align-items: center; gap: 8px; font: 700 calc(15 * var(--u))/calc(20 * var(--u)) var(--tr-font-display); color: var(--tr-fg-strong); }
 .mark svg { flex: none; }
 .mark-face { fill: var(--tr-ch-claude); } .mark-lip { fill: color-mix(in srgb, var(--tr-ch-claude) 70%, var(--tr-on-light)); }
-.mark.big { gap: 12px; margin-bottom: 24px; font-size: 18px; } .mark.big svg { width: 32px; height: 32px; }
+.mark.big { gap: 12px; margin-bottom: 24px; font-size: calc(18 * var(--u)); } .mark.big svg { width: 32px; height: 32px; }
 
 /* ---------- Pairing ---------- */
+.pair-main { flex: 1; display: flex; flex-direction: column; }
 .pair { display: flex; flex-direction: column; width: 100%; max-width: 440px; margin: 0 auto; padding: calc(40px + env(safe-area-inset-top)) 16px 40px; }
 .pair-card { display: flex; flex-direction: column; gap: 12px; margin: 0; }
 .pair-card h1 { margin: 0; }
-.pair-card > p { font: 400 14px/20px var(--tr-font-ui); }
-.pair label { display: grid; gap: 4px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
-.pair #code { font: 400 22px/28px var(--tr-font-mono); }
+.pair-card > p { font: 400 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
+.pair label { display: grid; gap: 4px; font: 500 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-dim); }
+.pair #code { font: 400 calc(22 * var(--u))/calc(28 * var(--u)) var(--tr-font-mono); }
 .pair button { margin-top: 4px; }
 
 /* ---------- Channels ---------- */
@@ -137,9 +167,9 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .channel { --edge: var(--tr-edge-idle); width: 100%; min-height: 72px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: inset var(--tr-edge) 0 0 var(--edge); color: var(--tr-fg); font: var(--tr-t-body); text-align: left; white-space: normal; }
 .channel .main { display: grid; gap: 4px; min-width: 0; }
 .channel .line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.channel .line strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.channel .line strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 calc(15 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 .channel .main small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
-.channel .topic, .channel .ask { grid-column: 2 / -1; min-width: 0; font: 400 13px/20px var(--tr-font-ui); }
+.channel .topic, .channel .ask { grid-column: 2 / -1; min-width: 0; font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .channel .topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-muted); }
 .channel .ask { color: var(--tr-st-waiting); overflow-wrap: anywhere; } .channel .ask.failed { color: var(--tr-danger); }
 .channel.running { --edge: var(--tr-ch-codex); }
@@ -153,21 +183,21 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .badge.tag { height: auto; padding: 0; background: none; color: var(--tone); font-weight: 600; }
 @media (hover: hover) { .channel:hover { border-color: var(--tr-line-control); } }
 /* CH1 in its engine's colour, as on the desktop's tiles. */
-.chip { flex: none; font: 700 13px/16px var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-dim); }
+.chip { flex: none; font: 700 calc(13 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-dim); }
 .chip[data-engine="claude"] { color: var(--tr-ch-claude); } .chip[data-engine="codex"] { color: var(--tr-ch-codex); } .chip[data-engine="gemini"] { color: var(--tr-ch-gemini); } .chip[data-engine="shell"] { color: var(--tr-ch-shell); }
 /* Whose Claude account a channel runs on: its name in its colour, as on the computer's tiles (the left edge is the state's). */
 [data-account="0"] { --account: var(--tr-account-0); } [data-account="1"] { --account: var(--tr-account-1); }
 [data-account="2"] { --account: var(--tr-account-2); } [data-account="3"] { --account: var(--tr-account-3); }
 /* A block, not a flex box, so a long name ends in an ellipsis; it gives way before what sits beside it. A word, not a badge. */
-.account { --tone: var(--account, var(--tr-fg-dim)); display: inline-block; flex: 0 100 auto; min-width: 48px; max-width: 160px; padding: 0; overflow: hidden; text-overflow: ellipsis; line-height: 18px; background: none; color: var(--tone); font-weight: 600; }
+.account { --tone: var(--account, var(--tr-fg-dim)); display: inline-block; flex: 0 100 auto; min-width: 48px; max-width: 160px; padding: 0; overflow: hidden; text-overflow: ellipsis; line-height: calc(18 * var(--u)); background: none; color: var(--tone); font-weight: 600; }
 
 /* Needs you: approvals and flagged tasks above the channel list. */
 .needs-you { border-color: color-mix(in srgb, var(--tr-st-waiting) 40%, transparent); }
 .needs-you[hidden] { display: none; }
 .needs-you h2 { display: flex; align-items: center; gap: 8px; }
 .needs-you ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.needs-you .need { width: 100%; display: grid; justify-content: stretch; gap: 4px; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); box-shadow: inset 3px 0 0 var(--tr-line-strong); color: var(--tr-fg-strong); font: 600 14px/20px var(--tr-font-ui); text-align: left; white-space: normal; }
-.needs-you .need span { color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); overflow-wrap: anywhere; }
+.needs-you .need { width: 100%; display: grid; justify-content: stretch; gap: 4px; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); box-shadow: inset 3px 0 0 var(--tr-line-strong); color: var(--tr-fg-strong); font: 600 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); text-align: left; white-space: normal; }
+.needs-you .need span { color: var(--tr-fg-muted); font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); overflow-wrap: anywhere; }
 .needs-you .need.waiting { box-shadow: inset 3px 0 0 var(--tr-st-waiting); } .needs-you .need:is(.failed, .stopped) { box-shadow: inset 3px 0 0 var(--tr-danger); }
 
 /* Switch between computers: shown once channels from more than one computer are listed. */
@@ -179,14 +209,14 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .switcher .count:empty { display: none; }
 
 .alerts h2 { margin-bottom: 4px; }
-.alerts p { font: 400 13px/20px var(--tr-font-ui); }
+.alerts p { font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .alerts button { width: 100%; margin-top: 12px; }
 footer { padding: 0 16px 16px; text-align: center; }
 
 /* + Channel, when this phone may start agents: the page's one primary action, at the thumb. */
 .add-wrap { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 10; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .add-wrap[hidden] { display: none; }
-.fab { width: 56px; height: 56px; padding: 0; border-radius: 50%; border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); color: var(--tr-on-accent); box-shadow: var(--tr-shadow-overlay); font: 400 28px/1 var(--tr-font-ui); }
+.fab { width: 56px; height: 56px; padding: 0; border-radius: 50%; border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); color: var(--tr-on-accent); box-shadow: var(--tr-shadow-overlay); font: 400 calc(28 * var(--u))/1 var(--tr-font-ui); }
 .add-menu { display: flex; flex-direction: column; gap: 4px; min-width: 200px; padding: 4px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); }
 .add-menu[hidden] { display: none; }
 .add-menu button { justify-content: flex-start; border-color: transparent; background: none; color: var(--tr-fg); font-weight: 500; }
@@ -195,11 +225,11 @@ footer { padding: 0 16px 16px; text-align: center; }
 .add-row > span { flex: 1; }
 .add-menu .add-row .add-way { flex: none; justify-content: center; min-width: 56px; border-color: var(--tr-line); }
 /* Room under the list for + Channel, so it never covers the last channel's state or the Alerts button. */
-#app:has(> .add-wrap:not([hidden])) > footer { padding-bottom: 88px; }
+#app:has(.add-wrap:not([hidden])) > footer { padding-bottom: 88px; }
 .add-hint { margin: 0; padding: 8px 12px 4px; color: var(--tr-fg-dim); font: var(--tr-t-small); }
 /* What the page has to say (a channel added, a control that failed): a notice in the page, under its title, so it covers
    nothing (fixed over the list, it hid the Alerts button and the last channel). */
-.phone-alert { margin: 0 0 16px; padding: 12px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-surface); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); }
+.phone-alert { margin: 0 0 16px; padding: 12px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-surface); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg); font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .phone-alert:empty { display: none; }
 .control-error { margin: 8px 16px; }
 .control-error[hidden] { display: none; }
@@ -207,7 +237,7 @@ footer { padding: 0 16px 16px; text-align: center; }
 /* ---------- The tabs along the bottom (Channels, Usage, Tasks, History, More) ---------- */
 #app:has(> .tabbar) { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; display: flex; padding: 4px calc(8px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); border-top: 1px solid transparent; background: var(--tr-panel); }
-.tabbar button { flex: 1; min-width: 0; min-height: 64px; flex-direction: column; gap: 4px; padding: 0; border: 0; background: none; color: var(--tr-fg-dim); font: 500 11px/14px var(--tr-font-ui); }
+.tabbar button { flex: 1; min-width: 0; min-height: 64px; flex-direction: column; gap: 4px; padding: 0; border: 0; background: none; color: var(--tr-fg-dim); font: 500 calc(11 * var(--u))/calc(14 * var(--u)) var(--tr-font-ui); }
 .tabbar svg { box-sizing: content-box; padding: 4px 16px; border-radius: var(--tr-r-chip); }
 @media (hover: hover) { .tabbar button:hover:not(:disabled) { background: none; color: var(--tr-fg); } }
 .tabbar button.active { color: var(--tr-fg-strong); } .tabbar button.active svg { background: var(--tr-accent-soft); color: var(--tr-accent); }
@@ -227,13 +257,13 @@ footer { padding: 0 16px 16px; text-align: center; }
 .tools, .keys > div { display: flex; gap: 4px; }
 .tools[hidden], .keys[hidden], .compose[hidden], .keys button[hidden] { display: none; }
 .keys .more { flex-basis: auto; padding: 0 10px; }
-.computer-size { margin: 0; font-size: 13px; }
+.computer-size { margin: 0; font-size: calc(13 * var(--u)); }
 /* While no computer answers, the last screen stays, dimmed, and typing waits. */
 body.offline .terminal, body.offline .keys, body.offline .tools, body.offline .compose, body.offline .row.approval { opacity: 0.45; pointer-events: none; }
 /* The channel switcher in a channel's header: the layers mark, and how many other channels need you. */
 .channel-switcher { flex: none; gap: 4px; min-width: 44px; padding: 0 10px; }
 .channel-switcher svg { width: 16px; height: 16px; }
-.channel-switcher .count { min-width: 20px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--tr-st-waiting); color: var(--tr-on-waiting); font-size: 12px; }
+.channel-switcher .count { min-width: 20px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--tr-st-waiting); color: var(--tr-on-waiting); font-size: calc(12 * var(--u)); }
 /* Channel (settings, Restart, Stop) and Screen: a mark and a word, never a bare icon. */
 .channel-menu, .screen-open { flex: none; gap: 6px; } .channel-menu svg, .screen-open svg { width: 16px; height: 16px; }
 .bar > .screen-open { margin-left: 4px; }
@@ -242,9 +272,10 @@ body.offline .terminal, body.offline .keys, body.offline .tools, body.offline .c
 .switch-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 4px; }
 .switch-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; text-align: left; }
 .switch-row .switch-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.switch-row.current { outline: 2px solid var(--tr-accent-solid); }
+/* The channel shown: tinted with an accent frame, as the side list's, not a 2 px ring that read as the focus (audit A15). */
+.switch-row.current { border-color: var(--tr-accent); background: var(--tr-raised); }
 .keys { display: flex; flex-direction: column; gap: 4px; }
-.tools button, .keys button { flex: 1 1 0; min-width: 0; padding: 0 4px; font: 600 13px/16px var(--tr-font-ui); }
+.tools button, .keys button { flex: 1 1 0; min-width: 0; padding: 0 4px; font: 600 calc(13 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); }
 .keys button { min-width: 44px; }
 .tools button { flex-basis: auto; padding: 0 8px; }
 .tools #fit-phone { flex-grow: 3; }
@@ -253,7 +284,7 @@ body.offline .terminal, body.offline .keys, body.offline .tools, body.offline .c
 .compose { display: flex; gap: 8px; }
 .compose input { flex: 1; }
 /* The microphone while it listens: the danger colour, as a recording light. */
-.compose .mic { flex: none; } .compose .mic.listening { color: var(--tr-danger); border-color: var(--tr-danger); }
+.compose .mic { flex: none; width: 44px; } .compose .mic.listening { color: var(--tr-danger); border-color: var(--tr-danger); }
 .sending { margin: 0; font: var(--tr-t-small); }
 /* Text selected by pressing and holding the channel: floats over the channel so its size does not change. */
 .select-bar { position: fixed; left: calc(16px + env(safe-area-inset-left)); right: calc(16px + env(safe-area-inset-right)); top: calc(env(safe-area-inset-top) + 64px); z-index: 5; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); }
@@ -273,7 +304,7 @@ body.offline .terminal, body.offline .keys, body.offline .tools, body.offline .c
 .settings-form .field > small { font: var(--tr-t-small); }
 .settings-form > .dim { margin: 0 0 12px; font: var(--tr-t-small); }
 .settings-form > button { align-self: flex-start; min-width: 120px; }
-.copy-text { flex: 1; margin: 0; overflow: auto; padding: 12px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-tile); background: var(--tr-term); color: var(--tr-fg); font: 400 12px/16px var(--tr-font-mono); white-space: pre; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.copy-text { flex: 1; margin: 0; overflow: auto; padding: 12px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-tile); background: var(--tr-term); color: var(--tr-fg); font: 400 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-mono); white-space: pre; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 .conversation { white-space: normal; font: var(--tr-t-body); }
 /* App preview (1.39.0): the computer's picture of the app, fitted to the phone's width. */
 .preview-frame { flex: 1; min-height: 0; overflow: auto; }
@@ -291,7 +322,7 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 /* Display, Actual size and View only (1.31.7): one row that wraps on a narrow phone, each at least 44 px tall. */
 .screen-tools { display: flex; flex-wrap: wrap; gap: 8px; }
 .screen-tools > * { min-height: 44px; }
-.screen-tools select { flex: 1 1 140px; min-width: 0; font-size: 16px; }
+.screen-tools select { flex: 1 1 140px; min-width: 0; font-size: max(16px, calc(16 * var(--u))); }
 .screen-tools select[hidden] { display: none; }
 .screen-tools button[aria-pressed="true"] { border-color: var(--tr-accent); color: var(--tr-fg); }
 
@@ -299,15 +330,21 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .chat-host { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* The chat is as tall as the window under the 56 px bar, so its thread scrolls in itself and the message box stays in
    view. Not flexible: as a flexible box (chat.css) it took its content's height, and a long thread scrolled the page. */
-/* --seen-height (main.ts) is the height not under a keyboard: on iOS 100dvh stays the full height while it is open. */
-.chat-host > .phone-chat { flex: none; height: calc(var(--seen-height, 100dvh) - 56px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
-.phone-chat .chat-thread { padding: 16px; font-size: 15px; }
+/* --seen-height (main.ts) is the height not under a keyboard: on iOS 100dvh stays the full height while it is open.
+   --bar-h (main.ts) is the top bar's drawn height, which grows with the phone's text size. */
+.chat-host > .phone-chat { flex: none; height: calc(var(--seen-height, 100dvh) - var(--bar-h, calc(56px + env(safe-area-inset-top))) - env(safe-area-inset-bottom)); }
+.phone-chat .chat-thread { padding: 16px; font-size: calc(15 * var(--u)); }
 .phone-chat .chat-composer { padding: 8px 16px 16px; }
 /* 16 px, off the size list on purpose: below 16 px, iPhone Safari zooms the page into a field when it is tapped. */
-.phone-chat .chat-input-row textarea { font-size: 16px; }
+.phone-chat .chat-input-row textarea { font-size: max(16px, calc(16 * var(--u))); }
 /* iOS zooms the page into a field under 16 px when it is tapped: the Round Table's selects are 16 px here (1.31.4). */
-.phone-chat .table-rounds select { height: 44px; min-height: 44px; font-size: 16px; }
+.phone-chat .table-rounds select { height: 44px; min-height: 44px; font-size: max(16px, calc(16 * var(--u))); }
 .phone-chat .chat-icon { min-width: 44px; min-height: 44px; }
+/* Touch size for the chat's message box and its folds (audit A11): 40 px and 22 px tall on the computer. */
+.phone-chat .chat-input-row textarea { min-height: 44px; }
+.phone-chat :is(.chat-thinking summary, .chat-tool summary) { display: flex; align-items: center; min-height: 44px; }
+/* The chat's own sizes are the desktop's px (src/styles/chat.css): they follow the phone's text size as a whole. */
+.phone-chat :is(.chat-thread > *, .chat-composer, .table-bar, .chain-bar) { zoom: var(--text-scale, 1); }
 .phone-chat .table-bar { gap: 8px 12px; padding: 8px 16px; }
 .phone-chat .table-bar :is(.quiet-button, .button) { position: relative; min-height: 36px; padding: 0 8px; }
 .phone-chat .table-bar :is(.quiet-button, .button)::after { content: ""; position: absolute; inset: -4px 0; }
@@ -318,12 +355,12 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 
 /* ---------- Usage, Tasks, History, More (phone/screens.tsx) ---------- */
 .screen-host { min-width: 0; }
-.screen-host > .dim, .screen-host > [role="status"] { margin: 0 0 16px; font: 400 13px/20px var(--tr-font-ui); }
+.screen-host > .dim, .screen-host > [role="status"] { margin: 0 0 16px; font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .phone-card h2 { display: flex; align-items: center; gap: 8px; }
 .metrics { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 0 0 12px; }
 .metric { display: flex; align-items: baseline; gap: 8px; margin: 0; font: var(--tr-t-metric); letter-spacing: -.01em; font-variant-numeric: tabular-nums; color: var(--tr-fg-strong); }
-.metric small { font: 500 13px/16px var(--tr-font-ui); letter-spacing: 0; color: var(--tr-fg-dim); }
-.metric-side { font: 600 18px/24px var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-muted); }
+.metric small { font: 500 calc(13 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); letter-spacing: 0; color: var(--tr-fg-dim); }
+.metric-side { font: 600 calc(18 * var(--u))/calc(24 * var(--u)) var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-muted); }
 .split { display: flex; flex-wrap: wrap; gap: 4px 16px; font: var(--tr-t-control); font-variant-numeric: tabular-nums; color: var(--tr-fg-muted); }
 .split > span { display: inline-flex; align-items: center; gap: 8px; }
 .split i { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
@@ -333,7 +370,7 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .limit { display: grid; gap: 12px; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
 .limit + .limit { margin-top: 8px; }
 .limit-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.limit-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.limit-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 .limit-head .badge::before { display: none; }
 .limit > p { font: var(--tr-t-small); }
 /* A failed check, in the danger colour but not the .error line's form: the row's own gap spaces it, so no margins of its own. */
@@ -345,12 +382,12 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 /* History's rows lie on the page, not in a card, so each is a card itself, as a channel is in the list. */
 .history > .history-item { border-color: var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
 .task > div, .history-item > div { flex: 1; display: grid; gap: 4px; min-width: 0; }
-.task strong, .history-item strong { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
+.task strong, .history-item strong { font: 600 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
 .task .meta, .history-item .meta { font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
-.history-item .meta .mono { font-size: 12px; }
+.history-item .meta .mono { font-size: calc(12 * var(--u)); }
 .task .row { display: flex; gap: 8px; margin-top: 4px; }
 /* Bots (docs/bots.md, section 8): the avatar, and each routine with its Run now. */
-.bot .bot-avatar { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; color: var(--tr-avatar-ink); font: 600 13px/1 var(--tr-font-ui); }
+.bot .bot-avatar { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; color: var(--tr-avatar-ink); font: 600 calc(13 * var(--u))/1 var(--tr-font-ui); }
 /* A bot's colour (botTone in shared/bots.ts), as on the computer. */
 .bot-tone-0 { background: var(--tr-avatar-0); } .bot-tone-1 { background: var(--tr-avatar-1); } .bot-tone-2 { background: var(--tr-avatar-2); } .bot-tone-3 { background: var(--tr-avatar-3); }
 .bot-tone-4 { background: var(--tr-avatar-4); } .bot-tone-5 { background: var(--tr-avatar-5); } .bot-tone-6 { background: var(--tr-avatar-6); }
@@ -361,10 +398,10 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .note { padding: 0; }
 .note summary { display: grid; gap: 4px; padding: 16px; list-style: none; cursor: pointer; border-radius: var(--tr-r-panel); }
 .note summary::-webkit-details-marker { display: none; }
-.note summary strong { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.note summary strong { font: 600 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 .note summary .meta { font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .note-body { margin: 0; padding: 0 16px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--tr-t-body); }
-.phone-card > [role="status"] { margin-top: 12px; font: 400 13px/20px var(--tr-font-ui); }
+.phone-card > [role="status"] { margin-top: 12px; font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .phone-card > button { width: 100%; }
 /* Settings, under More (phone/screens.tsx): Find a setting, then the computer's sections that hold everyday settings.
    A setting is a row at least 44 px tall: its name and one line about it at the left, a switch or a field at the right,
@@ -376,7 +413,7 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .more-pages button.active { border-bottom-color: var(--tr-accent); color: var(--tr-fg-strong); font-weight: 600; }
 @media (hover: hover) { .more-pages button:hover:not(.active) { border-color: transparent; border-bottom-color: var(--tr-line); background: none; color: var(--tr-fg); } }
 .settings-search { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-dim); }
-.settings-search:focus-within { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); }
+.settings-search:focus-within { border-color: var(--tr-accent); outline: var(--tr-focus); outline-offset: 2px; }
 .settings-search svg { flex: none; width: 16px; height: 16px; }
 .settings-search input, .settings-search input:focus { flex: 1; padding: 0; border: 0; background: none; outline: none; }
 .setting-locked { margin: 0 0 4px; font: var(--tr-t-small); }
@@ -384,7 +421,7 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .phone-card > h2 + .setting-row { padding-top: 4px; border-top: 0; }
 .phone-card > .setting-row:last-child { padding-bottom: 0; }
 .setting-row > span { flex: 1; min-width: 0; display: grid; gap: 4px; }
-.setting-row strong { font: 500 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.setting-row strong { font: 500 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 .setting-row small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .setting-row input[type="number"] { flex: none; width: 112px; }
 .setting-row input[type="checkbox"] { appearance: none; flex: none; position: relative; width: 44px; height: 28px; margin: 0; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-chip); background: var(--tr-well); transition: background-color var(--tr-d-fast) var(--tr-ease), border-color var(--tr-d-fast) var(--tr-ease); }
@@ -394,18 +431,17 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .setting-row input[type="checkbox"]:disabled { opacity: .45; }
 .setting-row.found { border-radius: var(--tr-r-small); outline: 2px solid var(--tr-accent); outline-offset: 4px; }
 .setting-result { width: 100%; min-height: 44px; display: grid; justify-items: start; gap: 4px; padding: 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); text-align: left; white-space: normal; }
-.setting-result strong { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.setting-result strong { font: 600 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 .setting-result .meta { font: var(--tr-t-small); color: var(--tr-fg-dim); }
 button.setting-result { border-color: var(--tr-line-control); background: var(--tr-hover); }
 
 /* ---------- 2026-12 critique fixes ---------- */
 /* A channel's header: the name on the first line, CH2, the state and the account under it. */
-.bar .title-line .chip { font-size: 12px; }
+.bar .title-line .chip { font-size: calc(12 * var(--u)); }
 /* What a terminal channel waits for, with Allow and Deny when this phone may answer it. */
 .banner-body { flex: 1; display: grid; gap: 8px; min-width: 0; }
 .banner .row.approval { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .banner .row.approval button { min-width: 96px; }
-.banner .row.approval button.allow { border-color: var(--tr-st-waiting); background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
 .banner .banner-text strong { font-weight: 600; }
 .banner small { font: var(--tr-t-small); }
 /* A channel that is not running: its keys and message box cannot be used, and say so by their look. */
@@ -425,14 +461,14 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 .task.flagged { box-shadow: inset 3px 0 0 var(--tr-line-strong); }
 .task.flagged:is(.failed, .stopped) { box-shadow: inset 3px 0 0 var(--tr-danger); }
 .task.flagged.blocked { box-shadow: inset 3px 0 0 var(--tr-st-waiting); }
-.task-flag { font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.task-flag { font: 600 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 .task.flagged:is(.failed, .stopped) .task-flag { color: var(--tr-danger); }
 .run-failed { color: var(--tr-danger); font-weight: 600; }
 .routine-paused { color: var(--tr-warning); }
 .bot-chat-off { font: var(--tr-t-small); }
 .row.bots-all { margin: 0 0 12px; }
 .measure .resets { color: var(--tr-fg-dim); font: var(--tr-t-small); }
-.split-label { flex-basis: 100%; color: var(--tr-fg-dim); font: 500 12px/16px var(--tr-font-ui); }
+.split-label { flex-basis: 100%; color: var(--tr-fg-dim); font: 500 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); }
 .setting-row .row-error { color: var(--tr-danger); }
 .setting-row .row-saved { color: var(--tr-success); }
 /* The chat's + (attach, Round Table) on the phone: one button, its choices above it. */
@@ -456,6 +492,32 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 @media (max-width: 359px) {
   .bar { gap: 6px; }
   .channel-menu > span { display: none; }
-  .channel-menu { width: 40px; padding: 0; }
-  .channel-switcher { min-width: 40px; padding: 0 8px; }
+  .channel-menu { width: 44px; padding: 0; }
+  .channel-switcher { min-width: 44px; padding: 0 8px; }
+}
+/* Under 300 px (a 390 px phone zoomed to 200%, audit A14): the header and the tab bar fit without scrolling sideways. The
+   link keeps its dot, its word stays for screen readers; the channel's name gives way first; the tabs' marks narrow. */
+@media (max-width: 299px) {
+  .bar { gap: 4px; padding-left: 8px; padding-right: 8px; }
+  .bar .title { min-width: 0; }
+  .bar .link-text { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .bar .mark span { display: none; }
+  .bar .screen-open > span { display: none; }
+  .bar .screen-open { width: 44px; padding: 0; }
+  .tabbar { padding-left: calc(2px + env(safe-area-inset-left)); padding-right: calc(2px + env(safe-area-inset-right)); }
+  .tabbar svg { padding: 4px 6px; }
+  .tabbar button > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A channel card gives its avatar's room to the name, which otherwise had none and CH2 ran into the state word. */
+  .channel { grid-template-columns: minmax(0, 1fr) auto; }
+  .channel > .avatar { display: none; }
+  .channel .topic, .channel .ask { grid-column: 1 / -1; }
+}
+/* Higher contrast (the phone's own setting): the top bar and the tab bar are edged too, as every card is (audit A15). */
+:root[data-contrast="high"] .bar { border-bottom-color: var(--tr-line-strong); }
+:root[data-contrast="high"] .tabbar { border-top-color: var(--tr-line-strong); }
+/* Forced colours draw no shadows: a channel's state edge (an inset shadow) becomes a thick left border, so a card still
+   has its edge; the word beside it says which state. */
+@media (forced-colors: active) {
+  .channel, .needs-you .need, .task.flagged, .phone-alert { border-left-width: var(--tr-edge); }
+  .switch-row.current, .side-list .switch-row.current { border-width: 2px; }
 }

@@ -60,7 +60,7 @@ const healthy = () => fetch(`http://127.0.0.1:${SERVICE_PORT}/health`).then((res
     // Typing on the phone's keyboard, and its extra keys, reach the service.
     await phone.locator('.screen-typing').pressSequentially('a');
     await until(async () => /key 97 0/.test(await fs.readFile(log, 'utf8').catch(() => '')), 'the typed key in the log');
-    await phone.locator('.screen-keys').getByRole('button', { name: 'Escape' }).click();
+    await phone.locator('.screen-keys').getByRole('button', { name: 'Esc', exact: true }).click();
     await until(async () => /key 65307 0/.test(await fs.readFile(log, 'utf8').catch(() => '')), 'Esc in the log');
     // A tap is a click there.
     await canvas.click({ position: { x: 40, y: 30 } });

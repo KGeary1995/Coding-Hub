@@ -938,9 +938,11 @@ export class RemoteServer {
       if (request.method === 'OPTIONS') { response.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' }); return void response.end(); }
     }
     const url = new URL(request.url ?? '/', 'http://remote');
-    const file = request.method === 'GET' && !url.pathname.startsWith('/api/') ? phoneFile(this.phoneRoot, url.pathname) : null;
+    const file = request.method === 'GET' && !url.pathname.startsWith('/api/') ? phoneFile(this.phoneRoot, url.pathname, request.headers['accept-encoding']) : null;
     if (file) {
-      response.writeHead(200, { 'Content-Type': file.type, 'Cache-Control': file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
+      // The build's brotli or gzip copy, when the phone takes it (phone-files.ts); Vary, so a cache keeps each apart.
+      if (file.encoding) response.setHeader('Content-Encoding', file.encoding);
+      response.writeHead(200, { 'Content-Type': file.type, 'Vary': sibling ? 'Origin, Accept-Encoding' : 'Accept-Encoding', 'Cache-Control': file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
         // xterm.js sets inline styles for its rows and cursor; scripts stay limited to the app's own files.
         // The app may also call the person's other computers directly (see allowedOrigins).
         'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${['\'self\'', ...this.allowedOrigins().flatMap((sibling) => [sibling, sibling.replace(/^https:/, 'wss:')])].join(' ')}; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` });
