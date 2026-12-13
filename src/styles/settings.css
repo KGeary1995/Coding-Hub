@@ -28,7 +28,7 @@
 .phone-steps .button { margin-left: 8px; }
 /* Discord's steps (DiscordSetup.tsx): words at body weight so each step's bold start reads as its title; what to do now in
    full, finished steps ticked and quiet, later steps dimmed. */
-.discord-steps li { font-weight: 400; }
+.discord-steps li { font-weight: 400; max-width: 72ch; }
 .discord-steps li.done { color: var(--tr-fg-dim); }
 .discord-steps li.done::marker { content: "✓  "; }
 .discord-steps li.later { color: var(--tr-fg-dim); }

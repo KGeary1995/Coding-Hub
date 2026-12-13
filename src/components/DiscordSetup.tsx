@@ -8,6 +8,11 @@ import { HowThisWorks } from './HowThisWorks';
 
 /** Discord's state in a word or two, and the badge's tone. */
 export const DISCORD_STATE: Record<DiscordState, [string, string]> = { off: ['Off', 'neutral'], connecting: ['Connecting', 'neutral'], invite: ['Invite the bot', 'warning'], pairing: ['Pair with your server', 'warning'], connected: ['Connected', 'success saved'], away: ['Can’t reach Discord', 'warning'], stopped: ['Stopped', 'danger'] };
+/**
+ * A setup step's class (done, current or later) and, for the step to do now, aria-current, so a screen reader says it
+ * too; `announce` false for steps 2 to 4, which go with step 1 until the token is saved (one current step is said).
+ */
+export const stepProps = (stage: 'done' | 'current' | 'later', announce = true) => ({ className: stage, ...(announce && stage === 'current' ? { 'aria-current': 'step' as const } : {}) });
 type Answer = DiscordView & { test?: { ok: boolean; text: string } };
 const left = (iso: string, now: number) => { const seconds = Math.max(0, Math.round((Date.parse(iso) - now) / 1000)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; };
 
@@ -59,15 +64,15 @@ export function DiscordCard() {
       <button type="button" className="button secondary small" disabled={busy} onClick={() => void run({ action: 'discord-talk-notice' })}>Got it</button></div>}
     {off && !setup && <div className="ui-actions"><button type="button" className="button primary" disabled={!view.encryption} onClick={() => setSetup(true)}>Connect Discord</button></div>}
     {steps && <ol className="phone-steps discord-steps">
-      <li className={tokenStep}><strong>Make a private server.</strong> In Discord, choose Add a Server (the + at the left), then Create My Own, then For me and my friends. Name it as you like; only you need to be in it.</li>
-      <li className={tokenStep}><strong>Make an app named Trace.</strong> In the Developer Portal, choose New Application, name it Trace, agree to the terms and choose Create.
+      <li {...stepProps(tokenStep)}><strong>Make a private server.</strong> In Discord, choose Add a Server (the + at the left), then Create My Own, then For me and my friends. Name it as you like; only you need to be in it.</li>
+      <li {...stepProps(tokenStep, false)}><strong>Make an app named Trace.</strong> In the Developer Portal, choose New Application, name it Trace, agree to the terms and choose Create.
         <button type="button" className="button secondary small" onClick={() => void run({ action: 'discord-portal' })}>Open the Developer Portal<ArrowUpRight aria-hidden="true" /></button></li>
-      <li className={tokenStep}><strong>Set up its bot.</strong> On the app’s Bot page: choose Reset Token, then Copy. Turn on <b>Message Content Intent</b>. Turn off <b>Public Bot</b>. Choose Save Changes. Leave <b>Interactions Endpoint URL</b> (General Information) empty, so approval buttons reach Trace.</li>
-      <li className={tokenStep}><strong>Paste the token here.</strong> Trace checks it with Discord, keeps it encrypted and never shows it again. From then on, bots’ alerts (and their answers, if you choose) are sent to Discord and stored by Discord, on its servers.
+      <li {...stepProps(tokenStep, false)}><strong>Set up its bot.</strong> On the app’s Bot page: choose Reset Token, then Copy. Turn on <b>Message Content Intent</b>. Turn off <b>Public Bot</b>. Choose Save Changes. Leave <b>Interactions Endpoint URL</b> (General Information) empty, so approval buttons reach Trace.</li>
+      <li {...stepProps(tokenStep, false)}><strong>Paste the token here.</strong> Trace checks it with Discord, keeps it encrypted and never shows it again. From then on, bots’ alerts (and their answers, if you choose) are sent to Discord and stored by Discord, on its servers.
         {!tokenSaved && <TokenField busy={busy || !view.encryption} onSave={save} label="Discord bot token" />}</li>
-      <li className={inviteStep}><strong>Invite the bot to your server.</strong> {invited ? <>It is in <b>{view.server!.name}</b>.</> : <>Choose your new server on the page that opens, then Authorize. Trace keeps the bot in that one server and leaves any other. The link asks for Manage Roles so Trace can keep the bots’ channels private to you.
+      <li {...stepProps(inviteStep)}><strong>Invite the bot to your server.</strong> {invited ? <>It is in <b>{view.server!.name}</b>.</> : <>Choose your new server on the page that opens, then Authorize. Trace keeps the bot in that one server and leaves any other. The link asks for Manage Roles so Trace can keep the bots’ channels private to you.
         {' '}<button type="button" className={`button ${tokenSaved ? 'primary' : 'secondary'} small`} disabled={busy || !view.invite} onClick={() => void run({ action: 'discord-invite' })}>Open the invite link<ArrowUpRight aria-hidden="true" /></button></>}</li>
-      <li className={pairStep}><strong>Pair with your server.</strong> {invited || several ? 'Type the code below in any channel of your server.' : 'Trace then shows a code to type in any channel of your server.'} Whoever sends it becomes an owner; only owners and the bot see the bots’ channels.
+      <li {...stepProps(pairStep)}><strong>Pair with your server.</strong> {invited || several ? 'Type the code below in any channel of your server.' : 'Trace then shows a code to type in any channel of your server.'} Whoever sends it becomes an owner; only owners and the bot see the bots’ channels.
         {(invited || several) && !view.pairing && !paired && <>{' '}<button type="button" className="button primary small" disabled={busy} onClick={() => void run({ action: 'discord-pair' })}>Make a pairing code</button></>}</li>
     </ol>}
     {view.pairing && <div className="phone-pairing discord-pairing" role="group" aria-label="Pairing code"><div>

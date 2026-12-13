@@ -269,7 +269,8 @@ and took the second of its autumn 02:30s, as in every zone at +12 or more.
 
 The routine editor has a **plain-words picker** (`every N minutes` 5/10/15/30, `every hour at :MM`, `every day at`,
 `weekdays at`, `on chosen days at`, `monthly on day D at`) that writes the cron, and shows any cron in words where it
-can ("Weekdays at 08:00, America/New_York") and the next three times. GrokBot's `schedule_cron` and `timezone` are
+can ("Weekdays at 08:00, America/New_York") and the next three times. Writing the cron itself is one step away, under
+**For developers** (**Write a cron expression instead**); a routine already written as cron shows **Custom (cron)**. GrokBot's `schedule_cron` and `timezone` are
 the same fields.
 
 ### 5.2 GitHub
@@ -359,10 +360,16 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
 - **The side sheet** (`BotSheet`, December 2026): a bot's settings, a routine, its runs, New bot and a skill offered open
   in a modal sheet at the window's right, at most 720 px wide, wherever the page is scrolled. Its heading takes focus,
   Escape closes it (not while it saves), focus goes back to the button that opened it, and its Save bar stays in view
-  with why Save is off when it is ("Give the bot a name.", "Name at least one repository.").
+  with why Save is off when it is ("Give the bot a name.", "Name at least one repository."). The dialog is named by its
+  heading. **N** on the page opens New bot (not while typing in a field or with a sheet open). After the 1.72 audit:
+  each bot's name is a heading, routine buttons are named with their routine ("Run now, Morning check"), and a paused
+  bot's card says "Paused: its routines do not run on their own. Run now still runs one." (`service.ts`: Run now is a
+  person's choice, so a paused bot or routine runs too; only **Pause all** holds it, and then the reason is said beside
+  the buttons it turns off, not only in a tooltip).
 - **Bot settings:** in parts: **Who it is** (name, title, avatar: initial and colour, or an image), **Agent and folder**
   (engine and model, a Claude Code bot's account, section 15.5, folder), **What it may do** (permission level and routine
-  level, budgets), **Instructions** (instructions, facts) and **Skills and apps**. Under **More**, folded until set:
+  level, budgets), **Instructions** (instructions, facts) and **Skills and apps** (folded on a saved bot, saying how many:
+  "2 skills, 1 app"). The avatar's **Picture…** is a button (a file box opens). Under **More**, folded until set:
   **Use my Claude.ai connectors and plugins too** (Claude Code and Codex; section 15), a web address (section 17), jobs
   from other bots (section 16) and Discord (section 18). Technical details (an app is a remote MCP server; how a request
   is signed) sit behind **For developers**. **Delete bot** is in the sheet's Save bar and asks first (its chat channel and
@@ -370,9 +377,9 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
 - **Choosing in bot settings** (6.1 below).
 - **Routine editor:** titled with its bot ("Morning check · Ops"): name, instruction, trigger (schedule with the
   plain-words picker and a time zone chosen by name, this computer's first; GitHub repositories and events; or webhook,
-  its address for developers and the secret shown once), target (chat, fresh or task, as the agent allows), Tell me,
-  paused; a web address under **More**. **Save routine** and **Save and run now** (off while every bot or the routine is
-  paused).
+  its address for developers and the secret shown once; called "When another program asks (webhook)"), target (chat,
+  fresh or task, as the agent allows), Tell me, paused; a web address under **More**. **Save routine** and **Save and
+  run now** (a paused routine runs too, as with Run now; off only while every bot is paused, with the reason beside it).
 - **Run history:** per bot in the sheet, newest first, each result as a badge (green only for Done), with the summary, a
   filter by routine when there are several, and **Run again** and **Open chat** on a run that failed, was rate limited or
   was missed.
