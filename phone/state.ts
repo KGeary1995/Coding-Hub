@@ -1,5 +1,6 @@
 import type { RemoteChannel } from '../shared/remote';
 import { remoteChannelState, STATE_WORDS, type RemoteChannelState } from '../shared/channel-state';
+import { approvalKeys } from '../shared/terminal-approval';
 
 /**
  * A channel's state on the phone: the computer's tiles' own state and words (shared/channel-state.ts), so a phone, a
@@ -37,4 +38,17 @@ export function resetText(resets: string | null, now = Date.now()): string {
   if (minutes < 60) return `resets in ${minutes} min`;
   if (minutes < 24 * 60) return `resets in ${Math.round(minutes / 60)} h`;
   return `resets ${new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/**
+ * What the waiting banner offers: Allow and Deny (`buttons`) only for a permission prompt of an engine whose keys Trace
+ * knows, on a terminal channel of this computer, for a phone that may run agents; a hint to use the keys for another
+ * engine's permission prompt; `answered` for one this phone heard was answered (`answered`: `runId|message`); otherwise
+ * the words alone (a question, a plan, a line read from the screen, a watch-only phone, a chat).
+ */
+export function waitingAnswer(channel: Pick<RemoteChannel, 'attention' | 'runId' | 'computer' | 'chat' | 'waitingFor' | 'engine'>, phone: { canRun?: boolean; computer?: string | null } | null, answered: ReadonlySet<string> = new Set()): 'buttons' | 'keys' | 'answered' | 'words' {
+  if (!channel.attention) return 'words';
+  if (answered.has(`${channel.runId}|${channel.attention}`)) return 'answered';
+  if (!phone?.canRun || (channel.computer && channel.computer.id !== phone.computer) || channel.chat || channel.waitingFor !== 'permission') return 'words';
+  return approvalKeys(channel.engine, channel.waitingFor) ? 'buttons' : 'keys';
 }

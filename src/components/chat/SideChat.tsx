@@ -4,7 +4,7 @@ import { fromSideQuestion } from '../../../shared/chat';
 import { chatAnswered, chatDrafts, useChatStore, type ChatThread } from '../../state/chat-store';
 import { latestAnswer, useSideChats, type SideChat as SideChatState } from '../../state/side-chats';
 import { closeAside, sendAside, sideAgent, stopAside } from '../../runtime/side-chat';
-import { EMPTY, Item } from './ChatParts';
+import { EMPTY, Item, requestLinks } from './ChatParts';
 
 /**
  * A chat's side chat (T3 Code's side chats): a small panel over the message box where a quick question is asked on a copy
@@ -20,6 +20,8 @@ export function SideChat({ leadId, onAdd }: { leadId: string; onAdd: (message: s
 export function SidePanel({ leadId, side, thread, onAdd }: { leadId: string; side: SideChatState; thread: ChatThread; onAdd: (message: string) => void }) {
   const [text, setText] = useState(() => chatDrafts.get(side.id)?.text ?? ''); const [error, setError] = useState('');
   const input = useRef<HTMLTextAreaElement>(null); const scroller = useRef<HTMLDivElement>(null);
+  /** The question calls whose question card is in this thread: only those are left to the card (requestLinks). */
+  const { carded } = requestLinks(thread.items);
   useEffect(() => { if (text) chatDrafts.set(side.id, { text, images: [] }); else chatDrafts.delete(side.id); }, [side.id, text]);
   useLayoutEffect(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; }, [thread.items]);
   useEffect(() => { input.current?.focus(); }, []);
@@ -40,7 +42,7 @@ export function SidePanel({ leadId, side, thread, onAdd }: { leadId: string; sid
     </header>
     <div className="side-chat-thread chat-thread" ref={scroller} role="log" aria-label="Side question conversation" aria-live="polite">
       {!thread.items.length && <p className="chat-notice">{side.waiting ? `Waiting for ${agent} to finish its reply in the chat: it copies the conversation only between turns.` : side.status === 'starting' ? 'Copying the conversation…' : side.status === 'exited' ? 'This side chat has stopped.' : 'Ask about this conversation. Your question and its answer stay here.'}</p>}
-      {thread.items.map((item) => <Item key={item.id} item={item} results={thread.results} agents={thread.agents} agent={agent} engine={side.engine} answer={answer} view={() => {}} />)}
+      {thread.items.map((item) => <Item key={item.id} item={item} results={thread.results} agents={thread.agents} agent={agent} engine={side.engine} carded={carded.get(item.id)} answer={answer} view={() => {}} />)}
       {thread.busy && <p className="chat-working"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{agent} is answering</p>}
       {(error || side.error) && <p className="chat-notice error" role="alert">{error || side.error}</p>}
     </div>

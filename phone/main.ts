@@ -17,9 +17,9 @@ import { previewLabel } from '../shared/app-preview';
 import { addChannel, changeChannel, channelSettings, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
-import { approvalKeys } from '../shared/terminal-approval';
+import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
 import { PHONE_ACCESS_PLACE } from '../shared/settings-index';
-import { channelState, stateTone, STATE_WORD, taskFlag } from './state';
+import { channelState, waitingAnswer, stateTone, STATE_WORD, taskFlag } from './state';
 import { dictationSupported, startDictation, withSpoken } from '../src/runtime/dictation';
 
 /** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
@@ -950,21 +950,29 @@ function renderChannel() {
  */
 function renderWaiting(channel: RemoteChannel) {
   const box = document.getElementById('waiting'); if (!box) return;
-  const keys = me?.canRun && (!channel.computer || channel.computer.id === me.computer) ? approvalKeys(channel.engine, channel.attention) : null;
-  const key = channel.attention ? `${channel.runId}|${channel.attention}|${keys ? 'answer' : ''}` : '';
+  const offered = waitingAnswer(channel, me, answered);
+  const key = channel.attention ? `${channel.runId}|${channel.attention}|${offered}` : '';
   box.hidden = !channel.attention; if (box.dataset.key === key) return; box.dataset.key = key;
   if (!channel.attention) { box.replaceChildren(); return; }
   const text = h('span', { className: 'banner-text' }, h('strong', {}, 'Needs you: '), channel.attention);
+  if (offered === 'answered') { box.replaceChildren(h('div', { className: 'banner-body' }, text, h('span', { className: 'dim', role: 'status' }, ANSWERED))); return; }
+  // An approval whose keys Trace does not know (Gemini, a custom agent): answered on the screen, with its own keys.
+  if (offered === 'keys') { box.replaceChildren(h('div', { className: 'banner-body' }, text, h('small', { className: 'dim' }, 'Answer it on the screen below, with the keys it shows.'))); return; }
+  const keys = offered === 'buttons' ? approvalKeys(channel.engine, channel.waitingFor) : null;
   if (!keys) { box.replaceChildren(text); return; }
+  const asked = channel.attention; const runId = channel.runId;
   const answer = (data: string, said: string) => async () => {
     for (const button of buttons.querySelectorAll('button')) button.disabled = true; sent.textContent = 'Sending…';
-    if (await type(data)) sent.textContent = said; else { sent.textContent = ''; for (const button of buttons.querySelectorAll('button')) button.disabled = false; }
+    // Answered meanwhile (on the computer, another phone): said, and the request is shown as answered, without buttons.
+    if (await type(data, asked, () => { answered.add(`${runId}|${asked}`); delete box.dataset.key; renderChannel(); })) sent.textContent = said;
+    else if (!answered.has(`${runId}|${asked}`)) { sent.textContent = ''; for (const button of buttons.querySelectorAll('button')) button.disabled = false; }
   };
   const sent = h('span', { className: 'dim', aria: { live: 'polite' } });
   const buttons = h('div', { className: 'row approval' }, h('button', { type: 'button', className: 'allow', onclick: answer(keys.allow, 'Allowed. Waiting for the agent…') }, 'Allow'), h('button', { type: 'button', onclick: answer(keys.deny, 'Denied. Waiting for the agent…') }, 'Deny'), sent);
-  // The technical layer one step away: what the buttons type, when it is the usual answer rather than the CLI's own.
-  box.replaceChildren(h('div', { className: 'banner-body' }, text, buttons, keys.known ? null : h('small', { className: 'dim' }, 'Allow types y and Enter; Deny types n and Enter.')));
+  box.replaceChildren(h('div', { className: 'banner-body' }, text, buttons));
 }
+/** Requests this phone heard were already answered (`runId|message`): shown so, without buttons, until the channel moves on. */
+const answered = new Set<string>();
 /**
  * A terminal channel that is not running says so, and why it cannot be typed into from here: Start is in the header for
  * a phone that may start agents; otherwise it is started on the computer, or the phone allowed to start it there.
@@ -989,8 +997,11 @@ function resizeTo(cols: number, rows: number) {
   inOrder((screen) => { if (screen.cols !== cols || screen.rows !== rows) screen.resize(cols, rows); fitText(); });
 }
 
-/** Sends input to the channel being shown; true once the computer has taken it. */
-async function type(data: string) {
+/**
+ * Sends input to the channel being shown; true once the computer has taken it. `attention`: an approval's answer names
+ * the request; refused because it was answered meanwhile, `answered` is called instead of showing an error.
+ */
+async function type(data: string, attention?: string, answered?: () => void) {
   const channel = channels.find((item) => item.sessionId === current); const problem = document.getElementById('send-error');
   if (problem) problem.textContent = '';
   if (!channel?.runId || channel.runId !== run) { if (problem) problem.textContent = 'This channel is not running. Start it in Trace on your computer.'; return false; }
@@ -998,9 +1009,10 @@ async function type(data: string) {
   // A slow network: say the key is on its way, so a tap that shows nothing yet is not taken for one that was lost.
   // A status, not the alert line; it stays while any key is still on its way.
   sending++; const slow = setTimeout(() => { const line = document.getElementById('sending'); if (line && sending) line.hidden = false; }, 1000);
-  try { await send(channel.sessionId, run, data); return true; }
+  try { await send(channel.sessionId, run, data, attention); return true; }
   // Only this app's own computer unpairing the phone means pairing again; another computer's key being removed does not.
-  catch (e) { if (e instanceof Unpaired && e.home) showPair(e.message); else if (problem) problem.textContent = e instanceof Unpaired ? `That computer no longer accepts this phone. Remove and add it again under ${PHONE_ACCESS_PLACE} there.` : (e as Error).message; return false; }
+  catch (e) { if (answered && (e as { status?: number }).status === 409 && (e as Error).message === ANSWERED) answered();
+    else if (e instanceof Unpaired && e.home) showPair(e.message); else if (problem) problem.textContent = e instanceof Unpaired ? `That computer no longer accepts this phone. Remove and add it again under ${PHONE_ACCESS_PLACE} there.` : (e as Error).message; return false; }
   finally { clearTimeout(slow); const line = document.getElementById('sending'); if (!--sending && line) line.hidden = true; }
 }
 /** Stops the dictation that is listening, if any (leaving the channel stops it). */

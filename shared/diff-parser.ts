@@ -60,7 +60,16 @@ export function hunkLabel(text: string): string {
   const where = count === 0 ? `Line ${start}` : count === 1 ? `Line ${start}` : `Lines ${start}–${start + count - 1}`;
   return match[3].trim() ? `${where} · ${match[3].trim()}` : where;
 }
-/** The rows Changes draws: with `header` off, Git's file header lines are left out and each hunk header reads in words. */
+export const NO_TEXT_CHANGES = 'No text differences (renamed or mode changed)';
+/**
+ * The rows Changes (and a commit's file) draws: with `header` off, Git's file header lines are left out and each hunk
+ * header reads in words. A diff with no hunks (a rename, a mode change) would be left empty, so it keeps the lines that
+ * say what changed (rename from/to, old/new mode), under a note.
+ */
 export function readableRows(rows: DiffRow[], header: boolean): DiffRow[] {
-  return header ? rows : rows.filter((row) => row.kind !== 'meta').map((row) => row.kind === 'hunk' ? { ...row, text: hunkLabel(row.text) } : row);
+  if (header) return rows;
+  const shown = rows.filter((row) => row.kind !== 'meta').map((row) => row.kind === 'hunk' ? { ...row, text: hunkLabel(row.text) } : row);
+  if (shown.length || !rows.length) return shown;
+  const facts = rows.filter((row) => !/^(diff |index |--- |\+\+\+ )/.test(row.text));
+  return facts.some((row) => row.text.startsWith('Binary files')) ? facts : [{ kind: 'notice', oldLine: null, newLine: null, text: NO_TEXT_CHANGES }, ...facts];
 }

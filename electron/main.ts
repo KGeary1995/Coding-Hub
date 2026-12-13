@@ -438,7 +438,7 @@ function geminiPluginReady(): boolean {
   if (geminiPluginOff()) { say('off', 'Gemini channels start without shared memory and channel tools, because Trace’s plugin is turned off in Gemini. Run agy plugin enable trace to turn it back on.'); return false; }
   return true;
 }
-const attention = new AttentionServer((runId, message) => manager.notifyAttention(runId, message), (runId, finished) => manager.notifyResolved(runId, finished), (runId, conversationId) => hub?.telemetry?.follow(runId, conversationId), (runId, size) => hub?.telemetry?.setContextWindow(runId, size));
+const attention = new AttentionServer((runId, message, kind) => manager.notifyAttention(runId, message, kind), (runId, finished) => manager.notifyResolved(runId, finished), (runId, conversationId) => hub?.telemetry?.follow(runId, conversationId), (runId, size) => hub?.telemetry?.setContextWindow(runId, size));
 // Each session event is labelled for the stall record (host-health.ts): saving output and ending runs happen here.
 const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, () => {
   if (event.type === 'started') hostHealth?.record('cli-started', event.engine);
@@ -1150,6 +1150,17 @@ function handle<T>(channel: string, operation: (owner: number, payload: unknown)
  * every channel. Settings → Starting and quitting → "Keep running when the window is closed" turns it off.
  */
 let tray: Tray | null = null; let toldAboutTray = false;
+/**
+ * Work in the window that is not saved (Shared rules' draft, which the window reports: rules-draft.ts). Closing the window
+ * and quitting end the page without its beforeunload (the window is destroyed), so they ask here first.
+ */
+let unsavedWork: string | null = null;
+async function leaveUnsaved(parent: BrowserWindow, quit: boolean) {
+  if (!unsavedWork || parent.isDestroyed()) return true;
+  const { response } = await dialog.showMessageBox(parent, { type: 'warning', buttons: [quit ? 'Quit without saving' : 'Close without saving', 'Keep editing'], defaultId: 1, cancelId: 1, title: 'Changes not saved', message: `${unsavedWork} has changes that are not saved.`, detail: quit ? 'Quitting Trace drops them. Keep editing to save them first.' : 'Closing the window drops them. Keep editing to save them first.' });
+  if (response !== 0) return false;
+  unsavedWork = null; return true;
+}
 const closeToTray = () => { try { return hub?.preferences().closeToTray !== false; } catch { return true; } };
 /**
  * Settings → Open Trace when you sign in (1.43.0, on unless turned off): an installed Trace starts in the tray at sign-in,
@@ -1289,6 +1300,8 @@ function createWindow(hidden = false) {
   current.webContents.once('did-finish-load', () => current.webContents.setZoomLevel(0));
   // Whether a screen reader runs (Electron turns accessibility support on for one), after every load, so terminals build xterm's accessibility tree.
   current.webContents.on('did-finish-load', () => sendToRenderer(IPC_CHANNELS.screenReader, app.isAccessibilitySupportEnabled()));
+  // A window that loaded or reloaded is told where each of its running channels is in its turn (Working or Ready).
+  current.webContents.on('did-finish-load', () => manager.resendTurns(owner));
   const owner = current.webContents.id;
   // Smaller on a laptop's screen follows the display the window is on: told again when it moves to another one, or when
   // the displays change (a monitor plugged in or out, a lid closed).
@@ -1312,13 +1325,21 @@ function createWindow(hidden = false) {
       if (!quitting && !current.isDestroyed()) dialog.showErrorBox('Workspace recovery could not finish', `A coding or login process could not be confirmed stopped. Check your system process manager before restarting Trace.${manager.ownedProcessIds(owner).length ? '\nOwned coding process IDs: ' + manager.ownedProcessIds(owner).join(', ') : ''}\nLocal lifecycle diagnostics were preserved.`);
     });
   });
+  // Reloading the page with unsaved work: its beforeunload holds it, and this asks (without an answer Electron would
+  // keep the page silently). A quit or a close already asked (leaveUnsaved), so it goes.
+  current.webContents.on('will-prevent-unload', (event) => {
+    if (quitting || updateRestart || closing) { event.preventDefault(); return; }
+    const choice = dialog.showMessageBoxSync(current, { type: 'warning', buttons: ['Reload without saving', 'Keep editing'], defaultId: 1, cancelId: 1, title: 'Changes not saved', message: `${unsavedWork ?? 'A page'} has changes that are not saved.`, detail: 'Reloading drops them. Keep editing to save them first.' });
+    if (choice === 0) { unsavedWork = null; event.preventDefault(); }
+  });
   // A crashed or reloaded window never says it stopped watching other computers' active channels.
-  current.webContents.on('render-process-gone', () => { repositoryFiles.closeOwner(owner); screens?.closeAll(owner); linked?.unwatchAll(); });
+  // Nor says which channels are Ready: phones show its running channels Working until a window says again, as when it closes.
+  current.webContents.on('render-process-gone', () => { unsavedWork = null; remote?.setTurns([], []); repositoryFiles.closeOwner(owner); screens?.closeAll(owner); linked?.unwatchAll(); });
   // did-start-navigation fires before will-navigate can cancel, so clean up only once the old page is really replaced.
   let firstDocument = true;
   current.webContents.on('did-navigate', () => {
     if (firstDocument) { firstDocument = false; return; }
-    void accounts.stopOwner(owner).catch(() => {}); void manager.stopOwner(owner); repositoryFiles.closeOwner(owner); screens?.closeAll(owner); linked?.unwatchAll(); appPreview.close();
+    unsavedWork = null; void accounts.stopOwner(owner).catch(() => {}); void manager.stopOwner(owner); repositoryFiles.closeOwner(owner); screens?.closeAll(owner); linked?.unwatchAll(); appPreview.close();
   });
   let closing = false;
   current.on('close', (event) => {
@@ -1336,6 +1357,7 @@ function createWindow(hidden = false) {
       }
     }
     if (delivery?.running || workflows?.running || worktrees?.active) { void dialog.showMessageBox(current, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before closing the app.' }); return; }
+    if (unsavedWork) { void leaveUnsaved(current, false).then((leave) => { if (leave && !current.isDestroyed()) current.close(); }); return; }
     closing = true;
     void flushWorkspace().then(() => Promise.all([manager.stopOwner(owner), accounts.stopOwner(owner)])).catch(() => hostHealth?.record('shutdown-stop-failed')).then(async () => {
       // Closing the window takes away every control for a channel, so never do that silently while one still runs.
@@ -2135,6 +2157,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     hostHealth?.recordFromWindow(report.kind, report.ms ?? null, report.detail ?? null); return null;
   });
   handle(IPC_CHANNELS.builtInScreen, (_owner, payload) => { z.undefined().parse(payload); return builtInScreen(window); });
+  handle(IPC_CHANNELS.unsavedWork, (_owner, payload) => { unsavedWork = z.string().min(1).max(80).nullable().parse(payload); });
   // An engine switched off in Settings → Agents is not run for its version and help (its open channels start without this).
   handle(IPC_CHANNELS.discoverEngines, async () => { const use = engineUse(); return (await Promise.all(BUILT_IN_ENGINES.filter((engine) => use[engine]).map((engine) => discoverEngine(engine)))).map((engine) => engine.info); });
   handle(IPC_CHANNELS.startSession, (owner, payload) => {
@@ -2219,6 +2242,8 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !quitti
 app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
+  // Unsaved work asks first (an update's restart was chosen in its own question).
+  if (unsavedWork && window && !updateRestart) { const parent = window; void leaveUnsaved(parent, true).then((leave) => { if (leave) app.quit(); else quitAborted(); }); return; }
   // A start note left by the start service while this Trace ran would be shown at some later start (dropStartNote).
   dropStartNote(storageRoot);
   if (delivery?.running || workflows?.running || worktrees?.active) { quitAborted(); if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }

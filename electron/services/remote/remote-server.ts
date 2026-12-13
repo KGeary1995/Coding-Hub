@@ -24,6 +24,7 @@ import { acceptKey, frame, FrameReader } from './websocket';
 import { pushEndpoint, pushSender, vapidKeys, type PushSender, type VapidKeys } from './web-push';
 import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
 import type { PlanLimits } from '../../../shared/plan-limits';
+import { ANSWERED, type AttentionKind } from '../../../shared/terminal-approval';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import { FROM_PHONE, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
 import { PHONE_SETTINGS, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
@@ -247,7 +248,8 @@ const controlSchema = z.object({ sessionId: z.string().min(1).max(100), control:
 /** A pasted image (PNG or JPEG, base64), at most 15 MB. */
 const IMAGE_LIMIT = 15 * 1024 * 1024;
 const pasteSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), image: z.string().min(8).max(Math.ceil(IMAGE_LIMIT / 3) * 4).regex(/^[A-Za-z0-9+/]+=*$/) }).strict();
-const inputSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), data: z.string().min(1).max(4096) }).strict();
+/** `attention`: an approval's answer names the request it answers (what the phone showed), refused once that is gone. */
+const inputSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), data: z.string().min(1).max(4096), attention: z.string().min(1).max(ATTENTION_LIMIT).optional() }).strict();
 /** Unambiguous characters, so a code read off the screen can be typed on a phone. */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 /** Screens kept for replay: one per channel, and no more than this many in all (oldest started first out). */
@@ -286,7 +288,7 @@ export class RemoteServer {
   private replay = new Map<string, ScreenMirror>();
   /** Chat channels' recent events, kept whether or not phone access is on, so a phone opening a chat sees its thread. */
   private chats = new ChatReplayBuffer();
-  private attention = new Map<string, { runId: string; message: string }>();
+  private attention = new Map<string, { runId: string; message: string; kind?: AttentionKind }>();
   /** Why a channel's last run stopped with an error, until it starts again; linked computers alert on it. */
   private failures = new Map<string, string>();
   /**
@@ -585,7 +587,7 @@ export class RemoteServer {
     if (event.type === 'data') { this.output(event.sessionId, event.runId, event.data); return; }
     if (event.type === 'attention') {
       const message = event.message.length > ATTENTION_LIMIT ? event.message.slice(0, ATTENTION_LIMIT - 1) + '…' : event.message;
-      this.attention.set(event.sessionId, { runId: event.runId, message }); this.broadcastChannels();
+      this.attention.set(event.sessionId, { runId: event.runId, message, ...(event.kind ? { kind: event.kind } : {}) }); this.broadcastChannels();
       // A push message is one 4 KB record; the desktop's own alert shows as much.
       if (this.server) void this.alert(event.sessionId, 'waiting', `${this.channelLabel(event.sessionId)} needs you`, message.slice(0, ALERT_BODY)).catch(() => {});
       return;
@@ -598,6 +600,8 @@ export class RemoteServer {
     if (event.type === 'exit') this.done.delete(event.sessionId);
     if (event.type === 'answered' || event.type === 'exit') { this.attention.delete(event.sessionId); this.broadcastChannels(); }
   }
+  /** Whether this computer's channel still waits on the request a phone answers (the same run and words). */
+  private stillWaiting(sessionId: string, runId: string, message: string) { const waiting = this.local(sessionId) ? this.attention.get(sessionId) : undefined; return waiting?.runId === runId && waiting.message === message; }
   /** The channels the window shows as Done now (the whole set each time); phones and linked computers are told of a change. */
   setDone(sessionIds: string[]) {
     const next = new Set(sessionIds); if (next.size === this.done.size && [...next].every((id) => this.done.has(id))) return;
@@ -756,7 +760,7 @@ export class RemoteServer {
       const seatRun = seat ? running.get(seat.id) : undefined; const seatWaiting = seat ? this.attention.get(seat.id) : undefined;
       const waiting = run && own?.runId === run.runId ? own : seat && seatRun && seatWaiting?.runId === seatRun.runId ? { runId: run?.runId ?? '', message: `${seat.engine === 'codex' ? 'Codex' : seat.engine === 'gemini' ? 'Gemini' : 'Claude'}: ${seatWaiting.message}` } : undefined;
       const topic = run?.title ? sessionTopic(run.title, session.engine, session.title) : null;
-      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}) };
+      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}) };
     });
     if (kind !== 'phone') return local;
     // Phones are told which computer each channel is on, so one app can switch between them.
@@ -1024,6 +1028,9 @@ export class RemoteServer {
       const parsed = inputSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid input.' });
       // The phone may have been removed while its request body was arriving.
       if (!this.devices().some((item) => item.id === device.id)) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+      // Allow or Deny tapped on a request that was answered meanwhile (on the computer, another phone) would answer whatever
+      // the CLI shows now: refused, so the phone says so and shows the channel as it is.
+      if (parsed.data.attention !== undefined && !this.stillWaiting(parsed.data.sessionId, parsed.data.runId, parsed.data.attention)) return this.send(response, 409, { error: ANSWERED, answered: true });
       try {
         if (kind === 'phone' && this.relay && !this.local(parsed.data.sessionId)) await this.relay.write(parsed.data.sessionId, parsed.data.runId, parsed.data.data);
         else await this.host.write({ sessionId: parsed.data.sessionId, runId: parsed.data.runId }, parsed.data.data);

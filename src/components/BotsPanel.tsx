@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { create } from 'zustand';
 import { Bot as BotIcon, FolderOpen, History, MessageSquare, MessagesSquare, Pause, Play, Plug, Plus, Settings2, Sparkles, Trash2, X } from 'lucide-react';
 import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
 import type { BotLearningView, LearnedItem } from '../../shared/bot-learning';
@@ -57,14 +58,30 @@ export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'ava
  * it saves); closing gives focus back to the button that opened it.
  */
 export function BotSheet({ onClose, busy = false, children }: { onClose: () => void; busy?: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const ref = useRef<HTMLDialogElement>(null); const gone = useRef(false);
   useEffect(() => {
     const dialog = ref.current; if (!dialog) return; const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!dialog.open) dialog.showModal(); dialog.querySelector<HTMLElement>('.bot-sheet-head h2')?.focus();
-    return () => { if (dialog.open) dialog.close(); if (opener?.isConnected) opener.focus(); };
+    return () => { gone.current = true; if (dialog.open) dialog.close(); if (opener?.isConnected) opener.focus(); };
   }, []);
-  return <dialog ref={ref} className="bot-sheet" onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>{children}</dialog>;
+  return <dialog ref={ref} className="bot-sheet" onCancel={(event) => cancelSheet(event, busy, onClose)} onClose={() => closedSheet(gone.current, onClose)}>{children}</dialog>;
 }
+/** Escape on a sheet: it stays while it is busy (saving, creating a bot), so what is under way is not hidden. */
+export function cancelSheet(event: { preventDefault: () => void }, busy: boolean, onClose: () => void) { event.preventDefault(); if (!busy) onClose(); }
+/**
+ * The dialog closed by itself (the browser can close a modal dialog without Escape): the page forgets the sheet too, so
+ * it does not stay open in the page's state, unseen. Not when the sheet's own going closed it (`gone`).
+ */
+export function closedSheet(gone: boolean, onClose: () => void) { if (!gone) onClose(); }
+/** Text that appears after an action (a secret shown once, an error) is scrolled to once, as it appears, wherever the page was (a ref callback, the same on every draw). */
+export function reveal(node: HTMLElement | null) { node?.scrollIntoView({ block: 'nearest' }); }
+/** A warning kept for the page: an action's warning, then a later action's error beside it (Save and run now). */
+export const besideWarning = (warning: string, message: string) => [warning, message].filter(Boolean).join(' ');
+/**
+ * A New bot wizard's warning (or error) that arrived after the wizard was gone (the page left while it created): the
+ * Bots page shows it, now or when it next opens, so it is not lost.
+ */
+export const useLostBotWarning = create<{ text: string | null }>(() => ({ text: null }));
 /** A sheet's heading: the bot's picture when it is about one bot, the title ("Morning check · Ops"), and Close. */
 export function SheetHead({ title, bot, onClose }: { title: string; bot?: Pick<BotView, 'name' | 'avatar'>; onClose?: () => void }) {
   return <header className="bot-sheet-head">{bot && <BotAvatar bot={bot} size={28} />}<h2 tabIndex={-1} autoFocus>{title}</h2>
@@ -142,7 +159,9 @@ export function BotsPanel() {
   const [data, setData] = useState<BotData>({ bots: [], pausedAll: false, runnerRoutines: false }); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [bot, setBot] = useState<BotForm | null>(null); const [routine, setRoutine] = useState<{ botId: string; form: RoutineForm; engine: BotEngine['engine'] } | null>(null);
   /** New bot opens the wizard (BotWizard.tsx): a template, or Start from scratch, which opens the editor. */
-  const [wizard, setWizard] = useState(false);
+  const [wizard, setWizard] = useState(false); const [wizardBusy, setWizardBusy] = useState(false);
+  // A wizard's warning that came after it was gone (useLostBotWarning) is said here, once.
+  const lost = useLostBotWarning((state) => state.text); useEffect(() => { if (lost) { setError(lost); useLostBotWarning.setState({ text: null }); } }, [lost]);
   const [secret, setSecret] = useState<BotSaved['secret'] | null>(null); const [sendSecret, setSendSecret] = useState<BotSaved['sendSecret'] | null>(null);
   /** A routine being deleted (its question in its row), and a word after Run now beside the routine it started. */
   const [removingRoutine, setRemovingRoutine] = useState<string | null>(null); const [started, setStarted] = useState<{ routineId: string; text: string } | null>(null);
@@ -167,26 +186,25 @@ export function BotsPanel() {
   };
   const review = (view: Pick<BotView, 'id' | 'name'>, routineId: string, routine: string, skill: BotSkill) => setOffer({ botId: view.id, name: view.name, routineId, routine, skill });
   useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 30000); const unsubscribe = window.codingHub?.onBotsChanged?.(() => void refresh()); return () => { clearInterval(timer); unsubscribe?.(); }; }, []);
-  const act = async (request: Parameters<typeof workbench>[0], after?: (value: BotData & Partial<BotSaved>) => void) => {
-    setBusy(true); setError(''); try { const value = await workbench<BotData & Partial<BotSaved>>(request); setData(value); after?.(value); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
+  /** `keep`: a warning already shown stays (Save and run now keeps the save's), and an error is said beside it. */
+  const act = async (request: Parameters<typeof workbench>[0], after?: (value: BotData & Partial<BotSaved>) => void, keep = false) => {
+    setBusy(true); if (!keep) setError(''); try { const value = await workbench<BotData & Partial<BotSaved>>(request); setData(value); after?.(value); return true; } catch (e) { const message = (e as Error).message; setError((current) => keep ? besideWarning(current, message) : message); return false; } finally { setBusy(false); }
   };
   const chatAgents = agents.filter((agent) => agent.active && agent.definition?.acp).map((agent) => ({ id: agent.id, name: agent.look.name }));
   /** Run now, then a word beside the routine that it started (the card's state follows as the run goes). */
-  const runNow = (botId: string, routineId: string) => act({ action: 'bot-run-now', botId, routineId }, () => setStarted({ routineId, text: 'Started. Its result will be in Runs.' }));
+  const runNow = (botId: string, routineId: string, keep = false) => act({ action: 'bot-run-now', botId, routineId }, () => setStarted({ routineId, text: 'Started. Its result will be in Runs.' }), keep);
   const saveBot = () => { if (!bot) return; void act(botSave(bot), (value) => { setBot(null); if (value.sendSecret) setSendSecret(value.sendSecret); if (value.warning) setError(value.warning); }); };
   /** Saves the routine, then (Save and run now) runs it once: a new routine is the bot's last after the save. */
   const saveRoutine = async (run = false) => {
     if (!routine) return; const { botId, form } = routine; let saved: (BotData & Partial<BotSaved>) | null = null;
     if (!await act(routineSave(botId, form, routine.engine), (value) => { saved = value; })) return;
     const value = saved as (BotData & Partial<BotSaved>) | null; setRoutine(null); if (value?.secret) setSecret(value.secret); if (value?.sendSecret) setSendSecret(value.sendSecret); if (value?.warning) setError(value.warning);
-    const id = form.id ?? value?.bots.find((item) => item.id === botId)?.routines.at(-1)?.id; if (run && id) await runNow(botId, id);
+    const id = form.id ?? value?.bots.find((item) => item.id === botId)?.routines.at(-1)?.id; if (run && id) await runNow(botId, id, true);
   };
   const open = (view: BotView) => { setError(''); void openBotChat(view).then((why) => { if (why) setError(why); }); };
   const history = (view: BotView) => workbench<BotRun[]>({ action: 'bot-runs', botId: view.id }).then((list) => setRuns({ bot: view, runs: list })).catch((e: Error) => setError(e.message));
   const settings = (view: BotView) => { setError(''); setRemoving(false); setBot(botForm(view)); void openLearned(view.id); };
   const local = localZone(); const sheet = Boolean(bot || routine || runs || wizard || offer);
-  /** Text that appears after an action (a secret shown once, an error) is scrolled to, wherever the page was. */
-  const reveal = (node: HTMLElement | null) => node?.scrollIntoView({ block: 'nearest' });
   const newBot = () => { setError(''); setWizard(true); };
 
   return <section className="ui-page wide bots-panel">
@@ -205,16 +223,16 @@ export function BotsPanel() {
       <li>{data.runnerRoutines ? 'While Trace is closed, the background runner keeps scheduled routines of Claude Code and Codex bots going on their own.' : 'Turn on Keep channels running after Trace quits (Settings) to keep scheduled routines going while Trace is closed.'} A scheduled time missed while Trace was closed runs once when Trace opens, however late; several missed times run once. Times that pass while a routine or bot is paused are not made up.</li>
     </ul></HowThisWorks>
     {data.pausedAll && <p className="ui-banner warning" role="status">Every bot is paused. Nothing runs until you resume them.</p>}
-    {error && !sheet && <p className="error-message" role="alert" ref={reveal}>{error}</p>}
-    {secret && <div className="ui-card bot-secret" role="status" ref={reveal}><h2>The webhook’s secret</h2><p>Shown once. Copy it now: Trace keeps it, but never shows it again (make a new one to change it).</p>
+    {error && !sheet && <p key={error} className="error-message" role="alert" ref={reveal}>{error}</p>}
+    {secret && <div key={secret.secret} className="ui-card bot-secret" role="status" ref={reveal}><h2>The webhook’s secret</h2><p>Shown once. Copy it now: Trace keeps it, but never shows it again (make a new one to change it).</p>
       <code className="bot-secret-value">{secret.secret}</code>
       <ForDevelopers><p className="ui-hint">POST to <code>{data.webhook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}{secret.path}</code> from this computer, or, with Phone access on, the same path at this computer’s Tailscale address. Sign with <code>X-Trace-Timestamp</code> (Unix seconds) and <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>.</p></ForDevelopers>
       <div className="ui-actions"><button type="button" className="button secondary small" onClick={() => void navigator.clipboard?.writeText(secret.secret)}>Copy secret</button><button type="button" className="quiet-button small" onClick={() => setSecret(null)}>I have copied it</button></div></div>}
-    {sendSecret && <div className="ui-card bot-secret" role="status" ref={reveal}><h2>The signing secret for {sendSecret.url}</h2><p>Shown once. Copy it into the program at that address: Trace keeps it encrypted and never shows it again (make a new one to change it).</p>
+    {sendSecret && <div key={sendSecret.secret} className="ui-card bot-secret" role="status" ref={reveal}><h2>The signing secret for {sendSecret.url}</h2><p>Shown once. Copy it into the program at that address: Trace keeps it encrypted and never shows it again (make a new one to change it).</p>
       <code className="bot-secret-value">{sendSecret.secret}</code>
       <ForDevelopers><p className="ui-hint">Check each request: HMAC-SHA256 of <code>X-Trace-Timestamp</code>, a dot and the raw body, with this secret, must equal the hex after <code>sha256=</code> in <code>X-Trace-Signature</code> (compare in constant time), and the timestamp must be within 5 minutes. <code>X-Trace-Delivery</code> is the same for each try of one result.</p></ForDevelopers>
       <div className="ui-actions"><button type="button" className="button secondary small" onClick={() => void navigator.clipboard?.writeText(sendSecret.secret)}>Copy secret</button><button type="button" className="quiet-button small" onClick={() => setSendSecret(null)}>I have copied it</button></div></div>}
-    {wizard && <BotSheet onClose={() => setWizard(false)}><BotWizard bots={data.bots} pausedAll={data.pausedAll} agents={chatAgents} onData={setData} onScratch={() => { setWizard(false); setBot(NEW_BOT()); }} onClose={() => setWizard(false)} /></BotSheet>}
+    {wizard && <BotSheet busy={wizardBusy} onClose={() => setWizard(false)}><BotWizard bots={data.bots} pausedAll={data.pausedAll} agents={chatAgents} onData={setData} onBusy={setWizardBusy} onLost={(text) => useLostBotWarning.setState({ text })} onScratch={() => { setWizard(false); setBot(NEW_BOT()); }} onClose={() => setWizard(false)} /></BotSheet>}
     {bot && <BotSheet busy={busy} onClose={() => setBot(null)}><BotEditor form={bot} setForm={setBot} agents={chatAgents} bots={data.bots.map((item) => ({ id: item.id, name: item.name }))} busy={busy} error={error} onSave={saveBot} onCancel={() => setBot(null)}
       onTest={() => bot.id ? hookTest(bot.id) : Promise.resolve(null)} onSecret={() => { if (bot.id) hookSecret(bot.id); }}
       discord={{ state: data.discord?.state, ...(bot.id ? { channel: data.bots.find((item) => item.id === bot.id)?.discord?.channel ?? null, note: data.bots.find((item) => item.id === bot.id)?.discord?.note ?? null } : {}), test: () => bot.id ? discordTest(bot.id) : Promise.resolve(null) }}

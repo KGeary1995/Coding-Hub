@@ -1087,6 +1087,19 @@ describe('the background runner', () => {
     processes[0].exit({ exitCode: 0 }); expect(events.at(-1)).toMatchObject({ type: 'exit', runId: '55555555-5555-4555-8555-555555555555', exitCode: 0 });
   });
 
+  it('tells the window where a terminal taken up is in its turn after its start, and again when a window loads', async () => {
+    const working = `${String.fromCharCode(27)}]7501;state=working${String.fromCharCode(7)}`;
+    const { manager, held, events } = heldFixture(); const pty = new FakePty();
+    held.take.mockImplementation(async (sessionId: string) => ({ pty: pty as unknown as IPty, tail: 'before', meta: { session: { sessionId, runId: '66666666-6666-4666-8666-666666666666', engine: 'codex' as const, pid: 0, cwd: process.cwd() }, config: { engine: 'codex' as const, model: '', reasoningEffort: null } } }) as never);
+    await manager.start(1, request('tile-b'));
+    // Told after `started`, which resets the tile's turn: a turn told before it would be lost.
+    const started = events.findIndex((event) => event.type === 'started'); const told = events.findIndex((event) => event.type === 'turn');
+    expect(told).toBeGreaterThan(started); expect(events[told]).toMatchObject({ type: 'turn', open: false });
+    pty.data(working); events.length = 0;
+    manager.resendTurns(1); manager.resendTurns(2);
+    expect(events.filter((event) => event.type === 'turn')).toEqual([{ type: 'turn', sessionId: 'tile-b', runId: '66666666-6666-4666-8666-666666666666', open: true }]);
+  });
+
   it('gives a kept terminal back, still running, when its start is cancelled after it was taken', async () => {
     const { manager, held, processes, events } = heldFixture({ sessionId: 'tile-a', tail: 'kept' });
     const giveBack = vi.fn(); Object.assign(held, { giveBack });

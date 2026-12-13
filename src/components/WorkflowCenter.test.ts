@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failedChannel, templateSummary } from './WorkflowCenter';
+import { failedChannel, templateSummary, templateTarget } from './WorkflowCenter';
 import { createSession } from '../state/workspace-store';
 import type { ProjectTemplate } from '../../shared/productivity';
 
@@ -19,5 +19,12 @@ describe('a channel Failed runs offers', () => {
     expect(failedChannel({ ...channel, status: 'exited', exitCode: 1 })).toBe(true);
     expect(failedChannel({ ...channel, status: 'error' })).toBe(true);
     expect(failedChannel({ ...channel, status: 'idle', error: 'Codex was not found' })).toBe(true);
+  });
+});
+
+describe('the target project of Apply template', () => {
+  it('is the project open now each time Apply opens, or empty with none, never a folder kept from an earlier Apply', () => {
+    expect(templateTarget('/projects/now')).toBe('/projects/now');
+    expect(templateTarget(null)).toBe('');
   });
 });

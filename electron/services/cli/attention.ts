@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { listenLoopback, savedToken } from './loopback';
+import { claudeAttentionKind, type AttentionKind } from '../../../shared/terminal-approval';
 
 /** Strips control characters and bounds the length of a CLI-provided message before it reaches the UI. */
 export function cleanMessage(text: string) {
@@ -48,7 +49,8 @@ export class OscNotifications {
   push(chunk: string): string[] { return this.sequences.push(chunk).filter((body) => !/^4;/.test(body)).map(cleanMessage).filter(Boolean); }
 }
 
-export type GeminiStatus = { state: 'blocked'; message: string } | { state: 'working' | 'idle' | 'done' | 'failed' };
+/** A blocked status's `kind`: an approval (permission) or a question (anything else is taken for a question, to be safe). */
+export type GeminiStatus = { state: 'blocked'; message: string; kind: 'permission' | 'question' } | { state: 'working' | 'idle' | 'done' | 'failed' };
 /**
  * Gemini CLI's status (agy 1.4.0+, with AGY_CLI_OSC7501=on): `ESC ] 7501 ; state=working|idle|blocked|done|failed`
  * followed by `:key=value` fields; a blocked one has `kind` (permission, question) and `msg`, the question in base64,
@@ -63,7 +65,7 @@ export class GeminiStatusReader {
       const state = fields.get('state');
       if (state === 'blocked') {
         let message = ''; try { message = cleanMessage(Buffer.from(fields.get('msg') ?? '', 'base64').toString('utf8')); } catch { /* No readable question. */ }
-        return [{ state, message: message || (fields.get('kind') === 'question' ? 'Gemini has a question for you.' : 'Gemini is waiting for your approval.') }];
+        return [{ state, message: message || (fields.get('kind') === 'question' ? 'Gemini has a question for you.' : 'Gemini is waiting for your approval.'), kind: fields.get('kind') === 'permission' ? 'permission' : 'question' }];
       }
       return state === 'working' || state === 'idle' || state === 'done' || state === 'failed' ? [{ state }] : [];
     });
@@ -72,8 +74,6 @@ export class GeminiStatusReader {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Claude Code notification types that mean the person has to act before the agent continues. */
-const NEEDS_PERSON = new Set(['permission_prompt', 'elicitation_dialog']);
 
 /**
  * A loopback endpoint for Claude Code's HTTP `Notification` hook. Each run gets its own secret
@@ -87,7 +87,7 @@ export class AttentionServer {
   /** `finished`: the turn ended (the Stop hook), so the agent is done with what it was asked. */
   /** `onSession` hears Claude Code's SessionStart: after `/clear` or `/resume` the run writes to that conversation instead. */
   /** `onContextWindow` hears the window size from Trace's status line in a terminal run (see claudeAttentionSettings). */
-  constructor(private onAttention: (runId: string, message: string) => void, private onResolved: (runId: string, finished: boolean) => void = () => {}, private onSession: (runId: string, conversationId: string) => void = () => {}, private onContextWindow: (runId: string, size: number) => void = () => {}) {}
+  constructor(private onAttention: (runId: string, message: string, kind: AttentionKind) => void, private onResolved: (runId: string, finished: boolean) => void = () => {}, private onSession: (runId: string, conversationId: string) => void = () => {}, private onContextWindow: (runId: string, size: number) => void = () => {}) {}
 
   /**
    * Starts listening on loopback: on `port` (the one it had last time) when free, so agents still running from before
@@ -125,7 +125,9 @@ export class AttentionServer {
       try {
         // Only `session_id` is relied on; `transcript_path` is not trusted as a path, the conversation is found by its id.
         if (match[3] === '/session') { if (typeof input.session_id === 'string' && UUID.test(input.session_id)) this.onSession(match[1], input.session_id.toLowerCase()); return; }
-        if (typeof input.notification_type === 'string' && NEEDS_PERSON.has(input.notification_type)) this.onAttention(match[1], cleanMessage(typeof input.message === 'string' ? input.message : '') || 'Waiting for your approval');
+        // Only the notification types that mean the person has to act before the agent continues, with which one it is.
+        const message = cleanMessage(typeof input.message === 'string' ? input.message : ''); const kind = claudeAttentionKind(input.notification_type, message);
+        if (kind) this.onAttention(match[1], message || 'Waiting for your approval', kind);
       } catch { /* Not a hook payload. */ }
     });
   }

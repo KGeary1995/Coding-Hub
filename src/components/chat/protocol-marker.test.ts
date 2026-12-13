@@ -16,4 +16,11 @@ describe('a Round Table step word, as the person sees it', () => {
   it('leaves a reply alone when its last line is not only a step word', () => {
     for (const text of ['AGREE. The empty-name branch is right.', 'CHANGES NEEDED: add a test', 'I approved it yesterday', 'PLAN READY\nmore text']) expect(protocolMarker(text)).toEqual({ text, marker: null });
   });
+  it('says Agree only when the whole reply is AGREE, as the host counts agreement', () => {
+    expect(protocolMarker('  **AGREE**!  ').marker).toBe('Agree');
+    for (const text of ['Fine by me.\nAGREE', 'The plan holds.\n\nAGREE.']) expect(protocolMarker(text)).toEqual({ text, marker: null });
+  });
+  it('takes only an exact capitals protocol line, not the agent’s own words in a list or a sentence’s case', () => {
+    for (const text of ['Checked the tests.\n- Approved', 'Looks good.\nApproved', 'Steps done.\nPlan ready.', 'agree', 'Looked.\n- APPROVED']) expect(protocolMarker(text)).toEqual({ text, marker: null });
+  });
 });

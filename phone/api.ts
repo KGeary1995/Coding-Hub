@@ -66,8 +66,9 @@ let queue: Promise<unknown> = Promise.resolve(); let failures = 0;
  * Input goes out one request at a time, in the order it was typed, so "y" then Enter can never arrive reversed. When
  * one fails, the keys already waiting behind it are not sent: arriving late, they would answer whatever the CLI shows by then.
  */
-export function send(sessionId: string, runId: string, data: string) {
-  const body = JSON.stringify({ sessionId, runId, data }); const after = failures;
+/** `attention`: Allow or Deny names the request it answers, so the computer refuses it once that was answered (ANSWERED). */
+export function send(sessionId: string, runId: string, data: string, attention?: string) {
+  const body = JSON.stringify({ sessionId, runId, data, ...(attention ? { attention } : {}) }); const after = failures;
   const delivery = queue.then(async () => {
     if (after !== failures) throw new Error('Not sent, because what was typed before it did not get through. Check the channel, then type it again.');
     try { return await api('/api/input', { method: 'POST', body, signal: AbortSignal.timeout(INPUT_TIMEOUT) }); }

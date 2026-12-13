@@ -58,18 +58,31 @@ export function toolChanges(input: Record<string, unknown>) {
   return null;
 }
 
-/** `decided`: the person's answer to the request this call asked (requestLinks), shown here instead of a second card. */
-export function ToolCard({ block, result, decided }: { block: Extract<ChatBlock, { type: 'tool' }>; result?: ToolResult; decided?: 'allowed' | 'denied' }) {
+/** `decided`: the person's answer to the request this call asked (requestLinks), shown here instead of a second card, with the request's own words (`request`). */
+export function ToolCard({ block, result, decided, request }: { block: Extract<ChatBlock, { type: 'tool' }>; result?: ToolResult; decided?: 'allowed' | 'denied'; request?: string }) {
   // A block from a linked computer on another version may come without its input: shown as none rather than failing.
   const input = block.input && typeof block.input === 'object' ? block.input : {};
   const summary = toolSummary(block.name, input);
   const changes = toolChanges(input);
   return <details className={`chat-tool ${result?.isError ? 'error' : ''} ${result?.ended ? 'ended' : result ? 'done' : 'running'}`}>
-    <summary><ChevronRight size={13} className="chat-chevron" aria-hidden="true" /><strong>{block.name}</strong><span className="chat-tool-summary" title={summary}>{summary}</span>{decided && <span className="chat-tool-decided">{decided === 'allowed' ? 'Allowed by you' : 'Denied by you'}</span>}<span className="chat-tool-state">{!result ? 'running…' : result.ended ? 'no result' : result.isError ? 'failed' : 'done'}</span></summary>
+    <summary><ChevronRight size={13} className="chat-chevron" aria-hidden="true" /><strong>{block.name}</strong><span className="chat-tool-summary" title={summary}>{summary}</span>{decided && <span className="chat-tool-decided">{decided === 'allowed' ? 'Allowed by you' : 'Denied by you'}</span>}<span className="chat-tool-state">{!result ? 'running…' : result.ended ? 'no result' : result.isError ? 'failed' : 'done'}</span>{decided && request && <span className="chat-tool-request">{request}</span>}</summary>
     {/* A command in full, as the summary line cuts it short; a file change as removed and added text; else the input. */}
     {changes ?? (block.name === 'Bash' ? summary && <pre className="chat-tool-input">{summary}</pre> : <pre className="chat-tool-input">{JSON.stringify(input, null, 2).slice(0, 4000)}</pre>)}
     {result && (result.text || result.image) && <pre className="chat-tool-output">{result.text || '(an image)'}</pre>}
   </details>;
+}
+
+/**
+ * A question the agent asked (AskUserQuestion) with no question card in this thread (a resumed transcript): its questions,
+ * and the answer its result recorded, so a resumed conversation does not lose what was asked and answered.
+ */
+export function QuestionRecord({ block, result }: { block: Extract<ChatBlock, { type: 'tool' }>; result?: ToolResult }) {
+  const questions = askedQuestions(block.name, block.input) ?? [];
+  return <div className="chat-tool chat-question-record done" role="group" aria-label="Question">
+    <p className="chat-question-head"><strong>Question</strong></p>
+    {questions.map((item, index) => <p key={index} className="chat-question-text">{item.question}</p>)}
+    <p className="chat-question-answer">{result?.text ? <>Answer: {result.text}</> : result ? 'No answer was recorded.' : 'Waiting for the answer.'}</p>
+  </div>;
 }
 
 /** What a subagent's tool call is doing, as a person says it: "Reading src/app.ts". */
@@ -186,14 +199,15 @@ const PHASE = (many: boolean): Record<RoundTableState['phase'], string> => ({ jo
 /** `agents`: the thread's subagents (ChatThread.agents), drawn under their Agent calls. */
 export interface ItemProps { item: ChatItem; results: Record<string, ToolResult>; agents?: ChatThread['agents']; agent: string; engine?: SeatEngine; author?: SeatEngine | 'planner'; answer: (requestId: string) => Answer; view: (url: string) => void; role?: string;
   /** A second seat of the same colour at a table: its lighter shade (seat-view.ts withShades). */ shade?: boolean;
-  /** The person's answers to this message's tool calls (requestLinks), as lines of "block id<TAB>allowed|denied": a string, so sameItem compares it by value. */ decided?: string }
+  /** The person's answers to this message's tool calls (requestLinks), as lines of "block id<TAB>allowed|denied<TAB>the request's description": a string, so sameItem compares it by value. */ decided?: string;
+  /** This message's question calls that have their question card in the thread (requestLinks `carded`), as lines of block ids: only those are left to the card. */ carded?: string }
 /**
  * Whether a message would draw the same: the store keeps a settled item's object while another streams, and the tool
  * results that matter are its own tool calls'. So a streamed piece, a keystroke in the message box or another channel's
  * change draws again only the message it touches, not every message's Markdown.
  */
 export function sameItem(before: ItemProps, after: ItemProps) {
-  if (before.item !== after.item || before.agent !== after.agent || before.engine !== after.engine || before.author !== after.author || before.role !== after.role || before.answer !== after.answer || before.view !== after.view || before.shade !== after.shade || before.decided !== after.decided) return false;
+  if (before.item !== after.item || before.agent !== after.agent || before.engine !== after.engine || before.author !== after.author || before.role !== after.role || before.answer !== after.answer || before.view !== after.view || before.shade !== after.shade || before.decided !== after.decided || before.carded !== after.carded) return false;
   const item = after.item;
   return (before.results === after.results && before.agents === after.agents) || item.kind !== 'assistant' || item.blocks.every((block) => block.type !== 'tool' || (before.results[block.id] === after.results[block.id] && before.agents?.[block.id] === after.agents?.[block.id]));
 }
@@ -242,29 +256,39 @@ export function useSeatAnswers(answer: SeatAnswer) {
 }
 /**
  * Which requests the person answered are already said by their tool call's card: an approval allowed or denied is drawn as
- * "Allowed by you" on the call it asked about (the same tool and input, the latest card before it that no other request
- * took), not as a second card. `hidden`: those requests; `decided`: by assistant message, its calls' answers, as ItemProps
- * takes them. A request no card matches (a Codex approval names only its files) keeps its own card, as do questions.
+ * "Allowed by you" on the call it asked about, with the request's description, not as a second card. The call is the one
+ * the request names (its tool use id), else the first call before it of the same tool and input that no other request
+ * took: requests come in the order of their calls. `hidden`: those requests; `decided`: by assistant message, its calls'
+ * answers, as ItemProps takes them. A request no card matches (a Codex approval names only its files) keeps its own card.
+ * A question keeps its card, which says it with its answers; `carded`: by assistant message, the question calls that
+ * have one (a resumed transcript has none: its calls are drawn as questions themselves).
  */
-export function requestLinks(items: readonly ChatItem[]): { hidden: Set<string>; decided: Map<string, string> } {
-  const hidden = new Set<string>(); const decided = new Map<string, string>(); const claimed = new Set<string>();
+export function requestLinks(items: readonly ChatItem[]): { hidden: Set<string>; decided: Map<string, string>; carded: Map<string, string> } {
+  const hidden = new Set<string>(); const decided = new Map<string, string>(); const carded = new Map<string, string>(); const claimed = new Set<string>();
+  const add = (map: Map<string, string>, key: string, line: string) => map.set(key, map.has(key) ? `${map.get(key)}\n${line}` : line);
   items.forEach((item, at) => {
-    if (item.kind !== 'permission' || (item.answer !== 'allowed' && item.answer !== 'denied') || askedQuestions(item.toolName, item.input)) return;
+    if (item.kind !== 'permission') return;
+    const question = Boolean(askedQuestions(item.toolName, item.input));
+    if (!question && item.answer !== 'allowed' && item.answer !== 'denied') return;
     const input = JSON.stringify(item.input ?? {});
+    const fits = (block: Extract<ChatBlock, { type: 'tool' }>) => !claimed.has(block.id) && (item.toolUseId ? block.id === item.toolUseId : (question ? Boolean(askedQuestions(block.name, block.input)) : block.name === item.toolName) && JSON.stringify(block.input ?? {}) === input);
     for (let back = at - 1; back >= 0; back--) {
       const before = items[back]; if (before.kind === 'user') return; if (before.kind !== 'assistant') continue;
-      const block = [...before.blocks].reverse().find((candidate): candidate is Extract<ChatBlock, { type: 'tool' }> => candidate.type === 'tool' && !claimed.has(candidate.id) && candidate.name === item.toolName && JSON.stringify(candidate.input ?? {}) === input);
+      const block = before.blocks.find((candidate): candidate is Extract<ChatBlock, { type: 'tool' }> => candidate.type === 'tool' && fits(candidate));
       if (!block) continue;
-      claimed.add(block.id); hidden.add(item.id); const line = `${block.id}\t${item.answer}`; decided.set(before.id, decided.has(before.id) ? `${decided.get(before.id)}\n${line}` : line); return;
+      claimed.add(block.id);
+      if (question) add(carded, before.id, block.id);
+      else { hidden.add(item.id); add(decided, before.id, `${block.id}\t${item.answer}\t${item.description.replace(/\s+/g, ' ').trim()}`); }
+      return;
     }
   });
-  return { hidden, decided };
+  return { hidden, decided, carded };
 }
 /** A table's messages, each labelled with its seat's name and what it does there; the person's own say You. */
 export function ThreadItems({ entries, table, answerFor, view }: { entries: ThreadEntry[]; table: boolean; answerFor: (seatId: string) => ItemProps['answer']; view: (url: string) => void }) {
   const links = new Map<ChatThread, ReturnType<typeof requestLinks>>(); const linksOf = (thread: ChatThread) => { let found = links.get(thread); if (!found) { found = requestLinks(thread.items); links.set(thread, found); } return found; };
-  return <>{entries.map(({ item, seat, thread }) => { const { hidden, decided } = linksOf(thread); if (hidden.has(item.id)) return null;
-    return <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agents={thread.agents} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} shade={table && seat.shade ? true : undefined} role={table ? seat.role : undefined} decided={decided.get(item.id)} answer={answerFor(seat.id)} view={view} />; })}</>;
+  return <>{entries.map(({ item, seat, thread }) => { const { hidden, decided, carded } = linksOf(thread); if (hidden.has(item.id)) return null;
+    return <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agents={thread.agents} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} shade={table && seat.shade ? true : undefined} role={table ? seat.role : undefined} decided={decided.get(item.id)} carded={carded.get(item.id)} answer={answerFor(seat.id)} view={view} />; })}</>;
 }
 /**
  * Whether a chat should keep following new content after a scroll: not once the person scrolled up, however little
@@ -319,6 +343,12 @@ export function SuggestedReply({ suggestion, onUse }: { suggestion: ChatSuggesti
   </button>;
 }
 /** Whether Tab in the message box should take the suggestion: the box is empty and one is shown. */
+/**
+ * Ctrl+Enter (Cmd+Enter) approves a plan only from an empty box with no images attached, while the Round Table's own
+ * thread shows the plan waiting (`planReview`): a message or an image in the box, or another seat's conversation in view,
+ * is not an approval.
+ */
+export const approvesPlan = (event: { key: string; ctrlKey: boolean; metaKey: boolean }, text: string, images: number, planReview: boolean) => planReview && event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !text.trim() && images === 0;
 export const takesSuggestion = (event: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }, empty: boolean, shown: boolean) => shown && empty && event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
 
 export function useHint(field: RefObject<HTMLTextAreaElement>, hints: string[]) {
@@ -352,7 +382,7 @@ function MarkedText({ text }: { text: string }) {
 
 /** One message, approval or notice in a thread; `author` labels it in a Round Table. */
 /** At a Round Table: `role` labels an agent's messages (driver or reviewer), and the person's messages say You. */
-export const Item = memo(function Item({ item, results, agents, agent, engine, author, answer, view, role, shade, decided }: ItemProps) {
+export const Item = memo(function Item({ item, results, agents, agent, engine, author, answer, view, role, shade, decided, carded }: ItemProps) {
   if (item.kind === 'user') return <div className={`chat-message user ${author ? 'table-you' : ''}`}>
     {author && <p className="chat-author"><SeatAvatar seat="you" />You</p>}
     {item.images.length > 0 && <div className="chat-images">{item.images.map((url, index) => <button key={index} className="chat-image" aria-label={`Enlarge image ${index + 1}`} onClick={() => view(url)}><img src={url} alt="" /></button>)}</div>}
@@ -361,14 +391,18 @@ export const Item = memo(function Item({ item, results, agents, agent, engine, a
   if (item.kind === 'assistant') {
   // At a table the reply's closing step word (PLAN READY, NO FINDINGS …) is a chip, not a line of capitals (protocol-marker.ts).
   const marked = author && !item.streaming ? item.blocks.map((block) => block.type).lastIndexOf('text') : -1;
-  const verdicts = decided ? new Map(decided.split('\n').map((line) => line.split('\t') as [string, 'allowed' | 'denied'])) : null;
+  const verdicts = decided ? new Map(decided.split('\n').map((line) => { const [id, answer, request] = line.split('\t'); return [id, { answer: answer as 'allowed' | 'denied', request: request || undefined }] as const; })) : null;
+  const cards = new Set(carded ? carded.split('\n') : []);
+  // A question with its card in the thread is said there; a message with nothing else to draw is no bubble at all.
+  const drawn = item.blocks.some((block) => block.type === 'text' ? Boolean(block.text.trim()) : block.type === 'thinking' || (block.type === 'tool' && !(askedQuestions(block.name, block.input) && cards.has(block.id))));
+  if (!drawn && !item.streaming) return null;
   return <div className={`chat-message assistant ${author ? `table-${author}${shade ? ' shade' : ''}` : ''}`}>
     {author && <p className="chat-author"><SeatAvatar seat={author} shade={shade} />{agent}{role ? ` · ${roleLabel(role)}` : ''}</p>}
     {item.blocks.map((block, index) => block.type === 'text' ? (index === marked ? <MarkedText key={index} text={block.text} /> : <Markdown key={index} text={block.text} />)
       : block.type === 'thinking' ? <details key={index} className="chat-thinking"><summary>Thinking</summary><p>{block.text}</p></details>
         // Only tool calls are drawn as cards: a kind of block this version does not know (a newer linked computer's) is left out.
         // An Agent call's subagent, when its steps came, under its card.
-        : block.type === 'tool' ? (askedQuestions(block.name, block.input) ? null /* the question card says it, with its answers */ : <Fragment key={block.id ?? index}><ToolCard block={block} result={results[block.id]} decided={verdicts?.get(block.id)} />{agents?.[block.id] && <SubagentSteps activity={agents[block.id]} />}</Fragment>) : null)}
+        : block.type === 'tool' ? (askedQuestions(block.name, block.input) ? (cards.has(block.id) ? null /* the question card says it, with its answers */ : <QuestionRecord key={block.id ?? index} block={block} result={results[block.id]} />) : <Fragment key={block.id ?? index}><ToolCard block={block} result={results[block.id]} decided={verdicts?.get(block.id)?.answer} request={verdicts?.get(block.id)?.request} />{agents?.[block.id] && <SubagentSteps activity={agents[block.id]} />}</Fragment>) : null)}
     {/* The text still coming is hidden from screen readers: in the thread's live region it was read again at every chunk.
         They hear "Writing a reply" once, and the reply when it is whole (a block of its own then). */}
     {item.streaming && <><div className="chat-streaming" aria-hidden="true"><Markdown text={item.streaming} /></div><span className="tr-visually-hidden">Writing a reply…</span></>}

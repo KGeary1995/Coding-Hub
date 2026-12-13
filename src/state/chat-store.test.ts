@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, retryMessage, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
 import { workingText } from '../components/chat/ChatParts';
 
 const items = () => useChatStore.getState().threads.s.items;
@@ -264,5 +264,23 @@ describe('chat threads', () => {
       const before = agents(); event({ type: 'settled' }); expect(agents()).toBe(before);
       step('a', 1); chatEnded('s'); expect(agents().a.ended).toBe(true);
     });
+  });
+});
+
+describe('Send again after a reply that ended in an error', () => {
+  const png = { mediaType: 'image/png' as const, data: 'AAAA' };
+  beforeEach(() => { useChatStore.setState({ threads: {} }); });
+  it('sends exactly the message that reply answered, with its images, even one without words', () => {
+    chatSent('s', 'first', []); chatSent('s', '', [png]); chatFailed('s', 'The reply failed.');
+    expect(retryMessage(useChatStore.getState().threads.s.items)).toEqual({ text: '', images: [png] });
+  });
+  it('offers nothing when the thread does not end in that error, or the message went back in the box', () => {
+    chatSent('s', 'hello', []); expect(retryMessage(useChatStore.getState().threads.s.items)).toBeNull();
+    const sent = chatSent('s', 'second', []); chatFailed('s', 'Not delivered.', true, sent);
+    expect(retryMessage(useChatStore.getState().threads.s.items)).toBeNull();
+  });
+  it('offers nothing for a message whose images are another device’s thumbnails', () => {
+    const said = { kind: 'user' as const, id: 'u', text: 'look', images: ['data:image/png;base64,AAAA'], at: '' }; const failed = { kind: 'notice' as const, id: 'n', text: 'failed', error: true };
+    expect(retryMessage([said, failed])).toBeNull(); expect(retryMessage([{ ...said, whole: true as const }, failed])).toEqual({ text: 'look', images: [png] });
   });
 });

@@ -17,6 +17,7 @@ import type { ProjectCheckRequest, ProjectAudit, CheckResult } from './project-c
 import type { ProjectToolsRequest, ProjectToolsResponse } from './project-tools';
 import type { UpdateRequest, UpdateStatus } from './updates';
 import type { HubRequest, HubResponse, UsageRecord } from './hub';
+import type { AttentionKind } from './terminal-approval';
 
 /** `rulesApplied`: a channel's start that failed after Trace had applied the shared rules to its folder (startSession). */
 export interface HostError { code: string; message: string; rulesApplied?: RulesApplied }
@@ -84,7 +85,8 @@ export type SessionEvent =
   | ({ type: 'error'; message: string } & RunReference)
   /** The CLI is waiting for the person (for example a permission prompt). Cleared by their next input. */
   /** `at` is when the host saw the request, so a later answer from a phone can be ordered against it. */
-  | ({ type: 'attention'; message: string; at: string } & RunReference)
+  /** `kind`: what it waits for (shared/terminal-approval.ts); missing from a Trace before 2026-12, taken for none known. */
+  | ({ type: 'attention'; message: string; at: string; kind?: AttentionKind } & RunReference)
   /** The person typed into the CLI from a paired phone; clears a waiting prompt raised before `at`. */
   /** `finished`: the agent's turn ended (Claude Code's Stop hook), not just a tool. */
   | ({ type: 'answered'; at: string; finished?: true } & RunReference)
@@ -179,6 +181,8 @@ export interface CodingHubHost {
   onPreviewEvent(listener: (event: PreviewEvent) => void): () => void;
   /** Whether the window is on the computer's own screen (Electron's Display.internal); null where Electron cannot tell. */
   builtInScreen(): Promise<HostResult<boolean | null>>;
+  /** Work in the window that is not saved (its name, as Shared rules), or null: closing the window or quitting Trace asks first. */
+  unsavedWork(name: string | null): Promise<HostResult<void>>;
   /** The same, again each time the window moves to another display or the displays change. */
   onBuiltInScreen(listener: (internal: boolean | null) => void): () => void;
   /** The Tasks board changed outside the window (an agent's task tools, a plugin): read it again. */
@@ -282,6 +286,7 @@ export const IPC_CHANNELS = {
   undoEvent: 'coding-hub:undo-event',
   previewEvent: 'coding-hub:preview-event',
   builtInScreen: 'coding-hub:built-in-screen',
+  unsavedWork: 'coding-hub:unsaved-work',
   builtInScreenEvent: 'coding-hub:built-in-screen-event',
   tasksChanged: 'coding-hub:tasks-changed',
   alertClick: 'coding-hub:alert-click',

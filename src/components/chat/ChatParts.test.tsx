@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatBlock } from '../../../shared/chat';
 import type { ChatItem, ChatThread, SubagentActivity, ToolResult } from '../../state/chat-store';
-import { answeredChoices, closeWords, followsBottom, Item, type ItemProps, questionAnswer, requestLinks, sameItem, SeatShow, stepLine, TableBar, ThreadItems, currentStep, waitsForAnswer, workingText } from './ChatParts';
+import { answeredChoices, approvesPlan, closeWords, followsBottom, Item, type ItemProps, questionAnswer, requestLinks, sameItem, SeatShow, stepLine, TableBar, ThreadItems, currentStep, waitsForAnswer, workingText } from './ChatParts';
 import { withShades } from './seat-view';
 import { seatViews } from './seat-view';
 
@@ -288,10 +288,22 @@ describe('a request already answered, said on its tool call', () => {
   const write = { file_path: 'notes.txt', content: 'hi' };
   const call: ChatItem = { kind: 'assistant', id: 'm1', blocks: [{ type: 'tool', id: 't1', name: 'Write', input: write }], streaming: '' };
   const asked = (answer: 'allowed' | 'denied' | 'closed' | null, input: Record<string, unknown> = write): ChatItem => ({ kind: 'permission', id: 'p1', toolName: 'Write', description: 'notes.txt', input, canAllowEdits: true, answer });
-  it('hides an answered approval and marks its call, the latest unmatched one before it with the same tool and input', () => {
+  it('hides an answered approval and marks its call, with the request’s description', () => {
     const { hidden, decided } = requestLinks([call, asked('allowed')]);
-    expect([...hidden]).toEqual(['p1']); expect(decided.get('m1')).toBe('t1\tallowed');
-    expect(requestLinks([call, asked('denied')]).decided.get('m1')).toBe('t1\tdenied');
+    expect([...hidden]).toEqual(['p1']); expect(decided.get('m1')).toBe('t1\tallowed\tnotes.txt');
+    expect(requestLinks([call, asked('denied')]).decided.get('m1')).toBe('t1\tdenied\tnotes.txt');
+  });
+  it('matches the call the request names by its tool use id, else the calls in order, not the last first', () => {
+    const twice: ChatItem = { kind: 'assistant', id: 'm1', blocks: [{ type: 'tool', id: 't1', name: 'Write', input: write }, { type: 'tool', id: 't2', name: 'Write', input: write }], streaming: '' };
+    const second: ChatItem = { kind: 'permission', id: 'p2', toolName: 'Write', description: 'again', input: write, canAllowEdits: true, answer: 'denied' };
+    expect(requestLinks([twice, asked('allowed'), second]).decided.get('m1')).toBe('t1\tallowed\tnotes.txt\nt2\tdenied\tagain');
+    // Named by id: the second call, whatever its order, and even under another display name.
+    const named: ChatItem = { kind: 'permission', id: 'p3', toolName: 'Write file', description: 'notes.txt', input: write, canAllowEdits: true, answer: 'allowed', toolUseId: 't2' };
+    expect(requestLinks([twice, named]).decided.get('m1')).toBe('t2\tallowed\tnotes.txt');
+  });
+  it('keeps the request’s description on the folded call', () => {
+    const html = renderToStaticMarkup(<Item {...props(call)} decided={'t1\tallowed\tWrite the notes file'} />);
+    expect(html).toContain('<span class="chat-tool-decided">Allowed by you</span>'); expect(html).toContain('<span class="chat-tool-request">Write the notes file</span>');
   });
   it('keeps the card of a request still open, closed, or with no matching call (a Codex approval names only its files)', () => {
     for (const answer of [null, 'closed'] as const) expect(requestLinks([call, asked(answer)]).hidden.size).toBe(0);
@@ -328,5 +340,32 @@ describe('Show and Close at a Round Table', () => {
   it('draws a second seat of a colour in its lighter shade', () => {
     const views = withShades([{ colour: 'claude' as const }, { colour: 'codex' as const }, { colour: 'codex' as const }, { colour: 'codex' as const }]);
     expect(views.map((view) => Boolean(view.shade))).toEqual([false, false, true, false]);
+  });
+});
+
+describe('a question the agent asked, in the thread', () => {
+  const ask = { questions: [{ question: 'Which database?', options: [{ label: 'Postgres' }] }] };
+  const question: ChatItem = { kind: 'assistant', id: 'm1', blocks: [{ type: 'tool', id: 'q1', name: 'AskUserQuestion', input: ask }], streaming: '' };
+  const card: ChatItem = { kind: 'permission', id: 'p1', toolName: 'AskUserQuestion', description: '', input: ask, canAllowEdits: false, answer: 'allowed', answers: { 'Which database?': 'Postgres' } };
+  it('is left to its question card when the thread has one, and the message is no empty bubble', () => {
+    const { carded } = requestLinks([question, card]); expect(carded.get('m1')).toBe('q1');
+    expect(renderToStaticMarkup(<Item {...props(question)} carded="q1" />)).toBe('');
+  });
+  it('is drawn as a Question with its recorded answer in a resumed transcript, which has no card', () => {
+    expect(requestLinks([question]).carded.size).toBe(0);
+    const html = renderToStaticMarkup(<Item {...props(question, { q1: { text: 'Postgres', isError: false, image: false } })} />);
+    expect(html).toContain('<strong>Question</strong>'); expect(html).toContain('Which database?'); expect(html).toContain('Answer: Postgres');
+  });
+});
+
+describe('Ctrl+Enter in a Round Table’s message box', () => {
+  const ctrl = { key: 'Enter', ctrlKey: true, metaKey: false };
+  it('approves the plan only from an empty box with no images, while the table’s own thread shows the plan', () => {
+    expect(approvesPlan(ctrl, '  ', 0, true)).toBe(true); expect(approvesPlan({ ...ctrl, ctrlKey: false, metaKey: true }, '', 0, true)).toBe(true);
+    expect(approvesPlan(ctrl, 'change step 2', 0, true)).toBe(false);
+    expect(approvesPlan(ctrl, '', 1, true)).toBe(false);
+    // Another seat's conversation in view (planReview false), or no plan waiting.
+    expect(approvesPlan(ctrl, '', 0, false)).toBe(false);
+    expect(approvesPlan({ ...ctrl, ctrlKey: false }, '', 0, true)).toBe(false);
   });
 });

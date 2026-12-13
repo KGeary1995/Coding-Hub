@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelState, resetText, STATE_WORD, stateTone, taskFlag } from './state';
+import { channelState, resetText, STATE_WORD, stateTone, taskFlag, waitingAnswer } from './state';
 import { approvalKeys } from '../shared/terminal-approval';
 import { sessionTopic } from '../shared/channel-name';
 import { PHONE_ACCESS_PLACE, OTHER_COMPUTERS_PLACE, SETTINGS_SECTIONS } from '../shared/settings-index';
@@ -23,21 +23,38 @@ describe('a channel’s state word on the phone', () => {
 });
 
 describe('Allow and Deny on a terminal channel’s approval', () => {
-  it('answer Claude Code and Codex with their own list: Enter takes Yes, Esc is their No', () => {
-    expect(approvalKeys('claude', 'Claude needs your permission to use Bash')).toEqual({ allow: '\r', deny: '\x1b', known: true });
-    expect(approvalKeys('codex', 'Approval requested: npm test')).toEqual({ allow: '\r', deny: '\x1b', known: true });
-    expect(approvalKeys('codex', 'Codex wants to edit src/app.ts')).toEqual({ allow: '\r', deny: '\x1b', known: true });
+  it('answer Claude Code and Codex permission prompts with their own list: Enter takes Yes, Esc is their No', () => {
+    expect(approvalKeys('claude', 'permission')).toEqual({ allow: '\r', deny: '\x1b' });
+    expect(approvalKeys('codex', 'permission')).toEqual({ allow: '\r', deny: '\x1b' });
   });
-  it('fall back to y or n and Enter where the prompt’s keys are not known', () => {
-    expect(approvalKeys('gemini', 'Approve Bash: git status')).toEqual({ allow: 'y\r', deny: 'n\r', known: false });
-    expect(approvalKeys('custom', 'Approval requested: deploy')).toEqual({ allow: 'y\r', deny: 'n\r', known: false });
+  it('are not offered where the prompt’s keys are not known (Gemini, custom agents), nor for a plain terminal', () => {
+    expect(approvalKeys('gemini', 'permission')).toBeNull(); expect(approvalKeys('custom', 'permission')).toBeNull(); expect(approvalKeys('shell', 'permission')).toBeNull();
   });
-  it('are not offered for a question, a plain terminal or nothing to answer', () => {
-    expect(approvalKeys('claude', 'Which database should I use?')).toBeNull();
-    expect(approvalKeys('gemini', 'Gemini has a question for you.')).toBeNull();
-    expect(approvalKeys('codex', 'Agent turn complete')).toBeNull();
-    expect(approvalKeys('shell', 'Approval requested: npm test')).toBeNull();
-    expect(approvalKeys('claude', null)).toBeNull();
+  it('are not offered for a question, a plan, a line read from the screen, or nothing said', () => {
+    for (const kind of ['question', 'plan', 'screen', null, undefined] as const) expect(approvalKeys('claude', kind)).toBeNull();
+  });
+});
+
+describe('what a phone’s waiting banner offers', () => {
+  const asks = (more: Partial<Parameters<typeof waitingAnswer>[0]> = {}) => ({ attention: 'Claude needs your permission to use Bash', runId: 'r1', engine: 'claude' as const, waitingFor: 'permission' as const, ...more });
+  const runs = { canRun: true, computer: 'here' };
+  it('offers Allow and Deny only for a permission prompt that this phone may answer', () => {
+    expect(waitingAnswer(asks(), runs)).toBe('buttons'); expect(waitingAnswer(asks({ engine: 'codex' }), runs)).toBe('buttons');
+    expect(waitingAnswer(asks(), { canRun: false, computer: 'here' })).toBe('words');
+    expect(waitingAnswer(asks({ computer: { id: 'other', name: 'Other' } }), runs)).toBe('words');
+    expect(waitingAnswer(asks({ chat: true }), runs)).toBe('words');
+  });
+  it('words its message alone for a question, a plan, a screen-read “?” line, or a CLI that did not say, whatever its words', () => {
+    for (const waitingFor of ['question', 'plan', 'screen', undefined] as const) expect(waitingAnswer(asks({ waitingFor, attention: 'Approve this? Permission needed' }), runs)).toBe('words');
+  });
+  it('asks for the keys on the screen for a Gemini or custom agent’s permission prompt', () => {
+    expect(waitingAnswer(asks({ engine: 'gemini', attention: 'Approve Bash: git status' }), runs)).toBe('keys');
+    expect(waitingAnswer(asks({ engine: 'custom' }), runs)).toBe('keys');
+  });
+  it('says a request this phone heard was answered meanwhile, until the channel moves on', () => {
+    const answered = new Set(['r1|Claude needs your permission to use Bash']);
+    expect(waitingAnswer(asks(), runs, answered)).toBe('answered');
+    expect(waitingAnswer(asks({ runId: 'r2' }), runs, answered)).toBe('buttons');
   });
 });
 

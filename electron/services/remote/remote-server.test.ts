@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ANSWERED } from '../../../shared/terminal-approval';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -242,6 +243,26 @@ describe('phone remote', () => {
     const response = await fetch(base(server) + '/api/input', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 's1', runId: 'r1', data: '\r' }) });
     expect(response.status).toBe(409); expect(await response.json()).toEqual({ error: 'This process has ended or the channel reference is stale.' });
     expect(server.channels()[0].attention).toBe('Approval requested: npm test');
+  });
+  it('says what a channel waits for, and refuses Allow or Deny once that request was answered', async () => {
+    const { server, writes } = await remote(); await server.setEnabled(true); const token = await paired(server);
+    server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', pid: 1, cwd: '/p', engine: 'claude' });
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Claude needs your permission to use Bash', kind: 'permission', at: new Date().toISOString() });
+    expect(server.channels()[0]).toMatchObject({ attention: 'Claude needs your permission to use Bash', waitingFor: 'permission' });
+    const send = (body: unknown) => fetch(base(server) + '/api/input', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    // Another request took its place: an answer to the first is refused, and nothing reaches the CLI.
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Claude needs your permission to use Edit', kind: 'permission', at: new Date().toISOString() });
+    const stale = await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: 'Claude needs your permission to use Bash' });
+    expect(stale.status).toBe(409); expect(await stale.json()).toEqual({ error: ANSWERED, answered: true }); expect(writes).toEqual([]);
+    expect((await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: 'Claude needs your permission to use Edit' })).status).toBe(200);
+    expect(writes).toHaveLength(1);
+    // Answered (by that tap, or on the computer): another tap on it is refused too.
+    expect((await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: 'Claude needs your permission to use Edit' })).status).toBe(409);
+    // A question, or an attention from a Trace that does not say, carries no kind.
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Pick one', kind: 'question', at: new Date().toISOString() });
+    expect(server.channels()[0].waitingFor).toBe('question');
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Waiting', at: new Date().toISOString() });
+    expect(server.channels()[0].waitingFor).toBeUndefined();
   });
   it('refuses input from a phone removed while its request was still arriving', async () => {
     const { server, writes } = await remote(); await server.setEnabled(true); const token = await paired(server);

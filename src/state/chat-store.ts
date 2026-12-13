@@ -6,11 +6,14 @@ import type { ChatCommand } from '../../shared/chat-commands';
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
  * Round Table can merge two agents' threads in time. Tool results are kept by tool call and shown on its card. */
 export type ChatItem =
-  | { kind: 'user'; id: string; order?: number; text: string; images: string[]; at: string }
+  /** `whole`: sent from this window, its images whole (not another device's thumbnails), so Send again can send it exactly. */
+  | { kind: 'user'; id: string; order?: number; text: string; images: string[]; at: string; whole?: true }
   | { kind: 'assistant'; id: string; order?: number; blocks: ChatBlock[]; streaming: string }
   /** `answers`: a Claude question's answers as the host sent them (permission-done), from whichever window answered. */
-  | { kind: 'permission'; id: string; order?: number; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean; answer: 'allowed' | 'denied' | 'closed' | null; answers?: Record<string, string> }
-  | { kind: 'notice'; id: string; order?: number; text: string; error: boolean };
+  /** `toolUseId`: the tool call it asks about, where the CLI said (requestLinks). */
+  | { kind: 'permission'; id: string; order?: number; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean; answer: 'allowed' | 'denied' | 'closed' | null; answers?: Record<string, string>; toolUseId?: string }
+  /** `withdrawn`: the error of a message that was not taken and went back in the box (chatFailed's `sent`). */
+  | { kind: 'notice'; id: string; order?: number; text: string; error: boolean; withdrawn?: true };
 /** `ended`: no result came before the reply or the run ended (stopped, crashed): the card says so instead of running for ever. */
 export interface ToolResult { text: string; isError: boolean; image: boolean; ended?: boolean }
 /**
@@ -142,7 +145,7 @@ export const chatWorking = (lead: ChatThread, seats: readonly ChatThread[]) => l
 /** Returns the message's id in the thread (chatWithdrawn). */
 export function chatSent(sessionId: string, text: string, images: ChatImage[], busy = true): string {
   const id = nextId();
-  update(sessionId, (current) => ({ ...current, busy: busy || current.busy, suggestion: null, items: [...current.items, { kind: 'user', order: ++counter, id, text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString() }] }));
+  update(sessionId, (current) => ({ ...current, busy: busy || current.busy, suggestion: null, items: [...current.items, { kind: 'user', order: ++counter, id, text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString(), whole: true }] }));
   return id;
 }
 /** The suggested reply was used or set aside (the person wrote): it goes. */
@@ -159,7 +162,19 @@ export function chatNotice(sessionId: string, text: string) { update(sessionId, 
  * message itself began: a refusal while a reply is under way (a busy agent, a wrong @name) leaves that reply working.
  * `sent`: the refused message's id (chatSent), which leaves the thread: it goes back in the box, so a retry shows once.
  */
-export function chatFailed(sessionId: string, text: string, settle = true, sent?: string) { update(sessionId, (current) => ({ ...current, busy: settle ? false : current.busy, items: [...current.items.filter((item) => !sent || item.id !== sent), { kind: 'notice', order: ++counter, id: nextId(), text, error: true }] })); }
+export function chatFailed(sessionId: string, text: string, settle = true, sent?: string) { update(sessionId, (current) => ({ ...current, busy: settle ? false : current.busy, items: [...current.items.filter((item) => !sent || item.id !== sent), { kind: 'notice', order: ++counter, id: nextId(), text, error: true, ...(sent ? { withdrawn: true as const } : {}) }] })); }
+/**
+ * What Send again sends after a reply that ended in an error: exactly the message that reply answered (the last one the
+ * person sent before it), with its images. Null when it cannot be known exactly: the thread does not end in such an
+ * error, the message went back in the box (`withdrawn`), or its images are another device's thumbnails.
+ */
+export function retryMessage(items: readonly ChatItem[]): { text: string; images: ChatImage[] } | null {
+  const last = items.at(-1); if (last?.kind !== 'notice' || !last.error || last.withdrawn) return null;
+  const said = [...items].reverse().find((item): item is Extract<ChatItem, { kind: 'user' }> => item.kind === 'user'); if (!said || (said.images.length && !said.whole)) return null;
+  const images = said.images.map((url) => { const match = /^data:(image\/(?:png|jpeg|gif|webp));base64,(.+)$/.exec(url); return match ? { mediaType: match[1] as ChatImage['mediaType'], data: match[2] } : null; });
+  if (images.some((image) => !image) || (!said.text.trim() && !images.length)) return null;
+  return { text: said.text, images: images as ChatImage[] };
+}
 
 /**
  * The person's message as another device or the agent's transcript has it: the host's thumbnails of its images (only
@@ -210,7 +225,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         const steps = [...(agent?.steps ?? []), event.step]; const over = Math.max(0, steps.length - SUBAGENT_STEPS);
         return { ...current, agents: { ...current.agents, [event.parentId]: { steps: over ? steps.slice(over) : steps, first: (agent?.first ?? event.index) + over, ended: false } } };
       }
-      case 'permission': return { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null }] };
+      case 'permission': return { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null, ...(event.toolUseId ? { toolUseId: event.toolUseId } : {}) }] };
       // Answers come only with a question answered (in any window): every window then shows it answered, with them.
       case 'permission-done': { const answers = answersOf(event.answers); return { ...current, items: items.map((item) => item.kind !== 'permission' || item.id !== event.requestId ? item : answers ? { ...item, answer: 'allowed', answers } : item.answer ? item : { ...item, answer: 'closed' }) }; }
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };

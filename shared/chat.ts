@@ -54,7 +54,9 @@ export type ChatEvent =
   /** Claude asks to use a tool the permission settings do not already allow. */
   | { type: 'permission'; requestId: string; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean;
     /** The tool's own name when the name shown (Claude's display name) differs: a Round Table declines edits by either. */
-    tool?: string }
+    tool?: string;
+    /** The tool call it asks about, where the CLI says (Claude's tool_use_id, an ACP agent's toolCallId): its card shows the answer. */
+    toolUseId?: string }
   /**
    * The approval was answered (here, from another window, or by the run ending). `answers`: a Claude question's answers
    * (question text to answer, answersOf) when they were sent (after 1.62.0), so every window shows what was chosen.

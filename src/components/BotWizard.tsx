@@ -29,10 +29,12 @@ type Result = { view: BotView; routineId: string | null; tried: boolean; started
  * made. "Create and try it" saves the bot and its routine, then runs the routine once with the template's first-run line,
  * and shows that run here; the Assistant opens its chat instead. Start from scratch opens the bot editor.
  */
-export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose }: { bots: BotView[]; pausedAll: boolean; agents: { id: string; name: string }[]; onData: (data: BotData) => void; onScratch: () => void; onClose: () => void }) {
+/** `onBusy`: while it creates, so its sheet keeps Escape from closing it; `onLost`: a warning or error that arrived after the wizard was gone, for the page. */
+export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose, onBusy, onLost }: { bots: BotView[]; pausedAll: boolean; agents: { id: string; name: string }[]; onData: (data: BotData) => void; onScratch: () => void; onClose: () => void; onBusy?: (busy: boolean) => void; onLost?: (text: string) => void }) {
   const use = useEngineUse(); const accounts = useAccountStatus((state) => state.accounts); const recent = useHubStore((state) => state.preferences.recentProjects) ?? NONE;
   const [id, setId] = useState<BotTemplateId | null>(null); const [answers, setAnswers] = useState<TemplateAnswers | null>(null); const [at, setAt] = useState(0);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [result, setResult] = useState<Result | null>(null);
+  const alive = useRef(true); useEffect(() => () => { alive.current = false; onBusy?.(false); }, []); useEffect(() => { onBusy?.(busy); }, [busy]);
   /** The repository read from the folder's origin, or null when there is none (`undefined` while it is read). */
   const [origin, setOrigin] = useState<string | null | undefined>(null);
   /** Whether the person typed the repository (a folder change keeps it then), and the latest origin read (an older answer is dropped). */
@@ -53,7 +55,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
     if (!id || !answers) return; const made = fromTemplate(id, answers); const before = new Set(bots.map((item) => item.id)); setBusy(true); setError('');
     let saved: BotView | undefined;
     try { const data = await workbench<BotData>({ action: 'bot-save', bot: made.bot, ...(profile && made.bot.engine.engine === 'claude' ? { profile } : {}) }); onData(data); saved = data.bots.find((item) => !before.has(item.id)); if (!saved) throw new Error('The bot was saved, but Trace could not find it. Look for it in the list.'); }
-    catch (e) { setError((e as Error).message); setBusy(false); return; }
+    catch (e) { if (!alive.current) onLost?.((e as Error).message); setError((e as Error).message); setBusy(false); return; }
     let view: BotView = saved; let routineId: string | null = null; let problem: string | undefined; let warning: string | undefined;
     for (const [index, routine] of (made.routines as RoutineInput[]).entries()) {
       try { const data = await workbench<BotSaved>({ action: 'bot-routine-save', botId: view.id, routine, ...(made.notify[index] !== 'important' ? { notify: made.notify[index] } : {}) }); onData(data); if (data.warning) warning = data.warning; const botId = view.id; view = data.bots.find((item) => item.id === botId) ?? view; routineId = view.routines.at(-1)?.id ?? null; }
@@ -65,6 +67,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
       catch (e) { problem = `${view.name} was added, but its first run did not start: ${(e as Error).message}`; }
     }
     let opened = false; if (tryIt && !template.routine && botHasChat(view.engine.engine)) { const why = await openBotChat(view); if (why) problem = `${view.name} was added, but its chat did not open: ${why}`; else opened = true; }
+    if (!alive.current && (problem ?? warning)) onLost?.((problem ?? warning)!);
     setResult({ view, routineId, tried, startedAt, opened, ...(problem ?? warning ? { problem: problem ?? warning } : {}) }); setBusy(false);
   };
 

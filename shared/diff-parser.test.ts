@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { hunkLabel, parseDiff, readableRows, splitRows } from './diff-parser';
+import { hunkLabel, NO_TEXT_CHANGES, parseDiff, readableRows, splitRows } from './diff-parser';
+
+describe('a diff with no text changes, Git header hidden', () => {
+  it('says so and keeps the lines that name a rename, instead of an empty pane', () => {
+    const { rows } = parseDiff('diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n');
+    expect(readableRows(rows, false).map((row) => row.text)).toEqual([NO_TEXT_CHANGES, 'similarity index 100%', 'rename from old.ts', 'rename to new.ts']);
+    expect(readableRows(rows, false)[0].kind).toBe('notice');
+  });
+  it('keeps a mode change', () => {
+    const { rows } = parseDiff('diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n');
+    expect(readableRows(rows, false).map((row) => row.text)).toEqual([NO_TEXT_CHANGES, 'old mode 100644', 'new mode 100755']);
+  });
+  it('shows Git’s own words for a binary file, and nothing for an empty diff', () => {
+    const { rows } = parseDiff('diff --git a/a.png b/a.png\nindex 1..2 100644\nBinary files a/a.png and b/a.png differ\n');
+    expect(readableRows(rows, false).map((row) => row.text)).toEqual(['Binary files a/a.png and b/a.png differ']);
+    expect(readableRows(parseDiff('').rows, false)).toEqual([]);
+  });
+});
 
 describe('visual diff rows', () => {
   it('numbers both sides of multiple hunks and counts changes without counting headers', () => {

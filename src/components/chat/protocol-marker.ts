@@ -5,15 +5,20 @@
  * linked computers (no zod, no schemas).
  */
 const MARKERS: [RegExp, string][] = [
-  [/^PLAN READY\.?$/i, 'Plan ready'], [/^NO CHALLENGES\.?$/i, 'No challenges'], [/^NO FINDINGS\.?$/i, 'No findings'],
-  [/^APPROVED\.?$/i, 'Approved'], [/^AGREE[.!]?$/i, 'Agree'],
+  [/^PLAN READY\.?$/, 'Plan ready'], [/^NO CHALLENGES\.?$/, 'No challenges'], [/^NO FINDINGS\.?$/, 'No findings'], [/^APPROVED\.?$/, 'Approved'],
 ];
+/** AGREE counts only as the whole reply (round-table.ts AGREES): "AGREE" ending a longer reply is not agreement, so no chip. */
+const AGREES = /^\**AGREE\**[.!]?$/;
 
-/** The reply without its closing marker, and the chip's words; `marker` is null when the last line is not one. */
+/**
+ * The reply without its closing marker, and the chip's words; `marker` is null when the last line is not one. Only an
+ * exact protocol line counts: the step word in capitals, alone on its line, at most in emphasis or quote marks
+ * ("**PLAN READY**", "> `APPROVED`"). "- Approved", a list item in the agent's own words, stays as written.
+ */
 export function protocolMarker(text: string): { text: string; marker: string | null } {
+  if (AGREES.test(text.trim())) return { text: '', marker: 'Agree' };
   const lines = text.replace(/\s+$/, '').split(/\r?\n/);
-  // As review-chain.ts's lastLine reads it: Markdown emphasis, quote marks and list dashes around the words do not count.
-  const last = (lines.at(-1) ?? '').trim().replace(/^[*_`>\s-]+|[*_`\s]+$/g, '');
+  const last = (lines.at(-1) ?? '').trim().replace(/^[*_`>\s]+|[*_`\s]+$/g, '');
   const found = MARKERS.find(([pattern]) => pattern.test(last));
   if (!found) return { text, marker: null };
   return { text: lines.slice(0, -1).join('\n').replace(/\s+$/, ''), marker: found[1] };

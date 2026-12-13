@@ -11,6 +11,9 @@ export type NavigationView = 'computer' | 'workspace' | 'agents' | 'bots' | 'coa
 export type LayoutMode = 'columns' | 'rows' | 'grid';
 
 /** A channel's settings for resuming a CLI's own conversation (from Session history, here or on a phone). */
+/** Asked before setView changes the view (settings-section.ts: unsaved Shared rules ask first); true keeps the view. */
+let viewGuard: ((view: NavigationView) => boolean) | null = null;
+export const guardView = (guard: ((view: NavigationView) => boolean) | null) => { viewGuard = guard; };
 export function resumeConfig(engine: CLIEngine, id: string, profileId?: string): CLIEngineConfig {
   return engine === 'claude' ? { engine, resumeId: id, ...(profileId ? { accountProfileId: profileId } : {}), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }
     : engine === 'codex' ? { engine, resumeId: id, model: '', reasoningEffort: null } : { engine, resumeId: id, model: '' };
@@ -267,7 +270,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setRootDirectory: (rootDirectory) => set((state) => { const before = state.rootDirectory; const pin = before && before !== rootDirectory;
     const sessions = state.sessions.map((session) => session.binding.mode !== 'workspace' ? session : pin ? { ...session, binding: { mode: 'independent' as const, cwd: before } } : session.status !== 'running' && session.status !== 'starting' ? { ...session, error: null, runningCwd: null, status: session.status === 'error' ? 'idle' as const : session.status } : session);
     return { rootDirectory, sessions, ...(before !== rootDirectory ? { tiles: arrangeTiles(sessions, state.layoutMode), focusedSessionId: null } : {}) }; }),
-  setView: (activeView) => set({ activeView }),
+  setView: (activeView) => { if (viewGuard?.(activeView)) return; set({ activeView }); },
   restoreRun: (run) => {
     const state = get();
     // Only a channel the person sees, and never one that leads a Round Table (its seats and saved findings would go with it).

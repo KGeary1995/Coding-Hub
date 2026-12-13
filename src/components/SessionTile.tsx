@@ -49,6 +49,7 @@ import { openPreview, usePreviewStore } from '../state/preview-store';
 import { previewLabel } from '../../shared/app-preview';
 import { useChannel } from '../state/last-channel';
 import { sendPreparedTask } from '../runtime/scheduled-run';
+import { showsWelcome } from './tile/welcome';
 
 /** What "tok" counts, and the cache traffic it leaves out. */
 const tokenDetail = (usage: UsageRecord) => `New tokens this run: ${freshInput(usage).toLocaleString()} input${usage.engine === 'claude' && usage.cacheWrite ? ` (including ${usage.cacheWrite.toLocaleString()} written to the cache)` : ''} + ${usage.output.toLocaleString()} output. Not counted: ${usage.cached.toLocaleString()} cache reads.`;
@@ -167,8 +168,8 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
     if (state === 'idle') start(); else focusTerminal(session.id);
   };
   // The panel in the middle of a channel that has not started holds its Start; the header has one only while that panel
-  // is not drawn (its settings are open), so an idle tile never shows two (1.72).
-  const welcome = session.status === 'idle' && !session.runId && !controlsOpen;
+  // is not drawn (its settings or its saved conversation are open), so an idle tile always has one, never two (1.72).
+  const welcome = showsWelcome(session, controlsOpen, conversation);
   const action = state === 'idle' ? welcome ? null : <button className="tr-action start" aria-label="Start channel" title="Start channel (Enter on the tile)" onClick={start}><Play size={12} aria-hidden="true" />Start<kbd aria-hidden="true">⏎</kbd></button>
     : state === 'waiting' ? <button className="tr-action waiting" aria-label={chat ? 'Answer in the chat' : 'Answer in terminal'} title={chat ? 'Go to the request waiting in this chat' : "Go to this channel's terminal to answer the CLI"} onClick={() => focusTerminal(session.id)}>Answer</button>
     : state === 'failed' ? <><button className="tr-action retry" onClick={start}>Retry</button><button className="tr-action ghost" onClick={openLog}>Open log</button></>

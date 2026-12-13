@@ -48,8 +48,14 @@ export function sessionTopic(raw: string, engine: ChannelEngine, name: string): 
   return text;
 }
 
-/** A title that is only a program's path or file name (Windows or POSIX), as a terminal shows before its CLI names it. */
-export const programPath = (text: string) => /^([a-z]:[\\/]|[\\/])?([^\\/]+[\\/])*[^\\/\s]+\.(exe|cmd|bat|com|ps1)$/i.test(text) || /^(\/[\w.+-]+)*\/s?bin\/[\w.+-]+$/.test(text);
+/**
+ * A title that is only a program, as a terminal shows before its CLI names it: an absolute path to an executable (a drive's
+ * "C:\Program Files\nodejs\node.exe", or POSIX "/usr/local/bin/node", a bin folder's file without an extension), or a
+ * launcher's bare name ("codex.cmd"). A topic that only mentions a file ("Fix scripts/build.ps1") or a site
+ * ("example.com") is not one.
+ */
+export const programPath = (text: string) => /^[a-z]:[\\/](?:[^\\/:*?"<>|]+[\\/])*[^\\/:*?"<>|\s][^\\/:*?"<>|]*\.(?:exe|cmd|bat|com|ps1)$/i.test(text)
+  || /^(?:\/[\w.+@-]+)*\/s?bin\/[\w.+-]+$/.test(text) || /^[\w.-]+\.(?:exe|cmd|bat)$/i.test(text);
 
 /**
  * A long path cut from the left, so the end that names the place (the project folder) stays: "…\Temp\demo\tour-project".

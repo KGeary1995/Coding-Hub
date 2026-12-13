@@ -5,7 +5,7 @@ import { sideQuestion, type ChatImage } from '../../../shared/chat';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
-import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatSuggestionUsed, chatWorking, useChatStore } from '../../state/chat-store';
+import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatSuggestionUsed, chatWorking, retryMessage, useChatStore } from '../../state/chat-store';
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
 import { useHubStore } from '../../state/hub-store';
@@ -22,7 +22,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, type BarSeat, ChainBar, CloseTable, currentStep, followsBottom, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, waitsForAnswer, workingText } from './ChatParts';
+import { AGENT, approvesPlan, type BarSeat, ChainBar, CloseTable, currentStep, followsBottom, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, waitsForAnswer, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, withShades, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -132,14 +132,14 @@ export function ChatView({ session }: { session: Session }) {
   const commands = useMemo(() => commanding ? chatCommands({ engine, agent, reported: chat.commands, aside: asideable }) : [], [commanding, engine, agent, chat.commands, asideable]);
   /** A line under the box about a command (a terminal-only one chosen); gone once the message changes. */
   const [commandNote, setCommandNote] = useState(''); useEffect(() => setCommandNote(''), [text]);
-  /** `again`: Send again's message (the last one, after a reply that failed), sent as written; the box is left as it is. */
-  const send = async (again?: string) => {
+  /** `again`: Send again's message (the one a reply that failed answered, with its images), sent as written; the box is left as it is. */
+  const send = async (again?: { text: string; images: ChatImage[] }) => {
     // At a table a message may be written while the agents work: it goes to all of them once they finish their turn.
     // Claude, Codex and Hermes take one during their reply too (joinsReply); another agent's waits until its reply ends.
-    if (!running || seatedAt || (chat.busy && !table && !joinsReply(engine, agentId)) || (again === undefined ? !text.trim() && !images.length : !again.trim()) || !window.codingHub) return;
+    if (!running || seatedAt || (chat.busy && !table && !joinsReply(engine, agentId)) || (again === undefined ? !text.trim() && !images.length : !again.text.trim() && !again.images.length) || !window.codingHub) return;
     // A hierarchy channel whose table is not open would send to the builder alone: the message stays in the box.
     const detachedWhy = hierarchyDetached(session.id); if (detachedWhy) { setError(detachedWhy); return; }
-    const message = (again ?? text).trim(); const attached = again === undefined ? images : [];
+    const message = (again?.text ?? text).trim(); const attached = again === undefined ? images : again.images;
     // Trace's commands (/clear, Codex's /compact) and the terminal's, which stay in the box with why; the rest go as written.
     const step = commanding ? commandStep(message, commands, chat.busy, attached.length > 0) : { kind: 'send' as const };
     if (step.kind === 'refuse') { setError(step.why); return; }
@@ -214,7 +214,7 @@ export function ChatView({ session }: { session: Session }) {
   const command = useCommandMenu(text, setText, input, commands, setCommandNote);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (mention.onKey(event) || command.onKey(event)) return;
     // Accelerators in the empty box (1.72): Ctrl+Enter approves a plan that waits; Escape stops the work, as in the CLIs' own terminals.
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !text.trim() && planWaits) { event.preventDefault(); approvePlan(); return; }
+    if (approvesPlan(event, text, images.length, planReview)) { event.preventDefault(); approvePlan(); return; }
     if (event.key === 'Escape' && !text && !images.length && busy) { event.preventDefault(); interrupt(); return; } if (takesSuggestion(event, !text, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
   const onPaste = (event: ClipboardEvent) => { const files = [...event.clipboardData.files].filter((item) => item.type.startsWith('image/')); if (files.length) { event.preventDefault(); void attach(files); } };
   const onDrop = (event: DragEvent) => { const files = [...event.dataTransfer.files]; if (files.some((item) => item.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } };
@@ -267,9 +267,8 @@ export function ChatView({ session }: { session: Session }) {
   const planWaits = Boolean(table && hierarchy && table.chain?.step === 'plan-review');
   const planReview = planWaits && !shownSeat?.session;
   const approvePlan = () => request({ action: 'table-plan', approve: true, note: '' });
-  /** A reply that ended in an error, in a chat of its own with an empty box: Send again sends the last message once more. */
-  const lastItem = chat.items.at(-1);
-  const retryText = running && !busy && !table && !seatedAt && !text && !images.length && lastItem?.kind === 'notice' && lastItem.error ? [...chat.items].reverse().find((item): item is Extract<typeof item, { kind: 'user' }> => item.kind === 'user' && Boolean(item.text.trim()))?.text ?? null : null;
+  /** A reply that ended in an error, in a chat of its own with an empty box: Send again sends that message once more, exactly (retryMessage). */
+  const retry = running && !busy && !table && !seatedAt && !text && !images.length ? retryMessage(chat.items) : null;
   return <div ref={root} className={`chat-view ${table ? 'at-table' : ''}`} data-chat-session={session.id} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={onDrop}>
     {table && hierarchy && <ChainBar table={table} busy={busy} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={request}
       show={showable ? { seats: others.filter((view) => bySeat.get(view.id)?.session).map(({ id, name }) => ({ id, name })), showing: shownSeat?.session ? shown : null, onShow: setShown } : undefined} />}
@@ -291,7 +290,7 @@ export function ChatView({ session }: { session: Session }) {
       {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{running ? <><strong>No messages yet</strong><p>Ask {agent} about this project. Paste or drop screenshots to include them.</p></> : <><strong>{agent} is not running</strong><p>Start the channel to chat with {agent} in this folder.</p></>}</div>}
       <ThreadItems entries={entries} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} />
       {planReview && <div className="chain-plan-actions" role="group" aria-label="The plan waits for you"><button className="button primary small" title="Approve the plan, and the builder starts (Ctrl+Enter in the empty message box)" onClick={approvePlan}>Approve plan</button><span>or say what to change in the message box</span></div>}
-      {retryText !== null && <div className="chat-retry"><button className="quiet-button small" title={`Send your last message again: ${retryText.slice(0, 120)}`} onClick={() => void send(retryText)}><RotateCcw size={13} aria-hidden="true" />Send again</button></div>}
+      {retry && <div className="chat-retry"><button className="quiet-button small" title={`Send your last message again: ${retry.text.slice(0, 120)}${retry.images.length ? ` (${retry.images.length === 1 ? 'with its image' : `with its ${retry.images.length} images`})` : ''}`} onClick={() => void send(retry)}><RotateCcw size={13} aria-hidden="true" />Send again</button></div>}
       {busy && <p className={`chat-working${waitingAnswer ? ' waiting' : ''}`} aria-live="polite">{!waitingAnswer && <span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>}{workingText(waitingAnswer ? waitingSeats : workers, step, Boolean(table), waitingAnswer)}</p>}
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
       {away && <button type="button" className="chat-latest quiet-button small" onClick={() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; pinned.current = true; setAway(false); }}><ArrowDown size={13} aria-hidden="true" />Latest</button>}

@@ -143,6 +143,7 @@ const host: CodingHubHost = {
     return () => ipcRenderer.removeListener('coding-hub:preview-event', receive);
   },
   builtInScreen: () => ipcRenderer.invoke('coding-hub:built-in-screen'),
+  unsavedWork: (name) => ipcRenderer.invoke('coding-hub:unsaved-work', name),
   onBuiltInScreen: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, value: boolean | null) => listener(value);
     ipcRenderer.on('coding-hub:built-in-screen-event', receive);

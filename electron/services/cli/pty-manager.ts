@@ -19,6 +19,7 @@ import { discoverEngine, freshHostEnvironment } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
 import { geminiConversations } from './gemini-conversations';
 import { cleanMessage, codexApproval, GeminiStatusReader, OscNotifications, type GeminiStatus } from './attention';
+import type { AttentionKind } from '../../../shared/terminal-approval';
 import { ScreenReader } from './screen-reader';
 import { conptyOptions, nodePty, ptyProcessEnded } from './native-pty';
 import { CHAT_ARGS, ClaudeStream, type ChatStream } from '../chat/claude-stream';
@@ -256,6 +257,8 @@ export function atRest(table: RoundTableState | null) {
   return table.waiting === undefined && !table.chain?.nextTasks?.length;
 }
 function askMessage(event: Extract<ChatEvent, { type: 'permission' }>) { const asked = askedQuestions(event.toolName, event.input)?.[0]; return cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`); }
+/** What a chat's request is: a question it asks, a plan to approve, or a tool to allow. */
+const askKind = (event: Extract<ChatEvent, { type: 'permission' }>): AttentionKind => askedQuestions(event.toolName, event.input)?.length ? 'question' : event.toolName === 'ExitPlanMode' ? 'plan' : 'permission';
 
 export class PtyManager {
   private runs = new Map<string, ManagedRun>();
@@ -363,13 +366,13 @@ export class PtyManager {
     return Promise.race([Promise.resolve(started).then(() => {}, () => {}), limit]).finally(() => clearTimeout(timer));
   }
 
-  /** Tells the owning window that a run is waiting for the person, after the output that led to it. */
-  notifyAttention(runId: string, message: string) {
+  /** Tells the owning window that a run is waiting for the person, after the output that led to it, and for what (`kind`). */
+  notifyAttention(runId: string, message: string, kind: AttentionKind) {
     const run = [...this.runs.values()].find((candidate) => candidate.session.runId === runId);
     if (!run || run.finished) return;
     run.screen?.asked();
     this.flush(run);
-    this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId, message, at: new Date().toISOString() });
+    this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId, message, kind, at: new Date().toISOString() });
     this.reportTurn(run);
   }
 
@@ -393,6 +396,18 @@ export class PtyManager {
     const open = this.midTurn(run.session.sessionId); if (open === Boolean(run.turnShown)) return;
     run.turnShown = open; this.flush(run);
     this.send(run.owner, { type: 'turn', sessionId: run.session.sessionId, runId: run.session.runId, open });
+  }
+  /**
+   * Tells a window again where each of its terminal runs is in its turn, changed or not: a window that loaded (or
+   * reloaded) knows nothing of it, and a run taken up from the runner may have been told before its `started`, which
+   * resets it. Otherwise its tile and phones would wait for the next change to show Working or Ready.
+   */
+  resendTurns(owner: number, runs = this.active().filter((run) => run.owner === owner)) {
+    for (const run of runs) {
+      if (run.chat || run.finished || run.session.engine === 'shell') continue;
+      run.turnShown = this.midTurn(run.session.sessionId); this.flush(run);
+      this.send(run.owner, { type: 'turn', sessionId: run.session.sessionId, runId: run.session.runId, open: run.turnShown });
+    }
   }
 
   /**
@@ -676,6 +691,7 @@ export class PtyManager {
     try { this.dependencies.onAdopted?.(session, held.meta, owner); } catch { this.dependencies.onEventError?.(); }
     this.send(owner, { type: 'started', ...session });
     for (let offset = 0; offset < held.tail.length; offset += 16 * 1024) this.send(owner, { type: 'data', sessionId: session.sessionId, runId: session.runId, data: held.tail.slice(offset, offset + 16 * 1024), replay: true });
+    this.resendTurns(owner, [run]);
     return session;
   }
 
@@ -690,7 +706,7 @@ export class PtyManager {
       run.pendingData += data;
       if (run.pendingData.length >= 32 * 1024) this.flush(run);
       else if (!run.flushTimer) run.flushTimer = setTimeout(() => this.flush(run), 16);
-      if (run.osc) for (const message of run.osc.push(data)) { if (codexApproval(message)) this.notifyAttention(run.session.runId, message); else this.notifyResolved(run.session.runId, true); }
+      if (run.osc) for (const message of run.osc.push(data)) { if (codexApproval(message)) this.notifyAttention(run.session.runId, message, 'permission'); else this.notifyResolved(run.session.runId, true); }
       if (run.gemini) for (const status of run.gemini.reader.push(data)) this.geminiStatus(run, status);
       if (run.status7501) for (const status of run.status7501.reader.push(data)) this.agentStatus(run, run.status7501, status);
       run.custom?.push(data);
@@ -714,7 +730,7 @@ export class PtyManager {
       if (change === 'closed') { this.notifyResolved(run.session.runId); this.settledTurn(run); return; }
       if (change === 'working') return;
       if (change === 'settled') { this.settledTurn(run); return; }
-      this.flush(run); this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId: run.session.runId, message: message ?? 'Waiting for your answer', at: new Date().toISOString() });
+      this.flush(run); this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId: run.session.runId, message: message ?? 'Waiting for your answer', kind: 'screen', at: new Date().toISOString() });
     });
   }
 
@@ -760,7 +776,7 @@ export class PtyManager {
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.
-      if (event.type === 'permission') this.notifyAttention(runId, askMessage(event));
+      if (event.type === 'permission') this.notifyAttention(runId, askMessage(event), askKind(event));
       if (event.type === 'permission-done' && !run.finished) this.send(run.owner, { type: 'answered', sessionId, runId, at: new Date().toISOString() });
       // A Hermes turn's end is its prompt's answer (hermesTurn): a `done` also ends each message only waiting behind it.
       if (event.type === 'done') { run.turnOpen = false; run.stopped = false; if (!run.hermesSession) { run.turnEnded?.(); run.turnEnded = undefined; } this.turnCapEnded(run); }
@@ -907,7 +923,7 @@ export class PtyManager {
     if (replayed.permissions) said(replayed.permissions);
     if (replayed.commands) said(replayed.commands);
     if (replayed.contextWindow?.type === 'context-window') try { this.dependencies.onContextWindow?.(session.runId, replayed.contextWindow.size, replayed.contextWindow.used); } catch { this.dependencies.onEventError?.(); }
-    for (const asked of replayed.open.values()) { said(asked); if (asked.type === 'permission') this.notifyAttention(session.runId, askMessage(asked)); }
+    for (const asked of replayed.open.values()) { said(asked); if (asked.type === 'permission') this.notifyAttention(session.runId, askMessage(asked), askKind(asked)); }
     replayed.live?.();
     return session;
   }
@@ -1210,7 +1226,7 @@ export class PtyManager {
   private agentStatus(run: ManagedRun, said: { last: GeminiStatus['state'] | null; asked?: string }, status: GeminiStatus) {
     const last = said.last; const asked = said.asked; said.last = status.state; said.asked = status.state === 'blocked' ? status.message : undefined;
     // agy may say blocked again while it still waits on the same question: that is one notice, not another.
-    if (status.state === 'blocked') { if (last !== 'blocked' || asked !== status.message) this.notifyAttention(run.session.runId, status.message); }
+    if (status.state === 'blocked') { if (last !== 'blocked' || asked !== status.message) this.notifyAttention(run.session.runId, status.message, status.kind); }
     else if (status.state === 'working') { if (last === 'blocked') this.notifyResolved(run.session.runId); }
     else if (last === 'working' || last === 'blocked') this.notifyResolved(run.session.runId, true);
   }
@@ -1233,7 +1249,7 @@ export class PtyManager {
   /** A custom run's status reader: waiting is a notice, its going away answers it, and a turn's end is `finished`. */
   private customReader(run: ManagedRun, status: AgentDefinition['status'] | null, cols: number, rows: number) {
     return new CustomStatusReader(status ?? undefined, cols, rows, (change: CustomStatusChange) => {
-      if (change.kind === 'waiting') this.notifyAttention(run.session.runId, change.message);
+      if (change.kind === 'waiting') this.notifyAttention(run.session.runId, change.message, 'screen');
       else this.notifyResolved(run.session.runId, change.kind === 'turn-ended');
     });
   }

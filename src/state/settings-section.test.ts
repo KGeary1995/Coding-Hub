@@ -32,3 +32,24 @@ describe('unsaved work in Settings (Shared rules’ draft)', () => {
     openSettings('agents'); expect(useSettingsDraft.getState().leaving).toEqual({ section: 'agents', page: null });
   });
 });
+
+describe('leaving Settings with unsaved work by another way than its own menu', () => {
+  it('asks before a top bar tab, the command menu or a G key changes the view, and goes on Leave', () => {
+    openSettings('memory'); const discard = vi.fn(); holdDraft(draft(discard));
+    useWorkspaceStore.getState().setView('help');
+    expect(useWorkspaceStore.getState().activeView).toBe('settings'); expect(useSettingsDraft.getState().leaving).toEqual({ view: 'help' });
+    answerLeaving(false); expect(useWorkspaceStore.getState().activeView).toBe('settings'); expect(discard).not.toHaveBeenCalled();
+    useWorkspaceStore.getState().setView('workspace'); answerLeaving(true);
+    expect(discard).toHaveBeenCalledOnce(); expect(useWorkspaceStore.getState().activeView).toBe('workspace');
+  });
+  it('asks before the top bar Settings button takes G R’s Memory and rules to another section', () => {
+    useSettingsSection.setState({ section: 'agents', page: null }); useWorkspaceStore.setState({ activeView: 'rules' }); holdDraft(draft());
+    useWorkspaceStore.getState().setView('settings');
+    expect(useWorkspaceStore.getState().activeView).toBe('rules'); expect(useSettingsDraft.getState().leaving).toEqual({ view: 'settings' });
+  });
+  it('does not ask for a view showing the same place, or with nothing unsaved', () => {
+    useSettingsSection.setState({ section: 'memory', page: null }); useWorkspaceStore.setState({ activeView: 'rules' }); holdDraft(draft());
+    useWorkspaceStore.getState().setView('settings'); expect(useWorkspaceStore.getState().activeView).toBe('settings');
+    holdDraft(null); useWorkspaceStore.getState().setView('help'); expect(useWorkspaceStore.getState().activeView).toBe('help');
+  });
+});

@@ -14,6 +14,7 @@ import { HowThisWorks } from '../HowThisWorks';
 import { AccessibilityControls } from '../AccessibilityControls';
 import { AccountsPanel } from '../AccountsPanel';
 import { AutoApplyRules, RulesPanel } from '../RulesPanel';
+import { useRulesDraft } from '../../state/rules-draft';
 import { LocalStorageCard, MemoryPanel, PricingEditor } from '../HubPanels';
 import { ToolsPanel } from '../ToolsPanel';
 import { TracePlugins } from '../TracePlugins';
@@ -34,7 +35,8 @@ import { BlockRow, FieldRow, PrefFolder, PrefNumber, PrefSwitch, SavedNote, Sett
 function Embedded({ children, flat = false }: { children: ReactNode; flat?: boolean }) { return <div className={`tr-embed tr-wide${flat ? ' flat' : ''}`}>{children}</div>; }
 
 function MemorySection({ page, asked }: { page: string | null; asked: boolean }) {
-  const advanced = useAdvanced() || asked;
+  // A kept rules draft keeps its panel, also with advanced tools turned off, until it is saved or discarded.
+  const kept = useRulesDraft((state) => state.text !== null); const advanced = useAdvanced() || asked || kept;
   if (page === 'notes') return <><nav className="tr-crumb" aria-label="Where you are"><button type="button" onClick={() => openSettings('memory')}><ArrowLeft aria-hidden="true" />Memory and rules</button><ChevronRight aria-hidden="true" /><span aria-current="page">Shared memory notes</span></nav><Embedded><MemoryPanel /></Embedded></>;
   return <>
     <SettingsCard title="Shared memory" icon={BookOpen} caption="Decisions, checks and remaining work, carried between Claude Code and Codex channels.">

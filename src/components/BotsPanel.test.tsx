@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotAvatar, BotEditor, botForm, botProblem, botSave, BotLearningNote, engineTone, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, stateTone, triggerWords } from './BotsPanel';
+import { besideWarning, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, BotLearningNote, engineTone, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, stateTone, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
@@ -288,5 +288,30 @@ describe('the Bots page, after the December 2026 critique', () => {
     // Each template's letter is its title's.
     const wizard = renderToStaticMarkup(<BotWizard bots={[]} pausedAll={false} agents={[]} onData={() => {}} onScratch={() => {}} onClose={() => {}} />);
     expect([...wizard.matchAll(/class="bot-avatar bot-tone-\d" aria-hidden="true">(.)</g)].map((match) => match[1])).toEqual(['R', 'D', 'I', 'E', 'W', 'G']);
+  });
+});
+
+describe('a bot sheet', () => {
+  it('stays open on Escape while it is busy (saving, or the New bot wizard creating), and closes otherwise', () => {
+    const onClose = vi.fn(); const event = { preventDefault: vi.fn() };
+    cancelSheet(event, true, onClose); expect(onClose).not.toHaveBeenCalled(); expect(event.preventDefault).toHaveBeenCalled();
+    cancelSheet(event, false, onClose); expect(onClose).toHaveBeenCalledOnce();
+  });
+  it('tells the page when its dialog closed by itself, but not when the sheet’s own going closed it', () => {
+    const onClose = vi.fn(); closedSheet(true, onClose); expect(onClose).not.toHaveBeenCalled(); closedSheet(false, onClose); expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('what the Bots page says after an action', () => {
+  it('scrolls to it with one ref callback, the same function on every draw, so a later draw does not scroll the page back', () => {
+    const node = { scrollIntoView: vi.fn() } as unknown as HTMLElement; reveal(node); reveal(null);
+    expect(node.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+  it('keeps the save’s warning when Save and run now’s run fails too', () => {
+    expect(besideWarning('Saved, but GitHub is not signed in.', 'The bot is paused.')).toBe('Saved, but GitHub is not signed in. The bot is paused.');
+    expect(besideWarning('', 'The bot is paused.')).toBe('The bot is paused.');
+  });
+  it('keeps a New bot wizard’s warning that came after the wizard was gone, for the page', () => {
+    useLostBotWarning.setState({ text: 'Its routine was not added.' }); expect(useLostBotWarning.getState().text).toBe('Its routine was not added.'); useLostBotWarning.setState({ text: null });
   });
 });

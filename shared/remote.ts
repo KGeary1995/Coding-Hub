@@ -6,10 +6,13 @@ export type RemoteEngine = ChannelEngine;
 import type { AccountLabel } from './accounts';
 import type { ChatEnvelope, ChatEvent, ChatRequest } from './chat';
 import type { PlanLimits } from './plan-limits';
+import type { AttentionKind } from './terminal-approval';
 
 /** A channel as a paired phone sees it: its place, its title, and whether its CLI is running or waiting. */
 /** `cols` and `rows` are the running CLI's terminal size, so the phone draws its screen at the same width. */
 export interface RemoteChannel { sessionId: string; channel: number; title: string; engine: RemoteEngine; runId: string | null; running: boolean; attention: string | null; cols: number | null; rows: number | null;
+  /** What its own run waits for, as its CLI said (shared/terminal-approval.ts): Allow and Deny are offered only for a permission. */
+  waitingFor?: AttentionKind;
   /** Set on a channel that runs on another of the person's computers and is passed on by this one (phones only). */
   computer?: { id: string; name: string };
   /** What the session is working on, from its CLI's terminal title (Claude Code's task summary). */
