@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowDown, ImagePlus, MessagesSquare, Mic, Send, Square, Users, X } from 'lucide-react';
+import { ArrowDown, ImagePlus, MessagesSquare, Mic, Plus, Send, Square, Users, X } from 'lucide-react';
 import { startDictation, withSpoken } from '../../runtime/dictation';
 import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat';
 import type { ChatReplay } from '../../../shared/remote';
@@ -46,12 +46,14 @@ export interface RemoteChatProps {
   openTable?: () => Promise<string | null>;
   /** Offers the microphone (the phone, where the browser takes dictation); the words fill the box and are sent with Send. */
   dictation?: boolean;
+  /** One + button for attaching images and the Round Table, so a phone's narrow message box keeps its room (the phone). */
+  compact?: boolean;
 }
 
 const same = (id: string) => id;
-export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false }: RemoteChatProps) {
+export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false }: RemoteChatProps) {
   const agent = (engine === 'custom' && agentName) || AGENT[engine];
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useState(false); const [extras, setExtras] = useState(false);
   const chat = useChatStore((state) => state.threads[keyOf(sessionId)] ?? EMPTY);
   const table = chat.table ?? null;
   // A Round Table's other seats answer here too (as on the computer), each in its own thread: one selector for any number of them.
@@ -112,8 +114,11 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const workers = table ? views.filter((view) => view.lead ? chat.busy : threads[hiddenIds.indexOf(view.id)]?.busy).map((view) => view.working) : [agent];
   const everyone = views.length > 2 ? `all ${views.length} agents` : joinNames(views.map((view) => view.name));
   /** The message box's hint, then shorter forms for a narrow tile or the phone (useHint). */
-  const placeholder = useHint(input, !live ? ['Not running'] : hierarchy ? (table?.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : ['Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? ['Or write here to decline and say why', 'Decline and say why'] : [`Message ${agent}`]);
+  const placeholder = useHint(input, !live ? ['Not running'] : hierarchy ? (table?.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : ['Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? ['Or write here to decline and say why', 'Decline and say why', 'Say why'] : [`Message ${agent}`]);
 
+  const startTable = () => { if (!openTable) return; setOpening(true); setError(''); void openTable().then((failure) => { setOpening(false); if (failure) setError(failure); }); };
+  const attachButton = <button type="button" className="chat-icon" aria-label="Attach images or take a photo" disabled={!live} onClick={() => file.current?.click()}><ImagePlus size={18} /></button>;
+  const tableButton = openTable && !table && live ? <button type="button" className="chat-icon" aria-label={`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`} title={opening ? 'Adding the other agent…' : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={startTable}><Users size={18} /></button> : null;
   return <div ref={root} className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}`}>
     {table && runId && hierarchy && <ChainBar table={table} busy={busy} plannerName="The planner" builderName="The builder" onRequest={(request) => void act({ ...request, sessionId, runId })} />}
     {table && runId && !hierarchy && <TableBar leadEngine={engine} table={table} busy={busy} onRequest={(request) => void act({ ...request, sessionId, runId })} />}
@@ -130,8 +135,11 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
       {note && <p className="chat-notice" role="status">{note}</p>}
       {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
       <div className="chat-input-row">
-        <button type="button" className="chat-icon" aria-label="Attach images or take a photo" disabled={!live} onClick={() => file.current?.click()}><ImagePlus size={18} /></button>
-        {openTable && !table && live && <button type="button" className="chat-icon" aria-label={`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`} title={opening ? 'Adding the other agent…' : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={() => { setOpening(true); setError(''); void openTable().then((failure) => { setOpening(false); if (failure) setError(failure); }); }}><Users size={18} /></button>}
+        {!compact && attachButton}
+        {!compact && tableButton}
+        {compact && <span className="chat-extras"><button type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!live} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
+          {extras && <span className="chat-extras-menu" role="menu"><button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); file.current?.click(); }}><ImagePlus size={16} aria-hidden="true" />Attach images</button>
+            {tableButton && <button type="button" role="menuitem" className="quiet-button" disabled={opening} onClick={() => { setExtras(false); startTable(); }}><Users size={16} aria-hidden="true" />{`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`}</button>}</span>}</span>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         {dictation && <button type="button" className={`chat-icon${listening ? ' listening' : ''}`} aria-label="Speak a message" aria-pressed={listening} title={listening ? 'Listening… tap to stop' : 'Speak a message'} disabled={!live} onClick={listen}><Mic size={18} /></button>}
         <textarea ref={input} rows={1} value={text} disabled={!live} placeholder={listening ? 'Listening… tap the microphone to stop' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} />

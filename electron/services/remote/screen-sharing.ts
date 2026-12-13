@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { HubError } from '../cli/engine-adapter';
 import { load, save } from '../workbench/local-store';
 import { MAX_DISPLAYS, SCREEN_SERVICE_PATH, type ScreenCredentials, type ScreenEvent, type ScreenKind, type ScreenOpened } from '../../../shared/screen';
+import { OTHER_COMPUTERS_PLACE } from '../../../shared/settings-index';
 
 const FILE = 'screen-sharing.json';
 const MAX_STREAMS = 4;
@@ -45,7 +46,7 @@ export function screenHost(url: string | null): string | null {
 }
 
 function connectError(name: string, code: string | undefined): string {
-  if (code === 'ECONNREFUSED') return `Screen sharing is off on ${name}. On a Mac, turn on System Settings → General → Sharing → Screen Sharing. On Windows, in Trace there, turn on Settings → Other computers → Share this screen.`;
+  if (code === 'ECONNREFUSED') return `Screen sharing is off on ${name}. On a Mac, turn on System Settings → General → Sharing → Screen Sharing. On Windows, in Trace there, turn on ${OTHER_COMPUTERS_PLACE} → Share this screen.`;
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `${name}'s Tailscale name could not be found. Check that Tailscale is connected on this computer.`;
   if (code === 'TIMEOUT' || code === 'ETIMEDOUT' || code === 'EHOSTUNREACH' || code === 'ENETUNREACH') return `${name} is not reachable. Check that it is on and connected to Tailscale.`;
   return `Could not reach ${name}'s screen${code ? ` (${code})` : ''}.`;
@@ -81,7 +82,7 @@ export async function openTraceScreen(name: string, url: string, token: string, 
       const finish = (error?: Error) => { if (done) return; done = true; clearTimeout(timer); socket.off('data', data); socket.off('close', end); if (error) reject(error); else resolve(received); };
       // Something is there and took the request but did not answer: that is a screen service starting slowly or stuck,
       // not a computer without one, so say so rather than try its system's screen sharing (which Windows has none of).
-      const timer = setTimeout(() => finish(new Refused(`${name} did not start sharing its screen in time. Try Reconnect. If it keeps happening, turn Settings → Other computers → Share this screen off and on again there.`)), answerTimeout);
+      const timer = setTimeout(() => finish(new Refused(`${name} did not start sharing its screen in time. Try Reconnect. If it keeps happening, turn ${OTHER_COMPUTERS_PLACE} → Share this screen off and on again there.`)), answerTimeout);
       const data = (chunk: Buffer) => {
         received = Buffer.concat([received, chunk]); const split = received.indexOf('\r\n\r\n'); if (split < 0) return;
         // A refusal carries its reason as JSON: wait for all of it (Content-Length) before reading it.
@@ -119,7 +120,7 @@ export class ScreenSharing {
 
   async open(owner: number, id: string, streamId: string, display = 0): Promise<ScreenOpened> {
     const target = this.target(id);
-    if (!target || (!target.trace && !target.system)) throw new HubError('SCREEN_UNKNOWN', 'That computer is not linked, or has no Tailscale address. Open Settings → Other computers.');
+    if (!target || (!target.trace && !target.system)) throw new HubError('SCREEN_UNKNOWN', `That computer is not linked, or has no Tailscale address. Open ${OTHER_COMPUTERS_PLACE}.`);
     if (this.streams.has(streamId)) throw new HubError('SCREEN_STREAM', 'That screen connection is already open.');
     if (this.streams.size >= MAX_STREAMS) throw new HubError('SCREEN_LIMIT', 'Close another screen before opening this one.');
     const stream: Stream = { socket: new net.Socket(), owner, name: target.name, closing: false, ready: false, abort: new AbortController() }; this.streams.set(streamId, stream);

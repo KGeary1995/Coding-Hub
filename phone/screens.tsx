@@ -8,6 +8,8 @@ import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
 import { LevelMeter } from '../src/components/LevelMeter';
+import { PHONE_ACCESS_PLACE } from '../shared/settings-index';
+import { resetText, taskFlag } from './state';
 
 /**
  * The phone's other screens (Usage, Tasks, History, More's Memory and Settings), in React on the desktop's tokens. Each reads this computer's
@@ -18,6 +20,8 @@ import { LevelMeter } from '../src/components/LevelMeter';
 const compact = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(2)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(value);
 const when = (iso: string) => { const date = new Date(iso); return Number.isNaN(date.getTime()) ? '' : date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 const post = (path: string, body: unknown) => api(path, { method: 'POST', body: JSON.stringify(body) });
+/** Where a watch-only phone is told to look: the computer's own section and card names (shared/settings-index.ts). */
+const needsRun = (what: string) => `${what} needs Can start and stop agents (${PHONE_ACCESS_PLACE} on the computer).`;
 
 /** Loads a route, with a reload; `null` while loading. */
 function useRoute<T>(path: string): [T | null, string, () => void] {
@@ -43,15 +47,20 @@ function EngineMark({ engine }: { engine: 'claude' | 'codex' | 'gemini' | 'herme
 function Meter({ ratio, label }: { ratio: number; label: string }) { return <LevelMeter className="meter" percent={ratio * 100} segments={20} label={label} />; }
 
 /** Why a reading has no windows: a failed check in the danger colour, a fact dim. An older Trace's reading has no mark: a fact. */
-export function LimitNote({ limit }: { limit: Pick<PlanLimits, 'error' | 'failed' | 'kept'> & Partial<Pick<PlanLimits, 'checkedAt'>> }) { return limit.kept && limit.checkedAt ? <p className="dim">As of {readingTime(limit.checkedAt)}, the last reading: {limit.kept}</p> : limit.error ? <p className={limit.failed === true ? 'limit-failed' : 'dim'}>{limit.error}</p> : null; }
+export function LimitNote({ limit }: { limit: Pick<PlanLimits, 'error' | 'failed' | 'kept'> & Partial<Pick<PlanLimits, 'checkedAt'>> }) { return limit.kept && limit.checkedAt ? <p className="dim">As of {readingTime(limit.checkedAt)}, the last reading: {limit.kept}</p> : limit.error ? <p className={limit.failed === true ? 'limit-failed' : 'dim'}>{limit.error}{limit.failed === true ? ' Refresh to try again, or check the agent on the computer.' : ''}</p> : null; }
 
 function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) { return <section className="phone-card"><h2>{title}{count !== undefined && <span className="count neutral">{count}</span>}</h2>{children}</section>; }
 /** No data yet: the card keeps its place, with a title and one line saying why. */
 function Empty({ title, children }: { title: string; children: ReactNode }) { return <div className="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></svg><strong>{title}</strong><p>{children}</p></div>; }
 
+/** A screen that could not be read: what went wrong, and Retry (2026-12 critique: a red line and nothing to do). */
+export function LoadError({ message, onRetry, next }: { message: string; onRetry: () => void; next?: string }) {
+  return <div className="load-error" role="alert"><p className="error">{message}{next ? ` ${next}` : ''}</p><button type="button" className="small" onClick={onRetry}>Retry</button></div>;
+}
+
 function UsageScreen() {
   const [usage, error, reload] = useRoute<RemoteUsage>('/api/usage');
-  if (error) return <p className="error" role="alert">{error}</p>;
+  if (error) return <LoadError message={error} onRetry={reload} />;
   if (!usage) return <p className="dim">Loading…</p>;
   const gemini = usage.tokens.gemini ?? 0; const hermes = usage.tokens.hermes ?? 0; const here = usage.tokens.claude + usage.tokens.codex + gemini + hermes;
   // With the other computers' totals for the day added in (an older Trace sends none): the engine split stays this computer's.
@@ -59,18 +68,19 @@ function UsageScreen() {
   const cost = usage.cost === null ? elsewhere.cost : usage.cost + (elsewhere.cost ?? 0);
   const budgetShare = usage.budget?.tokens ? total / usage.budget.tokens : usage.budget?.dollars && cost !== null ? cost / usage.budget.dollars : null;
   return <>
-    <Section title="Σ Today">
-      <div className="metrics"><p className="metric">{compact(total)} <small>tok</small></p>{cost !== null && <span className="metric-side">${cost.toFixed(2)}</span>}</div>
-      {others.length > 0 && <p className="split"><span>This computer {compact(here)}</span>{others.map((item) => <span key={item.machine}>{item.machine} {compact(item.tokens)}</span>)}</p>}
-      <p className="split"><span className="claude"><i />Claude {compact(usage.tokens.claude)}</span><span className="codex"><i />Codex {compact(usage.tokens.codex)}</span>{gemini > 0 && <span className="gemini"><i />Gemini {compact(gemini)}</span>}{hermes > 0 && <span className="hermes"><i />Hermes {compact(hermes)}</span>}{!usage.complete && <span className="dim">Still reading logs</span>}</p>
-      {budgetShare !== null && <div className="budget"><p className="measure"><span>Daily budget{usage.budget?.dollars ? ` of $${usage.budget.dollars}` : usage.budget?.tokens ? ` of ${compact(usage.budget.tokens)} tok` : ''}</span><b>{Math.round(budgetShare * 100)}%</b></p><Meter ratio={budgetShare} label={`Daily budget ${Math.round(budgetShare * 100)}% used`} /></div>}
+    <Section title="Today">
+      <div className="metrics"><p className="metric">{compact(total)} <small>tokens</small></p>{cost !== null && <span className="metric-side">${cost.toFixed(2)}</span>}</div>
+      {/* Two splits, each named: by computer (with others' totals), and by agent (this computer's only, as the host counts it). */}
+      {others.length > 0 && <p className="split"><b className="split-label">By computer</b><span>This computer {compact(here)}</span>{others.map((item) => <span key={item.machine}>{item.machine} {compact(item.tokens)}</span>)}</p>}
+      <p className="split">{others.length > 0 && <b className="split-label">This computer by agent</b>}<span className="claude"><i />Claude {compact(usage.tokens.claude)}</span><span className="codex"><i />Codex {compact(usage.tokens.codex)}</span>{gemini > 0 && <span className="gemini"><i />Gemini {compact(gemini)}</span>}{hermes > 0 && <span className="hermes"><i />Hermes {compact(hermes)}</span>}{!usage.complete && <span className="dim">Still reading logs</span>}</p>
+      {budgetShare !== null && <div className="budget"><p className="measure"><span>Daily budget{usage.budget?.dollars ? ` of $${usage.budget.dollars}` : usage.budget?.tokens ? ` of ${compact(usage.budget.tokens)} tokens` : ''}</span><b>{Math.round(budgetShare * 100)}%</b></p><Meter ratio={budgetShare} label={`Daily budget ${Math.round(budgetShare * 100)}% used`} /></div>}
     </Section>
     <Section title="Plan limits">
       {!usage.limits.length && <Empty title="No plan limits yet">Shown once an agent reports them.</Empty>}
       {usage.limits.map((limit) => <div key={`${limit.engine}-${limit.account}`} className="limit">
         <p className="limit-head"><EngineMark engine={limit.engine} /><strong>{PLAN_NAME[limit.engine]}{limit.account !== 'Default' ? ` · ${limit.account}` : limit.signedInAs ? ` · ${limit.signedInAs}` : ''}</strong>{limit.plan && <span className="badge neutral">{limit.plan}</span>}</p>
         <LimitNote limit={limit} />
-        {limit.windows.map((window) => <div key={window.label}><p className="measure"><span>{window.label}</span><b>{Math.round(window.usedPercent)}%</b></p><Meter ratio={window.usedPercent / 100} label={`${window.label} ${Math.round(window.usedPercent)}% used`} /></div>)}
+        {limit.windows.map((window) => <div key={window.label}><p className="measure"><span>{window.label}{window.resets && <small className="resets"> · {resetText(window.resets)}</small>}</span><b>{Math.round(window.usedPercent)}%</b></p><Meter ratio={window.usedPercent / 100} label={`${window.label} ${Math.round(window.usedPercent)}% used`} /></div>)}
       </div>)}
       <div className="card-actions"><button type="button" className="quiet" onClick={reload}>Refresh</button></div>
     </Section>
@@ -78,28 +88,30 @@ function UsageScreen() {
 }
 
 const COLUMNS: { status: RemoteTask['status']; label: string }[] = [{ status: 'todo', label: 'To do' }, { status: 'working', label: 'Working' }, { status: 'review', label: 'Ready for review' }, { status: 'done', label: 'Done' }];
-function TasksScreen({ canRun }: { canRun: boolean }) {
+function TasksScreen({ canRun, openChannel, hasChannel }: { canRun: boolean; openChannel: (sessionId: string) => void; hasChannel: (sessionId: string) => boolean }) {
   const [tasks, error, reload] = useRoute<RemoteTask[]>('/api/tasks'); const [note, setNote] = useState('');
   const move = async (task: RemoteTask, status: RemoteTask['status']) => { setNote(''); try { await post('/api/task-status', { id: task.id, status }); reload(); } catch (e) { setNote((e as Error).message); } };
-  if (error) return <p className="error" role="alert">{error}</p>;
+  if (error) return <LoadError message={error} onRetry={reload} />;
   if (!tasks) return <p className="dim">Loading…</p>;
   return <>
     {note && <p className="error" role="alert">{note}</p>}
     {!tasks.length && <Empty title="No tasks">Give a channel a task on the computer (Task on its tile).</Empty>}
     {COLUMNS.map((column) => { const list = tasks.filter((task) => task.status === column.status); return list.length ? <Section key={column.status} title={column.label} count={list.length}>
-      <div className="rows">{list.map((task) => <article key={task.id} className="task"><div>
+      <div className="rows">{list.map((task) => { const flag = column.status === 'working' ? taskFlag(task) : null; const open = task.sessionId && hasChannel(task.sessionId) ? task.sessionId : null; return <article key={task.id} className={`task${flag ? ` flagged ${task.outcome ?? ''}` : ''}`}><div>
         <strong>{task.title}</strong>
         <p className="meta">{task.channel ? `CH${task.channel} · ` : ''}{when(task.updatedAt)}{task.files.length ? ` · ${task.files.length} file${task.files.length === 1 ? '' : 's'}` : ''}</p>
-        {canRun && (column.status === 'review' || column.status === 'todo') && <div className="row">{column.status === 'review' && <button type="button" className="primary small" onClick={() => void move(task, 'done')}>Mark done</button>}{column.status === 'todo' && <button type="button" className="small" onClick={() => void move(task, 'working')}>Start working</button>}</div>}
-      </div></article>)}</div>
+        {/* Why Trace flagged it, as Needs you says it: the card no longer looks fine while the list says otherwise. */}
+        {flag && <p className="task-flag">{flag[0].toUpperCase() + flag.slice(1)}</p>}
+        {((canRun && (column.status === 'review' || column.status === 'todo')) || (open && task.channel)) && <div className="row">{canRun && column.status === 'review' && <button type="button" className="primary small" onClick={() => void move(task, 'done')}>Mark done</button>}{canRun && column.status === 'todo' && <button type="button" className="small" onClick={() => void move(task, 'working')}>Start working</button>}{open && task.channel && <button type="button" className="small" onClick={() => openChannel(open)}>Open CH{task.channel}</button>}</div>}
+      </div></article>; })}</div>
     </Section> : null; })}
   </>;
 }
 
 function HistoryScreen({ canRun }: { canRun: boolean }) {
-  const [items, error] = useRoute<RemoteHistoryItem[]>('/api/history'); const [note, setNote] = useState('');
+  const [items, error, reload] = useRoute<RemoteHistoryItem[]>('/api/history'); const [note, setNote] = useState('');
   const resume = async (item: RemoteHistoryItem) => { setNote(''); try { await post('/api/history-resume', { key: item.key }); setNote(`Resumed in a new channel. Open it from Channels to start it.`); } catch (e) { setNote((e as Error).message); } };
-  if (error) return <p className="error" role="alert">{error}</p>;
+  if (error) return <LoadError message={error} onRetry={reload} />;
   if (!items) return <p className="dim">Loading…</p>;
   return <>
     {note && <p className="dim" role="status">{note}</p>}
@@ -109,14 +121,14 @@ function HistoryScreen({ canRun }: { canRun: boolean }) {
       <div><strong>{item.title || 'Untitled conversation'}</strong><p className="meta">{({ claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' } as const)[item.engine]} · <span className="mono">{item.folder}</span> · {when(item.modified)}</p></div>
       {canRun && <button type="button" className="small" onClick={() => void resume(item)}>Resume</button>}
     </li>)}</ul>}
-    {!canRun && items.length > 0 && <p className="dim">Resuming needs Can start and stop agents (Settings → Phone access on the computer).</p>}
+    {!canRun && items.length > 0 && <p className="dim">{needsRun('Resuming')}</p>}
   </>;
 }
 
 /** Leaving a handoff steers the next agent, so the computer takes it only from a phone that may start agents; a watch-only phone is told where to change that. */
 export function LeaveHandoff({ canRun, project, onSaved }: { canRun: boolean; project: string; onSaved: () => void }) {
   const [title, setTitle] = useState(''); const [content, setContent] = useState(''); const [note, setNote] = useState('');
-  if (!canRun) return <Section title="Leave a handoff"><p className="dim setting-locked">Leaving handoffs needs Can start and stop agents (Settings → Phone access on the computer).</p></Section>;
+  if (!canRun) return <Section title="Leave a handoff"><p className="dim setting-locked">{needsRun('Leaving handoffs')}</p></Section>;
   const save = async () => { setNote(''); try { await post('/api/memory', { project, title: title.trim(), content: content.trim() }); setTitle(''); setContent(''); setNote('Handoff saved. Both agents see it in their next session.'); onSaved(); } catch (e) { setNote((e as Error).message); } };
   return <Section title="Leave a handoff">
     <label className="field">Title<input value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} /></label>
@@ -129,7 +141,7 @@ export function LeaveHandoff({ canRun, project, onSaved }: { canRun: boolean; pr
 function MemoryScreen({ canRun }: { canRun: boolean }) {
   const [projects, error, reload] = useRoute<RemoteMemory[]>('/api/memory'); const [project, setProject] = useState('');
   useEffect(() => { if (projects?.length && !projects.some((item) => item.project === project)) setProject(projects[0].project); }, [projects]);
-  if (error) return <p className="error" role="alert">{error}</p>;
+  if (error) return <LoadError message={error} onRetry={reload} />;
   if (!projects) return <p className="dim">Loading…</p>;
   if (!projects.length) return <Empty title="No projects yet">Projects with channels on this computer show here.</Empty>;
   const shown = projects.find((item) => item.project === project) ?? projects[0];
@@ -168,23 +180,29 @@ export function SettingResults({ query, onOpen }: { query: string; onOpen: (sett
  * Settings on the phone (More): the computer's everyday settings (shared/phone-settings.ts), under the computer's section
  * names, each saved as it is changed. The computer decides what a phone may change (POST /api/settings).
  */
-function SettingsScreen({ canRun }: { canRun: boolean }) {
-  const [values, setValues] = useState<PhoneSettings | null>(null); const [error, setError] = useState(''); const [note, setNote] = useState(''); const [query, setQuery] = useState(''); const [target, setTarget] = useState<string | null>(null);
-  useEffect(() => { let active = true; api('/api/settings').then((response) => response.json() as Promise<PhoneSettings>).then((data) => { if (active) setValues(data); }).catch((e) => { if (active) setError((e as Error).message); }); return () => { active = false; }; }, []);
-  const save = async (change: Partial<PhoneSettings>) => { setNote(''); setError(''); try { setValues(await (await post('/api/settings', change)).json() as PhoneSettings); setNote('Saved on the computer.'); } catch (e) { setError((e as Error).message); } };
+/** A setting's own message, under it: where the eye is, not at the top of a long page (2026-12 critique). */
+type RowNote = { field: string; text: string; error: boolean };
+/** `openAlerts`: the Channels page's Alerts card, where this phone's own alerts are turned on. */
+function SettingsScreen({ canRun, openAlerts }: { canRun: boolean; openAlerts: () => void }) {
+  const [values, setValues] = useState<PhoneSettings | null>(null); const [error, setError] = useState(''); const [row, setRow] = useState<RowNote | null>(null); const [query, setQuery] = useState(''); const [target, setTarget] = useState<string | null>(null); const [load, setLoad] = useState(0);
+  useEffect(() => { let active = true; setError(''); api('/api/settings').then((response) => response.json() as Promise<PhoneSettings>).then((data) => { if (active) setValues(data); }).catch((e) => { if (active) setError((e as Error).message); }); return () => { active = false; }; }, [load]);
+  const save = async (field: string, change: Partial<PhoneSettings>) => { setRow(null); try { setValues(await (await post('/api/settings', change)).json() as PhoneSettings); setRow({ field, text: 'Saved on the computer.', error: false }); } catch (e) { setRow({ field, text: (e as Error).message, error: true }); } };
   // A setting chosen in the search: once the sections are drawn again it comes into view, takes the focus and is outlined for a moment.
-  useEffect(() => { if (!target || query.trim()) return; const row = document.getElementById(`setting-${target}`); row?.scrollIntoView({ block: 'center' }); row?.querySelector('input')?.focus({ preventScroll: true }); row?.classList.add('found'); window.setTimeout(() => row?.classList.remove('found'), 2000); setTarget(null); }, [target, query]);
+  useEffect(() => { if (!target || query.trim()) return; const element = document.getElementById(`setting-${target}`); element?.scrollIntoView({ block: 'center' }); element?.querySelector('input')?.focus({ preventScroll: true }); element?.classList.add('found'); window.setTimeout(() => element?.classList.remove('found'), 2000); setTarget(null); }, [target, query]);
   const search = <label className="settings-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg><input type="search" aria-label="Find a setting" placeholder="Find a setting" value={query} onChange={(event) => setQuery(event.target.value)} /></label>;
   if (query.trim()) return <>{search}<SettingResults query={query} onOpen={(setting) => { setQuery(''); setTarget(setting.field); }} /></>;
+  const said = (field: string) => row?.field === field ? <small className={row.error ? 'row-error' : 'row-saved'} role={row.error ? 'alert' : 'status'}>{row.text}</small> : null;
   return <>{search}
-    {error && <p className="error" role="alert">{error}</p>}{note && <p className="dim" role="status">{note}</p>}
+    {error && <LoadError message={error} onRetry={() => setLoad((count) => count + 1)} next="If it keeps happening, open Settings on the computer to check them." />}
     {!values && !error && <p className="dim">Loading…</p>}
     {values && SETTINGS_SECTIONS.map((section) => { const settings = PHONE_SETTINGS.filter((setting) => setting.section === section.id); return settings.length ? <Section key={section.id} title={section.title}>
-      {settings.some((setting) => setting.run) && !canRun && <p className="dim setting-locked">Changing these needs Can start and stop agents (Settings → Phone access on the computer).</p>}
-      {settings.map((setting) => { const value = values[setting.field]; return <label key={setting.field} id={`setting-${setting.field}`} className="setting-row"><span><strong>{setting.name}</strong><small>{setting.note}</small></span>
-        {setting.kind === 'switch' ? <input type="checkbox" role="switch" checked={value === true} disabled={setting.run && !canRun} onChange={(event) => void save({ [setting.field]: event.target.checked })} />
-          : <SettingNumber key={String(value)} setting={setting} value={value as number | null} onSave={(next) => void save({ [setting.field]: next })} onRefuse={() => { setNote(''); setError(`${setting.name}: ${setting.kind === 'tokens' ? 'a whole number of 1 or more' : setting.kind === 'dollars' ? 'an amount of 0.01 or more' : 'a whole number from 50 to 99'}, or empty.`); }} />}
+      {settings.some((setting) => setting.run) && !canRun && <p className="dim setting-locked">{needsRun('Changing these')}</p>}
+      {settings.map((setting) => { const value = values[setting.field]; return <label key={setting.field} id={`setting-${setting.field}`} className="setting-row"><span><strong>{setting.name}</strong><small>{setting.note}</small>{said(setting.field)}</span>
+        {setting.kind === 'switch' ? <input type="checkbox" role="switch" checked={value === true} disabled={setting.run && !canRun} onChange={(event) => void save(setting.field, { [setting.field]: event.target.checked })} />
+          : <SettingNumber key={String(value)} setting={setting} value={value as number | null} onSave={(next) => void save(setting.field, { [setting.field]: next })} onRefuse={() => setRow({ field: setting.field, text: `${setting.kind === 'tokens' ? 'A whole number of 1 or more' : setting.kind === 'dollars' ? 'An amount of 0.01 or more' : 'A whole number from 50 to 99'}, or empty for none.`, error: true })} />}
       </label>; })}
+      {/* The computer's notifications and this phone's own alerts are two things; this one is switched on the Channels page. */}
+      {section.id === 'alerts' && <div className="setting-row"><span><strong>Alerts on this phone</strong><small>A notification here when a channel needs you. Turned on or off on the Channels page.</small></span><button type="button" className="small" onClick={openAlerts}>Open</button></div>}
     </Section> : null; })}
     {values && <p className="dim">Everything else in Settings is changed on the computer. Find a setting says where.</p>}
   </>;
@@ -201,35 +219,40 @@ export function BotLearned({ bot }: { bot: Pick<RemoteBots['bots'][number], 'nam
 }
 /** Bots (docs/bots.md, section 8): see them, run a routine now, pause one or all, and open a bot's chat. */
 /** `focus`: the bot an alert was about (docs/bots.md, section 14), scrolled to and marked once the list is read. */
-export function BotsScreen({ canRun, openChannel, focus = null }: { canRun: boolean; openChannel: (sessionId: string) => void; focus?: string | null }) {
+/** `hasChannel`: whether a bot's chat is a channel the phone can open now (it is one only while it runs on the computer). */
+export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () => true }: { canRun: boolean; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean }) {
   const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState('');
   useEffect(() => { if (data && focus) document.getElementById(`bot-${focus}`)?.scrollIntoView({ block: 'start' }); }, [Boolean(data), focus]);
   const act = async (action: RemoteBotAction, done: string) => { setNote(''); try { await post('/api/bot-action', action); setNote(done); reload(); } catch (e) { setNote((e as Error).message); } };
-  if (error) return <p className="error" role="alert">{error}</p>;
+  if (error) return <LoadError message={error} onRetry={reload} />;
   if (!data) return <p className="dim">Loading…</p>;
   return <>
     {note && <p className="dim" role="status">{note}</p>}
-    {!canRun && <p className="dim setting-locked">Running and pausing bots needs Can start and stop agents (Settings → Phone access on the computer).</p>}
-    {canRun && data.bots.length > 0 && <div className="row"><button type="button" className="small" onClick={() => void act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}>{data.pausedAll ? 'Resume all' : 'Pause all'}</button></div>}
+    {!canRun && <p className="dim setting-locked">{needsRun('Running and pausing bots')}</p>}
+    {canRun && data.bots.length > 0 && <div className="row bots-all"><button type="button" className="small" onClick={() => void act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}>{data.pausedAll ? 'Resume all' : 'Pause all'}</button></div>}
     {!data.bots.length && <Empty title="No bots">Make a bot on the computer (Bots).</Empty>}
     <div className="rows">{data.bots.map((bot) => <article key={bot.id} id={`bot-${bot.id}`} className={`task bot${bot.id === focus ? ' focused' : ''}`} aria-current={bot.id === focus ? 'true' : undefined}><div>
       <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className={`bot-avatar ${botTone(bot.avatar.color)}`} aria-hidden="true">{bot.avatar.initial}</span>}
         <strong>{bot.name}</strong><span className="dim">{BOT_STATE[bot.state]}</span></div>
-      <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun ? ` · Last run ${when(bot.lastRun.at)}: ${RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}` : ''}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
-      <div className="row">{bot.chat !== false && <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button>}
+      {/* A failed or missed last run in the danger colour, not lost in the grey line. */}
+      <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun && <> · Last run {when(bot.lastRun.at)}: <span className={bot.lastRun.result === 'failed' || bot.lastRun.result === 'missed' ? 'run-failed' : undefined}>{RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}</span></>}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
+      {/* Open chat only while the chat is a channel here: before, it did nothing, and the reason was a footnote. */}
+      <div className="row">{bot.chat !== false && (hasChannel(bot.chatSessionId) ? <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button> : <span className="dim bot-chat-off">Its chat opens here once it runs on the computer.</span>)}
         {canRun && <button type="button" className="small" onClick={() => void act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
-      {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused ? ' · paused' : ''}</span>
+      {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused && <span className="routine-paused"> · Paused: runs only with Run now</span>}</span>
         {canRun && <button type="button" className="small" disabled={data.pausedAll} onClick={() => void act({ action: 'run', botId: bot.id, routineId: routine.id }, `${routine.name} is running. Its answer goes to ${bot.name}’s chat.`)}>Run now</button>}</p>)}
       <BotLearned bot={bot} />
     </div></article>)}</div>
-    <p className="dim">A bot’s chat opens here once it is running on the computer. Bots are made and changed on the computer.</p>
+    <p className="dim">Bots are made and changed on the computer.</p>
   </>;
 }
 
 export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'bots' | 'settings';
 /** Shows one of the phone's screens in `container`; returns the function that removes it. `openChannel`: a bot's chat. */
-export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}, focusBot: string | null = null) {
+/** `links`: whether a channel is there to open (a task's, a bot's chat), and the Channels page's Alerts card. */
+export interface ScreenLinks { hasChannel: (sessionId: string) => boolean; openAlerts: () => void }
+export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}, focusBot: string | null = null, links: ScreenLinks = { hasChannel: () => false, openAlerts: () => {} }) {
   const root = createRoot(container);
-  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} focus={focusBot} /> : <MemoryScreen canRun={canRun} />);
+  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} openChannel={openChannel} hasChannel={links.hasChannel} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} openAlerts={links.openAlerts} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} focus={focusBot} hasChannel={links.hasChannel} /> : <MemoryScreen canRun={canRun} />);
   return () => root.unmount();
 }
