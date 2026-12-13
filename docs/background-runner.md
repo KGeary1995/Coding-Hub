@@ -220,7 +220,7 @@ The turn goes on in the program while Trace is closed, and the journal keeps wha
 
 ### The journal's cap
 
-The cap is 8 MB a chat (`JOURNAL_BYTES`; 64 MB for eight), the owner's figure. Notes count too, and a message's images are in both its note and what Trace wrote, so images reach the cap sooner.
+The cap is 32 MB a chat (`JOURNAL_BYTES`; 256 MB for eight), the owner's figure: 8 MB until 1.71.2, which a busy chat kept all day passed. It is counted as the `journal` frame carries it (each entry's 5-byte head too), so a full journal fits in one frame (`MAX_FRAME_BYTES`, 40 MB from 1.71.2; 16 MB before). Notes count too, and a message's images are in both its note and what Trace wrote, so images reach the cap sooner.
 
 A journal that passes the cap is dropped and marked overflowed, because a replay needs it from the start. Such a chat goes on running, but when Trace opens again it is not taken up. Instead Trace:
 1. stops it (its process tree, as Stop does);
@@ -281,7 +281,7 @@ A reply under way at that point is cut off, as it is today without the runner.
 
 - A real Claude Code or Codex chat kept through a real quit, crash or update of the installed app, on Windows and on a Mac.
 - A Mac update with kept chats (section 3: from 2026-12-08 the runner keeps them through it, as on Windows).
-- A long chat near the 8 MB cap, and how long the replay of a large journal takes. It runs on the main process once, when the channel is taken up.
+- A long chat near the 32 MB cap, and how long the replay of a large journal takes. It runs on the main process once, when the channel is taken up.
 
 ## 11. Bot routines in the runner (docs/bots.md, section 4.4)
 

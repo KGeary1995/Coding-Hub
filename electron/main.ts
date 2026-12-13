@@ -1322,7 +1322,10 @@ function createWindow(hidden = false) {
   });
   let closing = false;
   current.on('close', (event) => {
-    if (closing || quitting) return;
+    // Restart and install on a Mac: Squirrel's quitAndInstall closes the windows before Trace hears of the quit
+    // (before-quit comes after), so this took it for the person closing the window, hid Trace in the menu bar, and the
+    // install waited for a quit by hand (2026-12-12).
+    if (closing || quitting || updateRestart) return;
     event.preventDefault();
     // Hidden, not closed: its channels keep running. The first time, a notice says where Trace went.
     if (closeToTray()) {
@@ -2270,7 +2273,11 @@ app.on('before-quit', (event) => {
       // Always its own arguments, --hidden only when it is to start hidden (relaunchArgs): never this start's --hidden.
       if (reopening) app.relaunch({ args: relaunchArgs(process.argv, hidden) });
       // Its windows go while Squirrel fetches the update: storage is closed, so nothing done in them would be kept.
-      if (installing) { for (const open of BrowserWindow.getAllWindows()) if (!open.isDestroyed()) open.destroy(); setTimeout(giveUp, 60_000); } else app.quit();
+      if (installing) { for (const open of BrowserWindow.getAllWindows()) if (!open.isDestroyed()) open.destroy(); setTimeout(giveUp, 60_000); }
+      // Restart and install on a Mac: this quit was Squirrel's, held back above to stop channels and save. Asked again
+      // now (before-quit lets it through), so the update installs and Trace opens on it; without an update ready, a plain quit.
+      else if (updateRestart && process.platform === 'darwin') { try { squirrel.quitAndInstall(); } catch { app.quit(); } }
+      else app.quit();
     }
   });
 });

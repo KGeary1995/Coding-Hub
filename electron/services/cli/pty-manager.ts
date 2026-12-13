@@ -36,7 +36,7 @@ import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type C
 import { HERMES_ID } from '../../../shared/hermes';
 import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
-import type { JournalEntry } from '../runner/journal';
+import { JOURNAL_BYTES, type JournalEntry } from '../runner/journal';
 
 /** The runs of a table's seats other than its lead, which have no tile of their own. */
 const hiddenRuns = (table: RoundTableState) => (table.seats ?? []).slice(1).map((seat) => seat.runId);
@@ -869,7 +869,7 @@ export class PtyManager {
     const replayed = usable ? this.attachChat(run, pty as ChatProcess, config.engine === 'codex' ? { codex: kept.codex! } : {}, kept.level, { seed: kept.seed, note: (bytes) => (pty as unknown as NotedChat).note(bytes) }, journal.entries) : null;
     if (!replayed || typeof replayed === 'string') {
       await this.discard(pty);
-      const why = !journal ? 'what it did meanwhile could not be read' : journal.overflowed ? 'what it did meanwhile passed the 8 MB Trace keeps for a chat' : replayed === 'table' ? 'it was at a Round Table' : 'Trace could not follow what it did meanwhile';
+      const why = !journal ? 'what it did meanwhile could not be read' : journal.overflowed ? `what it did meanwhile passed the ${JOURNAL_BYTES / 1024 / 1024} MB Trace keeps for a chat` : replayed === 'table' ? 'it was at a Round Table' : 'Trace could not follow what it did meanwhile';
       return `This chat kept running while Trace was closed, but Trace could not take it up (${why}), so it stopped it and started the conversation again. A reply it was writing then was cut off.`;
     }
     this.runs.set(session.sessionId, run);

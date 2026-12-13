@@ -5,8 +5,11 @@
  */
 export const RUNNER_PROTOCOL = 1;
 export const HEADER_BYTES = 9;
-/** Larger than any tail (1 MB) or message: a frame beyond it means the stream is corrupt, and the connection is closed. */
-export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+/**
+ * Larger than any tail (1 MB), message or chat journal (JOURNAL_BYTES, 32 MB, with its one-byte flag): a frame beyond it
+ * means the stream is corrupt, and the connection is closed. 16 MB until 1.71.2, when the journal was 8 MB.
+ */
+export const MAX_FRAME_BYTES = 40 * 1024 * 1024;
 
 export const Kind = {
   /** Trace → runner: `{ version, secret }`. The newest connection that says hello takes over; the older is closed. */

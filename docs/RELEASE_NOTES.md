@@ -1,5 +1,10 @@
 ## What's new
 
+1.71.2 makes Restart and install finish on its own on a Mac, and keeps long chats running through an update.
+
+- **Restart and install closes Trace on a Mac.** Choosing Restart and install (or updating from your other computer) left Trace open in the menu bar, and the update installed only when you quit Trace yourself. Trace now closes, installs and opens again on the new version. This takes effect from the update after 1.71.2.
+- **Long chats keep running through an update.** With Keep chats running after Trace quits too on, a busy chat could pass the 8 MB record Trace keeps to take it up again; after an update Trace then started it again on its conversation and cut off the reply it was writing. The record now holds 32 MB, enough for a busy day's chat.
+
 1.71.1 lets you keep working on a Mac while an update gets ready to install.
 
 - **No more waiting on a Mac update.** When an update installed on a Mac (Restart and install, or asked for from your other computer), Trace refused to start channels for a minute or more while macOS took in the update, saying it was preparing to install. macOS now takes it in first, while you keep working; Trace stops new channels only for the few seconds before it restarts. Start a channel meanwhile and the update waits: it installs the next time you quit Trace. This takes effect from the update after 1.71.1. Windows was not affected: there the wait is a few seconds, right before Trace closes.
