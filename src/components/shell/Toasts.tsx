@@ -13,6 +13,7 @@ import { RestartNotice } from './RestartNotice';
 import { ControlNotice } from './ControlNotice';
 import { ScaleNotice } from '../AccessibilityControls';
 import { channelKeyHint } from '../channel-key';
+import { channelNameNow } from '../../state/channel-names';
 
 /** A tile on the notices' side of the window: where its header rows (and a conversation's bars) end, and a chat's composer. */
 export interface TileUnder { top: number; bottom: number; rowsEnd: number; composer?: { top: number; bottom: number }; focused: boolean }
@@ -193,7 +194,8 @@ export function Toasts() {
       // One line with an ellipsis, so the whole text is also its tooltip.
       const message = alert.state === 'waiting' ? session.attention?.message : session.error?.split('\n')[0] ?? `${session.title} stopped with an error.`;
       return <article key={key} className={`tr-toast ${alert.state}`} aria-live={isSilent(key, shows) ? 'off' : undefined}>
-        <header><span aria-hidden="true">{meta.glyph}</span><strong>{alert.text}</strong>
+        {/* The channel's name before its number ("Codex · CH2 needs approval"), as its tile names it: a number alone said little. */}
+        <header><span aria-hidden="true">{meta.glyph}</span><strong>{channelNameNow(leadOf(sessions, session.id) ?? session)} · {alert.text}</strong>
           <button className="tr-toast-close icon-button small" aria-label={`Dismiss ${channel} notification`} onClick={() => setDismissed([...dismissed, key])}><X /></button></header>
         <p title={message}>{message}</p>
         {/* Actions sit at the right, the main one last. */}

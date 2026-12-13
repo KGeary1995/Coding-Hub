@@ -2,7 +2,9 @@
    only the layout of these screens is here. */
 
 /* The start screen: a centred welcome, then two cards (recent projects, engines). */
-.tr-empty { width: min(960px, 100%); min-height: 100%; margin: 0 auto; padding: 48px 0 32px; display: flex; flex-direction: column; justify-content: center; gap: 32px; }
+/* It does not shrink in its flex column, and centres only while it fits ("safe"): shrunk to the room and centred, its
+   overflow went above the scroll box's top, where the heading could not be scrolled to (1280 x 720 at 150%). */
+.tr-empty { flex-shrink: 0; width: min(960px, 100%); min-height: 100%; margin: 0 auto; padding: 48px 0 32px; display: flex; flex-direction: column; justify-content: safe center; gap: 32px; }
 .app-shell[data-view="workspace"] .main-shell:has(> .tr-empty) { overflow-y: auto; padding: 0 24px; }
 .tr-start-welcome { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
 /* Trace's own keycap (TraceMark), as in the top bar and the app icon. */
@@ -16,6 +18,9 @@
 .tr-row-path { font: var(--tr-t-meta); }
 .tr-row-meta { flex: none; color: var(--tr-fg-faint); }
 .tr-empty-skip { align-self: center; }
+/* Getting started in the start screen's layout: a card under the two others, its steps side by side where they fit. */
+.getting-started.inline { position: static; z-index: auto; width: auto; max-height: none; overflow: visible; padding: 16px; border-color: var(--tr-card-line); border-radius: var(--tr-r-panel); box-shadow: none; }
+.getting-started.inline ol { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; margin-top: 12px; }
 @container shell (max-width: 1024px) { .tr-empty { padding-top: 40px; } }
 @container shell (max-width: 760px) { .tr-empty .ui-grid > .span-6 { grid-column: span 12; } }
 

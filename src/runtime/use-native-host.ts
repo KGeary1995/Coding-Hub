@@ -46,7 +46,8 @@ function chatTurnDone(sessionId: string, failed: boolean) {
  */
 export function seenOnReturn() {
   const state = useWorkspaceStore.getState(); if (state.activeView !== 'workspace') return;
-  const id = document.activeElement?.closest('.session-tile')?.getAttribute('data-session'); if (id) state.markSeen(id);
+  // Focus in its terminal or conversation, as a click there is (SessionTile seenIn); a header control is not looking at it.
+  const id = document.activeElement?.closest('.terminal-frame') ? document.activeElement.closest('.session-tile')?.getAttribute('data-session') : null; if (id) state.markSeen(id);
 }
 /** The channels showing Done, as phones and linked computers are told of them (looking at one there clears it here: onChannelSeen). */
 export function doneChannels(sessions: Session[]) { return channelsOf(sessions).filter((session) => session.unseen && session.status === 'running').map((session) => session.id); }

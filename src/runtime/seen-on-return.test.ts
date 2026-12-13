@@ -3,7 +3,8 @@ import { createSession, useWorkspaceStore } from '../state/workspace-store';
 import { doneChannels, seenOnReturn } from './use-native-host';
 
 afterEach(() => { delete (globalThis as { document?: unknown }).document; });
-const focusIn = (id: string | null) => { (globalThis as { document?: unknown }).document = { activeElement: id === null ? null : { closest: () => ({ getAttribute: () => id }) } }; };
+/** `terminal`: focus in the tile's terminal or conversation (.terminal-frame), not on a header control. */
+const focusIn = (id: string | null, terminal = true) => { (globalThis as { document?: unknown }).document = { activeElement: id === null ? null : { closest: (selector: string) => selector === '.terminal-frame' && !terminal ? null : { getAttribute: () => id } } }; };
 
 describe('a channel marked Done', () => {
   it('counts as seen when the person comes back to Trace with focus in its tile', () => {
@@ -15,6 +16,8 @@ describe('a channel marked Done', () => {
   it('stays Done when focus is in no channel, or another view is open', () => {
     const done = { ...createSession('claude'), status: 'running' as const, unseen: true };
     useWorkspaceStore.setState({ sessions: [done], activeView: 'workspace' }); focusIn(null); seenOnReturn();
+    // Focus on one of its header's controls (Maximize, the controls button) is not looking at the reply (1.72).
+    focusIn(done.id, false); seenOnReturn();
     useWorkspaceStore.setState({ activeView: 'tasks' }); focusIn(done.id); seenOnReturn();
     expect(useWorkspaceStore.getState().sessions[0].unseen).toBe(true);
   });

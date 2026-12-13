@@ -8,10 +8,22 @@ describe('channel names', () => {
     expect(channelName({ engine: 'claude', title: 'Release work', cwd: '/Users/me/Coding-Hub' })).toBe('Release work');
     expect(channelName({ engine: 'shell', title: 'Terminal', cwd: null })).toBe('Terminal');
   });
+  it('names a channel in the open project after its engine, and one outside it after its folder', () => {
+    // Eight tiles called after the project they all share said nothing the top bar did not (1.72).
+    expect(channelName({ engine: 'claude', title: 'Claude Code', cwd: '/Users/me/Coding-Hub' }, '/Users/me/Coding-Hub/')).toBe('Claude Code');
+    expect(channelName({ engine: 'codex', title: 'Codex', cwd: 'C:\\Users\\me\\ADHD-Tax' }, 'c:/users/me/adhd-tax')).toBe('Codex');
+    expect(channelName({ engine: 'gemini', title: 'Gemini CLI', cwd: '/p' }, '/p')).toBe('Gemini');
+    expect(channelName({ engine: 'claude', title: 'Claude Code', cwd: '/Users/me/Other' }, '/Users/me/Coding-Hub')).toBe('Other');
+    expect(channelName({ engine: 'claude', title: 'Release work', cwd: '/Users/me/Coding-Hub' }, '/Users/me/Coding-Hub')).toBe('Release work');
+  });
   it('takes what the session is about from the CLI terminal title, and ignores titles that say nothing new', () => {
     expect(sessionTopic('✳ Fix token counts in the status bar', 'claude', 'Coding-Hub')).toBe('Fix token counts in the status bar');
     expect(sessionTopic('⠂ Fix token counts', 'claude', 'Coding-Hub')).toBe('Fix token counts');
     expect(sessionTopic('✳ Claude Code', 'claude', 'Coding-Hub')).toBeNull();
+    expect(sessionTopic('C:\\Program Files\\nodejs\\node.exe', 'codex', 'Codex')).toBeNull();
+    expect(sessionTopic('/usr/local/bin/node', 'claude', 'Claude Code')).toBeNull();
+    expect(sessionTopic('codex.cmd', 'codex', 'Codex')).toBeNull();
+    expect(sessionTopic('Fix the /review command', 'claude', 'Claude Code')).toBe('Fix the /review command');
     expect(sessionTopic('⠋ Coding-Hub', 'codex', 'Coding-Hub')).toBeNull();
     expect(sessionTopic('me@mac:~/Coding-Hub', 'shell', 'Coding-Hub')).toBeNull();
     expect(sessionTopic('', 'claude', 'x')).toBeNull();

@@ -1,6 +1,8 @@
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useState } from 'react';
 import { Bot, CircleAlert, Cpu, Folder, FolderOpen, FolderPlus, Github, History, type LucideIcon } from 'lucide-react';
+import { GettingStarted } from '../GettingStarted';
+import { useStartScreen } from '../../state/start-screen';
 import type { AccountConnection } from '../../../shared/accounts';
 import type { SessionHistoryRun } from '../../../shared/types';
 import { useWorkspaceStore } from '../../state/workspace-store';
@@ -47,6 +49,7 @@ const ENGINE_MARKS: Record<AccountConnection['provider'], { icon: LucideIcon; to
 /** Workspace with no project: a centred welcome with the ways in, then recent folders and what is installed. */
 export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
   const { setView } = useWorkspaceStore(useShallow((s) => ({ setView: s.setView })));
+  useEffect(() => { useStartScreen.setState({ shown: true }); return () => useStartScreen.setState({ shown: false }); }, []);
   /** null while loading; the browser preview has no history, so it starts empty. */
   const [recent, setRecent] = useState<{ directory: string; at: string }[] | null>(() => window.codingHub ? null : []);
   const [engines, setEngines] = useState<AccountConnection[] | null>(null);
@@ -78,12 +81,12 @@ export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
       <span className="tr-start-mark" aria-hidden="true"><TraceMark size={48} /></span>
       <h1 id="tr-empty-title">Open a project</h1>
       <p className="tr-start-lead">Every channel runs inside a local folder.</p>
+      {/* One name for one action: "Open project", as the top bar says. Cloning and creating are both on Projects, behind one button. */}
       <div className="ui-actions tr-start-actions">
-        <button className="button primary large" onClick={open}><FolderOpen size={16} aria-hidden="true" />Open folder</button>
-        <button className="button large" onClick={() => setView('projects')}><Github size={16} aria-hidden="true" />Clone from GitHub{github && !githubReady && <span className="ui-badge warning">Sign-in needed</span>}</button>
-        <button className="button large" onClick={() => setView('projects')}><FolderPlus size={16} aria-hidden="true" />New project</button>
+        <button className="button primary large" onClick={open}><FolderOpen size={16} aria-hidden="true" />Open project</button>
+        <button className="button large" onClick={() => setView('projects')} title={github && !githubReady ? 'Cloning from GitHub needs a GitHub CLI sign-in first (Accounts).' : 'Clone a repository from GitHub, or create a new project folder'}><FolderPlus size={16} aria-hidden="true" />Clone or create</button>
       </div>
-      <p className="tr-start-keys"><span><kbd>{MOD_KEY} O</kbd> Open folder</span><span><kbd>{MOD_KEY} ⇧ N</kbd> New project</span></p>
+      <p className="tr-start-keys"><span><kbd>{MOD_KEY} O</kbd> Open project</span><span><kbd>{MOD_KEY} ⇧ N</kbd> Clone or create</span></p>
       {error && <div role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></div>}
     </div>
     <div className="ui-grid">
@@ -106,6 +109,7 @@ export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
           : <div className="ui-empty"><Cpu aria-hidden="true" /><h3>Engines not checked</h3><p>The desktop app checks local CLIs.</p></div>}
       </section>
     </div>
+    <GettingStarted inline />
     <button className="quiet-button tr-empty-skip" onClick={onSkip}>Use channels without a project</button>
   </section>;
 }

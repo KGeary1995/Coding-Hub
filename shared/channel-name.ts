@@ -8,12 +8,18 @@ export const isDefaultTitle = (engine: ChannelEngine, title: string) => title ==
 
 export const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolean).at(-1) || directory;
 
+/** Whether two folder paths name the same folder: separators, a trailing separator and (as on Windows and macOS) case aside. */
+export const sameFolder = (a: string, b: string) => { const plain = (path: string) => path.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase(); return plain(a) === plain(b); };
+
 /**
- * What a channel is called: the name the person gave it, or, while it still has its engine's default name, the folder
- * (repository) it works in. The engine is shown separately (badge colour and model), so it need not be in the name.
+ * What a channel is called: the name the person gave it, or, while it still has its engine's default name, that name
+ * ("Claude Code", beside its CH number). The folder names it only where it says something: when the channel works
+ * outside the open project `root`. Without a `root` (none open, or not known) the folder names it, as before 1.72.
  */
-export function channelName(channel: { engine: ChannelEngine; title: string; cwd: string | null }): string {
-  return isDefaultTitle(channel.engine, channel.title) && channel.cwd ? folderName(channel.cwd) : channel.title;
+export function channelName(channel: { engine: ChannelEngine; title: string; cwd: string | null }, root?: string | null): string {
+  if (!isDefaultTitle(channel.engine, channel.title)) return channel.title;
+  if (!channel.cwd || (root && sameFolder(channel.cwd, root))) return DEFAULT_TITLES[channel.engine];
+  return folderName(channel.cwd);
 }
 
 /**
@@ -37,5 +43,10 @@ export function sessionTopic(raw: string, engine: ChannelEngine, name: string): 
   if (!text) return null;
   const plain = text.toLowerCase();
   if ([DEFAULT_TITLES[engine], 'claude', 'codex', name].some((item) => item.toLowerCase() === plain)) return null;
+  // A program's path ("C:\Program Files\nodejs\node.exe", "/usr/bin/node"), which a terminal shows as its title before the CLI sets one, is not a topic.
+  if (programPath(text)) return null;
   return text;
 }
+
+/** A title that is only a program's path or file name (Windows or POSIX), as a terminal shows before its CLI names it. */
+export const programPath = (text: string) => /^([a-z]:[\\/]|[\\/])?([^\\/]+[\\/])*[^\\/\s]+\.(exe|cmd|bat|com|ps1)$/i.test(text) || /^(\/[\w.+-]+)*\/s?bin\/[\w.+-]+$/.test(text);

@@ -19,7 +19,7 @@ const ENGINE_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', herme
 /** The day's tokens of every engine the chart stacks. */
 const dayTokens = (day: { claude: number; codex: number; gemini: number; hermes: number }) => day.claude + day.codex + day.gemini + day.hermes;
 /** A channel's state as the tile's badge shows it; working takes the engine's colour (docs/design/midnight, section 5). */
-const STATE_TONE: Record<ChannelState, string> = { idle: 'neutral', starting: 'neutral', working: '', waiting: 'waiting', done: 'accent', finished: 'success', failed: 'danger', limit: 'limit' };
+const STATE_TONE: Record<ChannelState, string> = { idle: 'neutral', starting: 'neutral', working: '', ready: 'ready', waiting: 'waiting', done: 'done', finished: 'success', failed: 'danger', limit: 'limit' };
 const time = (date: Date) => date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const percent = (value: number | null) => value === null ? '—' : `${Math.round(value * 100)}%`;
 const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolean).at(-1) || directory;

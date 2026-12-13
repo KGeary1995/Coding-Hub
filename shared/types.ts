@@ -150,6 +150,11 @@ export interface Session {
   attention?: { message: string; at: string } | null;
   /** Its agent finished a turn while the person was not looking at it, and they have not looked since (1.32.1). Never saved. */
   unseen?: boolean;
+  /**
+   * A terminal agent's turn is under way, as the host's own check says (PtyManager.midTurn, sent as a `turn` event; the
+   * same check gives phones `ready`). The channel shows Working only while it is open, and Ready otherwise. Never saved.
+   */
+  turnOpen?: boolean;
 }
 
 export interface GridTile {

@@ -178,6 +178,8 @@ interface ManagedRun {
   status7501?: { reader: GeminiStatusReader; last: GeminiStatus['state'] | null; asked?: string };
   /** When the screen last showed the agent start working, and when Trace last heard a turn end (the window was told). */
   workingAt?: number; turnEndAt?: number;
+  /** What the window was last told of midTurn (reportTurn): its Working and Ready, as phones are told (RemoteServer `ready`). */
+  turnShown?: boolean;
   /** The screen showed the agent stop working: the turn's end is confirmed once it stays quiet (settledTurn). */
   settle?: ReturnType<typeof setTimeout>;
   /** A custom agent's name: its Round Table seat's default name; and its id, which @names reach too. */
@@ -368,6 +370,7 @@ export class PtyManager {
     run.screen?.asked();
     this.flush(run);
     this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId, message, at: new Date().toISOString() });
+    this.reportTurn(run);
   }
 
   /** Tells the owning window the CLI carried on, so a waiting prompt clears even if no keystroke came after it. */
@@ -377,6 +380,19 @@ export class PtyManager {
     // One turn's end, told by its CLI and by the screen (or OSC 7501) as well, is told once.
     if (finished) { const now = Date.now(); if (run.turnEndAt && now - run.turnEndAt < 3000 && (run.workingAt ?? 0) < run.turnEndAt) return; run.turnEndAt = now; }
     this.send(run.owner, { type: 'answered', sessionId: run.session.sessionId, runId, at: new Date().toISOString(), ...(finished ? { finished: true as const } : {}) });
+    this.reportTurn(run);
+  }
+
+  /**
+   * Tells a terminal run's window when midTurn changes, so its tile is Working only while a turn is under way and Ready
+   * between turns (1.72), from the same check phones are given as `ready` (RemoteServer.between): both show one state.
+   * A chat channel's window follows its own chat events instead (chat-store, chatTurnOf).
+   */
+  private reportTurn(run: ManagedRun) {
+    if (run.chat || run.finished) return;
+    const open = this.midTurn(run.session.sessionId); if (open === Boolean(run.turnShown)) return;
+    run.turnShown = open; this.flush(run);
+    this.send(run.owner, { type: 'turn', sessionId: run.session.sessionId, runId: run.session.runId, open });
   }
 
   /**
@@ -433,7 +449,7 @@ export class PtyManager {
     if (suspendsAgent(run.session.engine, data)) return;
     try { run.pty.write(data); }
     catch { throw new HubError('WRITE_FAILED', 'Terminal input could not be delivered.'); }
-    run.custom?.input(data);
+    run.custom?.input(data); this.reportTurn(run);
     if (data.includes('\r') && isPersonInput(data)) this.send(run.owner, { type: 'answered', sessionId: run.session.sessionId, runId: run.session.runId, at: new Date().toISOString() });
   }
 
@@ -678,6 +694,7 @@ export class PtyManager {
       if (run.gemini) for (const status of run.gemini.reader.push(data)) this.geminiStatus(run, status);
       if (run.status7501) for (const status of run.status7501.reader.push(data)) this.agentStatus(run, run.status7501, status);
       run.custom?.push(data);
+      this.reportTurn(run);
     });
     // The background runner skipped output Trace fell behind on (RunnerPty.onRedraw, with the whole kept output): the
     // tile is reset and drawn again from it, as a replay (the skipped part is not saved: it never reached Trace).
@@ -690,7 +707,7 @@ export class PtyManager {
     // clear a "needs you" once they work again (rules after herdr's), or once the form they showed is gone (declined).
     if ((session.engine === 'claude' || session.engine === 'codex') && !process.env.CODING_HUB_NO_SCREEN_STATE) run.screen = new ScreenReader(session.engine, pty.cols, pty.rows, () => run.title ?? '', (change, message) => {
       if (run.finished) return;
-      if (change === 'working' || change === 'resolved') { run.workingAt = Date.now(); if (run.settle) { clearTimeout(run.settle); run.settle = undefined; } }
+      if (change === 'working' || change === 'resolved') { run.workingAt = Date.now(); if (run.settle) { clearTimeout(run.settle); run.settle = undefined; } this.reportTurn(run); }
       if (change === 'resolved') { this.notifyResolved(run.session.runId); return; }
       // A form declined, the idle box back: answered, and the turn ends once the run stays quiet (settledTurn), so the
       // next Enter starts a turn and Undo takes its snapshot (midTurn).
@@ -1160,7 +1177,7 @@ export class PtyManager {
     if (suspendsAgent(run.session.engine, parsed.data.data)) return;
     try { run.pty.write(parsed.data.data); }
     catch { throw new HubError('WRITE_FAILED', 'Terminal input could not be delivered.'); }
-    run.custom?.input(parsed.data.data);
+    run.custom?.input(parsed.data.data); this.reportTurn(run);
   }
 
   resize(owner: number, payload: unknown) {

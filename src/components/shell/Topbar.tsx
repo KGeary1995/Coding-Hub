@@ -15,6 +15,7 @@ import { shownViews, useAdvanced } from '../../state/simple-mode';
 import { isSettingsView } from '../../state/settings-section';
 import { MenuButton, type MenuChoice, type MenuItem } from './MenuButton';
 import { TraceMark } from './TraceMark';
+import { useStartScreen } from '../../state/start-screen';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import { refreshAgents, useAgentStore } from '../../state/agent-store';
@@ -45,8 +46,12 @@ const CHANNEL_KINDS = {
   table: { label: 'Round Table', icon: UsersRound, tone: 'you' }, hierarchy: { label: 'Round Table (hierarchy)', icon: Network, tone: 'planner' },
 } as const;
 const channelItem = (kind: keyof typeof CHANNEL_KINDS, onSelect: () => void): MenuItem => { const { label, icon: Icon, tone } = CHANNEL_KINDS[kind]; return { label, icon: <span className={`ui-avatar small ${tone}`} aria-hidden="true"><Icon /></span>, onSelect }; };
-/** One row for a kind that comes in two ways: each choice keeps the full name the menu used to list it by. */
-const channelRow = (item: MenuItem, choices: MenuChoice[]): MenuItem => ({ ...item, onSelect: choices[0].onSelect, choices });
+/** One row for a kind that comes in two ways: each choice keeps the full name the menu used to list it by. `detail`: a line under the row's name. */
+const channelRow = (item: MenuItem, choices: MenuChoice[], detail?: string): MenuItem => ({ ...item, onSelect: choices[0].onSelect, choices, ...(detail ? { detail } : {}) });
+/** An agent's two ways, in plain words ("CLI" and "Chat" until 1.72), the technical term in each one's tooltip. */
+const agentChoices = (name: string, chatName: string, terminal: () => void, chat: () => void): MenuChoice[] => [
+  { label: 'Terminal', name, title: `${name} in its own terminal (the CLI), as you would run it yourself`, onSelect: terminal },
+  { label: 'Chat', name: chatName, title: `${name} as a conversation in Trace's chat view (the same CLI underneath)`, onSelect: chat }];
 
 /** Opens the native folder picker; the browser preview uses the typed path in Projects. */
 export async function openProjectFolder() {
@@ -108,7 +113,7 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   /** The Round Table setup panel, opened by the two Round Table items; it outlives the menu that opened it. */
   const [setup, setSetup] = useState<TableKind | null>(null);
   const linkedComputers = useLinkedStore((state) => state.computers); const computerId = useWorkspaceStore((state) => state.computerId);
-  const allProjects = useAllProjects((state) => state.on); const project = projectLabel(rootDirectory, allProjects);
+  const allProjects = useAllProjects((state) => state.on); const project = projectLabel(rootDirectory, allProjects); const startShown = useStartScreen((state) => state.shown);
   // The project menu lists only the other projects with open channels (the owner's choice of 2026-12-07; the grid shows only
   // the active project's). Recent and other computers' projects are on Projects. Under All projects the open one is listed
   // too, as the one new channels start in (the button names none). Picking a project then only moves new channels there,
@@ -140,18 +145,18 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
     ? [...(['shell', 'claude', 'codex', 'gemini'] as const).map((engine) => channelItem(engine, () => void addLinkedChannel(other.id, engine))),
       // Another computer's chats are added there only, so an agent that is a chat only is not offered here.
       ...otherAgents.filter((agent) => !agent.chatOnly).map((agent): MenuItem => ({ label: agent.name, icon: <span className="ui-avatar small custom" style={{ '--tone': agent.color } as CSSProperties} aria-hidden="true">{agent.initials}</span>, onSelect: () => void addLinkedChannel(other.id, 'custom', agent.id) }))]
-    : [channelItem('shell', () => addSession('shell')),
+    : [{ ...channelItem('shell', () => addSession('shell')), detail: 'Your own shell, no agent' },
       // Each agent in its terminal (CLI) or as a chat (1.39.0): the same CLI, its conversation in Trace's own view.
       // Only the engines used on this computer (Settings → Agents).
       ...BUILT_IN_ENGINES.filter((engine) => use[engine]).map((engine) => channelRow(channelItem(engine, () => addSession(engine)),
-        [{ label: 'CLI', name: CHANNEL_KINDS[engine].label, onSelect: () => addSession(engine) }, { label: 'Chat', name: CHANNEL_KINDS[`${engine}Chat`].label, onSelect: () => useWorkspaceStore.getState().addChatSession(engine) }])),
+        agentChoices(CHANNEL_KINDS[engine].label, CHANNEL_KINDS[`${engine}Chat`].label, () => addSession(engine), () => useWorkspaceStore.getState().addChatSession(engine)))),
       // The agents added on the Agents page; one that speaks ACP comes as a chat too (custom agents, phase 2).
       ...agents.map((agent): MenuItem => { const item: MenuItem = { label: agent.look.name, icon: <EngineAvatar engine="custom" agentId={agent.id} />, onSelect: () => addSession('custom', undefined, { id: agent.id, name: agent.look.name }) };
         // A chat only (its program is the ACP server itself): no CLI to offer.
         if (agent.look.chatOnly) return { ...item, label: `${agent.look.name} chat`, onSelect: () => useWorkspaceStore.getState().addChatSession('custom', { id: agent.id, name: agent.look.name }) };
-        return agent.look.chat ? channelRow(item, [{ label: 'CLI', name: agent.look.name, onSelect: item.onSelect }, { label: 'Chat', name: `${agent.look.name} chat`, onSelect: () => useWorkspaceStore.getState().addChatSession('custom', { id: agent.id, name: agent.look.name }) }]) : item; }),
+        return agent.look.chat ? channelRow(item, agentChoices(agent.look.name, `${agent.look.name} chat`, item.onSelect, () => useWorkspaceStore.getState().addChatSession('custom', { id: agent.id, name: agent.look.name }))) : item; }),
       // A table is at least two agents, each a channel's worth of the eight: offered while two places are free. The panel opens with that kind's built-in (or last-used) table.
-      ...(seatRoom() >= 2 ? [channelRow(channelItem('table', () => setSetup('discussion')), [{ label: 'Discussion', name: CHANNEL_KINDS.table.label, onSelect: () => setSetup('discussion') }, { label: 'Hierarchy', name: CHANNEL_KINDS.hierarchy.label, onSelect: () => setSetup('hierarchy') }])] : []),
+      ...(seatRoom() >= 2 ? [channelRow(channelItem('table', () => setSetup('discussion')), [{ label: 'Discuss', name: CHANNEL_KINDS.table.label, title: 'Round Table discussion: the agents talk your question over in rounds, then one makes the changes', onSelect: () => setSetup('discussion') }, { label: 'Plan and build', name: CHANNEL_KINDS.hierarchy.label, title: 'Round Table hierarchy: one agent plans, you approve the plan, others build and review it', onSelect: () => setSetup('hierarchy') }], 'Two or more agents on one question')] : []),
       ...tiles.map((item): MenuItem => ({ label: `${item.title} (${item.name})`, icon: <span className="ui-avatar small shell" aria-hidden="true"><Puzzle /></span>, onSelect: () => addPluginTile({ id: item.plugin, tile: item.tile }, item.title) }))];
   return <header className="tr-topbar">
     <Wordmark />
@@ -159,6 +164,8 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
     {project
       ? <MenuButton className="tr-project" buttonClassName="quiet-button" ariaLabel={`Project ${project}`} label={<><Folder className="tr-project-icon" size={16} aria-hidden="true" /><span className="tr-project-name" title={allProjects ? `New channels open in ${rootDirectory}` : rootDirectory ?? undefined}>{project}</span></>} items={[...recentItems, { label: 'Change project', icon: <FolderOpen size={16} aria-hidden="true" />, onSelect: () => void openProjectFolder() }, { label: 'Manage projects', icon: <FolderCog size={16} aria-hidden="true" />, onSelect: () => setView('projects') }]} />
       // No project open: Open project, and beside it the project menu's other ways in (its projects, Manage projects), so Projects stays reachable.
+      // On the start screen its own Open project is the way in, so the bar names no second one: the menu holds the others.
+      : startShown ? <MenuButton className="tr-project" buttonClassName="quiet-button" ariaLabel="Project choices" label={<><Folder className="tr-project-icon" size={16} aria-hidden="true" /><span className="tr-project-name">No project</span></>} items={[...recentItems, { label: 'Open project', icon: <FolderOpen size={16} aria-hidden="true" />, onSelect: () => void openProjectFolder() }, { label: 'Manage projects', icon: <FolderCog size={16} aria-hidden="true" />, onSelect: () => setView('projects') }]} />
       : <div className="tr-project tr-project-split"><button className="quiet-button" onClick={() => void openProjectFolder()}><Folder className="tr-project-icon" size={16} aria-hidden="true" />Open project</button>
         <MenuButton className="tr-project-more" buttonClassName="icon-button" ariaLabel="Project choices" label={<span className="tr-visually-hidden">Project choices</span>} items={[...recentItems, { label: 'Manage projects', icon: <FolderCog size={16} aria-hidden="true" />, onSelect: () => setView('projects') }]} /></div>}
     <nav className="tr-tabs" aria-label="Main views">
@@ -176,7 +183,7 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
         ...ARRANGEMENTS.map(({ mode, icon: Icon, label }): MenuItem => ({ label, icon: <Icon size={16} aria-hidden="true" />, role: 'menuitemradio', checked: layoutMode === mode, onSelect: () => arrange(mode) }))]} />}
     <Computers computers={linkedComputers.filter((computer) => computer.linked)} current={activeView === 'computer' ? computerId : null} />
     <CommandMenu />
-    <button className="tr-icon icon-button" aria-label="Open help" title="Help & AI guide" onClick={() => setView('help')}><CircleHelp size={16} /></button>
+    <button className="tr-icon icon-button" aria-label="Open help" title="Help & AI guide (F1), with the keyboard shortcuts" onClick={() => setView('help')}><CircleHelp size={16} /></button>
     {/* One Settings since 1.65: Agent setup's pages are its sections (src/components/settings). */}
     <button className={`tr-menu-button tr-settings-entry ${settingsActive ? 'active' : ''}`} aria-label="Settings" title="Settings" aria-current={settingsActive ? 'page' : undefined} onClick={() => setView('settings')}><Settings2 size={16} aria-hidden="true" /><span className="tr-wide-label">Settings</span></button>
     {setup && <TableSetup mode={{ type: 'new', table: setup }} onFailure={tableFailed} onClose={() => { setSetup(null); document.querySelector<HTMLElement>('.tr-new-channel .tr-menu-button')?.focus(); }} />}

@@ -26,6 +26,9 @@
 /* The state edge: the tile's left edge in its state's colour (with the word in the header, how a tile says its state;
    docs/design/midnight/README.md, section 5). Idle and starting keep the quiet --tr-edge-idle. */
 .session-tile.tr-tile.state-working { --edge: var(--ch); }
+/* Ready (running, waiting for the person's next request): the engine's colour, softened toward the card, so the edge
+   still says whose channel it is and reads quieter than a turn under way. */
+.session-tile.tr-tile.state-ready { --edge: color-mix(in srgb, var(--ch) 60%, var(--tr-card)); }
 .session-tile.tr-tile.state-waiting { --edge: var(--tr-st-waiting); }
 .session-tile.tr-tile.state-finished { --edge: var(--tr-st-finished); }
 .session-tile.tr-tile.state-done { --edge: var(--tr-st-done); }
@@ -82,6 +85,7 @@
 .tr-tile .tr-state-chip { --tone: var(--tr-st-idle); }
 .tr-tile.state-starting .tr-state-chip { --tone: var(--tr-st-starting); }
 .tr-tile.state-working .tr-state-chip { --tone: var(--ch); }
+.tr-tile.state-ready .tr-state-chip { --tone: var(--tr-st-ready); }
 .tr-tile.state-waiting .tr-state-chip { --tone: var(--tr-st-waiting); }
 .tr-tile.state-finished .tr-state-chip { --tone: var(--tr-st-finished); }
 .tr-tile.state-done .tr-state-chip { --tone: var(--tr-st-done); }
@@ -94,6 +98,9 @@
    word stands at its end, by the tile's edge. */
 .tr-tile .tr-state-chip.ui-badge { padding: 0; border: 0; background: none; color: var(--tone); font: 600 12px/16px var(--tr-font-ui); }
 .tr-tile-head .tr-state-chip { min-width: 6.5em; justify-content: flex-end; }
+/* Done is the one state word drawn as a tinted word (as an unread mark is), so it is told from the accent's selection
+   frame by its form as well as its lavender (docs/design/midnight, section 5). */
+.tr-tile.state-done .tr-state-chip .tr-state-word { padding: 2px 6px; border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 18%, transparent); }
 
 /* The action for the state, before the badge: a small button (24 px). Plain is the secondary form (Review changes,
    Open log); Start and Write handoff are tinted with their colour; Answer is the solid waiting colour, as an approval's
@@ -106,8 +113,6 @@
 .tr-action.limit { --tone: var(--tr-st-limit); }
 .tr-action:is(.start, .limit), .tr-action:is(.start, .limit):hover:not(:disabled) { border-color: color-mix(in srgb, var(--tone) 40%, transparent); background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); }
 .tr-action:is(.start, .limit):hover:not(:disabled) { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 24%, transparent); }
-.tr-action.waiting, .tr-action.waiting:hover:not(:disabled) { border-color: var(--tr-st-waiting); background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
-.tr-action.waiting:hover:not(:disabled) { background: color-mix(in srgb, var(--tr-st-waiting) 86%, var(--tr-fg-strong)); }
 .tr-action.retry, .tr-action.retry:hover:not(:disabled) { border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); color: var(--tr-on-accent); }
 .tr-action.retry:hover:not(:disabled) { border-color: var(--tr-accent-solid-hover); background: var(--tr-accent-solid-hover); }
 
@@ -223,7 +228,6 @@
 /* A channel that has not started is not a terminal yet: its start area is the card's own surface inside the
    well's frame, solid since the terminal lies under it, and the well turns dark when the channel runs. */
 .session-welcome { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; padding: 16px; overflow: auto; background: var(--tr-surface-2); text-align: center; }
-.session-welcome .welcome-engine { margin-bottom: 4px; }
 .session-welcome h3 { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); }
 .session-welcome p { max-width: 320px; margin: 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
 .welcome-actions { display: flex; justify-content: center; gap: 8px; max-width: 100%; margin-top: 8px; }
@@ -234,7 +238,6 @@
 /* A short tile (four in a grid on a small window) drops the avatar, which the header shows too, then the line. */
 @container (max-height: 230px) {
   .session-welcome { gap: 4px; padding-bottom: 8px; }
-  .session-welcome .welcome-engine { display: none; }
 }
 @container (max-height: 150px) {
   .session-welcome p { display: none; }
@@ -252,6 +255,7 @@
 .tr-tile-foot.state-idle :is(.tr-scope-plot, .tr-scope-rate) { visibility: hidden; }
 .tr-tile-foot.state-starting { --trace: var(--tr-st-starting); }
 .tr-tile-foot.state-working { --trace: var(--ch); }
+.tr-tile-foot.state-ready { --trace: color-mix(in srgb, var(--ch) 60%, var(--tr-card)); }
 .tr-tile-foot.state-waiting { --trace: var(--tr-st-waiting); }
 .tr-tile-foot.state-finished { --trace: var(--tr-st-finished); }
 .tr-tile-foot.state-done { --trace: var(--tr-st-done); }
@@ -268,8 +272,17 @@
 .tr-tile-head .tr-scope.in-head .tr-scope-plot { width: 56px; margin-left: 0; }
 .tr-scope.in-foot { display: none; }
 @container (max-width: 559px) { .tr-scope.in-head { display: none; } .tr-scope.in-foot { display: flex; } }
+/* From 560 to 719 px (four tiles on a 1280 px screen) the header was full: the topic cut to one letter and the model to
+   "fixture-mo…". There the topic leaves (it stays in the name's tooltip) and so does the header's trace (1.72). */
+@container (max-width: 719px) { .tr-tile-topic, .tr-scope.in-head .tr-scope-plot { display: none; } }
 .tr-foot-value { flex: none; font-weight: 600; color: var(--tr-fg); }
 .tr-foot-value.warning { color: var(--tr-st-limit); }
+/* An amount in context (no window known): quieter than a share, so it is not read as one. */
+.tr-foot-value.amount { font-weight: 500; color: var(--tr-fg-muted); }
+/* No output in the trace's two minutes: it keeps its place and is not drawn (a flat line read as an empty field). */
+.tr-scope-plot.quiet { visibility: hidden; }
+/* In the header nothing waits for it, so a trace that is not drawn takes no room either (it left a gap before the model). */
+.tr-scope.in-head :is(.tr-scope-plot.quiet, .tr-scope-plot:is(.state-idle *)) { display: none; }
 .tr-foot-value.critical { color: var(--tr-danger); }
 .tr-scope-plot { flex: none; width: 96px; height: 14px; margin-left: auto; display: block; }
 .tr-scope-trace { fill: none; stroke: var(--trace); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
@@ -311,7 +324,7 @@
 .pasted-images li.sent .pasted-thumb img { height: 24px; max-width: 48px; opacity: .8; }
 /* Sent images are only a reminder: one slim line (the heading beside small pictures), not a second row of thumbnails. */
 .pasted-group.sent { flex-direction: row; align-items: center; gap: 8px; } .pasted-group.sent ul { padding-top: 8px; }
-.pasted-images li.sent .pasted-number { left: 2px; bottom: 2px; font-size: 10px; line-height: 12px; }
+.pasted-images li.sent .pasted-number { left: 2px; bottom: 2px; font-size: 11px; line-height: 12px; }
 
 /* ---------- Settings: opens under the header, built from shared fields ---------- */
 .session-config { flex-shrink: 0; min-width: 0; max-height: 55%; overflow-y: auto; margin: 0; padding: 4px calc(var(--tr-tile-inset) + 12px) 16px; border: 0; }
@@ -341,6 +354,8 @@
   .tr-action kbd { display: none; }
   /* An agent's footer keeps the meter and the numbers; a Terminal's has only the trace, so it stays. */
   .tr-tile:not(.shell) :is(.tr-scope-plot, .tr-scope-rate) { display: none; }
+  /* "125 today": the word "tokens" leaves before the number is cut ("125 toke…" in eight tiles at 150%). */
+  .tr-foot-long { display: none; }
   /* The count of changed files makes room for the task's title and its warning. */
   .task-strip .muted { display: none; }
 }
@@ -354,6 +369,9 @@
 /* Eight channels in four columns on the narrowest window (about 210 px a tile): the state badge keeps only its dot, in
    the state's colour (its word stays its text for a screen reader, and the tile's frame and the status bar say it too),
    so the name still shows beside the action and the controls button. */
+/* The narrowest tiles (eight in four columns at 150%): an amount in context keeps its gauge mark and number, and its
+   words go to its tooltip, so "today" after the tokens is not cut. */
+@container (max-width: 260px) { .tr-foot-ctx { display: none; } .tr-tile-foot .tr-scope-limit { width: 36px; } }
 @container (max-width: 260px) {
   .tr-tile .tr-state-chip { gap: 0; padding: 0 6px; min-width: 0; }
   .tr-state-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

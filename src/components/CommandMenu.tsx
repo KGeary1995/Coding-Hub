@@ -126,6 +126,8 @@ export function CommandMenu() {
       { id: 'skills', label: 'Inspect skills and plugins', run: go('skills') },
       { id: 'help', label: 'Open help and AI guide', run: go('help') },
       { id: 'getting-started', label: 'Show the getting started guide', run: () => showGettingStarted() },
+      // The keys were only in tooltips and kbd hints around the shell: here they are one search away (1.72).
+      { id: 'shortcuts', label: 'Show keyboard shortcuts', run: () => { useWorkspaceStore.setState({ helpTopicId: 'shortcuts' }); setView('help'); } },
       { id: 'settings', label: 'Open settings', run: go('settings') },
       { id: 'tasks', label: 'Open tasks', run: go('tasks') },
       { id: 'coaching', label: 'Open AI coaching', run: go('coaching') },

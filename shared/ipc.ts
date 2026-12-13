@@ -88,6 +88,8 @@ export type SessionEvent =
   /** The person typed into the CLI from a paired phone; clears a waiting prompt raised before `at`. */
   /** `finished`: the agent's turn ended (Claude Code's Stop hook), not just a tool. */
   | ({ type: 'answered'; at: string; finished?: true } & RunReference)
+  /** A terminal agent's turn started (`open`) or ended, by the host's own check (PtyManager.midTurn): Working or Ready (1.72). */
+  | ({ type: 'turn'; open: boolean } & RunReference)
   /** A Claude terminal run moved to another conversation (`/clear`, `/resume` inside it): the channel resumes that one now. */
   | ({ type: 'conversation'; conversationId: string } & RunReference);
 
