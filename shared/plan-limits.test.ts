@@ -21,6 +21,16 @@ What's contributing to your limits usage?`;
     expect(parseClaudeUsage('You are using an API key.')).toEqual([]);
     expect(parseClaudeUsage('  Current session: <1% used · resets 11pm (Europe/London)')).toEqual([{ label: 'Session', usedPercent: 1, resets: '11pm' }]);
   });
+  it('reads the week for all models when Claude Code adds other parts to its line (seen 2026-12-13)', () => {
+    const text = `You are currently using your subscription to power your Claude Code usage
+
+Current week (all models): 23% used · day 2 of 7 · resets Dec 19, 7am (America/Los_Angeles)
+Current week (Fable): 8% used · resets Dec 19, 7am (America/Los_Angeles)`;
+    expect(parseClaudeUsage(text)).toEqual([
+      { label: 'Week', usedPercent: 23, resets: 'Dec 19, 7am' },
+      { label: 'Week (Fable)', usedPercent: 8, resets: 'Dec 19, 7am' },
+    ]);
+  });
   it('names Codex windows by their length', () => {
     expect(codexWindow({ usedPercent: 3, windowDurationMins: 10080, resetsAt: 1793536297 })).toEqual({ label: 'Week', usedPercent: 3, resets: new Date(1793536297000).toISOString() });
     expect(codexWindow({ usedPercent: 40, windowDurationMins: 300, resetsAt: null })).toEqual({ label: 'Session', usedPercent: 40, resets: null });
