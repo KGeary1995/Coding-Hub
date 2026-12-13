@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowedCommands, BOT_TEMPLATES, defaultEngine, fromTemplate, routineAllowance, routineMay, stepProblem, templateAnswers, templateTarget, wizardSteps, type BotTemplateId, type TemplateAnswers } from '../../../shared/bot-templates';
+import { allowedCommands, BOT_TEMPLATES, botTemplate, commandWords, defaultEngine, fromTemplate, routineAllowance, routineMay, stepProblem, templateAnswers, templateTarget, wizardSteps, type BotTemplateId, type TemplateAnswers } from '../../../shared/bot-templates';
 import { parseCron } from '../../../shared/cron';
 import { botInputSchema, routineInputSchema } from './store';
 import { notifyPolicySchema } from './extra';
@@ -11,7 +11,9 @@ describe('bot templates', () => {
     const made = fromTemplate(id as BotTemplateId, answers(id as BotTemplateId));
     expect(botInputSchema.safeParse(made.bot).success).toBe(true);
     for (const routine of made.routines) expect(routineInputSchema.safeParse(routine).success).toBe(true);
-    expect(made.bot.permissions).toBe('edits'); expect(made.bot.routineLevel).toBe('ask');
+    expect(made.bot.permissions).toBe('ask'); expect(made.bot.routineLevel).toBe('ask');
+    // Allow edits only when the person chose it on the wizard's Name and agent screen.
+    expect(fromTemplate(id as BotTemplateId, answers(id as BotTemplateId, { permissions: 'edits' })).bot.permissions).toBe('edits');
     // Its instructions, a routine's and the first run's line stay within what the host takes (20,000; 4,000; 500).
     const template = BOT_TEMPLATES.find((item) => item.id === id)!; expect((template.firstRun ?? '').length).toBeLessThanOrEqual(500);
   });
@@ -74,8 +76,14 @@ describe('what a template’s run on its own may do', () => {
     expect(fromTemplate('daily-standup', answers('daily-standup', codex)).routines[0].target).toBe('chat');
     expect(fromTemplate('daily-standup', answers('daily-standup')).routines[0].target).toBe('fresh');
   });
+  it('says what a template routine’s commands read in plain words, each template’s list included', () => {
+    expect(commandWords(botTemplate('daily-standup').routine!.allow)).toBe('read pull requests and check runs on GitHub');
+    expect(commandWords(botTemplate('issue-triager').routine!.allow)).toBe('read issues on GitHub');
+    expect(commandWords(botTemplate('dependency-check').routine!.allow)).toBe('check dependencies');
+    expect(commandWords(['Bash(make lint)'])).toBe('run make lint');
+  });
   it('says a run on its own declines rather than asks', () => {
-    expect(routineMay('fresh', 'claude', ['Bash(gh pr list:*)', 'Bash(npm audit)', 'Bash(npm audit --json)'])).toBe('On its own it reads and reports. It may run gh pr list, npm audit without asking; anything else that would need your approval is declined, as no one is there to ask.');
+    expect(routineMay('fresh', 'claude', ['Bash(gh pr list:*)', 'Bash(npm audit)', 'Bash(npm audit --json)'])).toBe('On its own it reads and reports. It may read pull requests on GitHub and check dependencies without asking; anything else that would need your approval is declined, as no one is there to ask.');
     expect(routineMay('fresh', 'codex', [])).toMatch(/^On its own it reads and reports\. Anything that would need your approval is declined/);
     expect(routineMay('chat', 'claude', [])).toBe('Its routine runs in its chat, where it asks you before doing more than reading.'); expect(routineMay('task', 'gemini', [])).toBe('Each run opens a new channel, which asks you before doing more than reading.');
   });

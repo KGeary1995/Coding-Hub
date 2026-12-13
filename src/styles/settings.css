@@ -26,6 +26,13 @@
 .phone-steps li::marker { color: var(--tr-fg-dim); font-weight: 600; }
 .phone-steps li.done::marker { color: var(--tr-success); }
 .phone-steps .button { margin-left: 8px; }
+/* Discord's steps (DiscordSetup.tsx): words at body weight so each step's bold start reads as its title; what to do now in
+   full, finished steps ticked and quiet, later steps dimmed. */
+.discord-steps li { font-weight: 400; }
+.discord-steps li.done { color: var(--tr-fg-dim); }
+.discord-steps li.done::marker { content: "✓  "; }
+.discord-steps li.later { color: var(--tr-fg-dim); }
+.discord-steps li.current::marker { color: var(--tr-accent); }
 .phone-guide { display: grid; gap: 8px; justify-items: start; margin-top: 8px; padding: 12px 16px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
 .phone-guide p { margin: 0; }
 .phone-guide ol { display: grid; gap: 4px; margin: 0; padding-left: 20px; list-style: decimal; }

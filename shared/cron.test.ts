@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cronOf, describeCron, type CronPick, nextCron, parseCron, pickOf, previousCron, validZone, wallToInstant, zoneOffset } from './cron';
+import { cronOf, describeCron, type CronPick, nextCron, parseCron, pickOf, previousCron, validZone, wallToInstant, zoneChoices, zoneCity, zoneLabel, zoneOffset } from './cron';
 
 const next = (text: string, zone: string, after: string) => nextCron(parseCron(text)!, zone, new Date(after))?.toISOString();
 const previous = (text: string, zone: string, at: string) => previousCron(parseCron(text)!, zone, new Date(at))?.toISOString();
@@ -87,5 +87,18 @@ describe('cron', () => {
     expect(describeCron('0 8 * * 1-5')).toBe('Weekdays at 08:00');
     expect(describeCron('0 18 * * 1,3,5')).toBe('Mon, Wed, Fri at 18:00');
     expect(describeCron('0 9-17 * * *')).toBe('Cron 0 9-17 * * *');
+  });
+});
+
+describe('time zones by name (the routine editor)', () => {
+  const winter = new Date('2026-01-15T12:00:00Z');
+  it('names a zone by its place and its offset at that time', () => {
+    expect(zoneLabel('America/Los_Angeles', winter)).toBe('Los Angeles (UTC−08:00)'); expect(zoneLabel('Asia/Kolkata', winter)).toBe('Kolkata (UTC+05:30)');
+    expect(zoneLabel('Europe/London', winter)).toBe('London (UTC)'); expect(zoneLabel('UTC', winter)).toBe('UTC'); expect(zoneCity('America/Argentina/Buenos_Aires')).toBe('Buenos Aires');
+  });
+  it('lists this computer’s zone first, the rest by offset, and keeps a saved zone Intl does not list', () => {
+    const choices = zoneChoices(['Asia/Tokyo', 'America/New_York', 'Europe/London'], 'Europe/London', 'Etc/GMT+3', winter);
+    expect(choices[0]).toEqual({ value: 'Europe/London', label: 'Your time zone: London (UTC)' });
+    expect(choices.map((zone) => zone.value)).toEqual(['Europe/London', 'America/New_York', 'Etc/GMT+3', 'Asia/Tokyo']);
   });
 });
