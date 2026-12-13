@@ -1,4 +1,10 @@
 /** Gemini is Google's Gemini CLI (`agy`), from 1.43.0. */
+/**
+ * How Gemini CLI (`agy`) is installed, as Google's own page says it (https://antigravity.google/docs/getting-started?tab=cli,
+ * checked 2026-12-13): its installer script for macOS and Linux, and for PowerShell on Windows. Accounts shows the line and
+ * opens the page (until 2026-12-13 it had neither for Gemini, and Agents' How to install led nowhere).
+ */
+export const GEMINI_INSTALL = { page: 'https://antigravity.google/docs/getting-started?tab=cli', mac: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', windows: 'irm https://antigravity.google/cli/install.ps1 | iex' } as const;
 /** `hermes`: Hermes Agent (Nous Research), a ready-made custom agent (shared/agent-catalog.ts): checked and listed only once that agent is added and turned on here. */
 export type AccountProvider = 'claude' | 'codex' | 'gemini' | 'github' | 'hermes';
 export interface ClaudeAccountProfile { id: string; name: string; createdAt: string }

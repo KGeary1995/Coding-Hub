@@ -1,16 +1,16 @@
 import { access, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
-import type { AccountConnection, AccountProvider } from '../../../shared/accounts';
+import { GEMINI_INSTALL, type AccountConnection, type AccountProvider } from '../../../shared/accounts';
 import { freshHostEnvironment, findExecutable, probeCLI, checkAuthentication, type Executable } from './discovery';
 import { HubError } from './engine-adapter';
 import { findReady } from '../agents/agents';
 import { readyAgent } from '../../../shared/agent-catalog';
-/** Gemini (agy) has none here: Trace has no install page for it that was checked. */
+/** Each CLI's install page (Gemini CLI's from 2026-12-13: Google's getting started page, checked that day). */
 export const INSTALL_GUIDES: Record<AccountProvider, string | null> = {
   claude: 'https://code.claude.com/docs/en/setup',
   codex: 'https://developers.openai.com/codex/cli/',
-  gemini: null,
+  gemini: GEMINI_INSTALL.page,
   github: 'https://cli.github.com/',
   hermes: null,
 };
