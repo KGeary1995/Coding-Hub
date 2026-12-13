@@ -128,7 +128,9 @@ input[type="file"]::file-selector-button { height: 28px; margin-right: 12px; pad
 :root input:is([type="checkbox"], [type="radio"]) { appearance: none; flex: none; display: inline-grid; place-content: center; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; border: 1px solid var(--tr-line-control); border-radius: 4px; background: var(--tr-well); vertical-align: -3px; cursor: pointer; }
 :root input[type="radio"] { border-radius: 50%; }
 :root input:is([type="checkbox"], [type="radio"]):hover:not(:disabled) { border-color: var(--tr-line-strong); }
-:root input:is([type="checkbox"], [type="radio"]):is(:checked, :indeterminate) { border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); }
+/* Indeterminate is a check box's own state: a radio matches :indeterminate while no radio of its group is chosen, and
+   took the filled look of a chosen one (every option of a question looked picked until one was, 1.72 audit). */
+:root input:is([type="checkbox"], [type="radio"]):checked, :root input[type="checkbox"]:indeterminate { border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); }
 :root input:is([type="checkbox"], [type="radio"]):disabled { cursor: not-allowed; }
 input[type="checkbox"]:checked::before { content: ""; width: 5px; height: 9px; margin-top: -2px; border: solid var(--tr-on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 input[type="checkbox"]:indeterminate::before { content: ""; width: 8px; height: 2px; background: var(--tr-on-accent); }
@@ -274,7 +276,7 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
    focus ring is the global one, and aria-selected / aria-current say it to a screen reader. */
 .ui-row:is(.selected, [aria-selected="true"], [aria-current="true"], [aria-current="page"]) { background: color-mix(in srgb, var(--tr-accent) 10%, var(--tr-raised)); box-shadow: inset 0 0 0 1px var(--tr-accent-line); color: var(--tr-fg-strong); }
 /* A selected row is lighter than any other surface, so a check box in it takes the stronger line. */
-.ui-row:is(.selected, [aria-selected="true"], [aria-current="true"], [aria-current="page"]) input:is([type="checkbox"], [type="radio"]):not(:checked, :indeterminate) { border-color: var(--tr-line-strong); }
+.ui-row:is(.selected, [aria-selected="true"], [aria-current="true"], [aria-current="page"]) input:is([type="checkbox"], [type="radio"]):not(:checked, [type="checkbox"]:indeterminate) { border-color: var(--tr-line-strong); }
 /* The row's words: a title over one line of detail, taking the spare width and shortening first. */
 .ui-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ui-row-main > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

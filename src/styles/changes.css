@@ -1,7 +1,6 @@
 /* Changes and Files (Midnight): the repository page, the review card beside the delivery card, the file browser, the
    tree, the diff, the workspace explorer and worktrees. Cards, rows, badges, banners and empty states are the shared
    parts in ui.css; what is here is only layout, the tree, the code and diff wells and the delivery stepper. */
-.tr-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* The page fills the window; its cards scroll inside. The heading is the shared page heading, with the folder as its line. */
 .app-shell .main-shell:has(> .tr-repo) { padding: 0; overflow: hidden; }

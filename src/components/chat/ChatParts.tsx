@@ -1,5 +1,5 @@
 import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, Settings2, Sparkle, Square, TerminalSquare, User, X } from 'lucide-react';
+import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, Settings2, Sparkle, Square, TerminalSquare, TriangleAlert, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
 import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, toolSummary, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState, type SubagentStep } from '../../../shared/chat';
 import type { ChatItem, ChatSuggestion, ChatThread, SubagentActivity, ToolResult } from '../../state/chat-store';
@@ -131,7 +131,7 @@ export function answeredChoices(question: ChatQuestion, answer: string): string[
  * Claude's questions (AskUserQuestion): each with its options, one or several, and Other to type an answer. Sending
  * gives Claude the answers; Skip declines, so Claude knows they were not answered.
  */
-export function Questions({ item, questions, agent, answer }: { item: Extract<ChatItem, { kind: 'permission' }>; questions: ChatQuestion[]; agent: string; answer: Answer }) {
+export function Questions({ item, questions, agent, answer, quiet = false }: { item: Extract<ChatItem, { kind: 'permission' }>; questions: ChatQuestion[]; agent: string; answer: Answer; quiet?: boolean }) {
   const watching = useContext(WatchOnly);
   // Kept by request (useDraft): the thread is drawn anew when its tile is maximised or another page opens, and the picks outlive it.
   const [draft, setDraft] = useDraft(`question:${item.id}`, { chosen: questions.map((): string[] => []), other: questions.map(() => '') }); const { chosen, other } = draft;
@@ -143,7 +143,7 @@ export function Questions({ item, questions, agent, answer }: { item: Extract<Ch
   // Once answered: what was chosen, as the thread has it (from any window), or this window's own picks from a Trace that does not send them.
   const given = item.answer === 'allowed' ? questions.map((question, index) => item.answers ? item.answers[question.question] ?? '' : answers[index]) : null;
   const ticked = (index: number) => given && !chosen[index].length ? answeredChoices(questions[index], given[index]) : chosen[index];
-  return <div className={`chat-permission chat-questions ${item.answer ?? 'open'}`} role={item.answer ? undefined : 'alert'}>
+  return <div className={`chat-permission chat-questions ${item.answer ?? 'open'}`} role={item.answer || quiet ? undefined : 'alert'}>
     <p><strong>{agent} asks you {questions.length > 1 ? `${questions.length} questions` : 'a question'}</strong></p>
     {questions.map((question, index) => { const many = question.multiSelect; const name = `${item.id}-${index}`; return <fieldset key={index} className="chat-question" disabled={Boolean(item.answer) || Boolean(watching)}>
       <legend>{question.header && <span className="chat-question-header">{question.header}</span>}{question.question}</legend>
@@ -164,14 +164,18 @@ export function Questions({ item, questions, agent, answer }: { item: Extract<Ch
 /** `engine`: the seat's agent. A seat's name says it only by default (a seat may be named Reviewer, or Codex 2). */
 /** A thread shown where its requests may not be answered (a watch-only phone): the line said instead of the answer buttons. */
 export const WatchOnly = createContext<string | null>(null);
-export function Permission({ item, agent, engine, answer }: { item: Extract<ChatItem, { kind: 'permission' }>; agent: string; engine?: SeatEngine; answer: Answer }) {
+/**
+ * `quiet`: the request is already announced as an alert by the channel's tile (its strip under the header, for the tile's
+ * own agent), so the card is not a second one; a hidden seat's request, which no tile announces, and the phone's stay alerts.
+ */
+export function Permission({ item, agent, engine, answer, quiet = false }: { item: Extract<ChatItem, { kind: 'permission' }>; agent: string; engine?: SeatEngine; answer: Answer; quiet?: boolean }) {
   const watching = useContext(WatchOnly);
   const questions = askedQuestions(item.toolName, item.input);
-  if (questions) return <Questions item={item} questions={questions} agent={agent} answer={answer} />;
+  if (questions) return <Questions item={item} questions={questions} agent={agent} answer={answer} quiet={quiet} />;
   const summary = toolSummary(item.toolName, item.input);
   // An edit is approved seeing what it changes, not only the file's name (the streams pass the tool's input).
   const changes = toolChanges(item.input && typeof item.input === 'object' ? item.input : {});
-  return <div className={`chat-permission ${item.answer ?? 'open'}`} role={item.answer ? undefined : 'alert'}>
+  return <div className={`chat-permission ${item.answer ?? 'open'}`} role={item.answer || quiet ? undefined : 'alert'}>
     <p><strong>{agent} wants to use {item.toolName}</strong>{item.description && item.description !== summary ? ` · ${item.description}` : ''}</p>
     {summary && <pre>{summary}</pre>}
     {changes && <div className="chat-permission-changes">{changes}</div>}
@@ -206,14 +210,15 @@ const PHASE = (many: boolean): Record<RoundTableState['phase'], string> => ({ jo
 export interface ItemProps { item: ChatItem; results: Record<string, ToolResult>; agents?: ChatThread['agents']; agent: string; engine?: SeatEngine; author?: SeatEngine | 'planner'; answer: (requestId: string) => Answer; view: (url: string) => void; role?: string;
   /** A second seat of the same colour at a table: its lighter shade (seat-view.ts withShades). */ shade?: boolean;
   /** The person's answers to this message's tool calls (requestLinks), as lines of "block id<TAB>allowed|denied<TAB>the request's description": a string, so sameItem compares it by value. */ decided?: string;
-  /** This message's question calls that have their question card in the thread (requestLinks `carded`), as lines of block ids: only those are left to the card. */ carded?: string }
+  /** This message's question calls that have their question card in the thread (requestLinks `carded`), as lines of block ids: only those are left to the card. */ carded?: string;
+  /** A request the channel's tile already announces (Permission `quiet`). */ quiet?: boolean }
 /**
  * Whether a message would draw the same: the store keeps a settled item's object while another streams, and the tool
  * results that matter are its own tool calls'. So a streamed piece, a keystroke in the message box or another channel's
  * change draws again only the message it touches, not every message's Markdown.
  */
 export function sameItem(before: ItemProps, after: ItemProps) {
-  if (before.item !== after.item || before.agent !== after.agent || before.engine !== after.engine || before.author !== after.author || before.role !== after.role || before.answer !== after.answer || before.view !== after.view || before.shade !== after.shade || before.decided !== after.decided || before.carded !== after.carded) return false;
+  if (before.item !== after.item || before.agent !== after.agent || before.engine !== after.engine || before.author !== after.author || before.role !== after.role || before.answer !== after.answer || before.view !== after.view || before.shade !== after.shade || before.decided !== after.decided || before.carded !== after.carded || before.quiet !== after.quiet) return false;
   const item = after.item;
   return (before.results === after.results && before.agents === after.agents) || item.kind !== 'assistant' || item.blocks.every((block) => block.type !== 'tool' || (before.results[block.id] === after.results[block.id] && before.agents?.[block.id] === after.agents?.[block.id]));
 }
@@ -290,11 +295,19 @@ export function requestLinks(items: readonly ChatItem[]): { hidden: Set<string>;
   });
   return { hidden, decided, carded };
 }
-/** A table's messages, each labelled with its seat's name and what it does there; the person's own say You. */
-export function ThreadItems({ entries, table, answerFor, view }: { entries: ThreadEntry[]; table: boolean; answerFor: (seatId: string) => ItemProps['answer']; view: (url: string) => void }) {
-  const links = new Map<ChatThread, ReturnType<typeof requestLinks>>(); const linksOf = (thread: ChatThread) => { let found = links.get(thread); if (!found) { found = requestLinks(thread.items); links.set(thread, found); } return found; };
-  return <>{entries.map(({ item, seat, thread }) => { const { hidden, decided, carded } = linksOf(thread); if (hidden.has(item.id)) return null;
-    return <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agents={thread.agents} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} shade={table && seat.shade ? true : undefined} role={table ? seat.role : undefined} decided={decided.get(item.id)} carded={carded.get(item.id)} answer={answerFor(seat.id)} view={view} />; })}</>;
+const LINKS = new WeakMap<readonly ChatItem[], ReturnType<typeof requestLinks>>();
+/**
+ * requestLinks, worked out once for each version of a thread's items (the store keeps the array while nothing in it
+ * changed): before, every draw of the chat (each keystroke in the message box) worked it out again for every seat.
+ */
+export function threadLinks(items: readonly ChatItem[]) { let found = LINKS.get(items); if (!found) { found = requestLinks(items); LINKS.set(items, found); } return found; }
+/**
+ * A table's messages, each labelled with its seat's name and what it does there; the person's own say You.
+ * `tileAnnounces`: the desktop, where the tile announces its own agent's requests (Permission `quiet`).
+ */
+export function ThreadItems({ entries, table, answerFor, view, tileAnnounces = false }: { entries: ThreadEntry[]; table: boolean; answerFor: (seatId: string) => ItemProps['answer']; view: (url: string) => void; tileAnnounces?: boolean }) {
+  return <>{entries.map(({ item, seat, thread }) => { const { hidden, decided, carded } = threadLinks(thread.items); if (hidden.has(item.id)) return null;
+    return <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agents={thread.agents} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} shade={table && seat.shade ? true : undefined} role={table ? seat.role : undefined} decided={decided.get(item.id)} carded={carded.get(item.id)} quiet={tileAnnounces && seat.lead ? true : undefined} answer={answerFor(seat.id)} view={view} />; })}</>;
 }
 /**
  * Whether a chat should keep following new content after a scroll: not once the person scrolled up, however little
@@ -307,6 +320,28 @@ export function followsBottom(element: HTMLElement, lastTop: { current: number }
   const below = element.scrollHeight - element.scrollTop - element.clientHeight;
   const up = element.scrollTop < lastTop.current - 1 && below > 1; lastTop.current = element.scrollTop;
   return !up && below < 40;
+}
+/**
+ * Follows the newest message when the thread changes size (the window resized, a tile maximised or the grid restored)
+ * while the person is at the bottom. The thread's layout effect follows only new content, so a narrower thread was left
+ * short of its end, with no Latest to say so (1.72 audit). Returns what stops it.
+ */
+export function followOnResize(element: { scrollTop: number; scrollHeight: number }, pinned: { current: boolean }, Observer: new (callback: () => void) => { observe: (target: never) => void; disconnect: () => void }) {
+  const observer = new Observer(() => { if (pinned.current) element.scrollTop = element.scrollHeight; }); observer.observe(element as never);
+  return () => observer.disconnect();
+}
+/**
+ * After an answer or a closed question takes away the control that had the focus, the focus goes to `target` (the message
+ * box, the button that asked) rather than to the page, where a keyboard user had to start again (1.72 audit). Only when
+ * nothing else took it meanwhile: the focus is on the page itself, or on an element no longer in it.
+ */
+export function refocus(doc: { activeElement: { isConnected?: boolean } | null; body: unknown }, target: { focus: () => void } | null | undefined) {
+  const active = doc.activeElement; if (!target || (active && active !== doc.body && active.isConnected !== false)) return false;
+  target.focus(); return true;
+}
+/** An empty conversation's words: a chat names its agent, a Round Table everyone at it (`table`; it said "Ask Claude" at a table of two agents). */
+export function emptyThread(agent: string, running: boolean, table: string | null) {
+  return running ? { title: 'No messages yet', line: `Ask ${table ?? agent} about this project. Paste or drop screenshots to include them.` } : { title: `${agent} is not running`, line: `Start the channel to chat with ${agent} in this folder.` };
 }
 /** What a working seat is doing now, as a person says it: its latest tool call still waiting for a result ("Running npm test"), else null (it is writing). */
 export function currentStep(thread: ChatThread): string | null {
@@ -388,9 +423,10 @@ function MarkedText({ text }: { text: string }) {
 
 /** One message, approval or notice in a thread; `author` labels it in a Round Table. */
 /** At a Round Table: `role` labels an agent's messages (driver or reviewer), and the person's messages say You. */
-export const Item = memo(function Item({ item, results, agents, agent, engine, author, answer, view, role, shade, decided, carded }: ItemProps) {
+export const Item = memo(function Item({ item, results, agents, agent, engine, author, answer, view, role, shade, decided, carded, quiet }: ItemProps) {
+  // In a chat of its own nothing names who wrote a message (only its side of the thread says it): a screen reader is told (1.72 audit).
   if (item.kind === 'user') return <div className={`chat-message user ${author ? 'table-you' : ''}`}>
-    {author && <p className="chat-author"><SeatAvatar seat="you" />You</p>}
+    {author ? <p className="chat-author"><SeatAvatar seat="you" />You</p> : <span className="tr-visually-hidden">You said:</span>}
     {item.images.length > 0 && <div className="chat-images">{item.images.map((url, index) => <button key={index} className="chat-image" aria-label={`Enlarge image ${index + 1}`} onClick={() => view(url)}><img src={url} alt="" /></button>)}</div>}
     {item.text && <p className="chat-user-text">{item.text}</p>}
   </div>;
@@ -403,7 +439,7 @@ export const Item = memo(function Item({ item, results, agents, agent, engine, a
   const drawn = item.blocks.some((block) => block.type === 'text' ? Boolean(block.text.trim()) : block.type === 'thinking' || (block.type === 'tool' && !(askedQuestions(block.name, block.input) && cards.has(block.id))));
   if (!drawn && !item.streaming) return null;
   return <div className={`chat-message assistant ${author ? `table-${author}${shade ? ' shade' : ''}` : ''}`}>
-    {author && <p className="chat-author"><SeatAvatar seat={author} shade={shade} />{agent}{role ? ` · ${roleLabel(role)}` : ''}</p>}
+    {author ? <p className="chat-author"><SeatAvatar seat={author} shade={shade} />{agent}{role ? ` · ${roleLabel(role)}` : ''}</p> : <span className="tr-visually-hidden">{agent} said:</span>}
     {item.blocks.map((block, index) => block.type === 'text' ? (index === marked ? <MarkedText key={index} text={block.text} /> : <Markdown key={index} text={block.text} />)
       : block.type === 'thinking' ? <details key={index} className="chat-thinking"><summary>Thinking</summary><p>{block.text}</p></details>
         // Only tool calls are drawn as cards: a kind of block this version does not know (a newer linked computer's) is left out.
@@ -414,7 +450,7 @@ export const Item = memo(function Item({ item, results, agents, agent, engine, a
     {item.streaming && <><div className="chat-streaming" aria-hidden="true"><Markdown text={item.streaming} /></div><span className="tr-visually-hidden">Writing a reply…</span></>}
   </div>; }
   // Resolved at the click, so the handler (steady, see useSteady) uses the run current then, not at this draw.
-  if (item.kind === 'permission') return <Permission item={item} agent={agent} engine={engine} answer={(allow, allowEdits, answers) => answer(item.id)(allow, allowEdits, answers)} />;
+  if (item.kind === 'permission') return <Permission item={item} agent={agent} engine={engine} quiet={quiet} answer={(allow, allowEdits, answers) => answer(item.id)(allow, allowEdits, answers)} />;
   return <p className={`chat-notice ${item.error ? 'error' : ''}`}>{author ? `${agent}: ` : ''}{item.text}</p>;
 }, sameItem);
 
@@ -474,7 +510,7 @@ export function TableBar({ leadEngine, table, busy, onRequest, seats: given, sho
       {!many && swap && <button className="quiet-button small" title={`Let ${swap.name} edit files and make ${driver.name} the reviewer`} onClick={() => run({ action: 'table-driver', driver: swap.engine, ...(table.seats && swap.id ? { seat: swap.id } : {}) })}><ArrowLeftRight size={13} /><span className="table-swap">Swap</span></button>}
       {many && <label className="table-rounds" title="The agent that edits files; the others review and stay read-only"><span className="table-label">Edits files</span><select aria-label="Agent that edits files" value={driver.id} onChange={(event) => { const next = seats.find((seat) => seat.id === event.target.value); if (next) run({ action: 'table-driver', driver: next.engine, seat: next.id }); }}>{seats.map((seat) => <option key={seat.id} value={seat.id}>{seat.name}</option>)}</select></label>}
       <label className="table-rounds" title={`Rounds: how many times each agent replies to the ${many ? 'others' : 'other'}`}><span className="table-label">Rounds</span><select value={table.rounds} onChange={(event) => run({ action: 'table-rounds', rounds: Number(event.target.value) })}>{[0, 1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
-      {onSeats && <button className="quiet-button small" disabled={busy} title={busy ? 'Seats can be changed when the Round Table is not working' : 'Add or remove agents, and change their names, instructions and models'} onClick={onSeats}><Settings2 size={13} /><span className="table-label">Seats</span></button>}</span>
+      {onSeats && <button className="quiet-button small table-seats-button" disabled={busy} title={busy ? 'Seats can be changed when the Round Table is not working' : 'Add or remove agents, and change their names, instructions and models'} onClick={onSeats}><Settings2 size={13} /><span className="table-label">Seats</span></button>}</span>
     <span className="table-group table-end">
       {busy && <button className="button danger small chain-act" title={`Stop ${stopAll} agents and the discussion (Esc in the empty message box)`} onClick={() => run({ action: 'table-stop' })}><Square size={12} /><span className="table-label">Stop {stopAll}</span></button>}
       {onShow && hidden.length > 0 && <SeatShow lead={seats.find((seat) => seat.lead)?.name ?? driver.name} seats={hidden} showing={showing} onShow={onShow} />}
@@ -503,10 +539,20 @@ export function SeatShow({ lead, seats, showing, onShow }: { lead: string; seats
 export const closeWords = (others: readonly string[]) => `Close the Round Table and stop ${others.length ? joinNames(others) : 'its other agents'}`;
 /** Close: it stops every other seat, so it asks first, in place (ConfirmStep); Keep has the focus. */
 export function CloseTable({ others, onClose, className = '' }: { others: readonly string[]; onClose: () => void; className?: string }) {
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(false); const button = useRef<HTMLButtonElement>(null); const back = useRef(false);
   const stops = closeWords(others);
-  return asking ? <span className={`table-close-ask ${className}`}><ConfirmStep question={`${stops}?`} action="Close table" onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); onClose(); }} /></span>
-    : <button className={`quiet-button small ${className}`} aria-label="Close the Round Table" title={stops} onClick={() => setAsking(true)}><X size={13} /></button>;
+  // Keep (or Escape) puts the question away and the focus back on Close: it went to the page with Keep (1.72 audit).
+  useLayoutEffect(() => { if (!asking && back.current) { back.current = false; refocus(document, button.current); } }, [asking]);
+  return asking ? <span className={`table-close-ask ${className}`}><ConfirmStep question={`${stops}?`} action="Close table" onCancel={() => { back.current = true; setAsking(false); }} onConfirm={() => { setAsking(false); onClose(); }} /></span>
+    : <button ref={button} className={`quiet-button small ${className}`} aria-label="Close the Round Table" title={stops} onClick={() => setAsking(true)}><X size={13} /></button>;
+}
+/**
+ * Full access asks once more, above the message box. It is announced as an alert dialog, so the focus goes into it (Cancel,
+ * the safe answer) and Escape cancels; before, the focus stayed behind and Escape did nothing (1.72 audit).
+ */
+export function FullAccessConfirm({ text, onConfirm, onCancel }: { text: ReactNode; onConfirm: () => void; onCancel: () => void }) {
+  return <div className="ui-banner warning chat-confirm" role="alertdialog" aria-label="Turn on Full access?" onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onCancel(); } }}><TriangleAlert aria-hidden="true" /><div><p><strong>Turn on Full access?</strong> {text}</p>
+    <div className="ui-actions"><button className="button danger solid small" onClick={onConfirm}>Turn on Full access</button><button className="button secondary small" autoFocus onClick={onCancel}>Cancel</button></div></div></div>;
 }
 
 const STATUS_LABEL: Record<Finding['status'], string> = { open: 'Open', fixed: 'Fixed, not checked', declined: 'Declined, not checked', verified: 'Verified' };
@@ -599,7 +645,7 @@ export function ChainBar({ table, busy, plannerName, builderName, onRequest, det
     {/* Its settings and views as one group, so a narrow bar wraps them together and Close keeps to the right edge. */}
     <span className="table-group chain-tools">
   {!full && reviewers.length > 0 && !detached && <label className="table-rounds" title="Review rounds: how many times the reviewers review and the builder fixes, before the final review"><span className="table-label">Review rounds</span><select aria-label="Review rounds" disabled={busy} value={table.rounds} onChange={(event) => onRequest({ action: 'table-rounds', rounds: Number(event.target.value) })}>{[1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count}</option>)}</select></label>}
-  {onSeats && <button className="quiet-button small" disabled={busy} title={busy ? 'Seats can be changed when the Round Table is not working' : 'Add or remove agents, and change their names, duties, instructions and models'} onClick={onSeats}><Settings2 size={13} /><span className="table-label">Seats</span></button>}
+  {onSeats && <button className="quiet-button small table-seats-button" disabled={busy} title={busy ? 'Seats can be changed when the Round Table is not working' : 'Add or remove agents, and change their names, duties, instructions and models'} onClick={onSeats}><Settings2 size={13} /><span className="table-label">Seats</span></button>}
   {show && show.seats.length > 0 && <SeatShow lead={builderLabel} seats={show.seats} showing={show.showing} onShow={show.onShow} />}
   <HelpTip label="About a hierarchy Round Table" text="The planner writes a plan and you approve it; the builder makes the changes, the reviewers check them, then a final review. The steps above light up as the work goes." /></span>
     <CloseTable className="chain-act chain-close" others={full ? ['its planner and reviewer'] : sitting.filter((view) => !view.duties.includes('build')).map((view) => view.name)} onClose={() => onRequest({ action: 'table-close' })} />

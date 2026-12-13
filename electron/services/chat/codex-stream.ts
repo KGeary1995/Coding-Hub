@@ -42,6 +42,8 @@ export class CodexStream implements ChatStream {
   private failed: string | null = null;
   /** Stop was pressed before Codex named the turn; it is interrupted as soon as it has an id. */
   private interruptWanted = false;
+  /** Stop was pressed during this turn: its end, interrupted, says Stopped. */
+  private stopAsked = false;
   /** A turn of Trace's is under way: from turn/start (or a compaction) until it ends. */
   private turning = false;
   /**
@@ -155,7 +157,10 @@ export class CodexStream implements ChatStream {
   }
   /** A turn ended. With a message it did not take in, the reply goes on with that message (after Stop or an error too, and the thread says so). */
   private end(isError: boolean, error: string | null) {
-    if (!this.steered.size) { this.emit({ type: 'done', isError, error }); return; }
+    // A turn the person's Stop interrupted says Stopped, as every chat stream does (the thread says it plainly, not as an
+    // error); one Codex interrupted itself (after a declined request) keeps its own word.
+    const stopped = this.stopAsked && error === 'Interrupted.'; this.stopAsked = false;
+    if (!this.steered.size) { this.emit({ type: 'done', isError, error: stopped ? 'Stopped.' : error }); return; }
     for (const message of this.steered.values()) if (message.state === 'joined') message.state = 'waiting';
     if (isError) this.emit({ type: 'notice', text: `${error === 'Interrupted.' ? 'Stopped.' : error} Codex goes on with the message you sent since.` });
     this.next();
@@ -178,6 +183,7 @@ export class CodexStream implements ChatStream {
     return true;
   }
   interrupt() {
+    this.stopAsked = true;
     if (this.threadId && this.turnId) this.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }, () => {});
     else if (this.threadId) this.interruptWanted = true;
     // Still opening the conversation: the waiting message is dropped and its turn ends here, so Stop is never left waiting.

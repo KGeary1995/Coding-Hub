@@ -133,7 +133,10 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table', exact: true }).click();
     panel = page.locator('dialog.table-setup'); await panel.waitFor();
     assert.equal(await panel.locator('optgroup[label="Yours"]').count(), 0, 'no saved table yet');
-    await panel.getByRole('button', { name: 'Add seat', exact: true }).click(); await panel.getByLabel('Name for a saved table', { exact: true }).fill('Smoke trio');
+    await panel.getByRole('button', { name: 'Add seat', exact: true }).click();
+    // Saving is folded until wanted (1.72 audit): closed on a built-in table, opened by its summary.
+    assert.equal(await panel.locator('details.table-setup-presets').evaluate((element) => element.open), false, 'Save as a preset is folded on a built-in table');
+    await panel.locator('details.table-setup-presets > summary').click(); await panel.getByLabel('Name for a saved table', { exact: true }).fill('Smoke trio');
     await panel.getByRole('button', { name: 'Save as preset', exact: true }).click(); await panel.getByRole('status').filter({ hasText: 'Saved as one of your tables.' }).waitFor();
     await panel.getByRole('button', { name: 'Close', exact: true }).click(); await panel.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table', exact: true }).click();

@@ -193,7 +193,12 @@ describe('Claude chat protocol', () => {
         echo(send('next')); result(); expect(dones()).toBe(2); expect(events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
         // A Stop Claude answers ends once, with its own result; Stop with nothing owed starts no wait.
         echo(send('again')); stream.interrupt(); push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '' }); expect(dones()).toBe(3);
-        stream.interrupt(); vi.advanceTimersByTime(60000); expect(dones()).toBe(3); expect(vi.getTimerCount()).toBe(0);
+        // Its end says Stopped, as the watch does, not the CLI's own words for it (1.72 audit: they read as an error).
+        expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
+        echo(send('once more')); stream.interrupt(); push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted by the person.' }); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
+        // A turn that ends in an error with no Stop keeps the CLI's words.
+        echo(send('last')); push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'The API returned 529.' }); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'The API returned 529.' });
+        stream.interrupt(); vi.advanceTimersByTime(60000); expect(dones()).toBe(5); expect(vi.getTimerCount()).toBe(0);
       } finally { vi.useRealTimers(); }
     });
     it('does not end at Stop a turn under way while it still answers: the message waiting is answered next', () => {
