@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type FocusEvent as ReactFocusEvent } from 'react';
-import { Bell, BookOpen, Bot, Check, ChevronDown, CircleUserRound, Database, Info, ListChecks, MessagesSquare, Plug, Power, RefreshCw, Search, Smartphone, Type, Zap, type LucideIcon } from 'lucide-react';
+import { Bell, BookOpen, Bot, Check, ChevronDown, CircleUserRound, Database, Info, ListChecks, MessagesSquare, Plug, Power, RefreshCw, Search, Smartphone, TriangleAlert, Type, Zap, type LucideIcon } from 'lucide-react';
 import { BUILT_IN_ENGINES, ENGINE_TITLE } from '../../../shared/engine-use';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { useAdvanced } from '../../state/simple-mode';
 import { useAgentStore } from '../../state/agent-store';
-import { findSettings, forgetChange, openSettings, settingsPlace, SETTINGS_GROUPS, SETTINGS_SECTIONS, useSettingChanges, useSettingsSection, type SettingsSectionId } from '../../state/settings-section';
+import { answerLeaving, findSettings, forgetChange, openSettings, settingsPlace, SETTINGS_GROUPS, SETTINGS_SECTIONS, useSettingChanges, useSettingsDraft, useSettingsSection, type SettingChange, type SettingsSectionId } from '../../state/settings-section';
 import { refreshAccountStatus, useAccountStatus } from './AgentsSection';
 import { SectionContent } from './Sections';
 import { findTools, useToolSearch } from '../../state/tool-search';
@@ -15,6 +15,22 @@ const ICONS: Record<SettingsSectionId, LucideIcon> = { agents: Bot, accounts: Ci
 const sectionOf = (id: SettingsSectionId) => SETTINGS_SECTIONS.find((item) => item.id === id)!;
 /** What the panel beside the section says: the section, or the setting pointed at or focused. */
 type About = { label: string; help: string; applies: string } | null;
+/**
+ * What the panel says about saving in a section, where that is not only settings that save themselves (until 2026-12-12
+ * every section said "Every setting here saves as soon as you change it", Shared rules' Save and apply included).
+ */
+export function savingNote(section: SettingsSectionId, page: string | null, advanced: boolean): string {
+  if (section === 'memory' && page === 'notes') return 'Decisions, open items and handoffs are kept when you press Pin, Add or Save handoff.';
+  if (section === 'memory' && advanced) return 'Switches save at once. Shared rules are a draft until you press Save and apply; leaving them unsaved asks first.';
+  if (section === 'agents' && page?.startsWith('agent:')) return 'Its switch saves at once. What every agent may do is changed once, in the Agents section.';
+  if (section === 'agents') return 'Switches save at once. Adding an agent takes its own steps, in Add an agent.';
+  if (section === 'accounts') return 'Signing in runs each CLI’s own sign-in here. A Claude profile is added with Add Claude profile.';
+  if (section === 'devices') return 'Switches and the Drive folder save at once. A phone or a computer is linked with a code.';
+  if (section === 'tools' || section === 'extend') return 'Each item is added, changed or removed with its own buttons.';
+  if (section === 'discord') return 'Each step is kept when you press its button.';
+  if (section === 'about' || section === 'data') return 'These are actions more than settings: each runs when you press it.';
+  return 'Every setting here saves as soon as you change it and says Saved beside itself.';
+}
 
 /**
  * Settings (1.65, the owner's choice of option A+B in docs/design/proposals-settings-2026-12): every setting, Agent
@@ -74,6 +90,12 @@ export function SettingsArea() {
   const point = (event: ReactMouseEvent | ReactFocusEvent) => { const row = (event.target as HTMLElement).closest<HTMLElement>('[data-setting]'); if (!row) return; const help = row.dataset.help || row.querySelector('.tr-setting-hint')?.textContent || ''; setAbout({ label: row.dataset.setting!, help, applies: row.dataset.applies ?? 'At once' }); };
   const agentName = shownPage?.startsWith('agent:') ? (BUILT_IN_ENGINES as readonly string[]).includes(shownPage.slice(6)) ? ENGINE_TITLE[shownPage.slice(6) as 'claude'] : agents.find((item) => item.id === shownPage.slice(6))?.look.name ?? 'Agent' : null;
   const Icon = ICONS[shown];
+  const draft = useSettingsDraft((state) => state.draft); const leaving = useSettingsDraft((state) => state.leaving); const [listOpen, setListOpen] = useState(false);
+  const keep = useRef<HTMLButtonElement>(null); useEffect(() => { if (leaving) keep.current?.focus(); }, [leaving]);
+  useEffect(() => { if (!changes.length) setListOpen(false); }, [changes.length]);
+  const undo = (change: SettingChange) => { setUndoError(''); void change.undo().then(() => forgetChange(change.id), (e: Error) => setUndoError(e.message)); };
+  const changeList = changes.length ? <ul className="tr-change-list">{changes.map((change) => <li key={change.id}><span><b>{change.label}</b> · {change.value}</span><button type="button" className="quiet-button small" aria-label={`Undo ${change.label}`} onClick={() => undo(change)}>Undo</button></li>)}</ul>
+    : <p className="ui-hint">Nothing yet. Every change saves at once; you can undo it here.</p>;
   const searchBox = <div className="tr-settings-find"><div className="help-search"><Search aria-hidden="true" /><input type="search" aria-label="Find a setting" placeholder="Find a setting" value={query} onChange={(e) => setQuery(e.target.value)}
     onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery(''); } else if (e.key === 'Enter') { e.preventDefault(); body.current?.querySelector('.tr-hit')?.querySelector<HTMLElement>('button, input, select, textarea, summary')?.focus(); } }} /></div>
     <p className="tr-settings-found" aria-live="polite">{searching ? found.length ? `${found.length} ${found.length === 1 ? 'setting' : 'settings'} in ${counts.size} ${counts.size === 1 ? 'section' : 'sections'}` : 'No setting found' : ''}
@@ -87,7 +109,8 @@ export function SettingsArea() {
         {SETTINGS_GROUPS.map((group) => { const items = SETTINGS_SECTIONS.filter((item) => item.group === group && (!searching || counts.has(item.id))); if (!items.length) return null;
           return <div key={group} className="tr-settings-group"><p id={`settings-group-${group}`}>{group}</p><ul aria-labelledby={`settings-group-${group}`}>{items.map((item) => { const ItemIcon = ICONS[item.id]; const status = item.id === 'accounts' && accounts ? `${signedIn} of ${accounts.length} signed in` : undefined;
             return <li key={item.id}><button type="button" className="tr-settings-link" aria-current={item.id === shown ? 'page' : undefined} title={status} onClick={() => go(item.id)}><span className="tr-settings-mark"><ItemIcon aria-hidden="true" />{status && <span className={`tr-settings-dot ${accountsOk ? 'success' : 'warning'}`} aria-hidden="true" />}</span><span className="tr-settings-name">{item.title}</span>{status && <span className="tr-sr">, {status}</span>}{searching && <span className="ui-count accent">{counts.get(item.id)}</span>}</button></li>; })}</ul></div>; })}
-        <footer>{version && <span>Trace {version}</span>}{dataPath && <code title={dataPath}>{dataPath}</code>}</footer>
+        {/* Where Trace keeps its data is the technical layer (Backup and data says it too): with advanced tools. */}
+        <footer>{version && <span>Trace {version}</span>}{advanced && dataPath && <code title={dataPath}>{dataPath}</code>}</footer>
       </nav>
       <div className="tr-settings-body" ref={body}>
         <div className="tr-settings-page">
@@ -99,13 +122,25 @@ export function SettingsArea() {
             <div className={`tr-settings-section${page?.startsWith('agent:') ? ' agent-page' : ''}`} hidden={away}><div className="tr-settings-cards"><SectionContent key={`${section}:${page ?? ''}`} section={section} page={page} asked={view === 'rules' || view === 'connectors' ? view : null} /></div></div>
             {away && found.length > 0 && <div className="tr-settings-section"><div className="tr-settings-cards"><SectionContent key={`found:${shown}`} section={shown} page={null} /></div></div>}
           </div>
+          {/* From 1600 px of Settings: the setting pointed at or focused, what saving means here, and the changes with Undo.
+              Narrower, the changes are a chip in the dock under the section (styles/settings.css). */}
           <aside className="tr-settings-aside" aria-label="About this setting">
             <article className="ui-card">{about ? <><p className="tr-aside-title"><Info aria-hidden="true" />About this setting</p><h3>{about.label}</h3><span className="ui-badge accent">{about.applies}</span>{about.help && <p>{about.help}</p>}</>
-              : <><p className="tr-aside-title"><Info aria-hidden="true" />About this {agentName ? 'agent' : 'section'}</p><h3>{agentName ?? current.title}</h3><p>{agentName ? 'Its account, what it is doing now, and what it may do. Settings every agent shares are changed once, in the Agents section.' : current.about}</p><p>Every setting here saves as soon as you change it and says Saved beside itself. One that needs Trace to restart says so.</p><p>Point at a setting, or move to it with Tab, to read more about it here.</p></>}</article>
-            <article className="ui-card"><p className="tr-aside-title"><Check aria-hidden="true" />Changed while Trace is open</p>
-              {changes.length ? <ul className="tr-change-list">{changes.map((change) => <li key={change.id}><span><b>{change.label}</b> · {change.value}</span><button type="button" className="quiet-button small" aria-label={`Undo ${change.label}`} onClick={() => { setUndoError(''); void change.undo().then(() => forgetChange(change.id), (e: Error) => setUndoError(e.message)); }}>Undo</button></li>)}</ul>
-                : <p className="ui-hint">Nothing yet. Every change saves at once; you can undo it here.</p>}{undoError && <p className="error-message" role="alert">{undoError}</p>}</article>
+              : <><p className="tr-aside-title"><Info aria-hidden="true" />About this {agentName ? 'agent' : 'section'}</p><h3>{agentName ?? current.title}</h3><p>{savingNote(shown, shownPage, advanced)}</p><p className="ui-hint">Point at a setting, or move to it with Tab, to read more about it here.</p></>}</article>
+            <article className="ui-card"><p className="tr-aside-title"><Check aria-hidden="true" />Changed while Trace is open</p>{changeList}{undoError && <p className="error-message" role="alert">{undoError}</p>}</article>
           </aside>
+        </div>
+        {/* The dock stays at the foot of the section as it scrolls: unsaved work (Shared rules' draft) with Save and Discard,
+            the question asked before leaving it, and, without the panel, the changes as a chip with Undo. */}
+        <div className="tr-settings-dock">
+          {draft && leaving ? <div className="tr-dock-bar" role="alertdialog" aria-labelledby="settings-leaving"><TriangleAlert aria-hidden="true" /><span id="settings-leaving"><b>{draft.name}</b> has changes that are not saved. Leave without saving them?</span><span className="tr-dock-actions"><button type="button" className="button danger small" onClick={() => answerLeaving(true)}>Leave without saving</button><button ref={keep} type="button" className="button secondary small" onClick={() => answerLeaving(false)}>Keep editing</button></span></div>
+            : draft && <div className="tr-dock-bar" role="group" aria-label="Unsaved changes"><span className="ui-badge dot warning">Unsaved changes</span><span><b>{draft.name}</b></span><span className="tr-dock-actions"><button type="button" className="button primary small" disabled={draft.busy} onClick={() => void draft.save()}>{draft.saveLabel}</button><button type="button" className="button secondary small" disabled={draft.busy} onClick={draft.discard}>Discard</button></span></div>}
+          {changes.length > 0 && <div className="tr-dock-changes">
+            {listOpen && <div className="tr-dock-list" id="settings-change-list"><p className="tr-aside-title"><Check aria-hidden="true" />Changed while Trace is open</p>{changeList}</div>}
+            <button type="button" className="quiet-button small" aria-expanded={listOpen} aria-controls="settings-change-list" onClick={() => setListOpen(!listOpen)}>Changes ({changes.length})</button><span aria-hidden="true">·</span>
+            <button type="button" className="quiet-button small" aria-label={`Undo ${changes[0].label}`} title={`Undo ${changes[0].label}: ${changes[0].value}`} onClick={() => undo(changes[0])}>Undo</button>
+            {undoError && <p className="error-message" role="alert">{undoError}</p>}
+          </div>}
         </div>
       </div>
     </div>

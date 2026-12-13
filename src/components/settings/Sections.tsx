@@ -68,12 +68,14 @@ function DevicesSection() {
   // The folder first, then the sync that uses it (until 1.65 the form saved both at once): the switch waits for a folder.
   const driveDirectory = useHubStore((state) => state.preferences.driveDirectory.trim()); const syncing = useHubStore((state) => Boolean(state.preferences.syncDevices));
   return <>
-    <PhoneAccessCard /><OtherComputersCard /><DeviceSyncCard key={syncKey} />
+    <PhoneAccessCard /><OtherComputersCard />
     <SettingsCard title="Google Drive folder" icon={Cloud} caption="Settings, rules, templates, custom agents and usage follow you through this folder. Running channels and recorded output stay on each computer.">
       <PrefFolder field="driveDirectory" label="Local Drive folder" hint="Trace mirrors handoff notes into a subfolder; Drive for desktop uploads them." placeholder={MAC ? '/Users/you/Library/CloudStorage/GoogleDrive-you/My Drive/Coding Hub' : 'G:\\My Drive\\Coding Hub'} />
       <PrefSwitch field="syncDevices" on={(value) => Boolean(value)} disabled={!driveDirectory && !syncing} label="Sync settings, rules, templates and usage between computers" hint={driveDirectory ? 'Uses this Drive folder. Turn it on with the same folder on each computer.' : 'Choose the Local Drive folder above first.'} />
       {advanced && <FieldRow advanced label="Drive folder ID" hint="For reference only." wide mono value={folderId} commit={(text) => /^[A-Za-z0-9_-]{1,200}$/.test(text.trim()) ? { value: text.trim() } : { error: 'Use the ID in the folder’s Drive address: letters, digits, - and _.' }} onSave={(next) => savePreferences({ folderId: next as string }, 'Drive folder ID', String(next) || 'None')} />}
     </SettingsCard>
+    {/* Its state, the other computers and any conflict, once sync is on: the switch is in the Google Drive folder card. */}
+    <DeviceSyncCard key={syncKey} />
   </>;
 }
 
