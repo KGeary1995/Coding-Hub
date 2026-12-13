@@ -530,7 +530,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'New channel', exact: true }).click();
     assert.deepEqual(await page.locator('.tr-new-channel [role="group"]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))), ['Claude Code', 'Codex', 'Gemini', 'Round Table']);
     assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['TerminalYour own shell, no agent', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Discuss', 'Plan and build']);
-    assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Terminal', 'Claude Code', 'Claude Code chat', 'Codex', 'Codex chat', 'Gemini', 'Gemini chat', 'Round Table', 'Round Table (hierarchy)']);
+    assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.querySelector(':scope > span:not([aria-hidden])')?.textContent ?? item.textContent)), ['Terminal', 'Claude Code terminal', 'Claude Code chat', 'Codex terminal', 'Codex chat', 'Gemini terminal', 'Gemini chat', 'Round Table: discuss', 'Round Table: plan and build']);
     await page.keyboard.press('Escape');
     // Deliberately close immediately after a layout change; the host requests a final snapshot.
     await arrange(page, 'Rows');

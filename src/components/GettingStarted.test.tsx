@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GettingStarted, guideShown, guideSteps, stepAction } from './GettingStarted';
+import { crampedFor, foldsNow, GettingStarted, guideShown, guideSteps, stepAction } from './GettingStarted';
 
 describe('the getting started guide', () => {
   it('shows nothing before the saved settings have arrived', () => { expect(renderToStaticMarkup(<GettingStarted />)).toBe(''); });
@@ -18,5 +18,17 @@ describe('the getting started guide', () => {
     // The first step's button is the start screen's own main action, so the inline guide does not repeat it.
     const steps = guideSteps({ root: null, running: false, turned: false, checked: false, phoneSeen: false });
     expect(steps[0].action?.label).toBe('Open project'); expect(stepAction(steps[0], 0, true)).toBe(false); expect(stepAction(steps[0], 0, false)).toBe(true); expect(stepAction(steps[1], 1, true)).toBe(true);
+  });
+  it('folds by itself as a channel comes to need you or the window gets too small, and stays open once unfolded (audit 1.72 A2)', () => {
+    const calm = { waiting: false, cramped: false };
+    expect(foldsNow(null, calm)).toBe(false); expect(foldsNow(null, { waiting: false, cramped: true })).toBe(true);
+    expect(foldsNow(calm, { waiting: true, cramped: false })).toBe(true); expect(foldsNow(calm, { waiting: false, cramped: true })).toBe(true);
+    // Unfolded again while a channel still waits: no fold until something new starts.
+    expect(foldsNow({ waiting: true, cramped: false }, { waiting: true, cramped: false })).toBe(false);
+    expect(foldsNow({ waiting: true, cramped: true }, { waiting: false, cramped: true })).toBe(false);
+  });
+  it('counts a window too small beside the channels from its page size, Interface scale included', () => {
+    expect(crampedFor(1920, 1080, 1)).toBe(false); expect(crampedFor(1280, 720, 1)).toBe(false);
+    expect(crampedFor(1280, 720, 1.25)).toBe(true); expect(crampedFor(1024, 900, 1)).toBe(true); expect(crampedFor(1600, 600, 1)).toBe(true);
   });
 });

@@ -63,3 +63,27 @@ describe('a level meter', () => {
     }
   });
 });
+
+describe('the 1.72 audit of the workspace shell', () => {
+  const shell = read('shell.css'); const ui = read('ui.css');
+  it('keeps meaning with reduced motion: nothing moves, but fades, blinks and a still, breathing spinner stay (A12)', () => {
+    const reduced = sheet.slice(sheet.indexOf('@media (prefers-reduced-motion: reduce)'));
+    expect(reduced).not.toMatch(/animation: none !important/); expect(reduced).not.toMatch(/transition: none !important/);
+    expect(reduced).toMatch(/transition-property: color, background-color, border-color, outline-color, opacity/);
+    expect(reduced).not.toMatch(/transition-property:[^;]*transform/);
+    expect(reduced).toMatch(/\.spin \{ animation: tr-still-pulse/); expect(reduced).toMatch(/\.tr-toast \{ animation: tr-fade-in/);
+    expect(sheet).toMatch(/@keyframes tr-fade-in \{ from \{ opacity: 0; \} \}/);
+  });
+  it('draws what is current, chosen or pressed in system colours when Windows forces its colours (A9)', () => {
+    const forced = ui.slice(ui.indexOf('@media (forced-colors: active)'));
+    expect(forced).toMatch(/\.active, \[aria-current="page"\]\) \{ box-shadow: none; border-bottom: 3px solid Highlight; \}/);
+    expect(forced).toMatch(/\[aria-pressed="true"\]/); expect(forced).toMatch(/\.selected/); expect(forced).toMatch(/outline: 2px solid Highlight/);
+  });
+  it('makes the status bar’s chips 24 px tall, the least for a target (A7)', () => { expect(shell).toMatch(/\.tr-sb-cell \{ flex: none; height: 24px;/); });
+  it('stands the getting started guide beside the channels, never over them (A2)', () => {
+    expect(shell).not.toMatch(/\.getting-started \{[^}]*position: fixed/);
+    expect(shell).toMatch(/\.getting-started\.docked \{[^}]*flex: none; width: var\(--tr-guide-w\)/);
+    expect(shell).toMatch(/\.app-shell:has\(\.getting-started\.docked\) \.tr-toasts \{ right:/);
+  });
+});
+

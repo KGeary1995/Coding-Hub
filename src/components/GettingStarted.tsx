@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { CircleCheck, Circle, X, ChevronDown, ChevronUp } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CircleCheck, Circle, X, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ListChecks } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { updatePreferences, useHubStore } from '../state/hub-store';
 import { useWorkspaceStore } from '../state/workspace-store';
@@ -32,24 +32,49 @@ export const guideShown = ({ loaded, seen, view, startShown, inline }: { loaded:
 export const stepAction = (step: { action: { label: string } | null; done: boolean }, index: number, inline: boolean) => Boolean(step.action && !step.done && !(inline && index === 0));
 
 /**
- * `inline`: drawn in the start screen's own layout, under its cards, instead of floating at the lower right where it hid
- * the engines' sign-in buttons and, at 150% on a laptop, half the screen. The floating guide steps aside meanwhile, and
- * the inline one leaves out the first step's button, which the start screen shows as its main action.
+ * Whether the guide folds by itself: when a channel comes to need the person, or the window becomes too small for it
+ * beside the channels. Only as either starts, so one the person unfolds again stays open (audit 1.72 A2).
+ */
+export const foldsNow = (before: { waiting: boolean; cramped: boolean } | null, now: { waiting: boolean; cramped: boolean }) =>
+  (now.waiting && !before?.waiting) || (now.cramped && !before?.cramped);
+/** Too small for the guide beside the channels: under 1100 × 640 px of page (the window's size over Interface scale). */
+export const crampedFor = (width: number, height: number, scale: number) => width / scale < 1100 || height / scale < 640;
+const scaleNow = () => Number(getComputedStyle(document.documentElement).getPropertyValue('--display-scale')) || 1;
+/** The window's crampedFor, kept current as it is resized or Interface scale changes (which resizes the page too). */
+function useCramped() {
+  const read = () => typeof window !== 'undefined' && crampedFor(window.innerWidth, window.innerHeight, scaleNow());
+  const [cramped, setCramped] = useState(read);
+  useEffect(() => { const update = () => setCramped(read()); window.addEventListener('resize', update); const observer = new MutationObserver(update); observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] }); return () => { window.removeEventListener('resize', update); observer.disconnect(); }; }, []);
+  return cramped;
+}
+
+/**
+ * `inline`: drawn in the start screen's own layout, under its cards. Otherwise it stands beside the channels, in the
+ * workspace's own layout (WorkspaceView): it floated over the lower right until the 1.72 audit, where it hid a tile's
+ * state, a waiting channel's approval and the notices. Folded, it is a narrow rail with its count.
  */
 export function GettingStarted({ inline = false }: { inline?: boolean }) {
   const startShown = useStartScreen((state) => state.shown);
   const { loaded, seen } = useHubStore(useShallow((state) => ({ loaded: state.preferencesLoaded, seen: state.preferences.guideSeen === true })));
-  const { root, running, view } = useWorkspaceStore(useShallow((state) => ({ root: state.rootDirectory, running: state.sessions.some((session) => isAgentConfig(session.config) && session.status === 'running'), view: state.activeView })));
+  const { root, running, view, waiting } = useWorkspaceStore(useShallow((state) => ({ root: state.rootDirectory, running: state.sessions.some((session) => isAgentConfig(session.config) && session.status === 'running'), view: state.activeView, waiting: state.sessions.some((session) => Boolean(session.attention)) })));
   const checked = useAutoCheckStore((state) => state.ran);
   const { turned, phoneSeen, open } = useGuideStore(useShallow((s) => ({ turned: s.turned, phoneSeen: s.phoneSeen, open: s.open }))); const [error, setError] = useState('');
-  if (!guideShown({ loaded, seen, view, startShown, inline })) return null;
+  const cramped = useCramped(); const before = useRef<{ waiting: boolean; cramped: boolean } | null>(null);
+  const shown = guideShown({ loaded, seen, view, startShown, inline });
+  useEffect(() => { if (inline || !shown) { before.current = null; return; } const now = { waiting, cramped }; if (foldsNow(before.current, now)) useGuideStore.setState({ open: false }); before.current = now; }, [inline, shown, waiting, cramped]);
+  if (!shown) return null;
   const hide = () => { void updatePreferences({ guideSeen: true }).catch((e: Error) => setError(e.message)); };
   const steps = guideSteps({ root, running, turned, checked, phoneSeen });
   const left = steps.filter((step) => !step.done).length;
-  return <aside className={`getting-started ${inline ? 'inline ui-card' : ''}`} aria-label="Getting started">
+  const count = left ? `${steps.length - left} of ${steps.length} done` : 'All done';
+  if (!inline && !open) return <aside className="getting-started docked folded" aria-label="Getting started">
+    <button type="button" className="quiet-button small icon-button" aria-label={`Unfold the guide, ${count}`} aria-expanded={false} title={`Getting started: ${count}`} onClick={() => useGuideStore.setState({ open: true })}><ChevronLeft size={14} aria-hidden="true" /></button>
+    <ListChecks size={16} aria-hidden="true" /><span className="getting-started-rail-count tnum" aria-hidden="true">{steps.length - left}/{steps.length}</span>
+  </aside>;
+  return <aside className={`getting-started ${inline ? 'inline ui-card' : 'docked'}`} aria-label="Getting started">
     <div className="getting-started-head">
-      <strong>Getting started</strong><span className="ui-hint">{left ? `${steps.length - left} of ${steps.length} done` : 'All done'}</span>
-      <button type="button" className="quiet-button small icon-button" aria-label={open ? 'Fold the guide' : 'Unfold the guide'} aria-expanded={open} onClick={() => useGuideStore.setState({ open: !open })}>{open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}</button>
+      <strong>Getting started</strong><span className="ui-hint">{count}</span>
+      <button type="button" className="quiet-button small icon-button" aria-label={open ? 'Fold the guide' : 'Unfold the guide'} aria-expanded={open} onClick={() => useGuideStore.setState({ open: !open })}>{inline ? (open ? <ChevronDown size={14} /> : <ChevronUp size={14} />) : <ChevronRight size={14} />}</button>
       <button type="button" className="quiet-button small icon-button" aria-label="Hide the guide" title="Hide the guide (the command menu can show it again)" onClick={hide}><X size={14} /></button>
     </div>
     {open && <ol>{steps.map((step, index) => <li key={step.title} className={step.done ? 'done' : ''}>

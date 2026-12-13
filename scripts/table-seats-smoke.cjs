@@ -130,13 +130,13 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await roles(tile).filter({ hasText: 'Tests' }).waitFor({ state: 'attached' }); assert.match((await roles(tile).textContent()).trim(), /^Claude Code edits files · Codex Reviewer and Tests review$/);
 
     // 4. Save as preset: a three-seat table kept as "Smoke trio", offered under "Yours", then deleted.
-    await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table', exact: true }).click();
+    await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table: discuss', exact: true }).click();
     panel = page.locator('dialog.table-setup'); await panel.waitFor();
     assert.equal(await panel.locator('optgroup[label="Yours"]').count(), 0, 'no saved table yet');
     await panel.getByRole('button', { name: 'Add seat', exact: true }).click(); await panel.getByLabel('Name for a saved table', { exact: true }).fill('Smoke trio');
     await panel.getByRole('button', { name: 'Save as preset', exact: true }).click(); await panel.getByRole('status').filter({ hasText: 'Saved as one of your tables.' }).waitFor();
     await panel.getByRole('button', { name: 'Close', exact: true }).click(); await panel.waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table', exact: true }).click();
+    await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table: discuss', exact: true }).click();
     panel = page.locator('dialog.table-setup'); await panel.waitFor();
     assert.deepEqual(await panel.locator('optgroup[label="Yours"] option').allTextContents(), ['Smoke trio · discussion'], 'the saved table is offered under Yours');
     await panel.getByLabel('Table', { exact: true }).selectOption({ label: 'Smoke trio · discussion' });

@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import type { Session } from '../../shared/types';
 import { getTerminal } from '../runtime/terminals';
 
-export function TerminalViewport({ session }: { session: Session }) {
+/** `channel`: its number, so two channels of one engine are told apart by name ("Claude Code terminal, channel 3"). */
+export function TerminalViewport({ session, name = session.config.engine, channel }: { session: Session; name?: string; channel?: number }) {
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!container.current) return;
@@ -18,5 +19,5 @@ export function TerminalViewport({ session }: { session: Session }) {
   // Session identity owns the terminal; configuration/status updates must not recreate it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id]);
-  return <div ref={container} className="terminal-viewport" role="region" aria-label={`${session.config.engine} interactive terminal`} />;
+  return <div ref={container} className="terminal-viewport" role="region" aria-label={`${name} terminal${channel ? `, channel ${channel}` : ''}`} />;
 }

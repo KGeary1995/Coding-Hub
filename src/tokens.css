@@ -183,6 +183,14 @@ body { background: var(--tr-window); color: var(--tr-fg); font: var(--tr-t-body)
 
 @keyframes tr-blink3 { 50% { opacity: .12; } }
 @keyframes tr-start-pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+/* Reduced motion: nothing moves (no slide, spin, glide or knob travel), but what a change means still shows (audit 1.72
+   A12; every animation and transition was cut until then, so a spinner froze and read as stuck). Colour and opacity still
+   fade briefly; the attention blinks (a colour, not a movement, three times under 3 a second) stay; a notice fades in
+   without sliding; and a spinner holds still and breathes, so loading still reads as loading. */
+@keyframes tr-still-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+@keyframes tr-fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  *, *::before, *::after { transition-property: color, background-color, border-color, outline-color, opacity, box-shadow, fill, stroke, text-decoration-color !important; scroll-behavior: auto !important; }
+  .spin { animation: tr-still-pulse 1.6s ease-in-out infinite !important; transform: none !important; }
+  .tr-toast { animation: tr-fade-in var(--tr-d-base) var(--tr-ease) !important; }
 }

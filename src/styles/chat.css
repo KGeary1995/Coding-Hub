@@ -237,7 +237,7 @@
 .chat-icon-label { display: none; }
 @container (min-width: 760px) { .chat-icon:has(> .chat-icon-label) { width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; } .chat-icon-label { display: inline; font: 500 13px/16px var(--tr-font-ui); } }
 @keyframes chat-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .chat-dots i, .chat-streaming .chat-markdown > :last-child::after { animation: none; } :is(.chat-chevron, .chain-fold-toggle svg) { transition: none; } }
+/* Reduced motion: the dots and the streaming mark are opacity, not movement, so they keep pulsing as the loading cue; the chevrons' turn is a transform, which tokens.css leaves out of every transition then. */
 /* A terminal channel's whole conversation (TranscriptView), shown in place of its terminal. */
 .transcript-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--tr-line-faint); background: var(--tr-surface); color: var(--tr-fg-muted); font: var(--tr-t-small); }
 
