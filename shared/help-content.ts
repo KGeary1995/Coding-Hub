@@ -148,9 +148,17 @@ export const HELP_TOPICS: HelpTopic[] = [
   ], related: ['usage', 'models', 'tokens'] },
 ];
 
+/**
+ * The categories in the order the guide lists them: Start here first, then as the topics first name them. The list of
+ * topics follows it, grouped (audit F14: in authoring order the categories were mixed and How Trace works came fifth).
+ */
+export const HELP_CATEGORIES: string[] = ['Start here', ...new Set(HELP_TOPICS.map((topic) => topic.category).filter((name) => name !== 'Start here'))];
+/** The guide's first topic, which a reader new to Trace should meet first. */
+const FIRST_TOPIC = 'overview';
+const rank = (topic: HelpTopic) => HELP_CATEGORIES.indexOf(topic.category) * 1000 + (topic.id === FIRST_TOPIC ? 0 : 1 + HELP_TOPICS.indexOf(topic));
 export function searchHelp(query: string, category = 'All topics'): HelpTopic[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   // Search visible text only; JSON keys such as "title" or related IDs would otherwise match every topic.
   const text = (topic: HelpTopic) => [topic.title, topic.summary, topic.category, ...topic.sections.flatMap((section) => [section.title, ...section.paragraphs, ...(section.bullets ?? []), section.example ?? ''])].join('\n').toLowerCase();
-  return HELP_TOPICS.filter((topic) => (category === 'All topics' || topic.category === category) && words.every((word) => text(topic).includes(word)));
+  return HELP_TOPICS.filter((topic) => (category === 'All topics' || topic.category === category) && words.every((word) => text(topic).includes(word))).sort((a, b) => rank(a) - rank(b));
 }

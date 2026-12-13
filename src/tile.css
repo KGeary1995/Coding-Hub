@@ -230,6 +230,8 @@
 .session-welcome { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; padding: 16px; overflow: auto; background: var(--tr-surface-2); text-align: center; }
 .session-welcome h3 { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); }
 .session-welcome p { max-width: 320px; margin: 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+/* What a prepared coaching channel is waiting for (audit F13): the next step, so it reads first and stays in a short tile. */
+.session-welcome p.session-welcome-note { color: var(--tr-fg); }
 .welcome-actions { display: flex; justify-content: center; gap: 8px; max-width: 100%; margin-top: 8px; }
 .welcome-actions .button { flex: none; }
 /* The folder's name shortens before Start leaves the tile. */
@@ -240,7 +242,7 @@
   .session-welcome { gap: 4px; padding-bottom: 8px; }
 }
 @container (max-height: 150px) {
-  .session-welcome p { display: none; }
+  .session-welcome p:not(.session-welcome-note) { display: none; }
   .session-welcome h3 { font: var(--tr-t-heading); }
   .welcome-actions { margin-top: 4px; }
 }

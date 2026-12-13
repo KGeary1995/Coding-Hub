@@ -131,7 +131,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // it in its left half (it was 1200 px, left-aligned: a third of a 4K window).
     const pageBox = await page.locator('.verification-panel').evaluate((panel) => { const style = getComputedStyle(panel); return { max: style.maxWidth, left: style.marginLeft, right: style.marginRight }; });
     assert.ok(pageBox.max === '1600px' && pageBox.left === pageBox.right, `a form page's width and centring: ${JSON.stringify(pageBox)}`);
-    assert.equal(await page.getByRole('button', { name: 'Activity views', exact: true }).textContent(), 'Verification profiles▾');
+    // Its name starts with the words it shows (WCAG 2.5.3).
+    assert.equal(await page.getByRole('button', { name: 'Verification profiles, Activity views', exact: true }).textContent(), 'Verification profiles▾');
     // A "?" opens its words as a note, from the keyboard too, and Escape closes it (1.31.5; it was a tooltip only).
     const help = page.getByRole('button', { name: 'Help: verification profiles', exact: true }); await help.focus(); await page.keyboard.press('Enter');
     await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor(); assert.equal(await help.getAttribute('aria-expanded'), 'true');

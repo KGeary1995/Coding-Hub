@@ -198,7 +198,9 @@
 .tools-row > :last-child { border-radius: 0 var(--tr-r-control) var(--tr-r-control) 0; }
 .tools-row:hover > * { background: var(--tr-hover); }
 .tools-row.selected > * { background: var(--tr-raised); }
-.tools-row th { width: 100%; max-width: 0; text-align: left; font-weight: inherit; }
+/* The name column takes the room and never goes below 200 px: with details open at 1280 px (and at 125% or 150%) the
+   other columns' nowrap widths squeezed it to 0 and every name vanished (audit F1, F2). The grid scrolls sideways instead. */
+.tools-row th { width: 100%; min-width: 200px; max-width: 0; text-align: left; font-weight: inherit; }
 .tools-name { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; }
 .tools-name:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: 2px; border-radius: var(--tr-r-small); }
 .tools-kind { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--tr-fg-dim); background: color-mix(in srgb, var(--tr-fg-dim) 10%, transparent); }
@@ -209,6 +211,8 @@
 .tools-main small.mono { font: 400 12px/16px var(--tr-font-mono); color: var(--tr-fg-muted); }
 .tools-row.off .tools-main strong { color: var(--tr-fg-muted); }
 .tools-from { white-space: nowrap; }
+/* An account's link ("Open connectors on claude.ai") may wrap, so it does not take the names' room. */
+.tools-from .quiet-button { white-space: normal; text-align: left; }
 .tools-cell { text-align: center; }
 .tools-cell .ui-switch { vertical-align: middle; }
 .tools-none { color: var(--tr-fg-dim); }

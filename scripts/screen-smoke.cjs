@@ -175,8 +175,8 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
       await new Promise((resolve) => setTimeout(resolve, 7000)); assert.equal(vnc.connections() - tries, 1, 'No retry after the sign-in was lost');
     }
 
-    // Back to the channels: the screen connection closes.
-    await page.getByRole('button', { name: 'Channels', exact: true }).click();
+    // Back to the channels (Screen pressed again: the toggle keeps its name): the screen connection closes.
+    await page.getByRole('button', { name: 'Screen', exact: true, pressed: true }).click();
     await until(() => vnc.sockets.every((socket) => socket.destroyed || socket.readableEnded), 'the connection to close');
     console.log('screen smoke passed');
   } finally {

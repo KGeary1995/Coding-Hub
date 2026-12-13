@@ -15,8 +15,11 @@
   --ui-chevron-down: linear-gradient(45deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)), linear-gradient(135deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)); }
 * { box-sizing: border-box; }
 /* After Tailwind's reset, which sets the line height back to the page's. */
-/* 840 px: a 1280x720 screen at 150% gives a window 853 px wide (electron/window-size.ts fits the window to the screen). */
-body { margin: 0; min-width: calc(840px / var(--display-scale, 1)); font: var(--tr-t-body); }
+/* The floor under every page, in what the person sees. It was 840 px: but the window's minimum is the screen's work area
+   when that is smaller (electron/window-size.ts), so at 175% or 200% on a 1366x768 laptop (780 and 683 px) every page was
+   cut at the window's right edge, with the top bar's Help, Settings and + Channel out of reach (audit F5). 560 px is below
+   the smallest such window (a 1280x720 screen at 200% gives 640 px); pages reflow down to it. */
+body { margin: 0; min-width: calc(560px / var(--display-scale, 1)); font: var(--tr-t-body); }
 /* Read out, not drawn: a view's first heading where its look needs none. */
 .tr-sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 h1 { margin: 0; font: var(--tr-t-title); letter-spacing: -.01em; color: var(--tr-fg-strong); }

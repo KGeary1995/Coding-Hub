@@ -151,7 +151,7 @@ export function ToolsPanel() {
   const from = (r: Row) => { const origins = [...new Set(ENGINES.flatMap((e) => r.cells[e] ? [r.cells[e]!.origin] : []))]; return <>{origins.slice(0, 1).map((o) => <OriginBadge key={o} origin={o} />)}{origins.length > 1 && <span className="ui-hint">+{origins.length - 1}</span>}</>; };
   const gridRow = (r: Row) => { const { icon: Icon, one } = kindInfo(r.kind); const open = selected === r.key;
     return <tr key={r.key} className={`tools-row${open ? ' selected' : ''}${isOff(r) ? ' off' : ''}`} data-setting={r.name} data-help={`${one}: ${r.meta || 'no description'}`} data-applies="When a channel next starts">
-      <th scope="row"><button type="button" className="tools-name" aria-expanded={open} aria-controls="tools-details" onClick={() => setSelected(open ? null : r.key)}><span className="tools-kind" title={one}><Icon aria-hidden="true" /></span><span className="tools-main"><strong>{r.name}</strong>{r.meta && <small className={r.kind === 'mcp' ? 'mono' : undefined}>{r.meta}</small>}</span></button></th>
+      <th scope="row"><button type="button" className="tools-name" aria-expanded={open} aria-controls="tools-details" onClick={() => setSelected(open ? null : r.key)}><span className="tools-kind" title={one}><Icon aria-hidden="true" /></span><span className="tools-main" title={r.meta ? `${r.name}: ${r.meta}` : r.name}><strong>{r.name}</strong>{r.meta && <small className={r.kind === 'mcp' ? 'mono' : undefined}>{r.meta}</small>}</span></button></th>
       <td className="tools-from">{from(r)}</td>{ENGINES.map((e) => <td key={e} className="tools-cell">{cell(r, e)}</td>)}<td className="tools-status">{statusOf(r)}</td></tr>; };
   const section = ({ kind, title, icon: Icon }: (typeof KINDS)[number]) => {
     const items = shown.filter((r) => r.kind === kind); if (!items.length) return null; const all = Boolean(query) || more.has(kind); const visible = all ? items : items.slice(0, FIRST_ROWS);
@@ -210,7 +210,7 @@ function WaitingBar({ waiting, restarting, onRestart, onDone }: { waiting: Waiti
 function AccountRow({ note }: { note: ToolNote }) {
   const engine = TOOL_SOURCES[note.origin].engine;
   return <tr className="tools-row account" data-setting={TOOL_SOURCES[note.origin].title} data-help={note.text}>
-    <th scope="row"><span className="tools-name static"><span className="tools-kind"><Cloud aria-hidden="true" /></span><span className="tools-main"><strong>{note.origin === 'claude-account' ? 'Claude.ai' : 'ChatGPT'}</strong><small>{note.names?.length ? note.names.join(', ') : note.text}</small></span></span></th>
+    <th scope="row"><span className="tools-name static"><span className="tools-kind"><Cloud aria-hidden="true" /></span><span className="tools-main" title={note.names?.length ? note.names.join(', ') : note.text}><strong>{note.origin === 'claude-account' ? 'Claude.ai' : 'ChatGPT'}</strong><small>{note.names?.length ? note.names.join(', ') : note.text}</small></span></span></th>
     <td className="tools-from">{note.link && <button type="button" className="quiet-button small" onClick={() => void workbench({ action: 'flow-open-link', url: note.link!.url }).catch(() => {})}>{note.link.label}<ArrowUpRight aria-hidden="true" /></button>}</td>
     {ENGINES.map((e) => <td key={e} className="tools-cell">{e === engine ? <span className="tools-always" title="Turned on outside Trace">Account</span> : <span className="tools-none" aria-label={`Not for ${ENGINE_NAMES[e]}`}>–</span>}</td>)}<td />
   </tr>;

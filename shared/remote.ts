@@ -190,6 +190,8 @@ export const REMOTE_PORT = 47821;
 export interface LinkedComputer {
   id: string; name: string; url: string | null;
   linked: boolean; connected: boolean; error: string | null;
+  /** It answered, but its Trace is too old to show its channels here (audit F11). */
+  old?: boolean;
   channels: RemoteChannel[];
 }
 /**

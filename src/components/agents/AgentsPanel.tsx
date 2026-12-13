@@ -104,7 +104,7 @@ export function RemoveAgentStep({ name, asking, busy, error, onAsk, onCancel, on
 export function ReadyAgents({ added, busy, onAdd }: { added: string[]; busy: boolean; onAdd: (id: string) => void }) {
   return <section className="agents-ready" aria-labelledby="agents-ready-title">
     <h3 id="agents-ready-title">Ready-made</h3>
-    <ul className="ui-list">{READY_AGENTS.map(({ definition, about }) => <li key={definition.id} className="ui-row"><span className="ui-row-main"><strong>{definition.name}</strong><small>{about}</small></span>
+    <ul className="ui-list">{READY_AGENTS.map(({ definition, about }) => <li key={definition.id} className="ui-row"><span className="ui-row-main"><strong>{definition.name}</strong><small title={about}>{about}</small></span>
       {added.includes(definition.id) ? <span className="ui-badge dot neutral">Added</span> : <button type="button" className="button secondary small" disabled={busy} aria-label={`Add ${definition.name}`} onClick={() => onAdd(definition.id)}><Plus size={14} aria-hidden="true" />Add</button>}</li>)}</ul>
   </section>;
 }
