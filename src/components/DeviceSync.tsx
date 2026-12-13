@@ -44,10 +44,12 @@ export function DeviceSyncCard() {
     <span className={`ui-badge dot storage-status ${tone}`}>{state}</span></div>;
   // Before the first answer the card is already there, so the Sync section is never a heading over nothing.
   if (!status) return <article className="storage-card ui-card settings-card device-sync" aria-labelledby="device-sync-title">{error ? <>{head('Unavailable', 'danger')}<p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p></> : <>{head('Checking', 'neutral')}<p className="ui-hint">Checking sync…</p></>}</article>;
+  // Off, the switch in the Google Drive folder card says it all: no second card saying Off (2026-12-12).
+  if (!status.enabled && !error) return null;
   const outside = outsideSyncFolder(linked, status);
   return <article className="storage-card ui-card settings-card device-sync" aria-labelledby="device-sync-title">
     {head(!status.enabled ? 'Off' : status.connected ? 'On' : 'Drive folder unavailable', status.enabled && status.connected ? 'saved success' : status.enabled ? 'warning' : 'neutral')}
-    <p>Settings, rules, templates, custom agents and usage follow you through the Drive folder above.</p>
+    <p>Settings, rules, templates, custom agents and usage follow you through your Google Drive folder.</p>
     <p className="ui-hint">Running channels, recorded output and the project list stay on each computer.</p>
     {status.enabled && <>
       <dl className="settings-facts">
@@ -74,7 +76,7 @@ export function DeviceSyncCard() {
       {status.error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{status.error}</span></p>}
       <div className="ui-actions"><button className="button secondary" disabled={busy} onClick={() => void run({ action: 'device-sync-now' })}><RefreshCw size={14} />Sync now</button></div>
     </>}
-    {!status.enabled && <p className="ui-hint">Turn on sync between computers above, with the same Drive folder on each computer.</p>}
+    {!status.enabled && <p className="ui-hint">Turn on Sync settings in the Google Drive folder card, with the same folder on each computer.</p>}
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
   </article>;
 }

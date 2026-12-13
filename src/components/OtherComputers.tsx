@@ -56,7 +56,7 @@ export function OtherComputersCard() {
     </li>)}</ul>}
     <section className="link-this">
       <h4>Link this computer from another one</h4>
-      {!ready ? <p className="ui-hint">Turn on Phone access and set up Tailscale HTTPS above first.</p>
+      {!ready ? <p className="ui-hint">Set up Phone access first, in its own card.</p>
         : pairing ? <div className="phone-pairing" role="group" aria-label="Link code">
           <div>
             <p>On the other computer, open Settings → Other computers and enter this code next to this computer’s name:</p>
@@ -87,7 +87,7 @@ export function OtherComputersCard() {
       <p className="ui-hint">A Trace service starts when you sign in to Windows, so it works while Trace is closed.</p></div>
       {share.enabled && <p className="ui-banner warning"><TriangleAlert aria-hidden="true" /><span>{share.elevated ? 'A small helper presses keys and moves the mouse as administrator every time you sign in, without asking (a scheduled task starts it). It runs from Program Files\\Trace Input, which only administrators can change, and does nothing but press keys and move the mouse. Anyone viewing this screen also controls apps running as administrator, and any program running as you can send the helper keys and clicks too. Windows prompts and the lock screen still cannot be controlled. Turning this off asks Windows’ permission again to remove the helper.' : 'Windows lets only a program running as administrator control apps that run as administrator. Turning this on asks Windows’ permission once (an administrator account is needed). The cost: a small helper in Program Files then presses keys and moves the mouse as administrator at every sign-in without asking, for Trace and for any other program running as you; and anyone viewing this screen controls apps running as administrator.'}</span></p>}
       {share.enabled && <p className="ui-hint">{share.running ? 'Sharing: the service is running.' : 'The service is not running. Turn this off and on again.'}</p>}
-      {!ready && !share.enabled && <p className="ui-hint">Set up Phone access with Tailscale HTTPS above first.</p>}
+      {!ready && !share.enabled && <p className="ui-hint">Set up Phone access first, in its own card.</p>}
     </section>}
     {/* What is only how to: what each computer needs, kept closed until asked for (docs/design/midnight, section 7). */}
     <HowThisWorks><p>The other computer reaches this one the same way your phone does. Every link needs a code made on the computer being linked to, and a computer you unlink stays unlinked until you link it with a new code.</p>{share?.supported && <p>To share this screen, this computer must be on, awake and unlocked. A Trace icon by the clock shows while someone is watching, with <strong>Disconnect</strong>.</p>}</HowThisWorks>

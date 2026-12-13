@@ -1,6 +1,6 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { ArrowLeft, ChartColumn, ChevronLeft, ChevronRight, CircleUserRound, Bot, Monitor, Plus, Power, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ChartColumn, ChevronRight, CircleUserRound, Bot, Monitor, Power, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { AccountConnection } from '../../../shared/accounts';
 import type { CLIEngine, Session } from '../../../shared/types';
 import { readingTime, type PlanLimits } from '../../../shared/plan-limits';
@@ -25,6 +25,8 @@ import { EngineHealth } from '../EngineHealth';
 import { Switch } from '../Switch';
 import { AddAgentCard, AgentDefinitionCard, RemoveAgent } from '../agents/AgentsPanel';
 import { PrefSwitch, SavedNote, SettingsCard, SwitchRow, savePreferences, useSave } from './SettingRows';
+import { accountWord, onButMissing, versionWord } from './agent-status';
+export { accountWord, onButMissing, STATUS, versionWord } from './agent-status';
 
 /** The CLIs' sign-ins. Reading them runs each CLI, so they are read when Settings opens and again on leaving Accounts. */
 export const useAccountStatus = create<{ accounts: AccountConnection[] | null }>(() => ({ accounts: null }));
@@ -40,10 +42,12 @@ function agentChannels(sessions: Session[], engine: CLIEngine | 'custom', agentI
 }
 /** The plan limits to draw for an agent: its default sign-in's, else the first it has. Hermes Agent's are its provider's. */
 function limitsFor(all: PlanLimits[], engine: PlanLimits['engine']) { const own = all.filter((item) => item.engine === engine && item.windows.length); return own.find((item) => item.account === 'Default') ?? own[0] ?? null; }
-function accountWord(account: AccountConnection | undefined): { word: string; tone: string } {
-  if (!account) return { word: 'Checking', tone: 'neutral' };
-  if (!account.installed) return { word: 'Not installed', tone: 'neutral' };
-  return account.state === 'authenticated' ? { word: 'Signed in', tone: 'success' } : account.state === 'not-authenticated' ? { word: 'Sign-in needed', tone: 'warning' } : { word: 'Unknown', tone: 'neutral' };
+/**
+ * A built-in agent switched on that is not installed here: said on its card and its page, with where to install it from.
+ * The switch stays as it is (the owner's choice): it takes effect as soon as the CLI is there.
+ */
+export function NotInstalled({ engine }: { engine: CLIEngine }) {
+  return <p className="ui-banner warning tr-agent-missing" role="note"><TriangleAlert aria-hidden="true" /><span>{ENGINE_TITLE[engine]} is on but not installed on this computer, so new channels cannot use it yet. Install it, then restart Trace.<button type="button" className="quiet-button small" onClick={() => openSettings('accounts')}>How to install</button></span></p>;
 }
 const customState = (agent: AgentEntry) => agent.problem ? { word: 'Needs a fix', tone: 'warning' } : agent.active ? { word: 'On', tone: 'success' } : { word: 'Off', tone: 'neutral' };
 
@@ -60,10 +64,10 @@ function Limits({ limits, segments }: { limits: PlanLimits | null; segments: num
 }
 
 /** One agent's card: its on/off, sign-in, channels, plan limits where it has them, version, its page, and an added one's Remove agent. */
-function AgentCard({ name, kind, avatar, tone, off, toggle, facts, page, actions }: { name: string; kind: string; avatar: ReactNode; tone: string; off: boolean; toggle: ReactNode; facts: [string, ReactNode][]; page: string; actions?: ReactNode }) {
+function AgentCard({ name, kind, avatar, tone, off, toggle, facts, page, actions, warning }: { name: string; kind: string; avatar: ReactNode; tone: string; off: boolean; toggle: ReactNode; facts: [string, ReactNode][]; page: string; actions?: ReactNode; warning?: ReactNode }) {
   return <article className={`tr-agent-card${off ? ' off' : ''}`} style={{ '--edge': tone } as CSSProperties} data-setting={name} data-help={`${name}: its on/off, sign-in, channels and version. Its page has the rest.`}>
     <div className="tr-agent-head">{avatar}<div><strong>{name}</strong><small>{kind}</small></div>{toggle}</div>
-    <dl className="tr-agent-facts">{facts.map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
+    <dl className="tr-agent-facts">{facts.map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>{warning}
     <div className="tr-agent-actions"><button type="button" className="button secondary small tr-agent-open" onClick={() => openSettings('agents', page)}>{name} settings<ChevronRight aria-hidden="true" /></button>{actions}</div>
   </article>;
 }
@@ -71,18 +75,21 @@ function YourAgents() {
   const use = useEngineUse(); const accounts = useAccountStatus((state) => state.accounts); const engines = useWorkspaceStore((state) => state.engines); const sessions = useWorkspaceStore((state) => state.sessions);
   const limits = usePlanLimits((state) => state.limits); const agents = useAgentStore((state) => state.agents);
   const running = (list: { session: Session }[]) => { const count = list.filter(({ session }) => live(session)).length; return count ? `${count} running` : 'None running'; };
-  return <SettingsCard wide title="Your agents" icon={Bot} caption="Switch one off and it is not offered for new channels, Round Table seats or plan limits. Its open channels keep working." actions={<button type="button" className="button secondary small" onClick={() => document.getElementById('settings-add-agent')?.scrollIntoView({ block: 'start' })}><Plus aria-hidden="true" />Add an agent</button>}>
+  // The agents' cards stand on the section itself, under a heading, not in a card of their own (a card in a card).
+  return <section className="tr-agent-group tr-wide" aria-labelledby="your-agents-title">
+    <div className="tr-agent-group-head"><Bot aria-hidden="true" /><h3 id="your-agents-title">Your agents</h3></div>
+    <p className="tr-card-caption">Switch one off and it is not offered for new channels, Round Table seats or plan limits. Its open channels keep working.</p>
     {BUILT_IN_ENGINES.every((engine) => !use[engine]) && <p className="ui-banner warning" role="alert"><TriangleAlert aria-hidden="true" /><span>Every built-in engine is off: new channels can only be terminals and the agents you added.</span></p>}
     <div className="tr-agent-cards">
-      {BUILT_IN_ENGINES.map((engine) => { const info = engines.find((item) => item.engine === engine); const account = accountWord(accounts?.find((item) => item.provider === engine && !item.profileId)); const plan = limitsFor(limits, engine);
-        return <AgentCard key={engine} name={ENGINE_TITLE[engine]} kind="Built in" avatar={<EngineAvatar engine={engine} size="large" />} tone={`var(--tr-ch-${engine})`} off={!use[engine]} toggle={<EngineSwitch engine={engine} />} page={`agent:${engine}`}
-          facts={[['Account', <span className={`ui-badge dot ${account.tone}`}>{account.word}</span>], ['Channels', running(agentChannels(sessions, engine))], ...(plan ? [['Limits', <Limits limits={plan} segments={6} />] as [string, ReactNode]] : []), ['Version', info?.version ?? (info ? 'Not found' : 'Checking')]]} />; })}
+      {BUILT_IN_ENGINES.map((engine) => { const info = engines.find((item) => item.engine === engine); const connection = accounts?.find((item) => item.provider === engine && !item.profileId); const account = accountWord(connection); const plan = limitsFor(limits, engine);
+        return <AgentCard key={engine} name={ENGINE_TITLE[engine]} kind="Built in" avatar={<EngineAvatar engine={engine} size="large" />} tone={`var(--tr-ch-${engine})`} off={!use[engine]} toggle={<EngineSwitch engine={engine} />} page={`agent:${engine}`} warning={onButMissing(use[engine], connection) ? <NotInstalled engine={engine} /> : undefined}
+          facts={[['Account', <span className={`ui-badge dot ${account.tone}`}>{account.word}</span>], ['Channels', running(agentChannels(sessions, engine))], ...(plan ? [['Limits', <Limits limits={plan} segments={6} />] as [string, ReactNode]] : []), ['Version', versionWord(info)]]} />; })}
       {agents.map((agent) => { const state = customState(agent); const plan = agent.id === 'hermes' && agent.active ? limitsFor(limits, 'hermes') : null;
         return <AgentCard key={agent.id} name={agent.look.name} kind="Added" avatar={<EngineAvatar engine="custom" agentId={agent.id} size="large" />} tone={agent.look.color} off={!agent.active} page={`agent:${agent.id}`}
           toggle={<span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span></span>} actions={<RemoveAgent agent={agent} />}
           facts={[['Account', agent.id === 'hermes' ? 'Signs in on its own' : 'Its own'], ['Channels', running(agentChannels(sessions, 'custom', agent.id))], ...(plan ? [['Limits', <Limits limits={plan} segments={6} />] as [string, ReactNode]] : []), ['Program', <code title={agent.program ?? undefined}>{agent.definition?.program.command ?? '—'}</code>]]} />; })}
     </div>
-  </SettingsCard>;
+  </section>;
 }
 
 /** What every agent may do (the owner's choice: one switch for suggestions in Codex and Gemini chats, shown once, here). */
@@ -130,7 +137,7 @@ function SharedCard({ engine }: { engine: CLIEngine | 'custom' }) {
   ];
   return <SettingsCard title="What it may do" icon={ShieldCheck} caption="The same for every agent, so they are set once, in the Agents section.">
     <dl className="settings-facts">{rows.map(([term, value]) => <div key={term} className="tr-fact"><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
-    <div className="ui-actions"><button type="button" className="button secondary small" onClick={() => { openSettings('agents'); window.setTimeout(() => document.querySelector('.tr-may-do')?.scrollIntoView({ block: 'start' }), 50); }}><ChevronLeft aria-hidden="true" />Change in What agents may do</button></div>
+    <div className="ui-actions"><button type="button" className="button secondary small" onClick={() => { openSettings('agents'); window.setTimeout(() => document.querySelector('.tr-may-do')?.scrollIntoView({ block: 'start' }), 50); }}>Change for every agent<ChevronRight aria-hidden="true" /></button></div>
   </SettingsCard>;
 }
 
@@ -138,18 +145,18 @@ function SharedCard({ engine }: { engine: CLIEngine | 'custom' }) {
 export function AgentPage({ id }: { id: string }) {
   const engine = (BUILT_IN_ENGINES as readonly string[]).includes(id) ? id as CLIEngine : null;
   const agent = useAgentStore((state) => state.agents.find((item) => item.id === id)); const sessions = useWorkspaceStore((state) => state.sessions); const usage = useHubStore((state) => state.usage);
-  const limits = usePlanLimits((state) => state.limits); const accounts = useAccountStatus((state) => state.accounts); const engines = useWorkspaceStore((state) => state.engines); const profiles = useAccountStore((state) => state.profiles);
+  const limits = usePlanLimits((state) => state.limits); const accounts = useAccountStatus((state) => state.accounts); const engines = useWorkspaceStore((state) => state.engines); const profiles = useAccountStore((state) => state.profiles); const use = useEngineUse();
   useEffect(() => { if (engine === 'claude') void refreshClaudeProfiles(); }, [engine]);
   const back = <nav className="tr-crumb" aria-label="Where you are"><button type="button" onClick={() => openSettings('agents')}><ArrowLeft aria-hidden="true" />Agents</button><ChevronRight aria-hidden="true" /><span aria-current="page">{engine ? ENGINE_TITLE[engine] : agent?.look.name ?? 'Agent'}</span></nav>;
   if (!engine && !agent) return <>{back}<div className="ui-empty"><Bot aria-hidden="true" /><h3>This agent is not on this computer</h3><p>It was removed, or not added here. Add it under Agents.</p></div></>;
   if (engine) {
-    const account = accounts?.find((item) => item.provider === engine && !item.profileId); const state = accountWord(account); const info = engines.find((item) => item.engine === engine);
+    const account = accounts?.find((item) => item.provider === engine && !item.profileId); const state = accountWord(account); const info = engines.find((item) => item.engine === engine); const on = use[engine];
+    // The agents' tabs are the title card's foot, so the page's name is said once above its cards (it was four times).
     return <>{back}
-      <header className="tr-agent-title" style={{ '--edge': `var(--tr-ch-${engine})` } as CSSProperties}><EngineAvatar engine={engine} size="large" /><div><h2 id="settings-page-title" tabIndex={-1}>{ENGINE_TITLE[engine]} <span className="ui-badge neutral">Built in</span></h2><p>{NOTE[engine]}</p></div><EngineSwitch engine={engine} withLabel /></header>
-      <AgentTabs current={engine} />
+      <header className="tr-agent-title" style={{ '--edge': `var(--tr-ch-${engine})` } as CSSProperties}><EngineAvatar engine={engine} size="large" /><div><h2 id="settings-page-title" tabIndex={-1}>{ENGINE_TITLE[engine]} <span className="ui-badge neutral">Built in</span></h2><p>{NOTE[engine]}</p></div><EngineSwitch engine={engine} withLabel />{onButMissing(on, account) && <NotInstalled engine={engine} />}<AgentTabs current={engine} /></header>
       <div className="tr-settings-cards three">
         <SettingsCard title="Account" icon={CircleUserRound} actions={<button type="button" className="button secondary small" onClick={() => openSettings('accounts')}>{state.word === 'Signed in' ? 'Accounts' : 'Sign in'}</button>}>
-          <ul className="ui-list"><li className="ui-row"><EngineAvatar engine={engine} size="" /><span className="ui-row-main"><strong>{ENGINE_TITLE[engine]} CLI</strong><small>{account?.message ?? 'Checking the sign-in…'} Credentials stay with the CLI on this computer.</small></span><span className={`ui-badge dot ${state.tone}`}>{state.word}</span></li></ul>
+          <ul className="ui-list"><li className="ui-row tr-agent-account"><EngineAvatar engine={engine} size="" /><span className="ui-row-main"><strong>{ENGINE_TITLE[engine]}</strong><small>{account && !account.installed ? 'Not installed on this computer.' : account?.message ?? 'Checking the sign-in…'} Credentials stay with {ENGINE_TITLE[engine]} on this computer.</small></span><span className={`ui-badge dot ${state.tone}`}>{state.word}</span></li></ul>
         </SettingsCard>
         <NowCard records={usage.filter((record) => record.engine === engine)} channels={agentChannels(sessions, engine)} limits={limitsFor(limits, engine)} note={engine === 'gemini' ? 'Gemini CLI reports its limits per model group, under Usage.' : undefined} />
         {engine === 'claude' && <SettingsCard title="Claude account profiles" icon={CircleUserRound} caption="Several Claude logins on this computer; each channel chooses one in its settings." actions={<button type="button" className="button secondary small" onClick={() => openSettings('accounts')}>Manage in Accounts</button>}>
@@ -157,15 +164,14 @@ export function AgentPage({ id }: { id: string }) {
         </SettingsCard>}
         <SharedCard engine={engine} />
         <SettingsCard title="Installed" icon={Monitor} actions={<button type="button" className="button secondary small" disabled={!window.codingHub} onClick={() => void refreshEngines()}><RefreshCw aria-hidden="true" />Check again</button>}>
-          <dl className="settings-facts"><div className="tr-fact"><dt>Version</dt><dd>{info?.version ?? (info ? 'Not found' : 'Checking')}</dd></div><div className="tr-fact"><dt>Found at</dt><dd><code>{info?.executable ?? '—'}</code></dd></div></dl>
+          <dl className="settings-facts"><div className="tr-fact"><dt>Version</dt><dd>{versionWord(info)}</dd></div><div className="tr-fact"><dt>Found at</dt><dd><code>{info?.executable ?? '—'}</code></dd></div></dl>
         </SettingsCard>
       </div></>;
   }
   const custom = agent!; const state = customState(custom);
   return <>{back}
     <header className="tr-agent-title" style={{ '--edge': custom.look.color } as CSSProperties}><EngineAvatar engine="custom" agentId={custom.id} size="large" /><div><h2 id="settings-page-title" tabIndex={-1}>{custom.look.name} <span className="ui-badge neutral">Added</span></h2><p>{custom.problem ?? custom.program ?? 'An agent you added.'}</p></div>
-      <span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span>{!custom.active && custom.definition && <TurnOn id={custom.id} />}<RemoveAgent agent={custom} /></span></header>
-    <AgentTabs current={custom.id} />
+      <span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span>{!custom.active && custom.definition && <TurnOn id={custom.id} />}<RemoveAgent agent={custom} /></span><AgentTabs current={custom.id} /></header>
     <div className="tr-settings-cards three">
       <NowCard records={usage.filter((record) => custom.id === 'hermes' ? record.engine === 'hermes' : record.engine === 'custom' && record.agent === custom.look.name)} channels={agentChannels(sessions, 'custom', custom.id)} limits={custom.id === 'hermes' && custom.active ? limitsFor(limits, 'hermes') : null} note={custom.id === 'hermes' ? 'Hermes Agent signs in on its own; Trace never sees its credentials.' : undefined} />
       <SharedCard engine="custom" />

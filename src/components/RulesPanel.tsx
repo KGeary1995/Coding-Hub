@@ -1,6 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { HelpTip } from './HelpTip';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { create } from 'zustand';
 import { ProjectValidation } from './ProjectValidation';
 import { Check, CircleAlert, Clock, FileText, FolderCheck, FolderOpen, RefreshCw, Save, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { DeviceSyncStatus, RulesTarget, SharedRules } from '../../shared/hub';
@@ -9,6 +10,7 @@ import { hubCall, useHubStore } from '../state/hub-store';
 import { PrefSwitch } from './settings/SettingRows';
 import { dismissRulesPending } from '../state/rules-notice';
 import { channelDirectory } from '../state/channel-names';
+import { holdDraft } from '../state/settings-section';
 
 const EXAMPLE = 'Preserve public APIs unless I explicitly request a breaking change.\nInspect existing code before adding a dependency.\nRun relevant tests after meaningful changes; report checks you could not run.\nDo not commit, push, deploy, or modify credentials unless I ask.\nBefore finishing, save a handoff with decisions, changed files, validation, and remaining work.';
 
@@ -31,6 +33,8 @@ export function afterForget(snapshot: SharedRules, next: SharedRules, draft: str
 export function AutoApplyRules() {
   return <PrefSwitch field="autoApplyRules" label="Apply shared rules automatically when a channel starts" hint="A project without your current rules gets them in its CLAUDE.md and AGENTS.md as its channel starts, and Trace tells you." applies="New channels use this." help="Off: a channel in a project without the current rules does not start until you press Apply shared rules. Either way, Trace never changes a file that Shared rules would refuse to change (a link in the path, a damaged rules section, a file over 1 MiB): that channel still asks you." />;
 }
+/** The rules being written, kept when the panel goes (another section, another view) so coming back finds them (2026-12-12). */
+export const useRulesDraft = create<{ text: string | null }>(() => ({ text: null }));
 export function RulesPanel() {
   const { rootDirectory, sessions } = useWorkspaceStore(useShallow((s) => ({ rootDirectory: s.rootDirectory, sessions: s.sessions })));
   const workspaceDirectories = [...new Set([rootDirectory, ...sessions.map((s) => channelDirectory(s, rootDirectory))].filter((d): d is string => !!d))];
@@ -45,6 +49,13 @@ export function RulesPanel() {
   useEffect(() => { void hubCall<DeviceSyncStatus>({ action: 'device-sync-status' }).then((status) => setSyncedFrom(status.enabled ? status.rulesFrom : null)).catch(() => {}); }, [snapshot?.revision]);
   const [confirmReload, setConfirmReload] = useState(false);
   const dirty = snapshot !== null && content !== snapshot.content;
+  // While the editor differs from the saved rules, the draft is kept outside the panel and Settings holds it: its bar under
+  // the section saves or discards it, and moving to another place in Settings asks first (settings-section.ts holdDraft).
+  const saveRef = useRef<() => Promise<void>>(async () => {}); const savedText = useRef('');
+  useEffect(() => { useRulesDraft.setState({ text: dirty ? content : null }); }, [dirty, content]);
+  useEffect(() => { savedText.current = snapshot?.content ?? ''; }, [snapshot]);
+  useEffect(() => { holdDraft(dirty ? { name: 'Shared rules', saveLabel: 'Save and apply', busy, save: () => saveRef.current(), discard: () => { useRulesDraft.setState({ text: null }); setContent(savedText.current); } } : null); }, [dirty, busy]);
+  useEffect(() => () => holdDraft(null), []);
 
   async function fetchRules(directories: string[]) {
     const saved = await hubCall<SharedRules>({ action: 'rules-read', directories });
@@ -55,7 +66,7 @@ export function RulesPanel() {
     let cancelled = false;
     setBusy(true);
     fetchRules(workspaceDirectories).then((value) => {
-      if (!cancelled) { setSnapshot(value); setContent(value.content); setSelected(value.targets.filter((t) => !t.error).map((t) => t.directory)); }
+      if (!cancelled) { setSnapshot(value); setContent(useRulesDraft.getState().text ?? value.content); setSelected(value.targets.filter((t) => !t.error).map((t) => t.directory)); }
     }).catch((e) => { if (!cancelled) setError(e.message); }).finally(() => { if (!cancelled) setBusy(false); });
     return () => { cancelled = true; };
   }, []);
@@ -99,6 +110,7 @@ export function RulesPanel() {
     } catch (e) { setError(e instanceof Error ? e.message : 'The new rules could not be approved.'); }
     finally { setBusy(false); }
   }
+  saveRef.current = save;
   async function save() {
     if (!snapshot) return;
     setBusy(true); setError(''); setNotice('');
@@ -112,7 +124,7 @@ export function RulesPanel() {
   }
 
   return <section className="feature-panel hub-panel rules-panel">
-    <header className="ui-page-head"><span className="ui-page-icon"><ShieldCheck aria-hidden="true" /></span><div><h2>Shared rules</h2><p>One set of project instructions for Claude Code and Codex.</p></div><div className="ui-page-actions"><span className={`ui-badge dot rules-state ${dirty ? 'warning' : snapshot ? 'success' : 'neutral'}`}>{dirty ? 'Unsaved changes' : snapshot ? 'Saved rules loaded' : 'Loading rules…'}</span><button className="button primary" disabled={busy || !snapshot} onClick={() => void save()}><Save size={14} />Save and apply</button></div></header>
+    <header className="ui-page-head"><span className="ui-page-icon"><ShieldCheck aria-hidden="true" /></span><div><h2>Shared rules</h2><p>One set of project instructions for Claude Code and Codex.</p></div><div className="ui-page-actions"><span className={`ui-badge dot rules-state ${dirty ? 'warning' : snapshot ? 'success' : 'neutral'}`}>{dirty ? 'Unsaved changes' : snapshot ? 'Saved rules loaded' : 'Loading rules…'}</span>{/* With a draft, Save and apply is in the bar under the section, beside Discard. */}{!dirty && <button className="button primary" disabled={busy || !snapshot} onClick={() => void save()}><Save size={14} />Save and apply</button>}</div></header>
     {confirmReload && <div className="ui-banner warning rules-confirm"><TriangleAlert aria-hidden="true" /><span>Reloading replaces your unsaved draft.</span><button className="button danger small" onClick={() => void reload()} disabled={busy}>Discard draft and reload</button><button className="quiet-button small" onClick={() => setConfirmReload(false)}>Keep editing</button></div>}
     {error && <div className="hub-feedback error-message" role="alert">{error}</div>}{notice && <div className="hub-feedback success" role="status"><Check size={15} />{notice}</div>}
     {snapshot?.pending ? <div className="ui-banner warning rules-synced" role="status"><TriangleAlert aria-hidden="true" /><span>{snapshot.pending.from ? `New rules arrived from ${snapshot.pending.from}${snapshot.pending.at ? ` (${new Date(snapshot.pending.at).toLocaleString()})` : ''} and are waiting for you.` : 'These rules are waiting for you.'} Until you use them, a channel in a project without them does not start, and Trace applies nothing by itself.</span><button className="button primary small" disabled={busy} onClick={() => void approve()}>Use the new rules</button></div>

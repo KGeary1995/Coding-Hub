@@ -90,11 +90,12 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const initialAccounts = await page.evaluate(() => window.codingHub.accounts({ action: 'status' }));
     assert.equal(initialAccounts.ok, true); assert.equal(initialAccounts.value.find((item) => item.provider === 'claude').state, 'not-authenticated');
     for (const provider of ['claude', 'codex']) {
-      await page.getByRole('button', { name: provider === 'claude' ? 'Connect Claude Code' : 'Connect OpenAI Codex', exact: true }).click();
+      await page.getByRole('button', { name: provider === 'claude' ? 'Connect Claude Code' : 'Connect Codex', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.account-terminal')?.textContent.includes('READY'));
       await page.locator('.account-terminal .xterm-helper-textarea').focus();
       await page.keyboard.type('complete-login'); await page.keyboard.press('Enter');
-      await page.waitForFunction((name) => [...document.querySelectorAll('.account-card')].some((card) => card.textContent.includes(name) && card.textContent.includes('Connected through local CLI')), provider === 'claude' ? 'Claude Code' : 'OpenAI Codex');
+      // One name per agent and one word for its state across Settings (2026-12-12): Codex, Signed in.
+      await page.waitForFunction((name) => [...document.querySelectorAll('.account-card')].some((card) => card.querySelector('.ui-row-main strong')?.textContent === name && card.querySelector('.account-state')?.textContent === 'Signed in'), provider === 'claude' ? 'Claude Code' : 'Codex');
     }
     assert.equal((await page.evaluate(() => window.codingHub.listHistory())).value.length, 0);
     assert.equal((await page.evaluate(() => window.codingHub.loadWorkspace())).value.workspace, null);
