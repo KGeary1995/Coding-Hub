@@ -80,8 +80,21 @@ export class Delivery {
    try { const [behind, ahead] = (await this.command(root, 'git', ['--no-optional-locks',...safe,'rev-list','--left-right','--count',`refs/remotes/${remote}/${status.branch}...HEAD`])).toString().trim().split(/\s+/).map(Number);
     if (Number.isFinite(ahead) && Number.isFinite(behind)) { status.upstream = `${remote}/${status.branch}`; status.ahead = ahead; status.behind = behind; break; } } catch { /* Not pushed to this remote yet. */ }
   }
+  const defaultBranch = await this.defaultBranch(root, safe, remotes, status.upstream?.split('/')[0]);
   for (const remote of remotes) hash.update(JSON.stringify({remote,urls:(await this.command(root, 'git', ['remote', 'get-url', '--all', remote])).toString(),pushUrls:(await this.command(root, 'git', ['remote', 'get-url', '--push', '--all', remote])).toString()}));
-  return { directory: root, branch: status.branch, head: status.head, revision: hash.digest('hex'), renames: Object.fromEntries(status.changes.filter((item) => item.originalPath).map((item) => [item.path, item.originalPath!])), staged: status.changes.filter((item) => !item.untracked && item.indexStatus !== ' ').map((item) => item.path), unstaged: status.changes.filter((item) => (item.untracked && !item.path.endsWith('/')) || (!item.untracked && item.worktreeStatus !== ' ')).map((item) => item.path), remotes, ...(status.upstream ? { upstream: status.upstream, ahead: status.ahead ?? 0, behind: status.behind ?? 0 } : {}) };
+  return { directory: root, branch: status.branch, head: status.head, revision: hash.digest('hex'), renames: Object.fromEntries(status.changes.filter((item) => item.originalPath).map((item) => [item.path, item.originalPath!])), staged: status.changes.filter((item) => !item.untracked && item.indexStatus !== ' ').map((item) => item.path), unstaged: status.changes.filter((item) => (item.untracked && !item.path.endsWith('/')) || (!item.untracked && item.worktreeStatus !== ' ')).map((item) => item.path), remotes, ...(defaultBranch ? { defaultBranch } : {}), ...(status.upstream ? { upstream: status.upstream, ahead: status.ahead ?? 0, behind: status.behind ?? 0 } : {}) };
+ }
+ /**
+  * The branch a pull request goes into by default: the remote's default branch as Git last recorded it
+  * (refs/remotes/<remote>/HEAD, set by clone or `git remote set-head`), read locally with no network; else a local
+  * main or master. Undefined when none is known, and Ship then asks for one.
+  */
+ private async defaultBranch(root: string, safe: string[], remotes: string[], preferred?: string): Promise<string | undefined> {
+  for (const remote of [...new Set([preferred, 'origin', ...remotes].filter((name): name is string => Boolean(name) && remotes.includes(name!)))]) {
+   try { const ref = (await this.command(root, 'git', [...safe, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])).toString().trim(); if (ref.startsWith(`${remote}/`)) return ref.slice(remote.length + 1); } catch { /* This remote has no recorded default. */ }
+  }
+  for (const name of ['main', 'master']) { try { await this.command(root, 'git', [...safe, 'rev-parse', '--verify', '--quiet', `refs/heads/${name}`]); return name; } catch { /* No such branch. */ } }
+  return undefined;
  }
  async execute(input: unknown): Promise<DeliveryStatus | DeliveryResult | null> {
   const request = schema.parse(input); if (request.action === 'flow-git-inspect') return this.inspect(request.directory);

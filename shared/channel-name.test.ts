@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelName, sessionTopic, terminalTitle } from './channel-name';
+import { channelName, pathTail, sessionTopic, terminalTitle } from './channel-name';
 
 describe('channel names', () => {
   it('names a channel after its folder until the person names it', () => {
@@ -20,5 +20,13 @@ describe('channel names', () => {
     for (const title of ['.env handling', '/review the PR', '~/.zshrc cleanup', '`npm test` fails on CI', '#123 fix', '$PATH broken']) expect(sessionTopic(`✳ ${title}`, 'claude', 'x')).toBe(title);
     expect(sessionTopic('· * • Fix it', 'claude', 'x')).toBe('Fix it'); expect(terminalTitle('⠋⠙ Working')).toBe('Working');
     const cut = sessionTopic('a'.repeat(79) + '😀 tail', 'claude', 'x')!; expect(cut.endsWith('😀')).toBe(true); expect(cut).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  });
+});
+
+describe('a path cut from the left', () => {
+  it('keeps the folders at the end, whole, and the full path when it fits', () => {
+    expect(pathTail('C:\\Users\\k\\AppData\\Local\\Temp\\hub-scale-x\\tour-project', 30)).toBe('…\\hub-scale-x\\tour-project');
+    expect(pathTail('/home/k/projects/trace', 40)).toBe('/home/k/projects/trace');
+    expect(pathTail('/home/k/projects/a-very-long-folder-name-that-does-not-fit', 20)).toBe('…/a-very-long-folder-name-that-does-not-fit');
   });
 });

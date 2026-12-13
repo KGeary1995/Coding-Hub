@@ -68,18 +68,18 @@ export function UsageScreen() {
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Usage could not be refreshed.'); }
     finally { setBusy(false); }
   }
-  const change = (current: number, previous: number) => changeText(delta(current, previous), windowLabel);
+  const change = (current: number, previous: number) => changeText(delta(current, previous), days);
   const kpis = [
     { label: 'Input tokens', value: compact(totals.input), sub: change(totals.input, prior.input) },
-    { label: 'Output tokens', value: compact(totals.output), sub: totals.reasoning ? `incl. ${compact(totals.reasoning)} reasoning` : change(totals.output, prior.output) },
-    { label: 'Cache reads', value: compact(totals.cached), sub: 'not counted in totals' },
-    { label: 'Sessions', value: String(totals.sessions), sub: `${totals.overContext} at 80%+ context` },
-    { label: 'Estimated cost', value: dollars(totals.cost), sub: totals.unpriced ? `${totals.unpriced} unpriced · published prices` : 'published prices' },
+    { label: 'Output tokens', value: compact(totals.output), sub: totals.reasoning ? `${compact(totals.reasoning)} of them thinking` : change(totals.output, prior.output) },
+    { label: 'Cache reads', value: compact(totals.cached), sub: 'context read again, not in the totals' },
+    { label: 'Sessions', value: String(totals.sessions), sub: `${totals.overContext} nearly full (80% or more)` },
+    { label: 'Estimated cost', value: costText(totals.input + totals.output, totals.cost), sub: totals.unpriced ? `${totals.unpriced} with no known price · at list prices` : 'at list prices' },
   ];
   return <section className="ui-page wide tr-usage">
     <header className="ui-page-head">
       <span className="ui-page-icon" aria-hidden="true"><ChartColumn /></span>
-      <div><h1>Usage</h1><p>From local CLI records, not provider billing · updated {time(updated)}</p></div>
+      <div><h1>Usage</h1><p>From your agents’ records on this computer, not your bill · updated {time(updated)}</p></div>
       <div className="ui-page-actions">
         <div className="tr-seg" role="group" aria-label="Window">{USAGE_WINDOWS.map((item) => <button key={item.id} className={days === item.id ? 'active' : ''} aria-pressed={days === item.id} onClick={() => { setDays(item.id); setHovered(null); }}>{item.label}</button>)}</div>
         <div className="tr-seg" role="group" aria-label="Engine">{(['all', ...engines] as const).map((item) => <button key={item} className={engine === item ? 'active' : ''} aria-pressed={engine === item} onClick={() => setEngine(item)}>{item !== 'all' && <i className={`tr-engine-square ${item}`} aria-hidden="true" />}{item === 'all' ? 'All engines' : ENGINE_LABEL[item]}</button>)}</div>
@@ -91,8 +91,8 @@ export function UsageScreen() {
       <PlanLimitsCard />
       <div className="tr-kpis" role="list" aria-label={`Totals for ${windowLabel}`}>{kpis.map((kpi) => <div key={kpi.label} role="listitem" className="ui-card ui-stat"><span>{kpi.label}</span><strong>{kpi.value}</strong><small>{kpi.sub}</small></div>)}</div>
       <article className="ui-card span-8 tr-chart" aria-label="Daily tokens">
-        <div className="ui-card-head"><ChartColumn aria-hidden="true" /><h2>Daily tokens</h2><span className="ui-card-actions ui-caption">input + output · cache excluded</span></div>
-        <div className="tr-chart-readout"><strong>{focus.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</strong><span className="tnum">{compact(dayTokens(focus))} tok</span>
+        <div className="ui-card-head"><ChartColumn aria-hidden="true" /><h2>Daily tokens</h2><span className="ui-card-actions ui-caption">sent and written · cache not counted</span></div>
+        <div className="tr-chart-readout"><strong>{focus.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</strong><span className="tnum">{compact(dayTokens(focus))} tokens</span>
           <span className="tnum"><i className="tr-engine-square claude" aria-hidden="true" /> {compact(focus.claude)}</span><span className="tnum"><i className="tr-engine-square codex" aria-hidden="true" /> {compact(focus.codex)}</span>{focus.gemini > 0 && <span className="tnum"><i className="tr-engine-square gemini" aria-hidden="true" /> {compact(focus.gemini)}</span>}{focus.hermes > 0 && <span className="tnum"><i className="tr-engine-square hermes" aria-hidden="true" /> {compact(focus.hermes)}</span>}
           <span className="tnum">{dollars(focus.cost)}</span></div>
         <div className="tr-chart-plot">
@@ -115,10 +115,10 @@ export function UsageScreen() {
         <div className="ui-list">{byEngine.map((item) => <div key={item.name} className="ui-row tr-side-row"><span><i className={`tr-engine-square ${item.name}`} aria-hidden="true" />{ENGINE_LABEL[item.name]}</span><span className="tnum">{compact(item.tokens)} · {Math.round(item.tokens / engineTotal * 100)}%</span><span className="tnum">{dollars(item.cost)}</span></div>)}</div></>
           : <div className="ui-empty"><ChartPie aria-hidden="true" /><h3>No tokens in this window</h3><p>Each engine’s share shows once one reports its use.</p></div>}
         {claudePlan > 0 && <p className="ui-hint">{compact(claudePlan)} of Hermes' tokens ran on the Claude subscription through Hermes. They are not counted as spend, and they draw on the Claude plan's limits above, the same account as Claude Code's.</p>}
-        {customAgents && <p className="ui-hint">Agents you added under Settings → Agents{hermes ? ', other than Hermes,' : ''} are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them over ACP (a chat); the others say “not reported”.</p>}
-        <h3>Context at last report</h3>
-        <div className="ui-list"><div className="ui-row tr-side-row"><span>Sessions at 80% or more</span><span className={`ui-count ${totals.overContext ? 'limit' : 'neutral'}`}>{totals.overContext}</span></div>
-          <div className="ui-row tr-side-row"><span>Median</span><span className="tnum">{percent(median(contexts))}</span></div></div>
+        {customAgents && <p className="ui-hint">Agents you added under Settings → Agents{hermes ? ', other than Hermes,' : ''} are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them, in a chat; the others say “not reported”.</p>}
+        <h3 title="Context at the last report">How full conversations got</h3>
+        <div className="ui-list"><div className="ui-row tr-side-row"><span>Sessions 80% full or more</span><span className={`ui-count ${totals.overContext ? 'limit' : 'neutral'}`}>{totals.overContext}</span></div>
+          <div className="ui-row tr-side-row"><span title="Median">Typical</span><span className="tnum">{percent(median(contexts))}</span></div></div>
         <p className="ui-hint">Codex{hermes ? ' and Hermes report their' : ' reports its'} context window.</p>
       </aside>
       <section className="ui-card tr-usage-sessions" aria-labelledby="usage-sessions-title">
@@ -148,8 +148,11 @@ export function UsageScreen() {
 }
 
 /** The sub-line under a total: its change on the window before. 1000% or more (an earlier window near zero) reads as words, not a five-digit figure. */
-export function changeText(value: number | null, windowLabel: string) {
-  if (value === null) return `no prior ${windowLabel}`;
-  if (value >= 1000) return `more than 10× the prior ${windowLabel}`;
-  return `${value >= 0 ? '▲' : '▼'} ${Math.abs(value)}% vs prior ${windowLabel}`;
+export function changeText(value: number | null, days: number) {
+  const before = days === 1 ? 'yesterday' : `the ${days} days before`;
+  if (value === null) return days === 1 ? 'nothing yesterday' : `nothing in ${before}`;
+  if (value >= 1000) return `more than 10× ${before}`;
+  return `${value >= 0 ? '▲' : '▼'} ${Math.abs(value)}% on ${before}`;
 }
+/** The estimated cost: $0.00 when nothing was used (a dash read as unknown), a dash only for tokens with no known price. */
+export function costText(tokens: number, cost: number | null) { return tokens === 0 ? '$0.00' : dollars(cost); }

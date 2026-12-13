@@ -19,7 +19,9 @@
 /* Changes: the review card (branch line above it) and the delivery card side by side; stacked in a narrow window. */
 .tr-changes-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; }
 /* No repository, so no delivery card: the message takes the whole width instead of leaving that column empty. */
-.tr-changes-grid:not(:has(> .tr-delivery)) { grid-template-columns: minmax(0, 1fr); }
+.tr-changes-grid:not(:has(> .tr-delivery:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
+/* History is read-only: the Ship card stays mounted (a commit message being written is kept) but out of sight. */
+.delivery-panel.tr-delivery[hidden] { display: none; }
 /* The two cards start on one line: the delivery card begins below the branch line (a 20 px badge and the 12 px gap). */
 .tr-changes-grid:has(.git-context) > .tr-delivery { margin-top: 32px; }
 .tr-changes-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -51,6 +53,8 @@
 .change-group-action { height: 22px; }
 .change-item { display: flex; align-items: center; gap: 4px; }
 .change-item > .change-entry { flex: 1; min-width: 0; }
+/* The chosen file is the raised tint and aria-pressed, with no side stripe (the detector's finding of 2026-12-12). */
+.change-entry.ui-row:is(.selected, [aria-pressed="true"]) { box-shadow: none; }
 .change-stage { flex: none; width: 28px; height: 28px; }
 .change-letter { min-width: 20px; justify-content: center; padding: 0 4px; font-family: var(--tr-font-mono); }
 
@@ -148,7 +152,7 @@
 .commit-scroll { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 0; list-style: none; }
 .commit-row { width: 100%; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 8px; border: 0; background: none; color: var(--tr-fg); text-align: left; font: var(--tr-t-control); }
 .commit-row:hover { background: var(--tr-hover); }
-.commit-row.selected { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg-strong); }
+.commit-row:is(.selected, [aria-pressed="true"]) { background: var(--tr-raised); color: var(--tr-fg-strong); }
 .commit-row:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: -2px; }
 /* Many lanes are cut at a third of the row rather than squeezing the subject out. */
 .commit-graph { flex: none; align-self: stretch; height: 100%; max-width: 33%; overflow: hidden; }
@@ -175,6 +179,15 @@
 .commit-files { margin: 0; padding: 0 8px 12px; list-style: none; }
 .commit-files li { display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 0 8px; border-radius: var(--tr-r-small); }
 .commit-files li:hover { background: var(--tr-hover); }
+/* Each changed file opens its diff: the row is a button, as wide as the list. */
+.commit-file { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.commit-file:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: 2px; border-radius: var(--tr-r-small); }
+.commit-file-diff { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; }
+.commit-file-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.commit-file-head code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-meta); color: var(--tr-fg-muted); background: none; }
+.commit-file-diff .diff-code { border-radius: var(--tr-r-small); }
+/* Go to commit, on the branch line: only when the Ship card is below the review card (a narrow window). */
+.tr-jump-ship { display: none; }
 .commit-file-path { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font: var(--tr-t-meta); color: var(--tr-fg-muted); }
 .commit-file-path > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commit-file-path > span:first-child:not(:last-child) { color: var(--tr-fg-faint); }
@@ -189,6 +202,7 @@
   .tr-changes-main { height: 480px; }
   .tr-changes-grid:has(.git-context) > .tr-delivery { margin-top: 0; }
   .tr-delivery-scroll { overflow-y: visible; }
+  .tr-jump-ship { display: inline-flex; margin-left: auto; }
   /* History: the commit list above the chosen commit, each with the width for its text. */
   .repository-workbench.commit-workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
   .commit-list { border-right: 0; border-bottom: 1px solid var(--tr-line-faint); }

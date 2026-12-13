@@ -23,6 +23,16 @@ async function repository() {
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
 describe('Git history', () => {
+  it('shows one file of a commit against its first parent, and a first commit’s file as added', async () => {
+    const { write, commit, request, history } = await repository();
+    write('a.txt', 'one\n'); const first = commit('First');
+    write('a.txt', 'one\ntwo\n'); write('b.txt', 'other\n'); const second = commit('Second');
+    const changed = await history.commitFile(10, { ...request, sha: second, path: 'a.txt' });
+    expect(changed.patch).toContain('+two'); expect(changed.patch).not.toContain('b.txt'); expect(changed.binary).toBe(false);
+    expect((await history.commitFile(10, { ...request, sha: first, path: 'a.txt' })).patch).toContain('+one');
+    await expect(history.commitFile(10, { ...request, sha: second, path: '../outside.txt' })).rejects.toThrow();
+    await expect(history.commitFile(10, { ...request, sha: 'HEAD', path: 'a.txt' })).rejects.toMatchObject({ code: 'INVALID_COMMIT' });
+  });
   it('reads HEAD, local branches and their upstreams with parents and badges, but not other remote branches', async () => {
     const { git, write, commit, request, history } = await repository();
     write('a.txt', 'one\n'); const first = commit('First');

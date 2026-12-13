@@ -25,6 +25,8 @@ const EMPTY_FORM = { id: '', title: '', details: '', sessionId: '', directory: '
 const scopeOf = (files: string) => { const list = files.split('\n').map((line) => line.trim()).filter(Boolean); return list.length ? list : ['**']; };
 const limitedTo = (task: Task) => task.scope.some((pattern) => pattern === '**' || pattern === '*') ? null : task.scope;
 /** Why Trace flagged a task, as a badge on its card; the sentence under it (OUTCOME_TEXT) says what to do. */
+/** The columns a task can be moved to by hand (Move to…): every one but its own. */
+export const moveTargets = (status: Task['status']) => TASK_COLUMNS.filter((column) => column.status !== status);
 const OUTCOME_BADGE: Record<TaskOutcome, { word: string; tone: string } | null> = { finished: null, quiet: { word: 'Quiet', tone: 'neutral' }, stopped: { word: 'Stopped', tone: 'danger' }, failed: { word: 'Failed', tone: 'danger' }, blocked: { word: 'Needs you', tone: 'waiting' }, unconfirmed: { word: 'Not confirmed', tone: 'warning' } };
 
 /**
@@ -86,7 +88,7 @@ export function TasksPanel() {
     const saved = await saveTask({ ...(form.id ? { id: form.id } : {}), title: form.title, details: form.details, directory: form.directory || folderOf(form.sessionId), sessionId: form.sessionId || null, scope: scopeOf(form.files), status: form.id ? tasks.find((task) => task.id === form.id)?.status ?? 'queued' : 'queued', notes: form.notes, verificationId: form.verificationId || null });
     setForm(EMPTY_FORM); setOpen(false);
     if (send) await sendTask(saved.id);
-  }, send ? 'Sent. The task moves to Ready for review when the agent says TASK COMPLETE.' : 'Saved in To do.');
+  }, send ? 'Sent. The task moves to Ready for review when the agent says it is finished.' : 'Saved in To do.');
   const edit = (task: Task) => { setForm({ id: task.id, title: task.title, details: task.details ?? '', sessionId: task.sessionId ?? '', directory: task.directory, files: limitedTo(task)?.join('\n') ?? '', notes: task.notes, verificationId: task.verificationId ?? '' }); setOpen(true); };
   const drop = (status: Task['status']) => (event: DragEvent) => { event.preventDefault(); const id = event.dataTransfer.getData('text/task'); if (id) void run(() => setTaskStatus(id, status)); };
   const running = (sessionId: string | null) => sessions.some((session) => session.id === sessionId && session.status === 'running');
@@ -143,6 +145,8 @@ export function TasksPanel() {
             {task.status === 'active' && <button className="button secondary small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'review'))}>Ready for review</button>}
             {task.status === 'review' && <button className="button secondary small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'done'))}>Mark done</button>}
             {task.status === 'done' && <button className="quiet-button small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'review'))}>Reopen</button>}
+            {/* Every move a drag makes, by the keyboard too: the other columns, as a menu. */}
+            <MenuButton buttonClassName="quiet-button small" ariaLabel={`Move ${task.title}`} disabled={busy} label="Move to…" items={moveTargets(task.status).map((column) => ({ label: column.label, onSelect: () => void run(() => setTaskStatus(task.id, column.status), `Moved to ${column.label}.`) }))} />
             <button className="quiet-button small" onClick={() => edit(task)}>Edit</button>
             {removing === task.id
               ? <ConfirmStep question={task.status === 'active' ? 'Remove this task while a channel works on it?' : 'Remove this task and its notes?'} action="Remove" busy={busy} onConfirm={() => { setRemoving(null); void run(() => removeTask(task.id)); }} onCancel={() => setRemoving(null)} />

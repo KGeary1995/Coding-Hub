@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowRight, CircleAlert, GitBranch, GitCommitHorizontal, History, Info, LoaderCircle } from 'lucide-react';
-import type { GitCommit, GitCommitDetail, GitLog, GitRef, RepositoryContext } from '../../shared/types';
+import { ArrowLeft, ArrowRight, CircleAlert, GitBranch, GitCommitHorizontal, History, Info, LoaderCircle } from 'lucide-react';
+import type { GitCommit, GitCommitDetail, GitCommitFileDiff, GitLog, GitRef, RepositoryContext } from '../../shared/types';
+import { parseDiff, readableRows } from '../../shared/diff-parser';
 import { layoutGraph, type GraphRow } from '../../shared/commit-graph';
 import { ago } from './workspace/EmptyWorkspace';
 
@@ -37,7 +38,7 @@ export function commitLabel(commit: GitCommit, head: boolean, now = Date.now()) 
 export function CommitRow({ commit, row, width, head, selected, onSelect }: { commit: GitCommit; row: GraphRow; width: number; head: boolean; selected: boolean; onSelect: () => void }) {
   return <button type="button" className={`commit-row${selected ? ' selected' : ''}`} aria-pressed={selected} aria-label={commitLabel(commit, head)} title={commit.subject} data-sha={commit.sha} onClick={onSelect}>
     <GraphCell row={row} width={width} head={head} />
-    <span className="commit-main"><span className="commit-subject">{head && <span className="ui-badge accent">HEAD</span>}{commit.refs.slice(0, 3).map((ref) => <span key={ref.kind + ref.name} className={`ui-badge ${refTone(ref)}`} title={ref.kind === 'tag' ? `Tag ${ref.name}` : ref.kind === 'remote' ? `Remote branch ${ref.name}` : `Branch ${ref.name}`}>{ref.name}</span>)}{commit.refs.length > 3 && <span className="ui-badge neutral" title={commit.refs.slice(3).map((ref) => ref.name).join(', ')}>+{commit.refs.length - 3}</span>}<strong>{commit.subject || '(no subject)'}</strong></span>
+    <span className="commit-main"><span className="commit-subject">{head && <span className="ui-badge accent" title="HEAD: the commit you are on">Current</span>}{commit.refs.slice(0, 3).map((ref) => <span key={ref.kind + ref.name} className={`ui-badge ${refTone(ref)}`} title={ref.kind === 'tag' ? `Tag ${ref.name}` : ref.kind === 'remote' ? `Remote branch ${ref.name}` : `Branch ${ref.name}`}>{ref.name}</span>)}{commit.refs.length > 3 && <span className="ui-badge neutral" title={commit.refs.slice(3).map((ref) => ref.name).join(', ')}>+{commit.refs.length - 3}</span>}<strong>{commit.subject || '(no subject)'}</strong></span>
       <small><code>{commit.sha.slice(0, 7)}</code> · {commit.author} · <time dateTime={commit.date} title={new Date(commit.date).toLocaleString()}>{commitWhen(commit.date)}</time></small></span>
   </button>;
 }
@@ -51,6 +52,18 @@ export function CommitHistory({ repository, revision }: { repository: Repository
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<GitCommitDetail | null>(null); const [detailError, setDetailError] = useState<string | null>(null);
   const list = useRef<HTMLOListElement>(null);
+  /** A changed file opened from the chosen commit: its diff replaces the file list until Back. */
+  const [file, setFile] = useState<string | null>(null); const [fileDiff, setFileDiff] = useState<GitCommitFileDiff | null>(null); const [fileError, setFileError] = useState<string | null>(null);
+  useEffect(() => { setFile(null); }, [selected]);
+  useEffect(() => {
+    if (!file || !selected) { setFileDiff(null); setFileError(null); return; }
+    let cancelled = false; setFileDiff(null); setFileError(null);
+    void window.codingHub!.gitCommitFile({ repositoryId: repository.id, sha: selected, path: file }).then((result) => {
+      if (cancelled) return;
+      if (result.ok) setFileDiff(result.value); else setFileError(result.error.message);
+    }).catch(() => { if (!cancelled) setFileError('This file could not be loaded.'); });
+    return () => { cancelled = true; };
+  }, [repository.id, selected, file]);
   useEffect(() => {
     let cancelled = false; setError(null);
     void window.codingHub!.gitLog({ repositoryId: repository.id }).then((result) => {
@@ -80,11 +93,11 @@ export function CommitHistory({ repository, revision }: { repository: Repository
   }
   if (error) return <div className="repository-empty repository-message ui-card ui-empty danger" role="alert"><CircleAlert size={34} /><h2>History unavailable</h2><p className="error-message">{error}</p></div>;
   if (!log) return <div className="repository-empty repository-message ui-card ui-empty" role="status"><LoaderCircle size={34} className="spin" /><p>Reading the commit history…</p></div>;
-  const context = <div className="git-context"><span className="ui-badge neutral"><GitBranch size={12} />{log.branch ?? (log.head ? `Detached · ${log.head.slice(0, 8)}` : 'No branch')}</span><small className="commit-count">{log.limited ? `The latest ${log.commits.length} commits` : `${log.commits.length} ${log.commits.length === 1 ? 'commit' : 'commits'}`}</small></div>;
+  const context = <div className="git-context"><span className="ui-badge neutral"><GitBranch size={12} />{log.branch ?? (log.head ? <span title={`Detached HEAD at ${log.head.slice(0, 8)}`}>No branch</span> : 'No branch')}</span><small className="commit-count">{log.limited ? `The latest ${log.commits.length} commits` : `${log.commits.length} ${log.commits.length === 1 ? 'commit' : 'commits'}`}</small></div>;
   if (!log.commits.length) return <>{context}<div className="repository-empty repository-message ui-card ui-empty"><History size={34} /><h2>No commits yet</h2><p>The history appears here after the first commit.</p></div></>;
   const shown = log.commits.find((item) => item.sha === selected);
   return <>{context}<div className="repository-workbench commit-workbench ui-card">
-    <aside className="repository-sidebar commit-list"><header><h2>History</h2><small>HEAD, local branches and their upstreams</small></header>
+    <aside className="repository-sidebar commit-list"><header><h2>History</h2><small title="HEAD, local branches and their upstreams">This branch, your other branches and where they push</small></header>
       <ol ref={list} className="commit-scroll" aria-label="Commits" onKeyDown={move}>{log.commits.map((commit, index) => <li key={commit.sha}><CommitRow commit={commit} row={graph.rows[index]} width={graph.width} head={commit.sha === log.head} selected={commit.sha === selected} onSelect={() => setSelected(commit.sha)} /></li>)}</ol>
       {log.limited && <footer className="ui-hint">Showing the latest {log.commits.length}. Use your local Git tools for older history.</footer>}</aside>
     <article className="file-preview commit-detail" aria-label="Commit details">
@@ -95,11 +108,23 @@ export function CommitHistory({ repository, revision }: { repository: Repository
           <p className="code-metadata commit-meta"><span>{detail.author}</span><time dateTime={detail.date}>{new Date(detail.date).toLocaleString()}</time>{detail.parents.length > 0 && <span>{detail.parents.length > 1 ? 'Parents' : 'Parent'} {detail.parents.map((sha) => sha.slice(0, 7)).join(', ')}</span>}</p>
           <pre className="commit-message">{detail.message || '(no message)'}</pre>
           {detail.parents.length > 1 && <div className="ui-banner info"><Info size={16} /><span>A merge: the files it changed on its first parent’s branch.</span></div>}
-          <h3 className="commit-files-title">{detail.files.length} changed {detail.files.length === 1 ? 'file' : 'files'}{detail.limited ? ' (list cut short)' : ''}</h3>
-          <ul className="commit-files">{detail.files.map((file) => <li key={(file.originalPath ?? '') + file.path} title={file.originalPath ? `${file.originalPath} → ${file.path}` : file.path}>
-            <span className="commit-file-path">{file.originalPath && <><span>{file.originalPath}</span><ArrowRight size={12} aria-label="renamed to" /></>}<span>{file.path}</span></span>
-            {file.additions === null ? <span className="ui-badge neutral">Binary</span> : <span className="diff-counts"><span>+{file.additions}</span><span>−{file.deletions}</span></span>}</li>)}</ul>
+          {file ? <CommitFile path={file} diff={fileDiff} error={fileError} onBack={() => setFile(null)} /> : <><h3 className="commit-files-title">{detail.files.length} changed {detail.files.length === 1 ? 'file' : 'files'}{detail.limited ? ' (list cut short)' : ''}</h3>
+          <ul className="commit-files">{detail.files.map((item) => <li key={(item.originalPath ?? '') + item.path}><button type="button" className="commit-file" title={item.originalPath ? `${item.originalPath} → ${item.path}` : item.path} aria-label={`Show the changes to ${item.path}`} onClick={() => setFile(item.path)}>
+            <span className="commit-file-path">{item.originalPath && <><span>{item.originalPath}</span><ArrowRight size={12} aria-label="renamed to" /></>}<span>{item.path}</span></span>
+            {item.additions === null ? <span className="ui-badge neutral">Binary</span> : <span className="diff-counts"><span>+{item.additions}</span><span>−{item.deletions}</span></span>}</button></li>)}</ul></>}
         </div>}
     </article>
   </div></>;
+}
+
+/** One file of a commit, read-only: the diff in the same plain form as Changes (Git's header lines left out), with Back. */
+function CommitFile({ path, diff, error, onBack }: { path: string; diff: GitCommitFileDiff | null; error: string | null; onBack: () => void }) {
+  const rows = useMemo(() => readableRows(parseDiff(diff?.patch ?? '').rows, false), [diff?.patch]);
+  return <div className="commit-file-diff">
+    <div className="commit-file-head"><button type="button" className="quiet-button small" onClick={onBack}><ArrowLeft size={14} aria-hidden="true" />All files</button><code title={path}>{path}</code></div>
+    {error ? <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{error}</span></p>
+      : !diff ? <p className="tr-step-meta" role="status"><LoaderCircle size={12} className="spin" />Loading the file’s changes…</p>
+      : diff.binary ? <p className="ui-hint">A binary file: there is no text to compare.</p>
+      : <div className="diff-code" role="region" aria-label={`Changes to ${path}`}>{rows.slice(0, 4000).map((row, index) => <div className={`diff-line ${row.kind}`} key={index}><span className="line-number">{row.oldLine}</span><span className="line-number">{row.newLine}</span><span className="diff-prefix">{row.kind === 'addition' ? '+' : row.kind === 'deletion' ? '−' : ''}</span><code>{row.text || ' '}</code></div>)}</div>}
+  </div>;
 }

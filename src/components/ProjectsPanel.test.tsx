@@ -57,6 +57,11 @@ describe('the Projects page', () => {
     expect(weekText({ tokens: 0, cost: null, unpriced: 0, runs: 0 })).toBe('No runs in 7 days');
     expect(weekText({ tokens: 2_000_000, cost: null, unpriced: 2, runs: 2 })).toBe('2m tokens · — (2 unpriced)');
   });
+  it('says beside each disabled add button what is missing, and lets the GitHub card choose its own folder', () => {
+    const html = renderToStaticMarkup(<ProjectsPage cards={[]} />);
+    expect(html).toContain('Choose a parent folder first.'); expect(html).toContain('Choose the folder clones go into first.');
+    expect(html).toContain('aria-label="Choose the folder clones go into"');
+  });
   it('lists the projects first, with search past a few, and keeps the add forms behind Add project', () => {
     const recent = Array.from({ length: SEARCH_FROM + 1 }, (_, index) => `C:/code/p${index}`);
     const html = renderToStaticMarkup(<ProjectsPage cards={buildProjects({ rootDirectory: null, recent, openedAt: {}, hidden: [], synced: [], worktrees: [], channels: [], tasks: [], usage: [] })} />);

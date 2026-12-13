@@ -29,6 +29,13 @@ describe('reviewed Git delivery',{timeout:30000},()=>{
  it('says a folder outside Git is not a repository',async()=>{
   await expect(new Delivery(async()=>true,()=>{}).inspect(root())).rejects.toMatchObject({code:'NOT_A_REPOSITORY'});
  });
+ it('offers the remote’s recorded default branch as a pull request’s base, else a local main or master',async()=>{
+  const cwd=root();git(cwd,'init','-b','master');fs.writeFileSync(path.join(cwd,'a.txt'),'a');git(cwd,'add','.');git(cwd,'commit','-m','Baseline');
+  const service=new Delivery(async()=>true,()=>{});expect((await service.inspect(cwd)).defaultBranch).toBe('master');
+  const remote=root();git(remote,'init','--bare','-b','trunk');git(cwd,'remote','add','origin',remote);git(cwd,'push','origin','master:trunk');git(cwd,'fetch','origin');git(cwd,'remote','set-head','origin','trunk');
+  expect((await service.inspect(cwd)).defaultBranch).toBe('trunk');
+  const bare=root();git(bare,'init','-b','feature');fs.writeFileSync(path.join(bare,'b.txt'),'b');git(bare,'add','.');git(bare,'commit','-m','Only');expect((await service.inspect(bare)).defaultBranch).toBeUndefined();
+ });
  it('preserves the index on cancellation and commits only explicitly staged literal paths',async()=>{
   const cwd=root();git(cwd,'init','-b','main');fs.writeFileSync(path.join(cwd,'--literal.txt'),'selected');fs.writeFileSync(path.join(cwd,'other.txt'),'leave alone');let approved=false;const service=new Delivery(async()=>approved,()=>{});
   let state=await service.inspect(cwd);expect(await service.execute({action:'flow-git-stage',directory:cwd,revision:state.revision,paths:['--literal.txt']})).toBeNull();expect(git(cwd,'diff','--cached','--name-only')).toBe('');approved=true;

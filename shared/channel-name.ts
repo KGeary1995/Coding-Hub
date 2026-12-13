@@ -39,3 +39,14 @@ export function sessionTopic(raw: string, engine: ChannelEngine, name: string): 
   if ([DEFAULT_TITLES[engine], 'claude', 'codex', name].some((item) => item.toLowerCase() === plain)) return null;
   return text;
 }
+/**
+ * A long path cut from the left, so the end that names the place (the project folder) stays: "…\Temp\demo\tour-project".
+ * Whole folder names only; the last one is kept even when it alone is longer than `max`. The full path goes in a tooltip.
+ */
+export function pathTail(directory: string, max = 40): string {
+  if (directory.length <= max) return directory;
+  const separator = directory.includes('\\') ? '\\' : '/'; const parts = directory.split(/[\\/]/).filter(Boolean);
+  let tail = parts.pop() ?? directory;
+  while (parts.length && parts.at(-1)!.length + tail.length + 3 <= max) tail = `${parts.pop()}${separator}${tail}`;
+  return `…${separator}${tail}`;
+}

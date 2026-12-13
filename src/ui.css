@@ -217,8 +217,11 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
 .ui-page, .feature-panel, .history-panel { width: 100%; max-width: var(--tr-page-max); margin-inline: auto; padding: 20px 0 32px; }
 .ui-page.wide { max-width: none; }
 /* Page heading: an icon tile, the title, one line of description, actions at the right. */
-.ui-page-head { display: flex; align-items: center; gap: 12px; min-width: 0; margin-bottom: 16px; }
-.ui-page-head > div:not(.ui-page-actions) { flex: 1; min-width: 0; }
+/* It wraps: when the title's line (at least 240 px) and the actions do not fit side by side, the actions go under them,
+   at the right, instead of squeezing the line into a column one word wide (Usage at 1280 × 720 and 150%, 2026-12-12). */
+.ui-page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; margin-bottom: 16px; }
+.ui-page-head > div:not(.ui-page-actions) { flex: 1 1 240px; min-width: 0; }
+.ui-page-head > .ui-page-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 .ui-page-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--tr-r-tile); background: var(--tr-accent-soft); color: var(--tr-accent); }
 .ui-page-icon svg { width: 18px; height: 18px; }
 .ui-page-head p { margin: 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
