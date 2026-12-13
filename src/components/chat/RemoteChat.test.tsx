@@ -104,3 +104,14 @@ describe('a chat on a watch-only phone', () => {
     expect(html).toContain('chat-composer'); expect(html).toContain('>Allow<'); expect(html).not.toContain('chat-watch-only');
   });
 });
+
+describe('a Round Table on a watch-only phone', () => {
+  const line = 'This phone can watch only. Allow it to start and stop agents in Settings → Phone and computers on the computer.';
+  it('shows its bar with every control turned off and the line saying why, instead of buttons that press to nothing', () => {
+    threads = { lead: { runId: 'l', items: [], results: {}, busy: false, model: null, table }, plan: { runId: 'p', items: [], results: {}, busy: false, model: null }, rev: { runId: 'r', items: [], results: {}, busy: false, model: null } };
+    const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} follow={() => () => {}} watchOnly={line} />);
+    expect(html).toContain('<fieldset class="table-locked" disabled="" aria-describedby="table-watch-only">'); expect(html).toContain(`<p id="table-watch-only" class="chat-watch-only">${line}</p>`);
+    const open = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} follow={() => () => {}} />);
+    expect(open).not.toContain('table-locked');
+  });
+});

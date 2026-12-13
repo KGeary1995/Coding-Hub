@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, ImagePlus, MessagesSquare, Mic, Plus, Send, Square, Users, X } from 'lucide-react';
 import { startDictation, withSpoken } from '../../runtime/dictation';
@@ -53,6 +53,14 @@ export interface RemoteChatProps {
 }
 
 const same = (id: string) => id;
+/**
+ * A Round Table's bar. On a watch-only phone its buttons are there but turned off (a disabled fieldset), with the line
+ * saying why, rather than pressing to nothing: the computer refuses every chat request from such a phone.
+ */
+export function TableControls({ watchOnly, children }: { watchOnly?: string; children: ReactNode }) {
+  if (!watchOnly) return <>{children}</>;
+  return <fieldset className="table-locked" disabled aria-describedby="table-watch-only">{children}<p id="table-watch-only" className="chat-watch-only">{watchOnly}</p></fieldset>;
+}
 export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly }: RemoteChatProps) {
   const agent = (engine === 'custom' && agentName) || AGENT[engine];
   const [opening, setOpening] = useState(false); const [extras, setExtras] = useState(false);
@@ -125,8 +133,10 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const attachButton = <button type="button" className="chat-icon" aria-label="Attach images or take a photo" disabled={!live} onClick={() => file.current?.click()}><ImagePlus size={18} /></button>;
   const tableButton = openTable && !table && live ? <button type="button" className="chat-icon" aria-label={`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`} title={opening ? 'Adding the other agent…' : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={startTable}><Users size={18} /></button> : null;
   return <WatchOnly.Provider value={watchOnly ?? null}><div ref={root} className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}${watchOnly ? ' watch-only' : ''}`}>
-    {table && runId && hierarchy && <ChainBar table={table} busy={busy} plannerName="The planner" builderName="The builder" onRequest={(request) => void act({ ...request, sessionId, runId })} />}
-    {table && runId && !hierarchy && <TableBar leadEngine={engine} table={table} busy={busy} onRequest={(request) => void act({ ...request, sessionId, runId })} />}
+    {table && runId && <TableControls watchOnly={watchOnly}>
+      {hierarchy ? <ChainBar table={table} busy={busy} plannerName="The planner" builderName="The builder" onRequest={(request) => void act({ ...request, sessionId, runId })} />
+        : <TableBar leadEngine={engine} table={table} busy={busy} onRequest={(request) => void act({ ...request, sessionId, runId })} />}
+    </TableControls>}
     <div className="chat-thread" ref={scroller} role="log" aria-label="Conversation" aria-live="polite" onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }}>
       {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{live ? <><strong>No messages yet</strong><p>Ask {agent} anything. The conversation is the same one as on the computer.</p></> : <><strong>This chat is not running</strong><p>Start it to write to it.</p></>}</div>}
       <ThreadItems entries={entries} table={table !== null} answerFor={answerSeat} view={setViewing} />

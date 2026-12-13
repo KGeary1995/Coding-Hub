@@ -8,7 +8,7 @@ import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
 import { LevelMeter } from '../src/components/LevelMeter';
-import { PHONE_ACCESS_PLACE } from '../shared/settings-index';
+import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
 import { resetText, taskFlag } from './state';
 
 /**
@@ -158,10 +158,10 @@ export function settingNumber(kind: PhoneSetting['kind'], text: string): number 
   return kind === 'tokens' ? (Number.isInteger(value) && value >= 1 && value <= 1e12 ? value : undefined) : kind === 'dollars' ? (value >= 0.01 && value <= 1e6 ? value : undefined) : Number.isInteger(value) && value >= 50 && value <= 99 ? value : undefined;
 }
 /** A budget's field: saved when it is left or Enter is pressed, if it holds a different number the computer would take. */
-function SettingNumber({ setting, value, onSave, onRefuse }: { setting: PhoneSetting; value: number | null; onSave: (value: number | null) => void; onRefuse: () => void }) {
+function SettingNumber({ setting, value, onSave, onRefuse, disabled = false }: { setting: PhoneSetting; value: number | null; onSave: (value: number | null) => void; onRefuse: () => void; disabled?: boolean }) {
   const [text, setText] = useState(value === null ? '' : String(value));
   const commit = () => { const next = settingNumber(setting.kind, text); if (next === undefined) { onRefuse(); return; } if (next !== value) onSave(next); };
-  return <input type="number" inputMode={setting.kind === 'dollars' ? 'decimal' : 'numeric'} aria-label={setting.name} value={text} placeholder={setting.kind === 'percent' ? '80' : 'None'} onChange={(event) => setText(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
+  return <input type="number" disabled={disabled} inputMode={setting.kind === 'dollars' ? 'decimal' : 'numeric'} aria-label={setting.name} value={text} placeholder={setting.kind === 'percent' ? '80' : 'None'} onChange={(event) => setText(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
 }
 /**
  * What Find a setting lists on the phone: the same matching as the computer's (shared/settings-index.ts). A setting the
@@ -195,11 +195,13 @@ function SettingsScreen({ canRun, openAlerts }: { canRun: boolean; openAlerts: (
   return <>{search}
     {error && <LoadError message={error} onRetry={() => setLoad((count) => count + 1)} next="If it keeps happening, open Settings on the computer to check them." />}
     {!values && !error && <p className="dim">Loading…</p>}
+    {/* A watch-only phone changes none of them (the computer refuses it), alerts and budgets included (2026-12-13). */}
+    {values && !canRun && <p className="dim setting-locked">{WATCH_ONLY}</p>}
     {values && SETTINGS_SECTIONS.map((section) => { const settings = PHONE_SETTINGS.filter((setting) => setting.section === section.id); return settings.length ? <Section key={section.id} title={section.title}>
-      {settings.some((setting) => setting.run) && !canRun && <p className="dim setting-locked">{needsRun('Changing these')}</p>}
+
       {settings.map((setting) => { const value = values[setting.field]; return <label key={setting.field} id={`setting-${setting.field}`} className="setting-row"><span><strong>{setting.name}</strong><small>{setting.note}</small>{said(setting.field)}</span>
-        {setting.kind === 'switch' ? <input type="checkbox" role="switch" checked={value === true} disabled={setting.run && !canRun} onChange={(event) => void save(setting.field, { [setting.field]: event.target.checked })} />
-          : <SettingNumber key={String(value)} setting={setting} value={value as number | null} onSave={(next) => void save(setting.field, { [setting.field]: next })} onRefuse={() => setRow({ field: setting.field, text: `${setting.kind === 'tokens' ? 'A whole number of 1 or more' : setting.kind === 'dollars' ? 'An amount of 0.01 or more' : 'A whole number from 50 to 99'}, or empty for none.`, error: true })} />}
+        {setting.kind === 'switch' ? <input type="checkbox" role="switch" checked={value === true} disabled={!canRun} onChange={(event) => void save(setting.field, { [setting.field]: event.target.checked })} />
+          : <SettingNumber key={String(value)} setting={setting} disabled={!canRun} value={value as number | null} onSave={(next) => void save(setting.field, { [setting.field]: next })} onRefuse={() => setRow({ field: setting.field, text: `${setting.kind === 'tokens' ? 'A whole number of 1 or more' : setting.kind === 'dollars' ? 'An amount of 0.01 or more' : 'A whole number from 50 to 99'}, or empty for none.`, error: true })} />}
       </label>; })}
       {/* The computer's notifications and this phone's own alerts are two things; this one is switched on the Channels page. */}
       {section.id === 'alerts' && <div className="setting-row"><span><strong>Alerts on this phone</strong><small>A notification here when a channel needs you. Turned on or off on the Channels page.</small></span><button type="button" className="small" onClick={openAlerts}>Open</button></div>}

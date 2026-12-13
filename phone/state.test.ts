@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelState, resetText, STATE_WORD, stateTone, taskFlag, waitingAnswer, watchesOnly } from './state';
+import { channelState, pruneAnswered, resetText, STATE_WORD, stateTone, taskFlag, waitingAnswer, watchesOnly } from './state';
 import { approvalKeys } from '../shared/terminal-approval';
 import { sessionTopic } from '../shared/channel-name';
 import { PHONE_ACCESS_PLACE, OTHER_COMPUTERS_PLACE, SETTINGS_SECTIONS, settingsPlace, WATCH_ONLY } from '../shared/settings-index';
@@ -36,7 +36,7 @@ describe('Allow and Deny on a terminal channel’s approval', () => {
 });
 
 describe('what a phone’s waiting banner offers', () => {
-  const asks = (more: Partial<Parameters<typeof waitingAnswer>[0]> = {}) => ({ attention: 'Claude needs your permission to use Bash', runId: 'r1', engine: 'claude' as const, waitingFor: 'permission' as const, ...more });
+  const asks = (more: Partial<Parameters<typeof waitingAnswer>[0]> = {}) => ({ attention: 'Claude needs your permission to use Bash', attentionId: 'a1', engine: 'claude' as const, waitingFor: 'permission' as const, ...more });
   const runs = { canRun: true, computer: 'here' };
   it('offers Allow and Deny only for a permission prompt that this phone may answer', () => {
     expect(waitingAnswer(asks(), runs)).toBe('buttons'); expect(waitingAnswer(asks({ engine: 'codex' }), runs)).toBe('buttons');
@@ -52,9 +52,17 @@ describe('what a phone’s waiting banner offers', () => {
     expect(waitingAnswer(asks({ engine: 'custom' }), runs)).toBe('keys');
   });
   it('says a request this phone heard was answered meanwhile, until the channel moves on', () => {
-    const answered = new Set(['r1|Claude needs your permission to use Bash']);
+    const answered = new Set(['a1']);
     expect(waitingAnswer(asks(), runs, answered)).toBe('answered');
-    expect(waitingAnswer(asks({ runId: 'r2' }), runs, answered)).toBe('buttons');
+    // The same words asked again are another request, with its own buttons.
+    expect(waitingAnswer(asks({ attentionId: 'a2' }), runs, answered)).toBe('buttons');
+  });
+  it('forgets answered requests no channel waits on, so one stale answer never hides later ones', () => {
+    const answered = new Set(['a1', 'a2']); pruneAnswered(answered, [{ attentionId: 'a2' }, {}]);
+    expect([...answered]).toEqual(['a2']);
+  });
+  it('offers no buttons for a request without an id (a computer from before ids): an answer could not name it', () => {
+    expect(waitingAnswer(asks({ attentionId: undefined }), runs)).toBe('words');
   });
 });
 
@@ -101,7 +109,7 @@ describe('a watch-only phone', () => {
     expect(watchesOnly({ canRun: true })).toBe(false); expect(watchesOnly(null)).toBe(false);
   });
   it('gets no Allow or Deny on any approval, only the words', () => {
-    expect(waitingAnswer({ attention: 'Claude needs your permission to use Bash', runId: 'r', engine: 'claude', waitingFor: 'permission' }, { canRun: false, computer: 'here' })).toBe('words');
+    expect(waitingAnswer({ attention: 'Claude needs your permission to use Bash', attentionId: 'a1', engine: 'claude', waitingFor: 'permission' }, { canRun: false, computer: 'here' })).toBe('words');
   });
   it('is told where to allow it, in the settings place the computer names', () => {
     expect(WATCH_ONLY).toBe(`This phone can watch only. Allow it to start and stop agents in ${settingsPlace('devices')} on the computer.`);

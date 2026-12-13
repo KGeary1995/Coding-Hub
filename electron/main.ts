@@ -1,4 +1,5 @@
 import { fitWindow } from './window-size';
+import { asksBeforeQuit, unattended, unsavedNote as unsavedWorkNote } from './services/updates/unsaved-work';
 import { redactDiagnostic } from '../shared/productivity';
 import { Workflows } from './services/workbench/workflows';
 import { Delivery } from './services/workbench/delivery';
@@ -921,6 +922,10 @@ async function macScriptUpdate(from: string): Promise<{ current: boolean; versio
  * the install script, which needs nothing running; a source or portable copy is refused.
  */
 async function remoteTraceUpdate(stopKept: boolean, from: string): Promise<LinkedUpdateAnswer> {
+  const answer = await remoteTraceUpdateAnswer(stopKept, from);
+  return answer.state === 'installing' || answer.state === 'downloading' ? { ...answer, message: answer.message + unsavedNote(' there') } : answer;
+}
+async function remoteTraceUpdateAnswer(stopKept: boolean, from: string): Promise<LinkedUpdateAnswer> {
   if (updates && updates.status().phase !== 'disabled') return updates.remoteUpdate(() => updateRefusal(remoteGate(), stopKept), stopKept && !keptThroughUpdate(), from);
   if (process.platform !== 'darwin' || !app.isPackaged) return { state: 'refused', reason: 'manual', version: null, message: 'This copy of Trace is updated by hand (a source or portable copy): install the latest version there.' };
   try { const done = await macScriptUpdate(from); return { state: done.current ? 'current' : 'installing', version: done.version, message: done.message }; }
@@ -943,7 +948,7 @@ async function remoteRestart(from: string): Promise<{ message: string; quit: () 
   const resume = preference((saved) => saved.resumeOnStart !== false, true);
   const message = ['Restarting Trace there; it is back in a few seconds.', gate.kept ? `${count(gate.kept)} keep running.` : '', others > 0 ? `${count(others)} stop${resume ? ' and start again on their conversations' : ''}.` : ''].filter(Boolean).join(' ');
   // Noted for the Trace that starts again (a quit called off removes it, quitAborted).
-  return { message, quit: () => { if (quitting) return; restartAfterQuit = { hidden: !windowShowing() }; saveControlNote(storageRoot, 'restart', from); app.quit(); } };
+  return { message: message + unsavedNote(' there'), quit: () => { if (quitting) return; remoteRestarting = true; restartAfterQuit = { hidden: !windowShowing() }; saveControlNote(storageRoot, 'restart', from); app.quit(); } };
 }
 /**
  * Today's totals on this computer, with the other computers' for the same day (DeviceSync.otherDays), for the status bar
@@ -1155,10 +1160,19 @@ let tray: Tray | null = null; let toldAboutTray = false;
  * and quitting end the page without its beforeunload (the window is destroyed), so they ask here first.
  */
 let unsavedWork: string | null = null;
-async function leaveUnsaved(parent: BrowserWindow, quit: boolean) {
-  if (!unsavedWork || parent.isDestroyed()) return true;
-  const { response } = await dialog.showMessageBox(parent, { type: 'warning', buttons: [quit ? 'Quit without saving' : 'Close without saving', 'Keep editing'], defaultId: 1, cancelId: 1, title: 'Changes not saved', message: `${unsavedWork} has changes that are not saved.`, detail: quit ? 'Quitting Trace drops them. Keep editing to save them first.' : 'Closing the window drops them. Keep editing to save them first.' });
-  if (response !== 0) return false;
+/** A restart another computer asked for (remoteRestart): unattended, so unsaved work does not hold it (its answer says so, unsavedNote). */
+let remoteRestarting = false;
+/** What an update or restart says when unsaved work goes with it: the Restart and install question, and another computer's notice. */
+const unsavedNote = (there = '') => unsavedWorkNote(unsavedWork, there);
+/** A quit nobody is there to answer: an update's restart, the Mac install script's, a restart another computer asked for. */
+const unattendedQuit = () => unattended({ updateRestart, scriptUpdate, remoteRestart: remoteRestarting });
+/** Asks before unsaved work goes: over the window when it shows, else on its own (a quit from the tray, the window hidden), as quitFromTrace does. */
+async function leaveUnsaved(window: BrowserWindow | null, quit: boolean) {
+  if (!unsavedWork) return true;
+  const parent = window && !window.isDestroyed() && window.isVisible() ? window : null;
+  const options: Electron.MessageBoxOptions = { type: 'warning', buttons: [quit ? 'Quit without saving' : 'Close without saving', 'Keep editing'], defaultId: 1, cancelId: 1, title: 'Changes not saved', message: `${unsavedWork} has changes that are not saved.`, detail: quit ? 'Quitting Trace drops them. Keep editing to save them first.' : 'Closing the window drops them. Keep editing to save them first.' };
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  if (response !== 0) { if (window && !window.isDestroyed() && !window.isVisible()) showWindow(); return false; }
   unsavedWork = null; return true;
 }
 const closeToTray = () => { try { return hub?.preferences().closeToTray !== false; } catch { return true; } };
@@ -1328,7 +1342,7 @@ function createWindow(hidden = false) {
   // Reloading the page with unsaved work: its beforeunload holds it, and this asks (without an answer Electron would
   // keep the page silently). A quit or a close already asked (leaveUnsaved), so it goes.
   current.webContents.on('will-prevent-unload', (event) => {
-    if (quitting || updateRestart || closing) { event.preventDefault(); return; }
+    if (quitting || closing || unattendedQuit()) { event.preventDefault(); return; }
     const choice = dialog.showMessageBoxSync(current, { type: 'warning', buttons: ['Reload without saving', 'Keep editing'], defaultId: 1, cancelId: 1, title: 'Changes not saved', message: `${unsavedWork ?? 'A page'} has changes that are not saved.`, detail: 'Reloading drops them. Keep editing to save them first.' });
     if (choice === 0) { unsavedWork = null; event.preventDefault(); }
   });
@@ -1411,7 +1425,7 @@ let quitAttempt: { kept: boolean } | null = null;
  */
 function quitAborted() {
   // A quit called off (a Restart's, or an update's) happens later or not at all: no notice, nothing to start hidden for.
-  dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; if (!quitAttempt) return; quitAttempt = null;
+  dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; remoteRestarting = false; if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
   // Stop all channels and quit stopped the bots' clock; kept open, it runs again (and sends the runner its table).
@@ -2036,7 +2050,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); },
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
-      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}` });
+      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}${unsavedNote()}` });
       if (answer.response !== 0) return false;
       updateRestart = true;
       try {
@@ -2243,7 +2257,8 @@ app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
   // Unsaved work asks first (an update's restart was chosen in its own question).
-  if (unsavedWork && window && !updateRestart) { const parent = window; void leaveUnsaved(parent, true).then((leave) => { if (leave) app.quit(); else quitAborted(); }); return; }
+  // Unattended quits do not wait on it: an update's restart (its question says so), a restart or update another computer asked for.
+  if (asksBeforeQuit(unsavedWork, { updateRestart, scriptUpdate, remoteRestart: remoteRestarting })) { void leaveUnsaved(window, true).then((leave) => { if (leave) app.quit(); else quitAborted(); }); return; }
   // A start note left by the start service while this Trace ran would be shown at some later start (dropStartNote).
   dropStartNote(storageRoot);
   if (delivery?.running || workflows?.running || worktrees?.active) { quitAborted(); if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }

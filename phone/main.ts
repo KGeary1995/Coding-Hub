@@ -19,7 +19,7 @@ import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
-import { channelState, waitingAnswer, stateTone, STATE_WORD, taskFlag, watchesOnly } from './state';
+import { channelState, pruneAnswered, waitingAnswer, stateTone, STATE_WORD, taskFlag, watchesOnly } from './state';
 import { dictationSupported, startDictation, withSpoken } from '../src/runtime/dictation';
 
 /** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
@@ -669,8 +669,9 @@ function requestSize(wait = 200) {
     const key = `${current}:${run}:${cols}x${rows}`;
     if (key === sentSize && !again) return; sentSize = key; askedBefore = asked; asked = { cols, rows };
     const channel = current; const asking = run;
-    // Always with force: the phone asks only while the person holds it, and an unforced request waits for the computer to go unused.
-    void sizeChannel(channel, asking, cols, rows, true).then((held) => { if (current === channel && run === asking) { granted = held; fitText(); } }).catch(() => { sentSize = ''; });
+    // With force: the phone asks only while the person holds it, and an unforced request waits for the computer to go unused.
+    // A watch-only phone may not take it by force (the computer refuses), so it waits.
+    void sizeChannel(channel, asking, cols, rows, !watchesOnly(me)).then((held) => { if (current === channel && run === asking) { granted = held; fitText(); } }).catch(() => { sentSize = ''; });
   }, wait);
 }
 /** Gives the channel being left back to the desktop's size. */
@@ -954,7 +955,7 @@ function renderChannel() {
 function renderWaiting(channel: RemoteChannel) {
   const box = document.getElementById('waiting'); if (!box) return;
   const offered = waitingAnswer(channel, me, answered);
-  const key = channel.attention ? `${channel.runId}|${channel.attention}|${offered}` : '';
+  const key = channel.attention ? `${channel.runId}|${channel.attentionId ?? channel.attention}|${offered}` : '';
   box.hidden = !channel.attention; if (box.dataset.key === key) return; box.dataset.key = key;
   if (!channel.attention) { box.replaceChildren(); return; }
   const text = h('span', { className: 'banner-text' }, h('strong', {}, 'Needs you: '), channel.attention);
@@ -963,18 +964,18 @@ function renderWaiting(channel: RemoteChannel) {
   if (offered === 'keys') { box.replaceChildren(h('div', { className: 'banner-body' }, text, h('small', { className: 'dim' }, 'Answer it on the screen below, with the keys it shows.'))); return; }
   const keys = offered === 'buttons' ? approvalKeys(channel.engine, channel.waitingFor) : null;
   if (!keys) { box.replaceChildren(text); return; }
-  const asked = channel.attention; const runId = channel.runId;
+  const asked = channel.attentionId!;
   const answer = (data: string, said: string) => async () => {
     for (const button of buttons.querySelectorAll('button')) button.disabled = true; sent.textContent = 'Sending…';
     // Answered meanwhile (on the computer, another phone): said, and the request is shown as answered, without buttons.
-    if (await type(data, asked, () => { answered.add(`${runId}|${asked}`); delete box.dataset.key; renderChannel(); })) sent.textContent = said;
-    else if (!answered.has(`${runId}|${asked}`)) { sent.textContent = ''; for (const button of buttons.querySelectorAll('button')) button.disabled = false; }
+    if (await type(data, asked, () => { answered.add(asked); delete box.dataset.key; renderChannel(); })) sent.textContent = said;
+    else if (!answered.has(asked)) { sent.textContent = ''; for (const button of buttons.querySelectorAll('button')) button.disabled = false; }
   };
   const sent = h('span', { className: 'dim', aria: { live: 'polite' } });
   const buttons = h('div', { className: 'row approval' }, h('button', { type: 'button', className: 'allow', onclick: answer(keys.allow, 'Allowed. Waiting for the agent…') }, 'Allow'), h('button', { type: 'button', onclick: answer(keys.deny, 'Denied. Waiting for the agent…') }, 'Deny'), sent);
   box.replaceChildren(h('div', { className: 'banner-body' }, text, buttons));
 }
-/** Requests this phone heard were already answered (`runId|message`): shown so, without buttons, until the channel moves on. */
+/** Requests this phone heard were already answered (their attention ids): shown so, without buttons, until the channel moves on (pruneAnswered). */
 const answered = new Set<string>();
 /**
  * A terminal channel that is not running says so, and why it cannot be typed into from here: Start is in the header for
@@ -1047,7 +1048,7 @@ function onEvent(event: StreamEvent) {
   if (event.type === 'me') { me = event.data; renderList(); if (current) showChannel(current); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
-    channels = event.data; renderList(); renderChannel();
+    channels = event.data; pruneAnswered(answered, channels); renderList(); renderChannel();
     // A chat shown here that started, stopped or restarted is drawn again for its new run.
     const shown = channels.find((item) => item.sessionId === current);
     // Drawn again when the chat starts, stops or restarts, and when the channel turns out to be a chat (or not) after it

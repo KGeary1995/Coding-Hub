@@ -27,7 +27,7 @@ import type { PlanLimits } from '../../../shared/plan-limits';
 import { ANSWERED, type AttentionKind } from '../../../shared/terminal-approval';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import { FROM_PHONE, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
-import { PHONE_SETTINGS, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
+import { type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
 import { OTHER_COMPUTERS_PLACE, PHONE_ACCESS_PLACE, WATCH_ONLY } from '../../../shared/settings-index';
 
 /** What the remote needs from the rest of the app: the saved channels, the running CLIs, and a way to type into one. */
@@ -243,13 +243,12 @@ export const channelChangeSchema = z.object({ sessionId: z.string().min(1).max(1
 export const phoneSettingsSchema = z.object({ safeActions: z.boolean().optional(), taskPullRequests: z.boolean().optional(), watchPullRequests: z.boolean().optional(), autoCleanup: z.boolean().optional(), autoChecks: z.boolean().optional(), taskTools: z.boolean().optional(), alerts: z.boolean().optional(),
   dailyTokens: z.number().int().min(1).max(1e12).nullable().optional(), dailyCost: z.number().finite().min(0.01).max(1e6).nullable().optional(), limitWarning: z.number().int().min(50).max(99).nullable().optional() }).strict()
   .refine((change) => Object.values(change).some((value) => value !== undefined));
-const PHONE_SETTINGS_REFUSED = `This phone can’t change what agents may do. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
 const controlSchema = z.object({ sessionId: z.string().min(1).max(100), control: z.enum(['start', 'stop', 'restart', 'close']) }).strict();
 /** A pasted image (PNG or JPEG, base64), at most 15 MB. */
 const IMAGE_LIMIT = 15 * 1024 * 1024;
 const pasteSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), image: z.string().min(8).max(Math.ceil(IMAGE_LIMIT / 3) * 4).regex(/^[A-Za-z0-9+/]+=*$/) }).strict();
-/** `attention`: an approval's answer names the request it answers (what the phone showed), refused once that is gone. */
-const inputSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), data: z.string().min(1).max(4096), attention: z.string().min(1).max(ATTENTION_LIMIT).optional() }).strict();
+/** `attention`: an approval's answer names the request it answers (its `attentionId`), refused once that is gone. */
+const inputSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), data: z.string().min(1).max(4096), attention: z.string().min(1).max(40).optional() }).strict();
 /** Unambiguous characters, so a code read off the screen can be typed on a phone. */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 /** Screens kept for replay: one per channel, and no more than this many in all (oldest started first out). */
@@ -288,7 +287,8 @@ export class RemoteServer {
   private replay = new Map<string, ScreenMirror>();
   /** Chat channels' recent events, kept whether or not phone access is on, so a phone opening a chat sees its thread. */
   private chats = new ChatReplayBuffer();
-  private attention = new Map<string, { runId: string; message: string; kind?: AttentionKind }>();
+  /** `id`: each request its own (attentionIds), so two alike in a row are told apart. */
+  private attention = new Map<string, { runId: string; message: string; kind?: AttentionKind; id: string }>(); private attentionIds = 0;
   /** Why a channel's last run stopped with an error, until it starts again; linked computers alert on it. */
   private failures = new Map<string, string>();
   /**
@@ -470,7 +470,7 @@ export class RemoteServer {
     const target = this.host.screenTarget?.(); const service = !target && this.host.screenService?.() && this.host.openScreenService;
     if (!target && !service) return refuse(409, 'Conflict');
     // The setting is read again here: it may have been turned off since the ticket was given.
-    if (service) { const now = this.devices().find((device) => device.id === ticket.device); if (!now || !this.me(now).canRun) return refuse(403, 'Forbidden'); }
+    { const now = this.devices().find((device) => device.id === ticket.device); if (!now || !this.me(now).canRun) return refuse(403, 'Forbidden'); }
     if (this.screens.size >= MAX_SCREENS) return refuse(429, 'Too Many Requests');
     this.screens.add(socket); this.screenOwners.set(socket, { device: ticket.device, service: Boolean(service) });
     // The phone's WebSocket carries the VNC bytes both ways, once the server is there.
@@ -563,7 +563,7 @@ export class RemoteServer {
     if (device.kind === 'computer') throw new HubError('REMOTE_COMPUTER', `A linked computer can always start and stop channels. Remove it under ${OTHER_COMPUTERS_PLACE} to stop that.`);
     if (canRun) device.canRun = true; else delete device.canRun; this.saveDevices(devices);
     // Taken away: its open screens from Trace's screen service close (a Mac's own Screen Sharing asks its own password).
-    if (!canRun) this.closeScreens((owner) => owner.device === id && owner.service);
+    if (!canRun) this.closeScreens((owner) => owner.device === id);
     const payload = `event: me\ndata: ${eventJSON(this.me(device))}\n\n`; for (const stream of this.streams) if (stream.device === id) this.write(stream, payload);
     return this.status();
   }
@@ -587,7 +587,7 @@ export class RemoteServer {
     if (event.type === 'data') { this.output(event.sessionId, event.runId, event.data); return; }
     if (event.type === 'attention') {
       const message = event.message.length > ATTENTION_LIMIT ? event.message.slice(0, ATTENTION_LIMIT - 1) + '…' : event.message;
-      this.attention.set(event.sessionId, { runId: event.runId, message, ...(event.kind ? { kind: event.kind } : {}) }); this.broadcastChannels();
+      this.attention.set(event.sessionId, { runId: event.runId, message, id: `a${++this.attentionIds}`, ...(event.kind ? { kind: event.kind } : {}) }); this.broadcastChannels();
       // A push message is one 4 KB record; the desktop's own alert shows as much.
       if (this.server) void this.alert(event.sessionId, 'waiting', `${this.channelLabel(event.sessionId)} needs you`, message.slice(0, ALERT_BODY)).catch(() => {});
       return;
@@ -600,8 +600,8 @@ export class RemoteServer {
     if (event.type === 'exit') this.done.delete(event.sessionId);
     if (event.type === 'answered' || event.type === 'exit') { this.attention.delete(event.sessionId); this.broadcastChannels(); }
   }
-  /** Whether this computer's channel still waits on the request a phone answers (the same run and words). */
-  private stillWaiting(sessionId: string, runId: string, message: string) { const waiting = this.local(sessionId) ? this.attention.get(sessionId) : undefined; return waiting?.runId === runId && waiting.message === message; }
+  /** Whether this computer's channel still waits on the request a phone answers (the same run and request, by its id). */
+  private stillWaiting(sessionId: string, runId: string, id: string) { const waiting = this.local(sessionId) ? this.attention.get(sessionId) : undefined; return waiting?.runId === runId && waiting.id === id; }
   /** The channels the window shows as Done now (the whole set each time); phones and linked computers are told of a change. */
   setDone(sessionIds: string[]) {
     const next = new Set(sessionIds); if (next.size === this.done.size && [...next].every((id) => this.done.has(id))) return;
@@ -760,7 +760,7 @@ export class RemoteServer {
       const seatRun = seat ? running.get(seat.id) : undefined; const seatWaiting = seat ? this.attention.get(seat.id) : undefined;
       const waiting = run && own?.runId === run.runId ? own : seat && seatRun && seatWaiting?.runId === seatRun.runId ? { runId: run?.runId ?? '', message: `${seat.engine === 'codex' ? 'Codex' : seat.engine === 'gemini' ? 'Gemini' : 'Claude'}: ${seatWaiting.message}` } : undefined;
       const topic = run?.title ? sessionTopic(run.title, session.engine, session.title) : null;
-      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}) };
+      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && waiting === own && own ? { attentionId: own.id } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}) };
     });
     if (kind !== 'phone') return local;
     // Phones are told which computer each channel is on, so one app can switch between them.
@@ -1099,7 +1099,8 @@ export class RemoteServer {
     if (request.method === 'POST' && (url.pathname === '/api/screen-ticket' || url.pathname === '/api/phone-screen-ticket')) {
       if (kind !== 'phone') return this.send(response, 403, { error: 'Only a phone opens this computer\'s screen here.' });
       const target = this.host.screenTarget?.(); const service = !target && this.host.screenService?.();
-      if (service && !this.me(device).canRun) return this.send(response, 403, { error: SCREEN_REFUSED });
+      // A Mac's Screen Sharing as Windows' screen service: only for a phone that may start and stop agents (watch-only means watch only, 2026-12-13).
+      if ((target || service) && !this.me(device).canRun) return this.send(response, 403, { error: SCREEN_REFUSED });
       if (!target && !service) return this.send(response, 409,{ error: `This computer does not share its screen. On a Mac, turn on System Settings → General → Sharing → Screen Sharing. On Windows, in Trace, turn on ${OTHER_COMPUTERS_PLACE} → Share this screen.` });
       for (const [id, item] of this.screenTickets) if (item.expires < Date.now()) this.screenTickets.delete(id);
       const ticket = randomBytes(24).toString('base64url'); this.screenTickets.set(ticket, { device: device.id, expires: Date.now() + SCREEN_TICKET_MS });
@@ -1156,6 +1157,8 @@ export class RemoteServer {
         } else {
           const parsed = sizeSchema.safeParse(body); if (!parsed.success) return this.send(response, 400, { error: 'Invalid size.' });
           const { sessionId, runId, cols, rows, force } = parsed.data;
+          // Taking the channel to its size by force is using it: not for a watch-only phone, which waits for the computer to go unused.
+          if (force && kind === 'phone' && !this.me(this.current(device.id) ?? device).canRun) return this.send(response, 403, { error: WATCH_ONLY });
           // `held`: whether the channel is now drawn at the phone's size (false while the desktop is in use).
           if (this.local(sessionId)) return this.send(response, 200, { ok: true, held: this.phoneSize(device.id, sessionId, runId, cols, rows, force) });
           else if (kind === 'phone' && this.relay) { const answer = await this.relay.size(sessionId, runId, { cols, rows }, force); this.relaySizes.set(sessionId, { device: device.id, at: Date.now() }); return this.send(response, 200, typeof answer?.held === 'boolean' ? { ok: true, held: answer.held } : { ok: true }); }
@@ -1228,7 +1231,8 @@ export class RemoteServer {
         if (request.method === 'GET') return this.send(response, 200, this.host.settings());
         const parsed = phoneSettingsSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'That setting can’t be changed from a phone. Change it in Settings on the computer.' });
         const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
-        if (!this.me(now).canRun && PHONE_SETTINGS.some((setting) => setting.run && parsed.data[setting.field] !== undefined)) return this.send(response, 403, { error: PHONE_SETTINGS_REFUSED });
+        // A watch-only phone changes no setting, alerts and budgets included (2026-12-13).
+        if (!this.me(now).canRun) return this.send(response, 403, { error: WATCH_ONLY });
         await this.host.changeSettings(parsed.data); return this.send(response, 200, this.host.settings());
       } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The settings could not be read or saved.' }); }
     }

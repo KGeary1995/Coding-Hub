@@ -427,7 +427,7 @@ describe('linked computers', () => {
     const link = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => mac.server.relayChanged() });
     cleanup.push(() => link.stop()); mac.server.setRelay(link);
     await link.link(PC, pc.server.pair('computer').pairing!.code); await until(() => link.channels().length === 1, 'the PC channels');
-    const phone = await phoneToken(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
+    const phone = await runningPhone(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
     // The phone app asks only when it is used there, always with force.
     const size = (sessionId: string, cols: number, rows: number) => fetch(`${mac.url}api/size`, { method: 'POST', headers: auth, body: JSON.stringify({ sessionId, runId: 'run-' + sessionId, cols, rows, force: true }) });
     const release = (sessionId: string) => fetch(`${mac.url}api/size`, { method: 'DELETE', headers: auth, body: JSON.stringify({ sessionId }) });
@@ -463,7 +463,7 @@ describe('linked computers', () => {
 
   it('draws a channel at the size of whoever last used it: a phone that touched it, or the desktop when its tile is used (1.35.2)', async () => {
     const mac = await computer(MAC, 'MacBook', 'mac-1');
-    const phone = await phoneToken(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
+    const phone = await runningPhone(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
     const size = async (cols: number, rows: number, force?: boolean) => (await (await fetch(`${mac.url}api/size`, { method: 'POST', headers: auth, body: JSON.stringify({ sessionId: 'mac-1', runId: 'run-mac-1', cols, rows, ...(force ? { force } : {}) }) })).json());
     // Asked without being used there (no force): only watched, so nothing changes, however long the computer is idle.
     expect(await size(44, 30)).toEqual({ ok: true, held: false }); expect(mac.sizes).toEqual([]);

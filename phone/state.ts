@@ -43,15 +43,17 @@ export function resetText(resets: string | null, now = Date.now()): string {
 /**
  * What the waiting banner offers: Allow and Deny (`buttons`) only for a permission prompt of an engine whose keys Trace
  * knows, on a terminal channel of this computer, for a phone that may run agents; a hint to use the keys for another
- * engine's permission prompt; `answered` for one this phone heard was answered (`answered`: `runId|message`); otherwise
+ * engine's permission prompt; `answered` for one this phone heard was answered (`answered`: their attention ids); otherwise
  * the words alone (a question, a plan, a line read from the screen, a watch-only phone, a chat).
  */
-export function waitingAnswer(channel: Pick<RemoteChannel, 'attention' | 'runId' | 'computer' | 'chat' | 'waitingFor' | 'engine'>, phone: { canRun?: boolean; computer?: string | null } | null, answered: ReadonlySet<string> = new Set()): 'buttons' | 'keys' | 'answered' | 'words' {
+export function waitingAnswer(channel: Pick<RemoteChannel, 'attention' | 'attentionId' | 'computer' | 'chat' | 'waitingFor' | 'engine'>, phone: { canRun?: boolean; computer?: string | null } | null, answered: ReadonlySet<string> = new Set()): 'buttons' | 'keys' | 'answered' | 'words' {
   if (!channel.attention) return 'words';
-  if (answered.has(`${channel.runId}|${channel.attention}`)) return 'answered';
+  if (channel.attentionId && answered.has(channel.attentionId)) return 'answered';
   if (!phone?.canRun || (channel.computer && channel.computer.id !== phone.computer) || channel.chat || channel.waitingFor !== 'permission') return 'words';
-  return approvalKeys(channel.engine, channel.waitingFor) ? 'buttons' : 'keys';
+  return approvalKeys(channel.engine, channel.waitingFor) && channel.attentionId ? 'buttons' : approvalKeys(channel.engine, channel.waitingFor) ? 'words' : 'keys';
 }
+/** Forgets answered requests no channel waits on any more, so the set never hides a later one and does not grow. */
+export function pruneAnswered(answered: Set<string>, channels: readonly Pick<RemoteChannel, 'attentionId'>[]) { for (const id of answered) if (!channels.some((channel) => channel.attentionId === id)) answered.delete(id); }
 /**
  * Whether this phone may only watch (it lacks Can start and stop agents): it then gets no keys, no message box and no
  * Allow or Deny, only a line saying so (WATCH_ONLY), and the computer refuses its input anyway. Unknown (`null`, before

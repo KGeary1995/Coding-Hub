@@ -13,6 +13,8 @@ import type { AttentionKind } from './terminal-approval';
 export interface RemoteChannel { sessionId: string; channel: number; title: string; engine: RemoteEngine; runId: string | null; running: boolean; attention: string | null; cols: number | null; rows: number | null;
   /** What its own run waits for, as its CLI said (shared/terminal-approval.ts): Allow and Deny are offered only for a permission. */
   waitingFor?: AttentionKind;
+  /** Its own run's request, by an id of its own (two alike in a row differ): an approval's answer names it, refused once it is gone. */
+  attentionId?: string;
   /** Set on a channel that runs on another of the person's computers and is passed on by this one (phones only). */
   computer?: { id: string; name: string };
   /** What the session is working on, from its CLI's terminal title (Claude Code's task summary). */
