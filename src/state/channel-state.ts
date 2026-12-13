@@ -1,10 +1,11 @@
-import type { Session } from '../../shared/types';
+import { isChatRun, type Session } from '../../shared/types';
 import { freshInput, localDay, newTokens, type UsageRecord } from '../../shared/hub';
 import { seatNames } from '../../shared/table-seats';
-import { channelsOf, hiddenSeats, leadOf, seatsOf } from './workspace-store';
+import { channelsOf, hiddenSeats, leadOf, seatsOf, useWorkspaceStore } from './workspace-store';
+import { chatWorking, useChatStore, type ChatThread } from './chat-store';
 
 /** What a session is doing, as the Midnight design shows it (docs/design/midnight/README.md, section 5). */
-export type ChannelState = 'idle' | 'starting' | 'working' | 'waiting' | 'done' | 'finished' | 'failed' | 'limit';
+export type ChannelState = 'idle' | 'starting' | 'working' | 'ready' | 'waiting' | 'done' | 'finished' | 'failed' | 'limit';
 
 /**
  * Each state has a plain word and a colour (the tile's badge), and a glyph for places with no room for the word (the
@@ -13,10 +14,16 @@ export type ChannelState = 'idle' | 'starting' | 'working' | 'waiting' | 'done' 
 export const CHANNEL_STATES: Record<ChannelState, { glyph: string; word: string; color: string }> = {
   idle: { glyph: '○', word: 'Idle', color: 'var(--tr-st-idle)' },
   starting: { glyph: '◌', word: 'Starting', color: 'var(--tr-st-starting)' },
+  /** A turn is under way: the person's request went in and the agent has not ended its turn. */
   working: { glyph: '●', word: 'Working', color: 'engine' },
+  /** Running and waiting for the person's next request: its turn ended and was seen, or nothing was asked yet (a Terminal channel always). */
+  ready: { glyph: '›', word: 'Ready', color: 'var(--tr-st-ready)' },
   waiting: { glyph: '◆', word: 'Needs you', color: 'var(--tr-st-waiting)' },
-  /** The agent finished its turn while the person looked elsewhere (1.32.1): still running, ready for them. */
-  done: { glyph: '◇', word: 'Done', color: 'var(--tr-st-done)' },
+  /**
+   * The agent finished its turn while the person looked elsewhere (1.32.1): still running, its reply not seen yet. Called
+   * "Replied" since 1.72 ("Done" until then), as "Done" is also the Tasks board's last column, which means checked by the person.
+   */
+  done: { glyph: '◇', word: 'Replied', color: 'var(--tr-st-done)' },
   finished: { glyph: '✓', word: 'Finished', color: 'var(--tr-st-finished)' },
   failed: { glyph: '✕', word: 'Failed', color: 'var(--tr-st-failed)' },
   limit: { glyph: '▲', word: 'Near limit', color: 'var(--tr-st-limit)' },
@@ -40,15 +47,38 @@ export function limitRatio(session: Session, usage: UsageRecord | undefined) {
 /** At this share of the context window or budget a working channel shows as near its limit. */
 export const LIMIT_THRESHOLD = 0.8;
 
-export function channelState(session: Session, usage?: UsageRecord): ChannelState {
+/**
+ * Where a chat channel's turn stands, from its thread (and, for a Round Table it leads, its seats' threads): `review` is a
+ * hierarchy table's plan waiting for the person's approval, `working` a reply (or a table's round) under way, `ready`
+ * the person's turn ("Your turn" at a discussion table). Null for a channel that is not a chat.
+ */
+export type ChatTurn = 'working' | 'ready' | 'review';
+export function chatTurnOf(session: Session, sessions: Session[], threads: Record<string, ChatThread | undefined>): ChatTurn | null {
+  if (!isChatRun(session.config)) return null;
+  const lead = threads[session.id]; if (!lead) return 'ready';
+  if (lead.table?.kind === 'hierarchy' && lead.table.chain?.step === 'plan-review') return 'review';
+  const seats = hiddenSeats(sessions, session.id).flatMap((seat) => threads[seat.id] ? [threads[seat.id]!] : []);
+  return chatWorking(lead, seats) ? 'working' : 'ready';
+}
+
+/**
+ * `chat`: a chat channel's turn (chatTurnOf); read from the chat store when not given. A terminal channel's turn is
+ * `session.turnOpen`, the host's own midTurn check (a `turn` event), the same one phones are given as `ready`. A Terminal
+ * channel (a plain shell) has no turns, so it is Ready while it runs.
+ */
+export function channelState(session: Session, usage?: UsageRecord, chat?: ChatTurn | null): ChannelState {
   if (session.status === 'error') return 'failed';
   // A stopped run exits without a diagnostic; only a failed one carries an error.
   if (session.status === 'exited') return session.exitCode !== 0 && session.error ? 'failed' : 'finished';
   if (session.status === 'idle') return 'idle';
   if (session.status === 'starting') return 'starting';
   if (session.attention) return 'waiting';
+  const turn = chat !== undefined ? chat : chatTurnOf(session, useWorkspaceStore.getState().sessions, useChatStore.getState().threads);
+  if (turn === 'review') return 'waiting';
   if (session.unseen) return 'done';
-  return limitRatio(session, usage) >= LIMIT_THRESHOLD ? 'limit' : 'working';
+  if (limitRatio(session, usage) >= LIMIT_THRESHOLD) return 'limit';
+  const working = turn ? turn === 'working' : session.config.engine !== 'shell' && session.turnOpen === true;
+  return working ? 'working' : 'ready';
 }
 
 /** The run's own usage record, so an earlier run in the same tile never colours this one. */
@@ -75,6 +105,8 @@ export function channelAlerts(sessions: Session[], records: UsageRecord[]): Chan
   sessions.forEach((session) => {
     const usage = usageFor(session, records); const state = channelState(session, usage);
     if (state !== 'waiting' && state !== 'failed' && state !== 'limit') return;
+    // A hierarchy plan at review waits too, and Needs you lists it as a plan (needs-you.ts): no approval alert for it here.
+    if (state === 'waiting' && !session.attention) return;
     const lead = leadOf(sessions, session.id); const index = tiles.indexOf(lead ?? session); if (index < 0) return;
     const channel = index + 1; const label = lead ? `CH${channel} ${seatLabel(sessions, lead, session)}` : `CH${channel}`;
     const text = state === 'waiting' ? `${label} needs approval` : state === 'failed' ? `${label} failed` : `${label} ${usage?.context && usage.context.limit > 0 ? `ctx ${Math.round(usage.context.used / usage.context.limit * 100)}%` : 'near budget'}`;

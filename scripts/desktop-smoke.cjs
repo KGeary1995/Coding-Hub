@@ -178,13 +178,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.locator('.app-preview-page[data-status="stopped"]').filter({ hasText: 'The app stopped.' }).waitFor({ timeout: 15000 });
     await page.getByRole('button', { name: 'Close the app preview', exact: true }).click();
     await page.locator('.app-preview').waitFor({ state: 'detached' });
-    // A turn that ends while the person is in another channel shows Done until they look at it (1.32.1).
+    // A turn that ends while the person is in another channel shows Replied (Done until 1.72) until they look at it (1.32.1).
     const turns = () => page.evaluate(() => (window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join('').match(/TURN:ended/g) ?? []).length);
     await first.locator('.xterm-helper-textarea').focus(); await page.keyboard.type('end-turn-later'); await page.keyboard.press('Enter');
     await second.locator('.xterm-helper-textarea').focus();
     await page.waitForFunction(() => document.querySelector('.session-tile')?.getAttribute('data-state') === 'done');
-    assert.equal(await first.getAttribute('data-state'), 'done'); assert.equal(await first.getByRole('status', { name: 'Channel 1 done', exact: true }).textContent(), 'Done');
-    await page.locator('.needs-you-cell').click(); await page.locator('.needs-you-list li', { hasText: 'CH1 finished its turn' }).waitFor(); await page.keyboard.press('Escape');
+    assert.equal(await first.getAttribute('data-state'), 'done'); assert.equal(await first.getByRole('status', { name: 'Channel 1 replied', exact: true }).textContent(), 'Replied');
+    await page.locator('.needs-you-cell').click(); await page.locator('.needs-you-list li', { hasText: 'CH1 replied' }).waitFor(); await page.keyboard.press('Escape');
     // Looking at it (a click, or moving into its terminal) clears it.
     await first.locator('.xterm-helper-textarea').focus(); await page.waitForFunction(() => document.querySelector('.session-tile')?.getAttribute('data-state') !== 'done');
     // A turn that ends while the person is in that channel, with Trace in front, does not.
@@ -524,11 +524,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const invalidLog = await page.evaluate(() => window.codingHub.readRunLog({ runId: '../../other' }));
     assert.equal(invalidLog.ok, false);
     await openView(page, 'Workspace');
-    // + Channel (1.43.0): Terminal, one row each for Claude Code, Codex and Gemini with CLI and Chat, then Round Table with
-    // Discussion and Hierarchy (two channels are open, so a table fits). Each choice keeps its full name.
+    // + Channel (1.43.0): Terminal, one row each for Claude Code, Codex and Gemini with Terminal and Chat (CLI and Chat until
+    // 1.72), then Round Table with Discuss and Plan and build (two channels are open, so a table fits). Each choice keeps its full name.
     await page.getByRole('button', { name: 'New channel', exact: true }).click();
     assert.deepEqual(await page.locator('.tr-new-channel [role="group"]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))), ['Claude Code', 'Codex', 'Gemini', 'Round Table']);
-    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Terminal', 'CLI', 'Chat', 'CLI', 'Chat', 'CLI', 'Chat', 'Discussion', 'Hierarchy']);
+    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['TerminalYour own shell, no agent', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Discuss', 'Plan and build']);
     assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Terminal', 'Claude Code', 'Claude Code chat', 'Codex', 'Codex chat', 'Gemini', 'Gemini chat', 'Round Table', 'Round Table (hierarchy)']);
     await page.keyboard.press('Escape');
     // Deliberately close immediately after a layout change; the host requests a final snapshot.

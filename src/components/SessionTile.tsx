@@ -32,7 +32,7 @@ import { closeChannel, startSession, stopSession } from '../runtime/use-native-h
 import { focusTerminal, submitTerminal, writeTerminal } from '../runtime/terminals';
 import { useHubStore, dollars } from '../state/hub-store';
 import { HANDOFF_DETAIL, HANDOFF_LABEL, handoffPhase, handoffShown, useHandoffStore } from '../state/handoff-store';
-import { CHANNEL_STATES, channelState, channelTokensToday, limitRatio, usageFor } from '../state/channel-state';
+import { CHANNEL_STATES, channelState, channelTokensToday, chatTurnOf, limitRatio, usageFor } from '../state/channel-state';
 import { ScopeStrip } from './tile/ScopeStrip';
 import { EngineAvatar } from './tile/EngineAvatar';
 import { useAgentLook } from '../state/agent-store';
@@ -127,10 +127,12 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   // Its place among the tiles, for Move earlier and Move later (only the two numbers: a drag elsewhere does not re-render every tile).
   const placeAt = useWorkspaceStore((s) => tilePlace(s.tiles, session.id).at); const placeCount = useWorkspaceStore((s) => s.tiles.length);
   const sessionCount = useWorkspaceStore((s) => s.sessions.length); const channelCount = useWorkspaceStore((s) => channelsOf(s.sessions).length);
-  const state = session.status === 'running' && seatWaiting ? 'waiting' as const : channelState(session, usage); const meta = CHANNEL_STATES[state];
+  // A chat's turn (its reply, or its Round Table's round, under way or not), so the word follows the conversation.
+  const chatTurn = useChatStore((s) => chatTurnOf(session, useWorkspaceStore.getState().sessions, s.threads));
+  const state = session.status === 'running' && seatWaiting ? 'waiting' as const : channelState(session, usage, chatTurn); const meta = CHANNEL_STATES[state];
   // Near its limit: what Trace is doing about the handoff, or (where it cannot ask) the person's button to write one. A
   // hidden seat near its limit shows here too, while the lead itself works (Trace asks a seat on its own, from 1.47).
-  const limitSeatId = useHubStore((s) => state === 'working' ? hiddenSeats(useWorkspaceStore.getState().sessions, session.id).find((seat) => channelState(seat, usageFor(seat, s.usage)) === 'limit')?.id ?? null : null);
+  const limitSeatId = useHubStore((s) => state === 'working' || state === 'ready' ? hiddenSeats(useWorkspaceStore.getState().sessions, session.id).find((seat) => channelState(seat, usageFor(seat, s.usage)) === 'limit')?.id ?? null : null);
   const handing = state === 'limit' ? session : limitSeatId ? useWorkspaceStore.getState().sessions.find((item) => item.id === limitSeatId) ?? null : null;
   const handoff = useHandoffStore((s) => handing ? handoffPhase(s.bySession, handing) : undefined);
   // Its own last compaction, also once it is back under the limit (where `handing` is null).
@@ -164,7 +166,10 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
     event.preventDefault();
     if (state === 'idle') start(); else focusTerminal(session.id);
   };
-  const action = state === 'idle' ? <button className="tr-action start" aria-label="Start channel" title="Start channel (Enter on the tile)" onClick={start}><Play size={12} aria-hidden="true" />Start<kbd aria-hidden="true">⏎</kbd></button>
+  // The panel in the middle of a channel that has not started holds its Start; the header has one only while that panel
+  // is not drawn (its settings are open), so an idle tile never shows two (1.72).
+  const welcome = session.status === 'idle' && !session.runId && !controlsOpen;
+  const action = state === 'idle' ? welcome ? null : <button className="tr-action start" aria-label="Start channel" title="Start channel (Enter on the tile)" onClick={start}><Play size={12} aria-hidden="true" />Start<kbd aria-hidden="true">⏎</kbd></button>
     : state === 'waiting' ? <button className="tr-action waiting" aria-label="Answer in terminal" title="Go to this channel's terminal to answer the CLI" onClick={() => focusTerminal(session.id)}>Answer</button>
     : state === 'failed' ? <><button className="tr-action retry" onClick={start}>Retry</button><button className="tr-action ghost" onClick={openLog}>Open log</button></>
     : handing ? <button className="tr-action limit" title={handoffTitle} onClick={() => setView('memory')}>{HANDOFF_LABEL[shown]}</button>
@@ -180,11 +185,14 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
     context ? `Context ${compact(context.used)} of ${compact(context.limit)}` : contextUsed !== null ? `Context ${compact(contextUsed)}` : null,
     compacted ? 'Handoff saved, then compacted' : null,
   ].filter(Boolean);
+  // Replied clears when the person looks at the reply: the terminal or conversation is clicked, focused or typed in. The
+  // header's controls (Maximize, the controls button) are not looking at it, so they leave the mark (1.72).
+  const seenIn = (target: EventTarget) => { if (session.unseen && target instanceof Element && target.closest('.terminal-frame')) useWorkspaceStore.getState().markSeen(session.id); };
   // The row stands open while what it opened is in use: the settings, a conversation, the question Close asks.
   const detailOpen = detailPinned || controlsOpen || conversation || confirmClose;
   return (
     <article ref={tile} style={custom ? { '--ch': look.color } as CSSProperties : undefined} className={`session-tile tr-tile ${engine} state-${state} ${controlsOpen ? 'config-open' : ''} ${detailOpen ? 'detail-open' : ''} ${focusedSessionId === session.id ? 'selected' : ''} ${confirmClose ? 'closing' : ''}`}
-      data-session={session.id} onFocusCapture={() => { useChannel(session.id); if (session.unseen) useWorkspaceStore.getState().markSeen(session.id); /* The desktop leads this channel's size again (1.35.2). */ if (session.status === 'running') void window.codingHub?.focusChannel?.({ sessionId: session.id }).catch(() => {}); }} onPointerDownCapture={() => { if (session.unseen) useWorkspaceStore.getState().markSeen(session.id); }} data-status={session.status} data-state={state} data-account={tone} aria-label={`${name} channel ${channel}${account ? `, ${account.name} account` : ''}`} tabIndex={0} onKeyDownCapture={() => { /* Typing in it (focus already there, so no focus event) is looking at it too. */ if (session.unseen) useWorkspaceStore.getState().markSeen(session.id); }} onKeyDown={onTileKey}>
+      data-session={session.id} onFocusCapture={(event) => { useChannel(session.id); seenIn(event.target); /* The desktop leads this channel's size again (1.35.2). */ if (session.status === 'running') void window.codingHub?.focusChannel?.({ sessionId: session.id }).catch(() => {}); }} onPointerDownCapture={(event) => seenIn(event.target)} data-status={session.status} data-state={state} data-account={tone} aria-label={`${name} channel ${channel}${account ? `, ${account.name} account` : ''}`} tabIndex={0} onKeyDownCapture={(event) => { /* Typing in it (focus already there, so no focus event) is looking at it too. */ seenIn(event.target); }} onKeyDown={onTileKey}>
       <div className="tr-tile-top">
         <header className="tile-header tr-tile-head">
           <span className="tile-drag-handle" title="Drag to reorder"><GripVertical size={14} /></span>
@@ -193,9 +201,10 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           <span className="tr-ch-badge" title={engineName}>CH{channel}<span className="tr-ch-engine">{engineName}</span></span>
           {/* A heading, so a screen reader can move from channel to channel. */}<h2 className="tr-tile-name" title={topic ? `${name}: ${topic}` : name}>{name}</h2>
           {topic && <span className="tr-tile-topic" title={topic}>{topic}</span>}
-          <span className="tr-spacer" />
+          {/* The numbers and the model follow the name, so a wide tile does not part them from it by a screen's width (1.72). */}
           {scope('head')}
-          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)'}>{modelLabel(reportedModel || model || lastModel || '') || 'CLI default'}</span>}
+          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)'}>{modelLabel(reportedModel || model || lastModel || '') || 'Default model'}</span>}
+          <span className="tr-spacer" />
           {account && <span className="tr-profile-chip account-profile-chip ui-badge" data-account={tone} title={`Claude account: ${account.name}`}>{account.name}</span>}
           {preview && <button className="tr-action ghost" title={`Open the app at ${previewLabel(preview.url)}`} aria-label={`Open the app at ${previewLabel(preview.url)} from channel ${channel}`} onClick={() => void openPreview(session.id)}><AppWindow size={12} aria-hidden="true" />Preview</button>}
           {action}
@@ -240,15 +249,15 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
       {mentionNote && !chat && <div className="session-error warning" role="status"><Info size={14} /><span>{mentionNote}</span><button className="icon-button" aria-label="Close this note" onClick={() => dismissTerminalNote(session.id)}><X size={13} /></button></div>}
       {!busy && !profileId && engines.find((item) => item.engine === engine)?.authentication?.state === 'not-authenticated' && <div className="session-error warning" role="status"><TriangleAlert size={14} /><span>CLI reports no login. Open Accounts & connections to sign in before starting.</span></div>}
       {alerts.length > 0 && <details className="budget-notice"><summary>Usage target notice · {alerts.length} {alerts.length === 1 ? 'threshold' : 'thresholds'}</summary>{alerts.map((alert) => <p key={alert}>{alert}</p>)}<p>Reported usage and estimates can lag. These alerts do not enforce provider billing limits.</p></details>}
-      <div className={`terminal-frame ${session.status === 'idle' && !session.runId ? 'terminal-idle' : ''} ${chat ? 'chat-frame' : ''}`}>{chat ? <ChatView session={session} /> : <><TerminalViewport session={session} />{attention}</>}{conversation && !chat && resumeId && <div className="transcript-overlay"><TranscriptView agent={claude ? 'Claude Code' : engine === 'gemini' ? 'Gemini' : 'Codex'} load={() => workbench<ChannelTranscript>({ action: 'channel-transcript', sessionId: session.id })} /></div>}{session.status === 'idle' && !session.runId && !controlsOpen && <div className="session-welcome">
-        <EngineAvatar engine={engine} agentId={agentId} size="large" className="welcome-engine" />
+      <div className={`terminal-frame ${session.status === 'idle' && !session.runId ? 'terminal-idle' : ''} ${chat ? 'chat-frame' : ''}`}>{chat ? <ChatView session={session} /> : <><TerminalViewport session={session} />{attention}</>}{conversation && !chat && resumeId && <div className="transcript-overlay"><TranscriptView agent={claude ? 'Claude Code' : engine === 'gemini' ? 'Gemini' : 'Codex'} load={() => workbench<ChannelTranscript>({ action: 'channel-transcript', sessionId: session.id })} /></div>}{welcome && <div className="session-welcome">
+        {/* No 40 px engine tile stacked over the name (1.72): the header's avatar and the tile's edge already say whose it is. */}
         <h3>{chat ? engineName : claude ? 'Claude Code' : shell ? 'Terminal' : engine === 'gemini' ? 'Gemini' : custom ? look.name : 'Codex'}</h3>
         <p>{resumeId ? 'Continues your saved conversation.' : shell ? 'Your shell, in this folder. Nothing it prints is recorded.' : chat ? `${claude ? 'Claude Code' : engine === 'gemini' ? 'Gemini' : custom ? look.name : 'Codex'} as a conversation.` : 'Your account, tools and folder.'}{shell ? '' : ' CLI permissions and approvals apply.'}</p>
         {/* The folder opens the channel's settings, where its folder is chosen; with no project yet, it opens Projects. */}
         <div className="welcome-actions">
           {cwd ? <button className="button secondary welcome-directory" aria-label={`${folderName(cwd)} · channel ${channel} settings`} title={`Channel settings · ${cwd}`} onClick={() => setControlsOpen(true)}><Folder size={14} /><span>{folderName(cwd)}</span></button>
             : <button className="button secondary welcome-directory" aria-label={`Choose project for channel ${channel}`} onClick={() => setView('projects')}><Folder size={14} /><span>Choose project</span></button>}
-          <button className="button primary" aria-label={`Start channel ${channel}`} title="Start this channel (Enter on the tile)" onClick={start}><Play size={14} aria-hidden="true" />Start</button>
+          <button className="button primary" aria-label="Start channel" title="Start this channel (Enter on the tile)" onClick={start}><Play size={14} aria-hidden="true" />Start</button>
         </div>
       </div>}</div>
       {scope('foot')}

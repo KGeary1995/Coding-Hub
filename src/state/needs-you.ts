@@ -37,7 +37,7 @@ export function needsYou(sessions: Session[], records: UsageRecord[], tasks: Tas
     }
   }
   // Channels whose agent finished a turn the person has not looked at yet (1.32.1), after everything that asks something.
-  channelsOf(sessions).forEach((session, index) => { if (session.unseen && session.status === 'running' && !session.attention && !items.some((item) => item.sessionId === session.id)) { const task = taskOf(session.id); items.push({ key: `d:${session.id}`, kind: 'done', title: `CH${index + 1} finished its turn`, detail: 'Look at what it did.' + (task ? ` · task: ${task.title}` : ''), since: null, sessionId: session.id, taskId: task?.id ?? null, action: 'open' }); } });
+  channelsOf(sessions).forEach((session, index) => { if (session.unseen && session.status === 'running' && !session.attention && !items.some((item) => item.sessionId === session.id)) { const task = taskOf(session.id); items.push({ key: `d:${session.id}`, kind: 'done', title: `CH${index + 1} replied`, detail: 'Look at what it did.' + (task ? ` · task: ${task.title}` : ''), since: null, sessionId: session.id, taskId: task?.id ?? null, action: 'open' }); } });
   for (const task of tasks) {
     // A failed channel is listed above with its task; its task is not listed twice.
     if (task.sessionId && items.some((item) => item.taskId === task.id)) continue;

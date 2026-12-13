@@ -4,7 +4,9 @@ import { channelNameNow } from '../../state/channel-names';
 import { limitLevel, refreshPlanLimits, resetText, setPlanLimits, usePlanLimits } from '../../state/plan-limits-store';
 import { channelsOf, leadOf, useWorkspaceStore } from '../../state/workspace-store';
 import { useHubStore, formatNumber, dollars } from '../../state/hub-store';
-import { CHANNEL_STATES, channelState, channelTokensToday, todayTotals, usageFor } from '../../state/channel-state';
+import { CHANNEL_STATES, channelState, channelTokensToday, chatTurnOf, todayTotals, usageFor } from '../../state/channel-state';
+import { useChatStore } from '../../state/chat-store';
+import { useStartScreen } from '../../state/start-screen';
 import { focusTerminal } from '../../runtime/terminals';
 import { PLAN_NAME, readingTime, type LimitWindow, type PlanLimits } from '../../../shared/plan-limits';
 import { dayTotal, refreshDayUsage, useDayUsage } from '../../state/day-usage-store';
@@ -76,7 +78,7 @@ export const planEngines = (use: EngineUse, limits: PlanLimits[]): PlanLimits['e
 /**
  * The limits an engine's plan cell shows, from all its accounts' readings: the default login's 5-hour and weekly limits,
  * or with neither its fullest other limit, under its own name. An empty list when that login's reading holds only an
- * error (or only another account has limits): the cell says "no data" and its tooltip says why. Null when no account
+ * error (or only another account has limits): the cell says "unknown" ("no data" until 1.72) and its tooltip says why. Null when no account
  * has a limit or an error: a check that returned nothing has nothing to say, so the cell leaves whole.
  */
 export function planReading(all: PlanLimits[]): LimitWindow[] | null {
@@ -130,7 +132,7 @@ function PlanLimitCells() {
     return <button key={engine} className={`tr-sb-cell tr-sb-plan ${stale || older ? 'stale' : ''}`} title={title} onClick={() => useWorkspaceStore.getState().setView('usage')}>
       {/* The engine's own mark, as on its tiles: a shape as well as a colour, so the chip still says whose limits these are when its name has left. */}
       <EngineIcon className={`tr-sb-engine tr-state ${engine}`} size={12} aria-hidden="true" /><span className="tr-sb-plan-name">{PLAN_NAME[engine]}</span>
-      {shown.length ? shown.map((window, index) => <span key={window.label} className={`tr-sb-window ${limitLevel(window.usedPercent)} ${index === kept ? 'worst' : ''}`}><small>{SHORT[window.label] ?? window.label}</small><LevelMeter className="tr-sb-meter" percent={window.usedPercent} segments={5} decorative /> {Math.round(window.usedPercent)}%</span>) : <span className="tr-sb-window worst">no data</span>}
+      {shown.length ? shown.map((window, index) => <span key={window.label} className={`tr-sb-window ${limitLevel(window.usedPercent)} ${index === kept ? 'worst' : ''}`}><small>{SHORT[window.label] ?? window.label}</small><LevelMeter className="tr-sb-meter" percent={window.usedPercent} segments={5} decorative /> {Math.round(window.usedPercent)}%</span>) : <span className="tr-sb-window worst">unknown</span>}
       {warnings.map(({ account, window }) => <span key={account} className={`tr-sb-account ${limitLevel(window.usedPercent)}`}>{account} {Math.round(window.usedPercent)}%</span>)}
       {stale && <TriangleAlert className="tr-sb-stale" size={12} aria-label="Last check failed" />}
     </button>;
@@ -172,7 +174,11 @@ export function StatusBar() {
   }, []);
   useEffect(() => { const timer = setTimeout(() => void refreshDayUsage(), 2000); return () => clearTimeout(timer); }, [usage]);
   const allProjects = useAllProjects((state) => state.on); const project = statusProject(rootDirectory, allProjects);
-  const channels = channelsOf(sessions);
+  // The start screen draws no tiles yet: the bar names no channels and no plan limits until it does.
+  const startShown = useStartScreen((state) => state.shown);
+  const channels = startShown ? [] : channelsOf(sessions);
+  // Each chat channel's turn, as one string so a reply streaming in does not draw the bar again.
+  const turns = useChatStore((state) => channels.map((session) => chatTurnOf(session, sessions, state.threads) ?? '').join(' ')).split(' ');
   const jump = jumpToChannel;
   // shell.css counts the room the bar needs from the number of channels. An item with tr-sb-drop leaves whole when the bar
   // is short, instead of being cut off; those sit beside the spacer, in the order they leave, so no gap shows where one was.
@@ -180,7 +186,7 @@ export function StatusBar() {
   const savedWords = persistenceStatus in SAVED ? SAVED[persistenceStatus as keyof typeof SAVED] : 'Browser preview';
   return <footer className="app-statusbar tr-statusbar" style={{ '--sb-channels': channels.length } as CSSProperties}>
     {channels.map((session, index) => {
-      const record = usageFor(session, usage); const state = channelState(session, record); const meta = CHANNEL_STATES[state];
+      const record = usageFor(session, usage); const state = channelState(session, record, (turns[index] || null) as Parameters<typeof channelState>[2]); const meta = CHANNEL_STATES[state];
       const tokens = channelTokensToday(sessions, session.id, usage);
       return <button key={session.id} className="tr-sb-cell tr-sb-channel" title={`${channelNameNow(session)}: ${meta.word.toLowerCase()}${session.attention ? ` · ${session.attention.message}` : ''}`} onClick={() => jump(session.id)}>
         <i className={`tr-sb-dot ${session.config.engine}`} aria-hidden="true" /><span className="tr-sb-number"><span className="tr-sb-ch">CH</span>{index + 1}</span>
@@ -203,7 +209,7 @@ export function StatusBar() {
         <span className="tr-sb-inner"><Coins size={12} aria-hidden="true" />Today <b>{compact(today.tokens)} tok</b></span>{today.cost === null ? null : <span className="tr-sb-cost">{dollars(today.cost)}</span>}
       </button>
     </span>
-    <PlanLimitCells />
+    {!startShown && <PlanLimitCells />}
     <NeedsYouCell />
   </footer>;
 }

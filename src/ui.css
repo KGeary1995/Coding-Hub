@@ -97,6 +97,9 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
 }
 /* Here, not in styles/chat.css: the phone app loads that file and never had this rule. */
 /* An approval's Allow is the waiting colour, so it reads as the answer to that card. */
+/* Answer: the solid waiting colour, the same on a tile, a notice and the Needs you list (design doc, section 7 rule 4). */
+:is(.button, .tr-action).waiting, :is(.button, .tr-action).waiting:hover:not(:disabled) { border-color: var(--tr-st-waiting); background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
+:is(.button, .tr-action).waiting:hover:not(:disabled) { background: color-mix(in srgb, var(--tr-st-waiting) 86%, var(--tr-fg-strong)); }
 .chat-permission .button.primary { border-color: var(--tr-st-waiting); background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
 .chat-permission .button.primary:hover:not(:disabled) { border-color: var(--tr-st-waiting); background: color-mix(in srgb, var(--tr-st-waiting) 86%, var(--tr-fg-strong)); color: var(--tr-on-waiting); }
 /* The question a risky action asks in place (ConfirmStep): closing a running channel, removing a task, deleting an experiment or a saved example. */
@@ -268,7 +271,9 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
    without moving anything). */
 .ui-row { width: 100%; min-width: 0; min-height: 40px; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); text-align: left; text-decoration: none; }
 .ui-row:hover { background: var(--tr-hover); text-decoration: none; }
-.ui-row:is(.selected, [aria-selected="true"], [aria-current="true"], [aria-current="page"]) { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg-strong); }
+/* Selected: the raised fill tinted with the accent and a whole hairline frame, not a stripe down one side (1.72); the
+   focus ring is the global one, and aria-selected / aria-current say it to a screen reader. */
+.ui-row:is(.selected, [aria-selected="true"], [aria-current="true"], [aria-current="page"]) { background: color-mix(in srgb, var(--tr-accent) 10%, var(--tr-raised)); box-shadow: inset 0 0 0 1px var(--tr-accent-line); color: var(--tr-fg-strong); }
 /* A selected row is lighter than any other surface, so a check box in it takes the stronger line. */
 .ui-row:is(.selected, [aria-selected="true"], [aria-current="true"], [aria-current="page"]) input:is([type="checkbox"], [type="radio"]):not(:checked, :indeterminate) { border-color: var(--tr-line-strong); }
 /* The row's words: a title over one line of detail, taking the spare width and shortening first. */
@@ -319,6 +324,8 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
 :is(.ui-badge, .ui-count, .ui-avatar, .ui-meter, .ui-banner).danger { --tone: var(--tr-danger); }
 :is(.ui-badge, .ui-count, .ui-avatar, .ui-meter).waiting { --tone: var(--tr-st-waiting); }
 :is(.ui-badge, .ui-count, .ui-avatar, .ui-meter).limit { --tone: var(--tr-st-limit); }
+:is(.ui-badge, .ui-count).done { --tone: var(--tr-st-done); }
+:is(.ui-badge, .ui-count).ready { --tone: var(--tr-st-ready); }
 :is(.ui-badge, .ui-count, .ui-avatar, .ui-meter).claude { --tone: var(--tr-ch-claude); }
 :is(.ui-badge, .ui-count, .ui-avatar, .ui-meter).codex { --tone: var(--tr-ch-codex); }
 :is(.ui-badge, .ui-count, .ui-avatar, .ui-meter).gemini { --tone: var(--tr-ch-gemini); }
@@ -387,7 +394,7 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
 .extension-row strong { flex: 1; overflow-wrap: anywhere; font-size: 13px; color: var(--tr-fg-strong); }
 .extension-row > .muted { width: 100%; }
 .extension-row:hover { background: var(--tr-hover); }
-.extension-row.selected { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); }
+.extension-row.selected { background: color-mix(in srgb, var(--tr-accent) 10%, var(--tr-raised)); box-shadow: inset 0 0 0 1px var(--tr-accent-line); }
 /* Output and file contents: wells. */
 .hub-preview pre, .check-output { max-height: 600px; overflow: auto; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg-muted); font: 400 12px/20px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .check-output { max-height: 300px; }

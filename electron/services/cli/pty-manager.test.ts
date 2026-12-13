@@ -953,6 +953,13 @@ describe('OSC 7501 from agents other than Gemini (1.43.0)', () => {
     pty.data(status(`state=blocked:kind=permission:msg=${Buffer.from('Approve?').toString('base64')}`)); expect(manager.midTurn('cdx')).toBe(true);
     pty.data(status('state=done')); expect(manager.midTurn('cdx')).toBe(false); expect(manager.midTurn('nobody')).toBe(false);
   });
+  it('tells the window each time midTurn changes, once, so its tile is Working or Ready as a phone shows it (1.72)', async () => {
+    const { processes, events, start } = codexFixture(); await start(); const pty = processes[0];
+    const turns = () => events.flatMap((event) => event.type === 'turn' ? [event.open] : []);
+    pty.data('plain output'); expect(turns()).toEqual([]);
+    pty.data(status('state=working')); pty.data('more output'); expect(turns()).toEqual([true]);
+    pty.data(status('state=done')); expect(turns()).toEqual([true, false]);
+  });
   const told = (events: SessionEvent[]) => events.filter((event) => ['attention', 'answered'].includes(event.type)).map((event) => event.type === 'attention' ? ['attention', event.message] : ['answered', 'finished' in event ? event.finished : false]);
   it('reads a question, its answer and the turn’s end from any CLI that sends it', async () => {
     const { processes, events, start } = codexFixture(); await start(); const pty = processes[0];
