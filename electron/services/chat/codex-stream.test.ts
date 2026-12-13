@@ -239,6 +239,9 @@ describe('Codex chat protocol', () => {
     stream.push(JSON.stringify({ method: 'turn/completed', params: { turn: { id: 'u', status: 'interrupted' } } }) + '\n');
     expect(events.slice(-2)).toEqual([{ type: 'permission-done', requestId: 'codex-53' }, { type: 'done', isError: true, error: 'Interrupted.' }]);
     expect(stream.answer('codex-53', true)).toBe(false);
+    // A turn the person stopped says Stopped, as every chat stream does; the one above, which Codex interrupted itself, kept its word.
+    stream.interrupt(); stream.push(JSON.stringify({ method: 'turn/completed', params: { turn: { id: 'u', status: 'interrupted' } } }) + '\n');
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
     // A failed start says so.
     const failed = codex(); failed.stream.start(); failed.reply(1, {}); failed.stream.push(JSON.stringify({ id: 2, error: { message: 'Not signed in' } }) + '\n');
     expect(failed.events).toEqual([{ type: 'done', isError: true, error: 'Not signed in' }]);

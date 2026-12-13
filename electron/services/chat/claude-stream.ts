@@ -370,7 +370,8 @@ export class ClaudeStream implements ChatStream {
           return;
         }
       }
-      const error = isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null;
+      // The turn Stop ended says Stopped, as the watch does, not the CLI's own words for it ("Interrupted by the person." read as an error).
+      const error = isError ? (this.stopped || this.stopNotice ? 'Stopped.' : text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null;
       // A message Claude has not taken in yet starts the next reply: the reply goes on (after Stop too, and the thread says so),
       // unless that message never shows up (watch).
       if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped || this.stopNotice ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.stopNotice = false; this.release(false); if (isError || !this.ending) this.ending = { isError, error }; this.watch(this.ending); return; }
