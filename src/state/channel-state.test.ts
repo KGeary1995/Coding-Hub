@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '../../shared/types';
 import { localDay, type UsageRecord } from '../../shared/hub';
-import { CHANNEL_STATES, channelAlerts, channelState, chatTurnOf, channelToday, channelTokensToday, todayTotals } from './channel-state';
+import { CHANNEL_STATES, channelAlerts, channelState, chatTurnOf, channelToday, channelTokensToday, remoteTurns, todayTotals } from './channel-state';
+import { useChatStore, type ChatThread } from './chat-store';
+import { remoteChannelState } from '../../shared/channel-state';
 import { ACTIVITY_WINDOW, activitySamples, forgetActivity, isPersonInput, recordActivity, tickActivity, useActivityStore } from './activity-store';
 import { withoutTerminalReplies } from '../../shared/terminal-input';
 import { arrangeTiles, createSession, savedWorkspace, useWorkspaceStore } from './workspace-store';
@@ -42,6 +44,19 @@ describe('channel state', () => {
     expect(chatTurnOf(chat, [chat], { [chat.id]: thread({ table: { kind: 'discussion', phase: 'idle' } }) })).toBe('ready');
     expect(chatTurnOf(chat, [chat], { [chat.id]: thread({ table: { kind: 'discussion', phase: 'discussing' } }) })).toBe('working');
     expect(chatTurnOf(chat, [chat], { [chat.id]: thread({ table: { kind: 'hierarchy', phase: 'idle', chain: { step: 'plan-review' } } }) })).toBe('review');
+  });
+  it('tells phones and linked computers its tiles’ own Ready and plan at review, so they show what each tile shows (1.72)', () => {
+    const chat = (id: string) => ({ ...session(), id, config: { ...createSession('claude').config, chat: true } } as Session);
+    const thread = (patch: object) => ({ runId: 'run-1', items: [], results: {}, busy: false, model: null, ...patch }) as unknown as ChatThread;
+    const sessions = [session({ id: 'idle-cli' }), session({ id: 'busy-cli', turnOpen: true }), session({ id: 'replied', unseen: true }), chat('your-turn'), chat('plan'), session({ id: 'asks', attention: { message: 'Approve?', at: '' } })];
+    useWorkspaceStore.setState({ sessions }); useChatStore.setState({ threads: { 'your-turn': thread({ table: { kind: 'discussion', phase: 'idle' } }), plan: thread({ table: { kind: 'hierarchy', phase: 'idle', chain: { step: 'plan-review' } } }) } });
+    try {
+      const turns = remoteTurns(sessions);
+      // A discussion Round Table at "Your turn" is Ready; a hierarchy plan at review is Needs you, with no approval.
+      expect(turns).toEqual({ ready: ['idle-cli', 'your-turn'], review: ['plan'] });
+      const remote = (item: Session) => remoteChannelState({ running: true, attention: item.attention?.message ?? null, ...(item.unseen ? { done: true as const } : {}), ...(turns.ready.includes(item.id) ? { ready: true as const } : {}), ...(turns.review.includes(item.id) ? { review: true as const } : {}) });
+      for (const item of sessions) expect(remote(item)).toBe(channelState(item));
+    } finally { useWorkspaceStore.setState({ sessions: [] }); useChatStore.setState({ threads: {} }); }
   });
   it('names each state in plain words, in sentence case', () => {
     expect(Object.values(CHANNEL_STATES).map((state) => state.word)).toEqual(['Idle', 'Starting', 'Working', 'Ready', 'Needs you', 'Replied', 'Finished', 'Failed', 'Near limit']);

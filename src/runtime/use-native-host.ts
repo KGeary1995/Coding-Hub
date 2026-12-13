@@ -18,6 +18,7 @@ import { loadLiveCoaching, receiveTip } from '../state/coaching-store';
 import { jumpToChannel } from '../components/shell/StatusBar';
 import { chainTasks, loadTasks, refreshTaskWatch, returnTasks, startTaskAutomation, taskTurnDone } from '../state/task-store';
 import { useChatStore } from '../state/chat-store';
+import { remoteTurns } from '../state/channel-state';
 
 /**
  * A chat turn ended. The task sits with the channel that leads a Round Table; there, only the driver's reply says whether it
@@ -49,7 +50,7 @@ export function seenOnReturn() {
   // Focus in its terminal or conversation, as a click there is (SessionTile seenIn); a header control is not looking at it.
   const id = document.activeElement?.closest('.terminal-frame') ? document.activeElement.closest('.session-tile')?.getAttribute('data-session') : null; if (id) state.markSeen(id);
 }
-/** The channels showing Done, as phones and linked computers are told of them (looking at one there clears it here: onChannelSeen). */
+/** The channels showing Replied, as phones and linked computers are told of them (looking at one there clears it here: onChannelSeen). */
 export function doneChannels(sessions: Session[]) { return channelsOf(sessions).filter((session) => session.unseen && session.status === 'running').map((session) => session.id); }
 function turnDone(sessionId: string) {
   guideTurnEnded();
@@ -181,11 +182,14 @@ export function useNativeHost() {
     const unsubscribeLinkedChat = host.onLinkedChatEvent((event) => { const keyOf = linkedChatKey(event.id); if (event.type === 'chat') receiveChat(event.envelope, keyOf); else receiveReplay(event.replay, keyOf); });
     const unsubscribeCoaching = host.onCoachingEvent(receiveTip); void loadLiveCoaching();
     window.addEventListener('focus', seenOnReturn);
-    // "Seen" is shared (herdr's idea): the host publishes which channels show Done, and a phone or linked computer that
+    // "Seen" is shared (herdr's idea): the host publishes which channels show Replied, and a phone or linked computer that
     // looks at one clears it here. The whole set goes each time it changes, so a reloaded window also clears what it no longer shows.
+    // With it go the channels the tiles show Ready or with a plan at review (remoteTurns), so phones and linked computers
+    // show the tiles' own state (1.72); a chat's turn is in the chat store, so its changes publish too.
     let shownDone: string | null = null;
-    const publishDone = (state: ReturnType<typeof useWorkspaceStore.getState>) => { const ids = doneChannels(state.sessions); const key = ids.join('\n'); if (key === shownDone) return; shownDone = key; void host.channelsDone({ sessionIds: ids }).catch(() => { shownDone = null; }); };
-    publishDone(useWorkspaceStore.getState()); const unsubscribeDone = useWorkspaceStore.subscribe(publishDone);
+    const publishDone = () => { const sessions = useWorkspaceStore.getState().sessions; const ids = doneChannels(sessions); const turns = remoteTurns(sessions); const key = JSON.stringify([ids, turns]); if (key === shownDone) return; shownDone = key; void host.channelsDone({ sessionIds: ids, ...turns }).catch(() => { shownDone = null; }); };
+    publishDone(); const unsubscribeWorkspaceDone = useWorkspaceStore.subscribe(publishDone); const unsubscribeChatDone = useChatStore.subscribe(publishDone);
+    const unsubscribeDone = () => { unsubscribeWorkspaceDone(); unsubscribeChatDone(); };
     const unsubscribeSeen = host.onChannelSeen((sessionId) => useWorkspaceStore.getState().markSeen(sessionId));
     const unsubscribeChecks = host.onAutoCheckEvent(receiveAutoCheck); const unsubscribeUndo = host.onUndoEvent(receiveUndo);
     // App preview (1.39.0): addresses channels printed, and the open preview's state; read once for a reloaded window.

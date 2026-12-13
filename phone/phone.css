@@ -95,7 +95,7 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 .banner:has(> svg)::before { display: none; }
 /* Tones, as the desktop's: states, engines and the person. */
 .neutral { --tone: var(--tr-fg-dim); } .accent, .info { --tone: var(--tr-accent); } .success { --tone: var(--tr-success); } .warning { --tone: var(--tr-warning); }
-.danger { --tone: var(--tr-danger); } .ready { --tone: var(--tr-success); } .waiting { --tone: var(--tr-st-waiting); } .near { --tone: var(--tr-st-limit); } .done { --tone: var(--tr-st-done); }
+.danger { --tone: var(--tr-danger); } .ready { --tone: var(--tr-st-ready); } .waiting { --tone: var(--tr-st-waiting); } .near { --tone: var(--tr-st-limit); } .done { --tone: var(--tr-st-done); }
 .claude { --tone: var(--tr-ch-claude); } .codex { --tone: var(--tr-ch-codex); } .gemini { --tone: var(--tr-ch-gemini); } .hermes { --tone: var(--tr-ch-hermes); } .custom { --tone: var(--tr-ch-custom); } .shell { --tone: var(--tr-ch-shell); }
 
 /* ---------- Top bar: the keycap and "Trace", or Back and the channel; the link to the computer at the right ---------- */
@@ -147,7 +147,7 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .channel.running[data-engine="custom"] { --edge: var(--tr-ch-custom); } .channel.running[data-engine="shell"] { --edge: var(--tr-ch-shell); }
 .channel.waiting { --edge: var(--tr-st-waiting); border-color: var(--tr-st-waiting); box-shadow: inset var(--tr-edge) 0 0 var(--edge), var(--tr-glow-waiting); }
 .channel.failed { --edge: var(--tr-danger); border-color: var(--tr-danger); }
-/* Done (the agent finished a turn nobody has looked at yet), as on the computer's tiles. */
+/* Replied (the agent finished a turn nobody has looked at yet), as on the computer's tiles. */
 .channel.done { --edge: var(--tr-st-done); border-color: var(--tr-st-done); }
 /* The state is a word with its dot, not a badge. */
 .badge.tag { height: auto; padding: 0; background: none; color: var(--tone); font-weight: 600; }

@@ -1,5 +1,8 @@
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
+/** What a channel, a seat or a saved run with no model named runs on, in one wording everywhere (a tile, a table's seat, Session history, a template). */
+export const DEFAULT_MODEL = 'Default model';
+
 /**
  * A model id as people say it: "claude-opus-5-5" → "Opus 5.5", "claude-haiku-5-5-20260101" → "Haiku 5.5",
  * "gpt-6.1-sol" → "GPT-6.1 Sol", "opus" → "Opus", "sonnet[1m]" → "Sonnet (1M)". Anything else is shown as it is.

@@ -60,8 +60,6 @@ export interface RemoteHost {
   chat?(request: ChatRequest): void | Promise<void>;
   /** An image a linked computer pasted into a channel here: onto this clipboard, then the CLI's image key. */
   pasteImage?(reference: RunReference, image: Buffer): Promise<void>;
-  /** Whether a running channel's agent is mid-turn (PtyManager.midTurn): between turns a phone shows it Ready, not Working. */
-  midTurn?(sessionId: string): boolean;
   /** Live coaching on a channel's last prompt, and its AI review on request (see LiveCoach). */
   coaching?(sessionId: string): import('../../../shared/coaching').LiveTip | null;
   askCoach?(id: string): Promise<unknown>;
@@ -296,8 +294,11 @@ export class RemoteServer {
    * at one on a phone or a linked computer's tab clears it here and in the window (`onSeen`), as herdr's seen state does.
    */
   private done = new Set<string>();
-  /** Each running channel's last known mid-turn answer, so phones are told when one starts or ends a turn. */
-  private turns = new Map<string, boolean>();
+  /**
+   * Channels the window's tiles show Ready (between turns) and with a hierarchy plan waiting at review (`setTurns`, read
+   * from the tiles' own channelState), so phones and linked computers show the same state (1.72). Empty with no window.
+   */
+  private ready = new Set<string>(); private review = new Set<string>();
   /** A phone or linked computer looked at a channel of this computer: the window clears its Done. */
   onSeen: (sessionId: string) => void = () => {};
   private pairing: { code: string; expires: number; attempts: number; kind: RemoteDeviceKind } | null = null;
@@ -581,7 +582,7 @@ export class RemoteServer {
       this.forget(event.sessionId); if (this.server) this.mirror(event.sessionId, event.runId);
       this.attention.delete(event.sessionId); this.failures.delete(event.sessionId); this.done.delete(event.sessionId); this.broadcastChannels(); return;
     }
-    if (event.type === 'data') { this.output(event.sessionId, event.runId, event.data); this.turnMoved(event.sessionId); return; }
+    if (event.type === 'data') { this.output(event.sessionId, event.runId, event.data); return; }
     if (event.type === 'attention') {
       const message = event.message.length > ATTENTION_LIMIT ? event.message.slice(0, ATTENTION_LIMIT - 1) + '…' : event.message;
       this.attention.set(event.sessionId, { runId: event.runId, message }); this.broadcastChannels();
@@ -597,17 +598,16 @@ export class RemoteServer {
     if (event.type === 'exit') this.done.delete(event.sessionId);
     if (event.type === 'answered' || event.type === 'exit') { this.attention.delete(event.sessionId); this.broadcastChannels(); }
   }
-  /** Between turns: running, and its run says no turn is under way (a computer that cannot tell says nothing, so Working stays). */
-  private between(sessionId: string) { return Boolean(this.host.midTurn) && !this.host.midTurn!(sessionId); }
-  /** Output or a chat event can start or end a turn: phones are told shortly after one does (channelsChanged sends only a different list). */
-  private turnMoved(sessionId: string) {
-    if (!this.host.midTurn) return; const now = this.host.midTurn(sessionId);
-    if (this.turns.get(sessionId) === now) return; this.turns.set(sessionId, now); this.channelsChanged();
-  }
   /** The channels the window shows as Done now (the whole set each time); phones and linked computers are told of a change. */
   setDone(sessionIds: string[]) {
     const next = new Set(sessionIds); if (next.size === this.done.size && [...next].every((id) => this.done.has(id))) return;
     this.done = next; this.broadcastChannels();
+  }
+  /** The channels the window shows Ready, and with a plan at review, now (the whole sets each time); phones and linked computers are told of a change. */
+  setTurns(ready: string[], review: string[]) {
+    const same = (set: Set<string>, ids: string[]) => ids.length === set.size && ids.every((id) => set.has(id));
+    if (same(this.ready, ready) && same(this.review, review)) return;
+    this.ready = new Set(ready); this.review = new Set(review); this.broadcastChannels();
   }
   /** Someone looked at one of this computer's channels elsewhere: its Done clears for every device, and in the window. */
   private seen(sessionId: string) { if (this.done.delete(sessionId)) this.broadcastChannels(); this.onSeen(sessionId); }
@@ -616,7 +616,7 @@ export class RemoteServer {
    * computers (which pass it on to their own phones and tabs).
    */
   onChat(full: ChatEnvelope) {
-    const envelope = forFollowers(full); this.chats.record(envelope); this.turnMoved(envelope.sessionId);
+    const envelope = forFollowers(full); this.chats.record(envelope);
     const payload = `event: chat\ndata: ${eventJSON(envelope)}\n\n`;
     for (const stream of this.streams) if (stream.sessionId === envelope.sessionId || stream.all) this.write(stream, payload);
   }
@@ -655,7 +655,6 @@ export class RemoteServer {
     for (const id of [...this.attention.keys()]) if (!current.has(id)) this.attention.delete(id);
     for (const id of [...this.failures.keys()]) if (!current.has(id)) this.failures.delete(id);
     for (const id of [...this.done]) if (!current.has(id)) this.done.delete(id);
-    for (const id of [...this.turns.keys()]) if (!current.has(id)) this.turns.delete(id);
     for (const key of [...this.alerted.keys()]) if (!current.has(key.slice(0, key.lastIndexOf(':')))) this.alerted.delete(key);
     if (this.channelsTimer || !this.streams.size) return;
     this.channelsTimer = setTimeout(() => { this.channelsTimer = null; if (JSON.stringify(this.channels()) !== this.sentChannels) this.broadcastChannels(); }, 250);
@@ -757,7 +756,7 @@ export class RemoteServer {
       const seatRun = seat ? running.get(seat.id) : undefined; const seatWaiting = seat ? this.attention.get(seat.id) : undefined;
       const waiting = run && own?.runId === run.runId ? own : seat && seatRun && seatWaiting?.runId === seatRun.runId ? { runId: run?.runId ?? '', message: `${seat.engine === 'codex' ? 'Codex' : seat.engine === 'gemini' ? 'Gemini' : 'Claude'}: ${seatWaiting.message}` } : undefined;
       const topic = run?.title ? sessionTopic(run.title, session.engine, session.title) : null;
-      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.between(session.id) ? { ready: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}) };
+      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}) };
     });
     if (kind !== 'phone') return local;
     // Phones are told which computer each channel is on, so one app can switch between them.

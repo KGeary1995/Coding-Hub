@@ -11,6 +11,7 @@ import { workbench } from '../../runtime/workbench';
 import { useLinkedStore } from '../../state/linked-store';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { CHANNEL_STATES } from '../../state/channel-state';
+import { remoteChannelState } from '../../../shared/channel-state';
 import { LinkedScreen } from './LinkedScreen';
 import { LinkedHistory } from './LinkedHistory';
 import { LinkedSettings } from './LinkedSettings';
@@ -83,8 +84,9 @@ function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: 
   };
   const interrupt = () => { if (channel.runId) void workbench({ action: 'linked-input', id: computer.id, sessionId: channel.sessionId, runId: channel.runId, data: '\x03' }).catch((e: Error) => setError(e.message)); };
   // A channel that stopped with an error there is Failed here too, with why (it read as Idle before 1.31.1).
-  // Done there shows here too; clicking, typing in or moving into this tile is looking at it, which clears it on every screen.
-  const state = !channel.running ? (channel.failed ? 'failed' : 'idle') : channel.attention ? 'waiting' : channel.done ? 'done' : 'working';
+  // Replied there shows here too; clicking, typing in or moving into this tile is looking at it, which clears it on every screen.
+  // Ready and a plan at review are what that computer's own tile shows (1.72), read as a phone reads them.
+  const state = remoteChannelState(channel);
   const told = useRef('');
   const look = () => { const key = `${channel.sessionId}:${channel.runId}`; if (!channel.done || told.current === key) return; told.current = key; void workbench({ action: 'linked-seen', id: computer.id, sessionId: channel.sessionId }).catch(() => { told.current = ''; }); };
   useEffect(() => { if (!channel.done) told.current = ''; }, [channel.done]);

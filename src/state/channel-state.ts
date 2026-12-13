@@ -3,30 +3,26 @@ import { freshInput, localDay, newTokens, type UsageRecord } from '../../shared/
 import { seatNames } from '../../shared/table-seats';
 import { channelsOf, hiddenSeats, leadOf, seatsOf, useWorkspaceStore } from './workspace-store';
 import { chatWorking, useChatStore, type ChatThread } from './chat-store';
-
-/** What a session is doing, as the Midnight design shows it (docs/design/midnight/README.md, section 5). */
-export type ChannelState = 'idle' | 'starting' | 'working' | 'ready' | 'waiting' | 'done' | 'finished' | 'failed' | 'limit';
+import { STATE_WORDS, type ChannelState } from '../../shared/channel-state';
+export type { ChannelState };
 
 /**
  * Each state has a plain word and a colour (the tile's badge), and a glyph for places with no room for the word (the
  * status bar, the command menu, notices), so colour is never the only signal.
  */
 export const CHANNEL_STATES: Record<ChannelState, { glyph: string; word: string; color: string }> = {
-  idle: { glyph: '○', word: 'Idle', color: 'var(--tr-st-idle)' },
-  starting: { glyph: '◌', word: 'Starting', color: 'var(--tr-st-starting)' },
+  idle: { glyph: '○', word: STATE_WORDS.idle, color: 'var(--tr-st-idle)' },
+  starting: { glyph: '◌', word: STATE_WORDS.starting, color: 'var(--tr-st-starting)' },
   /** A turn is under way: the person's request went in and the agent has not ended its turn. */
-  working: { glyph: '●', word: 'Working', color: 'engine' },
+  working: { glyph: '●', word: STATE_WORDS.working, color: 'engine' },
   /** Running and waiting for the person's next request: its turn ended and was seen, or nothing was asked yet (a Terminal channel always). */
-  ready: { glyph: '›', word: 'Ready', color: 'var(--tr-st-ready)' },
-  waiting: { glyph: '◆', word: 'Needs you', color: 'var(--tr-st-waiting)' },
-  /**
-   * The agent finished its turn while the person looked elsewhere (1.32.1): still running, its reply not seen yet. Called
-   * "Replied" since 1.72 ("Done" until then), as "Done" is also the Tasks board's last column, which means checked by the person.
-   */
-  done: { glyph: '◇', word: 'Replied', color: 'var(--tr-st-done)' },
-  finished: { glyph: '✓', word: 'Finished', color: 'var(--tr-st-finished)' },
-  failed: { glyph: '✕', word: 'Failed', color: 'var(--tr-st-failed)' },
-  limit: { glyph: '▲', word: 'Near limit', color: 'var(--tr-st-limit)' },
+  ready: { glyph: '›', word: STATE_WORDS.ready, color: 'var(--tr-st-ready)' },
+  waiting: { glyph: '◆', word: STATE_WORDS.waiting, color: 'var(--tr-st-waiting)' },
+  /** The agent finished its turn while the person looked elsewhere (1.32.1): still running, its reply not seen yet ("Replied"). */
+  done: { glyph: '◇', word: STATE_WORDS.done, color: 'var(--tr-st-done)' },
+  finished: { glyph: '✓', word: STATE_WORDS.finished, color: 'var(--tr-st-finished)' },
+  failed: { glyph: '✕', word: STATE_WORDS.failed, color: 'var(--tr-st-failed)' },
+  limit: { glyph: '▲', word: STATE_WORDS.limit, color: 'var(--tr-st-limit)' },
 };
 
 /** Share of the context window or the channel's budget in use (0–1+). Claude does not report its window size. */
@@ -79,6 +75,17 @@ export function channelState(session: Session, usage?: UsageRecord, chat?: ChatT
   if (limitRatio(session, usage) >= LIMIT_THRESHOLD) return 'limit';
   const working = turn ? turn === 'working' : session.config.engine !== 'shell' && session.turnOpen === true;
   return working ? 'working' : 'ready';
+}
+
+/**
+ * What phones and linked computers are told of each channel's turn (RemoteChannel `ready` and `review`), read from
+ * channelState itself so they show what its tile shows: Ready, and a hierarchy plan waiting at review (Needs you with no
+ * approval). Read without usage, so near a limit stays the tile's own: such a channel between turns is Ready there.
+ */
+export function remoteTurns(sessions: Session[]) {
+  const ready: string[] = []; const review: string[] = [];
+  for (const session of channelsOf(sessions)) { const state = channelState(session); if (state === 'ready') ready.push(session.id); else if (state === 'waiting' && !session.attention) review.push(session.id); }
+  return { ready, review };
 }
 
 /** The run's own usage record, so an earlier run in the same tile never colours this one. */

@@ -1350,7 +1350,8 @@ function createWindow(hidden = false) {
       repositoryFiles.closeOwner(owner); if (!current.isDestroyed()) current.destroy();
     });
   });
-  window.on('closed', () => { window = null; linked?.unwatchAll(); appPreview.close(); });
+  // With no window, nothing says which channels are Ready: phones show its running channels Working, as before 1.72.
+  window.on('closed', () => { window = null; linked?.unwatchAll(); appPreview.close(); remote?.setTurns([], []); });
   // Chromium says so only after several seconds; shorter stalls come from the window itself (window-health.ts).
   current.on('unresponsive', () => hostHealth?.stall('window', 'unresponsive'));
   current.on('responsive', () => hostHealth?.stall('window', 'responsive'));
@@ -1708,7 +1709,6 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Restart and Update from a linked computer's tab (after 1.63.1): what holds them back is remote-update.ts.
     traceStatus, traceUpdate: (stopKept, from) => remoteTraceUpdate(stopKept, from), restart: (from) => remoteRestart(from),
     coaching: (sessionId) => liveCoach.latest(sessionId),
-    midTurn: (sessionId) => manager.midTurn(sessionId),
     askCoach: (id) => liveCoach.ask(id),
     // Keyboard and mouse use of this computer, so a phone does not shrink channels while the person is here.
     // CODING_HUB_TEST_DESKTOP_IDLE (test-only): smoke tests say how long the computer has been idle; CI machines never are.
@@ -2171,7 +2171,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });
   handle(IPC_CHANNELS.focusChannel, (_owner, payload) => { remote?.desktopFocus(z.object({ sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId); return null; });
   // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too).
-  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { remote?.setDone(z.object({ sessionIds: z.array(z.string().min(1).max(100)).max(MAX_CHANNELS) }).strict().parse(payload).sessionIds); return null; });
+  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional() }).strict().parse(payload); remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); return null; });
   // A message that starts a turn goes once Undo's snapshot is taken (turnGate).
   handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; if (typeof sessionId === 'string') await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)); else manager.chat(owner, payload); return null; });
   handle(IPC_CHANNELS.resizeSession, (owner, payload) => {

@@ -565,7 +565,7 @@ function computerSwitcher() {
   if (shownComputer && !computers.some(([id]) => id === shownComputer)) shownComputer = '';
   const choose = (id: string) => { shownComputer = id; localStorage.setItem(COMPUTER_KEY, id); renderList(); };
   switcher.replaceChildren(...[['', 'All'] as const, ...computers].map(([id, name]) => h('button', { className: id === shownComputer ? 'active' : '', aria: { pressed: String(id === shownComputer) }, onclick: () => choose(id) }, name,
-    h('span', { className: 'count' }, String(channels.filter((channel) => (!id || channel.computer?.id === id) && channel.attention).length || '')))));
+    h('span', { className: 'count' }, String(channels.filter((channel) => (!id || channel.computer?.id === id) && channelState(channel) === 'waiting').length || '')))));
 }
 
 /** Whose Claude account a channel runs on (personal, work…), in that account's colour, as on the computer's tiles. */
@@ -581,11 +581,14 @@ function readTasks() {
 function renderNeeds() {
   const box = document.getElementById('needs-you'); if (!box) return;
   const asking = channels.filter((channel) => channel.attention && (!shownComputer || channel.computer?.id === shownComputer));
+  // A hierarchy Round Table's plan waiting for approval is Needs you too, as on the computer (needs-you.ts, plan-review).
+  const planned = channels.filter((channel) => channel.review && !channel.attention && (!shownComputer || channel.computer?.id === shownComputer));
   const flagged = phoneTasks.filter((task) => taskFlag(task));
   const why = (task: RemoteTask) => taskFlag(task) ?? '';
-  box.hidden = !asking.length && !flagged.length;
-  box.replaceChildren(h('h2', {}, 'Needs you ', h('span', { className: 'count waiting' }, String(asking.length + flagged.length))), h('ul', {},
+  box.hidden = !asking.length && !planned.length && !flagged.length;
+  box.replaceChildren(h('h2', {}, 'Needs you ', h('span', { className: 'count waiting' }, String(asking.length + planned.length + flagged.length))), h('ul', {},
     ...asking.map((channel) => h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel} needs approval`), h('span', {}, channel.attention ?? '')))),
+    ...planned.map((channel) => h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel}: a Round Table plan waits for your approval`), h('span', {}, channel.title)))),
     ...flagged.map((task) => h('li', {}, h('button', { type: 'button', className: `need ${task.outcome ?? 'review'}`, onclick: () => showTab('tasks') }, h('strong', {}, task.title), h('span', {}, `${task.channel ? `CH${task.channel} · ` : ''}${why(task)}`))))));
 }
 /** What a channel is, under its name: the engine (unless that is its name), a chat or a Round Table (two agents in one channel), and whose computer. */
@@ -1096,7 +1099,7 @@ function switcherButton() {
 }
 function updateSwitcher() {
   const button = document.getElementById('switcher'); if (!button) return;
-  const waiting = channels.filter((item) => item.sessionId !== current && Boolean(item.attention)).length;
+  const waiting = channels.filter((item) => item.sessionId !== current && channelState(item) === 'waiting').length;
   button.innerHTML = iconSvg(LAYERS); if (waiting) button.append(h('span', { className: 'count waiting', aria: { hidden: 'true' } }, String(waiting)));
   button.setAttribute('aria-label', waiting ? `Switch channel, ${waiting} need you` : 'Switch channel');
 }

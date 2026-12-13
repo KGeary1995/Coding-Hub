@@ -153,8 +153,11 @@ export interface CodingHubHost {
   ackSession(request: RunReference & { bytes: number }): Promise<HostResult<null>>;
   /** The person focused a channel's tile: this computer's desktop leads that channel's size again (1.35.2). */
   focusChannel(request: { sessionId: string }): Promise<HostResult<null>>;
-  /** The channels this window shows as Done (all of them, each time they change), for phones and linked computers. */
-  channelsDone(request: { sessionIds: string[] }): Promise<HostResult<null>>;
+  /**
+   * The channels this window shows as Replied (all of them, each time they change), for phones and linked computers; with
+   * them those its tiles show Ready (`ready`) and with a hierarchy plan at review (`review`), so those show the same (1.72).
+   */
+  channelsDone(request: { sessionIds: string[]; ready?: string[]; review?: string[] }): Promise<HostResult<null>>;
   /** A phone or a linked computer looked at a channel: its Done clears here too. */
   onChannelSeen(listener: (sessionId: string) => void): () => void;
   stopSession(request: RunReference): Promise<HostResult<null>>;

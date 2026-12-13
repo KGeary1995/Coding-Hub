@@ -503,22 +503,22 @@ describe('Done, seen on any screen', () => {
   });
 });
 
-describe('Ready, between turns', () => {
-  it('marks a running channel Ready while its run says no turn is under way, never while it waits or is Done, and says nothing on a computer that cannot tell', async () => {
-    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host;
-    // No midTurn (an older host): no Ready, so the phone keeps showing Working as before.
+describe('Ready and a plan at review, as the window shows them', () => {
+  it('marks a running channel Ready, or at review, as the window says, never while it waits, and Ready never while it is Replied', async () => {
+    const { server } = await remote();
+    // Nothing said yet (no window, or a computer before 1.72): no Ready, so the phone keeps showing Working as before.
     expect(server.channels()[0].ready).toBeUndefined();
-    let busy = false; host.midTurn = () => busy;
-    expect(server.channels().map((channel) => channel.ready)).toEqual([true, undefined]);
-    busy = true; expect(server.channels()[0].ready).toBeUndefined();
-    busy = false; server.setDone(['s1']); expect(server.channels()[0].ready).toBeUndefined();
+    // Only a running channel is Ready: s2 has no run.
+    server.setTurns(['s1', 's2'], []); expect(server.channels().map((channel) => channel.ready)).toEqual([true, undefined]);
+    server.setDone(['s1']); expect(server.channels()[0].ready).toBeUndefined();
     server.setDone([]); server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Claude needs your permission to use Bash' } as never);
     expect(server.channels()[0].ready).toBeUndefined();
+    server.onSessionEvent({ type: 'answered', sessionId: 's1', runId: 'r1', at: new Date().toISOString() } as never);
+    server.setTurns([], ['s1']); expect(server.channels()[0]).toMatchObject({ review: true }); expect(server.channels()[0].ready).toBeUndefined();
   });
-  it('tells streams when a turn starts or ends, noticed as the run’s output arrives', async () => {
-    const { server } = await remote(); await server.setEnabled(true); const host = (server as unknown as { host: RemoteHost }).host;
-    let busy = false; host.midTurn = () => busy; const phone = await paired(server);
-    const got = await events(server, phone, null, 2, () => { busy = true; server.onSessionEvent({ type: 'data', sessionId: 's1', runId: 'r1', data: 'working…' } as never); });
+  it('tells streams when the window says a turn started or ended', async () => {
+    const { server } = await remote(); await server.setEnabled(true); server.setTurns(['s1'], []); const phone = await paired(server);
+    const got = await events(server, phone, null, 2, () => { server.setTurns([], []); });
     expect(got.filter((event) => event.type === 'channels').map((event) => (event.data as { ready?: true }[])[0].ready)).toEqual([true, undefined]);
   });
 });

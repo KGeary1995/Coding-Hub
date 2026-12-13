@@ -1,17 +1,15 @@
 import type { RemoteChannel } from '../shared/remote';
+import { remoteChannelState, STATE_WORDS, type RemoteChannelState } from '../shared/channel-state';
 
 /**
- * A channel's state on the phone, in the words the computer's tiles use (src/state/channel-state.ts). Working is only a
- * turn under way: a running channel whose computer says it is between turns (`ready`, after 1.71.2) is Ready. A computer
- * before that does not say, so its running channels stay Working, as they always showed.
+ * A channel's state on the phone: the computer's tiles' own state and words (shared/channel-state.ts), so a phone, a
+ * linked computer's tab and the tile show one state for one channel.
  */
-export type PhoneChannelState = 'waiting' | 'done' | 'working' | 'ready' | 'failed' | 'idle';
-export function channelState(channel: Pick<RemoteChannel, 'attention' | 'running' | 'done' | 'ready' | 'failed'>): PhoneChannelState {
-  return channel.attention ? 'waiting' : channel.running && channel.done ? 'done' : channel.running ? (channel.ready ? 'ready' : 'working') : channel.failed ? 'failed' : 'idle';
-}
-export const STATE_WORD: Record<PhoneChannelState, string> = { waiting: 'Needs you', done: 'Done', working: 'Working', ready: 'Ready', failed: 'Failed', idle: 'Idle' };
+export type PhoneChannelState = RemoteChannelState;
+export const channelState = remoteChannelState;
+export const STATE_WORD: Record<PhoneChannelState, string> = STATE_WORDS;
 /** The word's colour class (phone.css tones): working in its engine's colour, as on the computer's tiles; Ready the same, quieter (the card's edge stays the engine's). */
-export function stateTone(channel: Pick<RemoteChannel, 'attention' | 'running' | 'done' | 'ready' | 'failed' | 'engine'>) {
+export function stateTone(channel: Pick<RemoteChannel, 'attention' | 'review' | 'running' | 'done' | 'ready' | 'failed' | 'engine'>) {
   const now = channelState(channel);
   return now === 'waiting' ? 'waiting' : now === 'done' ? 'done' : now === 'working' ? channel.engine : now === 'ready' ? 'ready' : now === 'failed' ? 'danger' : 'neutral';
 }

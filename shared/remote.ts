@@ -17,15 +17,18 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   /** Why its last run stopped with an error, while it is stopped (from 1.15). */
   failed?: string;
   /**
-   * Its agent finished a turn nobody has looked at yet, on any screen: the computer's tile shows Done.
+   * Its agent finished a turn nobody has looked at yet, on any screen: the computer's tile shows Replied (Done until 1.72).
    * Looking at it on a phone or a linked computer's tab (POST /api/seen) clears it everywhere. Absent from older computers.
    */
   done?: true;
   /**
    * Running, with its agent between turns: nothing it was asked is under way and it waits for nobody (the phone's Ready,
    * the tile's own word; Working is only for a turn under way). Absent while a turn runs, and from computers up to 1.71.2.
+   * The computer's window decides it with its tiles' own state (remoteTurns), so every screen shows what the tile shows.
    */
   ready?: true;
+  /** A hierarchy Round Table's plan waits for the person's approval: Needs you, as on the tile, with no approval to answer (from 1.72). */
+  review?: true;
   /** Live coaching on the prompt last sent there: local tips, and the AI review once asked for (from 1.15). */
   coaching?: { id: string; tips: string[]; review: { advice: string; rewrite: string } | null };
   /** A chat channel: its events arrive on the stream as `chat` (with a `chat-replay` first) and it is answered through /api/chat. */

@@ -2,6 +2,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CircleAlert, CircleCheck, FileSearch, FileWarning, FolderOpen, History, Info, LifeBuoy, LoaderCircle, PackageCheck, Search, LayoutTemplate, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { ConfirmStep } from './ConfirmStep';
+import { ForDevelopers } from './HowThisWorks';
 import type { DiagnosticReport } from '../../shared/workbench';
 import type { ProjectTemplate, SearchResults } from '../../shared/productivity';
 import { recoveryAdvice } from '../../shared/productivity';
@@ -14,6 +15,7 @@ import { useAccountStore } from '../state/account-store';
 import { channelNameNow } from '../state/channel-names';
 import { isChatEngineConfig } from '../../shared/types';
 import { DEFAULT_TITLES } from '../../shared/channel-name';
+import { DEFAULT_MODEL } from '../../shared/model-name';
 /** A count and its noun, singular for one: "1 check", "5 channels". */
 const count = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 /** A template's channels as the person sees them: a Round Table's seated partner is saved with it but has no tile. channelsOf reads only ids and seats, which a saved session has. */
@@ -53,7 +55,7 @@ export function WorkspaceSearch() {
 export const failedChannel = (session: Session) => Boolean(session.error) || session.status === 'error' || (session.status === 'exited' && Boolean(session.exitCode));
 /** What a template holds, in words: its channels by engine, layout, rules and checks (the JSON stays one step away). */
 export function templateSummary(template: ProjectTemplate): string[] {
-  const channels = channelsOf(template.workspace.sessions as Session[]).map((session, index) => { const engine = session.config.engine; const model = 'model' in session.config && session.config.model ? session.config.model : 'default model'; return `CH${index + 1} ${session.title || DEFAULT_TITLES[engine]} (${engine === 'shell' ? 'terminal' : model})`; });
+  const channels = channelsOf(template.workspace.sessions as Session[]).map((session, index) => { const engine = session.config.engine; const model = 'model' in session.config && session.config.model ? session.config.model : DEFAULT_MODEL; return `CH${index + 1} ${session.title || DEFAULT_TITLES[engine]} (${engine === 'shell' ? 'terminal' : model})`; });
   return [...channels, `Shared rules: ${template.rules ? 'included' : 'not included'}`, `Checks: ${template.checks.length ? template.checks.length : 'none'}`];
 }
 export function Templates() {
@@ -70,7 +72,7 @@ export function Templates() {
   {!loaded?<div className="ui-empty" role="status"><LoaderCircle className="spin" aria-hidden="true"/><h3>Loading templates</h3></div>
    :!items.length?<p className="tr-template-none">No templates yet. Save this workspace’s channels to reuse them in another project.</p>
    :<ul className="ui-list tr-template-list">{items.map((item)=><li className="ui-row tr-template" key={item.id}><span className="ui-avatar neutral" aria-hidden="true"><LayoutTemplate/></span><div className="ui-row-main"><h3>{item.name}</h3><small>{count(templateChannels(item),'channel')} · {count(item.checks.length,'check')}{item.description?` · ${item.description}`:''}</small>
-    <details className="ui-how"><summary>What it includes</summary><ul className="tr-template-summary">{templateSummary(item).map((line)=><li key={line}>{line}</li>)}</ul><details className="ui-how"><summary>Technical details</summary><pre className="check-output">{JSON.stringify({sessions:item.workspace.sessions.map(({title,config,budget})=>({title,config,budget})),layout:item.workspace.layoutMode,rules:item.rules,checks:item.checks},null,2)}</pre></details></details></div>
+    <details className="ui-how"><summary>What it includes</summary><ul className="tr-template-summary">{templateSummary(item).map((line)=><li key={line}>{line}</li>)}</ul><ForDevelopers><pre className="check-output">{JSON.stringify({sessions:item.workspace.sessions.map(({title,config,budget})=>({title,config,budget})),layout:item.workspace.layoutMode,rules:item.rules,checks:item.checks},null,2)}</pre></ForDevelopers></details></div>
     <div className="ui-actions">{removing===item.id?<ConfirmStep question={`Remove the template ${item.name}? Projects made from it are not changed.`} action="Remove" busy={busy} onConfirm={()=>void workbench({action:'flow-template-delete',id:item.id}).then(()=>{setRemoving(null);if(selected===item.id)setSelected(null);return refresh();}).catch((e)=>setError(e.message))} onCancel={()=>setRemoving(null)}/>:<><button className="button secondary small" disabled={busy} onClick={()=>choose(item.id)}>Use template</button><button className="button secondary small" disabled={busy} onClick={()=>setRemoving(item.id)}>Remove template</button></>}</div></li>)}</ul>}
   {save}</article>
   {selected&&<article className="ui-card tr-template-apply"><div className="ui-card-head"><PackageCheck aria-hidden="true"/><h2>Apply {items.find((item)=>item.id===selected)?.name}</h2></div><div className="ui-banner warning"><TriangleAlert aria-hidden="true"/><span>This replaces the channels in the workspace. A confirmation shows the project, the rules and the checks first; then the channels that have a Start in order step start, in order.</span></div><label className="ui-field">Target project<div className="input-with-button"><input aria-label="Template target folder" required value={directory} onChange={(e)=>setDirectory(e.target.value)}/><button type="button" className="button secondary" aria-label="Choose target project" onClick={()=>void window.codingHub?.pickDirectory().then((value)=>{if(value)setDirectory(value);})}><FolderOpen aria-hidden="true"/>Choose folder</button></div><small className="ui-hint">Every channel opens in this project, including those with a folder of their own.</small></label><label className="update-checkbox"><input type="checkbox" checked={applyRules} onChange={(e)=>setApplyRules(e.target.checked)}/>Replace your shared rules with this template’s rules</label><label className="update-checkbox"><input type="checkbox" checked={applyChecks} onChange={(e)=>setApplyChecks(e.target.checked)}/>Copy verification profiles (commands will not run)</label><div className="ui-actions"><button className="button primary" disabled={busy||Boolean(why)} aria-describedby={why?'tr-template-why':undefined} onClick={()=>void apply()}>Review and apply template</button><button className="button secondary" onClick={()=>setSelected(null)}>Cancel</button>{why&&<small className="ui-hint" id="tr-template-why">{why}</small>}</div></article>}</>;

@@ -50,6 +50,8 @@ export function needsYou(sessions: Session[], records: UsageRecord[], tasks: Tas
   for (const computer of computers) if (computer.linked && computer.connected) for (const channel of computer.channels) {
     const base = { since: null, sessionId: channel.sessionId, taskId: null, computerId: computer.id };
     if (channel.running && channel.attention) items.push({ ...base, key: `la:${computer.id}:${channel.sessionId}`, kind: 'approval', title: `${computer.name} CH${channel.channel} needs approval`, detail: channel.attention, action: 'answer' });
+    // Its tile there shows Needs you for a hierarchy plan at review (1.72), so it is listed here as well.
+    else if (channel.running && channel.review) items.push({ ...base, key: `lp:${computer.id}:${channel.sessionId}`, kind: 'plan-review', title: `${computer.name} CH${channel.channel}: a Round Table plan waits for your approval`, detail: channel.title, action: 'answer' });
     else if (!channel.running && channel.failed) items.push({ ...base, key: `lf:${computer.id}:${channel.sessionId}`, kind: 'failed', title: `${computer.name} CH${channel.channel} failed`, detail: channel.failed, action: 'retry' });
   }
   return items.sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || (a.since ?? '').localeCompare(b.since ?? ''));

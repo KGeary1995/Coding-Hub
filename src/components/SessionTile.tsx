@@ -20,7 +20,7 @@ import { WorktreeControls } from './WorktreeControls';
 import { EngineControls } from './EngineControls';
 import { TerminalViewport } from './TerminalViewport';
 import { channelDirectory, useChannelName } from '../state/channel-names';
-import { modelLabel } from '../../shared/model-name';
+import { DEFAULT_MODEL, modelLabel } from '../../shared/model-name';
 import { ChatView } from './chat/ChatView';
 import { TranscriptView } from './chat/TranscriptView';
 import { workbench } from '../runtime/workbench';
@@ -203,7 +203,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           {topic && <span className="tr-tile-topic" title={topic}>{topic}</span>}
           {/* The numbers and the model follow the name, so a wide tile does not part them from it by a screen's width (1.72). */}
           {scope('head')}
-          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)'}>{modelLabel(reportedModel || model || lastModel || '') || 'Default model'}</span>}
+          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)'}>{modelLabel(reportedModel || model || lastModel || '') || DEFAULT_MODEL}</span>}
           <span className="tr-spacer" />
           {account && <span className="tr-profile-chip account-profile-chip ui-badge" data-account={tone} title={`Claude account: ${account.name}`}>{account.name}</span>}
           {preview && <button className="tr-action ghost" title={`Open the app at ${previewLabel(preview.url)}`} aria-label={`Open the app at ${previewLabel(preview.url)} from channel ${channel}`} onClick={() => void openPreview(session.id)}><AppWindow size={12} aria-hidden="true" />Preview</button>}
