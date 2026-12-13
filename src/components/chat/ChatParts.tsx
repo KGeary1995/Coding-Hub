@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, Settings2, Sparkle, Square, TerminalSquare, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
 import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, toolSummary, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState, type SubagentStep } from '../../../shared/chat';
@@ -132,6 +132,7 @@ export function answeredChoices(question: ChatQuestion, answer: string): string[
  * gives Claude the answers; Skip declines, so Claude knows they were not answered.
  */
 export function Questions({ item, questions, agent, answer }: { item: Extract<ChatItem, { kind: 'permission' }>; questions: ChatQuestion[]; agent: string; answer: Answer }) {
+  const watching = useContext(WatchOnly);
   // Kept by request (useDraft): the thread is drawn anew when its tile is maximised or another page opens, and the picks outlive it.
   const [draft, setDraft] = useDraft(`question:${item.id}`, { chosen: questions.map((): string[] => []), other: questions.map(() => '') }); const { chosen, other } = draft;
   const setChosen = (change: (current: string[][]) => string[][]) => setDraft((current) => ({ ...current, chosen: change(current.chosen) })); const setOther = (change: (current: string[]) => string[]) => setDraft((current) => ({ ...current, other: change(current.other) }));
@@ -144,7 +145,7 @@ export function Questions({ item, questions, agent, answer }: { item: Extract<Ch
   const ticked = (index: number) => given && !chosen[index].length ? answeredChoices(questions[index], given[index]) : chosen[index];
   return <div className={`chat-permission chat-questions ${item.answer ?? 'open'}`} role={item.answer ? undefined : 'alert'}>
     <p><strong>{agent} asks you {questions.length > 1 ? `${questions.length} questions` : 'a question'}</strong></p>
-    {questions.map((question, index) => { const many = question.multiSelect; const name = `${item.id}-${index}`; return <fieldset key={index} className="chat-question" disabled={Boolean(item.answer)}>
+    {questions.map((question, index) => { const many = question.multiSelect; const name = `${item.id}-${index}`; return <fieldset key={index} className="chat-question" disabled={Boolean(item.answer) || Boolean(watching)}>
       <legend>{question.header && <span className="chat-question-header">{question.header}</span>}{question.question}</legend>
       {question.options.map((option) => <label key={option.label} className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={ticked(index).includes(option.label)} onChange={() => pick(index, option.label, many)} /><span><b>{option.label}</b>{option.description && <small>{option.description}</small>}</span></label>)}
       <label className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={ticked(index).includes(OTHER)} onChange={() => pick(index, OTHER, many)} /><span><b>Other</b></span></label>
@@ -152,6 +153,7 @@ export function Questions({ item, questions, agent, answer }: { item: Extract<Ch
       {given?.[index] && <p className="chat-question-answer">Your answer: {given[index]}</p>}
     </fieldset>; })}
     {item.answer ? <p className="chat-permission-answer">{item.answer === 'allowed' ? 'Answered' : item.answer === 'denied' ? 'Skipped' : 'No longer waiting'}</p>
+      : watching ? <p className="chat-permission-answer">{watching}</p>
       : <div className="chat-permission-actions">
         <button className="button primary" disabled={!ready} title={ready ? undefined : 'Answer every question first'} onClick={send}>Send {questions.length > 1 ? 'answers' : 'answer'}</button>
         <button className="button secondary" title={`Tell ${agent} you won't answer`} onClick={() => answer(false)}>Skip</button>
@@ -160,7 +162,10 @@ export function Questions({ item, questions, agent, answer }: { item: Extract<Ch
 }
 
 /** `engine`: the seat's agent. A seat's name says it only by default (a seat may be named Reviewer, or Codex 2). */
+/** A thread shown where its requests may not be answered (a watch-only phone): the line said instead of the answer buttons. */
+export const WatchOnly = createContext<string | null>(null);
 export function Permission({ item, agent, engine, answer }: { item: Extract<ChatItem, { kind: 'permission' }>; agent: string; engine?: SeatEngine; answer: Answer }) {
+  const watching = useContext(WatchOnly);
   const questions = askedQuestions(item.toolName, item.input);
   if (questions) return <Questions item={item} questions={questions} agent={agent} answer={answer} />;
   const summary = toolSummary(item.toolName, item.input);
@@ -171,6 +176,7 @@ export function Permission({ item, agent, engine, answer }: { item: Extract<Chat
     {summary && <pre>{summary}</pre>}
     {changes && <div className="chat-permission-changes">{changes}</div>}
     {item.answer ? <p className="chat-permission-answer">{item.answer === 'allowed' ? 'Allowed' : item.answer === 'denied' ? 'Denied' : 'No longer waiting'}</p>
+      : watching ? <p className="chat-permission-answer">{watching}</p>
       : <div className="chat-permission-actions">
         <button className="button primary" onClick={() => answer(true)}>Allow</button>
         {item.canAllowEdits && ((engine ? engine === 'codex' : agent === 'Codex')

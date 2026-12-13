@@ -6,7 +6,7 @@ import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat'
 import type { ChatReplay } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, chatSuggestionUsed, chatWorking, useChatStore } from '../../state/chat-store';
-import { AGENT, ChainBar, followsBottom, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, currentStep, waitsForAnswer, workingText } from './ChatParts';
+import { AGENT, ChainBar, WatchOnly, followsBottom, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, currentStep, waitsForAnswer, workingText } from './ChatParts';
 import { followSeats, joinNames, seatRun, seatViews, tableSeatIds } from './seat-view';
 import { QuoteButton, useQuoteInto } from './Quote';
 
@@ -48,10 +48,12 @@ export interface RemoteChatProps {
   dictation?: boolean;
   /** One + button for attaching images and the Round Table, so a phone's narrow message box keeps its room (the phone). */
   compact?: boolean;
+  /** A watch-only phone: this line instead of the message box and the answer buttons (the computer refuses what it would send anyway). */
+  watchOnly?: string;
 }
 
 const same = (id: string) => id;
-export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false }: RemoteChatProps) {
+export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly }: RemoteChatProps) {
   const agent = (engine === 'custom' && agentName) || AGENT[engine];
   const [opening, setOpening] = useState(false); const [extras, setExtras] = useState(false);
   const chat = useChatStore((state) => state.threads[keyOf(sessionId)] ?? EMPTY);
@@ -122,7 +124,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const startTable = () => { if (!openTable) return; setOpening(true); setError(''); void openTable().then((failure) => { setOpening(false); if (failure) setError(failure); }); };
   const attachButton = <button type="button" className="chat-icon" aria-label="Attach images or take a photo" disabled={!live} onClick={() => file.current?.click()}><ImagePlus size={18} /></button>;
   const tableButton = openTable && !table && live ? <button type="button" className="chat-icon" aria-label={`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`} title={opening ? 'Adding the other agent…' : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={startTable}><Users size={18} /></button> : null;
-  return <div ref={root} className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}`}>
+  return <WatchOnly.Provider value={watchOnly ?? null}><div ref={root} className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}${watchOnly ? ' watch-only' : ''}`}>
     {table && runId && hierarchy && <ChainBar table={table} busy={busy} plannerName="The planner" builderName="The builder" onRequest={(request) => void act({ ...request, sessionId, runId })} />}
     {table && runId && !hierarchy && <TableBar leadEngine={engine} table={table} busy={busy} onRequest={(request) => void act({ ...request, sessionId, runId })} />}
     <div className="chat-thread" ref={scroller} role="log" aria-label="Conversation" aria-live="polite" onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }}>
@@ -132,7 +134,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
       {away && <button type="button" className="chat-latest quiet-button small" onClick={() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; pinned.current = true; setAway(false); }}><ArrowDown size={13} aria-hidden="true" />Latest</button>}
     </div>
-    <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+    {watchOnly ? <p className="chat-watch-only" role="note">{watchOnly}</p> : <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button type="button" aria-label={`Remove image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={11} /></button></li>)}</ul>}
       {error && <p className="chat-notice error" role="alert">{error}</p>}
       {note && <p className="chat-notice" role="status">{note}</p>}
@@ -152,8 +154,8 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
         {busy && !table && <button type="button" className="chat-icon stop" aria-label={`Stop ${agent}'s reply`} onClick={stop}><Square size={16} /></button>}
         {(!busy || table || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!live || sending || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))}><Send size={18} /></button>}
       </div>
-    </form>
-    <QuoteButton root={root} onQuote={quote} disabled={!live} />
+    </form>}
+    {!watchOnly && <QuoteButton root={root} onQuote={quote} disabled={!live} />}
     {viewing && <div className="phone-image" role="dialog" aria-label="Image"><button type="button" className="button secondary" onClick={() => setViewing(null)}>Close</button><img src={viewing} alt="The attached image, full size" /></div>}
-  </div>;
+  </div></WatchOnly.Provider>;
 }

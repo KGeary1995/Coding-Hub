@@ -84,6 +84,16 @@ ${terminalFixture}
     await phone.evaluate((id) => { location.hash = 'channel=' + encodeURIComponent(id); location.reload(); }, codexId);
     await phone.locator('#channel-title').filter({ hasText: 'CH2' }).waitFor();
     assert.equal(new URL(phone.url()).hash, '', 'the alert link is cleared once used');
+    // A watch-only phone (no Can start and stop agents) gets no keys and no message box, only the line saying how to allow it.
+    await phone.locator('#watch-only').filter({ hasText: 'This phone can watch only.' }).waitFor();
+    assert.equal(await phone.locator('.compose').isVisible(), false, 'no message box on a watch-only phone');
+    assert.equal(await phone.getByRole('button', { name: 'Esc', exact: true }).isVisible(), false, 'no keys on a watch-only phone');
+    const watching = await phone.evaluate(async () => (await fetch('/api/input', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'x', runId: 'y', data: 'z' }) })).status);
+    assert.equal(watching, 403, 'the computer refuses input from a watch-only phone');
+    // Allowed to start and stop agents, it may type, press keys and answer.
+    const allowTyping = card.getByRole('switch', { name: 'Can start and stop agents' }); await allowTyping.click();
+    for (let i = 0; i < 100 && !(await allowTyping.isChecked()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    await phone.locator('.compose').waitFor({ state: 'visible' }); assert.equal(await phone.locator('#watch-only').isVisible(), false);
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
 
     // Start the Codex channel on the computer, follow it on the phone, and answer its approval prompt from the phone.
@@ -250,10 +260,14 @@ else if (args.startsWith('serve --bg --https=443')) {
     // A phone may not start agents until the computer allows it (Settings → Phone access); then it can add and start a
     // channel. A Claude chat's conversation, its approval and the reply work from the phone, and show on the desktop.
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
-    assert.equal(await phone.locator('#add-channel').isVisible(), false, 'no + Channel on a phone that may not start agents');
     await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded();
+    // Allowed above so it could type; taken back here, so it may not start agents, then given again.
     // The box follows the computer's answer (it is checked once the permission is saved), so wait for it rather than check().
     const allow = card.getByRole('switch', { name: 'Can start and stop agents' }); await allow.click();
+    for (let i = 0; i < 100 && (await allow.isChecked()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    await phone.locator('#add-channel').waitFor({ state: 'hidden' });
+    assert.equal(await phone.locator('#add-channel').isVisible(), false, 'no + Channel on a phone that may not start agents');
+    await allow.click();
     for (let i = 0; i < 100 && !(await allow.isChecked()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.ok(await allow.isChecked(), 'the phone is allowed to start agents');
     await phone.locator('#add-channel').waitFor({ state: 'visible' });

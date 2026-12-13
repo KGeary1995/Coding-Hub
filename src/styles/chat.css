@@ -150,6 +150,8 @@
 
 /* ---------- The composer: the shared field and buttons, 40 px tall ---------- */
 .chat-composer { flex-shrink: 0; padding: 12px max(12px, (100% - var(--tr-chat-max)) / 2); border-top: 1px solid var(--tr-line-faint); background: var(--tr-surface); display: flex; flex-direction: column; gap: 8px; }
+/* A watch-only phone (no Can start and stop agents): where the message box would be, the line saying how to allow it. */
+.chat-watch-only { flex-shrink: 0; margin: 0; padding: 12px max(12px, (100% - var(--tr-chat-max)) / 2); border-top: 1px solid var(--tr-line-faint); background: var(--tr-surface); color: var(--tr-fg-muted); font: 400 13px/18px var(--tr-font-ui); }
 /* In a short tile (four in a grid on a 900 x 700 window) its padding closes to 4 px above and below, so the conversation
    over it keeps half the tile under a folded hierarchy bar. */
 @container (max-height: 240px) { .chat-composer { padding-top: 4px; padding-bottom: 4px; } }

@@ -89,3 +89,18 @@ describe('writing while the agent works', () => {
     expect([joinsReply('gemini'), joinsReply('custom', 'fake-acp'), joinsReply('custom')]).toEqual([false, false, false]);
   });
 });
+
+describe('a chat on a watch-only phone', () => {
+  const line = 'This phone can watch only. Allow it to start and stop agents in Settings → Phone and computers on the computer.';
+  const asked = { kind: 'permission' as const, id: 'p1', order: 2, toolName: 'Bash', description: 'Run the tests', input: { command: 'npm test' }, canAllowEdits: false, answer: null };
+  it('shows the line instead of the message box, and no Allow or Deny on a request', () => {
+    threads = { lead: { runId: 'l', items: [said('a1', 1, 'Running the tests.'), asked], results: {}, busy: true, model: null } };
+    const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} watchOnly={line} />);
+    expect(html).toContain(`<p class="chat-watch-only" role="note">${line}</p>`); expect(html).not.toContain('chat-composer'); expect(html).not.toContain('>Allow<'); expect(html).not.toContain('>Deny<');
+    expect(html).toContain('wants to use Bash');
+  });
+  it('keeps them for a phone that may run agents, and for another computer’s tab', () => {
+    const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} />);
+    expect(html).toContain('chat-composer'); expect(html).toContain('>Allow<'); expect(html).not.toContain('chat-watch-only');
+  });
+});

@@ -115,5 +115,7 @@ export function settingsPlace(section: SettingsSectionId, card?: string) {
 }
 /** The card on the computer that pairs phones and says what each may do. */
 export const PHONE_ACCESS_PLACE = settingsPlace('devices', 'Phone access');
+/** What a watch-only phone (no Can start and stop agents) is told where it would type, and what the computer answers it (remote-server.ts). */
+export const WATCH_ONLY = `This phone can watch only. Allow it to start and stop agents in ${settingsPlace('devices')} on the computer.`;
 /** The card on the computer that links computers and shares this screen. */
 export const OTHER_COMPUTERS_PLACE = settingsPlace('devices', 'Other computers');

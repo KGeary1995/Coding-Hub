@@ -28,7 +28,7 @@ import { ANSWERED, type AttentionKind } from '../../../shared/terminal-approval'
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import { FROM_PHONE, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
 import { PHONE_SETTINGS, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
-import { OTHER_COMPUTERS_PLACE, PHONE_ACCESS_PLACE } from '../../../shared/settings-index';
+import { OTHER_COMPUTERS_PLACE, PHONE_ACCESS_PLACE, WATCH_ONLY } from '../../../shared/settings-index';
 
 /** What the remote needs from the rest of the app: the saved channels, the running CLIs, and a way to type into one. */
 /** A channel's live coaching as phones and linked computers see it: only while it has something to say. */
@@ -905,6 +905,8 @@ export class RemoteServer {
     if (control && !(parsed.success && CONTROL_ACTIONS.has(parsed.data.action))) return this.send(response, 429, { error: CHAT_BUSY });
     if (!parsed.success) return this.send(response, 400, { error: 'Invalid chat request. Images must be PNG, JPEG, GIF or WebP, at most 10 per message.' });
     const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+    // Its permission may have been taken away while the request arrived.
+    if (!this.me(now).canRun) return this.send(response, 403, { error: WATCH_ONLY });
     const chat = parsed.data; const local = this.local(chat.sessionId);
     // Seating agents joins more running agents to the conversation: that takes the same permission as starting one.
     const seating = chat.action === 'table-open' || chat.action === 'table-seats';
@@ -981,6 +983,8 @@ export class RemoteServer {
     if (request.method === 'GET' && url.pathname === '/api/channels') return this.send(response, 200, this.channels(kind));
     if (request.method === 'GET' && url.pathname === '/api/me') return this.send(response, 200, this.me(device));
     if (request.method === 'POST' && url.pathname === '/api/chat') {
+      // Every chat request writes to a chat (a message, an answer, a stop, a table's step): not from a watch-only phone.
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: WATCH_ONLY }); }
       // Each request may hold up to CHAT_BODY in memory until it is answered: a device gets CHAT_AT_ONCE at a time, and
       // one more is drained unread (not buffered) and refused.
       if ((this.chatting.get(device.id) ?? 0) < CHAT_AT_ONCE) return this.counted(this.chatting, device.id, () => this.chatRequest(request, response, device, kind));
@@ -1025,9 +1029,12 @@ export class RemoteServer {
       return;
     }
     if (request.method === 'POST' && url.pathname === '/api/input') {
+      // A watch-only phone (no Can start and stop agents) types nothing, presses no key and answers no approval (owner's decision, 2026-12-13).
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: WATCH_ONLY }); }
       const parsed = inputSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid input.' });
       // The phone may have been removed while its request body was arriving.
-      if (!this.devices().some((item) => item.id === device.id)) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+      const now = this.devices().find((item) => item.id === device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: WATCH_ONLY });
       // Allow or Deny tapped on a request that was answered meanwhile (on the computer, another phone) would answer whatever
       // the CLI shows now: refused, so the phone says so and shows the channel as it is.
       if (parsed.data.attention !== undefined && !this.stillWaiting(parsed.data.sessionId, parsed.data.runId, parsed.data.attention)) return this.send(response, 409, { error: ANSWERED, answered: true });

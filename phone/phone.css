@@ -225,7 +225,7 @@ footer { padding: 0 16px 16px; text-align: center; }
 /* The channel's tools, then every key in view: rows whose keys share the width, rather than one row that scrolls sideways.
    A key is a 44 px target both ways (section 6); the rows are short enough that a 320 px phone still fits each. */
 .tools, .keys > div { display: flex; gap: 4px; }
-.tools[hidden], .keys[hidden] { display: none; }
+.tools[hidden], .keys[hidden], .compose[hidden], .keys button[hidden] { display: none; }
 .keys .more { flex-basis: auto; padding: 0 10px; }
 .computer-size { margin: 0; font-size: 13px; }
 /* While no computer answers, the last screen stays, dimmed, and typing waits. */

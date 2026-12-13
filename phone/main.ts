@@ -18,8 +18,8 @@ import { addChannel, changeChannel, channelSettings, chat, control, meOn, whoAmI
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
-import { PHONE_ACCESS_PLACE } from '../shared/settings-index';
-import { channelState, waitingAnswer, stateTone, STATE_WORD, taskFlag } from './state';
+import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
+import { channelState, waitingAnswer, stateTone, STATE_WORD, taskFlag, watchesOnly } from './state';
 import { dictationSupported, startDictation, withSpoken } from '../src/runtime/dictation';
 
 /** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
@@ -127,6 +127,8 @@ function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory', bot: 
 }
 /** The chat shown, as it was when it was drawn: it is drawn again when that chat starts, stops or restarts. */
 let shownChat: string | null = null;
+/** What a shown chat is drawn for: its run, whether it runs, and whether this phone may only watch (a change draws it again). */
+const chatKey = (channel: RemoteChannel) => `${channel.sessionId}:${channel.runId}:${channel.running}:${watchesOnly(me)}`;
 
 /** The card's state class: Working and Ready both draw the running edge in the engine's colour (phone.css). */
 const state = (channel: RemoteChannel) => { const now = channelState(channel); return now === 'working' || now === 'ready' ? `running ${now}` : now; };
@@ -231,7 +233,7 @@ function listen(sessionId: string | null) {
     if (value && !target.id) void collectKeys().catch(() => {});
     // What the phone may do (start, stop, + Channel) is asked at every connection: before 2026-12-06 only while unknown
     // (1.31.4), so it stayed the first computer's after a failover, or as it was before a setting changed while away.
-    if (value) void meOn(target).then((found) => { if (!found || JSON.stringify(found) === JSON.stringify(me)) return; me = found; if (!current) renderList(); else renderChannel(); }).catch(() => {});
+    if (value) void meOn(target).then((found) => { if (!found || JSON.stringify(found) === JSON.stringify(me)) return; me = found; if (!current) renderList(); else showChannel(current); }).catch(() => {});
   }, () => showPair('This phone was removed on the computer. Pair it again to continue.'));
 }
 
@@ -726,11 +728,11 @@ function showChannel(sessionId: string) {
   // A Gemini chat too (one that leads a Round Table, from 1.39), and a custom agent's ACP chat (phase 2); only Claude Code
   // and Codex chats open a table from here.
   if (channel?.chat && channel.engine !== 'shell') {
-    holding = false; shownChat = `${channel.sessionId}:${channel.runId}:${channel.running}`;
+    holding = false; shownChat = chatKey(channel);
     const container = h('main', { className: 'chat-host' });
     // Where Start, Stop and Restart say why they failed: a chat has no send-error line of its own here.
     frame(header(showList, h('span', { className: 'title', id: 'channel-title' }), switcherButton(), controlsBox(channel)), offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
-    unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
+    unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
       follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}) });
     renderChannel(); listen(sessionId);
@@ -739,6 +741,7 @@ function showChannel(sessionId: string) {
   const title = h('span', { className: 'title', id: 'channel-title' });
   const waiting = h('div', { id: 'waiting', className: 'banner waiting', hidden: true, aria: { role: 'status' } });
   const stopped = h('p', { id: 'stopped', className: 'banner neutral', hidden: true, aria: { role: 'status' } });
+  const watchNote = h('p', { id: 'watch-only', className: 'banner neutral', hidden: true, aria: { role: 'note' } }, WATCH_ONLY);
   const output = h('div', { id: 'output', className: 'terminal', aria: { label: 'Channel output' } });
   const problem = h('p', { id: 'send-error', className: 'error', aria: { role: 'alert' } });
   const sendingLine = h('p', { id: 'sending', className: 'dim sending', hidden: true, aria: { role: 'status' } }, 'Sending…');
@@ -768,7 +771,7 @@ function showChannel(sessionId: string) {
   // Touching anything in the channel (the screen, the keys, the message box) is using it.
   const selected = h('div', { className: 'select-bar', hidden: true, aria: { role: 'toolbar', label: 'Selected text' } });
   const computerSize = h('p', { id: 'computer-size', className: 'dim computer-size', hidden: true, aria: { role: 'status' } }, 'Shown at the computer’s size, where it was last used. Touch the screen to bring it to this phone.');
-  frame(header(showList, title, switcherButton(), ...(channel ? [controlsBox(channel)] : [])), h('main', { className: 'channel-view', id: 'channel-view', onpointerdown: useChannel }, offlineNote(), waiting, stopped, computerSize, output, selected, problem, sendingLine, extra, tools, keys, form));
+  frame(header(showList, title, switcherButton(), ...(channel ? [controlsBox(channel)] : [])), h('main', { className: 'channel-view', id: 'channel-view', onpointerdown: useChannel }, offlineNote(), waiting, stopped, watchNote, computerSize, output, selected, problem, sendingLine, extra, tools, keys, form));
   // Always readable by VoiceOver or TalkBack: a phone shows one terminal at a time, so the accessibility tree costs little (audit P1).
   terminal = new xtermModule!.Terminal({ cols: channel?.cols ?? 80, rows: channel?.rows ?? 24, fontFamily: TERMINAL_FONT, fontSize: textSize, lineHeight: 1.2, scrollback: 3000, screenReaderMode: true, cursorBlink: false, allowProposedApi: true,
     theme: { ...TERMINAL_THEME, cursor: channel ? ENGINE_CURSOR[channel.engine] : TERMINAL_THEME.cursor } });
@@ -984,6 +987,9 @@ function renderStopped(channel: RemoteChannel) {
   line.textContent = channel.running ? '' : mine ? 'Not running. Start it with Start at the top to type into it.' : `Not running. Start it in Trace on the computer. To start it from this phone, turn on Can start and stop agents for it in ${PHONE_ACCESS_PLACE}.`;
   view.classList.toggle('not-running', !channel.running);
   for (const control of view.querySelectorAll<HTMLButtonElement | HTMLInputElement>('.keys button, .compose input, .compose button')) control.disabled = !channel.running;
+  // A watch-only phone gets no keys and no message box, only the line saying how to allow it (More keeps Copy and the text size).
+  const watching = watchesOnly(me); const note = document.getElementById('watch-only'); if (note) note.hidden = !watching;
+  for (const control of view.querySelectorAll<HTMLElement>('.keys button:not(.more), .compose')) control.hidden = watching;
 }
 
 /**
@@ -1046,7 +1052,7 @@ function onEvent(event: StreamEvent) {
     const shown = channels.find((item) => item.sessionId === current);
     // Drawn again when the chat starts, stops or restarts, and when the channel turns out to be a chat (or not) after it
     // was opened as the other kind: opened from an alert before the list arrived, it was drawn as a terminal and stayed one.
-    const wanted = shown?.chat && shown.engine !== 'shell' ? `${shown.sessionId}:${shown.runId}:${shown.running}` : null;
+    const wanted = shown?.chat && shown.engine !== 'shell' ? chatKey(shown) : null;
     if (shown && wanted !== shownChat) showChannel(shown.sessionId);
     // The list that arrives after an alert was tapped (on connecting, or just after) decides whether its channel opens.
     if (opening) { const id = opening; opening = null; if (channels.some((item) => item.sessionId === id)) showChannel(id); }

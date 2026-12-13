@@ -52,3 +52,9 @@ export function waitingAnswer(channel: Pick<RemoteChannel, 'attention' | 'runId'
   if (!phone?.canRun || (channel.computer && channel.computer.id !== phone.computer) || channel.chat || channel.waitingFor !== 'permission') return 'words';
   return approvalKeys(channel.engine, channel.waitingFor) ? 'buttons' : 'keys';
 }
+/**
+ * Whether this phone may only watch (it lacks Can start and stop agents): it then gets no keys, no message box and no
+ * Allow or Deny, only a line saying so (WATCH_ONLY), and the computer refuses its input anyway. Unknown (`null`, before
+ * the computer said) is not taken for watch-only, so the controls do not blink away as the app opens.
+ */
+export const watchesOnly = (phone: { canRun?: boolean } | null) => phone !== null && phone.canRun !== true;

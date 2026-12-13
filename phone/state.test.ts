@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { channelState, resetText, STATE_WORD, stateTone, taskFlag, waitingAnswer } from './state';
+import { channelState, resetText, STATE_WORD, stateTone, taskFlag, waitingAnswer, watchesOnly } from './state';
 import { approvalKeys } from '../shared/terminal-approval';
 import { sessionTopic } from '../shared/channel-name';
-import { PHONE_ACCESS_PLACE, OTHER_COMPUTERS_PLACE, SETTINGS_SECTIONS } from '../shared/settings-index';
+import { PHONE_ACCESS_PLACE, OTHER_COMPUTERS_PLACE, SETTINGS_SECTIONS, settingsPlace, WATCH_ONLY } from '../shared/settings-index';
 
 const channel = (more: Partial<Parameters<typeof channelState>[0]> = {}) => ({ attention: null, running: true, engine: 'claude' as const, ...more });
 
@@ -92,5 +92,18 @@ describe('where the phone sends a person in the computer’s Settings', () => {
   it('names the section the computer has, from one place', () => {
     const section = SETTINGS_SECTIONS.find((item) => item.id === 'devices')!.title;
     expect(PHONE_ACCESS_PLACE).toBe(`Settings → ${section} → Phone access`); expect(OTHER_COMPUTERS_PLACE).toBe(`Settings → ${section} → Other computers`);
+  });
+});
+
+describe('a watch-only phone', () => {
+  it('is one the computer said lacks Can start and stop agents; one not yet told is not taken for it', () => {
+    expect(watchesOnly({ canRun: false })).toBe(true); expect(watchesOnly({})).toBe(true);
+    expect(watchesOnly({ canRun: true })).toBe(false); expect(watchesOnly(null)).toBe(false);
+  });
+  it('gets no Allow or Deny on any approval, only the words', () => {
+    expect(waitingAnswer({ attention: 'Claude needs your permission to use Bash', runId: 'r', engine: 'claude', waitingFor: 'permission' }, { canRun: false, computer: 'here' })).toBe('words');
+  });
+  it('is told where to allow it, in the settings place the computer names', () => {
+    expect(WATCH_ONLY).toBe(`This phone can watch only. Allow it to start and stop agents in ${settingsPlace('devices')} on the computer.`);
   });
 });
