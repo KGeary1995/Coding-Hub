@@ -70,7 +70,7 @@ const thread = (page) => page.locator('.chat-view.at-table .chat-thread').last()
     if (!/Your turn/i.test(status)) failed = 'The table did not finish in time.'; else if (codexLead ? !/Codex\s*·\s*Driver/.test(text) || !/Gemini\s*·\s*Review/.test(text) : geminiLead ? !/Gemini\s*·\s*Driver/.test(text) || !/Claude Code\s*·\s*Review/.test(text) : !/Gemini\s*·\s*Review/.test(text)) failed = codexLead ? 'No replies labelled as Codex driving and Gemini reviewing.' : geminiLead ? 'No replies labelled as Gemini driving and Claude Code reviewing.' : 'No reply labelled as the Gemini CLI seat.';
     if (!failed && process.argv.includes('--hierarchy')) {
       // 2. A hierarchy: Claude Code (Haiku) builds and plans, Gemini CLI challenges the plan and reviews the work.
-      await page.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await page.waitForTimeout(8000);
+      await page.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await page.getByRole('button', { name: 'Close table', exact: true }).click(); await page.waitForTimeout(8000);
       await startTable(page, 'Round Table (hierarchy)', async (panel) => {
         await panel.getByLabel('Seat 1 model', { exact: true }).selectOption('claude-haiku-5-5'); await panel.getByLabel('Seat 2 model', { exact: true }).selectOption('claude-haiku-5-5');
         // --gemini-planner: Gemini plans and gives the final review (seat 2), Claude Code (Haiku) challenges and reviews.

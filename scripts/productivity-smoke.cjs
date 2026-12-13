@@ -124,13 +124,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await acpTile.getByRole('button',{name:'Round Table: add agents',exact:true}).click();const acpSetup=page.locator('dialog.table-setup');await acpSetup.waitFor();
     await acpSetup.getByLabel('Seat 2 agent',{exact:true}).selectOption('custom:fixture-acp');assert.equal(await acpSetup.getByLabel('Seat 2 name',{exact:true}).getAttribute('placeholder'),'Fixture ACP 2');
     await acpSetup.getByRole('button',{name:'Start Round Table',exact:true}).click();await acpSetup.waitFor({state:'detached',timeout:60000});
-    await acpTile.locator('.table-roles').filter({hasText:'Fixture ACP drives · Fixture ACP 2 reviews'}).waitFor({state:'attached',timeout:60000});
+    await acpTile.locator('.table-roles').filter({hasText:'Fixture ACP edits files · Fixture ACP 2 reviews'}).waitFor({state:'attached',timeout:60000});
     const tableBox=acpTile.getByRole('textbox',{name:'Message to the Round Table',exact:true});await tableBox.fill('Hello table');await tableBox.press('Enter');
     // Both answer read-only while they discuss, agree, and the driver then carries it out in its edits mode.
     await acpTile.locator('.chat-message.assistant').filter({has:page.locator('.chat-author',{hasText:'Fixture ACP 2'})}).filter({hasText:'ACP read-only fx-small got'}).first().waitFor({timeout:60000});
     await acpTile.locator('.table-status').filter({hasText:'They agree. Your turn'}).waitFor({state:'attached',timeout:60000});
     assert.ok((await acpTile.locator('.chat-message.assistant').allTextContents()).some((text)=>/ACP edits fx-small got: .*carry out/i.test(text)),'the driver carried it out in its edits mode');
-    await acpTile.getByRole('button',{name:'Close the Round Table',exact:true}).click();
+    await acpTile.getByRole('button',{name:'Close the Round Table',exact:true}).click(); await acpTile.getByRole('button', { name: 'Close table', exact: true }).click();
     await acpTile.locator('.table-bar').waitFor({state:'detached',timeout:30000});
     await (await tileControl(acpTile,'Stop')).click();await page.waitForFunction((id)=>!document.querySelector(`.session-tile[data-session="${id}"][data-status="running"]`),acpSession);
     await (await tileControl(acpTile,'Close channel 3')).click();await acpTile.waitFor({state:'detached'});

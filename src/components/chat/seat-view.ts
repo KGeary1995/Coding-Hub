@@ -20,6 +20,8 @@ export interface SeatView {
   colour: SeatColour;
   /** What its messages say beside its name: 'driver' or 'reviewer' (discussion), or what it does (hierarchy). */
   role?: string;
+  /** A second (fourth …) seat of the same colour: drawn in a lighter shade of it, so two Codex seats can be told apart (withShades). */
+  shade?: boolean;
 }
 /** What a caller that knows models names a legacy hierarchy's builder and planner (a table before 1.26 has no seat names). */
 export interface LegacyNames { builder?: string; planner?: string; builderWorking?: string; plannerWorking?: string; plannerColour?: SeatColour }
@@ -34,8 +36,14 @@ function dutyRole(seat: { engine: SeatEngine; duties: SeatDuty[] }, name: string
   return seat.duties.length === 1 && defaultSeatName(seat, 'hierarchy') === name ? undefined : dutyText(seat.duties);
 }
 
-/** The seats of an open table, the lead first. */
-export function seatViews(table: RoundTableState, leadEngine: SeatEngine, legacy: LegacyNames = {}, leadId = ''): SeatView[] {
+/** Marks every other seat of a colour already used at the table (the second Codex, say) for the lighter shade. */
+export function withShades<T extends { colour: SeatColour }>(views: T[]): (T & { shade?: boolean })[] {
+  const seen = new Map<SeatColour, number>();
+  return views.map((view) => { const count = seen.get(view.colour) ?? 0; seen.set(view.colour, count + 1); return count % 2 === 1 ? { ...view, shade: true } : view; });
+}
+/** The seats of an open table, the lead first, each other seat of a colour in its lighter shade. */
+export function seatViews(table: RoundTableState, leadEngine: SeatEngine, legacy: LegacyNames = {}, leadId = ''): SeatView[] { return withShades(seatViewsOf(table, leadEngine, legacy, leadId)); }
+function seatViewsOf(table: RoundTableState, leadEngine: SeatEngine, legacy: LegacyNames = {}, leadId = ''): SeatView[] {
   const hierarchy = table.kind === 'hierarchy';
   if (table.seats?.length) {
     const kind = hierarchy ? 'hierarchy' as const : 'discussion' as const; const names = seatNames(table.seats, kind);

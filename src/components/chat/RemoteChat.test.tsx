@@ -54,8 +54,8 @@ describe('a Round Table with several seats on the phone and other computers', ()
     };
     const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} follow={() => () => {}} />);
     expect(html.indexOf('I will edit.')).toBeLessThan(html.indexOf('Looks fine.')); expect(html.indexOf('Looks fine.')).toBeLessThan(html.indexOf('Missing a test.'));
-    expect(html).toContain('Claude Code · Driver'); expect(html).toContain('Codex · Review'); expect(html).toContain('Tester · Review'); expect(html).toContain('Codex 2 wants to use Bash'); expect(html).not.toContain('Trace prompt');
-    expect(html).toMatch(/Codex and Tester: [A-Z][a-z-]+…/); expect(html).toContain('Stop all agents'); expect(html).toContain('Stop all'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('>Seats<');
+    expect(html).toContain('Claude Code · Edits files'); expect(html).toContain('Codex · Reviews'); expect(html).toContain('Tester · Reviews'); expect(html).toContain('Codex 2 wants to use Bash'); expect(html).not.toContain('Trace prompt');
+    expect(html).toContain('Codex 2: waiting for your answer'); expect(html).not.toContain('aria-label="Stop all agents"'); expect(html).toContain('Stop all'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('>Seats<');
     expect(html).toContain('placeholder="Message all 4 agents, or start with @name for one"');
   });
   it('shows a suggested reply above the empty box on its own chat, and none at a Round Table (1.60)', () => {

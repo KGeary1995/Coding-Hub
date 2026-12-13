@@ -170,7 +170,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   // is not drawn (its settings are open), so an idle tile never shows two (1.72).
   const welcome = session.status === 'idle' && !session.runId && !controlsOpen;
   const action = state === 'idle' ? welcome ? null : <button className="tr-action start" aria-label="Start channel" title="Start channel (Enter on the tile)" onClick={start}><Play size={12} aria-hidden="true" />Start<kbd aria-hidden="true">⏎</kbd></button>
-    : state === 'waiting' ? <button className="tr-action waiting" aria-label="Answer in terminal" title="Go to this channel's terminal to answer the CLI" onClick={() => focusTerminal(session.id)}>Answer</button>
+    : state === 'waiting' ? <button className="tr-action waiting" aria-label={chat ? 'Answer in the chat' : 'Answer in terminal'} title={chat ? 'Go to the request waiting in this chat' : "Go to this channel's terminal to answer the CLI"} onClick={() => focusTerminal(session.id)}>Answer</button>
     : state === 'failed' ? <><button className="tr-action retry" onClick={start}>Retry</button><button className="tr-action ghost" onClick={openLog}>Open log</button></>
     : handing ? <button className="tr-action limit" title={handoffTitle} onClick={() => setView('memory')}>{HANDOFF_LABEL[shown]}</button>
     : state === 'finished' && !shell ? <button className="tr-action ghost" onClick={() => { useWorkspaceStore.setState({ reviewSessionId: session.id }); setView('diff'); }}>Review changes<kbd aria-hidden="true">G C</kbd></button>

@@ -79,6 +79,8 @@
 /* Its state in the state's colour: running is active (the accent), done finished, failed failed. */
 .chat-tool-state { flex: none; color: var(--tr-success); font: 500 12px/16px var(--tr-font-ui); }
 .chat-tool.running .chat-tool-state { color: var(--tr-accent); }
+/* The person's answer to the request this call asked (requestLinks): said on the call, not on a second card (1.72). */
+.chat-tool-decided { flex: none; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); }
 .chat-tool.error { border-color: color-mix(in srgb, var(--tr-danger) 40%, transparent); }
 .chat-tool.error .chat-tool-state { color: var(--tr-danger); }
 .chat-tool pre { margin: 0; padding: 8px 12px; max-height: 280px; overflow: auto; border-top: 1px solid var(--tr-line-faint); font: 400 12px/18px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -121,6 +123,17 @@
 .chat-idle-compact { align-items: center; }
 .chat-idle-compact p { margin: 0; flex: 1; font: 400 12px/16px var(--tr-font-ui); }
 .chat-working { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); }
+/* A request waits for the person: the line says so in the waiting colour, with no working dots (1.72). */
+.chat-working.waiting { color: var(--tr-st-waiting); }
+/* A table reply's closing step word (PLAN READY, NO FINDINGS …) as a small chip, not a line of capitals (protocol-marker.ts). */
+.chat-marker { margin: 0; }
+.chat-marker span { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--tr-r-chip); background: var(--tr-well); color: var(--tr-fg-muted); font: 500 12px/16px var(--tr-font-ui); }
+[data-contrast="high"] .chat-marker span { border: 1px solid var(--tr-line-strong); color: var(--tr-fg); }
+/* A hierarchy's plan waiting for the person: Approve plan at the end of the thread, under the plan it approves. */
+.chain-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); }
+/* Send again, under a reply that ended in an error. */
+.chat-retry { display: flex; justify-content: center; margin-top: -8px; }
+.chat-retry .quiet-button { gap: 4px; }
 .chat-dots { display: inline-flex; gap: 4px; }
 .chat-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--tr-accent); animation: chat-pulse 1.2s infinite; }
 .chat-dots i:nth-child(2) { animation-delay: .2s; }
@@ -178,12 +191,20 @@
 /* Full access asks once more, above the message box. */
 .chat-confirm { margin-bottom: 8px; }
 .chat-confirm p { margin: 0 0 8px; }
-.chat-permissions { flex-shrink: 0; height: 40px; max-width: 132px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg-muted); font: 500 13px/16px var(--tr-font-ui); }
+/* The level with its mark (ShieldCheck), so it reads as permissions; the mark stands over the select's left padding. */
+.chat-permissions-wrap { position: relative; flex-shrink: 0; display: inline-flex; color: var(--tr-fg-dim); }
+.chat-permissions-wrap > svg { position: absolute; left: 12px; top: 13px; pointer-events: none; }
+.chat-permissions-wrap.full > svg { color: var(--tr-st-limit); }
+.chat-permissions { flex-shrink: 0; height: 40px; max-width: 152px; padding: 0 12px 0 32px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg-muted); font: 500 13px/16px var(--tr-font-ui); }
 .chat-permissions.edits, .chat-permissions.auto { color: var(--tr-fg); }
 .chat-permissions.full { color: var(--tr-st-limit); border-color: var(--tr-st-limit); }
 /* In a tile of 420 px or less (columns) the message box and Send take a row of their own under the other buttons
    (48 px is Send and its gap). Beside them the level was cut to "Allow e" and, under 300 px, the hint to four letters. */
-@container (max-width: 420px) { .chat-input-row:has(> .chat-permissions) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions) textarea { flex-basis: calc(100% - 48px); } }
+/* In a tile of 420 px or less the level shows only its mark (40 px, the level is its tooltip and name), so the box and Send
+   keep one row: wrapped under the buttons (before 1.72) they took two rows and a chat in a small grid kept 40 px of its
+   conversation. Under 300 px they still wrap. */
+@container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
+@container (max-width: 300px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) textarea { flex-basis: calc(100% - 48px); } }
 .chat-input-row textarea { flex: 1; min-height: 40px; resize: none; padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-strong); font: 400 14px/22px var(--tr-font-ui); }
 .chat-input-row textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 /* A long hint stays on one line in a narrow tile: wrapped, it made the empty box grow and show a scroll bar. */
@@ -198,6 +219,9 @@
 .chat-icon.listening { border-color: var(--tr-danger); color: var(--tr-danger); }
 .chat-icon.stop, .chat-icon.stop:hover:not(:disabled) { border-color: var(--tr-danger); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
 .chat-icon:disabled { opacity: .45; }
+/* A word beside an icon button's mark where the tile has room ("Add agents"); in a narrower tile the mark alone, its name and tooltip saying it. */
+.chat-icon-label { display: none; }
+@container (min-width: 760px) { .chat-icon:has(> .chat-icon-label) { width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; } .chat-icon-label { display: inline; font: 500 13px/16px var(--tr-font-ui); } }
 @keyframes chat-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .chat-dots i, .chat-streaming .chat-markdown > :last-child::after { animation: none; } :is(.chat-chevron, .chain-fold-toggle svg) { transition: none; } }
 /* A terminal channel's whole conversation (TranscriptView), shown in place of its terminal. */
@@ -211,6 +235,12 @@
 .seat-gemini { --tone: var(--tr-ch-gemini); }
 .seat-custom { --tone: var(--tr-ch-custom); }
 .seat-planner { --tone: var(--tr-ch-planner); }
+/* A second seat of the same colour (withShades in seat-view.ts): a lighter shade of it, so two Codex seats are told apart. */
+:is(.seat-claude, .table-claude).shade { --tone: color-mix(in srgb, var(--tr-ch-claude) 55%, var(--tr-fg-strong)); }
+:is(.seat-codex, .table-codex).shade { --tone: color-mix(in srgb, var(--tr-ch-codex) 55%, var(--tr-fg-strong)); }
+:is(.seat-gemini, .table-gemini).shade { --tone: color-mix(in srgb, var(--tr-ch-gemini) 55%, var(--tr-fg-strong)); }
+:is(.seat-custom, .table-custom).shade { --tone: color-mix(in srgb, var(--tr-ch-custom) 55%, var(--tr-fg-strong)); }
+:is(.seat-planner, .table-planner).shade { --tone: color-mix(in srgb, var(--tr-ch-planner) 55%, var(--tr-fg-strong)); }
 /* With its lists open (challenges, findings) the bar scrolls in itself past 60% of the chat, so the thread keeps its room in a small tile. */
 .table-bar { max-height: 60%; overflow-y: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; border-bottom: 1px solid var(--tr-line-faint); background: var(--tr-surface); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); }
 .table-bar strong { color: var(--tr-fg-strong); font-weight: 600; }
@@ -249,9 +279,18 @@
 .seat-text-codex { color: var(--tr-ch-codex); }
 .seat-text-gemini { color: var(--tr-ch-gemini); }
 .seat-text-custom { color: var(--tr-ch-custom); }
+.seat-text-claude.shade { color: color-mix(in srgb, var(--tr-ch-claude) 55%, var(--tr-fg-strong)); }
+.seat-text-codex.shade { color: color-mix(in srgb, var(--tr-ch-codex) 55%, var(--tr-fg-strong)); }
+.seat-text-gemini.shade { color: color-mix(in srgb, var(--tr-ch-gemini) 55%, var(--tr-fg-strong)); }
+.seat-text-custom.shade { color: color-mix(in srgb, var(--tr-ch-custom) 55%, var(--tr-fg-strong)); }
+.seat-text-planner.shade { color: color-mix(in srgb, var(--tr-ch-planner) 55%, var(--tr-fg-strong)); }
 .table-rounds { display: inline-flex; align-items: center; gap: 8px; color: var(--tr-fg-muted); font: 500 12px/16px var(--tr-font-ui); }
 .table-rounds select { height: 24px; min-height: 24px; padding: 0 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-small); background-color: var(--tr-well); color: var(--tr-fg); font: 500 12px/16px var(--tr-font-ui); font-variant-numeric: tabular-nums; }
 .table-status { margin-left: auto; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); }
+/* A discussion's status leads its bar, in the strong colour: "Your turn", "Round 1 of 2" is what the bar is for (1.72). */
+.table-lead > .table-status { margin-left: 0; color: var(--tr-fg-strong); font: 600 13px/20px var(--tr-font-ui); }
+/* Its token counts are the first group's tooltip and are read out, never drawn: the bar held 13 items. */
+.table-lead > .table-tokens { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .table-waiting { color: var(--tr-fg-muted); font: 400 12px/20px var(--tr-font-ui); }
 .table-seated { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--tr-line-faint); background: var(--tr-surface); color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); }
 /* A message's author: a small avatar and the name in the seat's colour. The words below line up with the name. */
@@ -285,23 +324,28 @@
 .table-findings .finding-verified, .table-findings .finding-verified :is(strong, small) { color: var(--tr-fg-faint); }
 .table-findings code { font-size: 11px; }
 /* A hierarchy Round Table: its steps (the current one is active, in the accent), and its seats' models. */
-.chain-steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; font: 500 12px/16px var(--tr-font-ui); }
-.chain-steps li { height: 20px; display: inline-flex; align-items: center; padding: 0 8px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-chip); color: var(--tr-fg-dim); }
+/* A stepper, not pills that look pressable (1.72): words joined by chevrons; the current step in the strong colour on an
+   accent underline, as a chosen tab is; the steps done in the body colour, the rest dim. */
+.chain-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; padding: 0; list-style: none; font: 500 12px/16px var(--tr-font-ui); }
+.chain-steps li { height: 20px; display: inline-flex; align-items: center; gap: 4px; color: var(--tr-fg-dim); }
+.chain-steps li + li::before { content: "›"; color: var(--tr-fg-faint); font-weight: 400; }
 .chain-steps li.past { color: var(--tr-fg-muted); }
-.chain-steps li.current { border-color: var(--tr-accent-line); background: var(--tr-accent-soft); color: var(--tr-fg-strong); font-weight: 600; }
+.chain-steps li.current { color: var(--tr-fg-strong); font-weight: 600; text-decoration: underline 2px var(--tr-accent); text-underline-offset: 4px; }
 /* Folded in a tile too short for it (ChainFold): one line of the dots, what is running and who sits at each level, the
    step's buttons and Close; the chevron opens the rest under the title. A message that waits to go stays in view on a
    line of its own under them: the summary does not name it, and Send now and Drop it are the person's to press. */
 .chain-fold { display: none; }
-.chain-bar.folded { padding-top: 4px; padding-bottom: 4px; }
-.chain-bar.folded > .chain-fold { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 0; }
+.table-bar.folded { padding-top: 4px; padding-bottom: 4px; }
+.table-bar.folded > .chain-fold { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 0; }
 /* What waits stays in view folded: a message to send, and tasks queued from Tasks (hidden before 1.31.1). */
-.chain-bar.folded:not(.open) > :not(.chain-fold, .chain-act, .table-seats, .table-waiting) { display: none; }
-.chain-bar.folded:not(.open) > .table-waiting { flex-basis: 100%; }
-.chain-bar.folded > .table-seats { order: -2; }
-.chain-bar.folded > strong { order: -1; }
-.chain-bar.open > .chain-fold { flex: none; }
-.chain-bar.open .chain-summary { display: none; }
+/* A discussion's bar folds too (1.72): there Stop and Close stand in a group, which stays with only them in it. */
+.table-bar.folded:not(.open) > :not(.chain-fold, .chain-act, .table-seats, .table-waiting, :has(.chain-act)) { display: none; }
+.table-bar.folded:not(.open) > :has(.chain-act) > :not(.chain-act) { display: none; }
+.table-bar.folded:not(.open) > .table-waiting { flex-basis: 100%; }
+.table-bar.folded > .table-seats { order: -2; }
+.table-bar.folded > strong { order: -1; }
+.table-bar.open > .chain-fold { flex: none; }
+.table-bar.open .chain-summary { display: none; }
 .chain-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-muted); font: 400 12px/16px var(--tr-font-ui); }
 .chain-summary b { font-weight: 600; }
 /* The plan waits for the person: its challenges in the waiting colour, as Approve plan is. */
@@ -309,16 +353,31 @@
 .chain-summary .chain-fold-findings { color: var(--tr-warning); }
 .seat-text-planner { color: var(--tr-ch-planner); }
 .chain-fold-toggle svg { transition: transform var(--tr-d-fast) var(--tr-ease); }
-.chain-bar.open .chain-fold-toggle svg { transform: rotate(180deg); }
+.table-bar.open .chain-fold-toggle svg { transform: rotate(180deg); }
 .chain-bar > :is(.chain-challenges, .table-waiting, .chain-seats, .table-findings) { order: 2; }
+/* Close keeps to the bar's right edge, also when it wraps alone (1.72: it stood mid-tile on a line of its own). */
+.chain-bar > .chain-close { margin-left: auto; }
+/* Close asks first (CloseTable); the phone has no ui.css, so the question and its buttons are drawn here too. */
+.table-close-ask .confirm-step { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.table-close-ask .confirm-step-question { min-width: 0; color: var(--tr-fg-strong); font: 500 12px/16px var(--tr-font-ui); }
+/* A bar's "?": its words open under it in the bar (the bar scrolls in itself, so a floating note would be cut off). */
+.table-bar .ui-help { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--tr-line-control); border-radius: 50%; background: none; color: var(--tr-fg-dim); font: 600 11px/1 var(--tr-font-ui); cursor: help; }
+.table-bar .ui-help:empty::before { content: "?"; }
+.table-bar .ui-help-wrap:has(.ui-help-note) { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.table-bar .ui-help-note { position: static; transform: none; width: auto; max-width: 72ch; padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); box-shadow: none; color: var(--tr-fg); font: 400 12px/18px var(--tr-font-ui); }
 /* Who sits at a hierarchy table and what each is doing now. */
 .chain-seats { display: flex; flex-wrap: wrap; gap: 4px 16px; width: 100%; margin: 0; padding: 0; list-style: none; font: 400 12px/20px var(--tr-font-ui); color: var(--tr-fg-dim); font-variant-numeric: tabular-nums; }
 .chain-seats li { display: flex; align-items: center; gap: 8px; }
 .chain-seats strong { font-weight: 600; color: var(--tone, var(--tr-fg)); }
+.chain-seats .seat-claude.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-claude) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-claude + strong { --tone: var(--tr-ch-claude); }
+.chain-seats .seat-codex.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-codex) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-codex + strong { --tone: var(--tr-ch-codex); }
+.chain-seats .seat-gemini.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-gemini) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-gemini + strong { --tone: var(--tr-ch-gemini); }
+.chain-seats .seat-custom.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-custom) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-custom + strong { --tone: var(--tr-ch-custom); }
+.chain-seats .seat-planner.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-planner) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-planner + strong { --tone: var(--tr-ch-planner); }
 .chain-seats .working { color: var(--tr-fg-strong); }
 /* Codex's challenges to the plan, with the planner's answers. */
@@ -354,6 +413,10 @@
 .table-setup-seats textarea { min-height: 64px; }
 .table-setup-seats .ui-hint.error-message { margin-top: -4px; }
 .table-setup-duties { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+/* A seat's instructions, folded unless they hold words. */
+.table-setup-more { align-self: stretch; }
+.table-setup-more summary { width: max-content; cursor: pointer; color: var(--tr-fg-muted); font: 500 12px/20px var(--tr-font-ui); }
+.table-setup-more[open] summary { margin-bottom: 4px; }
 .table-setup-add { align-items: center; }
 .table-setup-rounds { max-width: 360px; }
 .table-setup-rounds select { align-self: flex-start; min-width: 80px; }

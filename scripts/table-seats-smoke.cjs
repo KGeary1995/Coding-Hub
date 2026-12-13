@@ -48,8 +48,11 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
   const discussionTile = () => page.locator('.session-tile').filter({ has: page.locator('.table-bar:not(.chain-bar)') });
   const hierarchyTile = () => page.locator('.session-tile').filter({ has: page.locator('.chain-bar') });
   const roles = (tile) => tile.locator('.table-bar:not(.chain-bar) .table-roles');
-  const idle = (tile) => tile.locator('.table-bar:not(.chain-bar) .table-status').filter({ hasText: 'Your turn' }).waitFor({ timeout: 60000 });
-  const openSeats = async (tile) => { const button = tile.locator('.table-bar:not(.chain-bar)').getByRole('button', { name: 'Seats', exact: true }); await until(() => button.isEnabled(), 'Seats can be pressed', 30000); await button.click(); const panel = page.locator('dialog.table-setup'); await panel.waitFor(); return panel; };
+  // A discussion bar folds in a short tile too (1.72), its status then in the summary: either says Your turn.
+  const idle = (tile) => tile.locator('.table-bar:not(.chain-bar)').locator('.table-status, .chain-summary').filter({ hasText: 'Your turn' }).first().waitFor({ state: 'attached', timeout: 60000 });
+  /** Opens a folded discussion bar, so its controls (Seats, who edits, Show) can be pressed. */
+  const unfold = async (tile) => { const bar = tile.locator('.table-bar:not(.chain-bar)'); if (/folded/.test(await bar.getAttribute('class')) && !/open/.test(await bar.getAttribute('class'))) await bar.getByRole('button', { name: 'Round Table controls', exact: true }).click(); };
+  const openSeats = async (tile) => { await unfold(tile); const button = tile.locator('.table-bar:not(.chain-bar)').getByRole('button', { name: 'Seats', exact: true }); await until(() => button.isEnabled(), 'Seats can be pressed', 30000); await button.click(); const panel = page.locator('dialog.table-setup'); await panel.waitFor(); return panel; };
   const apply = async (panel) => { await panel.getByRole('button', { name: 'Apply', exact: true }).click(); await panel.waitFor({ state: 'detached', timeout: 60000 }); };
   const seatNamed = async (name) => (await received()).find((entry) => entry.type === 'recv' && entry.text.includes(`The others call you ${name}.`));
 
@@ -64,13 +67,13 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await startTable(page, 'Round Table', async (panel) => {
       assert.equal(await panel.getByRole('heading', { name: 'New Round Table' }).count(), 1);
       await panel.getByRole('button', { name: 'Add seat', exact: true }).click();
-      await panel.getByLabel('Seat 3 agent', { exact: true }).selectOption('codex'); await panel.getByLabel('Seat 3 name', { exact: true }).fill('Tests'); await panel.getByLabel('Seat 3 instructions', { exact: true }).fill(INSTRUCTIONS);
+      await panel.getByLabel('Seat 3 agent', { exact: true }).selectOption('codex'); await panel.getByLabel('Seat 3 name', { exact: true }).fill('Tests'); await panel.getByLabel('Seat 3 instructions', { exact: true }).locator('xpath=ancestor::details').locator('summary').click(); await panel.getByLabel('Seat 3 instructions', { exact: true }).fill(INSTRUCTIONS);
       assert.equal(await panel.getByRole('list', { name: 'Seats' }).getByRole('listitem').count(), 3);
       await shot('1-setup-three-seats');
     });
     const tile = discussionTile(); await tile.waitFor({ timeout: 90000 });
-    await roles(tile).filter({ hasText: 'Tests' }).waitFor({ timeout: 90000 });
-    assert.equal((await roles(tile).textContent()).trim(), 'Claude Code drives · Codex and Tests review');
+    await roles(tile).filter({ hasText: 'Tests' }).waitFor({ state: 'attached', timeout: 90000 });
+    assert.equal((await roles(tile).textContent()).trim(), 'Claude Code edits files · Codex and Tests review');
     assert.equal(await page.locator('.session-tile').count(), firstTiles + 1, 'the hidden seats have no tile of their own');
     // Three agents are running: one Claude chat and two Codex app servers.
     // (Codex's app server is also started, with no thread, to list models and plan limits: those are not seats.)
@@ -98,11 +101,11 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     const base = 1;
 
     // 2. Who edits: with three seats the bar has a select; choosing Tests says so.
-    const driver = tile.locator('.table-bar:not(.chain-bar)').locator('select[aria-label="Agent that edits files"]');
+    await unfold(tile); const driver = tile.locator('.table-bar:not(.chain-bar)').locator('select[aria-label="Agent that edits files"]');
     assert.deepEqual(await driver.locator('option').allTextContents(), ['Claude Code', 'Codex', 'Tests']);
     await driver.selectOption({ label: 'Tests' });
-    await roles(tile).filter({ hasText: 'Tests drives' }).waitFor();
-    assert.equal((await roles(tile).textContent()).trim(), 'Tests drives · Claude Code and Codex review');
+    await roles(tile).filter({ hasText: 'Tests edits files' }).waitFor({ state: 'attached' });
+    assert.equal((await roles(tile).textContent()).trim(), 'Tests edits files · Claude Code and Codex review');
 
     // 3. Seats: rename one seat, then take the third away.
     let panel = await openSeats(tile);
@@ -111,12 +114,12 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     assert.equal(await panel.getByLabel('Seat 3 instructions', { exact: true }).inputValue(), INSTRUCTIONS, 'the edit panel shows the saved instructions');
     await panel.getByLabel('Seat 2 name', { exact: true }).fill('Codex Reviewer'); await shot('3-edit-seats');
     await apply(panel);
-    await roles(tile).filter({ hasText: 'Codex Reviewer' }).waitFor();
-    assert.equal((await roles(tile).textContent()).trim(), 'Tests drives · Claude Code and Codex Reviewer review');
+    await roles(tile).filter({ hasText: 'Codex Reviewer' }).waitFor({ state: 'attached' });
+    assert.equal((await roles(tile).textContent()).trim(), 'Tests edits files · Claude Code and Codex Reviewer review');
     const testsPid = tests.pid; assert.ok(alive(testsPid), 'the Tests seat runs before it is removed');
     panel = await openSeats(tile); await panel.getByRole('button', { name: 'Remove Seat 3', exact: true }).click(); await apply(panel);
     await until(() => !alive(testsPid), 'the removed seat\'s process stopped', 20000);
-    await until(async () => (await roles(tile).textContent()).trim() === 'Claude Code drives · Codex Reviewer reviews', 'two seats remain, Claude Code editing', 20000);
+    await until(async () => (await roles(tile).textContent()).trim() === 'Claude Code edits files · Codex Reviewer reviews', 'two seats remain, Claude Code editing', 20000);
     assert.equal(await tile.locator('.table-bar:not(.chain-bar) select[aria-label="Agent that edits files"]').count(), 0, 'two seats have no "Edits files" select');
     assert.equal(await page.locator('.session-tile').count(), base, 'no channel tile is left behind by the removed seat');
     // The removed seat is also gone from the saved workspace (no leftover channel).
@@ -124,7 +127,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     // Seat a third again (Codex, Tests): a new seat on an open table.
     panel = await openSeats(tile); await panel.getByRole('button', { name: 'Add seat', exact: true }).click();
     await panel.getByLabel('Seat 3 agent', { exact: true }).selectOption('codex'); await panel.getByLabel('Seat 3 name', { exact: true }).fill('Tests'); await apply(panel);
-    await roles(tile).filter({ hasText: 'Tests' }).waitFor(); assert.match((await roles(tile).textContent()).trim(), /^Claude Code drives · Codex Reviewer and Tests review$/);
+    await roles(tile).filter({ hasText: 'Tests' }).waitFor({ state: 'attached' }); assert.match((await roles(tile).textContent()).trim(), /^Claude Code edits files · Codex Reviewer and Tests review$/);
 
     // 4. Save as preset: a three-seat table kept as "Smoke trio", offered under "Yours", then deleted.
     await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table', exact: true }).click();
@@ -193,12 +196,12 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     const started2 = (await seated()).length;
     let pressed = [];
     await until(async () => {
-      if (await discussionTile().count() && /Claude Code drives · Codex Reviewer and Tests review/.test(await roles(discussionTile()).first().textContent().catch(() => ''))) return true;
+      if (await discussionTile().count() && /Claude Code edits files · Codex Reviewer and Tests review/.test(await roles(discussionTile()).first().textContent().catch(() => ''))) return true;
       for (const name of ['Start channel', 'Reopen', 'Retry']) for (const button of await page.getByRole('button', { name, exact: true }).all()) if (await button.isVisible()) { pressed.push(name); await button.click().catch(() => {}); }
       return false;
     }, 'the three-seat table seated again after a restart', 120000);
     assert.equal(await page.locator('.session-tile').count(), 2, 'after the restart the two table channels (discussion and hierarchy) are the only tiles');
-    assert.match((await roles(discussionTile()).first().textContent()).trim(), /^Claude Code drives · Codex Reviewer and Tests review$/);
+    assert.match((await roles(discussionTile()).first().textContent()).trim(), /^Claude Code edits files · Codex Reviewer and Tests review$/);
     assert.equal(await discussionTile().locator('.table-bar:not(.chain-bar) select[aria-label="Agent that edits files"] option').count(), 3);
     console.log(`restart: channels started by the person: ${pressed.length ? pressed.join(', ') : 'none (they started themselves)'}; processes started before the restart: ${started2}`);
     await shot('7-after-restart');

@@ -6,7 +6,7 @@ import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat'
 import type { ChatReplay } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, chatSuggestionUsed, chatWorking, useChatStore } from '../../state/chat-store';
-import { AGENT, ChainBar, followsBottom, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, useWorkingWord, workingText } from './ChatParts';
+import { AGENT, ChainBar, followsBottom, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, currentStep, waitsForAnswer, workingText } from './ChatParts';
 import { followSeats, joinNames, seatRun, seatViews, tableSeatIds } from './seat-view';
 import { QuoteButton, useQuoteInto } from './Quote';
 
@@ -60,7 +60,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const hierarchy = table?.kind === 'hierarchy'; const hiddenKey = table ? tableSeatIds(table, sessionId).join('|') : '';
   const hiddenIds = useMemo(() => hiddenKey ? hiddenKey.split('|') : [], [hiddenKey]);
   const threads = useChatStore(useShallow((state) => hiddenIds.map((id) => state.threads[keyOf(id)] ?? EMPTY)));
-  const busy = chatWorking(chat, threads); const workingWord = useWorkingWord(busy);
+  const busy = chatWorking(chat, threads);
   const [text, setText] = useState(''); const [images, setImages] = useState<ChatImage[]>([]); const [error, setError] = useState(''); const [sending, setSending] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const lastTop = useRef(0); const [away, setAway] = useState(false); const file = useRef<HTMLInputElement>(null); const input = useRef<HTMLTextAreaElement>(null);
@@ -112,6 +112,9 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const stop = () => { if (!runId) return; void act(table ? { action: 'table-stop', sessionId, runId } : { action: 'interrupt', sessionId, runId }); };
   const attach = async (files: Blob[]) => { try { const read = await Promise.all(files.filter((item) => item.type.startsWith('image/')).map(readImage)); setImages((current) => [...current, ...read].slice(0, 10)); } catch (e) { setError((e as Error).message); } };
   const workers = table ? views.filter((view) => view.lead ? chat.busy : threads[hiddenIds.indexOf(view.id)]?.busy).map((view) => view.working) : [agent];
+  /** As the desktop's working line: a request waiting for the person, else the step under way (ChatParts' workingText). */
+  const waitingSeats = sources.filter(({ thread }) => waitsForAnswer(thread)).map(({ seat }) => seat.working); const waitingAnswer = waitingSeats.length > 0;
+  const step = sources.map(({ seat, thread }) => (seat.lead ? chat.busy : thread.busy) ? currentStep(thread) : null).find(Boolean) ?? null;
   const everyone = views.length > 2 ? `all ${views.length} agents` : joinNames(views.map((view) => view.name));
   /** The message box's hint, then shorter forms for a narrow tile or the phone (useHint). */
   const placeholder = useHint(input, !live ? ['Not running'] : hierarchy ? (table?.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : ['Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? ['Or write here to decline and say why', 'Decline and say why', 'Say why'] : [`Message ${agent}`]);
@@ -125,7 +128,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
     <div className="chat-thread" ref={scroller} role="log" aria-label="Conversation" aria-live="polite" onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }}>
       {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{live ? <><strong>No messages yet</strong><p>Ask {agent} anything. The conversation is the same one as on the computer.</p></> : <><strong>This chat is not running</strong><p>Start it to write to it.</p></>}</div>}
       <ThreadItems entries={entries} table={table !== null} answerFor={answerSeat} view={setViewing} />
-      {busy && <p className="chat-working" aria-live="polite"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{workingText(workers, workingWord, Boolean(table))}</p>}
+      {busy && <p className={`chat-working${waitingAnswer ? ' waiting' : ''}`} aria-live="polite">{!waitingAnswer && <span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>}{workingText(waitingAnswer ? waitingSeats : workers, step, Boolean(table), waitingAnswer)}</p>}
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
       {away && <button type="button" className="chat-latest quiet-button small" onClick={() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; pinned.current = true; setAway(false); }}><ArrowDown size={13} aria-hidden="true" />Latest</button>}
     </div>
@@ -145,8 +148,9 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
         <textarea ref={input} rows={1} value={text} disabled={!live} placeholder={listening ? 'Listening… tap the microphone to stop' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} />
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
-        {busy && <button type="button" className="chat-icon stop" aria-label={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents` : `Stop ${agent}'s reply`} onClick={stop}><Square size={16} /></button>}
-        {(!busy || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!live || sending || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))}><Send size={18} /></button>}
+        {/* At a table the bar's Stop is the one, as on the desktop (1.72). */}
+        {busy && !table && <button type="button" className="chat-icon stop" aria-label={`Stop ${agent}'s reply`} onClick={stop}><Square size={16} /></button>}
+        {(!busy || table || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!live || sending || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))}><Send size={18} /></button>}
       </div>
     </form>
     <QuoteButton root={root} onQuote={quote} disabled={!live} />

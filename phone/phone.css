@@ -34,12 +34,10 @@ p { margin: 0; }
 .quiet-button, button.quiet { border-color: transparent; background: none; color: var(--tr-fg-dim); font-weight: 500; }
 /* The danger form: a channel's Stop here, and the chat's Stop and Stop both (.button.danger, as on the desktop). */
 button.stop, .button.danger { border-color: color-mix(in srgb, var(--tr-danger) 40%, transparent); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
-/* Allow, in an approval: the solid waiting colour, as on the desktop (src/ui.css). */
-.chat-permission .button.primary { border-color: var(--tr-st-waiting); background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
+/* Allow, in an approval, is the blue primary, as every primary is (Midnight section 3); the card's frame carries the waiting colour. */
 @media (hover: hover) {
   :where(button:not(.chat-link, .chat-image, .chat-icon, .primary, .quiet, .quiet-button, .stop, .danger)):hover:not(:disabled) { border-color: var(--tr-line-strong); background: var(--tr-raised); color: var(--tr-fg-strong); }
   :is(.button.primary, button.primary):hover:not(:disabled) { border-color: var(--tr-accent-solid-hover); background: var(--tr-accent-solid-hover); }
-  .chat-permission .button.primary:hover:not(:disabled) { border-color: var(--tr-st-waiting); background: color-mix(in srgb, var(--tr-st-waiting) 86%, var(--tr-fg-strong)); }
   :is(.quiet-button, button.quiet):hover:not(:disabled) { background: var(--tr-hover); color: var(--tr-fg); }
 }
 /* A compact button (a channel's Start, Stop, Restart): 36 px drawn, 44 px to tap. */
