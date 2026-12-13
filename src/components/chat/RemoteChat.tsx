@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, ImagePlus, MessagesSquare, Mic, Plus, Send, Square, Users, X } from 'lucide-react';
 import { startDictation, withSpoken } from '../../runtime/dictation';
+import { wireMenu } from '../../runtime/menu-keys';
 import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat';
 import type { ChatReplay } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
@@ -64,6 +65,9 @@ export function TableControls({ watchOnly, children }: { watchOnly?: string; chi
 export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly }: RemoteChatProps) {
   const agent = (engine === 'custom' && agentName) || AGENT[engine];
   const [opening, setOpening] = useState(false); const [extras, setExtras] = useState(false);
+  /** The phone's + menu (compact) works as every menu does: arrows, Escape back to +, a press outside closes it. */
+  const extrasMenu = useRef<HTMLSpanElement>(null); const extrasButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (!extras || !extrasMenu.current || !extrasButton.current) return; return wireMenu(extrasMenu.current, extrasButton.current, () => setExtras(false)); }, [extras]);
   const chat = useChatStore((state) => state.threads[keyOf(sessionId)] ?? EMPTY);
   const table = chat.table ?? null;
   // A Round Table's other seats answer here too (as on the computer), each in its own thread: one selector for any number of them.
@@ -152,8 +156,8 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
       <div className="chat-input-row">
         {!compact && attachButton}
         {!compact && tableButton}
-        {compact && <span className="chat-extras"><button type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!live} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
-          {extras && <span className="chat-extras-menu" role="menu"><button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); file.current?.click(); }}><ImagePlus size={16} aria-hidden="true" />Attach images</button>
+        {compact && <span className="chat-extras"><button ref={extrasButton} type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!live} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
+          {extras && <span ref={extrasMenu} className="chat-extras-menu" role="menu" aria-label="Attach or add an agent"><button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); file.current?.click(); }}><ImagePlus size={16} aria-hidden="true" />Attach images</button>
             {tableButton && <button type="button" role="menuitem" className="quiet-button" disabled={opening} onClick={() => { setExtras(false); startTable(); }}><Users size={16} aria-hidden="true" />{`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`}</button>}</span>}</span>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         {dictation && <button type="button" className={`chat-icon${listening ? ' listening' : ''}`} aria-label="Speak a message" aria-pressed={listening} title={listening ? 'Listening… tap to stop' : 'Speak a message'} disabled={!live} onClick={listen}><Mic size={18} /></button>}
