@@ -56,7 +56,7 @@ async function until(page, bar, test, minutes, label) {
     await page.waitForTimeout(8000);
     let r = await until(page, '.table-bar', (text, status) => /Your turn/i.test(status), 8, 'discussion'); note('discussion-done', r);
     let text = await thread(page); await shot(page, '02-discussion');
-    note('discussion-thread', { tail: text.slice(-2500), pineapple: /PINEAPPLE/.test(text), labels: { claude: /Claude Code · Driver/.test(text), codex: /Codex · Review/.test(text), tests: /Tests · Review/.test(text) } });
+    note('discussion-thread', { tail: text.slice(-2500), pineapple: /PINEAPPLE/.test(text), labels: { claude: /Claude Code · Edits files/.test(text), codex: /Codex · Reviews/.test(text), tests: /Tests · Reviews/.test(text) } });
 
     // 2. The third seat's model changed on the open table: it restarts, the table seats itself again, and it still knows the conversation.
     await page.locator('.table-bar').getByRole('button', { name: 'Seats' }).click();
@@ -83,7 +83,7 @@ async function until(page, bar, test, minutes, label) {
       }
       note('claude-models-used', models);
     } catch (error) { note('claude-models-used', { error: String(error).slice(0, 200) }); }
-    await page.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await page.waitForTimeout(8000);
+    await page.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await page.getByRole('button', { name: 'Close table', exact: true }).click(); await page.waitForTimeout(8000);
     note('discussion-closed', { tiles: await page.locator('.session-tile').count() });
 
     // 3. A hierarchy: Codex plans and gives the final review, Claude Code (Haiku) builds, Codex then Claude Code (Haiku) review.

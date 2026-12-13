@@ -308,7 +308,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
     // A chat's slash commands (CommandMenu.tsx): the Round Table chat closed to a chat of its own, the list for a lone /, then narrowed.
     await view(['37-chat-commands', '37-chat-commands-query', '37-chat-commands-terminal', '37-chat-commands-grid'], async () => {
       await open('Workspace'); const chat = tile(4); const box = chat.getByPlaceholder(/^Message /);
-      await chat.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await chat.locator('.table-bar').waitFor({ state: 'detached', timeout: 20_000 });
+      await chat.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await chat.getByRole('button', { name: 'Close table', exact: true }).click(); await chat.locator('.table-bar').waitFor({ state: 'detached', timeout: 20_000 });
       await box.fill('/'); await chat.getByRole('listbox', { name: 'Commands' }).waitFor(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
       await shot('37-chat-commands-grid');
       await (await tileControl(chat, 'Isolate channel 4')).click(); await box.focus(); await page.mouse.move(1, 1); await shot('37-chat-commands');

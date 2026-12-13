@@ -42,7 +42,7 @@ describe('a Round Table of four seats', () => {
     expect(entries.map(({ item }) => item.id)).toEqual(['m1', 'm3', 'm2', 'req-1']);
     const answered: unknown[][] = []; const answerFor = seatAnswers({ current: (...args: unknown[]) => { answered.push(args); } });
     const html = renderToStaticMarkup(<ThreadItems entries={entries} table answerFor={answerFor} view={() => {}} />);
-    expect(html).toContain('Claude Code · Driver'); expect(html).toContain('Skeptic · Review'); expect(html).toContain('Claude Code 2 · Review'); expect(html).toContain('Claude Code 2 wants to use Bash'); expect(html).not.toContain('Trace prompt');
+    expect(html).toContain('Claude Code · Edits files'); expect(html).toContain('Skeptic · Reviews'); expect(html).toContain('Claude Code 2 · Reviews'); expect(html).toContain('Claude Code 2 wants to use Bash'); expect(html).not.toContain('Trace prompt');
     // The same handler for a seat every time (so sameItem holds), and the answer goes to the seat the card came from.
     expect(answerFor('c')).toBe(answerFor('c')); expect(answerFor('c')).not.toBe(answerFor('b'));
     const cards = (ThreadItems({ entries, table: true, answerFor, view: () => {} }) as ReactElement<{ children: ReactElement<ItemProps>[] }>).props.children;
@@ -53,8 +53,10 @@ describe('a Round Table of four seats', () => {
   it('lists who sits there, names who drives in a list of seats, and sends the seat and its engine when another is chosen', () => {
     const requests: unknown[] = []; const bar = () => TableBar({ leadEngine: 'claude', table: four, busy: false, onRequest: (request) => requests.push(request), onSeats: () => {} });
     const html = renderToStaticMarkup(bar());
-    expect(html).toContain('Claude Code drives · Skeptic, Claude Code 2 and Codex review'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('Swap'); expect(html).toContain('>Seats<'); expect(html).toContain('replies to the others');
-    expect(html).toMatch(/<option value="a" selected="">Claude Code<\/option><option value="b">Skeptic<\/option>/); expect(html.match(/<i class="seat-(claude|codex)">/g)).toHaveLength(4);
+    expect(html).toContain('Claude Code edits files · Skeptic, Claude Code 2 and Codex review'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('Swap'); expect(html).toContain('>Seats<'); expect(html).toContain('replies to the others');
+    expect(html).toMatch(/<option value="a" selected="">Claude Code<\/option><option value="b">Skeptic<\/option>/); expect(html.match(/<i class="seat-(claude|codex)( shade)?" title="[^"]+">/g)).toHaveLength(4);
+    // The second Claude Code and the second Codex are drawn in their colour's lighter shade, so the two of each can be told apart.
+    expect(html).toContain('<i class="seat-claude shade" title="Claude Code 2">'); expect(html).toContain('<i class="seat-codex shade" title="Codex">');
     find(bar(), (node) => node.props['aria-label'] === 'Agent that edits files')!.props.onChange!({ target: { value: 'b' } });
     expect(requests).toEqual([{ action: 'table-driver', driver: 'codex', seat: 'b' }]);
   });
@@ -68,9 +70,9 @@ describe('a Round Table of four seats', () => {
   it('offers a list of seats to show, and a Seats button that waits while the table works', () => {
     const seats = seatViews(four, 'claude', {}, 'a');
     const html = renderToStaticMarkup(TableBar({ leadEngine: 'claude', table: four, busy: true, seats, onShow: () => {}, onSeats: () => {}, onRequest: () => {} }));
-    expect(html).toContain('aria-label="Show an agent&#x27;s own conversation"'); expect(html).toContain('<option value="" selected="">Round Table thread</option>'); expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Seats can be changed when the Round Table is not working"/);
-    // One other seat: the button as before.
-    expect(renderToStaticMarkup(TableBar({ leadEngine: 'claude', table: { ...four, seats: seatsOfFour.slice(0, 2) }, busy: false, onShow: () => {}, onRequest: () => {} }))).toContain('Show Skeptic');
+    expect(html).toContain('aria-label="Show an agent&#x27;s own conversation"'); expect(html).toContain('<option value="" selected="">Claude Code (this channel)</option>'); expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Seats can be changed when the Round Table is not working"/);
+    // One other seat: the same list, every seat by name (1.72; it was a Show Skeptic button).
+    expect(renderToStaticMarkup(TableBar({ leadEngine: 'claude', table: { ...four, seats: seatsOfFour.slice(0, 2) }, busy: false, onShow: () => {}, onRequest: () => {} }))).toContain('<option value="" selected="">Claude Code (this channel)</option><option value="b">Skeptic</option>');
   });
 });
 

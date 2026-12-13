@@ -95,10 +95,6 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
   .tr-detail-button:has(.tr-detail-icon) { width: 24px; padding: 0; justify-content: center; }
   .tr-detail-button:has(.tr-detail-icon) .tr-detail-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-/* Here, not in styles/chat.css: the phone app loads that file and never had this rule. */
-/* An approval's Allow is the waiting colour, so it reads as the answer to that card. */
-.chat-permission .button.primary { border-color: var(--tr-st-waiting); background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
-.chat-permission .button.primary:hover:not(:disabled) { border-color: var(--tr-st-waiting); background: color-mix(in srgb, var(--tr-st-waiting) 86%, var(--tr-fg-strong)); color: var(--tr-on-waiting); }
 /* The question a risky action asks in place (ConfirmStep): closing a running channel, removing a task, deleting an experiment or a saved example. */
 .confirm-step { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .confirm-step-question { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-control); color: var(--tr-fg-strong); }
