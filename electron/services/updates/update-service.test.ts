@@ -379,3 +379,14 @@ describe('a Mac update gets ready before Trace refuses new channels (2026-12-12)
     finish(); await installing; expect(prepareRestart).toHaveBeenCalledOnce(); expect(updater.quitAndInstall).toHaveBeenCalledOnce();
   });
 });
+describe('a restart to install that is called off (2026-12-12)', () => {
+  it('is ready to install again, not "installing" for good', async () => {
+    const { service, updater } = fixture(true, 'darwin');
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); await service.execute({ action: 'install' });
+    expect(updater.quitAndInstall).toHaveBeenCalledOnce(); expect(service.status().phase).toBe('installing');
+    service.calledOff();
+    expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.3.0', message: expect.stringContaining('did not happen') });
+    // Nothing to call off otherwise.
+    service.calledOff(); expect(service.status().phase).toBe('ready');
+  });
+});

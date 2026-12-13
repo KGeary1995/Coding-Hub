@@ -252,6 +252,14 @@ export class UpdateService {
     }
     if (this.state.phase === 'checking' || (this.state.phase === 'error' && this.recoveryPhase === 'ready')) this.set({ phase: 'ready', availableVersion: version, progress: 100, message: this.readyMessage() });
   }
+  /**
+   * Trace's restart to install was called off (Keep Trace open, a workflow still running, or no quit at all): the update
+   * is ready again, to install on the next quit or Restart and install, instead of staying "installing" for good.
+   */
+  calledOff() {
+    if (this.state.phase !== 'installing') return;
+    this.recoveryPhase = 'ready'; this.set({ phase: 'ready', progress: 100, message: `The restart to install did not happen. ${this.readyMessage()}` });
+  }
   close() { if (this.timer) clearTimeout(this.timer); if (this.interval) clearInterval(this.interval); this.timer = undefined; this.interval = undefined; }
   /**
    * Restart and install, asked for from a linked computer: checks for and downloads the update first if needed, then

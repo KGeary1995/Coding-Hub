@@ -163,6 +163,19 @@ const production = process.argv.includes('--production') || app.isPackaged;
 let window: BrowserWindow | null = null;
 let quitting = false;
 let updateRestart = false;
+/** Ends a restart to install that never quit (updateRestartCalledOff). */
+let updateRestartTimer: ReturnType<typeof setTimeout> | undefined;
+/** How long a restart to install may go without Trace quitting before its refusals are lifted: past Squirrel's longest wait (STAGE_LIMIT_MS). */
+const UPDATE_RESTART_LIMIT_MS = 10 * 60_000;
+/**
+ * A restart to install was called off (its quit kept open, a workflow running) or never came: Trace stops refusing new
+ * channels and changes as "restarting", and the update is ready again. Before, the flag stayed on until a quit by hand.
+ */
+function updateRestartCalledOff() {
+  clearTimeout(updateRestartTimer); updateRestartTimer = undefined;
+  if (!updateRestart || quitting) return;
+  updateRestart = false; stopChannelsOnQuit = false; updates?.calledOff();
+}
 /** A linked computer started the Mac install script here: it quits Trace once its download checks out. */
 let scriptUpdate = false;
 /** Jobs the install script would cut off do not start while it downloads; everything else keeps working. */
@@ -1388,6 +1401,8 @@ let quitAttempt: { kept: boolean } | null = null;
  */
 function quitAborted() {
   // A quit called off (a Restart's, or an update's) happens later or not at all: no notice, nothing to start hidden for.
+  // An update's: Trace no longer refuses work as "restarting" (quitting is false again by now).
+  updateRestartCalledOff();
   dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
@@ -2028,6 +2043,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         // Then those summaries (and other notes still on their way) reach Drive for the other computers.
         await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
         if (stopKept) stopChannelsOnQuit = true;
+        clearTimeout(updateRestartTimer); updateRestartTimer = setTimeout(updateRestartCalledOff, UPDATE_RESTART_LIMIT_MS); updateRestartTimer.unref?.();
         return true;
       } catch (error) { updateRestart = false; throw error; }
     },
