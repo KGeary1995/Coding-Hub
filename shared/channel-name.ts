@@ -37,5 +37,10 @@ export function sessionTopic(raw: string, engine: ChannelEngine, name: string): 
   if (!text) return null;
   const plain = text.toLowerCase();
   if ([DEFAULT_TITLES[engine], 'claude', 'codex', name].some((item) => item.toLowerCase() === plain)) return null;
+  // A program's path ("C:\Program Files\nodejs\node.exe", "/usr/bin/node"), which a terminal shows as its title before the CLI sets one, is not a topic.
+  if (programPath(text)) return null;
   return text;
 }
+
+/** A title that is only a program's path or file name (Windows or POSIX), as a terminal shows before its CLI names it. */
+export const programPath = (text: string) => /^([a-z]:[\\/]|[\\/])?([^\\/]+[\\/])*[^\\/\s]+\.(exe|cmd|bat|com|ps1)$/i.test(text) || /^(\/[\w.+-]+)*\/s?bin\/[\w.+-]+$/.test(text);

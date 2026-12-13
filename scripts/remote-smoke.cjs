@@ -65,6 +65,11 @@ ${terminalFixture}
     await app.evaluate(({ BrowserWindow }, url) => { const phone = new BrowserWindow({ width: 390, height: 844, show: true }); void phone.loadURL(url); }, `http://127.0.0.1:${PORT}/#pair=${code}`);
     let phone; for (let i = 0; i < 50 && !phone; i++) { phone = app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)); if (!phone) await new Promise((resolve) => setTimeout(resolve, 100)); }
     phone.setDefaultTimeout(20000); await phone.waitForLoadState();
+    /** Stop from the phone: the Channel sheet's Stop, then Stop now, as a person must (it asks once more). */
+    const stopFromPhone = async (label) => {
+      await phone.getByRole('button', { name: new RegExp(`^Channel ${label}:`) }).click(); const sheet = phone.getByRole('dialog', { name: 'Channel settings' });
+      await sheet.getByRole('button', { name: `Stop ${label}`, exact: true }).click(); await sheet.getByRole('button', { name: 'Stop now', exact: true }).click(); await sheet.waitFor({ state: 'detached' });
+    };
     assert.equal(await phone.locator('#code').inputValue(), code);
     await phone.getByRole('button', { name: 'Pair', exact: true }).click();
     await phone.locator('#channel-list button').first().waitFor();
@@ -85,7 +90,9 @@ ${terminalFixture}
     const tile = page.locator('.session-tile').filter({ has: page.getByRole('status', { name: /^Channel 2 / }) }); // CH2, wherever it is drawn (alone while isolated below)
     await page.getByRole('button', { name: 'Workspace', exact: true }).click();
     await tile.getByRole('button', { name: 'Start channel', exact: true }).click();
-    await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).filter({ hasText: 'Working' }).waitFor();
+    // Running: Ready between turns (the stand-in Codex waits for its first message), Working during one (2026-12 critique).
+    await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).filter({ hasText: /Working|Ready/ }).waitFor();
+    assert.match(await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).textContent(), /Ready/, 'a CLI waiting for its first message is Ready, not Working');
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-list.png') });
     // CH2 maximised on the computer for the size checks below, so the desktop's size is wider than the phone's (60 columns)
     // on any screen: in the grid on a smaller one (the Windows release candidate's) the tile was no wider than the phone.
@@ -252,7 +259,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('#add-channel').waitFor({ state: 'visible' });
     // Channel settings on the phone: the name, permissions and model of a stopped Claude Code channel, chosen by name.
     await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).click();
-    await phone.getByRole('button', { name: 'Settings for CH1' }).click();
+    await phone.getByRole('button', { name: /^Channel CH1:/ }).click();
     const sheet = phone.getByRole('dialog', { name: 'Channel settings' }); await sheet.getByLabel('Channel name').waitFor();
     assert.deepEqual(await sheet.getByLabel('Model').locator('option').allTextContents(), ['Claude Code’s default', 'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'], 'Claude Code\'s models by name');
     await sheet.getByLabel('Channel name').fill('From the phone'); await sheet.getByLabel('Permissions').selectOption('ask'); await sheet.getByLabel('Model').selectOption('claude-haiku-5-5');
@@ -262,9 +269,10 @@ else if (args.startsWith('serve --bg --https=443')) {
     const saved = await phone.evaluate(async (id) => (await fetch('/api/channel-settings?sessionId=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token') } })).json(), claudeId);
     assert.deepEqual([saved.title, saved.permissions, saved.model], ['From the phone', 'ask', 'claude-haiku-5-5'], 'the settings changed on the phone are saved on the computer');
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
-    // A terminal channel's buttons follow it (1.31.4; they stayed as first drawn): stopped, Start; started, Stop.
-    await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).click(); await phone.getByRole('button', { name: 'Stop CH2', exact: true }).click();
-    await phone.getByRole('button', { name: 'Start CH2', exact: true }).click(); await phone.getByRole('button', { name: 'Stop CH2', exact: true }).waitFor();
+    // A terminal channel's buttons follow it (1.31.4; they stayed as first drawn): stopped, Start; started, none. Stop is
+    // in the Channel sheet and asks once more (2026-12 critique: one stray tap on a header icon stopped an agent).
+    await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).click(); await stopFromPhone('CH2');
+    await phone.getByRole('button', { name: 'Start CH2', exact: true }).click(); await phone.getByRole('button', { name: 'Start CH2', exact: true }).waitFor({ state: 'detached' });
     // At 320 px wide (the narrowest phones) nothing on the channel screen runs past its edge, and the name keeps room
     // (checked in 1.31.6, after a review said its header and tool bar ran over at 360).
     const phoneSize = async (width) => { await app.evaluate(({ BrowserWindow }, [port, w]) => BrowserWindow.getAllWindows().find((item) => item.webContents.getURL().startsWith(`http://127.0.0.1:${port}`) && !item.webContents.getURL().includes('#needs-you'))?.setContentSize(w, 780), [PORT, width]); await phone.waitForTimeout(400); };
@@ -287,11 +295,11 @@ else if (args.startsWith('serve --bg --https=443')) {
         const none = await picture(claudeId); assert.equal(none.status, 409, 'a channel that printed no address has no picture');
       } finally { appServer.close(); } }
     // The phone's + Channel offers each agent as a terminal and, from 1.39.1, as a chat, as the computer's does: from 1.43.0
-    // one row each with CLI and Chat, each keeping its full name. The chat checks below add theirs through the same request
+    // one row each with Chat and Terminal (CLI until the 2026-12 critique), each keeping its full name. The chat checks below add theirs through the same request
     // the menu sends.
     await phone.locator('#add-channel').click(); await phone.getByRole('menuitem', { name: 'Claude Code', exact: true }).waitFor();
-    assert.deepEqual(await phone.getByRole('menuitem').allTextContents(), ['Terminal', 'CLI', 'Chat', 'CLI', 'Chat', 'CLI', 'Chat'], 'the phone\'s + Channel rows');
-    assert.deepEqual(await phone.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Terminal', 'Claude Code', 'Claude Code chat', 'Codex', 'Codex chat', 'Gemini', 'Gemini chat'], 'the phone\'s + Channel names');
+    assert.deepEqual(await phone.getByRole('menuitem').allTextContents(), ['Plain terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal'], 'the phone\'s + Channel rows');
+    assert.deepEqual(await phone.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Plain terminal', 'Claude Code chat', 'Claude Code', 'Codex chat', 'Codex', 'Gemini chat', 'Gemini'], 'the phone\'s + Channel names');
     await phone.locator('#add-channel').click();
     assert.equal(await phone.evaluate(async () => (await fetch('/api/channel-add', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: 'claude', chat: true }) })).status), 200);
     await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).waitFor();
@@ -334,18 +342,19 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('.phone-chat').filter({ hasText: 'Wrote notes.txt.' }).waitFor();
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-chat.png') });
     // A Round Table from the phone: Codex joins this chat as a chat channel in the same folder, started, and seated.
-    await phone.getByRole('button', { name: 'Round Table: add Codex', exact: true }).click();
+    // On the phone the Round Table is under the message box's + (2026-12 critique: three icons squeezed the box).
+    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Round Table: add Codex', exact: true }).click();
     await phone.locator('.phone-chat .table-bar').filter({ hasText: 'Claude Code drives' }).waitFor({ timeout: 90000 });
     await phone.locator('#channel-list, .phone-chat').first().waitFor();
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-table.png') });
-    await phone.getByRole('button', { name: 'Stop CH3', exact: true }).click();
+    await stopFromPhone('CH3');
     await phone.getByRole('button', { name: 'Start CH3', exact: true }).waitFor();
     await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded();
 
     // The phone's other tabs: today's usage, the task board, conversation history and memory, from this computer.
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('.tabbar').waitFor();
     await phone.locator('.tabbar').getByRole('button', { name: 'Usage' }).click();
-    await phone.locator('.phone-card').filter({ hasText: 'Σ Today' }).filter({ hasText: 'tok' }).waitFor();
+    await phone.locator('.phone-card').filter({ hasText: 'Today' }).filter({ hasText: 'tokens' }).waitFor();
     await phone.locator('.phone-card').filter({ hasText: 'Plan limits' }).waitFor();
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-usage.png') });
     await phone.locator('.tabbar').getByRole('button', { name: 'Tasks' }).click();

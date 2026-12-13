@@ -35,17 +35,13 @@ export class OscSequences {
   }
 }
 
+/** Codex's approval notices (shared, as the phone's Allow and Deny answer them too). */
+export { codexApproval } from '../../../shared/terminal-approval';
+
 /**
  * Extracts OSC 9 desktop notifications (Codex's approval requests) from terminal output.
  * `OSC 9;4` is ConEmu/Windows Terminal progress, not a notification, and is ignored.
  */
-/**
- * Whether a Codex notification asks for an approval. Its approval notices have three wordings (codex-rs/tui chatwidget
- * notifications.rs): "Approval requested: …" (a command), "Approval requested by …" (an MCP server) and "Codex wants to
- * edit …". The end of a turn shows the reply's first words instead, or "Agent turn complete", so anything else is that.
- * Only a reply that itself began with one of those wordings would be taken for an approval.
- */
-export const codexApproval = (message: string) => /^(Approval requested(: | by )|Codex wants to edit )/.test(message);
 
 export class OscNotifications {
   private sequences = new OscSequences('9');

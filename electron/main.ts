@@ -1708,6 +1708,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Restart and Update from a linked computer's tab (after 1.63.1): what holds them back is remote-update.ts.
     traceStatus, traceUpdate: (stopKept, from) => remoteTraceUpdate(stopKept, from), restart: (from) => remoteRestart(from),
     coaching: (sessionId) => liveCoach.latest(sessionId),
+    midTurn: (sessionId) => manager.midTurn(sessionId),
     askCoach: (id) => liveCoach.ask(id),
     // Keyboard and mouse use of this computer, so a phone does not shrink channels while the person is here.
     // CODING_HUB_TEST_DESKTOP_IDLE (test-only): smoke tests say how long the computer has been idle; CI machines never are.

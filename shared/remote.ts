@@ -21,6 +21,11 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
    * Looking at it on a phone or a linked computer's tab (POST /api/seen) clears it everywhere. Absent from older computers.
    */
   done?: true;
+  /**
+   * Running, with its agent between turns: nothing it was asked is under way and it waits for nobody (the phone's Ready,
+   * the tile's own word; Working is only for a turn under way). Absent while a turn runs, and from computers up to 1.71.2.
+   */
+  ready?: true;
   /** Live coaching on the prompt last sent there: local tips, and the AI review once asked for (from 1.15). */
   coaching?: { id: string; tips: string[]; review: { advice: string; rewrite: string } | null };
   /** A chat channel: its events arrive on the stream as `chat` (with a `chat-replay` first) and it is answered through /api/chat. */

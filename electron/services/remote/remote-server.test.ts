@@ -503,6 +503,26 @@ describe('Done, seen on any screen', () => {
   });
 });
 
+describe('Ready, between turns', () => {
+  it('marks a running channel Ready while its run says no turn is under way, never while it waits or is Done, and says nothing on a computer that cannot tell', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host;
+    // No midTurn (an older host): no Ready, so the phone keeps showing Working as before.
+    expect(server.channels()[0].ready).toBeUndefined();
+    let busy = false; host.midTurn = () => busy;
+    expect(server.channels().map((channel) => channel.ready)).toEqual([true, undefined]);
+    busy = true; expect(server.channels()[0].ready).toBeUndefined();
+    busy = false; server.setDone(['s1']); expect(server.channels()[0].ready).toBeUndefined();
+    server.setDone([]); server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Claude needs your permission to use Bash' } as never);
+    expect(server.channels()[0].ready).toBeUndefined();
+  });
+  it('tells streams when a turn starts or ends, noticed as the run’s output arrives', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const host = (server as unknown as { host: RemoteHost }).host;
+    let busy = false; host.midTurn = () => busy; const phone = await paired(server);
+    const got = await events(server, phone, null, 2, () => { busy = true; server.onSessionEvent({ type: 'data', sessionId: 's1', runId: 'r1', data: 'working…' } as never); });
+    expect(got.filter((event) => event.type === 'channels').map((event) => (event.data as { ready?: true }[])[0].ready)).toEqual([true, undefined]);
+  });
+});
+
 describe('failures, coaching and updates for other devices', () => {
   it('says why a channel stopped with an error until it starts again, and carries its coaching, reviewed on request', async () => {
     const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host;
@@ -671,7 +691,7 @@ describe('phone screen of a Windows computer', () => {
   it('needs Can start and stop agents for the phone, and says where to turn it on', async () => {
     const { ticket, viewers } = await windows();
     const response = await ticket(); expect(response.status).toBe(403);
-    expect((await response.json() as { error: string }).error).toBe('This phone can’t see or control this computer’s screen. On the computer, turn on Settings → Phone access → Can start and stop agents for it.');
+    expect((await response.json() as { error: string }).error).toBe('This phone can’t see or control this computer’s screen. On the computer, turn on Settings → Phone and computers → Phone access → Can start and stop agents for it.');
     expect(viewers).toEqual([]);
   });
   it('refuses a ticket given while the setting was on once it is turned off', async () => {
