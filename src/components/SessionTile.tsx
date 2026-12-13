@@ -7,7 +7,7 @@ import { useUndoStore } from '../state/undo-store';
 import { budgetAlerts } from '../../shared/productivity';
 import { SETUP_NOTE_LABEL } from '../../shared/project-tools';
 import { peekCoachingPrompt, takeCoachingPrompt } from '../runtime/coaching';
-import { memo, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, lazy, Suspense } from 'react';
 import { Folder, FolderOpen, GripVertical, OctagonPause, CircleAlert, TriangleAlert, LoaderCircle, Play, Square, Ellipsis, RotateCcw, Settings2, Copy, Maximize2, Minimize2, MessagesSquare, X, ClipboardList, ChevronDown, Undo2, AppWindow, Info, ArrowLeft, ArrowRight } from 'lucide-react';
 import { accountLabel, useAccountStore, refreshClaudeProfiles } from '../state/account-store';
 import type { CLIEngine, Session } from '../../shared/types';
@@ -21,7 +21,6 @@ import { EngineControls } from './EngineControls';
 import { TerminalViewport } from './TerminalViewport';
 import { channelDirectory, useChannelName } from '../state/channel-names';
 import { DEFAULT_MODEL, modelLabel } from '../../shared/model-name';
-import { ChatView } from './chat/ChatView';
 import { TranscriptView } from './chat/TranscriptView';
 import { workbench } from '../runtime/workbench';
 import type { ChannelTranscript } from '../../shared/remote';
@@ -56,6 +55,12 @@ const tokenDetail = (usage: UsageRecord) => `New tokens this run: ${freshInput(u
 const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolean).at(-1) || directory;
 
 /** One channel: header, a controls row its button opens, notices, the terminal and the footer (docs/design/midnight/README.md, section 5). */
+/** A chat's view, fetched when a chat channel is first drawn: it and its Round Table setup were in the start-up bundle (audit 1.72 A11). */
+const ChatView = lazy(() => import('./chat/ChatView').then((module) => ({ default: module.ChatView })));
+
+/** The hidden sentence (App.tsx) a tile is described by: Enter goes in, Tab goes on, F6 moves between parts. */
+export const CHANNEL_KEYS_ID = 'channel-keys';
+
 export const SessionTile = memo(function SessionTile({ session, index }: { session: Session; index: number }) {
   const profiles = useAccountStore((s) => s.profiles);
   useEffect(() => { if (session.config.engine === 'claude') void refreshClaudeProfiles(); }, [session.config.engine]);
@@ -193,7 +198,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   const detailOpen = detailPinned || controlsOpen || conversation || confirmClose;
   return (
     <article ref={tile} style={custom ? { '--ch': look.color } as CSSProperties : undefined} className={`session-tile tr-tile ${engine} state-${state} ${controlsOpen ? 'config-open' : ''} ${detailOpen ? 'detail-open' : ''} ${focusedSessionId === session.id ? 'selected' : ''} ${confirmClose ? 'closing' : ''}`}
-      data-session={session.id} onFocusCapture={(event) => { useChannel(session.id); seenIn(event.target); /* The desktop leads this channel's size again (1.35.2). */ if (session.status === 'running') void window.codingHub?.focusChannel?.({ sessionId: session.id }).catch(() => {}); }} onPointerDownCapture={(event) => seenIn(event.target)} data-status={session.status} data-state={state} data-account={tone} aria-label={`${name} channel ${channel}${account ? `, ${account.name} account` : ''}`} tabIndex={0} onKeyDownCapture={(event) => { /* Typing in it (focus already there, so no focus event) is looking at it too. */ seenIn(event.target); }} onKeyDown={onTileKey}>
+      data-session={session.id} onFocusCapture={(event) => { useChannel(session.id); seenIn(event.target); /* The desktop leads this channel's size again (1.35.2). */ if (session.status === 'running') void window.codingHub?.focusChannel?.({ sessionId: session.id }).catch(() => {}); }} onPointerDownCapture={(event) => seenIn(event.target)} data-status={session.status} data-state={state} data-account={tone} aria-label={`${name} channel ${channel}${account ? `, ${account.name} account` : ''}`} tabIndex={0} aria-describedby={CHANNEL_KEYS_ID} onKeyDownCapture={(event) => { /* Typing in it (focus already there, so no focus event) is looking at it too. */ seenIn(event.target); }} onKeyDown={onTileKey}>
       <div className="tr-tile-top">
         <header className="tile-header tr-tile-head">
           <span className="tile-drag-handle" title="Drag to reorder"><GripVertical size={14} /></span>
@@ -210,7 +215,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           {preview && <button className="tr-action ghost" title={`Open the app at ${previewLabel(preview.url)}`} aria-label={`Open the app at ${previewLabel(preview.url)} from channel ${channel}`} onClick={() => void openPreview(session.id)}><AppWindow size={12} aria-hidden="true" />Preview</button>}
           {action}
           <button className={`tr-detail-button icon tr-tile-more ${detailOpen ? 'selected' : ''}`} title={detailOpen ? 'Hide this channel’s controls' : 'Show this channel’s controls: Stop, Settings, Maximize and more'} aria-label={`Controls of channel ${channel}`} aria-expanded={detailOpen} onClick={() => { /* Closing it closes what holds it open too (the settings, the conversation, the close question), or the press would do nothing. */ if (detailOpen) { setControlsOpen(false); setConversation(false); setConfirmClose(false); } setDetailPinned(!detailOpen); }}><Ellipsis size={14} aria-hidden="true" /></button>
-          <span className="tr-state-chip ui-badge" role="status" aria-label={`Channel ${channel} ${meta.word.toLowerCase()}`}><i className="dot" aria-hidden="true" /><span className="tr-state-word">{meta.word}</span></span>
+          <span className="tr-state-chip ui-badge" role="status" data-glyph={meta.glyph} aria-label={`Channel ${channel} ${meta.word.toLowerCase()}`}><i className="dot" aria-hidden="true" /><span className="tr-state-word">{meta.word}</span></span>
         </header>
         <div className="tr-tile-detail">
           {/* One span a fact, each after the first with its separator: a fact with no room leaves whole (tile.css). */}
@@ -250,7 +255,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
       {mentionNote && !chat && <div className="session-error warning" role="status"><Info size={14} /><span>{mentionNote}</span><button className="icon-button" aria-label="Close this note" onClick={() => dismissTerminalNote(session.id)}><X size={13} /></button></div>}
       {!busy && !profileId && engines.find((item) => item.engine === engine)?.authentication?.state === 'not-authenticated' && <div className="session-error warning" role="status"><TriangleAlert size={14} /><span>CLI reports no login. Open Accounts & connections to sign in before starting.</span></div>}
       {alerts.length > 0 && <details className="budget-notice"><summary>Usage target notice · {alerts.length} {alerts.length === 1 ? 'threshold' : 'thresholds'}</summary>{alerts.map((alert) => <p key={alert}>{alert}</p>)}<p>Reported usage and estimates can lag. These alerts do not enforce provider billing limits.</p></details>}
-      <div className={`terminal-frame ${session.status === 'idle' && !session.runId ? 'terminal-idle' : ''} ${chat ? 'chat-frame' : ''}`}>{chat ? <ChatView session={session} /> : <><TerminalViewport session={session} />{attention}</>}{conversation && !chat && resumeId && <div className="transcript-overlay"><TranscriptView agent={claude ? 'Claude Code' : engine === 'gemini' ? 'Gemini' : 'Codex'} load={() => workbench<ChannelTranscript>({ action: 'channel-transcript', sessionId: session.id })} /></div>}{welcome && <div className="session-welcome">
+      <div className={`terminal-frame ${session.status === 'idle' && !session.runId ? 'terminal-idle' : ''} ${chat ? 'chat-frame' : ''}`}>{chat ? <Suspense fallback={null}><ChatView session={session} /></Suspense> : <><TerminalViewport session={session} name={engineName} channel={channel} />{attention}</>}{conversation && !chat && resumeId && <div className="transcript-overlay"><TranscriptView agent={claude ? 'Claude Code' : engine === 'gemini' ? 'Gemini' : 'Codex'} load={() => workbench<ChannelTranscript>({ action: 'channel-transcript', sessionId: session.id })} /></div>}{welcome && <div className="session-welcome">
         {/* No 40 px engine tile stacked over the name (1.72): the header's avatar and the tile's edge already say whose it is. */}
         <h3>{chat ? engineName : claude ? 'Claude Code' : shell ? 'Terminal' : engine === 'gemini' ? 'Gemini' : custom ? look.name : 'Codex'}</h3>
         <p>{resumeId ? 'Continues your saved conversation.' : shell ? 'Your shell, in this folder. Nothing it prints is recorded.' : chat ? `${claude ? 'Claude Code' : engine === 'gemini' ? 'Gemini' : custom ? look.name : 'Codex'} as a conversation.` : 'Your account, tools and folder.'}{shell ? '' : ' CLI permissions and approvals apply.'}</p>

@@ -28,7 +28,7 @@ const written: { data: string; at: number }[] = [];
 const submitted: unknown[] = []; const host = { submit: { ok: true, value: 'sent' } as unknown };
 vi.stubGlobal('window', { codingHub: { copyText: async (text: string) => { copied.push(text); }, writeSession: async (input: { data: string }) => { written.push({ data: input.data, at: Date.now() }); return { ok: true, value: null }; }, submitSession: async (input: unknown) => { submitted.push(input); return host.submit; }, resizeSession: async () => ({ ok: true, value: null }) } });
 
-const { getTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, submitTerminal } = await import('./terminals');
+const { getTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, submitTerminal, untabTerminal, TERMINAL_KEYS_ID } = await import('./terminals');
 const { useHubStore } = await import('../state/hub-store');
 const { createSession, useWorkspaceStore } = await import('../state/workspace-store');
 
@@ -111,5 +111,14 @@ describe('a request Trace types into an agent’s terminal', () => {
   it('is not sent to a channel that is not running', async () => {
     const session = createSession('claude'); terminalFor(session);
     expect(await submitTerminal(session.id, 'Fix sum.js')).toBe(false); expect(submitted).toEqual([]);
+  });
+});
+
+describe('a terminal and the Tab key (audit 1.72 A1)', () => {
+  it('is no Tab stop, so Tab through the channels never ends in one, and says how its keys work', () => {
+    const attributes: Record<string, string> = {}; const textarea = { tabIndex: 0, setAttribute: (name: string, value: string) => { attributes[name] = value; } } as unknown as HTMLTextAreaElement;
+    untabTerminal(textarea);
+    expect(textarea.tabIndex).toBe(-1); expect(attributes['aria-describedby']).toBe(TERMINAL_KEYS_ID);
+    expect(() => untabTerminal(undefined)).not.toThrow();
   });
 });

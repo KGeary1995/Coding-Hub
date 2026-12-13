@@ -102,7 +102,7 @@ export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
         {engines ? <ul className="ui-list">{engines.map((item) => { const { icon: Mark, tone } = ENGINE_MARKS[item.provider]; return <li key={item.provider} className="ui-row tr-engine-row">
           <span className={`ui-avatar ${tone}`} aria-hidden="true"><Mark /></span>
           <span className="ui-row-main"><strong>{ENGINE_NAMES[item.provider]}</strong><small>{item.installed ? item.version ?? 'Installed' : 'Not installed'}</small></span>
-          {item.state === 'authenticated' ? <span className="ui-badge success dot">Signed in</span> : <button className="button small" onClick={() => setView('accounts')} aria-label={`Sign in to ${ENGINE_NAMES[item.provider]}`}>{item.installed ? 'Sign in' : 'Set up'}</button>}
+          {item.state === 'authenticated' ? <span className="ui-badge success dot">Signed in</span> : <button className="button small" onClick={() => setView('accounts')} aria-label={`${item.installed ? 'Sign in to' : 'Set up'} ${ENGINE_NAMES[item.provider]}`}>{item.installed ? 'Sign in' : 'Set up'}</button>}
         </li>; })}</ul>
           : enginesError ? <div className="ui-empty danger" role="alert"><CircleAlert aria-hidden="true" /><h3>Engines not checked</h3><p>{enginesError}</p><button className="button secondary" onClick={() => setView('accounts')}>Open Accounts & connections</button></div>
           : window.codingHub ? <div className="ui-empty" role="status"><Cpu aria-hidden="true" /><h3>Checking engines</h3><p>Looking for Claude Code, Codex, Gemini and GitHub CLI.</p></div>

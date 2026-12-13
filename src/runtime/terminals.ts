@@ -158,6 +158,17 @@ export function openTerminalLink(event: Pick<MouseEvent, 'ctrlKey' | 'metaKey'>,
 /** While the pointer is on a link the terminal's tooltip says how to open it. */
 const linkHover = (element: HTMLElement) => ({ hover: () => { element.title = LINK_HINT; }, leave: () => { element.removeAttribute('title'); } });
 
+/** The hidden sentence (App.tsx) that tells a screen reader how keys work in a terminal. */
+export const TERMINAL_KEYS_ID = 'terminal-keys';
+/**
+ * A terminal is not a Tab stop: Tab inside it is the CLI's, so Tab through the channels used to stop in the first terminal
+ * for good (audit 1.72 A1). Enter on the channel's tile goes in, F6 comes out (AccessibilityControls); a click still goes in.
+ */
+export function untabTerminal(textarea: HTMLTextAreaElement | undefined) {
+  if (!textarea) return;
+  textarea.tabIndex = -1; textarea.setAttribute('aria-describedby', TERMINAL_KEYS_ID);
+}
+
 /** Terminal instances outlive React tiles so navigation and isolation keep scrollback. */
 export function getTerminal(session: Session, container?: HTMLElement): TerminalEntry {
   const existing = terminals.get(session.id);
@@ -180,6 +191,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   // Addresses written out in the output.
   terminal.loadAddon(new WebLinksAddon(openTerminalLink, linkHover(element)));
   terminal.open(element);
+  untabTerminal(terminal.textarea);
   const entry: TerminalEntry = { terminal, element, fit, run: null, inputQueue: Promise.resolve() };
   terminals.set(session.id, entry);
   if (webglWanted()) setWebGL(entry, true);

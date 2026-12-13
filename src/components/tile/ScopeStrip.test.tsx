@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ScopeStrip } from './ScopeStrip';
+import { RESTING_SECONDS, ScopeStrip, traceState } from './ScopeStrip';
 
 const strip = (props: Partial<Parameters<typeof ScopeStrip>[0]>) => renderToStaticMarkup(<ScopeStrip sessionId="s1" state="working" engine="codex" limit={null} limitLabel="Context 13% (near its limit from 80%)" {...props} />);
 
@@ -56,5 +56,10 @@ describe('a channel’s footer', () => {
     // Not measured is a dash; a counted zero is 0.
     expect(strip({ engine: 'gemini', tokens: null })).toContain('<b class="tr-foot-value">—</b> <span class="tr-foot-long">tokens </span>today');
     expect(strip({ engine: 'gemini', tokens: 0 })).toContain('<b class="tr-foot-value">0</b> <span class="tr-foot-long">tokens </span>today');
+  });
+  it('draws a trace faint once its output is past, so an old burst is not read as work now (audit 1.72, F17)', () => {
+    const quiet = Array(120).fill(0); expect(traceState(quiet)).toBe('quiet');
+    const old = [...quiet]; old[10] = 400; expect(traceState(old)).toBe('resting');
+    const now = [...quiet]; now[120 - RESTING_SECONDS] = 5; expect(traceState(now)).toBe('live');
   });
 });

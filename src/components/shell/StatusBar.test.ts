@@ -3,7 +3,7 @@ import type { PlanLimits } from '../../../shared/plan-limits';
 import type { Session } from '../../../shared/types';
 import { useAllProjects, useWorktrees } from '../../state/projects';
 import { useWorkspaceStore } from '../../state/workspace-store';
-import { accountWarnings, jumpToChannel, planEngines, planReading, scrollToTile, statusProject } from './StatusBar';
+import { accountName, accountWarnings, jumpToChannel, pinnedReading, planEngines, planReading, rotatingReadings, scrollToTile, shownReading, statusProject, turningName } from './StatusBar';
 
 const reading = (extra: Partial<PlanLimits> = {}): PlanLimits => ({ engine: 'claude', account: 'Default', windows: [], plan: null, checkedAt: '2026-11-18T10:00:00.000Z', error: null, ...extra });
 const window = (label: string, usedPercent: number) => ({ label, usedPercent, resets: null });
@@ -87,3 +87,35 @@ describe('which engines have a plan cell', () => {
     expect(planEngines(on, [reading({ engine: 'hermes', windows: [window('Day', 8)], kept: 'gateway gone' })])).toEqual(['claude', 'gemini', 'hermes']);
   });
 });
+
+describe('Claude’s plan cell with several accounts (the owner’s request of 2026-12-13)', () => {
+  const claude = (account: string, week: number, extra: Partial<PlanLimits> = {}) => reading({ account, windows: [window('Week', week)], ...extra });
+  it('turns through the accounts that apply: the default login and each profile a channel runs on', () => {
+    const all = [claude('Default', 23), claude('Personal', 10), claude('Work', 40)];
+    expect(rotatingReadings(all, new Set(['Work'])).map((item) => item.account)).toEqual(['Default', 'Work']);
+    expect(rotatingReadings(all, new Set(['Work', 'Personal'])).map((item) => item.account)).toEqual(['Default', 'Personal', 'Work']);
+    // One that applies, or none: no turning, the cell is as before.
+    expect(rotatingReadings(all, new Set())).toEqual([]); expect(rotatingReadings([claude('Default', 5)], new Set(['Default']))).toEqual([]);
+    // An account with only an error has no limits to show.
+    expect(rotatingReadings([claude('Default', 5), reading({ account: 'Work', error: 'Not signed in.' })], new Set(['Work']))).toEqual([]);
+  });
+  it('names each account by its profile, the default login by the profile it is signed in as, or Default', () => {
+    expect(accountName(claude('Personal', 1))).toBe('Personal'); expect(accountName(claude('Default', 1))).toBe('Default');
+    expect(accountName(claude('Default', 1, { signedInAs: 'Work' }))).toBe('Work'); expect(accountName(claude('Default', 1, { signedInAs: 'me@example.com' }))).toBe('Default');
+  });
+  it('keeps one near its cap in view until it drops, so turning never hides a warning', () => {
+    const turning = [claude('Default', 23), claude('Work', 82), claude('Personal', 95)];
+    expect(pinnedReading(turning)?.account).toBe('Personal');
+    for (const step of [0, 1, 2, 3]) expect(shownReading(turning, step, false).account).toBe('Personal');
+    const calm = [claude('Default', 23), claude('Work', 40)];
+    expect(pinnedReading(calm)).toBeNull(); expect([0, 1, 2].map((step) => shownReading(calm, step, false).account)).toEqual(['Default', 'Work', 'Default']);
+  });
+  it('with less motion asked for, shows the fullest first and steps on only when pressed', () => {
+    const calm = [claude('Default', 23), claude('Work', 40), claude('Personal', 10)];
+    expect([0, 1, 2].map((step) => shownReading(calm, step, true).account)).toEqual(['Work', 'Default', 'Personal']);
+  });
+  it('has one name that lists every account, so a screen reader is not told each turn', () => {
+    expect(turningName([claude('Default', 23), claude('Work', 40.4)])).toBe('limits: Default, Week 23%; Work, Week 40%');
+  });
+});
+

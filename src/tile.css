@@ -159,7 +159,6 @@
 .tile-bars > .auto-check > span:not(.confirm-step) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-bars > .auto-check:has(.confirm-step) { flex-basis: 100%; }
 .auto-check .spin { animation: tr-auto-check-spin 1s linear infinite; } @keyframes tr-auto-check-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .auto-check .spin { animation: none; } }
 /* Undo last turn where it cannot work (not a Git folder): its reason is the tooltip. */
 .tr-detail-button[aria-disabled="true"] { opacity: .55; cursor: default; }
 .auto-check-output { flex-basis: 100%; max-height: 160px; overflow: auto; margin: 0 0 4px; padding: 6px 8px; border-radius: var(--tr-r-small); background: var(--tr-bg); font: 400 11px/16px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -275,12 +274,17 @@
 /* From 560 to 719 px (four tiles on a 1280 px screen) the header was full: the topic cut to one letter and the model to
    "fixture-mo…". There the topic leaves (it stays in the name's tooltip) and so does the header's trace (1.72). */
 @container (max-width: 719px) { .tr-tile-topic, .tr-scope.in-head .tr-scope-plot { display: none; } }
+/* A wide tile (a maximised one on a large screen): its controls and state stay near the name and numbers instead of a
+   screen's width away (audit 1.72, F16); the header's free room goes to the right of them. */
+@container (min-width: 960px) { .tr-tile-head > .tr-spacer { max-width: 160px; } .tr-tile-head > .tr-state-chip { margin-right: auto; } }
 .tr-foot-value { flex: none; font-weight: 600; color: var(--tr-fg); }
 .tr-foot-value.warning { color: var(--tr-st-limit); }
 /* An amount in context (no window known): quieter than a share, so it is not read as one. */
 .tr-foot-value.amount { font-weight: 500; color: var(--tr-fg-muted); }
 /* No output in the trace's two minutes: it keeps its place and is not drawn (a flat line read as an empty field). */
 .tr-scope-plot.quiet { visibility: hidden; }
+/* Output earlier, none for a while: faint, so a past burst is not taken for work now. */
+.tr-scope-plot.resting { opacity: .4; }
 /* In the header nothing waits for it, so a trace that is not drawn takes no room either (it left a gap before the model). */
 .tr-scope.in-head :is(.tr-scope-plot.quiet, .tr-scope-plot:is(.state-idle *)) { display: none; }
 .tr-foot-value.critical { color: var(--tr-danger); }
@@ -375,6 +379,11 @@
 @container (max-width: 260px) {
   .tr-tile .tr-state-chip { gap: 0; padding: 0 6px; min-width: 0; }
   .tr-state-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* The state's glyph (as the status bar draws it) instead of one dot in every state's colour: the shape tells the
+     states apart without the colour (WCAG 1.4.1; one dot for all until the 1.72 audit). */
+  .tr-tile .tr-state-chip > .dot { display: none; }
+  /* Drawn, not text (alternative text ""), so what the status says and is read out stays its word. */
+  .tr-tile .tr-state-chip::before { content: attr(data-glyph) / ""; font-family: var(--tr-font-mono); }
 }
 
 /* ---------- Higher contrast (Settings > Display) ---------- */
