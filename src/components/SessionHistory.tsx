@@ -12,6 +12,11 @@ import { channelNumber } from '../state/workspace-store';
 const Recovery = lazy(() => import('./WorkflowCenter').then((module) => ({ default: module.Recovery })));
 
 function date(value: string) { return new Date(value).toLocaleString(); }
+/**
+ * Saved output as shown: a terminal's blank rows before the first line with text and after the last are left out, so a run
+ * whose screen was mostly empty opens on its words, not on an empty box (42 blank rows first, in the 2026-12 audit).
+ */
+export function visibleOutput(text: string) { return text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd(); }
 function bytes(value: number) { return value < 1024 ? `${value} B` : `${(value / 1024).toFixed(1)} KiB`; }
 /** A run's status as a badge: a word in sentence case and its state colour. An active run is "Working" in its engine's colour, as a channel is. */
 const STATUS: Record<SessionHistoryRun['status'], { word: string; tone: string }> = { running: { word: 'Running now', tone: '' }, completed: { word: 'Completed', tone: 'success' }, interrupted: { word: 'Interrupted', tone: 'limit' } };
@@ -82,10 +87,10 @@ export function SessionHistory() {
       <div className="ui-card history-runs"><div className="ui-card-head"><Rows3 aria-hidden="true" /><h2>Recorded runs</h2><span className="ui-count neutral">{runs.length}</span></div>
         <label className="help-search history-filter"><Search size={16} aria-hidden="true" /><input type="search" aria-label="Filter recorded runs" placeholder="Filter runs" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         {!shown.length && <div className="ui-empty"><SearchX aria-hidden="true" /><h3>No runs match</h3><p>None of the {runs.length} runs has “{query.trim()}” in its channel, folder, engine or date.</p><button className="button secondary" onClick={() => setQuery('')}>Clear filter</button></div>}
-        <div className="ui-list history-list" role="list" aria-label="Recorded CLI runs">{shown.map((item) => { const named = runTitle(item, sessions); return <button key={item.runId} className={`ui-row history-run ${item.runId === selected ? 'selected' : ''}`} aria-current={item.runId === selected ? 'true' : undefined} onClick={() => { setSelected(item.runId); setConfirmRestore(false); }} aria-pressed={item.runId === selected}>
+        <ul className="ui-list history-list" aria-label="Recorded CLI runs">{shown.map((item) => { const named = runTitle(item, sessions); return <li key={item.runId}><button className={`ui-row history-run ${item.runId === selected ? 'selected' : ''}`} aria-current={item.runId === selected ? 'true' : undefined} onClick={() => { setSelected(item.runId); setConfirmRestore(false); }} aria-pressed={item.runId === selected}>
           <span className={`ui-avatar ${item.engine}`} aria-hidden="true">{createElement(ENGINE_ICONS[item.engine])}</span>
           <span className="ui-row-main"><span className="history-run-title"><strong>{named.title}</strong><span className={`ui-badge ${runBadge(item).tone}`}>{runBadge(item).word}</span></span>{!named.title.endsWith(named.folder) && <span className="history-run-folder">{named.folder}</span>}<small>{DEFAULT_TITLES[item.engine]} · {item.config.model || DEFAULT_MODEL}</small><span className="history-path" title={item.cwd}>{pathTail(item.cwd, 32)}</span><small>{date(item.startedAt)} · {bytes(item.recordedBytes)}</small></span>
-        </button>; })}</div></div>
+        </button></li>; })}</ul></div>
       <article className="ui-card history-record">
         <div className="ui-card-head"><span className={`ui-avatar small ${run?.engine ?? 'neutral'}`} aria-hidden="true">{createElement(run ? ENGINE_ICONS[run.engine] : TerminalSquare)}</span><h2>{run ? runTitle(run, sessions).title : 'Recorded run'} <span className="history-model">{run ? `${DEFAULT_TITLES[run.engine]} · ${run.config.model || DEFAULT_MODEL}` : ''}</span></h2>{run && <span className={`ui-badge ${runBadge(run).tone}`}>{runBadge(run).word}</span>}</div>
         <code className="history-cwd">{run?.cwd}</code>
@@ -93,7 +98,7 @@ export function SessionHistory() {
         {run?.status === 'interrupted' && <div className="ui-banner warning"><TriangleAlert aria-hidden="true" /><span>This process was interrupted. Its recorded output is history; no CLI process was recovered.</span></div>}
         {run && run.status !== 'running' && confirmRestore && <div className="ui-banner warning history-restore"><TriangleAlert aria-hidden="true" /><div><p>This adds an idle channel with this run’s agent, settings and folder; with all channels in use, it replaces the first idle one. Nothing starts until you press Start, and the agent picks up its conversation when it can.</p><div className="ui-actions"><button className="button primary small" onClick={() => { if (!useWorkspaceStore.getState().restoreRun(run)) setError('Every channel is running or starting. Stop a channel before restoring.'); }}>Confirm restore</button><button className="button secondary small" onClick={() => setConfirmRestore(false)}>Cancel</button></div></div></div>}
         {(log?.tailOnly || log?.logTruncated) && <div className="ui-banner info"><Info aria-hidden="true" /><span>{log.tailOnly && 'Showing the final 1 MiB of saved output. '}{log.logTruncated && 'Part of this run’s output was not saved because it reached the per-run limit.'}</span></div>}
-        {logError ? <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{logError}</span></p> : <pre aria-label="Saved terminal output">{log ? log.text || 'This run produced no saved output.' : 'Loading saved output…'}</pre>}
+        {logError ? <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{logError}</span></p> : <pre aria-label="Saved terminal output" tabIndex={0}>{log ? visibleOutput(log.text) || 'This run produced no saved output.' : 'Loading saved output…'}</pre>}
       </article></div>}
   </section>;
 }

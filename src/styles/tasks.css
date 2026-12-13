@@ -4,6 +4,8 @@
 .task-panel > .ui-banner { margin-bottom: 16px; }
 .task-howto { max-width: 760px; margin: -8px 0 16px; }
 .task-howto[open] > summary { margin-bottom: 8px; }
+/* A disclosure's line is a target: 24 px tall at least (WCAG 2.5.8). */
+.task-panel summary { min-height: 24px; }
 .task-howto :is(ol, p) { margin: 0; font: var(--tr-t-control); line-height: 20px; color: var(--tr-fg-muted); }
 /* The steps are numbered (the base sheet takes list marks away) and the closing line sits under their text. */
 .task-howto ol { padding-left: 40px; list-style: decimal; }

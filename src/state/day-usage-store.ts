@@ -19,6 +19,22 @@ export async function refreshUsageDays() {
   catch { /* The Usage screen falls back to Trace's own runs. */ }
   finally { readingDays = false; }
 }
+/**
+ * How often the Usage screen reads every day's logs again as usage changes: each read blocks the host for up to about
+ * 0.1 s, and usage changes as runs report, many times a minute while agents work (audit A10). Opening the screen and
+ * Refresh read at once.
+ */
+export const DAYS_EVERY_MS = 15_000;
+/** When the next read may start: now, or once `every` has passed since the last; null while one is already waiting. */
+export function nextDaysRead(last: number, now: number, waiting: boolean, every = DAYS_EVERY_MS): number | null { return waiting ? null : Math.max(0, last + every - now); }
+let lastDays = 0; let daysTimer: ReturnType<typeof setTimeout> | null = null;
+/** Reads every day's logs again, at most every DAYS_EVERY_MS; `now`: at once (the screen opened, or Refresh). */
+export function refreshUsageDaysSoon(now = false) {
+  const read = () => { daysTimer = null; lastDays = Date.now(); void refreshUsageDays(); };
+  if (now) { if (daysTimer) clearTimeout(daysTimer); read(); return; }
+  const wait = nextDaysRead(lastDays, Date.now(), daysTimer !== null); if (wait === null) return;
+  if (wait === 0) read(); else daysTimer = setTimeout(read, wait);
+}
 export async function refreshDayUsage() {
   if (reading) return; reading = true;
   // A long day's logs take more than one read: the next follows shortly, until they are caught up.

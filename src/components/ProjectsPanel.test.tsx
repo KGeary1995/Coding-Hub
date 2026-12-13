@@ -58,9 +58,20 @@ describe('the Projects page', () => {
     expect(weekText({ tokens: 2_000_000, cost: null, unpriced: 2, runs: 2 })).toBe('2m tokens · — (2 unpriced)');
   });
   it('says beside each disabled add button what is missing, and lets the GitHub card choose its own folder', () => {
-    const html = renderToStaticMarkup(<ProjectsPage cards={[]} />);
-    expect(html).toContain('Choose a parent folder first.'); expect(html).toContain('Choose the folder clones go into first.');
-    expect(html).toContain('aria-label="Choose the folder clones go into"');
+    expect(renderToStaticMarkup(<ProjectsPage cards={[]} kind="create" />)).toContain('Choose a parent folder first.');
+    const clone = renderToStaticMarkup(<ProjectsPage cards={[]} kind="clone" />);
+    expect(clone).toContain('Choose the folder clones go into first.');
+    // Named with the words on the button first (WCAG 2.5.3: a person who says "Choose folder" reaches it).
+    expect(clone).toContain('aria-label="Choose folder: where clones go"'); expect(renderToStaticMarkup(<ProjectsPage cards={[]} kind="create" />)).toContain('aria-label="Choose folder: the parent folder"');
+  });
+  it('shows one way to add a project at a time, chosen above its form', () => {
+    const folder = renderToStaticMarkup(<ProjectsPage cards={[]} />);
+    expect(folder).toContain('role="group" aria-label="How to add a project"'); expect(folder).toContain('aria-pressed="true">Folder on this computer</button>');
+    expect(folder).toContain('Existing folder path'); expect(folder).not.toContain('New project name'); expect(folder).not.toContain('Load GitHub repositories');
+    const create = renderToStaticMarkup(<ProjectsPage cards={[]} kind="create" />);
+    expect(create).toContain('New project name'); expect(create).not.toContain('Existing folder path'); expect(create).toContain('aria-pressed="true">New project</button>');
+    const clone = renderToStaticMarkup(<ProjectsPage cards={[]} kind="clone" />);
+    expect(clone).toContain('Load GitHub repositories'); expect(clone).not.toContain('New project name');
   });
   it('lists the projects first, with search past a few, and keeps the add forms behind Add project', () => {
     const recent = Array.from({ length: SEARCH_FROM + 1 }, (_, index) => `C:/code/p${index}`);
@@ -85,8 +96,9 @@ describe('the Projects page', () => {
   });
   it('shows the add forms at once when there is no project yet', () => {
     const html = renderToStaticMarkup(<ProjectsPanel />);
-    expect(html).toContain('Existing folder path'); expect(html).toContain('Load GitHub repositories'); expect(html).toContain('No projects yet'); expect(html).not.toContain('Search projects');
+    expect(html).toContain('Existing folder path'); expect(html).toContain('How to add a project'); expect(html).toContain('No projects yet'); expect(html).not.toContain('Search projects');
     // Adding lists a project without opening it (addProject), so the forms say add, not open.
-    expect(html).toContain('<h2>Add a folder on this computer</h2>'); expect(html).toContain('>Add this path</button>'); expect(html).toContain('Create project</button>'); expect(html).not.toContain('and open');
+    expect(html).toContain('<h2>Add a folder on this computer</h2>'); expect(html).toContain('>Add this path</button>'); expect(html).not.toContain('and open');
+    expect(renderToStaticMarkup(<ProjectsPage cards={[]} kind="create" />)).toContain('Create project</button>');
   });
 });

@@ -203,7 +203,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await tile(2).locator('.session-attention').waitFor(); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting'));
       await shot('09-needs-you');
       // Its notice is drawn while that tile is not on screen: on another page, and behind a maximised channel.
-      if (wanted('09-needs-you-other-page')) { await open('Changes'); await notice.waitFor(); await page.getByRole('button', { name: 'Not included src/greet.ts', exact: true }).waitFor(); await page.locator('[aria-label="Git diff"] .diff-line').first().waitFor(); await shot('09-needs-you-other-page'); await open('Workspace'); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting')); }
+      if (wanted('09-needs-you-other-page')) { await open('Changes'); await notice.waitFor(); await page.getByRole('button', { name: /^src\/greet\.ts, .+, Not included$/ }).waitFor(); await page.locator('[aria-label="Git diff"] .diff-line').first().waitFor(); await shot('09-needs-you-other-page'); await open('Workspace'); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting')); }
       if (wanted('09-needs-you-behind')) {
         await (await tileControl(tile(1), 'Isolate channel 1')).click(); await page.mouse.move(1, 1); await notice.waitFor(); await shot('09-needs-you-behind');
         await (await tileControl(tile(1), 'Restore grid')).click(); await page.mouse.move(1, 1); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting'));
@@ -253,7 +253,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
 
     await view('19-changes', async () => {
       await page.getByRole('button', { name: 'Changes', exact: true }).click();
-      await page.getByRole('button', { name: 'Not included src/greet.ts', exact: true }).click();
+      await page.getByRole('button', { name: /^src\/greet\.ts, .+, Not included$/ }).click();
       await page.getByLabel('Git diff', { exact: true }).getByText('trimmed', { exact: false }).first().waitFor();
       await longShot('19-changes');
     });
@@ -322,7 +322,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
     const SHORT = ['02-channels-running', '19-changes', '21-tasks', '23-usage', '30-settings'];
     const again = async (suffix) => {
       await view(`02-channels-running-${suffix}`, async () => { await open('Workspace'); await shot(`02-channels-running-${suffix}`); });
-      await view(`19-changes-${suffix}`, async () => { await open('Changes'); await page.getByRole('button', { name: 'Not included src/greet.ts', exact: true }).click(); await shot(`19-changes-${suffix}`); });
+      await view(`19-changes-${suffix}`, async () => { await open('Changes'); await page.getByRole('button', { name: /^src\/greet\.ts, .+, Not included$/ }).click(); await shot(`19-changes-${suffix}`); });
       for (const [name, label] of [['21-tasks', 'Tasks'], ['23-usage', 'Usage'], ['30-settings', 'Settings']]) await view(`${name}-${suffix}`, async () => { await open(label); await shot(`${name}-${suffix}`); });
     };
     if (flag('size') === undefined && SHORT.some((name) => wanted(`${name}-1100`))) { await scene('1100', async () => { await setSize(1100, 800); await again('1100'); }); await scene('size', () => setSize(width, height)); }

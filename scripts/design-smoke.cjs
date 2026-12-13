@@ -120,10 +120,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // the menu itself, 1.31.5) once Settings → Show advanced tools is on. The menu names the view it is on. Files is a tab,
     // Projects and Search are in no menu (the top bar of 2026-12-09).
     assert.deepEqual(await page.locator('.tr-tabs > button').allTextContents(), ['Workspace', 'Changes', 'Files', 'Tasks', 'Bots']);
-    await page.getByRole('button', { name: 'Activity views', exact: true }).click();
+    await page.getByRole('button', { name: /^Activity views/ }).click();
     assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history']);
     await page.keyboard.press('Escape'); await showAdvanced(page);
-    await page.getByRole('button', { name: 'Activity views', exact: true }).click();
+    await page.getByRole('button', { name: /^Activity views/ }).click();
     assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history', 'AI coaching', 'Verification profiles']);
     await page.getByRole('menuitem', { name: 'Verification profiles', exact: true }).click();
     await page.getByRole('heading', { name: 'Verification profiles', exact: true }).waitFor();
@@ -131,7 +131,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // it in its left half (it was 1200 px, left-aligned: a third of a 4K window).
     const pageBox = await page.locator('.verification-panel').evaluate((panel) => { const style = getComputedStyle(panel); return { max: style.maxWidth, left: style.marginLeft, right: style.marginRight }; });
     assert.ok(pageBox.max === '1600px' && pageBox.left === pageBox.right, `a form page's width and centring: ${JSON.stringify(pageBox)}`);
-    assert.equal(await page.getByRole('button', { name: 'Activity views', exact: true }).textContent(), 'Verification profiles▾');
+    assert.equal(await page.getByRole('button', { name: /^Activity views/ }).textContent(), 'Verification profiles▾');
     // A "?" opens its words as a note, from the keyboard too, and Escape closes it (1.31.5; it was a tooltip only).
     const help = page.getByRole('button', { name: 'Help: verification profiles', exact: true }); await help.focus(); await page.keyboard.press('Enter');
     await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor(); assert.equal(await help.getAttribute('aria-expanded'), 'true');
@@ -169,6 +169,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const looks = await page.evaluate(async () => {
       const root = document.documentElement; const before = { contrast: root.dataset.contrast, density: root.dataset.density }; root.dataset.contrast = 'high'; root.dataset.density = 'compact';
       const input = document.querySelector('[aria-label="Workspace search query"]'); input.focus(); await new Promise((resolve) => setTimeout(resolve, 500)); // after the border's fade
+      // A hidden window (CODING_HUB_TEST_HIDDEN, every local run) draws no frames, so its transitions never move: the border stayed
+      // at its first colour and this check failed on every computer but CI's, whose window shows. The fade is finished here.
+      for (const animation of input.getAnimations()) animation.finish();
       const probe = document.createElement('i'); probe.style.color = 'var(--tr-accent)'; document.body.append(probe); const accent = getComputedStyle(probe).color;
       probe.style.color = 'var(--tr-danger)'; const danger = getComputedStyle(probe).color; probe.className = 'ui-hint error-message'; probe.style.color = ''; const hint = getComputedStyle(probe).color; probe.remove();
       const card = document.createElement('div'); card.className = 'repository-workbench ui-card'; document.body.append(card); const padding = getComputedStyle(card).paddingTop; card.remove();

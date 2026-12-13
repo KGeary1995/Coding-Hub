@@ -171,9 +171,10 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
     <nav className="tr-tabs" aria-label="Main views">
       {PRIMARY_VIEWS.map(({ view, label, narrow }) => <button key={view} className={`${activeView === view ? 'active' : ''} ${narrow ? 'tr-narrow-out' : ''}`} aria-current={activeView === view ? 'page' : undefined} onClick={() => setView(view)}>{label}</button>)}
     </nav>
-    <MenuButton className="tr-activity" ariaLabel="Activity views" active={Boolean(activity)} label={<span className="tr-menu-label">{activity?.label ?? 'Activity'}</span>} items={toItems(shownViews(ACTIVITY_VIEWS, advanced))} />
+    {/* Named with the view it shows (WCAG 2.5.3: "Usage" is on the button), and the current page while it shows one. */}
+    <MenuButton className="tr-activity" ariaLabel={activity ? `Activity views: ${activity.label}` : 'Activity views'} active={Boolean(activity)} current={Boolean(activity)} label={<span className="tr-menu-label">{activity?.label ?? 'Activity'}</span>} items={toItems(shownViews(ACTIVITY_VIEWS, advanced))} />
     {/* A narrow window: Files, Tasks and Bots leave the tab row for this menu, and Activity's views join them. */}
-    <MenuButton className="tr-more" ariaLabel="More views" active={Boolean(narrowTab || activity)} label={<span className="tr-menu-label">{narrowTab?.label ?? activity?.label ?? 'More'}</span>}
+    <MenuButton className="tr-more" ariaLabel={narrowTab || activity ? `More views: ${(narrowTab ?? activity)!.label}` : 'More views'} active={Boolean(narrowTab || activity)} current={Boolean(narrowTab || activity)} label={<span className="tr-menu-label">{narrowTab?.label ?? activity?.label ?? 'More'}</span>}
       items={toItems([...PRIMARY_VIEWS.flatMap(({ view, label, narrow }) => narrow ? [{ view, label, icon: narrow }] : []), ...shownViews(ACTIVITY_VIEWS, advanced)])} />
     <span className="tr-spacer" />
     {activeView === 'workspace' && <StartOrderButton />}
