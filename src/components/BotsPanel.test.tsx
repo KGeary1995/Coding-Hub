@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { besideWarning, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, BotLearningNote, engineTone, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, stateTone, triggerWords } from './BotsPanel';
+import { BotSheet, BotsRoster, listWords, newBotKey, PAUSED_ALL_RUN, PAUSED_NOTE, SheetHead, tokenWords, WEBHOOK_WORDS, besideWarning, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, BotLearningNote, engineTone, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, stateTone, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
@@ -13,7 +13,7 @@ describe('the Bots page', () => {
   it('says each trigger in words', () => {
     expect(triggerWords({ trigger: { kind: 'schedule', cron: '0 8 * * 1-5', timezone: 'Europe/London' } })).toBe('Weekdays at 08:00 (London time)'); expect(triggerWords({ trigger: { kind: 'schedule', cron: '0 8 * * 1-5', timezone: 'Europe/London' } }, 'Europe/London')).toBe('Weekdays at 08:00');
     expect(triggerWords({ trigger: { kind: 'github', repos: ['o/r'], events: ['checks-failed'] } })).toBe('GitHub o/r: checks fail on a pull request');
-    expect(triggerWords({ trigger: { kind: 'webhook' } })).toBe('Signed webhook');
+    expect(triggerWords({ trigger: { kind: 'webhook' } })).toBe('When another program asks (webhook)');
   });
 
   it('draws an initial on its colour, or the picture, never markup from the name', () => {
@@ -70,7 +70,7 @@ describe('the Bots page', () => {
     expect(editor({ ...NEW_BOT(), outside: true })).toMatch(/type="checkbox" checked=""[^>]*\/>Use my Claude/);
     expect(editor({ ...NEW_BOT(), engine: { engine: 'custom', agent: 'hermes', model: '' } })).not.toContain('Use my Claude.ai connectors');
     // A Claude Code bot chooses its Claude account, Default first; no other agent has one.
-    expect(off).toMatch(/aria-label="Bot Claude account"[^>]*><option value="" selected="">Default · existing CLI login/); expect(editor({ ...NEW_BOT(), engine: { engine: 'codex', model: '' } })).not.toContain('Bot Claude account');
+    expect(off).toMatch(/aria-label="Bot Claude account"[^>]*><option value="" selected="">Default account \(the CLI’s own sign-in\)/); expect(editor({ ...NEW_BOT(), engine: { engine: 'codex', model: '' } })).not.toContain('Bot Claude account');
   });
 
   it('groups a picker’s choices as Settings → Tools does, the bot’s agent’s groups first', () => {
@@ -258,7 +258,10 @@ describe('the Bots page, after the December 2026 critique', () => {
     const form = { ...NEW_ROUTINE(), id: routineId, name: 'Morning check', instruction: 'Check.', timezone: 'UTC' };
     const html = renderToStaticMarkup(<RoutineEditor form={form} engine="claude" bot={{ name: 'Ops', avatar: { kind: 'initial', color: '#4f8cff' } }} setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
     expect(html).toContain('>Morning check · Ops</h2>'); expect(html).toContain('Save and run now'); expect(html).toContain('Your time zone:');
-    expect(renderToStaticMarkup(<RoutineEditor form={{ ...form, paused: true }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toMatch(/<button type="button" class="button secondary" disabled=""[^>]*>.*Save and run now/);
+    // A paused routine runs on Save and run now too (Run now is a person's choice, service.ts); only Pause all stops it, and then says so beside it.
+    expect(renderToStaticMarkup(<RoutineEditor form={{ ...form, paused: true }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toMatch(/<button type="button" class="button secondary"><svg[^]*?Save and run now/);
+    const held = renderToStaticMarkup(<RoutineEditor form={form} engine="claude" canRun={false} setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    expect(held).toMatch(/<button type="button" class="button secondary" disabled=""[^>]*>.*Save and run now/); expect(held).toContain(`role="status">${PAUSED_ALL_RUN}</small>`);
     expect(routineProblem({ ...form, kind: 'github', repos: '' })).toBe('Name at least one repository.'); expect(routineProblem({ ...form, name: '' })).toBe('Give the routine a name.'); expect(routineProblem(form)).toBe('');
     const github = renderToStaticMarkup(<RoutineEditor form={{ ...form, kind: 'github', repos: '' }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
     expect(github).toContain('placeholder="owner/repo"'); expect(github).toContain('Name at least one repository.'); expect(github).not.toContain('KGeary1995');
@@ -273,7 +276,7 @@ describe('the Bots page, after the December 2026 critique', () => {
     // The signing details are for developers, behind their own fold.
     expect(fresh).toMatch(/<summary>For developers<\/summary>[\s\S]*X-Trace-Signature/);
     const saved = renderToStaticMarkup(<BotEditor form={{ ...NEW_BOT(), id: botId, name: 'Ops', webhook: { url: 'https://x.example.com/h', send: 'important', local: false } }} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} remove={{ asking: false, ask: () => {}, keep: () => {}, confirm: () => {} }} />);
-    expect(saved).toContain('<details class="bot-section bot-more" open=""><summary><h3>Send results to a web address</h3><small>On</small>'); expect(saved).toContain('Settings · Ops'); expect(saved).toContain('aria-label="Delete Ops"');
+    expect(saved).toContain('<details class="bot-section bot-more" open=""><summary><h3>Send results to a web address</h3><small>On</small>'); expect(saved).toContain('Settings · Ops'); expect(saved).toContain('aria-label="Delete bot Ops"'); expect(saved).toContain('>Delete bot</button>');
     expect(saved).toContain('then starts a new conversation on that login'); expect(botProblem({ name: 'Ops', folder: { kind: 'project', directory: ' ' } })).toBe('Choose its project folder.');
     const asking = renderToStaticMarkup(<BotEditor form={{ ...NEW_BOT(), id: botId, name: 'Ops' }} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} remove={{ asking: true, ask: () => {}, keep: () => {}, confirm: () => {} }} />);
     expect(asking).toContain('Delete this bot and its routines? Its chat channel and memory notes stay.');
@@ -313,5 +316,57 @@ describe('what the Bots page says after an action', () => {
   });
   it('keeps a New bot wizard’s warning that came after the wizard was gone, for the page', () => {
     useLostBotWarning.setState({ text: 'Its routine was not added.' }); expect(useLostBotWarning.getState().text).toBe('Its routine was not added.'); useLostBotWarning.setState({ text: null });
+  });
+});
+
+describe('the Bots page, after the 1.72 audit', () => {
+  const routine = { id: '11111111-1111-4111-8111-111111111111', name: 'Morning check', instruction: 'Check.', trigger: { kind: 'schedule' as const, cron: '0 8 * * 1-5', timezone: 'UTC' }, target: 'chat' as const, paused: false, checkedAt: '2026-12-01T00:00:00.000Z' };
+  const view = (over: Partial<BotView> = {}) => ({ id: '22222222-2222-4222-8222-222222222222', name: 'Ops', title: 'Release manager', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], skills: [], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, chatSessionId: '33333333-3333-4333-8333-333333333333', paused: false, routines: [routine], createdAt: '2026-12-01T00:00:00.000Z', state: 'idle', lastRun: null, nextAt: null, routineNext: {}, ...over }) as unknown as BotView;
+  const roster = (bots: BotView[], pausedAll = false) => renderToStaticMarkup(<BotsRoster data={{ bots, pausedAll, runnerRoutines: false }} agents={[]} busy={false} local="UTC" removingRoutine={null} started={null} act={async () => true} open={() => {}} settings={() => {}} history={() => {}} runNow={() => {}} review={() => {}} editRoutine={() => {}} newRoutine={() => {}} setSecret={() => {}} setRemovingRoutine={() => {}} />);
+
+  it('names each bot as a heading, each routine button by its routine, and draws no empty list', () => {
+    const html = roster([view(), view({ id: '44444444-4444-4444-8444-444444444444', name: 'Scribe', routines: [] })]);
+    expect(html).toContain('<h2 title="Ops">Ops</h2>'); expect(html).toContain('<small title="Release manager">Release manager</small>');
+    // The visible words come first in each name (WCAG 2.5.3), then the routine they act on.
+    expect(html).toContain('aria-label="Run now, Morning check"'); expect(html).toContain('aria-label="Edit Morning check"'); expect(html).toContain('aria-label="Delete routine Morning check"');
+    expect(html.match(/<ul/g)).toHaveLength(1); expect(html).toContain('No routines yet.');
+  });
+
+  it('says what Pause holds on a paused bot, and nothing extra while every bot is paused', () => {
+    expect(roster([view({ paused: true, state: 'paused' })])).toContain(PAUSED_NOTE); expect(roster([view()])).not.toContain(PAUSED_NOTE);
+    expect(roster([view({ paused: true, state: 'paused' })], true)).not.toContain(PAUSED_NOTE);
+    expect(PAUSED_NOTE).toContain('Run now still runs one');
+  });
+
+  it('opens New bot with N, but never while typing, in a terminal or menu, with a modifier, or over an open sheet', () => {
+    const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false, ...mods });
+    const on = (selector: string | null) => ({ closest: (wanted: string) => selector && wanted.split(', ').includes(selector) ? {} : null });
+    expect(newBotKey(key('n'), on(null), false)).toBe(true); expect(newBotKey(key('N'), null, false)).toBe(true);
+    for (const field of ['input', 'textarea', 'select', '.xterm', '[role="menu"]', 'dialog']) expect(newBotKey(key('n'), on(field), false)).toBe(false);
+    expect(newBotKey(key('n'), on(null), true)).toBe(false); expect(newBotKey(key('m'), on(null), false)).toBe(false);
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey', 'defaultPrevented'] as const) expect(newBotKey(key('n', { [mod]: true }), on(null), false)).toBe(false);
+  });
+
+  it('names its sheet by its heading, and reaches Picture… with Tab', () => {
+    const html = renderToStaticMarkup(<BotSheet onClose={() => {}}><SheetHead title="Settings · Ops" /></BotSheet>);
+    const id = html.match(/<dialog[^>]*aria-labelledby="([^"]+)"/)![1]; expect(html).toContain(`<h2 id="${id}" tabindex="-1" autofocus="">Settings · Ops</h2>`);
+    // A real button opens the file box; the input itself stays out of the Tab order.
+    const editor = renderToStaticMarkup(<BotEditor form={NEW_BOT()} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    expect(editor).toContain('<button type="button" class="button secondary small">Picture…</button>'); expect(editor).toMatch(/<input type="file"[^>]*hidden=""[^>]*tabindex="-1"/); expect(editor).not.toContain('<label class="button secondary small">Picture');
+  });
+
+  it('keeps cron behind For developers, and says webhooks and accounts in plain words first', () => {
+    const editor = (form: Partial<ReturnType<typeof NEW_ROUTINE>>) => renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), timezone: 'UTC', ...form }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    const plain = editor({}); expect(plain).not.toContain('Custom (cron)'); expect(plain).toMatch(/<summary>For developers<\/summary><div><button type="button" class="quiet-button small">Write a cron expression instead/);
+    // A routine already written as cron shows its expression, with the choice that names it.
+    const cron = editor({ pick: null, cron: '*/7 * * * *' }); expect(cron).toContain('<option value="cron" selected="">Custom (cron)</option>'); expect(cron).not.toContain('Write a cron expression instead');
+    expect(plain).toContain(`<option value="webhook">${WEBHOOK_WORDS}</option>`); expect(plain).not.toContain('signed webhook');
+  });
+
+  it('folds a saved bot’s skills and apps with how many, and writes token counts as people read them', () => {
+    expect(listWords(0, 0)).toBe('None'); expect(listWords(1, 0)).toBe('1 skill'); expect(listWords(2, 1)).toBe('2 skills, 1 app'); expect(listWords(0, 3)).toBe('3 apps');
+    const saved = renderToStaticMarkup(<BotEditor form={{ ...NEW_BOT(), id: '22222222-2222-4222-8222-222222222222', name: 'Ops' }} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    expect(saved).toContain('<details class="bot-section bot-more"><summary><h3>Skills and apps</h3><small>None</small>');
+    expect(tokenWords(21400)).toBe('21,400 tokens'); expect(tokenWords(5)).toBe('5 tokens');
   });
 });

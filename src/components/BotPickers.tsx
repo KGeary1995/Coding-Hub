@@ -6,6 +6,7 @@ import type { CodexModelCatalog, GeminiModelCatalog } from '../../shared/workben
 import { appChoices, botModelRule, findChoices, MAX_BOT_APPS, MAX_BOT_SKILLS, skillChoices, validBotModel, type Choice } from '../../shared/bot-pickers';
 import { modelChoices, type ModelChoice } from '../../shared/model-name';
 import { MAX_MODEL_LENGTH } from '../../shared/schemas';
+import { DEFAULT_ACCOUNT } from '../../shared/accounts';
 import { agentModels, choosesModels, useAgentStore } from '../state/agent-store';
 import { hubCall, useHubStore } from '../state/hub-store';
 import { workbench } from '../runtime/workbench';
@@ -31,7 +32,7 @@ export function BotAgentField({ engine, agents, onChange }: { engine: BotEngine;
 export function BotAccountField({ engine, profile, onChange, saved = false }: { engine: BotEngine; profile: string; onChange: (profile: string) => void; saved?: boolean }) {
   const profiles = useAccountStore((state) => state.profiles); useEffect(() => { void refreshClaudeProfiles(); }, []);
   if (engine.engine !== 'claude') return null;
-  return <label className="ui-field">Account<select aria-label="Bot Claude account" value={profile} onChange={(e) => onChange(e.target.value)}><option value="">Default · existing CLI login</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}{profile && !profiles.some((item) => item.id === profile) && <option value={profile}>Saved profile · unavailable</option>}</select>
+  return <label className="ui-field">Account<select aria-label="Bot Claude account" value={profile} onChange={(e) => onChange(e.target.value)}><option value="">{DEFAULT_ACCOUNT}</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}{profile && !profiles.some((item) => item.id === profile) && <option value={profile}>Saved profile · unavailable</option>}</select>
     <small className="ui-hint">The Claude login its chat, runs and task channels use. Add logins in Settings → Accounts.{saved ? ' Saving a change stops its chat, and any reply in progress; it then starts a new conversation on that login.' : ''}</small></label>;
 }
 type Listed = { state: 'loading' } | { state: 'ready'; choices: ModelChoice[] } | { state: 'failed'; error: string };

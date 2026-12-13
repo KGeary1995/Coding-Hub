@@ -10,6 +10,7 @@ import { CodexModelPicker } from './CodexModelPicker';
 import { GeminiModelPicker } from './GeminiModelPicker';
 import { MAX_MODEL_LENGTH, MAX_TOKEN_SETTING, modelValue, permissionLevel } from '../../shared/schemas';
 import { modelLabel } from '../../shared/model-name';
+import { DEFAULT_ACCOUNT } from '../../shared/accounts';
 
 /** Claude Code's model, chosen by name; "Another model" takes an exact ID or alias for one not listed. */
 function ClaudeModelControl({ config, onChange }: { config: ClaudeCLIEngineConfig; onChange: (config: CLIEngineConfig) => void }) {
@@ -87,7 +88,7 @@ function BuiltInControls({ id, config, directory, onChange }: { id: string; conf
       {config.engine === 'claude' && <ClaudeModelControl config={config} onChange={onChange} />}
       {config.engine === 'claude' ? <>
         <label className="model-control ui-field">Claude account profile
-          <select aria-label="Claude account profile" value={config.accountProfileId ?? ''} onChange={(event) => onChange(withProfile(config, event.target.value, kept.current))}><option value="">Default · existing CLI login</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}{config.accountProfileId && !profiles.some((p) => p.id === config.accountProfileId) && <option value={config.accountProfileId}>Saved profile · unavailable</option>}</select>
+          <select aria-label="Claude account profile" value={config.accountProfileId ?? ''} onChange={(event) => onChange(withProfile(config, event.target.value, kept.current))}><option value="">{DEFAULT_ACCOUNT}</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}{config.accountProfileId && !profiles.some((p) => p.id === config.accountProfileId) && <option value={config.accountProfileId}>Saved profile · unavailable</option>}</select>
           <small className="ui-hint">Create and connect named accounts in Settings → Accounts. Stop this channel before changing its account.</small>
           {setAside && <small className="ui-hint" role="status">The saved conversation belongs to {setAside[0] ? profiles.find((p) => p.id === setAside[0])?.name ?? 'another profile' : 'the default sign-in'}, so the next start begins a new conversation. Choose that account again to continue it.</small>}
           {error && <small className="ui-hint error-message" role="alert">{error}</small>}
