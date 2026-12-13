@@ -953,6 +953,13 @@ describe('OSC 7501 from agents other than Gemini (1.43.0)', () => {
     pty.data(status(`state=blocked:kind=permission:msg=${Buffer.from('Approve?').toString('base64')}`)); expect(manager.midTurn('cdx')).toBe(true);
     pty.data(status('state=done')); expect(manager.midTurn('cdx')).toBe(false); expect(manager.midTurn('nobody')).toBe(false);
   });
+  it('tells the window each time midTurn changes, once, so its tile is Working or Ready as a phone shows it (1.72)', async () => {
+    const { processes, events, start } = codexFixture(); await start(); const pty = processes[0];
+    const turns = () => events.flatMap((event) => event.type === 'turn' ? [event.open] : []);
+    pty.data('plain output'); expect(turns()).toEqual([]);
+    pty.data(status('state=working')); pty.data('more output'); expect(turns()).toEqual([true]);
+    pty.data(status('state=done')); expect(turns()).toEqual([true, false]);
+  });
   const told = (events: SessionEvent[]) => events.filter((event) => ['attention', 'answered'].includes(event.type)).map((event) => event.type === 'attention' ? ['attention', event.message] : ['answered', 'finished' in event ? event.finished : false]);
   it('reads a question, its answer and the turn’s end from any CLI that sends it', async () => {
     const { processes, events, start } = codexFixture(); await start(); const pty = processes[0];
@@ -1078,6 +1085,19 @@ describe('the background runner', () => {
     // It is a run like any other from here: typing reaches it, and its exit ends the channel.
     manager.write(1, { sessionId: 'tile-a', runId: '55555555-5555-4555-8555-555555555555', data: 'ls\r' }); expect(processes[0].write).toHaveBeenCalledWith('ls\r');
     processes[0].exit({ exitCode: 0 }); expect(events.at(-1)).toMatchObject({ type: 'exit', runId: '55555555-5555-4555-8555-555555555555', exitCode: 0 });
+  });
+
+  it('tells the window where a terminal taken up is in its turn after its start, and again when a window loads', async () => {
+    const working = `${String.fromCharCode(27)}]7501;state=working${String.fromCharCode(7)}`;
+    const { manager, held, events } = heldFixture(); const pty = new FakePty();
+    held.take.mockImplementation(async (sessionId: string) => ({ pty: pty as unknown as IPty, tail: 'before', meta: { session: { sessionId, runId: '66666666-6666-4666-8666-666666666666', engine: 'codex' as const, pid: 0, cwd: process.cwd() }, config: { engine: 'codex' as const, model: '', reasoningEffort: null } } }) as never);
+    await manager.start(1, request('tile-b'));
+    // Told after `started`, which resets the tile's turn: a turn told before it would be lost.
+    const started = events.findIndex((event) => event.type === 'started'); const told = events.findIndex((event) => event.type === 'turn');
+    expect(told).toBeGreaterThan(started); expect(events[told]).toMatchObject({ type: 'turn', open: false });
+    pty.data(working); events.length = 0;
+    manager.resendTurns(1); manager.resendTurns(2);
+    expect(events.filter((event) => event.type === 'turn')).toEqual([{ type: 'turn', sessionId: 'tile-b', runId: '66666666-6666-4666-8666-666666666666', open: true }]);
   });
 
   it('gives a kept terminal back, still running, when its start is cancelled after it was taken', async () => {

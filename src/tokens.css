@@ -55,7 +55,8 @@
   --tr-st-idle: var(--tr-fg-dim);
   --tr-st-starting: var(--tr-fg);
   --tr-st-finished: var(--tr-success);
-  --tr-st-done: var(--tr-accent);    /* a turn ended while the person looked elsewhere */
+  --tr-st-ready: var(--tr-fg-muted);  /* running and waiting for the person's next request: calm, a light neutral (10.5:1 on a card) */
+  --tr-st-done: #c9b2ff;       /* a turn ended while the person looked elsewhere: lavender, not the accent blue of selection and focus (9.7:1 on a card), and drawn as a tinted word */
   --tr-st-failed: var(--tr-danger);
   --tr-on-waiting: var(--tr-on-light);
   /* The state edge: a channel's state is the colour of its tile's left edge (and one word in its header), not a badge.

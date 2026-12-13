@@ -50,13 +50,13 @@ async function until(page, bar, test, minutes, label) {
       await panel.getByLabel('Rounds', { exact: true }).selectOption('1'); await shot(page, '01-setup');
     });
     const box = page.getByRole('textbox', { name: 'Message to the Round Table' }); await box.waitFor({ timeout: 240000 });
-    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('drives'), null, { timeout: 240000 });
+    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('edits files'), null, { timeout: 240000 });
     note('discussion-open', { bar: await page.locator('.table-bar').innerText() });
     await box.fill('Do not change any file. In one sentence each: what is this project about, going by README.md? Remember the code word HERON for later.'); await box.press('Enter');
     await page.waitForTimeout(8000);
     let r = await until(page, '.table-bar', (text, status) => /Your turn/i.test(status), 8, 'discussion'); note('discussion-done', r);
     let text = await thread(page); await shot(page, '02-discussion');
-    note('discussion-thread', { tail: text.slice(-2500), pineapple: /PINEAPPLE/.test(text), labels: { claude: /Claude Code · Driver/.test(text), codex: /Codex · Review/.test(text), tests: /Tests · Review/.test(text) } });
+    note('discussion-thread', { tail: text.slice(-2500), pineapple: /PINEAPPLE/.test(text), labels: { claude: /Claude Code · Edits files/.test(text), codex: /Codex · Reviews/.test(text), tests: /Tests · Reviews/.test(text) } });
 
     // 2. The third seat's model changed on the open table: it restarts, the table seats itself again, and it still knows the conversation.
     await page.locator('.table-bar').getByRole('button', { name: 'Seats' }).click();
@@ -68,7 +68,7 @@ async function until(page, bar, test, minutes, label) {
     const closed = await edit.waitFor({ state: 'detached', timeout: 240000 }).then(() => true, () => false);
     note('model-change-applied', { closed, error: closed ? null : await edit.locator('[role=alert]').allInnerTexts().catch(() => []) });
     if (!closed) await edit.getByRole('button', { name: 'Cancel', exact: true }).click().catch(() => {});
-    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('drives') && document.querySelector('.table-bar select'), null, { timeout: 240000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('edits files') && document.querySelector('.table-bar select'), null, { timeout: 240000 }).catch(() => {});
     await page.waitForTimeout(4000); note('after-model-change', { bar: await page.locator('.table-bar').innerText().catch(() => 'no bar'), tiles: await page.locator('.session-tile').count() });
     await box.fill('Do not change any file. Each of you: which code word did I ask you to remember? Answer in three words at most.'); await box.press('Enter');
     await page.waitForTimeout(8000);
@@ -83,7 +83,7 @@ async function until(page, bar, test, minutes, label) {
       }
       note('claude-models-used', models);
     } catch (error) { note('claude-models-used', { error: String(error).slice(0, 200) }); }
-    await page.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await page.waitForTimeout(8000);
+    await page.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await page.getByRole('button', { name: 'Close table', exact: true }).click(); await page.waitForTimeout(8000);
     note('discussion-closed', { tiles: await page.locator('.session-tile').count() });
 
     // 3. A hierarchy: Codex plans and gives the final review, Claude Code (Haiku) builds, Codex then Claude Code (Haiku) review.

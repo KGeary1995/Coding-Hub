@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatBlock } from '../../../shared/chat';
-import type { ChatItem, SubagentActivity, ToolResult } from '../../state/chat-store';
-import { answeredChoices, followsBottom, Item, type ItemProps, questionAnswer, sameItem, stepLine, TableBar, useWorkingWord, WORKING_WORDS, workingText } from './ChatParts';
+import type { ChatItem, ChatThread, SubagentActivity, ToolResult } from '../../state/chat-store';
+import { answeredChoices, approvesPlan, closeWords, followsBottom, Item, type ItemProps, questionAnswer, requestLinks, sameItem, SeatShow, stepLine, TableBar, ThreadItems, currentStep, waitsForAnswer, workingText } from './ChatParts';
+import { withShades } from './seat-view';
 import { seatViews } from './seat-view';
 
 const said = (id: string, text: string, streaming = ''): ChatItem => ({ kind: 'assistant', id, blocks: [{ type: 'text', text }], streaming });
@@ -93,8 +94,8 @@ describe('a command or file change from Codex or Gemini CLI', () => {
   });
   it('offers Codex’s session-wide allow to a Codex seat whatever its name, and Claude’s to a Claude seat named Codex', () => {
     const draw = (agent: string, engine: 'claude' | 'codex') => renderToStaticMarkup(<Item {...props(asking('Shell', { command: 'ls' }))} agent={agent} engine={engine} />);
-    expect(draw('Reviewer', 'codex')).toContain('Allow for this session'); expect(draw('Reviewer', 'codex')).not.toContain('Allow edits this run');
-    expect(draw('Codex', 'claude')).toContain('Allow edits this run');
+    expect(draw('Reviewer', 'codex')).toContain('Allow for this session'); expect(draw('Reviewer', 'codex')).not.toContain('Allow all edits this run');
+    expect(draw('Codex', 'claude')).toContain('Allow all edits this run');
     // Without a seat (an older caller), the name decides as before.
     expect(renderToStaticMarkup(<Item {...props(asking('Shell', { command: 'ls' }))} agent="Codex" />)).toContain('Allow for this session');
   });
@@ -136,7 +137,7 @@ describe('a Round Table bar and its token counts', () => {
   it('shows a seat whose usage is not measured yet as a dash, and keeps 0 for a counted zero', () => {
     const seats = [...counted(12_400, 0), { ...counted(0, 0)[1], id: 'g', engine: 'gemini' as const, name: 'Gemini CLI', working: 'Gemini CLI', colour: 'gemini' as const, tokens: null }];
     const html = renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} seats={seats} onRequest={() => {}} />);
-    expect(html).toMatch(/<b class="seat-text-codex">Codex 0<\/b> · <b class="seat-text-gemini">Gemini CLI —<\/b>/);
+    expect(html).toContain('New tokens today: Claude 12k · Codex 0 · Gemini CLI —');
     expect(html).toContain('Gemini CLI — (—: not measured yet)');
   });
   it('says who is writing, not "Your turn", while the lead writes a reply nobody asked it for', () => {
@@ -147,15 +148,22 @@ describe('a Round Table bar and its token counts', () => {
     const seats = counted(0, 0).map((seat, index) => index ? { ...seat, state: 'working' } : seat);
     expect(renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy seats={seats} onRequest={() => {}} />)).toContain('<span class="table-status" aria-live="polite">Codex is working</span>');
   });
-  it('keeps who drives and the counts in a tooltip as well as in the bar, so a narrow tile can take them out of the bar', () => {
+  it('leads with the status, says who edits files, and keeps the counts in the tooltip and for screen readers only', () => {
     const html = renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} seats={counted(12_400, 800)} onRequest={() => {}} />);
-    expect(html).toContain('<span class="table-group" title="Claude drives · Codex reviews. New tokens today: Claude 12k · Codex 800">');
-    expect(html).toContain('<span class="table-roles">Claude drives · Codex reviews</span>');
-    expect(html).toMatch(/class="table-tokens tnum"[^>]*><b class="seat-text-claude">Claude 12k<\/b> · <b class="seat-text-codex">Codex 800<\/b>/);
+    expect(html).toContain('<span class="table-group table-lead" title="Claude edits files · Codex reviews. New tokens today: Claude 12k · Codex 800">');
+    expect(html).toMatch(/<strong>Round Table<\/strong><span class="table-status" aria-live="polite">Your turn<\/span><span class="table-roles">Claude edits files · Codex reviews<\/span>/);
+    // The counts are drawn hidden (chat.css), read out, and are the group's tooltip.
+    expect(html).toContain('<span class="table-tokens tnum">New tokens today: Claude 12k · Codex 800</span>');
+  });
+  it('does not list a seat that is simply running, only one whose state asks something', () => {
+    const quiet = counted(0, 0).map((seat, index) => index ? { ...seat, state: 'running' } : seat);
+    expect(renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} seats={quiet} onRequest={() => {}} />)).not.toContain('table-partner');
+    const asking = counted(0, 0).map((seat, index) => index ? { ...seat, state: 'needs approval' } : seat);
+    expect(renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} seats={asking} onRequest={() => {}} />)).toContain('<span class="table-partner waiting"');
   });
   it('has no counts where it is given none (a phone, a linked computer)', () => {
     const html = renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} onRequest={() => {}} />);
-    expect(html).not.toContain('tokens'); expect(html).toContain('<span class="table-group" title="Claude drives · Codex reviews">');
+    expect(html).not.toContain('tokens'); expect(html).toContain('<span class="table-group table-lead" title="Claude edits files · Codex reviews">');
   });
   it('keeps Swap’s label as its name where a narrow tile shows only its icon', () => {
     expect(renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} onRequest={() => {}} />)).toMatch(/<span class="table-swap">Swap<\/span><\/button>/);
@@ -198,19 +206,27 @@ describe('Claude’s questions (AskUserQuestion)', () => {
 });
 
 describe('the working line', () => {
-  it('shows a playful word alone in a chat, and who works at a table', () => {
-    expect(workingText(['Claude'], 'Razzle-dazzling', false)).toBe('Razzle-dazzling…');
-    expect(workingText(['Claude', 'Codex'], 'Pondering', true)).toBe('Claude and Codex: Pondering…');
-    expect(WORKING_WORDS).toContain('Razzle-dazzling'); expect(new Set(WORKING_WORDS).size).toBe(WORKING_WORDS.length);
+  const thread = (items: ChatItem[], results: ChatThread['results'] = {}): ChatThread => ({ runId: 'r', items, results, busy: true, model: null });
+  it('says "Working…" or the step under way, and who works at a table', () => {
+    expect(workingText(['Claude'], null, false)).toBe('Working…');
+    expect(workingText(['Claude'], 'Running npm test', false)).toBe('Running npm test…');
+    expect(workingText(['Claude', 'Codex'], null, true)).toBe('Claude and Codex: Working…');
+    expect(workingText([], 'Reading src/a.ts', true)).toBe('The Round Table: Reading src/a.ts…');
   });
-  it('keeps one word while the chat works and picks again for the next reply', () => {
-    const random = vi.spyOn(Math, 'random');
-    let seen = ''; const Probe = ({ busy }: { busy: boolean }) => { seen = useWorkingWord(busy); return null; };
-    // One component's hook across renders: a ref held by a function component rendered by hand is not kept, so the
-    // pick is checked through Math.random calls instead.
-    random.mockReturnValue(0); renderToStaticMarkup(<Probe busy />); expect(seen).toBe(WORKING_WORDS[0]);
-    random.mockReturnValue(0.999); renderToStaticMarkup(<Probe busy />); expect(seen).toBe(WORKING_WORDS.at(-1));
-    random.mockRestore();
+  it('says the agent waits for the person while a request is open, not that it works', () => {
+    expect(workingText(['Claude'], 'Running npm test', false, true)).toBe('Waiting for your answer');
+    expect(workingText(['Codex'], null, true, true)).toBe('Codex: waiting for your answer');
+    const open: ChatItem = { kind: 'permission', id: 'p', toolName: 'Write', description: '', input: {}, canAllowEdits: false, answer: null };
+    expect(waitsForAnswer(thread([open]))).toBe(true); expect(waitsForAnswer(thread([{ ...open, answer: 'allowed' }]))).toBe(false);
+  });
+  it('names the latest tool call still waiting for its result, as a person says it', () => {
+    const call = (id: string, name: string, input: Record<string, unknown>): ChatItem => ({ kind: 'assistant', id: `m-${id}`, blocks: [{ type: 'tool', id, name, input }], streaming: '' });
+    expect(currentStep(thread([call('t1', 'Bash', { command: 'npm test' })]))).toBe('Running npm test');
+    expect(currentStep(thread([call('t1', 'Read', { file_path: 'src/greet.ts' })]))).toBe('Reading src/greet.ts');
+    // Its result came: the agent is writing, so no step is named; nor after the person's next message.
+    expect(currentStep(thread([call('t1', 'Bash', { command: 'npm test' })], { t1: { text: 'ok', isError: false, image: false } }))).toBeNull();
+    expect(currentStep(thread([call('t1', 'Bash', { command: 'npm test' }), { kind: 'user', id: 'u', text: 'next', images: [], at: '' }]))).toBeNull();
+    expect(currentStep(thread([]))).toBeNull();
   });
 });
 
@@ -265,5 +281,91 @@ describe('following a reply as it comes', () => {
     expect(followsBottom({ scrollTop: 1440, scrollHeight: 1940, clientHeight: 500 } as HTMLElement, last)).toBe(true);
     // A real step up afterwards still stops it.
     expect(followsBottom({ scrollTop: 1420, scrollHeight: 1940, clientHeight: 500 } as HTMLElement, last)).toBe(false);
+  });
+});
+
+describe('a request already answered, said on its tool call', () => {
+  const write = { file_path: 'notes.txt', content: 'hi' };
+  const call: ChatItem = { kind: 'assistant', id: 'm1', blocks: [{ type: 'tool', id: 't1', name: 'Write', input: write }], streaming: '' };
+  const asked = (answer: 'allowed' | 'denied' | 'closed' | null, input: Record<string, unknown> = write): ChatItem => ({ kind: 'permission', id: 'p1', toolName: 'Write', description: 'notes.txt', input, canAllowEdits: true, answer });
+  it('hides an answered approval and marks its call, with the request’s description', () => {
+    const { hidden, decided } = requestLinks([call, asked('allowed')]);
+    expect([...hidden]).toEqual(['p1']); expect(decided.get('m1')).toBe('t1\tallowed\tnotes.txt');
+    expect(requestLinks([call, asked('denied')]).decided.get('m1')).toBe('t1\tdenied\tnotes.txt');
+  });
+  it('matches the call the request names by its tool use id, else the calls in order, not the last first', () => {
+    const twice: ChatItem = { kind: 'assistant', id: 'm1', blocks: [{ type: 'tool', id: 't1', name: 'Write', input: write }, { type: 'tool', id: 't2', name: 'Write', input: write }], streaming: '' };
+    const second: ChatItem = { kind: 'permission', id: 'p2', toolName: 'Write', description: 'again', input: write, canAllowEdits: true, answer: 'denied' };
+    expect(requestLinks([twice, asked('allowed'), second]).decided.get('m1')).toBe('t1\tallowed\tnotes.txt\nt2\tdenied\tagain');
+    // Named by id: the second call, whatever its order, and even under another display name.
+    const named: ChatItem = { kind: 'permission', id: 'p3', toolName: 'Write file', description: 'notes.txt', input: write, canAllowEdits: true, answer: 'allowed', toolUseId: 't2' };
+    expect(requestLinks([twice, named]).decided.get('m1')).toBe('t2\tallowed\tnotes.txt');
+  });
+  it('keeps the request’s description on the folded call', () => {
+    const html = renderToStaticMarkup(<Item {...props(call)} decided={'t1\tallowed\tWrite the notes file'} />);
+    expect(html).toContain('<span class="chat-tool-decided">Allowed by you</span>'); expect(html).toContain('<span class="chat-tool-request">Write the notes file</span>');
+  });
+  it('keeps the card of a request still open, closed, or with no matching call (a Codex approval names only its files)', () => {
+    for (const answer of [null, 'closed'] as const) expect(requestLinks([call, asked(answer)]).hidden.size).toBe(0);
+    expect(requestLinks([call, asked('allowed', { file_path: 'other.txt', content: 'x' })]).hidden.size).toBe(0);
+    // Not across the person's message: a call from an earlier turn is not this request's.
+    expect(requestLinks([call, { kind: 'user', id: 'u', text: 'again', images: [], at: '' }, asked('allowed')]).hidden.size).toBe(0);
+  });
+  it('draws one card, saying who answered, and no tool card for a question', () => {
+    const seat = { id: 's', engine: 'claude' as const, lead: true, name: 'Claude', working: 'Claude', duties: [], driver: false, colour: 'claude' as const };
+    const question: ChatItem = { kind: 'assistant', id: 'm2', blocks: [{ type: 'tool', id: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [{ label: 'A' }] }] } }], streaming: '' };
+    const thread: ChatThread = { runId: 'r', items: [call, asked('allowed'), question], results: { t1: { text: 'File written.', isError: false, image: false } }, busy: false, model: null };
+    const html = renderToStaticMarkup(<ThreadItems entries={thread.items.map((item) => ({ item, seat, thread }))} table={false} answerFor={() => () => () => {}} view={() => {}} />);
+    expect(html).not.toContain('Claude wants to use Write'); expect(html).toContain('<span class="chat-tool-decided">Allowed by you</span>'); expect(html).not.toContain('AskUserQuestion');
+  });
+});
+
+describe('a table reply’s step word', () => {
+  it('is a chip at a table, and left as written in a chat of its own', () => {
+    const plan = said('a', '1. Add it.\nPLAN READY');
+    const atTable = renderToStaticMarkup(<Item {...props(plan)} author="planner" />);
+    expect(atTable).toContain('<p class="chat-marker"><span>Plan ready</span></p>'); expect(atTable).not.toContain('PLAN READY');
+    expect(renderToStaticMarkup(<Item {...props(plan)} />)).toContain('PLAN READY');
+  });
+});
+
+describe('Show and Close at a Round Table', () => {
+  it('lists every seat by name, the lead as this channel', () => {
+    const html = renderToStaticMarkup(<SeatShow lead="Builder" seats={[{ id: 'p', name: 'Planner' }, { id: 'r', name: 'Reviewer' }]} showing={null} onShow={() => {}} />);
+    expect(html).toContain('<option value="" selected="">Builder (this channel)</option><option value="p">Planner</option><option value="r">Reviewer</option>');
+  });
+  it('names who Close stops, and asks before it does', () => {
+    expect(closeWords(['Codex', 'Tests'])).toBe('Close the Round Table and stop Codex and Tests'); expect(closeWords([])).toBe('Close the Round Table and stop its other agents');
+  });
+  it('draws a second seat of a colour in its lighter shade', () => {
+    const views = withShades([{ colour: 'claude' as const }, { colour: 'codex' as const }, { colour: 'codex' as const }, { colour: 'codex' as const }]);
+    expect(views.map((view) => Boolean(view.shade))).toEqual([false, false, true, false]);
+  });
+});
+
+describe('a question the agent asked, in the thread', () => {
+  const ask = { questions: [{ question: 'Which database?', options: [{ label: 'Postgres' }] }] };
+  const question: ChatItem = { kind: 'assistant', id: 'm1', blocks: [{ type: 'tool', id: 'q1', name: 'AskUserQuestion', input: ask }], streaming: '' };
+  const card: ChatItem = { kind: 'permission', id: 'p1', toolName: 'AskUserQuestion', description: '', input: ask, canAllowEdits: false, answer: 'allowed', answers: { 'Which database?': 'Postgres' } };
+  it('is left to its question card when the thread has one, and the message is no empty bubble', () => {
+    const { carded } = requestLinks([question, card]); expect(carded.get('m1')).toBe('q1');
+    expect(renderToStaticMarkup(<Item {...props(question)} carded="q1" />)).toBe('');
+  });
+  it('is drawn as a Question with its recorded answer in a resumed transcript, which has no card', () => {
+    expect(requestLinks([question]).carded.size).toBe(0);
+    const html = renderToStaticMarkup(<Item {...props(question, { q1: { text: 'Postgres', isError: false, image: false } })} />);
+    expect(html).toContain('<strong>Question</strong>'); expect(html).toContain('Which database?'); expect(html).toContain('Answer: Postgres');
+  });
+});
+
+describe('Ctrl+Enter in a Round Table’s message box', () => {
+  const ctrl = { key: 'Enter', ctrlKey: true, metaKey: false };
+  it('approves the plan only from an empty box with no images, while the table’s own thread shows the plan', () => {
+    expect(approvesPlan(ctrl, '  ', 0, true)).toBe(true); expect(approvesPlan({ ...ctrl, ctrlKey: false, metaKey: true }, '', 0, true)).toBe(true);
+    expect(approvesPlan(ctrl, 'change step 2', 0, true)).toBe(false);
+    expect(approvesPlan(ctrl, '', 1, true)).toBe(false);
+    // Another seat's conversation in view (planReview false), or no plan waiting.
+    expect(approvesPlan(ctrl, '', 0, false)).toBe(false);
+    expect(approvesPlan({ ...ctrl, ctrlKey: false }, '', 0, true)).toBe(false);
   });
 });

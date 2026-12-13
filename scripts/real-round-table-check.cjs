@@ -31,7 +31,7 @@ const taskColumn = async (page) => page.evaluate(() => { for (const section of d
     await page.waitForSelector('.tr-empty, .session-tile'); await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
     await startTable(page, 'Round Table');
     const box = page.getByRole('textbox', { name: 'Message to the Round Table' }); await box.waitFor({ timeout: 180000 });
-    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('drives'), null, { timeout: 180000 });
+    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('edits files'), null, { timeout: 180000 });
     await page.getByRole('combobox', { name: 'Permissions' }).selectOption('ask').catch((e) => note('permissions-failed', { error: String(e) }));
     await page.locator('.table-rounds select').selectOption('1');
     await shot(page, '01-table-open'); note('table-open', { bar: await page.locator('.table-bar').innerText() });
@@ -62,12 +62,12 @@ const taskColumn = async (page) => page.evaluate(() => { for (const section of d
     ({ app, page } = await launch());
     await page.waitForSelector('.session-tile'); await page.waitForTimeout(3000); await shot(page, '05-reopened');
     const tableTile = page.locator('.session-tile').filter({ hasText: 'Round Table' }); await tableTile.getByRole('button', { name: /^Start/ }).first().click();
-    await page.waitForFunction(() => document.querySelector('.table-waiting') || document.querySelector('.table-bar')?.textContent?.includes('drives'), null, { timeout: 240000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector('.table-waiting') || document.querySelector('.table-bar')?.textContent?.includes('edits files'), null, { timeout: 240000 }).catch(() => {});
     await page.waitForTimeout(5000);
     note('restored', { bar: await page.locator('.table-bar').innerText().catch(() => 'no bar'), notice: await page.locator('.tr-toast').allInnerTexts().catch(() => []) }); await shot(page, '06-restored');
     const drop = page.getByRole('button', { name: 'Drop it', exact: true }); if (await drop.isVisible().catch(() => false)) { await drop.click(); note('dropped', {}); }
     // Closing the table saves its review record and unverified findings to shared memory.
-    await page.waitForTimeout(1500); await page.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await page.waitForTimeout(4000);
+    await page.waitForTimeout(1500); await page.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await page.getByRole('button', { name: 'Close table', exact: true }).click(); await page.waitForTimeout(4000);
     const memory = path.join(root, 'storage', 'memory'); const titles = [];
     for (const key of fs.existsSync(memory) ? fs.readdirSync(memory) : []) for (const file of fs.readdirSync(path.join(memory, key)).filter((name) => name.endsWith('.json'))) titles.push(JSON.parse(fs.readFileSync(path.join(memory, key, file), 'utf8')).title);
     note('closed', { saved: titles.filter((title) => /Round Table/.test(title)) }); await shot(page, '07-closed');

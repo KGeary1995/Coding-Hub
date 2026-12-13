@@ -11,6 +11,9 @@ export type NavigationView = 'computer' | 'workspace' | 'agents' | 'bots' | 'coa
 export type LayoutMode = 'columns' | 'rows' | 'grid';
 
 /** A channel's settings for resuming a CLI's own conversation (from Session history, here or on a phone). */
+/** Asked before setView changes the view (settings-section.ts: unsaved Shared rules ask first); true keeps the view. */
+let viewGuard: ((view: NavigationView) => boolean) | null = null;
+export const guardView = (guard: ((view: NavigationView) => boolean) | null) => { viewGuard = guard; };
 export function resumeConfig(engine: CLIEngine, id: string, profileId?: string): CLIEngineConfig {
   return engine === 'claude' ? { engine, resumeId: id, ...(profileId ? { accountProfileId: profileId } : {}), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }
     : engine === 'codex' ? { engine, resumeId: id, model: '', reasoningEffort: null } : { engine, resumeId: id, model: '' };
@@ -201,11 +204,13 @@ function imposedConfig(config: Extract<Session['config'], { engine: 'claude' }>,
 /** A session after one of its events; the same object when the event changes nothing. */
 function applied(session: Session, event: Exclude<SessionEvent, { type: 'data' }>): Session {
   if (session.id !== event.sessionId) return session;
-  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine === 'claude' ? { config: imposedConfig(session.config, event.imposed) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false } : session;
+  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine === 'claude' ? { config: imposedConfig(session.config, event.imposed) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false, turnOpen: false } : session;
   if (event.runId !== session.runId) return session;
   if (event.type === 'answered') return session.attention && session.attention.at <= event.at ? { ...session, attention: null } : session;
+  // The host's own check of a turn under way (PtyManager.midTurn), the one phones are given as `ready`: Working, else Ready.
+  if (event.type === 'turn') return Boolean(session.turnOpen) === event.open ? session : { ...session, turnOpen: event.open };
   if (event.type === 'attention') return session.status === 'running' ? { ...session, attention: { message: event.message, at: event.at } } : session;
-  if (event.type === 'exit') return { ...session, unseen: false, status: 'exited', pid: null, /* An input error from while it ran (a write that failed) does not make a stopped channel a failed one. */ error: event.diagnostic ?? null, exitCode: event.exitCode, endedAt: new Date().toISOString(), attention: null };
+  if (event.type === 'exit') return { ...session, unseen: false, turnOpen: false, status: 'exited', pid: null, /* An input error from while it ran (a write that failed) does not make a stopped channel a failed one. */ error: event.diagnostic ?? null, exitCode: event.exitCode, endedAt: new Date().toISOString(), attention: null };
   if (event.type === 'error') return session.error === event.message ? session : { ...session, error: event.message };
   // A terminal run writes to another conversation (Claude after /clear or /resume), or Gemini CLI said which one as it ended.
   if (event.type === 'conversation') return ((session.config.engine === 'gemini' && !session.config.chat) || (session.config.engine === 'claude' && !session.config.chat)) && session.config.resumeId !== event.conversationId ? { ...session, config: { ...session.config, resumeId: event.conversationId } } : session;
@@ -265,7 +270,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setRootDirectory: (rootDirectory) => set((state) => { const before = state.rootDirectory; const pin = before && before !== rootDirectory;
     const sessions = state.sessions.map((session) => session.binding.mode !== 'workspace' ? session : pin ? { ...session, binding: { mode: 'independent' as const, cwd: before } } : session.status !== 'running' && session.status !== 'starting' ? { ...session, error: null, runningCwd: null, status: session.status === 'error' ? 'idle' as const : session.status } : session);
     return { rootDirectory, sessions, ...(before !== rootDirectory ? { tiles: arrangeTiles(sessions, state.layoutMode), focusedSessionId: null } : {}) }; }),
-  setView: (activeView) => set({ activeView }),
+  setView: (activeView) => { if (viewGuard?.(activeView)) return; set({ activeView }); },
   restoreRun: (run) => {
     const state = get();
     // Only a channel the person sees, and never one that leads a Round Table (its seats and saved findings would go with it).

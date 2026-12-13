@@ -11,8 +11,8 @@
 .tr-projects-hidden { margin-top: 0; }
 .tr-projects-hidden > :is(.ui-list, .error-message) { margin-top: 8px; }
 .tr-projects-hidden .ui-row > svg { flex: none; color: var(--tr-fg-dim); }
-/* Two cards across on a wide page, one on a narrow one; a card is as tall as what it has to say. */
-.tr-projects-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; gap: 12px; margin: 0; padding: 0; list-style: none; }
+/* Cards share the width (auto-fit: a lone project's card fills the row, not a third of it); one across on a narrow page. */
+.tr-projects-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); align-items: start; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .tr-projects-cards > li { min-width: 0; }
 .tr-project-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .tr-projects .tr-project-card .ui-card-head { flex-wrap: wrap; margin-bottom: 0; }
@@ -38,3 +38,14 @@
 /* Why a button of the card is off, under the buttons (a disabled button takes no focus, so a tooltip alone is not enough). */
 .tr-project-why { margin: -4px 0 0; }
 @container shell (max-width: 760px) { .tr-projects-cards { grid-template-columns: minmax(0, 1fr); } .tr-projects-search { flex-basis: 100%; margin-left: 0; } }
+/* Project templates: one row per template from the shared parts; with none, a single line rather than a big empty card. */
+.tr-templates .ui-card-head { margin-bottom: 0; }
+.tr-template-list { margin: 0; padding: 0; list-style: none; }
+.tr-template { align-items: flex-start; }
+.tr-template h3 { margin: 0; font: var(--tr-t-control); font-weight: 600; color: var(--tr-fg-strong); }
+.tr-template .ui-how { margin-top: 4px; }
+.tr-template-summary { margin: 4px 0 0; padding-left: 16px; font: var(--tr-t-small); color: var(--tr-fg-muted); }
+.tr-template > .ui-actions { flex: none; }
+.tr-template-none { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-template-save { margin-top: 0; }
+.tr-template-apply { margin-top: 12px; }

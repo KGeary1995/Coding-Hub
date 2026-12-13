@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { GitChange, GitCommit, GitCommitDetail, GitCommitFile, GitFileDiff, GitLog, GitRef, GitStatus } from '../../../shared/types';
-import { gitCommitSchema, gitDiffSchema } from '../../../shared/schemas';
+import type { GitChange, GitCommit, GitCommitDetail, GitCommitFile, GitCommitFileDiff, GitFileDiff, GitLog, GitRef, GitStatus } from '../../../shared/types';
+import { gitCommitFileSchema, gitCommitSchema, gitDiffSchema } from '../../../shared/schemas';
 import type { ProjectGitSummary } from '../../../shared/projects';
 import { HubError } from '../cli/engine-adapter';
 import { hostEnvironment } from '../cli/discovery';
@@ -216,5 +216,21 @@ export class RepositoryGit {
     const stat = await git(root, parents.length ? ['diff', ...DIFF_OPTIONS, parents[0], sha, '--'] : ['diff-tree', '--root', '-r', '--no-commit-id', ...DIFF_OPTIONS, sha, '--'])
       .then(parseNumstat, (error: unknown) => { if (error instanceof HubError && error.code === 'GIT_OUTPUT_LIMIT') return { files: [], limited: true }; throw error; });
     return { sha, parents, author: author.slice(0, 100), date, message: message.join(' ').replace(/\s+$/, '').slice(0, 20000), ...stat };
+  }
+
+  /** One file's diff in a commit, against its first parent; a first commit's file as added. Read-only, as History is. */
+  async commitFile(owner: number, payload: unknown): Promise<GitCommitFileDiff> {
+    const parsed = gitCommitFileSchema.safeParse(payload);
+    if (!parsed.success) throw new HubError('INVALID_COMMIT', 'Invalid commit request.');
+    const { repositoryId, sha, path: pathname } = parsed.data; validateRelativePath(pathname); const root = await this.root(owner, { repositoryId });
+    let parents: string[];
+    try { parents = (await git(root, ['show', '-s', ...HISTORY_OPTIONS, '--format=%P', `${sha}^{commit}`, '--'])).toString('utf8').trim().split(' ').filter(Boolean); }
+    catch (error) { if (error instanceof HubError && error.code === 'GIT_FAILED') throw new HubError('COMMIT_UNAVAILABLE', 'This commit is no longer in the repository. Refresh the history.'); throw error; }
+    const options = ['--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--unified=3', '-M'];
+    const output = await git(root, parents.length ? ['diff', ...options, parents[0], sha, '--', pathname] : ['diff-tree', '--root', '-p', '--no-commit-id', ...options, sha, '--', pathname]);
+    let patch: string;
+    try { patch = new TextDecoder('utf-8', { fatal: true }).decode(output); }
+    catch { throw new HubError('DIFF_ENCODING', 'This Git diff uses an unsupported text encoding. Inspect it with your local Git tools.'); }
+    return { sha, path: pathname, patch, binary: /^Binary files .* differ$/m.test(patch) };
   }
 }

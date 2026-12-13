@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotLearned, LeaveHandoff, LimitNote, SettingResults, settingNumber } from './screens';
+import { BotLearned, LeaveHandoff, LimitNote, LoadError, SettingResults, settingNumber } from './screens';
 
 describe('what a bot learned, on the phone', () => {
   it('lists it to read, with no buttons, and nothing when there is none', () => {
@@ -16,12 +16,12 @@ describe('leaving a handoff from the phone', () => {
     const form = (canRun: boolean) => renderToStaticMarkup(<LeaveHandoff canRun={canRun} project="app-0123456789" onSaved={() => {}} />);
     expect(form(true)).toContain('Save handoff'); expect(form(true)).toContain('<textarea');
     expect(form(false)).not.toContain('Save handoff'); expect(form(false)).not.toContain('<textarea');
-    expect(form(false)).toContain('Leaving handoffs needs Can start and stop agents (Settings → Phone access on the computer).');
+    expect(form(false)).toContain('Leaving handoffs needs Can start and stop agents (Settings → Phone and computers → Phone access on the computer).');
   });
 });
 describe('a plan-limits reading without windows on the phone', () => {
-  it('shows a failed check in the danger colour', () => {
-    expect(renderToStaticMarkup(<LimitNote limit={{ error: 'Codex could not be started.', failed: true }} />)).toBe('<p class="limit-failed">Codex could not be started.</p>');
+  it('shows a failed check in the danger colour, with what to do next', () => {
+    expect(renderToStaticMarkup(<LimitNote limit={{ error: 'Codex could not be started.', failed: true }} />)).toBe('<p class="limit-failed">Codex could not be started. Refresh to try again, or check the agent on the computer.</p>');
   });
   it('shows a fact dim, and so does an older reading that does not say which it is', () => {
     for (const failed of [false, undefined]) expect(renderToStaticMarkup(<LimitNote limit={{ error: 'This Codex account has no usage limits to show.', failed }} />)).toBe('<p class="dim">This Codex account has no usage limits to show.</p>');
@@ -59,5 +59,11 @@ describe('Find a setting on the phone', () => {
     expect([settingNumber('tokens', ''), settingNumber('tokens', ' 250000 '), settingNumber('tokens', '0'), settingNumber('tokens', '1.5'), settingNumber('tokens', 'abc')]).toEqual([null, 250000, undefined, undefined, undefined]);
     expect([settingNumber('dollars', '12.5'), settingNumber('dollars', '0'), settingNumber('dollars', '-3')]).toEqual([12.5, undefined, undefined]);
     expect([settingNumber('percent', '80'), settingNumber('percent', '49'), settingNumber('percent', '100'), settingNumber('percent', '75.5'), settingNumber('percent', '')]).toEqual([80, undefined, undefined, undefined, null]);
+  });
+});
+describe('a screen that could not be read', () => {
+  it('says why and offers Retry, with a next step when there is one', () => {
+    const html = renderToStaticMarkup(<LoadError message="Usage could not be read." onRetry={() => {}} next="Open Settings on the computer." />);
+    expect(html).toContain('role="alert"'); expect(html).toContain('Usage could not be read. Open Settings on the computer.'); expect(html).toContain('>Retry</button>');
   });
 });

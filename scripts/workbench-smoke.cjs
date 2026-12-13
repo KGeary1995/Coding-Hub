@@ -58,7 +58,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await tile.getByRole('button', { name: 'Send coaching request', exact: true }).click();
     await page.waitForFunction(() => window.events.some((event) => event.type === 'data' && event.data.includes('ECHO:Read COACHING_REPORT.md')));
     // The channel tile: state badge, an output trace drawn from real output, and a detail row that waits for the header.
-    assert.equal(await tile.getByRole('status', { name: 'Channel 3 working', exact: true }).textContent(), 'Working');
+    // Working is only a turn under way (1.72): the fixture CLI echoes and never shows a turn (no screen or OSC 7501 signal), so it is Ready.
+    assert.equal(await tile.getByRole('status', { name: 'Channel 3 ready', exact: true }).textContent(), 'Ready');
     await page.waitForFunction(() => { const ys = [...document.querySelectorAll('.session-tile')[2].querySelector('.tr-scope-trace').getAttribute('d').matchAll(/ (-?[\d.]+)/g)].map((match) => Number(match[1])); return new Set(ys).size > 1; });
     await page.mouse.move(1, 1);
     const detail = tile.locator('.tr-tile-detail'); const more = tile.getByRole('button', { name: 'Controls of channel 3', exact: true });
@@ -125,7 +126,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByLabel('Search commands', { exact: true }).fill('@CH3');
     assert.equal(await page.getByRole('button', { name: 'Channels', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await page.getByRole('option').allTextContents(), [await page.getByRole('option').first().textContent()]);
-    assert.match(await page.getByRole('option').first().textContent(), /^●CH3 · /);
+    assert.match(await page.getByRole('option').first().textContent(), /^›CH3 · /, 'its state glyph: Ready (›), as the fixture shows no turn under way');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.activeElement?.classList.contains('xterm-helper-textarea') && document.activeElement.closest('.session-tile') === document.querySelectorAll('.session-tile')[2]);
     await tile.locator('.xterm-helper-textarea').focus(); await page.keyboard.type('fail-launch'); await page.keyboard.press('Enter');

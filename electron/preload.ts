@@ -59,6 +59,7 @@ const host: CodingHubHost = {
   gitDiff: (request) => ipcRenderer.invoke('coding-hub:git-diff', request),
   gitLog: (request) => ipcRenderer.invoke('coding-hub:git-log', request),
   gitCommit: (request) => ipcRenderer.invoke('coding-hub:git-commit', request),
+  gitCommitFile: (request) => ipcRenderer.invoke('coding-hub:git-commit-file', request),
   loadWorkspace: () => ipcRenderer.invoke('coding-hub:load-workspace'),
   saveWorkspace: (workspace) => ipcRenderer.invoke('coding-hub:save-workspace', workspace),
   layoutBackup: () => ipcRenderer.invoke('coding-hub:layout-backup'),
@@ -142,6 +143,7 @@ const host: CodingHubHost = {
     return () => ipcRenderer.removeListener('coding-hub:preview-event', receive);
   },
   builtInScreen: () => ipcRenderer.invoke('coding-hub:built-in-screen'),
+  unsavedWork: (name) => ipcRenderer.invoke('coding-hub:unsaved-work', name),
   onBuiltInScreen: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, value: boolean | null) => listener(value);
     ipcRenderer.on('coding-hub:built-in-screen-event', receive);

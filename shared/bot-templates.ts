@@ -1,4 +1,4 @@
-import { BOT_COLORS, githubRepo, routineTargets, type BotEngine, type BotInput, type GitHubEvent, type Routine, type RoutineInput, type RoutineTarget } from './bots';
+import { BOT_COLORS, githubRepo, routineTargets, type BotEngine, type BotInput, type BotLevel, type GitHubEvent, type Routine, type RoutineInput, type RoutineTarget } from './bots';
 import { cronOf } from './cron';
 import type { AccountConnection } from './accounts';
 import { engineOffered, type EngineUse } from './engine-use';
@@ -70,12 +70,15 @@ export function defaultEngine(use: EngineUse, accounts: readonly Pick<AccountCon
   const found = (['claude', 'codex', 'gemini'] as const).find((engine) => engineOffered(use, engine) && (!accounts || accounts.some((item) => item.provider === engine && item.installed)));
   return { engine: found ?? 'claude', model: '' };
 }
-/** The person's answers in the wizard. `directory`: the project folder (a template with a routine needs one). */
-export interface TemplateAnswers { directory: string | null; repo: string; time: string; events: GitHubEvent[]; timezone: string; engine: BotEngine; name: string; color: string }
+/**
+ * The person's answers in the wizard. `directory`: the project folder (a template with a routine needs one).
+ * `permissions`: what its chat may do, Ask unless the person chooses Allow edits on the Name and agent screen.
+ */
+export interface TemplateAnswers { directory: string | null; repo: string; time: string; events: GitHubEvent[]; timezone: string; engine: BotEngine; name: string; color: string; permissions: Exclude<BotLevel, 'full'> }
 /** The answers a template starts with: its name, colour, time and events; the folder and repository are the person's. */
 export function templateAnswers(id: BotTemplateId, start: Pick<TemplateAnswers, 'timezone' | 'engine'> & Partial<TemplateAnswers>): TemplateAnswers {
   const template = botTemplate(id); const when = template.routine?.when;
-  return { directory: null, repo: '', time: when?.kind === 'schedule' ? when.time : '09:00', events: when?.kind === 'github' ? [...when.events] : [], name: template.name, color: template.color, ...start };
+  return { directory: null, repo: '', time: when?.kind === 'schedule' ? when.time : '09:00', events: when?.kind === 'github' ? [...when.events] : [], name: template.name, color: template.color, permissions: 'ask', ...start };
 }
 /**
  * Where the routine runs for this agent: the template's place when the agent has it, a chat for a run on its own otherwise
@@ -97,25 +100,35 @@ export function routineAllowance(routine: Pick<Routine, 'instruction'> & { trigg
   const text = routine.instruction.trim();
   return BOT_TEMPLATES.find((template) => template.routine?.instruction === text && template.routine.when.kind === routine.trigger.kind)?.routine?.allow ?? [];
 }
-/** What a template's routine may do where it runs, in words (the wizard's last screen). A run on its own declines, never asks. */
+/**
+ * What a template's routine may do where it runs, in plain words (the wizard's last screen): what its read-only commands
+ * read, not the commands themselves, which the screen keeps behind "For developers". A run on its own declines, never asks.
+ */
 export function routineMay(target: RoutineTarget, engine: BotEngine['engine'], allow: readonly string[]): string {
   if (target === 'chat') return 'Its routine runs in its chat, where it asks you before doing more than reading.';
   if (target === 'task') return 'Each run opens a new channel, which asks you before doing more than reading.';
-  const commands = engine === 'claude' && allow.length ? ` It may run ${commandList(allow)} without asking;` : '';
-  return `On its own it reads and reports.${commands || ''}${commands ? ' anything else' : ' Anything'} that would need your approval is declined, as no one is there to ask.`;
+  const reads = engine === 'claude' && allow.length ? ` It may ${commandWords(allow)} without asking;` : '';
+  return `On its own it reads and reports.${reads}${reads ? ' anything else' : ' Anything'} that would need your approval is declined, as no one is there to ask.`;
+}
+/** What read-only command rules let a run read, in words: "read pull requests and check runs", "check dependencies". */
+export function commandWords(rules: readonly string[]): string {
+  const commands = allowedCommands(rules); const has = (prefix: string) => commands.some((command) => command.startsWith(prefix));
+  const reads = [has('gh pr') && 'pull requests', has('gh run') && 'check runs', has('gh issue') && 'issues'].filter(Boolean) as string[];
+  const parts = [reads.length ? `read ${reads.length > 1 ? `${reads.slice(0, -1).join(', ')} and ${reads.at(-1)}` : reads[0]} on GitHub` : '', has('npm') ? 'check dependencies' : ''].filter(Boolean);
+  return parts.length ? parts.join(' and ') : `run ${commandList(rules)}`;
 }
 /** The commands in short, each once, for a sentence: `gh pr list, npm audit`. */
 export const commandList = (rules: readonly string[]) => [...new Set(allowedCommands(rules).map((command) => command.replace(/ --.*$/, '')))].join(', ');
 /** Those rules as the commands a person reads: `gh pr diff`, `npm audit --json`. */
 export const allowedCommands = (rules: readonly string[]) => rules.map((rule) => rule.replace(/^Bash\((.*?)(?::\*)?\)$/, '$1'));
 
-/** A template and the answers as the bot and the routines to save. Its permissions are Allow edits; routines run at Ask. */
+/** A template and the answers as the bot and the routines to save. Its chat may do what the person chose (Ask unless changed); routines run at Ask. */
 /** `notify`: each routine's Tell me choice, in the same order (saved with it: bot-routine-save's `notify`). */
 export function fromTemplate(id: BotTemplateId, answers: TemplateAnswers): { bot: BotInput; routines: RoutineInput[]; notify: NotifyPolicy[] } {
   const template = botTemplate(id); const routine = template.routine;
   const bot: BotInput = { name: answers.name.trim() || template.name, title: template.title, avatar: { kind: 'initial', color: answers.color }, engine: answers.engine,
     folder: routine && answers.directory ? { kind: 'project', directory: answers.directory } : { kind: 'own' }, instructions: template.instructions, facts: [], skills: [], apps: [],
-    permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } };
+    permissions: answers.permissions === 'edits' ? 'edits' : 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } };
   if (!routine) return { bot, routines: [], notify: [] };
   const when = routine.when;
   const trigger: RoutineInput['trigger'] = when.kind === 'github' ? { kind: 'github', repos: [answers.repo.trim()], events: answers.events }

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ANSWERED } from '../../../shared/terminal-approval';
+import { WATCH_ONLY } from '../../../shared/settings-index';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,6 +46,8 @@ async function paired(server: RemoteServer) {
   const response = await fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Test phone' }) });
   return (await response.json() as { token: string }).token;
 }
+/** Pairs a phone that may start and stop agents (and so type, answer and chat), returning its key. */
+async function runner(server: RemoteServer) { const token = await paired(server); const phone = server.status().devices.at(-1)!; server.setCanRun(phone.id, true); return token; }
 /** Links a computer (pairing with its machine id), returning its key. */
 async function computer(server: RemoteServer) {
   const code = server.pair('computer').pairing!.code;
@@ -106,7 +110,7 @@ describe('phone remote', () => {
   });
 
   it('takes two chat requests from a device at a time, and keeps at most four of its streams', async () => {
-    const { server } = await remote(); await server.setEnabled(true); const token = await paired(server); const other = await paired(server);
+    const { server } = await remote(); await server.setEnabled(true); const token = await runner(server); const other = await runner(server);
     // Two requests still sending their bodies hold the device's places.
     const open = () => { const req = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/chat', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }); const answer = new Promise<number>((resolve) => req.on('response', (response) => { response.resume(); resolve(response.statusCode!); })); req.on('error', () => {}); req.write('{"action":"send",'); return { req, answer }; };
     const chat = (key: string) => fetch(base(server) + '/api/chat', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: '{}' });
@@ -216,7 +220,7 @@ describe('phone remote', () => {
   });
 
   it('streams the current screen, live output and waiting prompts, and passes typing to the CLI', async () => {
-    const { server, writes } = await remote(); await server.setEnabled(true); const token = await paired(server);
+    const { server, writes } = await remote(); await server.setEnabled(true); const token = await runner(server);
     server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', pid: 1, cwd: '/p', engine: 'claude' });
     server.onSessionEvent({ type: 'data', sessionId: 's1', runId: 'r1', data: 'earlier output\r\n' });
     const seen = await events(server, token, 's1', 4, () => {
@@ -235,7 +239,7 @@ describe('phone remote', () => {
   });
 
   it('says input failed when it waited for its turn’s snapshot and the run ended meanwhile, and keeps the prompt waiting', async () => {
-    const { server } = await remote(); await server.setEnabled(true); const token = await paired(server);
+    const { server } = await remote(); await server.setEnabled(true); const token = await runner(server);
     (server as unknown as { host: RemoteHost }).host.write = () => Promise.reject(new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'));
     server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', pid: 1, cwd: '/p', engine: 'claude' });
     server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Approval requested: npm test', at: new Date().toISOString() });
@@ -243,8 +247,29 @@ describe('phone remote', () => {
     expect(response.status).toBe(409); expect(await response.json()).toEqual({ error: 'This process has ended or the channel reference is stale.' });
     expect(server.channels()[0].attention).toBe('Approval requested: npm test');
   });
+  it('says what a channel waits for, and refuses Allow or Deny once that request was answered, telling alike requests apart by id', async () => {
+    const { server, writes } = await remote(); await server.setEnabled(true); const token = await runner(server);
+    const bash = 'Claude needs your permission to use Bash'; const ask = () => server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: bash, kind: 'permission', at: new Date().toISOString() });
+    server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', pid: 1, cwd: '/p', engine: 'claude' });
+    ask(); const first = server.channels()[0].attentionId!;
+    expect(server.channels()[0]).toMatchObject({ attention: bash, waitingFor: 'permission' }); expect(first).toBeTruthy();
+    const send = (body: unknown) => fetch(base(server) + '/api/input', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    // The same words asked again are another request: an answer to the first is refused, and nothing reaches the CLI.
+    ask(); const second = server.channels()[0].attentionId!; expect(second).not.toBe(first);
+    const stale = await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: first });
+    expect(stale.status).toBe(409); expect(await stale.json()).toEqual({ error: ANSWERED, answered: true }); expect(writes).toEqual([]);
+    expect((await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: second })).status).toBe(200); expect(writes).toHaveLength(1);
+    // Answered (by that tap, or on the computer): another tap on it is refused too; the next request takes answers again.
+    expect((await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: second })).status).toBe(409);
+    ask(); expect((await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: server.channels()[0].attentionId })).status).toBe(200);
+    // A question, or an attention from a Trace that does not say, carries no kind.
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Pick one', kind: 'question', at: new Date().toISOString() });
+    expect(server.channels()[0].waitingFor).toBe('question');
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Waiting', at: new Date().toISOString() });
+    expect(server.channels()[0].waitingFor).toBeUndefined();
+  });
   it('refuses input from a phone removed while its request was still arriving', async () => {
-    const { server, writes } = await remote(); await server.setEnabled(true); const token = await paired(server);
+    const { server, writes } = await remote(); await server.setEnabled(true); const token = await runner(server);
     const result = new Promise<number>((resolve, reject) => {
       const req = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/input', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }, (response) => { response.resume(); resolve(response.statusCode!); });
       req.on('error', reject); req.write('{"sessionId":"s1","runId":"r1",');
@@ -293,11 +318,20 @@ describe('phone remote', () => {
     server.channelsChanged(); expect(failures.has('gone')).toBe(false);
   });
 
+  it('keeps a watch-only phone from taking a channel to its size by force, and lets it ask without force and mark what it saw', async () => {
+    const { server, running } = await remote(); const resizes: number[][] = []; Object.assign(running[0], { cols: 120, rows: 40 });
+    (server as unknown as { host: RemoteHost }).host.resize = (_reference, cols, rows) => { resizes.push([cols, rows]); Object.assign(running[0], { cols, rows }); };
+    await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const size = (force: boolean) => fetch(base(server) + '/api/size', { method: 'POST', headers, body: JSON.stringify({ sessionId: 's1', runId: 'r1', cols: 40, rows: 20, ...(force ? { force } : {}) }) });
+    const forced = await size(true); expect(forced.status).toBe(403); expect(await forced.json()).toEqual({ error: WATCH_ONLY }); expect(resizes).toEqual([]);
+    expect((await size(false)).status).toBe(200);
+    expect((await fetch(base(server) + '/api/seen', { method: 'POST', headers, body: JSON.stringify({ sessionId: 's1' }) })).status).toBe(200);
+  });
   it('gives a channel back once no stream of the phone that sized it follows it any more', async () => {
     const { server, running } = await remote(); const resizes: number[][] = [];
     Object.assign(running[0], { cols: 120, rows: 40 });
     (server as unknown as { host: RemoteHost }).host.resize = (_reference, cols, rows) => { resizes.push([cols, rows]); Object.assign(running[0], { cols, rows }); };
-    await server.setEnabled(true); const token = await paired(server); const id = server.status().devices[0].id;
+    await server.setEnabled(true); const token = await runner(server); const id = server.status().devices[0].id;
     // "Fit to phone" that arrived after the phone's stream had gone.
     const size = await fetch(base(server) + '/api/size', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 's1', runId: 'r1', cols: 40, rows: 20, force: true }) });
     expect(await size.json()).toEqual({ ok: true, held: true }); expect(resizes).toEqual([[40, 20]]);
@@ -321,7 +355,7 @@ describe('phone remote', () => {
     const { server, running } = await remote(); const resizes: number[][] = [];
     Object.assign(running[0], { cols: 120, rows: 40 }); const host = (server as unknown as { host: RemoteHost }).host;
     host.resize = (_reference, cols, rows) => { resizes.push([cols, rows]); Object.assign(running[0], { cols, rows }); };
-    await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    await server.setEnabled(true); const token = await runner(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     // Asked without force (only watching): recorded, not drawn.
     await fetch(base(server) + '/api/size', { method: 'POST', headers, body: JSON.stringify({ sessionId: 's1', runId: 'r1', cols: 40, rows: 20 }) }); expect(resizes).toEqual([]);
     // It types into that channel: it leads, at its size.
@@ -342,10 +376,12 @@ describe('phone remote', () => {
     expect((await fetch(base(server) + '/api/settings')).status).toBe(401); expect((await change({ alerts: false }, { Authorization: 'Bearer wrong', 'Content-Type': 'application/json' })).status).toBe(401);
     // Any paired phone reads the ten, and nothing else of the preferences (no folder, no sync).
     expect(await (await read()).json()).toEqual({ safeActions: true, taskPullRequests: true, watchPullRequests: true, autoCleanup: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: 500000, dailyCost: null, limitWarning: null });
-    // Alerts and budgets: any paired phone. What agents may do: only one that may start and stop agents.
-    expect((await change({ alerts: false, dailyCost: 12.5, limitWarning: 90 })).status).toBe(200);
-    expect((await change({ safeActions: false })).status).toBe(403); expect((await change({ alerts: true, autoChecks: false })).status).toBe(403); expect((await change({ watchPullRequests: false })).status).toBe(403); expect((await change({ autoCleanup: false })).status).toBe(403); expect(saved.safeActions).toBeUndefined(); expect(saved.watchPullRequests).toBeUndefined(); expect(saved.autoCleanup).toBeUndefined(); expect(saved.alerts).toBe(false);
+    // A watch-only phone (no Can start and stop agents) changes nothing, alerts and budgets included (2026-12-13).
+    const untouched = JSON.stringify(saved);
+    for (const body of [{ alerts: false }, { dailyCost: 12.5 }, { limitWarning: 90 }, { safeActions: false }, { watchPullRequests: false }]) { const refused = await change(body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY }); }
+    expect(changes).toEqual([]); expect(JSON.stringify(saved)).toBe(untouched);
     server.setCanRun(server.status().devices[0].id, true);
+    expect((await change({ alerts: false, dailyCost: 12.5, limitWarning: 90 })).status).toBe(200);
     const answer = await change({ safeActions: false, taskPullRequests: false }); expect(answer.status).toBe(200); expect(await answer.json()).toMatchObject({ safeActions: false, taskPullRequests: false, autoChecks: true, alerts: false, dailyCost: 12.5, limitWarning: 90 });
     expect(await (await change({ watchPullRequests: false, autoCleanup: false })).json()).toMatchObject({ watchPullRequests: false, autoCleanup: false }); expect(saved).toMatchObject({ watchPullRequests: false, autoCleanup: false });
     // null clears a budget and puts the warning share back to its default.
@@ -393,7 +429,7 @@ describe('phone remote', () => {
     const { server, running } = await remote(); const resizes: number[][] = [];
     Object.assign(running[0], { cols: 120, rows: 40 });
     (server as unknown as { host: RemoteHost }).host.resize = (_reference, cols, rows) => { resizes.push([cols, rows]); Object.assign(running[0], { cols, rows }); };
-    await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    await server.setEnabled(true); const token = await runner(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     await fetch(base(server) + '/api/size', { method: 'POST', headers, body: JSON.stringify({ sessionId: 's1', runId: 'r1', cols: 40, rows: 20, force: true }) });
     const open = async () => { const controller = new AbortController(); const response = await fetch(base(server) + '/api/stream?sessionId=s1', { headers, signal: controller.signal }); await response.body!.getReader().read(); return controller; };
     const old = await open(); const live = await open(); const streams = (server as unknown as { streams: Set<unknown> }).streams;
@@ -405,7 +441,7 @@ describe('phone remote', () => {
   });
 
   it("passes a phone's force on to a linked computer and tells the phone whether it holds the size", async () => {
-    const { server } = await remote(); await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const { server } = await remote(); await server.setEnabled(true); const token = await runner(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const asked: unknown[] = []; let held: boolean | undefined = false;
     server.setRelay({ channels: () => [], snapshot: () => false, write: async () => {}, phoneKey: async () => { throw new Error('unused'); }, size: async (...args) => { asked.push(args); return held === undefined ? {} : { held }; } });
     const size = async (force?: boolean) => (await fetch(base(server) + '/api/size', { method: 'POST', headers, body: JSON.stringify({ sessionId: 'far', runId: 'r9', cols: 40, rows: 20, ...(force ? { force } : {}) }) })).json();
@@ -500,6 +536,26 @@ describe('Done, seen on any screen', () => {
     expect(got.filter((event) => event.type === 'channels').map((event) => (event.data as { done?: true }[])[0].done)).toEqual([undefined, true]);
     server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', engine: 'claude', pid: 1, cwd: '/' } as never); expect(server.channels()[0].done).toBeUndefined();
     server.setDone(['s1']); server.onSessionEvent({ type: 'exit', sessionId: 's1', runId: 'r1', exitCode: 0, signal: null } as never); expect(server.channels()[0].done).toBeUndefined();
+  });
+});
+
+describe('Ready and a plan at review, as the window shows them', () => {
+  it('marks a running channel Ready, or at review, as the window says, never while it waits, and Ready never while it is Replied', async () => {
+    const { server } = await remote();
+    // Nothing said yet (no window, or a computer before 1.72): no Ready, so the phone keeps showing Working as before.
+    expect(server.channels()[0].ready).toBeUndefined();
+    // Only a running channel is Ready: s2 has no run.
+    server.setTurns(['s1', 's2'], []); expect(server.channels().map((channel) => channel.ready)).toEqual([true, undefined]);
+    server.setDone(['s1']); expect(server.channels()[0].ready).toBeUndefined();
+    server.setDone([]); server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Claude needs your permission to use Bash' } as never);
+    expect(server.channels()[0].ready).toBeUndefined();
+    server.onSessionEvent({ type: 'answered', sessionId: 's1', runId: 'r1', at: new Date().toISOString() } as never);
+    server.setTurns([], ['s1']); expect(server.channels()[0]).toMatchObject({ review: true }); expect(server.channels()[0].ready).toBeUndefined();
+  });
+  it('tells streams when the window says a turn started or ended', async () => {
+    const { server } = await remote(); await server.setEnabled(true); server.setTurns(['s1'], []); const phone = await paired(server);
+    const got = await events(server, phone, null, 2, () => { server.setTurns([], []); });
+    expect(got.filter((event) => event.type === 'channels').map((event) => (event.data as { ready?: true }[])[0].ready)).toEqual([true, undefined]);
   });
 });
 
@@ -613,7 +669,7 @@ describe('phone screen', () => {
     await server.setEnabled(true);
     const ticketFor = async (token: string) => fetch(base(server) + '/api/screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
     expect((await ticketFor(await computer(server))).status).toBe(403);
-    const { ticket } = await (await ticketFor(await paired(server))).json() as { ticket: string };
+    const { ticket } = await (await ticketFor(await runner(server))).json() as { ticket: string };
     const socket = new WebSocket(`ws://127.0.0.1:${server.address}/api/screen?ticket=${ticket}`); socket.binaryType = 'arraybuffer';
     const greeting = await new Promise<string>((resolve, reject) => { socket.onmessage = (event) => resolve(Buffer.from(event.data as ArrayBuffer).toString()); socket.onerror = () => reject(new Error('refused')); });
     expect(greeting).toBe('RFB 003.889\n');
@@ -631,7 +687,7 @@ describe('phone screen', () => {
     const { server } = await remote();
     (server as unknown as { host: RemoteHost }).host.screenTarget = () => ({ host: '127.0.0.1', port: (vnc.address() as net.AddressInfo).port });
     await server.setEnabled(true);
-    const { ticket } = await (await fetch(base(server) + '/api/screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${await paired(server)}` } })).json() as { ticket: string };
+    const { ticket } = await (await fetch(base(server) + '/api/screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${await runner(server)}` } })).json() as { ticket: string };
     // A phone that opens the screen and then reads nothing.
     const client = net.connect(server.address!, '127.0.0.1'); client.on('error', () => {}); cleanup.push(() => { client.destroy(); });
     await new Promise<void>((resolve) => client.once('connect', () => resolve()));
@@ -671,7 +727,7 @@ describe('phone screen of a Windows computer', () => {
   it('needs Can start and stop agents for the phone, and says where to turn it on', async () => {
     const { ticket, viewers } = await windows();
     const response = await ticket(); expect(response.status).toBe(403);
-    expect((await response.json() as { error: string }).error).toBe('This phone can’t see or control this computer’s screen. On the computer, turn on Settings → Phone access → Can start and stop agents for it.');
+    expect((await response.json() as { error: string }).error).toBe('This phone can’t see or control this computer’s screen. On the computer, turn on Settings → Phone and computers → Phone access → Can start and stop agents for it.');
     expect(viewers).toEqual([]);
   });
   it('refuses a ticket given while the setting was on once it is turned off', async () => {
@@ -786,17 +842,18 @@ describe('phone screen of a Windows computer', () => {
     const vnc = net.createServer((client) => { client.write('RFB 003.889\n'); client.on('error', () => {}); });
     await new Promise<void>((resolve) => vnc.listen(0, '127.0.0.1', resolve)); cleanup.push(() => new Promise<void>((resolve) => { vnc.close(() => resolve()); vnc.unref(); }));
     const { server } = await remote(); (server as unknown as { host: RemoteHost }).host.screenTarget = () => ({ host: '127.0.0.1', port: (vnc.address() as net.AddressInfo).port });
-    await server.setEnabled(true); const phone = await paired(server); const id = server.status().devices.find((device) => device.name === 'Test phone')!.id;
+    await server.setEnabled(true); const phone = await runner(server); const id = server.status().devices.find((device) => device.name === 'Test phone')!.id;
     const { ticket } = await (await fetch(base(server) + '/api/phone-screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${phone}` } })).json() as { ticket: string };
     const socket = new WebSocket(`ws://127.0.0.1:${server.address}/api/phone-screen?ticket=${ticket}`); cleanup.push(() => socket.close());
     expect(await new Promise((resolve) => { socket.onmessage = () => resolve('data'); socket.onerror = () => resolve('refused'); })).toBe('data');
     const closed = new Promise<boolean>((resolve) => { socket.onclose = () => resolve(true); setTimeout(() => resolve(false), 3000); });
     server.revoke(id); expect(await closed).toBe(true);
   });
-  it('leaves a Mac\'s own Screen Sharing to its password: no setting needed there', async () => {
+  it('gives a Mac\'s own Screen Sharing only to a phone that may start and stop agents, as Windows\' screen service', async () => {
     const { server } = await remote(); (server as unknown as { host: RemoteHost }).host.screenTarget = () => ({ host: '127.0.0.1', port: 5900 });
-    await server.setEnabled(true);
-    expect((await fetch(base(server) + '/api/phone-screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${await paired(server)}` } })).status).toBe(200);
+    await server.setEnabled(true); const token = await paired(server); const ask = () => fetch(base(server) + '/api/phone-screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    const refused = await ask(); expect(refused.status).toBe(403); expect((await refused.json() as { error: string }).error).toMatch(/Can start and stop agents/);
+    server.setCanRun(server.status().devices[0].id, true); expect((await ask()).status).toBe(200);
   });
   it('gives a linked computer showing this Mac\'s screen only what is newly copied here, never a phone', async () => {
     const { server } = await remote(); let copied = 'old secret'; (server as unknown as { host: RemoteHost }).host.screenClipboard = () => copied;
@@ -987,6 +1044,25 @@ describe('phone permissions and chat channels', () => {
     clearTimeout(timer); controller.abort(); return seen;
   }
 
+  it('keeps a watch-only phone from typing, pressing keys, answering approvals or chatting, and says where to allow it', async () => {
+    const { server, chats } = await chatRemote(); const writes: string[] = []; (server as unknown as { host: RemoteHost }).host.write = async (_reference, data) => { writes.push(data); };
+    const token = await paired(server); const id = server.status().devices[0].id; const ref = { sessionId: 's1', runId: RUN };
+    server.onSessionEvent({ type: 'started', sessionId: 's1', runId: RUN, pid: 1, cwd: '/p', engine: 'claude' });
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: RUN, message: 'Claude needs your permission to use Bash', kind: 'permission', at: new Date().toISOString() });
+    for (const body of [{ ...ref, data: 'hello' }, { ...ref, data: 'y' }, { ...ref, data: 'y', attention: 'a1' }]) {
+      const refused = await post(server, token, '/api/input', body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY });
+    }
+    for (const body of [{ action: 'send', ...ref, text: 'hi', images: [] }, { action: 'answer', ...ref, requestId: 'q1', allow: true }, { action: 'interrupt', ...ref }]) {
+      const refused = await post(server, token, '/api/chat', body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY });
+    }
+    expect(writes).toEqual([]); expect(chats).toEqual([]); expect(server.channels()[0].attention).toBe('Claude needs your permission to use Bash');
+    expect(WATCH_ONLY).toBe('This phone can watch only. Allow it to start and stop agents in Settings → Phone and computers on the computer.');
+    // Allowed, the same phone types and chats; a linked computer always may (it is never watch-only).
+    server.setCanRun(id, true);
+    expect((await post(server, token, '/api/input', { ...ref, data: 'y' })).status).toBe(200); expect((await post(server, token, '/api/chat', { action: 'interrupt', ...ref })).status).toBe(200);
+    const linked = await computer(server); expect((await post(server, linked, '/api/input', { ...ref, data: 'n' })).status).toBe(200);
+    expect(writes).toEqual(['y', 'n']);
+  });
   it('keeps a phone from starting, stopping or adding channels until it is allowed, and says where to allow it', async () => {
     const { root, server, controls, adds, chats } = await chatRemote(); const token = await paired(server);
     const phone = server.status().devices[0]; expect(phone).toMatchObject({ kind: 'phone', canRun: false });
@@ -995,7 +1071,7 @@ describe('phone permissions and chat channels', () => {
     expect((await get(server, token, '/api/me')).body).toMatchObject({ id: phone.id, name: 'Test phone', kind: 'phone', canRun: false });
     for (const [pathname, body] of [['/api/control', { sessionId: 's1', control: 'stop' }], ['/api/channel-add', { engine: 'claude', chat: true }], ['/api/chat', { action: 'table-open', sessionId: 's1', runId: RUN, partner: { sessionId: 's2', runId: RUN }, driver: 'claude', rounds: 1 }]] as const) {
       const response = await post(server, token, pathname, body);
-      expect(response.status, pathname).toBe(403); expect((await response.json() as { error: string }).error).toMatch(/Can start and stop agents/);
+      expect(response.status, pathname).toBe(403); expect((await response.json() as { error: string }).error).toMatch(/Can start and stop agents|can watch only/);
     }
     expect(controls).toEqual([]); expect(adds).toEqual([]); expect(chats).toEqual([]);
   });
@@ -1047,7 +1123,7 @@ describe('phone permissions and chat channels', () => {
   });
 
   it('passes a phone’s chat messages (with images), answers, interruptions and Round Table requests to the run', async () => {
-    const { server, chats } = await chatRemote(); const token = await paired(server); const ref = { sessionId: 's1', runId: RUN };
+    const { server, chats } = await chatRemote(); const token = await runner(server); const ref = { sessionId: 's1', runId: RUN };
     const image = { mediaType: 'image/png', data: 'iVBORw0KGgo=' };
     const requests = [
       { action: 'send', ...ref, text: 'look at this', images: [image] },
@@ -1063,7 +1139,7 @@ describe('phone permissions and chat channels', () => {
     expect(chats).toEqual(requests);
     // Seating a partner takes the phone's permission; with it, the request reaches the run.
     const open = { action: 'table-open', ...ref, partner: { sessionId: 's2', runId: RUN }, driver: 'claude', rounds: 1 };
-    expect((await post(server, token, '/api/chat', open)).status).toBe(403);
+    server.setCanRun(server.status().devices[0].id, false); expect((await post(server, token, '/api/chat', open)).status).toBe(403);
     server.setCanRun(server.status().devices[0].id, true); expect((await post(server, token, '/api/chat', open)).status).toBe(200); expect(chats.at(-1)).toEqual(open);
     expect((await post(server, token, '/api/chat', { ...open, partner: { sessionId: 'elsewhere', runId: RUN } })).status).toBe(400);
     // Every seat (from 1.26) must be a channel here, at opening and when the seats change.
@@ -1071,7 +1147,6 @@ describe('phone permissions and chat channels', () => {
     const seats = { action: 'table-seats', ...ref, seats: [ref, { sessionId: 's2', runId: RUN, name: 'Reviewer' }] };
     expect((await post(server, token, '/api/chat', seats)).status).toBe(200); expect(chats.at(-1)).toEqual(seats);
     expect((await post(server, token, '/api/chat', { ...seats, seats: [ref, { sessionId: 'elsewhere', runId: RUN }] })).status).toBe(400);
-    server.setCanRun(server.status().devices[0].id, false); expect((await post(server, token, '/api/chat', seats)).status).toBe(403);
     // Eleven images, an unknown image type, extra fields, an unknown channel and a stale run are refused.
     expect((await post(server, token, '/api/chat', { action: 'send', ...ref, text: '', images: Array(11).fill(image) })).status).toBe(400);
     expect((await post(server, token, '/api/chat', { action: 'send', ...ref, text: 'x', images: [{ mediaType: 'image/svg+xml', data: 'PHN2Zz4=' }] })).status).toBe(400);
@@ -1079,6 +1154,7 @@ describe('phone permissions and chat channels', () => {
     expect((await post(server, token, '/api/chat', { action: 'interrupt', sessionId: 'elsewhere', runId: RUN })).status).toBe(400);
     const stale = await post(server, token, '/api/chat', { action: 'interrupt', sessionId: 's1', runId: '00000000-0000-4000-8000-000000000000' });
     expect(stale.status).toBe(409); expect((await stale.json() as { error: string }).error).toMatch(/stale/);
+    server.setCanRun(server.status().devices[0].id, false); expect((await post(server, token, '/api/chat', seats)).status).toBe(403);
   });
 
   it('streams chat events to phones following the chat and to linked computers, after its recent thread', async () => {

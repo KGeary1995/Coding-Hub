@@ -8,6 +8,7 @@ import { FeaturePanel, preloadScreens } from './components/FeaturePanel';
 import { useWorkspaceStore } from './state/workspace-store';
 import { restoreLayout, useNativeHost } from './runtime/use-native-host';
 import { useViewShortcuts } from './runtime/view-shortcuts';
+import { guardUnsavedRules } from './state/rules-draft';
 // Views a step from the workspace load when first opened, as FeaturePanel's screens do, and are fetched in the background
 // once the window settles (preloadScreens): the start-up bundle was 926 kB with them (audit P2).
 const LinkedComputerView = lazy(() => import('./components/screens/LinkedComputerView').then((module) => ({ default: module.LinkedComputerView })));
@@ -49,6 +50,8 @@ export function App() {
   const [explorer, setExplorer] = useState(false);
   const { activeView, persistenceReady, persistenceError, logError } = useWorkspaceStore(useShallow((s) => ({ activeView: s.activeView, persistenceReady: s.persistenceReady, persistenceError: s.persistenceError, logError: s.logError })));
   // Once the workspace is up, fetch the other screens in the background so they open instantly.
+  // A Shared rules draft kept outside its panel: a reload, closing the window or quitting asks first.
+  useEffect(() => guardUnsavedRules(), []);
   useEffect(() => { if (!persistenceReady) return; const timer = setTimeout(preloadScreens, 1500); return () => clearTimeout(timer); }, [persistenceReady]);
   return (
     <div className="app-shell" data-view={activeView}>

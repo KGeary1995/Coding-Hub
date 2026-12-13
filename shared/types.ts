@@ -150,6 +150,11 @@ export interface Session {
   attention?: { message: string; at: string } | null;
   /** Its agent finished a turn while the person was not looking at it, and they have not looked since (1.32.1). Never saved. */
   unseen?: boolean;
+  /**
+   * A terminal agent's turn is under way, as the host's own check says (PtyManager.midTurn, sent as a `turn` event; the
+   * same check gives phones `ready`). The channel shows Working only while it is open, and Ready otherwise. Never saved.
+   */
+  turnOpen?: boolean;
 }
 
 export interface GridTile {
@@ -329,6 +334,8 @@ export interface GitCommit { sha: string; parents: string[]; author: string; dat
 export interface GitLog { head: string | null; branch: string | null; commits: GitCommit[]; limited: boolean }
 export interface GitCommitFile { path: string; originalPath: string | null; additions: number | null; deletions: number | null }
 /** One commit's full message and its files against its first parent (a merge's own changes onto the branch it joined). */
+/** One file's changes in a commit, against its first parent (or as added, for a first commit). */
+export interface GitCommitFileDiff { sha: string; path: string; patch: string; binary: boolean }
 export interface GitCommitDetail { sha: string; parents: string[]; author: string; date: string; message: string; files: GitCommitFile[]; limited: boolean }
 /**
  * How long after a request typed into an agent's terminal its Enter is sent, on its own. Claude Code takes a burst of

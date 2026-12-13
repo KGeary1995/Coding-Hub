@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { CircleAlert, GitPullRequestArrow, LoaderCircle, RefreshCw } from 'lucide-react';
+import { CircleAlert, CircleCheck, GitPullRequestArrow, LoaderCircle, RefreshCw } from 'lucide-react';
 import type { DeliveryResult, DeliveryStatus } from '../../shared/productivity';
 import { workbench } from '../runtime/workbench';
 import { loadTasks, useTaskStore } from '../state/task-store';
@@ -58,33 +58,38 @@ export function useDelivery(directory: string, revision: number, onChanged: () =
  * done: Commit once nothing staged is left after a commit here, Push while the branch is not ahead of its upstream,
  * Pull request once one was created here.
  */
-export function GitDeliveryPanel({ delivery, directory }: { delivery: Delivery; directory: string }) {
+export function GitDeliveryPanel({ delivery, directory, hidden = false }: { delivery: Delivery; directory: string; hidden?: boolean }) {
   const { state, busy, error, result, reload, run } = delivery;
   const [message, setMessage] = useState(''); const [remote, setRemote] = useState('');
-  const [title, setTitle] = useState(''); const [body, setBody] = useState(''); const [base, setBase] = useState('main'); const [draft, setDraft] = useState(true);
+  const [title, setTitle] = useState(''); const [body, setBody] = useState(''); const [draft, setDraft] = useState(true);
+  /** The pull request's base: the remote's default branch (DeliveryStatus.defaultBranch) until the person types another. */
+  const [typedBase, setBase] = useState<string | null>(null); const base = typedBase ?? state?.defaultBranch ?? '';
+  /** What the last commit, push or pull request did, in words; Git's own output stays one step away. */
+  const [said, setSaid] = useState(''); useEffect(() => { if (busy) setSaid(''); }, [busy]);
   const [committed, setCommitted] = useState(false); const [opened, setOpened] = useState(false);
   // The task this pull request is for, chosen by the person; none by default, so no task takes another's pull request.
   const openTasks = useTaskStore((s) => s.tasks).filter((task) => (task.status === 'active' || task.status === 'review') && task.directory.replace(/[\\/]+$/, '').toLowerCase() === directory.replace(/[\\/]+$/, '').toLowerCase()); const [forTask, setForTask] = useState('');
   useEffect(() => { if (state) setRemote((current) => state.remotes.includes(current) ? current : state.upstream?.split('/')[0] && state.remotes.includes(state.upstream.split('/')[0]) ? state.upstream.split('/')[0] : state.remotes[0] ?? ''); }, [state]);
   if (delivery.notRepository) return null;
+  const done = (words: string) => (ok: boolean) => { setSaid(ok ? words : ''); return ok; };
   const clean = Boolean(state && !state.staged.length && !state.unstaged.length);
   const pushed = Boolean(state?.upstream) && state?.ahead === 0;
-  return <aside className="delivery-panel tr-delivery ui-card" aria-label="Git delivery">
+  return <aside className="delivery-panel tr-delivery ui-card" id="tr-ship" aria-label="Git delivery" hidden={hidden}>
     <header className="ui-card-head"><GitPullRequestArrow size={16} /><h2>Ship</h2>{state?.branch && <span className="ui-badge neutral tr-ship-branch" title={state.upstream ? `${state.branch} → ${state.upstream}` : state.branch}>{state.branch}</span>}<div className="ui-card-actions"><button className="icon-button" aria-label="Refresh delivery state" title="Refresh delivery state" disabled={busy} onClick={reload}><RefreshCw size={16} /></button></div></header>
     {error && <div role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></div>}
     {/* Only the steps scroll. The head, an error, the last step's output and the closing note stay in sight. */}
     <div className="tr-delivery-scroll">
     {!state ? !error && <p className="tr-step-meta" role="status"><LoaderCircle size={12} className="spin" />Reading the repository…</p> : <ol className="tr-steps">
-      <Step index={1} title="Commit" meta={state.staged.length ? `${state.staged.length} staged ${state.staged.length === 1 ? 'file' : 'files'} ready` : state.unstaged.length ? 'Stage files in the list first' : 'Nothing to commit'} done={committed && !state.staged.length}>
-        <form className="delivery-form" onSubmit={(e) => { e.preventDefault(); void run({ action: 'commit', message }).then((done) => { if (done) { setMessage(''); setCommitted(true); } }); }}><textarea aria-label="Delivery commit message" placeholder="Commit message" value={message} required maxLength={2000} rows={3} onChange={(e) => setMessage(e.target.value)} /><button className="button primary" disabled={busy || !state.staged.length}>Commit staged changes</button></form>
+      <Step index={1} title="Commit" meta={state.staged.length ? `${state.staged.length} ${state.staged.length === 1 ? 'file' : 'files'} included, ready` : state.unstaged.length ? 'Include files with + in the list first' : 'Nothing to commit'} done={committed && !state.staged.length}>
+        <form className="delivery-form" onSubmit={(e) => { e.preventDefault(); void run({ action: 'commit', message }).then(done(`Committed ${state.staged.length} ${state.staged.length === 1 ? 'file' : 'files'}.`)).then((ok) => { if (ok) { setMessage(''); setCommitted(true); } }); }}><textarea id="tr-ship-message" aria-label="Delivery commit message" placeholder="Commit message: what changed and why" value={message} required maxLength={2000} rows={3} onChange={(e) => setMessage(e.target.value)} /><button className="button primary" title="Commit staged changes" disabled={busy || !state.staged.length}>Commit included changes</button></form>
       </Step>
-      <Step index={2} title="Push" meta={!state.branch ? 'Detached HEAD · nothing to push' : state.upstream ? `${state.branch} → ${state.upstream} · ${state.ahead ? `${state.ahead} to push` : 'up to date'}${state.behind ? ` · ${state.behind} behind` : ''}` : `${state.branch} → ${remote || 'no remote'} · not pushed yet`} done={pushed}>
-        <form className="delivery-form" onSubmit={(e) => { e.preventDefault(); void run({ action: 'push', remote }); }}>{state.remotes.length > 1 && <select aria-label="Delivery remote" value={remote} onChange={(e) => setRemote(e.target.value)}>{state.remotes.map((name) => <option key={name}>{name}</option>)}</select>}<button className="button secondary" disabled={busy || !remote || !state.branch || pushed}>Push current branch</button></form>
+      <Step index={2} title="Push" meta={!state.branch ? 'No branch checked out · nothing to push' : state.upstream ? `${state.branch} → ${state.upstream} · ${state.ahead ? `${state.ahead} to push` : 'up to date'}${state.behind ? ` · ${state.behind} behind` : ''}` : remote ? `${state.branch} → ${remote} · not pushed yet` : 'No remote yet: add one with Git or GitHub first'} done={pushed}>
+        <form className="delivery-form" onSubmit={(e) => { e.preventDefault(); void run({ action: 'push', remote }).then(done(`Pushed ${state.branch} to ${remote}.`)); }}>{state.remotes.length > 1 && <select aria-label="Delivery remote" value={remote} onChange={(e) => setRemote(e.target.value)}>{state.remotes.map((name) => <option key={name}>{name}</option>)}</select>}<button className="button secondary" disabled={busy || !remote || !state.branch || pushed}>Push current branch</button></form>
       </Step>
-      <Step index={3} title="Pull request" meta={clean ? 'Uses the GitHub CLI (gh) login' : 'Commit or stash changes first'} done={opened}>
-        <form className="delivery-form" onSubmit={(e) => { e.preventDefault(); void run({ action: 'pr', title, body, base, draft, task: forTask }).then((done) => { if (done) { setTitle(''); setBody(''); setForTask(''); setOpened(true); } }); }}>
+      <Step index={3} title="Pull request" meta={clean ? 'Uses the GitHub CLI (gh) login' : 'Commit your changes first'} done={opened}>
+        <form className="delivery-form" onSubmit={(e) => { e.preventDefault(); void run({ action: 'pr', title, body, base, draft, task: forTask }).then(done('Pull request created.')).then((ok) => { if (ok) { setTitle(''); setBody(''); setForTask(''); setOpened(true); } }); }}>
           <input aria-label="Delivery PR title" placeholder="Title" value={title} required maxLength={200} onChange={(e) => setTitle(e.target.value)} />
-          <input aria-label="Delivery PR base" placeholder="Base branch" value={base} required maxLength={150} onChange={(e) => setBase(e.target.value)} />
+          <label className="ui-field">Into branch<input aria-label="Delivery PR base" placeholder="Base branch" value={base} required maxLength={150} onChange={(e) => setBase(e.target.value)} />{!base && <small className="ui-hint">Trace could not tell this repository's default branch: type the branch to merge into.</small>}</label>
           <textarea aria-label="Delivery PR body" placeholder="Description" value={body} maxLength={10000} rows={3} onChange={(e) => setBody(e.target.value)} />
           <label className="update-checkbox"><input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />Create as a draft</label>
           {openTasks.length > 0 && <label className="ui-field">For task<select aria-label="Task for this pull request" value={forTask} onChange={(e) => setForTask(e.target.value)}><option value="">None</option>{openTasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}</select></label>}
@@ -93,7 +98,7 @@ export function GitDeliveryPanel({ delivery, directory }: { delivery: Delivery; 
       </Step>
     </ol>}
     </div>
-    {result && <div role="status" className="tr-delivery-result"><pre className="check-output">{result.output}</pre>{result.url && <button className="button secondary" onClick={() => void workbench({ action: 'flow-open-pr', url: result.url! }).catch((e: Error) => delivery.fail(e.message))}>Open created pull request</button>}</div>}
+    {result && <div role="status" className="tr-delivery-result">{said && <p className="ui-banner success"><CircleCheck aria-hidden="true" /><span>{said}</span></p>}{result.output.trim() && <details className="ui-how"><summary>Git's output</summary><pre className="check-output">{result.output}</pre></details>}{result.url && <button className="button secondary" onClick={() => void workbench({ action: 'flow-open-pr', url: result.url! }).catch((e: Error) => delivery.fail(e.message))}>Open created pull request</button>}</div>}
     <p className="tr-step-note ui-hint">Each step shows a native confirmation first. No force push or discard.</p>
   </aside>;
 }

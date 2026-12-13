@@ -54,8 +54,8 @@ describe('a Round Table with several seats on the phone and other computers', ()
     };
     const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} follow={() => () => {}} />);
     expect(html.indexOf('I will edit.')).toBeLessThan(html.indexOf('Looks fine.')); expect(html.indexOf('Looks fine.')).toBeLessThan(html.indexOf('Missing a test.'));
-    expect(html).toContain('Claude Code · Driver'); expect(html).toContain('Codex · Review'); expect(html).toContain('Tester · Review'); expect(html).toContain('Codex 2 wants to use Bash'); expect(html).not.toContain('Trace prompt');
-    expect(html).toMatch(/Codex and Tester: [A-Z][a-z-]+…/); expect(html).toContain('Stop all agents'); expect(html).toContain('Stop all'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('>Seats<');
+    expect(html).toContain('Claude Code · Edits files'); expect(html).toContain('Codex · Reviews'); expect(html).toContain('Tester · Reviews'); expect(html).toContain('Codex 2 wants to use Bash'); expect(html).not.toContain('Trace prompt');
+    expect(html).toContain('Codex 2: waiting for your answer'); expect(html).not.toContain('aria-label="Stop all agents"'); expect(html).toContain('Stop all'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('>Seats<');
     expect(html).toContain('placeholder="Message all 4 agents, or start with @name for one"');
   });
   it('shows a suggested reply above the empty box on its own chat, and none at a Round Table (1.60)', () => {
@@ -87,5 +87,31 @@ describe('writing while the agent works', () => {
   it('keeps Send on during the reply of Claude, Codex and Hermes Agent, not of Gemini or another custom agent', () => {
     expect([joinsReply('claude'), joinsReply('codex'), joinsReply('custom', 'hermes')]).toEqual([true, true, true]);
     expect([joinsReply('gemini'), joinsReply('custom', 'fake-acp'), joinsReply('custom')]).toEqual([false, false, false]);
+  });
+});
+
+describe('a chat on a watch-only phone', () => {
+  const line = 'This phone can watch only. Allow it to start and stop agents in Settings → Phone and computers on the computer.';
+  const asked = { kind: 'permission' as const, id: 'p1', order: 2, toolName: 'Bash', description: 'Run the tests', input: { command: 'npm test' }, canAllowEdits: false, answer: null };
+  it('shows the line instead of the message box, and no Allow or Deny on a request', () => {
+    threads = { lead: { runId: 'l', items: [said('a1', 1, 'Running the tests.'), asked], results: {}, busy: true, model: null } };
+    const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} watchOnly={line} />);
+    expect(html).toContain(`<p class="chat-watch-only" role="note">${line}</p>`); expect(html).not.toContain('chat-composer'); expect(html).not.toContain('>Allow<'); expect(html).not.toContain('>Deny<');
+    expect(html).toContain('wants to use Bash');
+  });
+  it('keeps them for a phone that may run agents, and for another computer’s tab', () => {
+    const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} />);
+    expect(html).toContain('chat-composer'); expect(html).toContain('>Allow<'); expect(html).not.toContain('chat-watch-only');
+  });
+});
+
+describe('a Round Table on a watch-only phone', () => {
+  const line = 'This phone can watch only. Allow it to start and stop agents in Settings → Phone and computers on the computer.';
+  it('shows its bar with every control turned off and the line saying why, instead of buttons that press to nothing', () => {
+    threads = { lead: { runId: 'l', items: [], results: {}, busy: false, model: null, table }, plan: { runId: 'p', items: [], results: {}, busy: false, model: null }, rev: { runId: 'r', items: [], results: {}, busy: false, model: null } };
+    const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} follow={() => () => {}} watchOnly={line} />);
+    expect(html).toContain('<fieldset class="table-locked" disabled="" aria-describedby="table-watch-only">'); expect(html).toContain(`<p id="table-watch-only" class="chat-watch-only">${line}</p>`);
+    const open = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="claude" running send={async () => {}} follow={() => () => {}} />);
+    expect(open).not.toContain('table-locked');
   });
 });

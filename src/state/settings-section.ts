@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { SettingsSectionId } from '../../shared/settings-index';
 import type { HubPreferences } from '../../shared/hub';
-import { useWorkspaceStore, type NavigationView } from './workspace-store';
+import { guardView, useWorkspaceStore, type NavigationView } from './workspace-store';
 import { preferenceChanges } from './hub-store';
 
 /** The sections, the search's index and its matching are shared with the phone app (shared/settings-index.ts). */
@@ -18,15 +18,45 @@ export const useSettingsSection = create<{ section: SettingsSectionId; page: str
  */
 export const SETTINGS_VIEWS: readonly NavigationView[] = ['settings', 'accounts', 'agents', 'memory', 'rules', 'connectors', 'skills'];
 export const isSettingsView = (view: NavigationView) => SETTINGS_VIEWS.includes(view);
-/** Where each of those views lands: Shared memory is its notes' page, a step below Memory and rules. */
+/** Where each of those views lands: Shared memory notes is a page a step below Memory and rules. */
 export function settingsPlace(view: NavigationView, stored: { section: SettingsSectionId; page: string | null }): { section: SettingsSectionId; page: string | null } {
   if (view === 'memory') return { section: 'memory', page: 'notes' };
   const section = ({ accounts: 'accounts', agents: 'agents', rules: 'memory', connectors: 'tools', skills: 'tools' } as const satisfies Partial<Record<NavigationView, SettingsSectionId>>)[view as 'accounts'];
   return section ? { section, page: null } : stored;
 }
-/** Opens Settings at a section (and a page in it). */
+/**
+ * Work on the page in view that is not saved yet (Shared rules' draft, 2026-12-12): its name, and what saves and what
+ * drops it. While one is held, going to another place in Settings, or to another view (a top bar tab, the command menu,
+ * a G key: anything through setView), asks first (`leaving`) instead of losing it.
+ */
+export interface SettingsDraft { name: string; saveLabel: string; busy?: boolean; save: () => Promise<void>; discard: () => void }
+export type SettingsLeaving = { section: SettingsSectionId; page: string | null } | { view: NavigationView };
+export const useSettingsDraft = create<{ draft: SettingsDraft | null; leaving: SettingsLeaving | null }>(() => ({ draft: null, leaving: null }));
+/** Holds (or, with null, lets go of) the page's unsaved work; letting go also forgets a question asked about it. */
+export function holdDraft(draft: SettingsDraft | null) { useSettingsDraft.setState(draft ? { draft } : { draft: null, leaving: null }); }
+/** Where Settings is now: the view's own place (G R opens Memory and rules) or the one kept. */
+export function settingsHere() { return settingsPlace(useWorkspaceStore.getState().activeView, useSettingsSection.getState()); }
+/** Opens Settings at a section (and a page in it). With unsaved work on the page in view, it asks first (`leaving`). */
 export function openSettings(section: SettingsSectionId, page: string | null = null) {
+  const { draft } = useSettingsDraft.getState(); const here = settingsHere();
+  if (draft && isSettingsView(useWorkspaceStore.getState().activeView) && (here.section !== section || here.page !== page)) { useSettingsDraft.setState({ leaving: { section, page } }); return; }
   useSettingsSection.setState({ section, page }); useWorkspaceStore.getState().setView('settings');
+}
+/** Whether going to `view` would take the page holding unsaved work away: then it asks first and the view stays. */
+export function leavesDraft(view: NavigationView) {
+  const { draft } = useSettingsDraft.getState(); const current = useWorkspaceStore.getState().activeView;
+  if (!draft || !isSettingsView(current) || view === current) return false;
+  const here = settingsHere(); const there = isSettingsView(view) ? settingsPlace(view, useSettingsSection.getState()) : null;
+  if (there && there.section === here.section && there.page === here.page) return false;
+  useSettingsDraft.setState({ leaving: { view } }); return true;
+}
+guardView(leavesDraft);
+/** The answer to "leave without saving?": `leave` drops the draft and goes; otherwise the page stays as it is. */
+export function answerLeaving(leave: boolean) {
+  const { draft, leaving } = useSettingsDraft.getState(); useSettingsDraft.setState({ leaving: null });
+  if (!leave || !leaving) return;
+  draft?.discard(); useSettingsDraft.setState({ draft: null });
+  if ('view' in leaving) useWorkspaceStore.getState().setView(leaving.view); else openSettings(leaving.section, leaving.page);
 }
 
 /** A change made in Settings, kept while Trace runs so it can be undone: the list beside the section shows the last few. */

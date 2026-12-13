@@ -38,12 +38,12 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       await page.getByRole('button', { name: 'Add Claude profile', exact: true }).click();
       await page.getByRole('button', { name: 'Connect Claude profile', exact: true }).waitFor();
       await page.waitForFunction(() => !document.querySelector('.profile-connect button')?.disabled);
-      assert.equal(await page.getByText('Profile sign-in needed', { exact: true }).isVisible(), true);
+      assert.equal(await page.locator('.profile-connect-state .account-state').getByText('Sign-in needed', { exact: true }).isVisible(), true);
       await page.getByRole('button', { name: 'Connect Claude profile', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.account-terminal')?.textContent.includes('READY'));
       await page.locator('.account-terminal .xterm-helper-textarea').focus();
       await page.keyboard.type('complete-login'); await page.keyboard.press('Enter');
-      await page.getByText('Profile connected through local CLI', { exact: true }).waitFor();
+      await page.locator('.profile-connect-state .account-state').getByText('Signed in', { exact: true }).waitFor();
     }
     const profiles = await native(page, 'accounts', { action: 'profile-list' }); assert.equal(profiles.length, 2);
     assert.equal((await native(page, 'listHistory')).length, 0, 'Login output must not become coding history');

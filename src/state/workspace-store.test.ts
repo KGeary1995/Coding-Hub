@@ -320,13 +320,27 @@ describe('a Round Table\'s folder', () => {
   });
 });
 
+describe('a terminal agent’s turn', () => {
+  it('follows the host’s check, so the tile is Working only mid-turn, as phones are told', () => {
+    const session = { ...createSession('claude'), status: 'running' as const, runId: 'run-1', turnOpen: true };
+    useWorkspaceStore.setState({ sessions: [session] });
+    const turnOpen = () => useWorkspaceStore.getState().sessions[0].turnOpen;
+    useWorkspaceStore.getState().applyEvent({ type: 'turn', sessionId: session.id, runId: 'run-1', open: false }); expect(turnOpen()).toBe(false);
+    // An answer is no turn by itself: the host says when work starts.
+    useWorkspaceStore.getState().applyEvent({ type: 'answered', sessionId: session.id, runId: 'run-1', at: new Date().toISOString() }); expect(turnOpen()).toBe(false);
+    useWorkspaceStore.getState().applyEvent({ type: 'turn', sessionId: session.id, runId: 'run-1', open: true }); expect(turnOpen()).toBe(true);
+    const before = useWorkspaceStore.getState(); useWorkspaceStore.getState().applyEvent({ type: 'turn', sessionId: session.id, runId: 'run-1', open: true }); expect(useWorkspaceStore.getState()).toBe(before);
+    useWorkspaceStore.getState().applyEvent({ type: 'exit', sessionId: session.id, runId: 'run-1', exitCode: 0 }); expect(turnOpen()).toBe(false);
+  });
+});
+
 describe('events that change nothing', () => {
   it('leave the state as it was, so nothing redraws or is saved for them', () => {
     const session = useWorkspaceStore.getState().sessions[0];
     useWorkspaceStore.getState().markStarting(session.id);
     useWorkspaceStore.getState().applyEvent({ type: 'started', sessionId: session.id, runId: 'run', engine: 'claude', pid: 1, cwd: '/p' });
     const before = useWorkspaceStore.getState(); let notified = 0; const stop = useWorkspaceStore.subscribe(() => { notified++; });
-    useWorkspaceStore.getState().applyEvent({ type: 'answered', sessionId: session.id, runId: 'run', at: new Date().toISOString() });
+    useWorkspaceStore.getState().applyEvent({ type: 'answered', sessionId: session.id, runId: 'run', at: new Date().toISOString(), finished: true });
     useWorkspaceStore.getState().applyEvent({ type: 'answered', sessionId: 'elsewhere', runId: 'run', at: new Date().toISOString() });
     useWorkspaceStore.getState().applyEvent({ type: 'exit', sessionId: session.id, runId: 'older', exitCode: 0 });
     expect(notified).toBe(0); expect(useWorkspaceStore.getState()).toBe(before);

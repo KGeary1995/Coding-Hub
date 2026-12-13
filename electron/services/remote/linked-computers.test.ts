@@ -42,6 +42,8 @@ async function phoneToken(server: RemoteServer) {
   const code = server.pair('phone').pairing!.code;
   return (await (await fetch(`http://127.0.0.1:${server.address}/api/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Phone' }) })).json() as { token: string }).token;
 }
+/** A phone that may start and stop agents, so it may type and chat (a watch-only phone may not). */
+async function runningPhone(server: RemoteServer) { const token = await phoneToken(server); server.setCanRun(server.status().devices.filter((device) => device.kind === 'phone').at(-1)!.id, true); return token; }
 
 const PC = '11111111-1111-4111-8111-111111111111'; const MAC = '22222222-2222-4222-8222-222222222222';
 
@@ -218,13 +220,17 @@ describe('linked computers', () => {
     await link.link(PC, pc.server.pair('computer').pairing!.code);
     await until(() => link.channels().length === 1, 'the PC channels');
 
-    const phone = await phoneToken(mac.server);
+    const phone = await runningPhone(mac.server);
     const channels = await (await fetch(`${mac.url}api/channels`, { headers: { Authorization: `Bearer ${phone}` } })).json() as { sessionId: string; computer?: { name: string } }[];
     expect(channels.map((channel) => [channel.sessionId, channel.computer?.name ?? null])).toEqual([['mac-1', 'MacBook'], ['pc-1', 'Obsidian-Halo']]);
     // Typing on the phone into the PC's channel goes through the Mac to the PC.
     const typed = await fetch(`${mac.url}api/input`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'pc-1', runId: 'run-pc-1', data: 'n' }) });
     expect(typed.status).toBe(200); expect(pc.writes.map((write) => write.data)).toEqual(['n']); expect(mac.writes).toEqual([]);
-    // A phone cannot start or stop channels, or follow every channel at once.
+    // A watch-only phone of the Mac types into neither computer's channels: the Mac refuses it before relaying.
+    mac.server.setCanRun(mac.server.status().devices.find((device) => device.kind === 'phone')!.id, false);
+    const watching = await fetch(`${mac.url}api/input`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'pc-1', runId: 'run-pc-1', data: 'y' }) });
+    expect(watching.status).toBe(403); expect(pc.writes.map((write) => write.data)).toEqual(['n']);
+    // Nor can a phone without that permission start or stop channels, or follow every channel at once.
     expect((await fetch(`${mac.url}api/control`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'mac-1', control: 'stop' }) })).status).toBe(403);
     expect((await fetch(`${mac.url}api/stream?all=1`, { headers: { Authorization: `Bearer ${phone}` } })).status).toBe(403);
     // What the Mac gives a linked computer holds only its own channels, so nothing loops back to the PC.
@@ -421,7 +427,7 @@ describe('linked computers', () => {
     const link = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => mac.server.relayChanged() });
     cleanup.push(() => link.stop()); mac.server.setRelay(link);
     await link.link(PC, pc.server.pair('computer').pairing!.code); await until(() => link.channels().length === 1, 'the PC channels');
-    const phone = await phoneToken(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
+    const phone = await runningPhone(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
     // The phone app asks only when it is used there, always with force.
     const size = (sessionId: string, cols: number, rows: number) => fetch(`${mac.url}api/size`, { method: 'POST', headers: auth, body: JSON.stringify({ sessionId, runId: 'run-' + sessionId, cols, rows, force: true }) });
     const release = (sessionId: string) => fetch(`${mac.url}api/size`, { method: 'DELETE', headers: auth, body: JSON.stringify({ sessionId }) });
@@ -457,7 +463,7 @@ describe('linked computers', () => {
 
   it('draws a channel at the size of whoever last used it: a phone that touched it, or the desktop when its tile is used (1.35.2)', async () => {
     const mac = await computer(MAC, 'MacBook', 'mac-1');
-    const phone = await phoneToken(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
+    const phone = await runningPhone(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
     const size = async (cols: number, rows: number, force?: boolean) => (await (await fetch(`${mac.url}api/size`, { method: 'POST', headers: auth, body: JSON.stringify({ sessionId: 'mac-1', runId: 'run-mac-1', cols, rows, ...(force ? { force } : {}) }) })).json());
     // Asked without being used there (no force): only watched, so nothing changes, however long the computer is idle.
     expect(await size(44, 30)).toEqual({ ok: true, held: false }); expect(mac.sizes).toEqual([]);
@@ -602,7 +608,7 @@ describe('linked computers', () => {
     expect(here.channels('phone').find((channel) => channel.sessionId === 'pc-chat')).toMatchObject({ chat: true, table: 'codex' });
 
     // A phone of this computer reads the thread, and its messages reach the run there; it cannot seat a partner there.
-    const token = await phoneToken(here); const call = (pathname: string, body?: unknown) => fetch(`http://127.0.0.1:${here.address}${pathname}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const token = await runningPhone(here); const call = (pathname: string, body?: unknown) => fetch(`http://127.0.0.1:${here.address}${pathname}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     expect((here as unknown as { chatReplay(sessionId: string, kind: 'phone'): unknown }).chatReplay('pc-chat', 'phone')).toMatchObject({ sessionId: 'pc-chat', runId: RUN, events: [{ type: 'user' }, { type: 'delta', text: 'Hello' }] });
     const send = { action: 'send', sessionId: 'pc-chat', runId: RUN, text: 'from the phone', images: [] };
     expect((await call('/api/chat', send)).status).toBe(200); expect(chats).toEqual([send]);

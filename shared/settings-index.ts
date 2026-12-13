@@ -104,3 +104,18 @@ export function findSettings(query: string): SettingEntry[] {
   const place = (entry: SettingEntry) => Math.max(0, entry.name.toLowerCase().indexOf(typed[0]));
   return SETTINGS_INDEX.map((entry) => ({ entry, rank: rank(entry) })).filter((item) => item.rank < 3).sort((a, b) => a.rank - b.rank || (a.rank === 0 ? place(a.entry) - place(b.entry) : 0)).map((item) => item.entry);
 }
+/**
+ * Where a setting is, as text tells a person to find it: "Settings → Phone and computers → Phone access". One place, so a
+ * renamed section changes every message (the phone said "Settings → Phone access" and "Other computers" while the section
+ * was already Phone and computers).
+ */
+export function settingsPlace(section: SettingsSectionId, card?: string) {
+  const title = SETTINGS_SECTIONS.find((item) => item.id === section)!.title;
+  return `Settings → ${title}${card ? ` → ${card}` : ''}`;
+}
+/** The card on the computer that pairs phones and says what each may do. */
+export const PHONE_ACCESS_PLACE = settingsPlace('devices', 'Phone access');
+/** What a watch-only phone (no Can start and stop agents) is told where it would type, and what the computer answers it (remote-server.ts). */
+export const WATCH_ONLY = `This phone can watch only. Allow it to start and stop agents in ${settingsPlace('devices')} on the computer.`;
+/** The card on the computer that links computers and shares this screen. */
+export const OTHER_COMPUTERS_PLACE = settingsPlace('devices', 'Other computers');

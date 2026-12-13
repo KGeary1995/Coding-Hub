@@ -12,11 +12,12 @@ import type { PreviewEvent } from './app-preview';
 import type { DesignRequest, DesignResponse } from './design';
 import type { ProjectRequest, ProjectResponse } from './projects';
 import type { AccountRequest, AccountResponse, AccountEvent } from './accounts';
-import type { ChannelConfig, ChannelEngine, CLIEngine, LayoutBackup, SavedWorkspace, StorageInfo, SessionHistoryRun, RunLog, RepositoryContext, DirectoryListing, FilePreview, GitStatus, GitFileDiff, DiffArea, GitLog, GitCommitDetail } from './types';
+import type { ChannelConfig, ChannelEngine, CLIEngine, LayoutBackup, SavedWorkspace, StorageInfo, SessionHistoryRun, RunLog, RepositoryContext, DirectoryListing, FilePreview, GitStatus, GitFileDiff, DiffArea, GitLog, GitCommitDetail, GitCommitFileDiff } from './types';
 import type { ProjectCheckRequest, ProjectAudit, CheckResult } from './project-checks';
 import type { ProjectToolsRequest, ProjectToolsResponse } from './project-tools';
 import type { UpdateRequest, UpdateStatus } from './updates';
 import type { HubRequest, HubResponse, UsageRecord } from './hub';
+import type { AttentionKind } from './terminal-approval';
 
 /** `rulesApplied`: a channel's start that failed after Trace had applied the shared rules to its folder (startSession). */
 export interface HostError { code: string; message: string; rulesApplied?: RulesApplied }
@@ -84,10 +85,13 @@ export type SessionEvent =
   | ({ type: 'error'; message: string } & RunReference)
   /** The CLI is waiting for the person (for example a permission prompt). Cleared by their next input. */
   /** `at` is when the host saw the request, so a later answer from a phone can be ordered against it. */
-  | ({ type: 'attention'; message: string; at: string } & RunReference)
+  /** `kind`: what it waits for (shared/terminal-approval.ts); missing from a Trace before 2026-12, taken for none known. */
+  | ({ type: 'attention'; message: string; at: string; kind?: AttentionKind } & RunReference)
   /** The person typed into the CLI from a paired phone; clears a waiting prompt raised before `at`. */
   /** `finished`: the agent's turn ended (Claude Code's Stop hook), not just a tool. */
   | ({ type: 'answered'; at: string; finished?: true } & RunReference)
+  /** A terminal agent's turn started (`open`) or ended, by the host's own check (PtyManager.midTurn): Working or Ready (1.72). */
+  | ({ type: 'turn'; open: boolean } & RunReference)
   /** A Claude terminal run moved to another conversation (`/clear`, `/resume` inside it): the channel resumes that one now. */
   | ({ type: 'conversation'; conversationId: string } & RunReference);
 
@@ -119,6 +123,7 @@ export interface CodingHubHost {
   /** Changes → History: read-only, nothing here checks out, merges or rewrites. */
   gitLog(request: { repositoryId: string }): Promise<HostResult<GitLog>>;
   gitCommit(request: { repositoryId: string; sha: string }): Promise<HostResult<GitCommitDetail>>;
+  gitCommitFile(request: { repositoryId: string; sha: string; path: string }): Promise<HostResult<GitCommitFileDiff>>;
   /** `removedChannels`: Gemini channels a workspace saved by 1.19 or 1.20 had, dropped on load (Trace runs no Gemini now). */
   /** `rootDirectory`: the saved project folder when nothing but Gemini channels was saved (`workspace` is null then). */
   /** `resume`: the channels running when Trace last quit, to start again (1.32.0). */
@@ -150,8 +155,11 @@ export interface CodingHubHost {
   ackSession(request: RunReference & { bytes: number }): Promise<HostResult<null>>;
   /** The person focused a channel's tile: this computer's desktop leads that channel's size again (1.35.2). */
   focusChannel(request: { sessionId: string }): Promise<HostResult<null>>;
-  /** The channels this window shows as Done (all of them, each time they change), for phones and linked computers. */
-  channelsDone(request: { sessionIds: string[] }): Promise<HostResult<null>>;
+  /**
+   * The channels this window shows as Replied (all of them, each time they change), for phones and linked computers; with
+   * them those its tiles show Ready (`ready`) and with a hierarchy plan at review (`review`), so those show the same (1.72).
+   */
+  channelsDone(request: { sessionIds: string[]; ready?: string[]; review?: string[] }): Promise<HostResult<null>>;
   /** A phone or a linked computer looked at a channel: its Done clears here too. */
   onChannelSeen(listener: (sessionId: string) => void): () => void;
   stopSession(request: RunReference): Promise<HostResult<null>>;
@@ -173,6 +181,8 @@ export interface CodingHubHost {
   onPreviewEvent(listener: (event: PreviewEvent) => void): () => void;
   /** Whether the window is on the computer's own screen (Electron's Display.internal); null where Electron cannot tell. */
   builtInScreen(): Promise<HostResult<boolean | null>>;
+  /** Work in the window that is not saved (its name, as Shared rules), or null: closing the window or quitting Trace asks first. */
+  unsavedWork(name: string | null): Promise<HostResult<void>>;
   /** The same, again each time the window moves to another display or the displays change. */
   onBuiltInScreen(listener: (internal: boolean | null) => void): () => void;
   /** The Tasks board changed outside the window (an agent's task tools, a plugin): read it again. */
@@ -242,6 +252,7 @@ export const IPC_CHANNELS = {
   gitDiff: 'coding-hub:git-diff',
   gitLog: 'coding-hub:git-log',
   gitCommit: 'coding-hub:git-commit',
+  gitCommitFile: 'coding-hub:git-commit-file',
   loadWorkspace: 'coding-hub:load-workspace',
   saveWorkspace: 'coding-hub:save-workspace',
   layoutBackup: 'coding-hub:layout-backup',
@@ -275,6 +286,7 @@ export const IPC_CHANNELS = {
   undoEvent: 'coding-hub:undo-event',
   previewEvent: 'coding-hub:preview-event',
   builtInScreen: 'coding-hub:built-in-screen',
+  unsavedWork: 'coding-hub:unsaved-work',
   builtInScreenEvent: 'coding-hub:built-in-screen-event',
   tasksChanged: 'coding-hub:tasks-changed',
   alertClick: 'coding-hub:alert-click',

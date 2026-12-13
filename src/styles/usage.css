@@ -85,7 +85,12 @@
 .history-run { flex: none; align-items: flex-start; }
 .history-run-title { display: flex; align-items: center; gap: 8px; }
 .history-run-title .ui-badge { margin-left: auto; }
-.history-path { font: var(--tr-t-meta); color: var(--tr-fg-muted); }
+.history-path { font: var(--tr-t-meta); color: var(--tr-fg-muted); white-space: normal; overflow-wrap: anywhere; }
+/* The chosen run is the raised tint and aria-pressed, with no side stripe. The project folder sits under the title. */
+.history-run.ui-row:is(.selected, [aria-pressed="true"]) { box-shadow: none; }
+.history-run-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-run-folder { font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg); }
+.history-filter { flex: none; min-height: 32px; margin: 0 0 8px; }
 .history-model { font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .history-record .ui-card-head > .ui-badge { margin-left: auto; }
 .history-cwd { display: block; margin-bottom: 8px; font: var(--tr-t-meta); color: var(--tr-fg-dim); overflow-wrap: anywhere; }

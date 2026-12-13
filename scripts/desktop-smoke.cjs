@@ -90,11 +90,12 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const initialAccounts = await page.evaluate(() => window.codingHub.accounts({ action: 'status' }));
     assert.equal(initialAccounts.ok, true); assert.equal(initialAccounts.value.find((item) => item.provider === 'claude').state, 'not-authenticated');
     for (const provider of ['claude', 'codex']) {
-      await page.getByRole('button', { name: provider === 'claude' ? 'Connect Claude Code' : 'Connect OpenAI Codex', exact: true }).click();
+      await page.getByRole('button', { name: provider === 'claude' ? 'Connect Claude Code' : 'Connect Codex', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.account-terminal')?.textContent.includes('READY'));
       await page.locator('.account-terminal .xterm-helper-textarea').focus();
       await page.keyboard.type('complete-login'); await page.keyboard.press('Enter');
-      await page.waitForFunction((name) => [...document.querySelectorAll('.account-card')].some((card) => card.textContent.includes(name) && card.textContent.includes('Connected through local CLI')), provider === 'claude' ? 'Claude Code' : 'OpenAI Codex');
+      // One name per agent and one word for its state across Settings (2026-12-12): Codex, Signed in.
+      await page.waitForFunction((name) => [...document.querySelectorAll('.account-card')].some((card) => card.querySelector('.ui-row-main strong')?.textContent === name && card.querySelector('.account-state')?.textContent === 'Signed in'), provider === 'claude' ? 'Claude Code' : 'Codex');
     }
     assert.equal((await page.evaluate(() => window.codingHub.listHistory())).value.length, 0);
     assert.equal((await page.evaluate(() => window.codingHub.loadWorkspace())).value.workspace, null);
@@ -178,13 +179,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.locator('.app-preview-page[data-status="stopped"]').filter({ hasText: 'The app stopped.' }).waitFor({ timeout: 15000 });
     await page.getByRole('button', { name: 'Close the app preview', exact: true }).click();
     await page.locator('.app-preview').waitFor({ state: 'detached' });
-    // A turn that ends while the person is in another channel shows Done until they look at it (1.32.1).
+    // A turn that ends while the person is in another channel shows Replied (Done until 1.72) until they look at it (1.32.1).
     const turns = () => page.evaluate(() => (window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join('').match(/TURN:ended/g) ?? []).length);
     await first.locator('.xterm-helper-textarea').focus(); await page.keyboard.type('end-turn-later'); await page.keyboard.press('Enter');
     await second.locator('.xterm-helper-textarea').focus();
     await page.waitForFunction(() => document.querySelector('.session-tile')?.getAttribute('data-state') === 'done');
-    assert.equal(await first.getAttribute('data-state'), 'done'); assert.equal(await first.getByRole('status', { name: 'Channel 1 done', exact: true }).textContent(), 'Done');
-    await page.locator('.needs-you-cell').click(); await page.locator('.needs-you-list li', { hasText: 'CH1 finished its turn' }).waitFor(); await page.keyboard.press('Escape');
+    assert.equal(await first.getAttribute('data-state'), 'done'); assert.equal(await first.getByRole('status', { name: 'Channel 1 replied', exact: true }).textContent(), 'Replied');
+    await page.locator('.needs-you-cell').click(); await page.locator('.needs-you-list li', { hasText: 'CH1 replied' }).waitFor(); await page.keyboard.press('Escape');
     // Looking at it (a click, or moving into its terminal) clears it.
     await first.locator('.xterm-helper-textarea').focus(); await page.waitForFunction(() => document.querySelector('.session-tile')?.getAttribute('data-state') !== 'done');
     // A turn that ends while the person is in that channel, with Trace in front, does not.
@@ -263,7 +264,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(metadata.ok, false);
     await page.evaluate((repositoryId) => window.codingHub.closeRepository({ repositoryId }), context.value.id);
     await page.getByRole('button', { name: 'Changes', exact: true }).click();
-    await page.getByRole('button', { name: 'Unstaged src/main.ts', exact: true }).click();
+    await page.getByRole('button', { name: 'Not included src/main.ts', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('working desktop edit'));
     // A comment on a diff line goes to the agent working in this repository, in one message, typed in (1.32.2).
     const commented = page.locator('[aria-label="Git diff"] .diff-line.addition').filter({ hasText: 'working desktop edit' }).first();
@@ -282,26 +283,26 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       return data.includes(flat('ECHO:Review comments on your changes (one comment, from Changes in Trace):')) && data.includes(flat('Use the saved value here.'));
     });
     assert.equal(await page.locator('.diff-comment').count(), 0, 'sent comments are cleared');
-    await page.getByRole('button', { name: 'Staged src/main.ts', exact: true }).click();
+    await page.getByRole('button', { name: 'Included src/main.ts', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('"staged"'));
     assert.ok(await page.locator('.diff-line.deletion').count());
     if (process.env.CODING_HUB_TEST_DIFF_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_TEST_DIFF_SCREENSHOT, fullPage: true });
-    await page.getByRole('button', { name: 'Untracked scratch.md', exact: true }).click();
+    await page.getByRole('button', { name: 'New file scratch.md', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"]')?.textContent.includes('An untracked note.'));
-    await page.getByRole('button', { name: 'Unstaged binary.bin', exact: true }).click();
+    await page.getByRole('button', { name: 'Not included binary.bin', exact: true }).click();
     await page.getByRole('heading', { name: 'Binary file changed', exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Binary file changed', exact: true }).isVisible(), true);
     await writeFile(path.join(projects[0], 'later.md'), 'Added while the view was open.\n');
     await page.getByRole('button', { name: 'Refresh changes', exact: true }).click();
-    await page.getByRole('button', { name: 'Untracked later.md', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'New file later.md', exact: true }).waitFor();
     // The page's Refresh reaches the delivery reading too (before 1.30.3 it kept the files it had read before): the list offers to stage the new file.
-    await page.getByRole('button', { name: 'Stage later.md', exact: true }).waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: 'Include later.md', exact: true }).waitFor({ timeout: 15000 });
     // History reads the commits and the chosen one's files, and only reads (the index is checked below).
     await page.getByRole('button', { name: 'History', exact: true }).click();
     await page.getByRole('button', { name: /^HEAD, main: Desktop fixture baseline, [0-9a-f]{7} by Fixture, / }).waitFor({ timeout: 15000 });
     await page.locator('.commit-files li').first().waitFor();
     await page.getByRole('button', { name: 'Uncommitted', exact: true }).click();
-    await page.getByRole('button', { name: 'Untracked later.md', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'New file later.md', exact: true }).waitFor();
     // A file opened from the command menu shows in the Files tree, its folder opened to it (1.31.1).
     await page.keyboard.press('Control+Shift+P'); await page.getByLabel('Search commands', { exact: true }).fill('/working desktop edit');
     await page.getByRole('option').filter({ hasText: 'main.ts' }).first().click();
@@ -310,7 +311,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'Changes', exact: true }).click();
     const codexSession = starts.find((run) => run.engine === 'codex').sessionId;
     await page.getByLabel('Repository context', { exact: true }).selectOption(codexSession);
-    await page.getByRole('heading', { name: 'Working tree is clean', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Nothing has changed', exact: true }).waitFor();
     await openView(page, 'Files');
     await page.getByRole('treeitem', { name: 'File README.md', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="File contents"]')?.textContent.includes('Second repository independent.'));
@@ -524,11 +525,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const invalidLog = await page.evaluate(() => window.codingHub.readRunLog({ runId: '../../other' }));
     assert.equal(invalidLog.ok, false);
     await openView(page, 'Workspace');
-    // + Channel (1.43.0): Terminal, one row each for Claude Code, Codex and Gemini with CLI and Chat, then Round Table with
-    // Discussion and Hierarchy (two channels are open, so a table fits). Each choice keeps its full name.
+    // + Channel (1.43.0): Terminal, one row each for Claude Code, Codex and Gemini with Terminal and Chat (CLI and Chat until
+    // 1.72), then Round Table with Discuss and Plan and build (two channels are open, so a table fits). Each choice keeps its full name.
     await page.getByRole('button', { name: 'New channel', exact: true }).click();
     assert.deepEqual(await page.locator('.tr-new-channel [role="group"]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))), ['Claude Code', 'Codex', 'Gemini', 'Round Table']);
-    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Terminal', 'CLI', 'Chat', 'CLI', 'Chat', 'CLI', 'Chat', 'Discussion', 'Hierarchy']);
+    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['TerminalYour own shell, no agent', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Discuss', 'Plan and build']);
     assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Terminal', 'Claude Code', 'Claude Code chat', 'Codex', 'Codex chat', 'Gemini', 'Gemini chat', 'Round Table', 'Round Table (hierarchy)']);
     await page.keyboard.press('Escape');
     // Deliberately close immediately after a layout change; the host requests a final snapshot.

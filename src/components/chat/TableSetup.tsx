@@ -9,7 +9,7 @@ import { openTable, seatRoom, changeSeats, startTable, tableSeats } from '../../
 import { workbench } from '../../runtime/workbench';
 import { deletePreset, savePreset, useTablePresets } from '../../state/table-presets';
 import { useWorkspaceStore } from '../../state/workspace-store';
-import { modelLabel } from '../../../shared/model-name';
+import { DEFAULT_MODEL, modelLabel } from '../../../shared/model-name';
 import { useHubStore } from '../../state/hub-store';
 import { ConfirmStep } from '../ConfirmStep';
 import { modelProblem } from './seat-model';
@@ -36,7 +36,7 @@ function SeatModel({ label, describedBy, invalid, model, models, disabled, onCha
   const [other, setOther] = useState(false); const custom = other || Boolean(model && !models.some((item) => item.id === model));
   return <>
     <select aria-label={`${label} model`} aria-invalid={invalid && !custom ? true : undefined} aria-describedby={describedBy} value={custom ? 'other' : model} disabled={disabled} onChange={(event) => { const value = event.target.value; setOther(value === 'other'); if (value !== 'other') onChange(value); }}>
-      <option value="">CLI default</option>
+      <option value="">{DEFAULT_MODEL}</option>
       {models.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
       <option value="other">Another model…</option>
     </select>
@@ -150,9 +150,11 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
                 <label className="ui-field">Model<SeatModel key={agentValue(seat)} label={label} describedBy={`${base}-model`} invalid={Boolean(why)} model={seat.model} models={list} disabled={Boolean(seat.keepsModel)} onChange={(model) => change(patchSeat(draft, index, { model }))} /></label>
                 <label className="ui-field">Name<input aria-label={`${label} name`} placeholder={names[index]} maxLength={MAX_SEAT_NAME} value={seat.name} onChange={(event) => change(patchSeat(draft, index, { name: event.target.value }))} /></label>
               </div>
-              <small id={`${base}-model`} className={`ui-hint ${why ? 'error-message' : ''}`} role={why ? 'alert' : undefined}>{why || (seat.keepsModel ? 'This chat keeps its model; change it in the channel\'s settings.' : editing && seat.session ? 'Changing the model restarts this agent; its conversation is resumed.' : 'Blank is the CLI\'s default model.')}</small>
-              <label className="ui-field">Instructions<textarea aria-label={`${label} instructions`} rows={3} maxLength={MAX_SEAT_INSTRUCTIONS} placeholder="Optional: what this seat should focus on or keep in mind" value={seat.instructions} onChange={(event) => change(patchSeat(draft, index, { instructions: event.target.value }))} />
-                <small className="ui-hint tnum">{seat.instructions.length.toLocaleString('en-US')} of {MAX_SEAT_INSTRUCTIONS.toLocaleString('en-US')} characters</small></label>
+              <small id={`${base}-model`} className={`ui-hint ${why ? 'error-message' : ''}`} role={why ? 'alert' : undefined}>{why || (seat.keepsModel ? 'This chat keeps its model; change it in the channel\'s settings.' : editing && seat.session ? 'Changing the model restarts this agent; its conversation is resumed.' : seat.model ? '' : `${DEFAULT_MODEL}: the one the CLI uses when none is named.`)}</small>
+              {/* Folded unless it holds words (1.72): three open boxes made a default table a long scroll before Start. */}
+              <details className="table-setup-more" open={Boolean(seat.instructions)}><summary>Instructions{seat.instructions ? '' : ' (optional)'}</summary>
+                <label className="ui-field"><textarea aria-label={`${label} instructions`} rows={3} maxLength={MAX_SEAT_INSTRUCTIONS} placeholder="Optional: what this seat should focus on or keep in mind" value={seat.instructions} onChange={(event) => change(patchSeat(draft, index, { instructions: event.target.value }))} />
+                <small className="ui-hint tnum">{seat.instructions.length.toLocaleString('en-US')} of {MAX_SEAT_INSTRUCTIONS.toLocaleString('en-US')} characters</small></label></details>
               {hierarchy
                 ? <div role="group" aria-label={`${label} duties`} className="table-setup-duties">{SEAT_DUTIES.map((duty) => <label key={duty} className="ui-check"><input type="checkbox" checked={seat.duties.includes(duty)} disabled={duty === 'build' || seat.lead} onChange={(event) => change(setDuty(draft, index, duty, event.target.checked))} />{DUTY_LABEL[duty]}</label>)}</div>
                 : <label className="ui-check"><input type="radio" name={`${id}-driver`} checked={draft.driver === index} onChange={() => change(setDriver(draft, index))} />Edits files <span className="ui-hint">(the others review and stay read-only)</span></label>}

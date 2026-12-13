@@ -10,7 +10,9 @@ export interface SearchResults { hits: SearchHit[]; limited: boolean }
 export interface ProjectTemplate { id: string; name: string; description: string; workspace: SavedWorkspace; rules: string; checks: Pick<VerificationProfile, 'name' | 'steps' | 'timeoutSeconds'>[]; createdAt: string }
 export interface DeliveryStatus { directory: string; branch: string | null; head: string | null; revision: string; renames: Record<string,string>; staged: string[]; unstaged: string[]; remotes: string[];
   /** The upstream branch and the commits ahead of and behind it, when the branch has one (1.31.3). */
-  upstream?: string; ahead?: number; behind?: number }
+  upstream?: string; ahead?: number; behind?: number;
+  /** The branch a pull request goes into by default: the remote's recorded default branch, else a local main or master. */
+  defaultBranch?: string }
 export interface DeliveryResult { output: string; url: string | null }
 export type WorkflowRequest =
  | { action: 'flow-conversations' } | { action: 'flow-conversation-save'; key: string; name: string; pinned: boolean }

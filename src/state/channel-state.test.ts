@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '../../shared/types';
 import { localDay, type UsageRecord } from '../../shared/hub';
-import { CHANNEL_STATES, channelAlerts, channelState, channelToday, channelTokensToday, todayTotals } from './channel-state';
+import { CHANNEL_STATES, channelAlerts, channelState, chatTurnOf, channelToday, channelTokensToday, remoteTurns, todayTotals } from './channel-state';
+import { useChatStore, type ChatThread } from './chat-store';
+import { remoteChannelState } from '../../shared/channel-state';
 import { ACTIVITY_WINDOW, activitySamples, forgetActivity, isPersonInput, recordActivity, tickActivity, useActivityStore } from './activity-store';
 import { withoutTerminalReplies } from '../../shared/terminal-input';
 import { arrangeTiles, createSession, savedWorkspace, useWorkspaceStore } from './workspace-store';
@@ -13,7 +15,7 @@ describe('channel state', () => {
   it('maps every session lifecycle to one of the eight states', () => {
     expect(channelState(session({ status: 'idle', runId: null }))).toBe('idle');
     expect(channelState(session({ status: 'starting' }))).toBe('starting');
-    expect(channelState(session())).toBe('working');
+    expect(channelState(session())).toBe('ready'); expect(channelState(session({ turnOpen: true }))).toBe('working');
     expect(channelState(session({ attention: { message: 'Approve edit?', at: '' } }))).toBe('waiting');
     expect(channelState(session({ status: 'exited', exitCode: 0 }))).toBe('finished');
     expect(channelState(session({ status: 'exited', exitCode: 1, error: 'CLI exited with code 1.' }))).toBe('failed');
@@ -21,19 +23,52 @@ describe('channel state', () => {
     expect(channelState(session(), usage({ context: { used: 160, limit: 200 } }))).toBe('limit');
     // A turn that ended unseen shows Done (1.32.1), and a waiting approval still comes first.
     expect(channelState(session({ unseen: true }))).toBe('done'); expect(channelState(session({ unseen: true, attention: { message: 'Approve?', at: '' } }))).toBe('waiting');
-    expect(Object.keys(CHANNEL_STATES)).toHaveLength(8);
+    expect(Object.keys(CHANNEL_STATES)).toHaveLength(9);
+  });
+  it('is Working only while a turn is under way, and Ready while it waits for the person', () => {
+    // A terminal agent: the person's request opens the turn, its end closes it (workspace-store), and Done comes first while unseen.
+    expect(channelState(session({ turnOpen: false }))).toBe('ready'); expect(channelState(session({ turnOpen: true, unseen: true }))).toBe('done');
+    // A Terminal channel has no turns: Ready while its shell runs, whatever was typed.
+    expect(channelState({ ...session({ turnOpen: true }), config: createSession('shell').config })).toBe('ready');
+    // A chat: its thread says (chatTurnOf); a hierarchy plan at review waits for the person.
+    expect(channelState(session(), undefined, 'working')).toBe('working'); expect(channelState(session({ turnOpen: true }), undefined, 'ready')).toBe('ready');
+    expect(channelState(session(), undefined, 'review')).toBe('waiting');
+    expect(CHANNEL_STATES.ready.glyph).not.toBe(CHANNEL_STATES.idle.glyph); expect(CHANNEL_STATES.ready.glyph).not.toBe(CHANNEL_STATES.working.glyph);
+  });
+  it('reads a chat turn from its thread and its Round Table', () => {
+    const chat = { ...session(), config: { ...createSession('claude').config, chat: true } } as Session;
+    const thread = (patch: object = {}) => ({ runId: 'run-1', items: [], results: {}, busy: false, model: null, ...patch });
+    expect(chatTurnOf(session(), [], {})).toBeNull();
+    expect(chatTurnOf(chat, [chat], {})).toBe('ready');
+    expect(chatTurnOf(chat, [chat], { [chat.id]: thread({ busy: true }) })).toBe('working');
+    expect(chatTurnOf(chat, [chat], { [chat.id]: thread({ table: { kind: 'discussion', phase: 'idle' } }) })).toBe('ready');
+    expect(chatTurnOf(chat, [chat], { [chat.id]: thread({ table: { kind: 'discussion', phase: 'discussing' } }) })).toBe('working');
+    expect(chatTurnOf(chat, [chat], { [chat.id]: thread({ table: { kind: 'hierarchy', phase: 'idle', chain: { step: 'plan-review' } } }) })).toBe('review');
+  });
+  it('tells phones and linked computers its tiles’ own Ready and plan at review, so they show what each tile shows (1.72)', () => {
+    const chat = (id: string) => ({ ...session(), id, config: { ...createSession('claude').config, chat: true } } as Session);
+    const thread = (patch: object) => ({ runId: 'run-1', items: [], results: {}, busy: false, model: null, ...patch }) as unknown as ChatThread;
+    const sessions = [session({ id: 'idle-cli' }), session({ id: 'busy-cli', turnOpen: true }), session({ id: 'replied', unseen: true }), chat('your-turn'), chat('plan'), session({ id: 'asks', attention: { message: 'Approve?', at: '' } })];
+    useWorkspaceStore.setState({ sessions }); useChatStore.setState({ threads: { 'your-turn': thread({ table: { kind: 'discussion', phase: 'idle' } }), plan: thread({ table: { kind: 'hierarchy', phase: 'idle', chain: { step: 'plan-review' } } }) } });
+    try {
+      const turns = remoteTurns(sessions);
+      // A discussion Round Table at "Your turn" is Ready; a hierarchy plan at review is Needs you, with no approval.
+      expect(turns).toEqual({ ready: ['idle-cli', 'your-turn'], review: ['plan'] });
+      const remote = (item: Session) => remoteChannelState({ running: true, attention: item.attention?.message ?? null, ...(item.unseen ? { done: true as const } : {}), ...(turns.ready.includes(item.id) ? { ready: true as const } : {}), ...(turns.review.includes(item.id) ? { review: true as const } : {}) });
+      for (const item of sessions) expect(remote(item)).toBe(channelState(item));
+    } finally { useWorkspaceStore.setState({ sessions: [] }); useChatStore.setState({ threads: {} }); }
   });
   it('names each state in plain words, in sentence case', () => {
-    expect(Object.values(CHANNEL_STATES).map((state) => state.word)).toEqual(['Idle', 'Starting', 'Working', 'Needs you', 'Done', 'Finished', 'Failed', 'Near limit']);
+    expect(Object.values(CHANNEL_STATES).map((state) => state.word)).toEqual(['Idle', 'Starting', 'Working', 'Ready', 'Needs you', 'Replied', 'Finished', 'Failed', 'Near limit']);
   });
   it('treats a stopped run as finished, and waits over a near limit', () => {
     expect(channelState(session({ status: 'exited', exitCode: 143, error: null }))).toBe('finished');
     expect(channelState(session({ attention: { message: '', at: '' } }), usage({ context: { used: 190, limit: 200 } }))).toBe('waiting');
   });
   it('uses 80% of the context window or the session budget as the limit threshold', () => {
-    expect(channelState(session(), usage({ context: { used: 159, limit: 200 } }))).toBe('working');
+    expect(channelState(session({ turnOpen: true }), usage({ context: { used: 159, limit: 200 } }))).toBe('working');
     expect(channelState(session({ budget: { tokens: 1000, costUSD: null, contextPercent: 100 } }), usage({ input: 700, output: 100 }))).toBe('limit');
-    expect(channelState(session({ budget: { tokens: 1000, costUSD: null, contextPercent: 100 } }), usage({ input: 600, output: 100 }))).toBe('working');
+    expect(channelState(session({ budget: { tokens: 1000, costUSD: null, contextPercent: 100 } }), usage({ input: 600, output: 100 }))).toBe('ready');
     expect(channelState(session({ budget: { tokens: null, costUSD: 1, contextPercent: 100 } }), usage({ cost: 0.85 }))).toBe('limit');
     expect(channelState(session({ budget: { tokens: null, costUSD: null, contextPercent: 50 } }), usage({ context: { used: 82, limit: 200 } }))).toBe('limit');
   });

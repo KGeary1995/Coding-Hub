@@ -20,8 +20,10 @@ const EMPTY: readonly number[] = Array(ACTIVITY_WINDOW).fill(0);
  * Gemini CLI reports no context window, so its footer has the tokens and no context.
  *
  * `place` 'head': the same numbers in the tile's header (the owner's choice of 2026-11-25, for the terminal's room), in short
- * (no labels, "tok" for "tok today", "ctx" after an amount in context, which has no meter to name it and read as a bare
- * number, the rate in the trace's tooltip). Which of the two shows follows the tile's width (tile.css).
+ * (no labels, "today" for "tokens today", the rate in the trace's tooltip). Which of the two shows follows the tile's
+ * width (tile.css). Plain words first (1.72; "tok" and "ctx" until then): an amount in context reads "145k in context",
+ * drawn quieter than a share so it is not taken for one, and the technical detail is in the tooltip. A trace with no
+ * output in its two minutes is not drawn: a flat line read as an empty field.
  */
 export function ScopeStrip({ sessionId, state, engine, limit, limitLabel, limitName = 'Context', chat = false, tokens, tokensTitle = 'New tokens in this channel today', contextUsed, place = 'foot' }: { sessionId: string; state: ChannelState; engine: ChannelEngine; limit: number | null; limitLabel: string; limitName?: 'Context' | 'Budget'; chat?: boolean; tokens?: number | null; tokensTitle?: string; place?: 'head' | 'foot'; contextUsed?: number | null }) {
   const samples = useActivityStore((store) => store.samples[sessionId]) ?? EMPTY;
@@ -35,10 +37,10 @@ export function ScopeStrip({ sessionId, state, engine, limit, limitLabel, limitN
       {limit !== null ? <span className="tr-foot-item" title={limitLabel}><Gauge size={12} aria-hidden="true" /><span className="tr-foot-label" aria-hidden="true">{limitName}</span>
         <LevelMeter className="tr-scope-limit" percent={percent} segments={head ? 6 : 10} label={limitLabel} />
         <b className={`tr-foot-value ${limitLevel(percent)}`}>{Math.round(percent)}%</b></span>
-        : contextUsed ? <span className="tr-foot-item" title="Tokens in context. Claude Code does not report its context window, so there is no percentage."><Gauge size={12} aria-hidden="true" /><span className="tr-foot-label">Context</span><b className="tr-foot-value">{compact(contextUsed)}</b>{head && ' ctx'}</span> : null}
-      <span className="tr-foot-item" title={tokensTitle}><Coins size={12} aria-hidden="true" /><b className="tr-foot-value">{tokens === null ? '—' : compact(tokens ?? 0)}</b> {head ? 'tok' : 'tok today'}</span>
+        : contextUsed ? <span className="tr-foot-item" title={`${contextUsed.toLocaleString()} tokens in context. Claude Code does not report its context window, so Trace shows no share of it.`}><Gauge size={12} aria-hidden="true" /><b className="tr-foot-value amount">{compact(contextUsed)}</b><span className="tr-foot-ctx"> in context</span></span> : null}
+      <span className="tr-foot-item" title={tokensTitle}><Coins size={12} aria-hidden="true" /><b className="tr-foot-value">{tokens === null ? '—' : compact(tokens ?? 0)}</b> {head ? 'today' : <><span className="tr-foot-long">tokens </span>today</>}</span>
     </>}
-    {!chat && <><svg className="tr-scope-plot" viewBox={`0 0 ${TRACE_WIDTH} ${TRACE_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={`Terminal output over the last two minutes${rate ? `, ${compact(rate)} characters in the last second` : ', quiet'}`}>
+    {!chat && <><svg className={`tr-scope-plot ${samples.some((sample) => sample > 0) ? '' : 'quiet'}`} viewBox={`0 0 ${TRACE_WIDTH} ${TRACE_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={`Terminal output over the last two minutes${rate ? `, ${compact(rate)} characters in the last second` : ', quiet'}`}>
       <path className="tr-scope-trace" d={tracePath(samples)} />
     </svg>
     {!head && <span className="tr-scope-rate" title="Terminal output, characters per second">{compact(rate)} chars/s</span>}</>}

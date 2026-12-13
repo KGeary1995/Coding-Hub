@@ -1,4 +1,5 @@
 import { fitWindow } from './window-size';
+import { asksBeforeQuit, unattended, unsavedNote as unsavedWorkNote } from './services/updates/unsaved-work';
 import { redactDiagnostic } from '../shared/productivity';
 import { Workflows } from './services/workbench/workflows';
 import { Delivery } from './services/workbench/delivery';
@@ -438,7 +439,7 @@ function geminiPluginReady(): boolean {
   if (geminiPluginOff()) { say('off', 'Gemini channels start without shared memory and channel tools, because Trace’s plugin is turned off in Gemini. Run agy plugin enable trace to turn it back on.'); return false; }
   return true;
 }
-const attention = new AttentionServer((runId, message) => manager.notifyAttention(runId, message), (runId, finished) => manager.notifyResolved(runId, finished), (runId, conversationId) => hub?.telemetry?.follow(runId, conversationId), (runId, size) => hub?.telemetry?.setContextWindow(runId, size));
+const attention = new AttentionServer((runId, message, kind) => manager.notifyAttention(runId, message, kind), (runId, finished) => manager.notifyResolved(runId, finished), (runId, conversationId) => hub?.telemetry?.follow(runId, conversationId), (runId, size) => hub?.telemetry?.setContextWindow(runId, size));
 // Each session event is labelled for the stall record (host-health.ts): saving output and ending runs happen here.
 const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, () => {
   if (event.type === 'started') hostHealth?.record('cli-started', event.engine);
@@ -711,7 +712,7 @@ function workspaceChannels() {
   // A Round Table's hidden seats (every seat but the lead's, as the window hides them) are marked, not listed as channels.
   const seats = new Map<string, string>(); for (const session of saved?.sessions ?? []) for (const seat of session.roundTable ? hiddenSeatIds(session.roundTable, session.id) : []) if (saved!.sessions.some((item) => item.id === seat)) seats.set(seat, session.id);
   return (saved?.sessions ?? []).map((session) => ({ id: session.id, engine: session.config.engine, ...(isChatRun(session.config) ? { chat: true as const } : {}), ...(seats.has(session.id) ? { seatedAt: seats.get(session.id)! } : {}),
-    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }) }));
+    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }, saved?.rootDirectory ?? null) }));
 }
 /** A channel's folder: where it runs, else where it would start (Undo last turn works on a stopped channel too). */
 function channelFolder(sessionId: string) { const saved = storage?.load(); const session = saved?.sessions.find((item) => item.id === sessionId); return manager.running().find((run) => run.sessionId === sessionId)?.cwd ?? (!session ? null : session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null); }
@@ -921,6 +922,10 @@ async function macScriptUpdate(from: string): Promise<{ current: boolean; versio
  * the install script, which needs nothing running; a source or portable copy is refused.
  */
 async function remoteTraceUpdate(stopKept: boolean, from: string): Promise<LinkedUpdateAnswer> {
+  const answer = await remoteTraceUpdateAnswer(stopKept, from);
+  return answer.state === 'installing' || answer.state === 'downloading' ? { ...answer, message: answer.message + unsavedNote(' there') } : answer;
+}
+async function remoteTraceUpdateAnswer(stopKept: boolean, from: string): Promise<LinkedUpdateAnswer> {
   if (updates && updates.status().phase !== 'disabled') return updates.remoteUpdate(() => updateRefusal(remoteGate(), stopKept), stopKept && !keptThroughUpdate(), from);
   if (process.platform !== 'darwin' || !app.isPackaged) return { state: 'refused', reason: 'manual', version: null, message: 'This copy of Trace is updated by hand (a source or portable copy): install the latest version there.' };
   try { const done = await macScriptUpdate(from); return { state: done.current ? 'current' : 'installing', version: done.version, message: done.message }; }
@@ -943,7 +948,7 @@ async function remoteRestart(from: string): Promise<{ message: string; quit: () 
   const resume = preference((saved) => saved.resumeOnStart !== false, true);
   const message = ['Restarting Trace there; it is back in a few seconds.', gate.kept ? `${count(gate.kept)} keep running.` : '', others > 0 ? `${count(others)} stop${resume ? ' and start again on their conversations' : ''}.` : ''].filter(Boolean).join(' ');
   // Noted for the Trace that starts again (a quit called off removes it, quitAborted).
-  return { message, quit: () => { if (quitting) return; restartAfterQuit = { hidden: !windowShowing() }; saveControlNote(storageRoot, 'restart', from); app.quit(); } };
+  return { message: message + unsavedNote(' there'), quit: () => { if (quitting) return; remoteRestarting = true; restartAfterQuit = { hidden: !windowShowing() }; saveControlNote(storageRoot, 'restart', from); app.quit(); } };
 }
 /**
  * Today's totals on this computer, with the other computers' for the same day (DeviceSync.otherDays), for the status bar
@@ -1150,6 +1155,26 @@ function handle<T>(channel: string, operation: (owner: number, payload: unknown)
  * every channel. Settings → Starting and quitting → "Keep running when the window is closed" turns it off.
  */
 let tray: Tray | null = null; let toldAboutTray = false;
+/**
+ * Work in the window that is not saved (Shared rules' draft, which the window reports: rules-draft.ts). Closing the window
+ * and quitting end the page without its beforeunload (the window is destroyed), so they ask here first.
+ */
+let unsavedWork: string | null = null;
+/** A restart another computer asked for (remoteRestart): unattended, so unsaved work does not hold it (its answer says so, unsavedNote). */
+let remoteRestarting = false;
+/** What an update or restart says when unsaved work goes with it: the Restart and install question, and another computer's notice. */
+const unsavedNote = (there = '') => unsavedWorkNote(unsavedWork, there);
+/** A quit nobody is there to answer: an update's restart, the Mac install script's, a restart another computer asked for. */
+const unattendedQuit = () => unattended({ updateRestart, scriptUpdate, remoteRestart: remoteRestarting });
+/** Asks before unsaved work goes: over the window when it shows, else on its own (a quit from the tray, the window hidden), as quitFromTrace does. */
+async function leaveUnsaved(window: BrowserWindow | null, quit: boolean) {
+  if (!unsavedWork) return true;
+  const parent = window && !window.isDestroyed() && window.isVisible() ? window : null;
+  const options: Electron.MessageBoxOptions = { type: 'warning', buttons: [quit ? 'Quit without saving' : 'Close without saving', 'Keep editing'], defaultId: 1, cancelId: 1, title: 'Changes not saved', message: `${unsavedWork} has changes that are not saved.`, detail: quit ? 'Quitting Trace drops them. Keep editing to save them first.' : 'Closing the window drops them. Keep editing to save them first.' };
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  if (response !== 0) { if (window && !window.isDestroyed() && !window.isVisible()) showWindow(); return false; }
+  unsavedWork = null; return true;
+}
 const closeToTray = () => { try { return hub?.preferences().closeToTray !== false; } catch { return true; } };
 /**
  * Settings → Open Trace when you sign in (1.43.0, on unless turned off): an installed Trace starts in the tray at sign-in,
@@ -1289,6 +1314,8 @@ function createWindow(hidden = false) {
   current.webContents.once('did-finish-load', () => current.webContents.setZoomLevel(0));
   // Whether a screen reader runs (Electron turns accessibility support on for one), after every load, so terminals build xterm's accessibility tree.
   current.webContents.on('did-finish-load', () => sendToRenderer(IPC_CHANNELS.screenReader, app.isAccessibilitySupportEnabled()));
+  // A window that loaded or reloaded is told where each of its running channels is in its turn (Working or Ready).
+  current.webContents.on('did-finish-load', () => manager.resendTurns(owner));
   const owner = current.webContents.id;
   // Smaller on a laptop's screen follows the display the window is on: told again when it moves to another one, or when
   // the displays change (a monitor plugged in or out, a lid closed).
@@ -1312,13 +1339,21 @@ function createWindow(hidden = false) {
       if (!quitting && !current.isDestroyed()) dialog.showErrorBox('Workspace recovery could not finish', `A coding or login process could not be confirmed stopped. Check your system process manager before restarting Trace.${manager.ownedProcessIds(owner).length ? '\nOwned coding process IDs: ' + manager.ownedProcessIds(owner).join(', ') : ''}\nLocal lifecycle diagnostics were preserved.`);
     });
   });
+  // Reloading the page with unsaved work: its beforeunload holds it, and this asks (without an answer Electron would
+  // keep the page silently). A quit or a close already asked (leaveUnsaved), so it goes.
+  current.webContents.on('will-prevent-unload', (event) => {
+    if (quitting || closing || unattendedQuit()) { event.preventDefault(); return; }
+    const choice = dialog.showMessageBoxSync(current, { type: 'warning', buttons: ['Reload without saving', 'Keep editing'], defaultId: 1, cancelId: 1, title: 'Changes not saved', message: `${unsavedWork ?? 'A page'} has changes that are not saved.`, detail: 'Reloading drops them. Keep editing to save them first.' });
+    if (choice === 0) { unsavedWork = null; event.preventDefault(); }
+  });
   // A crashed or reloaded window never says it stopped watching other computers' active channels.
-  current.webContents.on('render-process-gone', () => { repositoryFiles.closeOwner(owner); screens?.closeAll(owner); linked?.unwatchAll(); });
+  // Nor says which channels are Ready: phones show its running channels Working until a window says again, as when it closes.
+  current.webContents.on('render-process-gone', () => { unsavedWork = null; remote?.setTurns([], []); repositoryFiles.closeOwner(owner); screens?.closeAll(owner); linked?.unwatchAll(); });
   // did-start-navigation fires before will-navigate can cancel, so clean up only once the old page is really replaced.
   let firstDocument = true;
   current.webContents.on('did-navigate', () => {
     if (firstDocument) { firstDocument = false; return; }
-    void accounts.stopOwner(owner).catch(() => {}); void manager.stopOwner(owner); repositoryFiles.closeOwner(owner); screens?.closeAll(owner); linked?.unwatchAll(); appPreview.close();
+    unsavedWork = null; void accounts.stopOwner(owner).catch(() => {}); void manager.stopOwner(owner); repositoryFiles.closeOwner(owner); screens?.closeAll(owner); linked?.unwatchAll(); appPreview.close();
   });
   let closing = false;
   current.on('close', (event) => {
@@ -1336,6 +1371,7 @@ function createWindow(hidden = false) {
       }
     }
     if (delivery?.running || workflows?.running || worktrees?.active) { void dialog.showMessageBox(current, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before closing the app.' }); return; }
+    if (unsavedWork) { void leaveUnsaved(current, false).then((leave) => { if (leave && !current.isDestroyed()) current.close(); }); return; }
     closing = true;
     void flushWorkspace().then(() => Promise.all([manager.stopOwner(owner), accounts.stopOwner(owner)])).catch(() => hostHealth?.record('shutdown-stop-failed')).then(async () => {
       // Closing the window takes away every control for a channel, so never do that silently while one still runs.
@@ -1350,7 +1386,8 @@ function createWindow(hidden = false) {
       repositoryFiles.closeOwner(owner); if (!current.isDestroyed()) current.destroy();
     });
   });
-  window.on('closed', () => { window = null; linked?.unwatchAll(); appPreview.close(); });
+  // With no window, nothing says which channels are Ready: phones show its running channels Working, as before 1.72.
+  window.on('closed', () => { window = null; linked?.unwatchAll(); appPreview.close(); remote?.setTurns([], []); });
   // Chromium says so only after several seconds; shorter stalls come from the window itself (window-health.ts).
   current.on('unresponsive', () => hostHealth?.stall('window', 'unresponsive'));
   current.on('responsive', () => hostHealth?.stall('window', 'responsive'));
@@ -1388,7 +1425,7 @@ let quitAttempt: { kept: boolean } | null = null;
  */
 function quitAborted() {
   // A quit called off (a Restart's, or an update's) happens later or not at all: no notice, nothing to start hidden for.
-  dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; if (!quitAttempt) return; quitAttempt = null;
+  dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; remoteRestarting = false; if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
   // Stop all channels and quit stopped the bots' clock; kept open, it runs again (and sends the runner its table).
@@ -2013,7 +2050,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); },
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
-      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}` });
+      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}${unsavedNote()}` });
       if (answer.response !== 0) return false;
       updateRestart = true;
       try {
@@ -2052,6 +2089,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.gitDiff, (owner, payload) => repositoryGit.diff(owner, payload));
   handle(IPC_CHANNELS.gitLog, (owner, payload) => repositoryGit.log(owner, payload));
   handle(IPC_CHANNELS.gitCommit, (owner, payload) => repositoryGit.commit(owner, payload));
+  handle(IPC_CHANNELS.gitCommitFile, (owner, payload) => repositoryGit.commitFile(owner, payload));
   handle(IPC_CHANNELS.loadWorkspace, async () => {
     const database = localStorage();
     const { workspace, removedChannels, rootDirectory } = database.loadMigrated();
@@ -2133,6 +2171,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     hostHealth?.recordFromWindow(report.kind, report.ms ?? null, report.detail ?? null); return null;
   });
   handle(IPC_CHANNELS.builtInScreen, (_owner, payload) => { z.undefined().parse(payload); return builtInScreen(window); });
+  handle(IPC_CHANNELS.unsavedWork, (_owner, payload) => { unsavedWork = z.string().min(1).max(80).nullable().parse(payload); });
   // An engine switched off in Settings → Agents is not run for its version and help (its open channels start without this).
   handle(IPC_CHANNELS.discoverEngines, async () => { const use = engineUse(); return (await Promise.all(BUILT_IN_ENGINES.filter((engine) => use[engine]).map((engine) => discoverEngine(engine)))).map((engine) => engine.info); });
   handle(IPC_CHANNELS.startSession, (owner, payload) => {
@@ -2169,7 +2208,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });
   handle(IPC_CHANNELS.focusChannel, (_owner, payload) => { remote?.desktopFocus(z.object({ sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId); return null; });
   // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too).
-  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { remote?.setDone(z.object({ sessionIds: z.array(z.string().min(1).max(100)).max(MAX_CHANNELS) }).strict().parse(payload).sessionIds); return null; });
+  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional() }).strict().parse(payload); remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); return null; });
   // A message that starts a turn goes once Undo's snapshot is taken (turnGate).
   handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; if (typeof sessionId === 'string') await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)); else manager.chat(owner, payload); return null; });
   handle(IPC_CHANNELS.resizeSession, (owner, payload) => {
@@ -2217,6 +2256,9 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !quitti
 app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
+  // Unsaved work asks first (an update's restart was chosen in its own question).
+  // Unattended quits do not wait on it: an update's restart (its question says so), a restart or update another computer asked for.
+  if (asksBeforeQuit(unsavedWork, { updateRestart, scriptUpdate, remoteRestart: remoteRestarting })) { void leaveUnsaved(window, true).then((leave) => { if (leave) app.quit(); else quitAborted(); }); return; }
   // A start note left by the start service while this Trace ran would be shown at some later start (dropStartNote).
   dropStartNote(storageRoot);
   if (delivery?.running || workflows?.running || worktrees?.active) { quitAborted(); if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }

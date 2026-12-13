@@ -327,14 +327,14 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     if (type === 'control_request') {
-      const request = message.request as { subtype?: string; tool_name?: unknown; display_name?: unknown; description?: unknown; input?: unknown; permission_suggestions?: unknown } | undefined;
+      const request = message.request as { subtype?: string; tool_name?: unknown; display_name?: unknown; description?: unknown; input?: unknown; permission_suggestions?: unknown; tool_use_id?: unknown } | undefined;
       const requestId = text(message.request_id);
       if (request?.subtype === 'can_use_tool' && requestId) {
         const input = (request.input && typeof request.input === 'object' ? request.input : {}) as Record<string, unknown>;
         const suggestions = Array.isArray(request.permission_suggestions) ? request.permission_suggestions : [];
         this.pending.set(requestId, { input, suggestions });
         const shown = text(request.display_name) || text(request.tool_name); const tool = text(request.tool_name);
-        this.emit({ type: 'permission', requestId, toolName: shown, description: text(request.description), input, canAllowEdits: suggestions.some(acceptsEdits), ...(tool && tool !== shown ? { tool } : {}) });
+        this.emit({ type: 'permission', requestId, toolName: shown, description: text(request.description), input, canAllowEdits: suggestions.some(acceptsEdits), ...(tool && tool !== shown ? { tool } : {}), ...(text(request.tool_use_id) ? { toolUseId: text(request.tool_use_id) } : {}) });
       } else if (requestId) {
         // Requests the host does not handle are answered, so Claude does not wait on them.
         this.line({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: `Trace does not handle ${request?.subtype ?? 'this request'}.` } });

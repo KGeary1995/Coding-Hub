@@ -1,5 +1,16 @@
 ## What's new
 
+1.72.0 is a design overhaul of the whole app, from a full design review of every screen at every common screen size.
+
+- **Honest channel states.** "Working" now means an agent is actually busy. A channel waiting for you says **Ready**; one that finished while you weren't looking says **Replied** (it replaces "Done", which clashed with the Tasks board); **Needs you** is for approvals and plans to review. The computer, your phone and linked computers always show the same state.
+- **Channels have real names** ("CH2 Codex") instead of all showing the folder name, and notices say which agent needs you ("Codex · CH2 needs approval").
+- **Settings fits every window.** No wasted help panel on small screens (a "Changes · Undo" chip instead), larger and fuller on very large ones, plain words with technical details one click away, and your unsaved shared rules are never lost: Trace keeps the draft and asks before you leave, close or quit.
+- **Chat and Round Tables.** Every agent is listed in Show by name (the lead as "this channel"); signal words like PLAN READY become small labels; Approve plan sits under the plan (Ctrl+Enter); closing a table asks first; "Send again" after a failed reply; one Stop button.
+- **Bots.** Editors open in a side panel where you are; deleting a routine asks first; shorter forms with advanced parts folded away; new bots' chats ask before editing files; "Save and run now"; clearer run results.
+- **Projects and tools.** Plain Git words in Changes ("Included in the commit"), session history rows you can tell apart and filter, pages that no longer break on a laptop at 150%, and the pull request target follows your repository's main branch.
+- **Phone.** **Allow and Deny buttons** for Claude Code and Codex approvals (with a check that the request is still waiting), Stop asks first, plan limits show when they reset, a two-pane layout on tablets, and settings names that match the computer.
+- **Watch-only phones are watch-only.** A phone not allowed to start and stop agents can see everything but can no longer type, answer approvals or change settings; the computer enforces it.
+
 1.71.2 makes Restart and install finish on its own on a Mac, and keeps long chats running through an update.
 
 - **Restart and install closes Trace on a Mac.** Choosing Restart and install (or updating from your other computer) left Trace open in the menu bar, and the update installed only when you quit Trace yourself. Trace now closes, installs and opens again on the new version. This takes effect from the update after 1.71.2.

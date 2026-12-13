@@ -1,12 +1,21 @@
 /* Bots page (docs/bots.md, section 6): the roster of cards, the editors and the run history. */
-.bots-roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; margin-top: 16px; }
+.bots-roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 12px; margin-top: 16px; }
 /* A page's cards stand 12 px apart (8 in compact density), as .ui-grid's do. */
 [data-density="compact"] .bots-roster { gap: 8px; }
 .bot-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* A bot's state is its card's left edge, as a channel tile's (Midnight, sections 5 and 6): quiet while idle, queued or
+   paused, its agent's colour while it runs, the warning colour while a routine waits for its chat. Its agent's name is in
+   that colour too. */
+.bot-card { --ch: var(--tr-ch-claude); --bot-edge: var(--tr-edge-idle); box-shadow: inset var(--tr-edge) 0 0 var(--bot-edge); }
+.bot-card.codex { --ch: var(--tr-ch-codex); } .bot-card.gemini { --ch: var(--tr-ch-gemini); } .bot-card.hermes { --ch: var(--tr-ch-hermes); } .bot-card.custom { --ch: var(--tr-ch-custom); }
+.bot-card.running { --bot-edge: var(--ch); } .bot-card.held { --bot-edge: var(--tr-warning); }
+.bot-card-name .bot-engine { color: var(--ch); }
 .bot-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .bot-card-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .bot-card-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-card-name small { color: var(--tr-fg-dim); }
+/* A paused bot's name steps back, beside its Paused badge and quiet edge. */
+.bot-card.paused .bot-card-name > strong { color: var(--tr-fg-muted); }
 .bot-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .bot-avatar { flex: none; display: inline-grid; place-items: center; border-radius: 50%; object-fit: cover; color: var(--tr-avatar-ink); font: 600 15px/1 var(--tr-font-ui); }
 /* A bot's colour (botTone in shared/bots.ts), on its initial and on its swatch in the editor. */
@@ -14,16 +23,15 @@
 .bot-tone-4 { background: var(--tr-avatar-4); } .bot-tone-5 { background: var(--tr-avatar-5); } .bot-tone-6 { background: var(--tr-avatar-6); }
 .bot-routines .ui-row { align-items: flex-start; flex-wrap: wrap; }
 .bot-routines .ui-row-main > small { white-space: normal; overflow-wrap: anywhere; }
-.bot-editor { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.bot-editor { display: flex; flex-direction: column; gap: 12px; }
 .bot-avatar-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.bot-color { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+.bot-color { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
 .bot-color[aria-pressed='true'] { border-color: var(--tr-fg-strong); }
 .bot-list-field { display: flex; flex-direction: column; gap: 8px; }
 .bot-skill, .bot-app { display: grid; gap: 6px; }
 .bot-app { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; align-items: center; }
 .bot-secret { margin-top: 16px; }
 .bot-secret-value { display: block; padding: 8px; overflow-wrap: anywhere; user-select: all; }
-.bot-runs { margin-top: 16px; }
 .bot-run-summary { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
 /* What a bot learned (docs/bots.md, section 12): the list under its settings, and the note on its card. */
 .bot-learned { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
@@ -60,9 +68,8 @@
 .bot-wizard-review dd { display: flex; align-items: center; gap: 8px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .bot-wizard-run { display: flex; flex-direction: column; gap: 8px; }
 .bot-wizard-answer { max-height: 320px; overflow-y: auto; padding: 8px 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); }
-.bot-template[aria-pressed='true'], .bot-wizard-folders .ui-row[aria-pressed='true'] { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); }
-/* A wizard screen's fields keep a readable width on a wide window. */
-.bot-wizard > :is(.ui-field, .task-form-pair, .bot-wizard-review) { max-width: 760px; }
+/* Chosen: the selected row's tint and hairline frame (ui.css .ui-row), not a stripe down one side (1.72). */
+.bot-template[aria-pressed='true'], .bot-wizard-folders .ui-row[aria-pressed='true'] { background: color-mix(in srgb, var(--tr-accent) 10%, var(--tr-raised)); box-shadow: inset 0 0 0 1px var(--tr-accent-line); }
 /* Jobs from other bots (BotLinks.tsx, docs/bots.md section 16): Paused sits on the line of the select beside it. */
 .bot-handoff-pause { align-self: end; min-height: 32px; }
 /* A web address's hint (BotLinks.tsx, docs/bots.md section 17): a header name is not broken across lines. */
@@ -77,3 +84,49 @@
 .bot-routine-note { flex-basis: 100%; }
 /* Discord in a bot's settings (docs/bots.md, section 18): Connect Discord beside its words until Discord is connected. */
 .bot-discord-off { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
+/* The side sheet (BotSheet in BotsPanel.tsx): a bot's settings, a routine, its runs and New bot open over the page at its
+   right, whatever the page's scroll, at most 720 px wide so a form's lines stay readable on a wide screen. Its heading and
+   its Save bar stay put while its body scrolls. The window's interface scale zooms the page, the sheet with it, so its size
+   is divided by that scale, as the Round Table dialog's is (chat.css). */
+.bot-sheet { position: fixed; inset: 0 0 0 auto; width: min(720px, calc(100vw / var(--display-scale, 1))); max-width: none; height: calc(100dvh / var(--display-scale, 1)); max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid var(--tr-line-strong); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
+.bot-sheet::backdrop { background: var(--tr-scrim); }
+.bot-sheet-form { height: 100%; gap: 0; }
+.bot-sheet-head { flex: none; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 12px 16px 12px 24px; border-bottom: 1px solid var(--tr-line-faint); }
+.bot-sheet-head h2 { flex: 1; min-width: 0; margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
+.bot-sheet-head h2:focus { outline: none; }
+.bot-sheet-head h2:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: 2px; }
+.bot-sheet-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 20px 24px 24px; }
+.bot-sheet-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--tr-line-faint); background: var(--tr-surface); }
+.bot-sheet-foot > .ui-actions { margin: 0; flex-wrap: wrap; }
+.bot-sheet-foot > :is(.error-message, .ui-hint) { margin: 0; }
+.bot-sheet-delete { margin-left: auto; display: inline-flex; min-width: 0; }
+/* A form's parts: a heading (a card's title size) and its fields; More's parts fold, each saying where it stands. */
+.bot-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; }
+.bot-section > h3, .bot-more > summary h3, .bot-more-title, .bot-wizard-title { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+.bot-section + .bot-section, .bot-more-title { padding-top: 16px; border-top: 1px solid var(--tr-line-faint); }
+.bot-more-title { margin-bottom: -8px; }
+.bot-more + .bot-more { padding-top: 0; border-top: 0; }
+.bot-more { gap: 0; border-radius: var(--tr-r-inset); background: var(--tr-well); }
+.bot-more > summary { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 12px; cursor: pointer; border-radius: var(--tr-r-inset); }
+.bot-more > summary:hover { background: var(--tr-hover); }
+.bot-more > summary h3 { flex: 1; font: var(--tr-t-control); }
+.bot-more > summary small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.bot-more-body { display: flex; flex-direction: column; gap: 12px; padding: 4px 12px 12px; }
+/* Inside a form a fieldset's legend reads as a field's label, not a heading: the parts' headings carry that. */
+.bot-editor legend { padding: 0; margin-bottom: 4px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.bot-wizard-title { display: flex; align-items: center; gap: 8px; }
+.bot-wizard-title svg { width: 16px; height: 16px; color: var(--tr-accent); }
+/* Numbers are short: their fields are too. */
+.bot-number-pair { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.bot-number input { width: 120px; }
+.bot-zone { min-width: min(320px, 100%); }
+.bot-runs-filter { max-width: 320px; }
+.bot-run-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bot-wizard-review dd.bot-wizard-may { flex-direction: column; align-items: flex-start; }
+.bot-wizard-may .ui-how { margin-top: 4px; }
+/* How this works, and a question before a delete: whole sentences at a reading width, never cut short by an ellipsis
+   (the question says what stays: "Its chat channel and memory notes stay"). */
+.bot-how { margin: 0; padding-left: 16px; display: grid; gap: 4px; max-width: 72ch; color: var(--tr-fg-muted); font: var(--tr-t-small); }
+:is(.bots-panel, .bot-sheet) .confirm-step { flex-wrap: wrap; max-width: 100%; }
+:is(.bots-panel, .bot-sheet) .confirm-step-question { flex: 1 1 100%; white-space: normal; overflow: visible; }
+.bot-empty { margin-top: 16px; }

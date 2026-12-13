@@ -54,7 +54,7 @@ describe('the Round Table setup panel', () => {
     expect(html.match(/<select aria-label="Seat 1 model"[^>]*>/)![0]).toContain('disabled=""'); const model = html.match(/<input aria-label="Seat 1 model ID"[^>]*>/)![0]; expect(model).toContain('value="gpt-5"'); expect(model).toContain('disabled=""');
     // A new table's Claude Code seat: its models by name, the CLI's default first, and no ID field until "Another model…" is chosen.
     const fresh = draw({ type: 'new', table: 'discussion' });
-    expect(fresh).toMatch(/<select aria-label="Seat 1 model"[^>]*><option value="" selected="">CLI default<\/option><option value="claude-fable-5-2">Fable 5\.2<\/option><option value="claude-opus-5-5">Opus 5\.5<\/option><option value="claude-sonnet-5-5">Sonnet 5\.5<\/option><option value="claude-haiku-5-5">Haiku 5\.5<\/option><option value="other">Another model…<\/option><\/select>/); expect(fresh).not.toContain('aria-label="Seat 1 model ID"');
+    expect(fresh).toMatch(/<select aria-label="Seat 1 model"[^>]*><option value="" selected="">Default model<\/option><option value="claude-fable-5-2">Fable 5\.2<\/option><option value="claude-opus-5-5">Opus 5\.5<\/option><option value="claude-sonnet-5-5">Sonnet 5\.5<\/option><option value="claude-haiku-5-5">Haiku 5\.5<\/option><option value="other">Another model…<\/option><\/select>/); expect(fresh).not.toContain('aria-label="Seat 1 model ID"');
     expect(html).toContain('This chat keeps its model; change it in the channel&#x27;s settings.'); expect(html).toMatch(/aria-label="Seat 2 agent"(?![^>]*disabled)/);
   });
   it('says no more seats fit when the eight agents and terminals leave no room, and disables Add seat and Start', () => {
@@ -82,7 +82,15 @@ describe('the Round Table setup panel', () => {
     try {
       expect(draw({ type: 'chat', leadId: lead.id }).match(/<select aria-label="Seat 1 model"[^>]*>.*?<\/select>/)![0]).not.toContain('nous:');
       useAgentModels.setState({ hermes: ['nous:openai/gpt-5.5', 'anthropic:claude-opus-5-5'] });
-      expect(draw({ type: 'chat', leadId: lead.id }).match(/<select aria-label="Seat 1 model"[^>]*>.*?<\/select>/)![0]).toContain('<option value="" selected="">CLI default</option><option value="nous:openai/gpt-5.5">nous:openai/gpt-5.5</option><option value="anthropic:claude-opus-5-5">anthropic:claude-opus-5-5</option><option value="other">');
+      expect(draw({ type: 'chat', leadId: lead.id }).match(/<select aria-label="Seat 1 model"[^>]*>.*?<\/select>/)![0]).toContain('<option value="" selected="">Default model</option><option value="nous:openai/gpt-5.5">nous:openai/gpt-5.5</option><option value="anthropic:claude-opus-5-5">anthropic:claude-opus-5-5</option><option value="other">');
     } finally { useAgentStore.setState({ agents: [], loaded: false, error: '' }); useAgentModels.setState({}, true); }
+  });
+  it('folds each seat’s empty instructions, and names the default model only where the model is left as the default', () => {
+    const html = draw({ type: 'new', table: 'hierarchy' });
+    // The built-in hierarchy's seats name their models, so no seat says what the default is; their instructions are folded (no open attribute).
+    expect(html).not.toContain('Default model: the one the CLI uses'); expect(html.match(/<details class="table-setup-more">/g)).toHaveLength(3);
+    expect(html).toContain('<summary>Instructions (optional)</summary>');
+    const discussion = draw({ type: 'new', table: 'discussion' });
+    expect(discussion).toContain('Default model: the one the CLI uses when none is named.'); expect(discussion).not.toContain('Blank is the CLI');
   });
 });

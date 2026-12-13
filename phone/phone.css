@@ -34,12 +34,10 @@ p { margin: 0; }
 .quiet-button, button.quiet { border-color: transparent; background: none; color: var(--tr-fg-dim); font-weight: 500; }
 /* The danger form: a channel's Stop here, and the chat's Stop and Stop both (.button.danger, as on the desktop). */
 button.stop, .button.danger { border-color: color-mix(in srgb, var(--tr-danger) 40%, transparent); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
-/* Allow, in an approval: the solid waiting colour, as on the desktop (src/ui.css). */
-.chat-permission .button.primary { border-color: var(--tr-st-waiting); background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
+/* Allow, in an approval, is the blue primary, as every primary is (Midnight section 3); the card's frame carries the waiting colour. */
 @media (hover: hover) {
   :where(button:not(.chat-link, .chat-image, .chat-icon, .primary, .quiet, .quiet-button, .stop, .danger)):hover:not(:disabled) { border-color: var(--tr-line-strong); background: var(--tr-raised); color: var(--tr-fg-strong); }
   :is(.button.primary, button.primary):hover:not(:disabled) { border-color: var(--tr-accent-solid-hover); background: var(--tr-accent-solid-hover); }
-  .chat-permission .button.primary:hover:not(:disabled) { border-color: var(--tr-st-waiting); background: color-mix(in srgb, var(--tr-st-waiting) 86%, var(--tr-fg-strong)); }
   :is(.quiet-button, button.quiet):hover:not(:disabled) { background: var(--tr-hover); color: var(--tr-fg); }
 }
 /* A compact button (a channel's Start, Stop, Restart): 36 px drawn, 44 px to tap. */
@@ -97,7 +95,7 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 .banner:has(> svg)::before { display: none; }
 /* Tones, as the desktop's: states, engines and the person. */
 .neutral { --tone: var(--tr-fg-dim); } .accent, .info { --tone: var(--tr-accent); } .success { --tone: var(--tr-success); } .warning { --tone: var(--tr-warning); }
-.danger { --tone: var(--tr-danger); } .waiting { --tone: var(--tr-st-waiting); } .near { --tone: var(--tr-st-limit); } .done { --tone: var(--tr-st-done); }
+.danger { --tone: var(--tr-danger); } .ready { --tone: var(--tr-st-ready); } .waiting { --tone: var(--tr-st-waiting); } .near { --tone: var(--tr-st-limit); } .done { --tone: var(--tr-st-done); }
 .claude { --tone: var(--tr-ch-claude); } .codex { --tone: var(--tr-ch-codex); } .gemini { --tone: var(--tr-ch-gemini); } .hermes { --tone: var(--tr-ch-hermes); } .custom { --tone: var(--tr-ch-custom); } .shell { --tone: var(--tr-ch-shell); }
 
 /* ---------- Top bar: the keycap and "Trace", or Back and the channel; the link to the computer at the right ---------- */
@@ -113,7 +111,9 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 .link { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); white-space: nowrap; }
 .link::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-warning); }
 .link.on { color: var(--tr-fg-muted); } .link.on::before { background: var(--tr-success); }
-.bar:has(> .icon) .link { width: 8px; overflow: hidden; gap: 16px; }
+/* The word in its own box, kept for screen readers but out of sight: the link's box is the dot's, not 8 px with its word
+   running 39 px past it (the 2026-12 detector found it overflowing). */
+.bar:has(> .icon) .link-text { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bar > button.quiet { min-height: 44px; padding: 0 12px; }
 .mark { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/20px var(--tr-font-display); color: var(--tr-fg-strong); }
 .mark svg { flex: none; }
@@ -147,10 +147,10 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .channel.running[data-engine="custom"] { --edge: var(--tr-ch-custom); } .channel.running[data-engine="shell"] { --edge: var(--tr-ch-shell); }
 .channel.waiting { --edge: var(--tr-st-waiting); border-color: var(--tr-st-waiting); box-shadow: inset var(--tr-edge) 0 0 var(--edge), var(--tr-glow-waiting); }
 .channel.failed { --edge: var(--tr-danger); border-color: var(--tr-danger); }
-/* Done (the agent finished a turn nobody has looked at yet), as on the computer's tiles. */
+/* Replied (the agent finished a turn nobody has looked at yet), as on the computer's tiles. */
 .channel.done { --edge: var(--tr-st-done); border-color: var(--tr-st-done); }
 /* The state is a word with its dot, not a badge. */
-.channel .tag.badge { height: auto; padding: 0; background: none; color: var(--tone); font-weight: 600; }
+.badge.tag { height: auto; padding: 0; background: none; color: var(--tone); font-weight: 600; }
 @media (hover: hover) { .channel:hover { border-color: var(--tr-line-control); } }
 /* CH1 in its engine's colour, as on the desktop's tiles. */
 .chip { flex: none; font: 700 13px/16px var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-dim); }
@@ -194,8 +194,12 @@ footer { padding: 0 16px 16px; text-align: center; }
 .add-row { display: flex; align-items: center; gap: 6px; padding-left: 12px; color: var(--tr-fg); font-weight: 500; }
 .add-row > span { flex: 1; }
 .add-menu .add-row .add-way { flex: none; justify-content: center; min-width: 56px; border-color: var(--tr-line); }
-/* What the page has to say (a channel added, a control that failed), as a notice above the tabs. */
-.phone-alert { position: fixed; left: calc(16px + env(safe-area-inset-left)); right: calc(88px + env(safe-area-inset-right)); bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 9; margin: 0; padding: 12px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-surface); box-shadow: inset 3px 0 0 var(--tr-accent), var(--tr-shadow-overlay); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); }
+/* Room under the list for + Channel, so it never covers the last channel's state or the Alerts button. */
+#app:has(> .add-wrap:not([hidden])) > footer { padding-bottom: 88px; }
+.add-hint { margin: 0; padding: 8px 12px 4px; color: var(--tr-fg-dim); font: var(--tr-t-small); }
+/* What the page has to say (a channel added, a control that failed): a notice in the page, under its title, so it covers
+   nothing (fixed over the list, it hid the Alerts button and the last channel). */
+.phone-alert { margin: 0 0 16px; padding: 12px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-surface); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); }
 .phone-alert:empty { display: none; }
 .control-error { margin: 8px 16px; }
 .control-error[hidden] { display: none; }
@@ -221,15 +225,18 @@ footer { padding: 0 16px 16px; text-align: center; }
 /* The channel's tools, then every key in view: rows whose keys share the width, rather than one row that scrolls sideways.
    A key is a 44 px target both ways (section 6); the rows are short enough that a 320 px phone still fits each. */
 .tools, .keys > div { display: flex; gap: 4px; }
-.tools[hidden], .keys[hidden] { display: none; }
+.tools[hidden], .keys[hidden], .compose[hidden], .keys button[hidden] { display: none; }
 .keys .more { flex-basis: auto; padding: 0 10px; }
 .computer-size { margin: 0; font-size: 13px; }
 /* While no computer answers, the last screen stays, dimmed, and typing waits. */
-body.offline .terminal, body.offline .keys, body.offline .compose { opacity: 0.45; pointer-events: none; }
-.switcher { position: relative; flex: none; min-width: 40px; padding: 0 8px; font: 600 16px/16px var(--tr-font-ui); }
-.switcher .count { font-size: 12px; }
-.switcher .count { margin-left: 4px; padding: 0 6px; border-radius: 999px; font-variant-numeric: tabular-nums; }
-.switcher .count.waiting { background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
+body.offline .terminal, body.offline .keys, body.offline .tools, body.offline .compose, body.offline .row.approval { opacity: 0.45; pointer-events: none; }
+/* The channel switcher in a channel's header: the layers mark, and how many other channels need you. */
+.channel-switcher { flex: none; gap: 4px; min-width: 44px; padding: 0 10px; }
+.channel-switcher svg { width: 16px; height: 16px; }
+.channel-switcher .count { min-width: 20px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--tr-st-waiting); color: var(--tr-on-waiting); font-size: 12px; }
+/* Channel (settings, Restart, Stop) and Screen: a mark and a word, never a bare icon. */
+.channel-menu, .screen-open { flex: none; gap: 6px; } .channel-menu svg, .screen-open svg { width: 16px; height: 16px; }
+.bar > .screen-open { margin-left: 4px; }
 .switch-sheet { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; background: var(--tr-scrim); }
 .switch-panel { width: 100%; max-height: 80dvh; overflow: auto; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; background: var(--tr-surface); display: flex; flex-direction: column; gap: 6px; }
 .switch-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 4px; }
@@ -363,9 +370,11 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
    A setting is a row at least 44 px tall: its name and one line about it at the left, a switch or a field at the right,
    a faint line between rows; the whole row is the switch's touch target. The switch is the phone's form of the
    computer's check box. What the search finds is a list of rows; one the phone cannot change is not a button. */
-.more-pages { display: flex; gap: 8px; margin: 0 0 16px; }
-.more-pages button { flex: 1; }
-.more-pages button[aria-pressed="true"] { border-color: var(--tr-accent); background: var(--tr-accent-soft); color: var(--tr-accent); }
+/* More's pages as the computer's tabs (Midnight, section 3): words with a 2 px underline on the one shown. */
+.more-pages { display: flex; gap: 4px; margin: -4px 0 16px; border-bottom: 1px solid var(--tr-line-faint); }
+.more-pages button { flex: 1; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--tr-fg-dim); font-weight: 500; }
+.more-pages button.active { border-bottom-color: var(--tr-accent); color: var(--tr-fg-strong); font-weight: 600; }
+@media (hover: hover) { .more-pages button:hover:not(.active) { border-color: transparent; border-bottom-color: var(--tr-line); background: none; color: var(--tr-fg); } }
 .settings-search { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-dim); }
 .settings-search:focus-within { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); }
 .settings-search svg { flex: none; width: 16px; height: 16px; }
@@ -388,3 +397,65 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .setting-result strong { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
 .setting-result .meta { font: var(--tr-t-small); color: var(--tr-fg-dim); }
 button.setting-result { border-color: var(--tr-line-control); background: var(--tr-hover); }
+
+/* ---------- 2026-12 critique fixes ---------- */
+/* A channel's header: the name on the first line, CH2, the state and the account under it. */
+.bar .title-line .chip { font-size: 12px; }
+/* What a terminal channel waits for, with Allow and Deny when this phone may answer it. */
+.banner-body { flex: 1; display: grid; gap: 8px; min-width: 0; }
+.banner .row.approval { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.banner .row.approval button { min-width: 96px; }
+.banner .row.approval button.allow { border-color: var(--tr-st-waiting); background: var(--tr-st-waiting); color: var(--tr-on-waiting); }
+.banner .banner-text strong { font-weight: 600; }
+.banner small { font: var(--tr-t-small); }
+/* A channel that is not running: its keys and message box cannot be used, and say so by their look. */
+.channel-view.not-running .keys, .channel-view.not-running .tools, .channel-view.not-running .compose { opacity: .45; }
+/* The Channel sheet: Restart and Stop, each asked once more, above the settings. */
+.channel-actions { display: grid; gap: 8px; padding: 8px 0 16px; border-bottom: 1px solid var(--tr-line-faint); }
+.channel-actions:empty { display: none; }
+.channel-actions h2, .settings-form > h2 { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); }
+.channel-actions > .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.guarded { display: grid; gap: 8px; }
+.guarded .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.guard-note { max-width: 36ch; font: var(--tr-t-control); color: var(--tr-fg); }
+.settings-form > h2 { margin-bottom: 12px; }
+/* Screens: a load that failed says why and offers Retry; a task flagged by Trace says why on its card. */
+.load-error { display: grid; justify-items: start; gap: 8px; margin: 0 0 16px; }
+.load-error .error { margin: 0; }
+.task.flagged { box-shadow: inset 3px 0 0 var(--tr-line-strong); }
+.task.flagged:is(.failed, .stopped) { box-shadow: inset 3px 0 0 var(--tr-danger); }
+.task.flagged.blocked { box-shadow: inset 3px 0 0 var(--tr-st-waiting); }
+.task-flag { font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.task.flagged:is(.failed, .stopped) .task-flag { color: var(--tr-danger); }
+.run-failed { color: var(--tr-danger); font-weight: 600; }
+.routine-paused { color: var(--tr-warning); }
+.bot-chat-off { font: var(--tr-t-small); }
+.row.bots-all { margin: 0 0 12px; }
+.measure .resets { color: var(--tr-fg-dim); font: var(--tr-t-small); }
+.split-label { flex-basis: 100%; color: var(--tr-fg-dim); font: 500 12px/16px var(--tr-font-ui); }
+.setting-row .row-error { color: var(--tr-danger); }
+.setting-row .row-saved { color: var(--tr-success); }
+/* The chat's + (attach, Round Table) on the phone: one button, its choices above it. */
+.phone-chat .chat-extras { position: relative; flex: none; display: inline-flex; }
+.phone-chat .chat-extras-menu { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 6; display: flex; flex-direction: column; gap: 2px; min-width: 240px; padding: 4px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); }
+.phone-chat .chat-extras-menu button { justify-content: flex-start; gap: 8px; min-height: 44px; padding: 0 12px; }
+/* A tablet, or a phone wide enough on its side: the list keeps a readable width, and a channel keeps the channels beside it. */
+@media (min-width: 768px) {
+  main.list { width: 100%; max-width: 760px; margin: 0 auto; }
+  #app:has(> .split-main) { display: grid; grid-template-columns: 280px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+  #app:has(> .split-main) > .bar { grid-column: 1 / -1; }
+  #app:has(> .split-main) .channel-switcher { display: none; }
+  .side-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; padding: 12px 12px 16px 16px; border-right: 1px solid var(--tr-line-faint); background: var(--tr-panel); }
+  .side-list h2 { margin: 4px 4px 8px; font: var(--tr-t-section); }
+  .side-list .switch-row { width: 100%; justify-content: flex-start; }
+  .side-list .switch-row.current { outline: 0; border-color: var(--tr-accent); background: var(--tr-raised); }
+  .split-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .split-main > .channel-view, .split-main > .chat-host { flex: 1; min-height: 0; }
+}
+/* The narrowest phones (320 px): Channel keeps its mark and its name for screen readers, so the channel's own name keeps room. */
+@media (max-width: 359px) {
+  .bar { gap: 6px; }
+  .channel-menu > span { display: none; }
+  .channel-menu { width: 40px; padding: 0; }
+  .channel-switcher { min-width: 40px; padding: 0 8px; }
+}

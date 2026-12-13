@@ -68,6 +68,6 @@ export function RepositoryPanel({ mode }: { mode: 'files' | 'diff' }) {
         <button className="button secondary" aria-label={`Refresh ${mode === 'files' ? 'files' : 'changes'}`} onClick={() => { setRevision((value) => value + 1); if (!repository) setConnectionRevision((value) => value + 1); }} disabled={!directory || !window.codingHub}><RefreshCw size={16} />Refresh</button>
       </div>
     </header>
-    {mode === 'diff' ? <div className="tr-changes-grid"><div className="tr-changes-main">{body}</div>{repository && <GitDeliveryPanel key={repository.id + '-delivery'} directory={repository.directory} delivery={delivery} />}</div> : body}
+    {mode === 'diff' ? <div className="tr-changes-grid"><div className="tr-changes-main">{body}</div>{repository && <GitDeliveryPanel key={repository.id + '-delivery'} directory={repository.directory} delivery={delivery} hidden={history} />}</div> : body}
   </section>;
 }

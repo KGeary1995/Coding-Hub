@@ -41,6 +41,12 @@ describe('Claude chat protocol', () => {
     stream.push(JSON.stringify({ type: 'control_request', request_id: 'b1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } }) + '\n');
     stream.answer('b1', true); expect(written.at(-1)).toMatchObject({ response: { response: { behavior: 'allow', updatedInput: { command: 'ls' } } } });
   });
+  it('names the tool call a request asks about, when Claude says it, so its card shows the answer', () => {
+    const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));
+    stream.push(JSON.stringify({ type: 'control_request', request_id: 'b1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_1' } }) + '\n');
+    stream.push(JSON.stringify({ type: 'control_request', request_id: 'b2', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } }) + '\n');
+    expect(events.map((event) => event.type === 'permission' ? event.toolUseId : null)).toEqual(['toolu_1', undefined]);
+  });
   it('declines a request with what the person wrote instead, so Claude is told it (T3 Code)', () => {
     const written: Record<string, unknown>[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), () => {});
     const ask = (id: string) => stream.push(JSON.stringify({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -r dist' } } }) + '\n');

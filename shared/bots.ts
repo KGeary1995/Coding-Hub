@@ -15,6 +15,10 @@ export type BotAvatar = { kind: 'initial'; color: string } | { kind: 'image'; da
  * it reaches 4.5:1). electron/services/bots/jobs-migration.ts repeats the list. A colour not in it is drawn as the first.
  */
 export const BOT_COLORS: readonly string[] = ['#4f8cff', '#7c5cff', '#2bb673', '#e0a526', '#e05a4f', '#d4a64a', '#3aa7c9'];
+/** Each colour's name, in BOT_COLORS' order: what a screen reader says for its swatch, not its hex value. */
+export const BOT_COLOR_NAMES: readonly string[] = ['Blue', 'Violet', 'Green', 'Amber', 'Red', 'Gold', 'Teal'];
+/** A saved colour's name (a colour not in the list is drawn, and named, as the first). */
+export const botColorName = (color: string) => BOT_COLOR_NAMES[Math.max(0, BOT_COLORS.indexOf(color.toLowerCase()))];
 /** The class that draws a saved colour (`bot-tone-0` to `-6`, in src/styles/bots.css and phone/phone.css). */
 export const botTone = (color: string) => `bot-tone-${Math.max(0, BOT_COLORS.indexOf(color.toLowerCase()))}`;
 /** Gemini CLI runs only `task` routines: Trace has no Gemini chat channel (its channel is a terminal). */
