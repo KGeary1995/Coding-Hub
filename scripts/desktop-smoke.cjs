@@ -167,7 +167,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const appServer = require('node:http').createServer((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<title>Fixture app</title><h1>Fixture app</h1>'); });
     await new Promise((resolve) => appServer.listen(0, '127.0.0.1', resolve)); const appPort = appServer.address().port;
     await first.locator('.xterm-helper-textarea').focus(); await page.keyboard.type(`serve-at http://127.0.0.1:${appPort}/`); await page.keyboard.press('Enter');
-    await first.getByRole('button', { name: `Open the app at 127.0.0.1:${appPort} from channel 1`, exact: true }).waitFor();
+    await first.getByRole('button', { name: `Preview: open the app at 127.0.0.1:${appPort} from channel 1`, exact: true }).waitFor();
     await page.locator('.app-preview-page[data-status="ready"]').waitFor({ timeout: 15000 });
     const previewPage = (script) => app.evaluate(async ({ webContents }, [port, code]) => { const found = webContents.getAllWebContents().find((item) => item.getURL().startsWith(`http://127.0.0.1:${port}/`)); if (!found) return null; if (code) { await found.executeJavaScript(code).catch(() => {}); await new Promise((resolve) => setTimeout(resolve, 500)); } return { url: found.getURL(), title: found.getTitle(), node: await found.executeJavaScript('typeof require + typeof process') }; }, [appPort, script ?? null]);
     assert.deepEqual(await previewPage(), { url: `http://127.0.0.1:${appPort}/`, title: 'Fixture app', node: 'undefinedundefined' });

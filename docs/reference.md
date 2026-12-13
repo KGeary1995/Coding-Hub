@@ -69,7 +69,7 @@ This release adds all eight workflow improvements. See [the usage guide](workflo
 | Coaching experiments | AI coaching: compare A/B prompt wording, measured CLI tokens (new tokens, as elsewhere in Trace), time, rework, and outcome evidence. Each trial needs its time, rework, outcome and evidence filled in. **Delete** removes a trial, or an experiment with its trials, after a confirmation |
 | Backup and restore | Settings: verified local backups, export/import, separate restored data copy, explicit restart |
 | Tasks | Tasks: give a channel a job and its files, send it, follow its status and changed files, warn about clashes |
-| Repository verification | Verification profiles: saved argument-based npm/pnpm/yarn/Python/Cargo/Go/.NET checks and recorded results. A profile can be edited or deleted; deleting it keeps its recorded results |
+| Repository verification | Verification profiles: saved argument-based npm/pnpm/yarn/Python/Cargo/Go/.NET checks and recorded results. Each command is a row (label, program, and the words it runs, such as `run test`); **Edit as JSON** shows the same list as JSON for pasting. A profile can be edited or deleted; deleting it keeps its recorded results |
 
 Conversation resume uses the installed CLI's advertised resume support and recorded conversation ID. Resumed-run telemetry counts newly reported usage rather than previous conversation totals. Login and terminal diagnostics leave actual provider/model completion unverified until you send a task. Backups exclude CLI credentials and external repositories. Task scopes help coordinate work; they do not enforce permissions or identify who edited a file.
 

@@ -1,4 +1,8 @@
 import { useWorkspaceStore } from '../state/workspace-store';
+/** The prepared request a coaching channel holds (CoachingPanel's Prepare): its tile says a report is waiting (audit F13). */
+export const COACHING_REQUEST = 'Send coaching request';
+/** Whether a channel was prepared for AI coaching and has not sent its report yet. */
+export const isCoachingChannel = (session: { preparedRequest?: { label: string } }) => session.preparedRequest?.label === COACHING_REQUEST;
 export function peekCoachingPrompt(sessionId: string) { return useWorkspaceStore.getState().sessions.find((session) => session.id === sessionId)?.preparedRequest; }
 export function takeCoachingPrompt(sessionId: string): string | undefined {
   const request = peekCoachingPrompt(sessionId);

@@ -59,8 +59,8 @@ describe('names that start with the words shown (A6, A17)', () => {
     expect(source('CommitHistory.tsx')).not.toContain('aria-label={`Show the changes to');
   });
   it('says the shown view is the current page on its menu button', () => {
-    const html = renderToStaticMarkup(<MenuButton label="Usage" ariaLabel="Activity views: Usage" current items={[]} />);
-    expect(html).toContain('aria-label="Activity views: Usage"'); expect(html).toContain('aria-current="page"');
+    const html = renderToStaticMarkup(<MenuButton label="Usage" ariaLabel="Usage, Activity views" current items={[]} />);
+    expect(html).toContain('aria-label="Usage, Activity views"'); expect(html).toContain('aria-current="page"');
     expect(renderToStaticMarkup(<MenuButton label="Activity" ariaLabel="Activity views" items={[]} />)).not.toContain('aria-current');
   });
   it('gives Ship\'s fields visible labels, and names them by those words (A7)', () => {

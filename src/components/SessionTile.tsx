@@ -6,7 +6,7 @@ import { UndoTurnLine } from './UndoTurnLine';
 import { useUndoStore } from '../state/undo-store';
 import { budgetAlerts } from '../../shared/productivity';
 import { SETUP_NOTE_LABEL } from '../../shared/project-tools';
-import { peekCoachingPrompt, takeCoachingPrompt } from '../runtime/coaching';
+import { isCoachingChannel, peekCoachingPrompt, takeCoachingPrompt } from '../runtime/coaching';
 import { memo, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, lazy, Suspense } from 'react';
 import { Folder, FolderOpen, GripVertical, OctagonPause, CircleAlert, TriangleAlert, LoaderCircle, Play, Square, Ellipsis, RotateCcw, Settings2, Copy, Maximize2, Minimize2, MessagesSquare, X, ClipboardList, ChevronDown, Undo2, AppWindow, Info, ArrowLeft, ArrowRight } from 'lucide-react';
 import { accountLabel, useAccountStore, refreshClaudeProfiles } from '../state/account-store';
@@ -212,7 +212,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)'}>{modelLabel(reportedModel || model || lastModel || '') || DEFAULT_MODEL}</span>}
           <span className="tr-spacer" />
           {account && <span className="tr-profile-chip account-profile-chip ui-badge" data-account={tone} title={`Claude account: ${account.name}`}>{account.name}</span>}
-          {preview && <button className="tr-action ghost" title={`Open the app at ${previewLabel(preview.url)}`} aria-label={`Open the app at ${previewLabel(preview.url)} from channel ${channel}`} onClick={() => void openPreview(session.id)}><AppWindow size={12} aria-hidden="true" />Preview</button>}
+          {preview && <button className="tr-action ghost" title={`Open the app at ${previewLabel(preview.url)}`} aria-label={`Preview: open the app at ${previewLabel(preview.url)} from channel ${channel}`} onClick={() => void openPreview(session.id)}><AppWindow size={12} aria-hidden="true" />Preview</button>}
           {action}
           <button className={`tr-detail-button icon tr-tile-more ${detailOpen ? 'selected' : ''}`} title={detailOpen ? 'Hide this channel’s controls' : 'Show this channel’s controls: Stop, Settings, Maximize and more'} aria-label={`Controls of channel ${channel}`} aria-expanded={detailOpen} onClick={() => { /* Closing it closes what holds it open too (the settings, the conversation, the close question), or the press would do nothing. */ if (detailOpen) { setControlsOpen(false); setConversation(false); setConfirmClose(false); } setDetailPinned(!detailOpen); }}><Ellipsis size={14} aria-hidden="true" /></button>
           <span className="tr-state-chip ui-badge" role="status" data-glyph={meta.glyph} aria-label={`Channel ${channel} ${meta.word.toLowerCase()}`}><i className="dot" aria-hidden="true" /><span className="tr-state-word">{meta.word}</span></span>
@@ -258,10 +258,12 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
       <div className={`terminal-frame ${session.status === 'idle' && !session.runId ? 'terminal-idle' : ''} ${chat ? 'chat-frame' : ''}`}>{chat ? <Suspense fallback={null}><ChatView session={session} /></Suspense> : <><TerminalViewport session={session} name={engineName} channel={channel} />{attention}</>}{conversation && !chat && resumeId && <div className="transcript-overlay"><TranscriptView agent={claude ? 'Claude Code' : engine === 'gemini' ? 'Gemini' : 'Codex'} load={() => workbench<ChannelTranscript>({ action: 'channel-transcript', sessionId: session.id })} /></div>}{welcome && <div className="session-welcome">
         {/* No 40 px engine tile stacked over the name (1.72): the header's avatar and the tile's edge already say whose it is. */}
         <h3>{chat ? engineName : claude ? 'Claude Code' : shell ? 'Terminal' : engine === 'gemini' ? 'Gemini' : custom ? look.name : 'Codex'}</h3>
+        {/* A channel Prepare coaching made says what it is for and what comes next; its folder reads as the report (audit F13). */}
+        {isCoachingChannel(session) && <p className="session-welcome-note">Your coaching report is ready. Start, finish any CLI setup prompts, then press Send coaching request.</p>}
         <p>{resumeId ? 'Continues your saved conversation.' : shell ? 'Your shell, in this folder. Nothing it prints is recorded.' : chat ? `${claude ? 'Claude Code' : engine === 'gemini' ? 'Gemini' : custom ? look.name : 'Codex'} as a conversation.` : 'Your account, tools and folder.'}{shell ? '' : ' CLI permissions and approvals apply.'}</p>
         {/* The folder opens the channel's settings, where its folder is chosen; with no project yet, it opens Projects. */}
         <div className="welcome-actions">
-          {cwd ? <button className="button secondary welcome-directory" aria-label={`${folderName(cwd)} · channel ${channel} settings`} title={`Channel settings · ${cwd}`} onClick={() => setControlsOpen(true)}><Folder size={14} /><span>{folderName(cwd)}</span></button>
+          {cwd ? <button className="button secondary welcome-directory" aria-label={`${isCoachingChannel(session) ? 'Coaching report' : folderName(cwd)} · channel ${channel} settings`} title={`Channel settings · ${cwd}`} onClick={() => setControlsOpen(true)}><Folder size={14} /><span>{isCoachingChannel(session) ? 'Coaching report' : folderName(cwd)}</span></button>
             : <button className="button secondary welcome-directory" aria-label={`Choose project for channel ${channel}`} onClick={() => setView('projects')}><Folder size={14} /><span>Choose project</span></button>}
           <button className="button primary" aria-label="Start channel" title="Start this channel (Enter on the tile)" onClick={start}><Play size={14} aria-hidden="true" />Start</button>
         </div>

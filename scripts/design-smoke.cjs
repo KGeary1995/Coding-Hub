@@ -120,10 +120,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // the menu itself, 1.31.5) once Settings → Show advanced tools is on. The menu names the view it is on. Files is a tab,
     // Projects and Search are in no menu (the top bar of 2026-12-09).
     assert.deepEqual(await page.locator('.tr-tabs > button').allTextContents(), ['Workspace', 'Changes', 'Files', 'Tasks', 'Bots']);
-    await page.getByRole('button', { name: /^Activity views/ }).click();
+    await page.getByRole('button', { name: 'Activity views', exact: true }).click();
     assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history']);
     await page.keyboard.press('Escape'); await showAdvanced(page);
-    await page.getByRole('button', { name: /^Activity views/ }).click();
+    await page.getByRole('button', { name: 'Activity views', exact: true }).click();
     assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history', 'AI coaching', 'Verification profiles']);
     await page.getByRole('menuitem', { name: 'Verification profiles', exact: true }).click();
     await page.getByRole('heading', { name: 'Verification profiles', exact: true }).waitFor();
@@ -131,7 +131,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // it in its left half (it was 1200 px, left-aligned: a third of a 4K window).
     const pageBox = await page.locator('.verification-panel').evaluate((panel) => { const style = getComputedStyle(panel); return { max: style.maxWidth, left: style.marginLeft, right: style.marginRight }; });
     assert.ok(pageBox.max === '1600px' && pageBox.left === pageBox.right, `a form page's width and centring: ${JSON.stringify(pageBox)}`);
-    assert.equal(await page.getByRole('button', { name: /^Activity views/ }).textContent(), 'Verification profiles▾');
+    // Its name starts with the words it shows (WCAG 2.5.3).
+    assert.equal(await page.getByRole('button', { name: 'Verification profiles, Activity views', exact: true }).textContent(), 'Verification profiles▾');
     // A "?" opens its words as a note, from the keyboard too, and Escape closes it (1.31.5; it was a tooltip only).
     const help = page.getByRole('button', { name: 'Help: verification profiles', exact: true }); await help.focus(); await page.keyboard.press('Enter');
     await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor(); assert.equal(await help.getAttribute('aria-expanded'), 'true');

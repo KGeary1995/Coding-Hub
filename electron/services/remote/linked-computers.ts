@@ -33,6 +33,17 @@ const linkSchema = z.object({ id: z.uuid(), name: z.string().min(1).max(100), ur
 type Link = z.infer<typeof linkSchema>;
 /** The most computers one Trace links. */
 export const LINK_LIMIT = 20;
+/** A request a computer answered with "not found": its Trace is older than the request (the same test the other calls make). */
+export const isOldTrace = (error: unknown) => error instanceof HubError && error.code === 'LINK_FAILED' && OLD_ANSWER.test(error.message);
+const OLD_ANSWER = /(^| |\()404\b|not found/i;
+/**
+ * What a linked computer's tab says when its channel stream fails. A 404 means it answered but its Trace has no stream
+ * yet: said as what to do, not as its own words ("Not found." beside "not reachable", audit F11).
+ */
+export function connectionError(error: unknown, name: string): string {
+  if (isOldTrace(error)) return `Update Trace on ${name}: it answered, but is too old to show its channels here.`;
+  return error instanceof HubError ? error.message : `${name} could not be reached.`;
+}
 const limitReached = () => new HubError('LINK_LIMIT', `Trace links at most ${LINK_LIMIT} computers. Unlink one in Settings → Other computers, then link again.`);
 const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.number().int(), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), runId: z.string().max(100).nullable(), running: z.boolean(), attention: z.string().max(2000).nullable(), cols: dimensions.cols.nullable().catch(null), rows: dimensions.rows.nullable().catch(null), topic: z.string().max(200).optional(), failed: z.string().max(300).optional(), done: z.literal(true).optional(), ready: z.literal(true).optional(), review: z.literal(true).optional(), coaching: z.object({ id: z.uuid(), tips: z.array(z.string().max(500)).max(4), review: z.object({ advice: z.string().max(2000), rewrite: z.string().max(8000) }).nullable() }).optional(), chat: z.literal(true).optional(), table: z.enum(['claude', 'codex', 'gemini']).optional(), account: z.object({ name: z.string().min(1).max(120), tone: z.number().int().min(0).max(20) }).optional(),
   // A custom agent's channel (1.40.0) and how it looks: without it, its channels were dropped here. No `preview`: GET /api/preview is for this computer's own channels.
@@ -97,7 +108,7 @@ export function tailnetOf(url: string): string | null {
 }
 
 interface Connection {
-  link: Link; controller: AbortController | null; stopped: boolean; connected: boolean; error: string | null;
+  link: Link; controller: AbortController | null; stopped: boolean; connected: boolean; error: string | null; /** It answered, but has no channel stream: Trace there is too old (audit F11). */ old?: boolean;
   channels: RemoteChannel[]; mirrors: Map<string, ScreenMirror>; wake?: () => void; /** Woken from sleep: the next try is now. */ woken?: boolean;
   /** Its chat channels' recent events, for this window's tab and this computer's phones. */
   chats: ChatReplayBuffer;
@@ -174,7 +185,7 @@ export class LinkedComputers implements RemoteRelay {
       const link = links.get(id); const advertised = found.get(id); const connection = this.connections.get(id); const removed = link ? undefined : this.removed.get(id);
       const name = advertised?.name ?? link?.name ?? removed!.name;
       // A linked computer is reached only at the address saved with its key; Drive's address is only offered for linking.
-      return { id, name, url: link?.url ?? this.trusted(advertised?.url ?? null) ?? removed?.url ?? null, linked: Boolean(link), connected: Boolean(connection?.connected), error: connection?.error ?? (removed ? `Removed on ${name}. Enter a code from ${name} to link again.` : null), channels: connection?.connected ? this.tagged(connection) : [] };
+      return { id, name, url: link?.url ?? this.trusted(advertised?.url ?? null) ?? removed?.url ?? null, linked: Boolean(link), connected: Boolean(connection?.connected), old: Boolean(connection?.old && !connection.connected), error: connection?.error ?? (removed ? `Removed on ${name}. Enter a code from ${name} to link again.` : null), channels: connection?.connected ? this.tagged(connection) : [] };
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
   /**
@@ -578,7 +589,7 @@ export class LinkedComputers implements RemoteRelay {
     try { response = await this.fetcher(new URL(path, link.url), { ...init, headers: { ...init.headers, Authorization: `Bearer ${link.token}`, 'Content-Type': 'application/json' } }); }
     catch (error) { if ((error as Error).name === 'AbortError') throw error; throw new HubError('LINK_UNREACHABLE', `${link.name} could not be reached.`); }
     if (response.status === 401) throw new HubError('LINK_REVOKED', `${link.name} no longer accepts this computer. Link it again in Settings → Other computers.`);
-    if (!response.ok) throw new HubError('LINK_FAILED', (await response.json().catch(() => ({})) as { error?: string }).error ?? `${link.name} did not accept the request.`);
+    if (!response.ok) throw new HubError('LINK_FAILED', (await response.json().catch(() => ({})) as { error?: string }).error ?? `${link.name} did not accept the request (${response.status}).`);
     return response;
   }
   /** Coalesces status updates for the desktop window. */
@@ -597,7 +608,7 @@ export class LinkedComputers implements RemoteRelay {
         connection.controller = new AbortController();
         try {
           const response = await this.request(link, 'api/stream?all=1', { signal: connection.controller.signal });
-          connection.connected = true; connection.error = null; connectedAt = Date.now(); this.notify();
+          connection.connected = true; connection.error = null; connection.old = false; connectedAt = Date.now(); this.notify();
           void this.sendRevocations(link);
           // The other computer gave the tiles' sizes back when the last stream closed: ask for them again.
           for (const [sessionId, fit] of connection.fits) void this.request(link, 'api/size', { method: 'POST', body: JSON.stringify({ sessionId, ...fit }) }).catch(() => {});
@@ -621,7 +632,7 @@ export class LinkedComputers implements RemoteRelay {
           if (!connection.stopped) connection.error = `${link.name} closed the connection.`;
         } catch (error) {
           if (connection.stopped) return;
-          connection.error = error instanceof HubError ? error.message : `${link.name} could not be reached.`; oversized = error instanceof HubError && error.code === 'LINK_TOO_LARGE';
+          connection.error = connectionError(error, link.name); connection.old = isOldTrace(error); oversized = error instanceof HubError && error.code === 'LINK_TOO_LARGE';
           // A removed key will not start working again by itself.
           if (error instanceof HubError && error.code === 'LINK_REVOKED') { this.forget(connection); return; }
         }

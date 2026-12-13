@@ -93,6 +93,14 @@
 @container shell (max-width: 1000px) { .trial-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Verification profiles */
+/* The commands as rows: label, program and the words after it (audit F12; they were one JSON field). */
+.verification-steps { display: flex; flex-direction: column; align-items: start; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.verification-steps > legend { padding: 0; margin-bottom: 4px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.verification-steps > label { align-self: stretch; }
+.verification-step-list { display: flex; flex-direction: column; gap: 8px; align-self: stretch; margin: 0; padding: 0; list-style: none; }
+.verification-step { display: grid; grid-template-columns: minmax(100px, 180px) minmax(90px, 120px) minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.verification-step input.mono, .verification-steps textarea.mono { font-family: var(--tr-font-mono); }
+@container shell (max-width: 760px) { .verification-step { grid-template-columns: minmax(0, 1fr) minmax(90px, 120px) auto; } .verification-step > label:nth-child(3) { grid-column: 1 / -2; grid-row: 2; } }
 .verification-detail { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .verification-profile ol { margin: 12px 0; padding-left: 20px; list-style: decimal; font: var(--tr-t-meta); color: var(--tr-fg-muted); }
 .verification-profile ol li + li { margin-top: 4px; }
@@ -139,4 +147,8 @@
 .help-flow > span { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
 .help-flow > svg { width: 16px; height: 16px; }
 .help-article .help-comparison { max-width: 80ch; margin: 20px 0 4px; }
-@container shell (max-width: 1000px) { .help-workbench { grid-template-columns: minmax(0, 1fr); } .help-topics { position: static; max-height: 320px; } }
+/* The topic choice that stands in for the list in a narrow window (audit F4): there the list stacked above the article
+   and, at 853 x 480, pushed the article out of view. */
+.help-topic-pick { display: none; align-items: center; gap: 8px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.help-topic-pick select { flex: 1; min-width: 0; }
+@container shell (max-width: 1000px) { .help-workbench { grid-template-columns: minmax(0, 1fr); gap: 12px; } .help-topics { display: none; } .help-topic-pick { display: flex; } }

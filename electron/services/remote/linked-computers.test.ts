@@ -6,7 +6,8 @@ import type { RunReference, RunningSession } from '../../../shared/ipc';
 import type { ChannelControl, LinkedComputerEvent } from '../../../shared/remote';
 import type { AgentLook } from '../../../shared/agent-look';
 import { RemoteServer, type RemoteHost } from './remote-server';
-import { INPUT_TIMEOUT, LINK_LIMIT, LinkedComputers, linkableAddress, siblingOrigin, tailnetOf } from './linked-computers';
+import { INPUT_TIMEOUT, LINK_LIMIT, LinkedComputers, connectionError, isOldTrace, linkableAddress, siblingOrigin, tailnetOf } from './linked-computers';
+import { HubError } from '../cli/engine-adapter';
 import { ChatReplayBuffer } from './chat-replay';
 import { save } from '../workbench/local-store';
 
@@ -765,5 +766,19 @@ describe('linked computers', () => {
     mac.watch(PC); expect((mac as unknown as { activeTimer: unknown }).activeTimer).not.toBeNull();
     mac.unwatchAll(); expect((mac as unknown as { activeTimer: unknown }).activeTimer).toBeNull();
     expect((mac as unknown as { watching: Set<string> }).watching.size).toBe(0);
+  });
+});
+
+describe('a linked computer that answers not found (audit F11)', () => {
+  it('says to update Trace there instead of showing its words', () => {
+    for (const message of ['Not found.', 'Test-Mac did not accept the request (404).']) {
+      expect(isOldTrace(new HubError('LINK_FAILED', message))).toBe(true);
+      expect(connectionError(new HubError('LINK_FAILED', message), 'Test-Mac')).toBe('Update Trace on Test-Mac: it answered, but is too old to show its channels here.');
+    }
+  });
+  it('keeps other answers and failures as they were', () => {
+    expect(isOldTrace(new HubError('LINK_FAILED', 'Test-Mac did not accept the request (500).'))).toBe(false);
+    expect(connectionError(new HubError('LINK_REVOKED', 'Test-Mac no longer accepts this computer.'), 'Test-Mac')).toBe('Test-Mac no longer accepts this computer.');
+    expect(connectionError(new Error('socket'), 'Test-Mac')).toBe('Test-Mac could not be reached.');
   });
 });
