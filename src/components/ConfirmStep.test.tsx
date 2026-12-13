@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { closeAsks, ConfirmStep, focusBack, focusLost, placesOf } from './ConfirmStep';
+import { closeAsks, ConfirmStep } from './ConfirmStep';
+import { focusBack, focusLost, placesOf } from './focus-return';
 
 /** Just enough of an element for focusBack: a tag, a name, children, whether it is on the page, and focus. */
 class Fake {

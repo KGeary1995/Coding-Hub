@@ -96,7 +96,6 @@
 .tr-settings-dot { position: absolute; top: -2px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-fg-dim); box-shadow: 0 0 0 2px var(--tr-panel); }
 .tr-settings-dot.success { background: var(--tr-success); } .tr-settings-dot.warning { background: var(--tr-warning); }
 .tr-settings-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tr-settings-nav footer { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding: 12px 8px 0; border-top: 1px solid var(--tr-line-faint); font: var(--tr-t-small); color: var(--tr-fg-faint); }
 .tr-settings-nav footer > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-settings-nav footer code { font: var(--tr-t-meta); }

@@ -74,8 +74,6 @@ export function TasksPanel() {
   const newTask = useRef<HTMLButtonElement>(null); const title = useRef<HTMLInputElement>(null);
   usePanelFocus(open, { first: () => title.current, fallback: () => newTask.current });
   const cancel = () => { setForm(EMPTY_FORM); setOpen(false); };
-  /** A removal asked about: Keep gives focus back to that task's Remove; a removal, to New task (the card is gone). */
-  const removeButton = (id: string) => () => document.querySelector<HTMLButtonElement>(`#task-${CSS.escape(id)} [data-remove]`);
   const [checks, setChecks] = useState<VerificationData>({ profiles: [], results: [], running: false }); const [fresh, setFresh] = useState<VerificationFreshness>({});
   // A Round Table's hidden seats are not offered: tasks go to the channel that leads it.
   // Tasks read their outcome from the CLI's transcript: Claude Code and Codex only.
@@ -156,8 +154,8 @@ export function TasksPanel() {
             <MenuButton buttonClassName="quiet-button small" ariaLabel={`Move to…, ${task.title}`} disabled={busy} label="Move to…" items={moveTargets(task.status).map((column) => ({ label: column.label, onSelect: () => void run(() => setTaskStatus(task.id, column.status), `Moved to ${column.label}.`) }))} />
             <button className="quiet-button small" onClick={() => edit(task)}>Edit</button>
             {removing === task.id
-              ? <ConfirmStep question={task.status === 'active' ? 'Remove this task while a channel works on it?' : 'Remove this task and its notes?'} action="Remove" busy={busy} onConfirm={() => { setRemoving(null); void run(() => removeTask(task.id)).then(() => focusSoon(() => newTask.current)); }} onCancel={() => { setRemoving(null); focusSoon(removeButton(task.id)); }} />
-              : <button className="quiet-button small" data-remove disabled={busy} onClick={() => setRemoving(task.id)}>Remove</button>}
+              ? <ConfirmStep question={task.status === 'active' ? 'Remove this task while a channel works on it?' : 'Remove this task and its notes?'} action="Remove" busy={busy} onConfirm={() => { setRemoving(null); void run(() => removeTask(task.id)).then(() => focusSoon(() => newTask.current)); }} onCancel={() => setRemoving(null)} />
+              : <button className="quiet-button small" disabled={busy} onClick={() => setRemoving(task.id)}>Remove</button>}
           </div>
         </article>;
       })}

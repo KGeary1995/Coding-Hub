@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { MENU_ITEMS, menuMove } from '../../runtime/menu-keys';
 
 /** One way of an item that comes in two (an agent's CLI or chat, a Round Table's discussion or hierarchy): `label` is the button's word, `name` its full name. */
 export interface MenuChoice { label: string; name: string; onSelect: () => void; /** What the choice is, in a tooltip (the technical term one step away); else its name. */ title?: string }
@@ -17,7 +18,7 @@ export function MenuButton({ label, ariaLabel, items, className = '', buttonClas
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const options = () => [...(root.current?.querySelectorAll<HTMLButtonElement>(':is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):not(:disabled)') ?? [])];
+  const options = () => [...(root.current?.querySelectorAll<HTMLButtonElement>(MENU_ITEMS) ?? [])];
   useEffect(() => {
     if (!open) return;
     options()[0]?.focus();
@@ -27,12 +28,9 @@ export function MenuButton({ label, ariaLabel, items, className = '', buttonClas
   }, [open]);
   function onKeyDown(event: React.KeyboardEvent) {
     if (!open) return;
-    const all = options(); const index = all.indexOf(document.activeElement as HTMLButtonElement);
-    const move = (next: number) => { event.preventDefault(); all[(next + all.length) % all.length]?.focus(); };
-    if (event.key === 'ArrowDown') move(index + 1);
-    else if (event.key === 'ArrowUp') move(index - 1);
-    else if (event.key === 'Home') move(0);
-    else if (event.key === 'End') move(all.length - 1);
+    // The same moves as the phone's menus and RemoteChat's (runtime/menu-keys.ts).
+    const all = options(); const next = menuMove(event.key, all.indexOf(document.activeElement as HTMLButtonElement), all.length);
+    if (next !== null) { event.preventDefault(); all[next]?.focus(); }
     else if (event.key === 'Escape' || event.key === 'Tab') { if (event.key === 'Escape') { event.preventDefault(); button.current?.focus(); } setOpen(false); }
   }
   return <div className={`tr-menu ${className}`} ref={root} onKeyDown={onKeyDown}>

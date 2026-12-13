@@ -426,7 +426,7 @@ function MarkedText({ text }: { text: string }) {
 export const Item = memo(function Item({ item, results, agents, agent, engine, author, answer, view, role, shade, decided, carded, quiet }: ItemProps) {
   // In a chat of its own nothing names who wrote a message (only its side of the thread says it): a screen reader is told (1.72 audit).
   if (item.kind === 'user') return <div className={`chat-message user ${author ? 'table-you' : ''}`}>
-    {author ? <p className="chat-author"><SeatAvatar seat="you" />You</p> : <span className="tr-visually-hidden">You said:</span>}
+    {author ? <p className="chat-author"><SeatAvatar seat="you" />You</p> : <span className="tr-sr-only">You said:</span>}
     {item.images.length > 0 && <div className="chat-images">{item.images.map((url, index) => <button key={index} className="chat-image" aria-label={`Enlarge image ${index + 1}`} onClick={() => view(url)}><img src={url} alt="" /></button>)}</div>}
     {item.text && <p className="chat-user-text">{item.text}</p>}
   </div>;
@@ -439,7 +439,7 @@ export const Item = memo(function Item({ item, results, agents, agent, engine, a
   const drawn = item.blocks.some((block) => block.type === 'text' ? Boolean(block.text.trim()) : block.type === 'thinking' || (block.type === 'tool' && !(askedQuestions(block.name, block.input) && cards.has(block.id))));
   if (!drawn && !item.streaming) return null;
   return <div className={`chat-message assistant ${author ? `table-${author}${shade ? ' shade' : ''}` : ''}`}>
-    {author ? <p className="chat-author"><SeatAvatar seat={author} shade={shade} />{agent}{role ? ` · ${roleLabel(role)}` : ''}</p> : <span className="tr-visually-hidden">{agent} said:</span>}
+    {author ? <p className="chat-author"><SeatAvatar seat={author} shade={shade} />{agent}{role ? ` · ${roleLabel(role)}` : ''}</p> : <span className="tr-sr-only">{agent} said:</span>}
     {item.blocks.map((block, index) => block.type === 'text' ? (index === marked ? <MarkedText key={index} text={block.text} /> : <Markdown key={index} text={block.text} />)
       : block.type === 'thinking' ? <details key={index} className="chat-thinking"><summary>Thinking</summary><p>{block.text}</p></details>
         // Only tool calls are drawn as cards: a kind of block this version does not know (a newer linked computer's) is left out.
@@ -447,7 +447,7 @@ export const Item = memo(function Item({ item, results, agents, agent, engine, a
         : block.type === 'tool' ? (askedQuestions(block.name, block.input) ? (cards.has(block.id) ? null /* the question card says it, with its answers */ : <QuestionRecord key={block.id ?? index} block={block} result={results[block.id]} />) : <Fragment key={block.id ?? index}><ToolCard block={block} result={results[block.id]} decided={verdicts?.get(block.id)?.answer} request={verdicts?.get(block.id)?.request} />{agents?.[block.id] && <SubagentSteps activity={agents[block.id]} />}</Fragment>) : null)}
     {/* The text still coming is hidden from screen readers: in the thread's live region it was read again at every chunk.
         They hear "Writing a reply" once, and the reply when it is whole (a block of its own then). */}
-    {item.streaming && <><div className="chat-streaming" aria-hidden="true"><Markdown text={item.streaming} /></div><span className="tr-visually-hidden">Writing a reply…</span></>}
+    {item.streaming && <><div className="chat-streaming" aria-hidden="true"><Markdown text={item.streaming} /></div><span className="tr-sr-only">Writing a reply…</span></>}
   </div>; }
   // Resolved at the click, so the handler (steady, see useSteady) uses the run current then, not at this draw.
   if (item.kind === 'permission') return <Permission item={item} agent={agent} engine={engine} quiet={quiet} answer={(allow, allowEdits, answers) => answer(item.id)(allow, allowEdits, answers)} />;

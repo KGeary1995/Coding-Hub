@@ -18,8 +18,9 @@ describe('check boxes and radios', () => {
 
 describe('the chat stylesheet', () => {
   it('hides the words read out and not drawn, on the phone too (it loads chat.css, not changes.css)', () => {
-    expect(rule(chat, '.tr-visually-hidden')).toContain('clip-path: inset(50%)');
-    expect(read('changes.css')).not.toContain('.tr-visually-hidden {');
+    expect(rule(chat, '.tr-sr-only')).toContain('clip-path: inset(50%)');
+    for (const file of ['changes.css', 'settings.css']) expect(read(file)).not.toMatch(/\.tr-(sr|sr-only|visually-hidden) \{/);
+    expect(read('../ui.css')).not.toContain('.tr-sr-only {');
   });
   it('shows a call that ended without its result dim, not in the success green', () => {
     expect(rule(chat, '.chat-tool.ended .chat-tool-state')).toContain('color: var(--tr-fg-dim)');

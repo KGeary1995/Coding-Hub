@@ -41,7 +41,7 @@ describe('the Full access question (A4)', () => {
 
 describe('who wrote each message, read out in a chat of its own (A3)', () => {
   it('names the person and the agent for a screen reader, not drawn', () => {
-    expect(draw(user)).toContain('<span class="tr-visually-hidden">You said:</span>'); expect(draw(reply)).toContain('<span class="tr-visually-hidden">Claude said:</span>');
+    expect(draw(user)).toContain('<span class="tr-sr-only">You said:</span>'); expect(draw(reply)).toContain('<span class="tr-sr-only">Claude said:</span>');
   });
   it('leaves it to the drawn author line at a Round Table', () => {
     const html = draw(reply, { author: 'claude' }); expect(html).not.toContain('Claude said:'); expect(html).toContain('class="chat-author"');

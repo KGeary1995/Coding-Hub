@@ -39,9 +39,10 @@ describe('focus on the tool pages (A2, A3, A16)', () => {
   });
   it('wires the forms: New task, Use template and Add project take Escape and give focus back', () => {
     const tasks = source('TasksPanel.tsx'); expect(tasks).toContain('usePanelFocus(open, { first: () => title.current, fallback: () => newTask.current })'); expect(tasks).toContain('onKeyDown={closeOnEscape(cancel)}');
-    expect(tasks).toContain('focusSoon(removeButton(task.id))');
-    const templates = source('WorkflowCenter.tsx'); expect(templates).toContain('usePanelFocus(Boolean(selected)'); expect(templates).toContain('onKeyDown={closeOnEscape(cancel)}'); expect(templates).toContain('focusSoon(removeOf(item.id))');
-    const projects = source('ProjectsPanel.tsx'); expect(projects).toContain('onKeyDown={showAdd ? closeOnEscape(closeAdd) : undefined}'); expect(projects).toContain('focusSoon(() => removeButton.current)');
+    // Keep after Remove: ConfirmStep gives focus back itself (focusBack), so no caller does it a second time.
+    for (const file of ['TasksPanel.tsx', 'WorkflowCenter.tsx', 'ProjectsPanel.tsx']) expect(source(file)).not.toMatch(/onCancel=\{\(\) ?=> ?\{[^}]*focusSoon/);
+    const templates = source('WorkflowCenter.tsx'); expect(templates).toContain('usePanelFocus(Boolean(selected)'); expect(templates).toContain('onKeyDown={closeOnEscape(cancel)}');
+    const projects = source('ProjectsPanel.tsx'); expect(projects).toContain('onKeyDown={showAdd ? closeOnEscape(closeAdd) : undefined}');
   });
 });
 
@@ -116,7 +117,9 @@ describe('Usage (A10, F10, F16)', () => {
     expect(nextDaysRead(0, 100_000, false)).toBe(0); expect(nextDaysRead(95_000, 100_000, false)).toBe(10_000); expect(nextDaysRead(95_000, 100_000, true)).toBeNull();
   });
   it('says windows in words', () => { expect(USAGE_WINDOWS.map((item) => item.label)).toEqual(['Today', '7 days', '14 days', '30 days']); expect(source('screens/UsageScreen.tsx')).not.toMatch(/All engines|By engine|CLI logs/); });
-  it('shows a failed limit check as a warning, a fact as information', () => { expect(limitTone(true)).toBe('warning'); expect(limitTone(false)).toBe('info'); });
+  it('shows a failed limit check as a warning, a fact as information', () => { expect(limitTone(true)).toBe('warning'); expect(limitTone(false)).toBe('info');
+    // The phone's one line for it is the same amber (it was left red).
+    expect(readFileSync(path.join(__dirname, '..', '..', 'phone', 'phone.css'), 'utf8')).toContain('.limit-failed { color: var(--tr-warning); }'); });
 });
 
 describe('Saved conversations (A12)', () => {

@@ -20,7 +20,7 @@ export function ToolGroup({ origin, count, open, children }: { origin: ToolOrigi
   const source = TOOL_SOURCES[origin];
   // Keyed on `open` so a search that finds something inside opens a group the person had closed.
   return <details key={String(open)} className="tool-group" open={open} data-origin={origin}>
-    <summary><OriginMark origin={origin} /><span className="tool-group-title"><strong>{source.title}</strong><small>{source.about}</small></span>{count > 0 && <span className="ui-count neutral"><span aria-hidden="true">{count}</span><span className="tr-visually-hidden">{`${count} ${count === 1 ? 'item' : 'items'}`}</span></span>}</summary>
+    <summary><OriginMark origin={origin} /><span className="tool-group-title"><strong>{source.title}</strong><small>{source.about}</small></span>{count > 0 && <span className="ui-count neutral"><span aria-hidden="true">{count}</span><span className="tr-sr-only">{`${count} ${count === 1 ? 'item' : 'items'}`}</span></span>}</summary>
     <div className="tool-group-body">{children}</div>
   </details>;
 }

@@ -160,10 +160,8 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
   // buildProjects keeps the open project and one with channels, so removing them would do nothing.
   const kept = card.open ? 'The open project stays in the list.' : card.channels.length ? 'A project with channels stays in the list.' : null;
   // Asked first; Show hidden projects, under the list, brings it back.
-  /** Keep gives focus back to Remove from list (ConfirmStep's own button goes with it). */
-  const removeButton = useRef<HTMLButtonElement>(null);
-  const remove = removing ? <RemoveStep card={card} busy={busy} onRemove={() => act(() => hideProject(directory ?? card.key, directory))} onCancel={() => { setRemoving(false); focusSoon(() => removeButton.current); }} />
-    : <button ref={removeButton} className="button secondary small" disabled={busy || Boolean(kept)} aria-describedby={kept ? `${ids}-kept` : undefined} onClick={() => setRemoving(true)}>Remove from list</button>;
+  const remove = removing ? <RemoveStep card={card} busy={busy} onRemove={() => act(() => hideProject(directory ?? card.key, directory))} onCancel={() => setRemoving(false)} />
+    : <button className="button secondary small" disabled={busy || Boolean(kept)} aria-describedby={kept ? `${ids}-kept` : undefined} onClick={() => setRemoving(true)}>Remove from list</button>;
   return <article className={`ui-card tr-project-card${card.open ? ' open' : ''}${missing ? ' missing' : ''}`} aria-label={`Project ${card.name}`}>
     <div className="ui-card-head"><Folder aria-hidden="true" /><h3 title={directory ?? card.synced?.repository}>{card.name}</h3>
       {card.open && <span className="ui-badge accent dot">Open</span>}{missing && <span className="ui-badge danger">Folder not found</span>}{card.synced && <span className="ui-badge neutral">On {card.synced.machine}</span>}

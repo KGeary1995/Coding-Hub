@@ -8,9 +8,10 @@
 .pasted-viewer header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 4px 16px; border-bottom: 1px solid var(--tr-line); font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
 .pasted-viewer img { display: block; max-width: min(calc(92vw / var(--display-scale, 1)), 1600px); max-height: calc(92dvh / var(--display-scale, 1) - 38px); object-fit: contain; background: var(--tr-term); }
 
-/* Read out, not drawn ("Writing a reply…", who wrote each message). Here rather than in changes.css, so the phone, which
-   loads this file and not the desktop's, hides it too: there it was drawn under every reply being written (1.72 audit). */
-.tr-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Read out, not drawn: a view's first heading where its look needs none, "Writing a reply…", who wrote each message. The
+   app's one hidden-text rule (it was three: .tr-sr-only, .tr-visually-hidden and .tr-sr). Here rather than in ui.css, so the
+   phone, which loads this file and not ui.css, hides it too: there it was drawn under every reply being written (1.72 audit). */
+.tr-sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ---------- The thread ---------- */
 /* A conversation is read, not a terminal: it stands on the card's own lower surface inside the well's frame, as a

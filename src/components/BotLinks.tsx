@@ -15,7 +15,7 @@ const TARGETS: Record<HandoffTarget, string> = { chat: 'In its chat', fresh: 'On
  */
 /** `bare`: its legend is for screen readers only, where a section's heading already names it (the bot editor's More section). */
 export function BotHandoffField({ id, engine, bots, value, onChange, bare = false }: { id?: string; engine: BotEngine['engine']; bots: { id: string; name: string }[]; value: HandoffSettings | null; onChange: (value: HandoffSettings) => void; bare?: boolean }) {
-  const legend = <legend className={bare ? 'tr-visually-hidden' : undefined}>Jobs from other bots</legend>;
+  const legend = <legend className={bare ? 'tr-sr-only' : undefined}>Jobs from other bots</legend>;
   const settings = value ?? NO_HANDOFF(); const others = bots.filter((bot) => bot.id !== id);
   if (engine === 'gemini') return <fieldset className="bot-list-field">{legend}<small className="ui-hint">A Gemini CLI bot runs only tasks, so other bots cannot hand it work.</small></fieldset>;
   const set = (change: Partial<HandoffSettings>) => onChange({ ...settings, ...change });
@@ -55,7 +55,7 @@ export function BotSendField({ legend, value, onChange, saved, fallback, busy, o
   const writing = !hook.shown || replacing; const any = Boolean(hook.url.trim() || hook.shown);
   // Slack and Discord take their own message shape, and cannot check Trace's signature (docs/bots.md, section 17.3).
   const shape = webhookShape(hook.url.trim() || hook.shown || '');
-  return <fieldset className="bot-list-field bot-send"><legend className={bare ? 'tr-visually-hidden' : undefined}>{legend}</legend>
+  return <fieldset className="bot-list-field bot-send"><legend className={bare ? 'tr-sr-only' : undefined}>{legend}</legend>
     {!writing ? <div className="bot-send-saved"><span className="bot-send-label">Web address</span><code aria-label={`${legend} address`}>{hook.shown}</code>
       <button type="button" className="quiet-button small" onClick={() => { setTested(null); setReplacing(true); }}><Replace aria-hidden="true" />Replace address</button>
       <button type="button" className="quiet-button small" onClick={() => { setTested(null); onChange(null); }}>Remove</button></div>
@@ -89,7 +89,7 @@ export function BotDiscordField({ value, onChange, state, channel, note, saved, 
   const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null); const connected = state && state !== 'off';
   const set = (change: Partial<DiscordBotSettings>) => { setTested(null); onChange({ ...(value ?? {}), ...change }); };
   const talks = value?.talk !== false; const claude = engine === 'claude'; const editsAllowed = level !== 'ask';
-  return <fieldset className="bot-list-field bot-discord"><legend className={bare ? 'tr-visually-hidden' : undefined}>Discord</legend>
+  return <fieldset className="bot-list-field bot-discord"><legend className={bare ? 'tr-sr-only' : undefined}>Discord</legend>
     {!connected && <p className="ui-hint bot-discord-off">Connect Discord once, and each bot can post its news to a channel of its own in your server. <button type="button" className="button secondary small" onClick={onConnect}><MessagesSquare aria-hidden="true" />Connect Discord</button></p>}
     <label className="ui-check"><input type="checkbox" checked={Boolean(value)} onChange={(e) => { setTested(null); onChange(e.target.checked ? {} : null); }} />Post to Discord</label>
     {note && !value && <small className="error-message" role="status">{note}</small>}

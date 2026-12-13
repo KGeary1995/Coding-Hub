@@ -115,7 +115,7 @@ export function CommitHistory({ repository, revision }: { repository: Repository
           {file ? <CommitFile path={file} diff={fileDiff} error={fileError} onBack={() => setFile(null)} /> : <><h3 className="commit-files-title">{detail.files.length} changed {detail.files.length === 1 ? 'file' : 'files'}{detail.limited ? ' (list cut short)' : ''}</h3>
           <ul className="commit-files">{detail.files.map((item) => <li key={(item.originalPath ?? '') + item.path}><button type="button" className="commit-file" title={item.originalPath ? `${item.originalPath} → ${item.path}` : item.path} onClick={() => setFile(item.path)}>
             <span className="commit-file-path">{item.originalPath && <><span>{item.originalPath}</span><ArrowRight size={12} aria-label="renamed to" /></>}<span>{item.path}</span></span>
-            {item.additions === null ? <span className="ui-badge neutral">Binary</span> : <span className="diff-counts"><span>+{item.additions}</span><span>−{item.deletions}</span></span>}<span className="tr-visually-hidden">, show the changes</span></button></li>)}</ul></>}
+            {item.additions === null ? <span className="ui-badge neutral">Binary</span> : <span className="diff-counts"><span>+{item.additions}</span><span>−{item.deletions}</span></span>}<span className="tr-sr-only">, show the changes</span></button></li>)}</ul></>}
         </div>}
     </article>
   </div></>;

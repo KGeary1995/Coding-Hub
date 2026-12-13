@@ -373,8 +373,9 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .limit-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 .limit-head .badge::before { display: none; }
 .limit > p { font: var(--tr-t-small); }
-/* A failed check, in the danger colour but not the .error line's form: the row's own gap spaces it, so no margins of its own. */
-.limit-failed { color: var(--tr-danger); }
+/* A failed check, in the warning amber as the desktop's banner (PlanLimitsCard limitTone; it was the danger red until the
+   1.72 audits: nothing the person did is wrong, and nothing is lost), not the .error line's form: the row's own gap spaces it. */
+.limit-failed { color: var(--tr-warning); }
 .card-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 /* Rows inside a card: a well, 8 px apart. */
 .rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
