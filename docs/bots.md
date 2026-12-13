@@ -349,19 +349,33 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
 ## 6. The UI
 
 - **Bots** (`view: 'bots'`, a tab after Tasks; `BotsPanel.tsx`): a roster of cards, each with the
-  avatar, name and title, engine and model, the last run (when and how it ended), the next run, its state (idle,
-  queued, running, waiting for its chat, paused), and **Open chat**, **Pause**, **Settings**, **Runs** and delete; under
-  it, its routines, each with **Run now**, **Edit** and delete. At the top, **Pause all** (the one switch) and **New bot**,
-  which opens the wizard (section 13); its **Start from scratch** opens the bot settings below.
-- **Bot settings:** name, title, avatar (initial and colour, or an image), engine and model, a Claude Code bot's
-  account (section 15.5), folder, permission level and routine level, budgets, instructions, facts, skills, apps,
-  **Use my Claude.ai connectors and plugins too** (Claude Code and Codex; section 15), and delete (its chat channel and
+  avatar, name and title, engine (in its engine's colour) and model, the last run (when and how it ended), the next run,
+  its state (idle, queued, running, waiting for its chat, paused) as a badge and as the card's left edge (Midnight's state
+  edge: quiet while idle, queued or paused; the engine's colour while it runs; the warning colour while a routine waits
+  for its chat), and **Open chat**, **Pause**, **Settings** and **Runs**; under it, its routines, each with **Run now**
+  (then "Started. Its result will be in Runs."), **Edit** and delete, which asks first ("Its past runs stay in Runs"). At
+  the top, **Pause all** (the one switch) and **New bot**, which opens the wizard (section 13); its **Start from scratch**
+  opens the bot settings below. With no bots the page shows an empty card holding **New bot** instead.
+- **The side sheet** (`BotSheet`, December 2026): a bot's settings, a routine, its runs, New bot and a skill offered open
+  in a modal sheet at the window's right, at most 720 px wide, wherever the page is scrolled. Its heading takes focus,
+  Escape closes it (not while it saves), focus goes back to the button that opened it, and its Save bar stays in view
+  with why Save is off when it is ("Give the bot a name.", "Name at least one repository.").
+- **Bot settings:** in parts: **Who it is** (name, title, avatar: initial and colour, or an image), **Agent and folder**
+  (engine and model, a Claude Code bot's account, section 15.5, folder), **What it may do** (permission level and routine
+  level, budgets), **Instructions** (instructions, facts) and **Skills and apps**. Under **More**, folded until set:
+  **Use my Claude.ai connectors and plugins too** (Claude Code and Codex; section 15), a web address (section 17), jobs
+  from other bots (section 16) and Discord (section 18). Technical details (an app is a remote MCP server; how a request
+  is signed) sit behind **For developers**. **Delete bot** is in the sheet's Save bar and asks first (its chat channel and
   memory notes stay).
 - **Choosing in bot settings** (6.1 below).
-- **Routine editor:** name, instruction, trigger (schedule with the plain-words picker and time zone, GitHub repositories
-  and events, or webhook with its address and the secret shown once), target (chat, fresh or task, as the agent allows),
-  paused, **Run now**.
-- **Run history:** per bot, newest first, with the summary and a link to the chat.
+- **Routine editor:** titled with its bot ("Morning check · Ops"): name, instruction, trigger (schedule with the
+  plain-words picker and a time zone chosen by name, this computer's first; GitHub repositories and events; or webhook,
+  its address for developers and the secret shown once), target (chat, fresh or task, as the agent allows), Tell me,
+  paused; a web address under **More**. **Save routine** and **Save and run now** (off while every bot or the routine is
+  paused).
+- **Run history:** per bot in the sheet, newest first, each result as a badge (green only for Done), with the summary, a
+  filter by routine when there are several, and **Run again** and **Open chat** on a run that failed, was rate limited or
+  was missed.
 - **What it learned** (section 12): under a bot's settings, with **Learn from runs**; the card says when lessons wait
   and offers a skill after 3 clean runs of a routine.
 - The bot's chat opens as a channel tile (a Gemini CLI bot has none, so no **Open chat**).
@@ -692,7 +706,8 @@ Pure data in `shared/bot-templates.ts`, with `fromTemplate(id, answers)`, which 
 through the usual `bot-save` and `bot-routine-save` (the host checks them as any other; a test checks each template
 against `botInputSchema` and `routineInputSchema`). Every bot made from one starts on Claude Code (or, when Claude Code
 is switched off or not installed, the first of Codex and Gemini CLI that is), its agent's default model, the chosen
-project folder, **Allow edits** in its chat and **Ask** for its routines, 24 runs a day and 30 minutes a run.
+project folder, **Ask** in its chat (the wizard's Name and agent screen offers **Allow edits** instead; until December
+2026 every template set Allow edits without asking) and **Ask** for its routines, 24 runs a day and 30 minutes a run.
 
 | Template | Routine | Runs | First run (`extra`) |
 |---|---|---|---|
@@ -757,9 +772,11 @@ At most five screens, each with **Back**, **Next** (off until the screen is comp
    the GitHub CLI's sign-in from Settings → Accounts' status and says plainly when `gh` is missing or signed out, with
    **Open Accounts**. The Assistant skips this screen and the next.
 3. **When should it run?** The repository and the events (the template's ticked), or the time (in the person's zone).
-4. **Name and agent:** the name and colour, prefilled, and the agent and model (`BotAgentField` and `BotModelField` from
-   `BotPickers.tsx`, the same as bot settings).
-5. **Check and create:** the bot, agent, folder, when and where it runs, and what it may do. **Create and try it**
+4. **Name and agent:** the name and colour, prefilled, the agent and model (`BotAgentField` and `BotModelField` from
+   `BotPickers.tsx`, the same as bot settings), and **Its chat may**: Ask (the default) or Allow edits.
+5. **Check and create:** the bot, agent, folder, when and where it runs, and what it may do, in plain words ("It may read
+   pull requests and check runs on GitHub without asking", `commandWords`); the exact commands are behind **For
+   developers**. **Create and try it**
    (the Assistant: **Create and open its chat**) or **Create**. While every bot is paused only **Create** is offered.
 
 **Create and try it** saves the bot and its routine, then makes one **Run now** with the template's first-run line as

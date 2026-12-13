@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CircleCheck, FolderOpen, MessageSquare, Play, Sparkles, TriangleAlert } from 'lucide-react';
-import { BOT_COLORS, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotSaved, type BotView, type RoutineInput } from '../../shared/bots';
-import { BOT_TEMPLATES, botTemplate, defaultEngine, routineAllowance, routineMay, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
+import { BOT_COLORS, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotSaved, type BotView, type RoutineInput } from '../../shared/bots';
+import { BOT_TEMPLATES, botTemplate, commandList, defaultEngine, routineAllowance, routineMay, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
 import type { ProjectResponse } from '../../shared/projects';
-import { localZone } from '../../shared/cron';
+import { localZone, zoneLabel } from '../../shared/cron';
 import { workbench } from '../runtime/workbench';
 import { openBotChat } from '../runtime/bot-run';
 import { useHubStore } from '../state/hub-store';
@@ -11,7 +11,8 @@ import { useEngineUse } from '../state/engine-use';
 import { openSettings } from '../state/settings-section';
 import { refreshAccountStatus, useAccountStatus } from './settings/AgentsSection';
 import { BotAccountField, BotAgentField, BotModelField } from './BotPickers';
-import { BotAvatar, triggerWords } from './BotsPanel';
+import { BotAvatar, SheetHead, triggerWords } from './BotsPanel';
+import { ForDevelopers } from './HowThisWorks';
 
 /** No recent projects (a stable empty list: a new one in the store's selector would draw again without end). */
 const NONE: string[] = [];
@@ -19,6 +20,8 @@ const folderName = (directory: string) => directory.replace(/[\\/]+$/, '').split
 const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as const;
 const TITLES: Record<WizardStep, string> = { template: 'What should the bot do?', project: 'Which project?', details: 'When should it run?', look: 'Name and agent', review: 'Check and create' };
 const WHERE = { chat: 'in its chat', fresh: 'on its own, then reports in its chat', task: 'as a task in a new channel' } as const;
+/** What its chat may do, the wizard's two choices (Full access is for bot settings): Ask unless the person chooses. */
+const CHAT_MAY = { ask: 'Ask: it asks before it changes files', edits: 'Allow edits: it changes files in its folder without asking' } as const;
 type Result = { view: BotView; routineId: string | null; tried: boolean; startedAt: number; opened?: boolean; problem?: string };
 
 /**
@@ -70,12 +73,13 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
   const gh = accounts?.find((item) => item.provider === 'github');
   const ghProblem = !github || !accounts ? null : !gh?.installed ? 'The GitHub CLI (gh) is not installed, so this bot cannot see GitHub events. Install it from cli.github.com, then sign in under Settings → Accounts.' : gh.state === 'not-authenticated' ? 'The GitHub CLI is not signed in, so this bot cannot see GitHub events. Sign in under Settings → Accounts → GitHub, or run gh auth login.' : null;
   const last = at === steps.length - 1 && step === 'review';
-  return <section className="ui-card bot-editor bot-wizard" aria-label="New bot">
-    <div className="ui-card-head"><Sparkles aria-hidden="true" /><h2>New bot</h2>{id && <span className="ui-caption">Step {at + 1} of {steps.length}</span>}</div>
-    <h3 className="bot-wizard-title">{TITLES[step]}</h3>
+  return <section className="bot-editor bot-sheet-form bot-wizard" aria-label="New bot">
+    <SheetHead title={id ? `New bot · step ${at + 1} of ${steps.length}` : 'New bot'} onClose={busy ? undefined : onClose} />
+    <div className="bot-sheet-body">
+    <h3 className="bot-wizard-title"><Sparkles aria-hidden="true" />{TITLES[step]}</h3>
     {step === 'template' && <>
       <div className="bot-template-grid" role="group" aria-label="Templates">{BOT_TEMPLATES.map((item) => <button key={item.id} type="button" className={`ui-row bot-template${id === item.id ? ' selected' : ''}`} aria-pressed={id === item.id} onClick={() => choose(item.id)}>
-        <span className={`bot-avatar ${botTone(item.color)}`} aria-hidden="true">{item.name.charAt(0)}</span>
+        <span className={`bot-avatar ${botTone(item.color)}`} aria-hidden="true">{item.title.charAt(0)}</span>
         <span className="ui-row-main"><strong>{item.title}</strong><small>{item.summary}</small></span></button>)}</div>
       <p className="ui-hint">Each one is a bot you can change afterwards in its settings. <button type="button" className="quiet-button small" onClick={onScratch}>Start from scratch</button></p></>}
     {step === 'project' && answers && <>
@@ -86,23 +90,27 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
       {github && answers.directory && <p className="ui-hint" role="status">{origin === undefined ? 'Reading its GitHub repository…' : origin ? `GitHub repository: ${origin}.` : 'Trace found no GitHub repository for this folder. You can type it on the next screen.'}</p>}
       {ghProblem && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>{ghProblem} <button type="button" className="quiet-button small" onClick={() => openSettings('accounts')}>Open Accounts</button></span></p>}</>}
     {step === 'details' && answers && when?.kind === 'github' && <>
-      <label className="ui-field">Repository (owner/name)<input aria-label="Template repository" value={answers.repo} onChange={(e) => { typed.current = true; set({ repo: e.target.value }); }} placeholder="octo/app" spellCheck={false} /></label>
+      <label className="ui-field">Repository (owner/name)<input aria-label="Template repository" value={answers.repo} onChange={(e) => { typed.current = true; set({ repo: e.target.value }); }} placeholder="owner/repo" spellCheck={false} /></label>
       <fieldset className="scheduled-job-days"><legend>It runs when</legend>{GITHUB_EVENTS.map((event) => <label key={event} className="ui-check"><input type="checkbox" checked={answers.events.includes(event)} onChange={(e) => set({ events: e.target.checked ? [...answers.events, event] : answers.events.filter((item) => item !== event) })} />{GITHUB_EVENT_NAMES[event]}</label>)}</fieldset>
       <small className="ui-hint">Trace reads GitHub every 2 minutes with your GitHub CLI while it runs.</small></>}
     {step === 'details' && answers && when?.kind === 'schedule' && <>
       <label className="ui-field bot-wizard-time">{when.days === 'weekdays' ? 'Every weekday at' : 'Every Monday at'}<input type="time" aria-label="Template time" required value={answers.time} onChange={(e) => set({ time: e.target.value })} /></label>
-      <small className="ui-hint">In your time zone, {answers.timezone}. A time missed while Trace was closed runs once when it opens.</small></>}
+      <small className="ui-hint">In your time zone, {zoneLabel(answers.timezone)}. A time missed while Trace was closed runs once when it opens.</small></>}
     {step === 'look' && answers && <>
       <label className="ui-field">Name<input aria-label="Bot name" required maxLength={80} value={answers.name} onChange={(e) => set({ name: e.target.value })} /></label>
       <fieldset className="bot-avatar-pick"><legend>Colour</legend><BotAvatar bot={{ name: answers.name, avatar: { kind: 'initial', color: answers.color } }} />
-        {BOT_COLORS.map((color) => <button key={color} type="button" className={`bot-color ${botTone(color)}`} aria-label={`Colour ${color}`} aria-pressed={answers.color === color} onClick={() => set({ color })} />)}</fieldset>
+        {BOT_COLORS.map((color) => <button key={color} type="button" className={`bot-color ${botTone(color)}`} aria-label={`Colour ${botColorName(color)}`} aria-pressed={answers.color === color} onClick={() => set({ color })} />)}</fieldset>
       <div className="task-form-pair"><BotAgentField engine={answers.engine} agents={agents} onChange={(engine) => set({ engine })} />
         <BotModelField engine={answers.engine} directory={template?.routine ? answers.directory : null} onChange={(model) => set({ engine: { ...answers.engine, model } })} /></div>
       <BotAccountField engine={answers.engine} profile={profile} onChange={setProfile} />
+      <label className="ui-field">Its chat may<select aria-label="Bot permission" value={answers.permissions} onChange={(e) => set({ permissions: e.target.value === 'edits' ? 'edits' : 'ask' })}>{(Object.keys(CHAT_MAY) as (keyof typeof CHAT_MAY)[]).map((key) => <option key={key} value={key}>{CHAT_MAY[key]}</option>)}</select>
+        <small className="ui-hint">What it may do when you write to it. Its routines always start at Ask. You can change both in its settings.</small></label>
       {!template?.routine && !botHasChat(answers.engine.engine) && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>Gemini CLI has no chat in Trace. Choose another agent to talk to this bot.</span></p>}</>}
     {step === 'review' && answers && id && <WizardReview id={id} answers={answers} agents={agents} />}
     {step === 'review' && answers && (answers.engine.engine === 'claude' || answers.engine.engine === 'codex') && <p className="ui-hint">It uses only the skills and apps it comes with, not your Claude.ai connectors or plugins. To let it use those too, turn on Use my Claude.ai connectors and plugins too in its settings.</p>}
     {step === 'review' && pausedAll && template?.routine && <p className="ui-hint">Every bot is paused, so it cannot try a run now. Create it, then resume bots.</p>}
+    </div>
+    <footer className="bot-sheet-foot">
     {error && <p className="error-message" role="alert">{error}</p>}
     {problem && step !== 'template' && <small className="ui-hint" role="status">{problem}</small>}
     <div className="ui-actions">
@@ -111,21 +119,22 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose 
       {last && <><button type="button" className="button primary" disabled={busy || Boolean(template?.routine) && pausedAll || !template?.routine && !botHasChat(answers!.engine.engine)} onClick={() => void create(true)}><Play aria-hidden="true" />{template?.routine ? 'Create and try it' : 'Create and open its chat'}</button>
         <button type="button" className="button secondary" disabled={busy} onClick={() => void create(false)}>Create</button></>}
       <button type="button" className="quiet-button" disabled={busy} onClick={onClose}>Cancel</button>
-    </div>
+    </div></footer>
   </section>;
 }
 
 /** The last screen before it is made: what the bot is, where it works and what it will do. */
-function WizardReview({ id, answers, agents }: { id: BotTemplateId; answers: TemplateAnswers; agents: { id: string; name: string }[] }) {
+export function WizardReview({ id, answers, agents }: { id: BotTemplateId; answers: TemplateAnswers; agents: { id: string; name: string }[] }) {
   const made = fromTemplate(id, answers); const routine = made.routines[0]; const engine = answers.engine;
   const agent = engine.engine === 'custom' ? agents.find((item) => item.id === engine.agent)?.name ?? 'Custom agent' : ENGINE_NAMES[engine.engine];
   return <dl className="bot-wizard-review">
     <dt>Bot</dt><dd><BotAvatar bot={{ name: made.bot.name, avatar: made.bot.avatar }} size={28} /> {made.bot.name}, {made.bot.title}</dd>
     <dt>Agent</dt><dd>{agent}{engine.model ? ` · ${engine.model}` : ' · its default model'}</dd>
     <dt>Folder</dt><dd>{made.bot.folder.kind === 'project' ? made.bot.folder.directory : 'Its own folder, with its own memory'}</dd>
-    {routine && <><dt>Runs</dt><dd>{triggerWords(routine)}, {WHERE[routine.target]}</dd></>}
-    <dt>Its chat</dt><dd>Allow edits: it changes files in its folder without asking.</dd>
-    {routine && <><dt>Its routine</dt><dd>{routineMay(routine.target, engine.engine, routineAllowance(routine))}</dd></>}
+    {routine && <><dt>Runs</dt><dd>{triggerWords(routine, localZone())}, {WHERE[routine.target]}</dd></>}
+    <dt>Its chat</dt><dd>{CHAT_MAY[answers.permissions]}. You can change this on the Name and agent screen.</dd>
+    {routine && <><dt>Its routine</dt><dd className="bot-wizard-may"><span>{routineMay(routine.target, engine.engine, routineAllowance(routine))}</span>
+      {engine.engine === 'claude' && routine.target === 'fresh' && routineAllowance(routine).length > 0 && <ForDevelopers><small className="ui-hint">The commands it may run without asking: {commandList(routineAllowance(routine))}.</small></ForDevelopers>}</dd></>}
     {routine && <><dt>Tells you</dt><dd>{made.notify[0] === 'always' ? 'Each run’s summary on your phone and this computer, and anything important.' : 'Only what needs you: what a run flags, or a run that fails.'} You can change this in the routine.</dd></>}
   </dl>;
 }
@@ -162,20 +171,22 @@ function BotWizardResult({ result, onClose }: { result: Result; onClose: () => v
   }, [view.id, routineId, tried]);
   const ended = run && run.result !== 'queued' && run.result !== 'running';
   const open = () => { setError(''); void openBotChat(view).then((why) => { if (why) setError(why); }); };
-  return <section className="ui-card bot-editor bot-wizard" aria-label={`${view.name} is ready`}>
-    <div className="ui-card-head"><BotAvatar bot={view} size={28} /><h2>{view.name} is ready</h2></div>
+  return <section className="bot-editor bot-sheet-form bot-wizard" aria-label={`${view.name} is ready`}>
+    <SheetHead title={`${view.name} is ready`} bot={view} onClose={onClose} />
+    <div className="bot-sheet-body">
     {result.problem && <p className="ui-banner warning" role="alert"><TriangleAlert aria-hidden="true" /><span>{result.problem}</span></p>}
     {!tried && !routine && !result.problem && <p className="ui-hint">{result.opened ? 'Its chat is open as a channel. Write to it there.' : 'Added. Open its chat to talk to it.'}</p>}
-    {!tried && routine && <p className="ui-hint">Added. It runs on its own: {triggerWords(routine)}.</p>}
+    {!tried && routine && <p className="ui-hint">Added. It runs on its own: {triggerWords(routine, localZone())}.</p>}
     {tried && <div className="bot-wizard-run" role="status" aria-live="polite">
       {(() => { const said = firstRunWords(run); return said.tone === 'hint' ? <p className="ui-hint">{said.text}</p> : <p className={`ui-banner ${said.tone}`}>{said.tone === 'success' ? <CircleCheck aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}<span>{said.text}</span></p>; })()}
       {run?.summary && <p className="bot-run-summary bot-wizard-answer">{run.summary}</p>}
-      {ended && routine && <p className="ui-hint">{firstRunAfter(run)}It runs: {triggerWords(routine)}.</p>}
+      {ended && routine && <p className="ui-hint">{firstRunAfter(run)}It runs: {triggerWords(routine, localZone())}.</p>}
     </div>}
-    {error && <p className="error-message" role="alert">{error}</p>}
+    </div>
+    <footer className="bot-sheet-foot">{error && <p className="error-message" role="alert">{error}</p>}
     <div className="ui-actions">
       {botHasChat(view.engine.engine) && <button type="button" className={tried && run?.where === 'chat' ? 'button primary' : 'button secondary'} onClick={open}><MessageSquare aria-hidden="true" />Open chat</button>}
       <button type="button" className={tried && run?.where === 'chat' ? 'quiet-button' : 'button primary'} onClick={onClose}>Done</button>
-    </div>
+    </div></footer>
   </section>;
 }

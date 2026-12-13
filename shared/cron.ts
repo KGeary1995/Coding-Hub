@@ -36,6 +36,25 @@ export function parseCron(text: string): Cron | null {
 export function validZone(zone: string): boolean { try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); return zone.length > 0 && zone.length <= 64; } catch { return false; } }
 /** This computer's IANA time zone, or UTC when Intl does not say. */
 export const localZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
+/** A zone's offset from UTC at that time, in minutes (0 when Intl cannot say). */
+const offsetMinutes = (zone: string, at: Date) => { try { return Math.round(zoneOffset(at.getTime(), zone) / 60_000); } catch { return 0; } };
+/** A zone's place as a person reads it: `America/Los_Angeles` is Los Angeles, `UTC` stays UTC. */
+export const zoneCity = (zone: string) => zone.split('/').pop()!.replace(/_/g, ' ');
+/** A zone with its offset now, for a list: "Los Angeles (UTC−08:00)", "London (UTC)", and UTC alone. */
+export function zoneLabel(zone: string, at = new Date()): string {
+  if (zone === 'UTC' || zone === 'Etc/UTC') return 'UTC';
+  const minutes = offsetMinutes(zone, at); const sign = minutes < 0 ? '−' : '+'; const whole = Math.abs(minutes);
+  return `${zoneCity(zone)} (UTC${minutes ? `${sign}${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}` : ''})`;
+}
+/**
+ * The time zones to choose from by name (the routine editor, docs/bots.md section 6): this computer's first, as "Your
+ * time zone", then every zone Intl knows by its offset now and name. A saved zone Intl does not list is kept, so it shows.
+ */
+export function zoneChoices(zones: readonly string[], local: string, current: string, at = new Date()): { value: string; label: string }[] {
+  const others = [...new Set([...zones, ...(current && current !== local ? [current] : [])])].filter((zone) => zone !== local)
+    .map((zone) => ({ value: zone, label: zoneLabel(zone, at), offset: offsetMinutes(zone, at) })).sort((a, b) => a.offset - b.offset || a.label.localeCompare(b.label));
+  return [{ value: local, label: `Your time zone: ${zoneLabel(local, at)}` }, ...others.map(({ value, label }) => ({ value, label }))];
+}
 
 const formats = new Map<string, Intl.DateTimeFormat>();
 /** The zone's offset from UTC at an instant, in milliseconds (local wall clock minus UTC). */

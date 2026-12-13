@@ -3,6 +3,7 @@ import { KeyRound, MessagesSquare, Replace, Send } from 'lucide-react';
 import type { BotEngine, BotLevel } from '../../shared/bots';
 import { MAX_WEBHOOK_URL, SEND_POLICIES, SEND_WORDS, SHAPE_WORDS, WEBHOOK_RULE, webhookShape, type SendPolicy } from '../../shared/bot-webhook';
 import { MAX_CHAIN_STEPS, MAX_HANDOFF_INSTRUCTION, NO_HANDOFF, type HandoffSettings, type HandoffTarget } from '../../shared/bot-handoff';
+import { ForDevelopers } from './HowThisWorks';
 import { APPROVAL_MAX, APPROVAL_MIN, APPROVAL_MINUTES, DISCORD_LEVEL_WORDS, type DiscordBotSettings, type DiscordState } from '../../shared/bot-discord';
 
 const TARGETS: Record<HandoffTarget, string> = { chat: 'In its chat', fresh: 'On its own, then reports in its chat' };
@@ -12,11 +13,13 @@ const TARGETS: Record<HandoffTarget, string> = { chat: 'In its chat', fresh: 'On
  * job and where the job runs. Off (accepts from no one) until a bot is ticked. A Gemini CLI bot has no chat and no run on
  * its own, so it takes none.
  */
-export function BotHandoffField({ id, engine, bots, value, onChange }: { id?: string; engine: BotEngine['engine']; bots: { id: string; name: string }[]; value: HandoffSettings | null; onChange: (value: HandoffSettings) => void }) {
+/** `bare`: its legend is for screen readers only, where a section's heading already names it (the bot editor's More section). */
+export function BotHandoffField({ id, engine, bots, value, onChange, bare = false }: { id?: string; engine: BotEngine['engine']; bots: { id: string; name: string }[]; value: HandoffSettings | null; onChange: (value: HandoffSettings) => void; bare?: boolean }) {
+  const legend = <legend className={bare ? 'tr-visually-hidden' : undefined}>Jobs from other bots</legend>;
   const settings = value ?? NO_HANDOFF(); const others = bots.filter((bot) => bot.id !== id);
-  if (engine === 'gemini') return <fieldset className="bot-list-field"><legend>Jobs from other bots</legend><small className="ui-hint">A Gemini CLI bot runs only tasks, so other bots cannot hand it work.</small></fieldset>;
+  if (engine === 'gemini') return <fieldset className="bot-list-field">{legend}<small className="ui-hint">A Gemini CLI bot runs only tasks, so other bots cannot hand it work.</small></fieldset>;
   const set = (change: Partial<HandoffSettings>) => onChange({ ...settings, ...change });
-  return <fieldset className="bot-list-field bot-handoff"><legend>Jobs from other bots</legend>
+  return <fieldset className="bot-list-field bot-handoff">{legend}
     {!others.length ? <small className="ui-hint">Add another bot first. Then it can hand this bot work by ending a run with a Handoff line.</small> : <>
       <fieldset className="scheduled-job-days"><legend>Bots that may hand it work</legend>
         {others.map((bot) => <label key={bot.id} className="ui-check"><input type="checkbox" checked={settings.acceptsFrom.includes(bot.id)} onChange={(e) => set({ acceptsFrom: e.target.checked ? [...settings.acceptsFrom, bot.id] : settings.acceptsFrom.filter((item) => item !== bot.id) })} />{bot.name}</label>)}</fieldset>
@@ -44,7 +47,7 @@ export interface HookValue { url: string; send: SendPolicy; local: boolean; show
  * own): the address, what goes there, and whether a local network address is allowed (docs/bots.md, section 17). A saved
  * address shows masked, with Replace address and Remove; once saved, Send a test and New secret, whose secret is shown once.
  */
-export function BotSendField({ legend, value, onChange, saved, fallback, busy, onTest, onSecret }: { legend: string; value: HookValue | null; onChange: (value: HookValue | null) => void; /** The address is saved as shown (a test and a new secret go to it). */ saved: boolean;
+export function BotSendField({ legend, value, onChange, saved, fallback, busy, onTest, onSecret, bare = false }: { legend: string; bare?: boolean; value: HookValue | null; onChange: (value: HookValue | null) => void; /** The address is saved as shown (a test and a new secret go to it). */ saved: boolean;
   /** For a routine: the bot's address (masked), used while it has none of its own. */ fallback?: string; busy: boolean; onTest: () => Promise<{ ok: boolean; text: string } | null>; onSecret: () => void }) {
   const hook = value ?? { url: '', send: 'important' as SendPolicy, local: false }; const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null); const [replacing, setReplacing] = useState(false);
   // While a saved address is kept, an empty box keeps it; with none saved, an empty box is none.
@@ -52,7 +55,7 @@ export function BotSendField({ legend, value, onChange, saved, fallback, busy, o
   const writing = !hook.shown || replacing; const any = Boolean(hook.url.trim() || hook.shown);
   // Slack and Discord take their own message shape, and cannot check Trace's signature (docs/bots.md, section 17.3).
   const shape = webhookShape(hook.url.trim() || hook.shown || '');
-  return <fieldset className="bot-list-field bot-send"><legend>{legend}</legend>
+  return <fieldset className="bot-list-field bot-send"><legend className={bare ? 'tr-visually-hidden' : undefined}>{legend}</legend>
     {!writing ? <div className="bot-send-saved"><span className="bot-send-label">Web address</span><code aria-label={`${legend} address`}>{hook.shown}</code>
       <button type="button" className="quiet-button small" onClick={() => { setTested(null); setReplacing(true); }}><Replace aria-hidden="true" />Replace address</button>
       <button type="button" className="quiet-button small" onClick={() => { setTested(null); onChange(null); }}>Remove</button></div>
@@ -64,7 +67,8 @@ export function BotSendField({ legend, value, onChange, saved, fallback, busy, o
       <label className="ui-check bot-handoff-pause"><input type="checkbox" checked={hook.local} onChange={(e) => set({ local: e.target.checked })} />Allow a local network address</label>
     </div>}
     {shape !== 'trace' && <small className="ui-hint" role="note">{SHAPE_WORDS[shape]} gets each result as a message ({shape === 'slack' ? <code>{'{ text }'}</code> : <code>{'{ content }'}</code>}), its words masked and labelled as usual. {SHAPE_WORDS[shape]} cannot check Trace’s signature, so anyone who has this address can post there: keep it secret.</small>}
-    <small className="ui-hint">{WEBHOOK_RULE} Each request is a JSON POST signed with a secret Trace makes for this address and shows once: <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>, with <code>X-Trace-Timestamp</code>. Trace keeps the address encrypted and shows only its start. Quiet hours do not hold it; the same words go once in 20 hours, and at most 60 an hour.</small>
+    <small className="ui-hint">Use an https address. Trace keeps it encrypted and shows only its start. Quiet hours do not hold it; the same words go once in 20 hours, and at most 60 an hour.</small>
+    <ForDevelopers><small className="ui-hint">{WEBHOOK_RULE} Each request is a JSON POST signed with a secret Trace makes for this address and shows once: <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>, with <code>X-Trace-Timestamp</code>.</small></ForDevelopers>
     {saved && <div className="bot-pick-actions">
       <button type="button" className="button secondary small" disabled={busy} onClick={() => void onTest().then(setTested)}><Send aria-hidden="true" />Send a test</button>
       <button type="button" className="quiet-button small" disabled={busy} onClick={onSecret}><KeyRound aria-hidden="true" />New secret</button>
@@ -79,13 +83,13 @@ export function BotSendField({ legend, value, onChange, saved, fallback, busy, o
  * how long an approval waits there before it counts as No. Its channel once made (or why Trace turned it off), and Send a
  * test. Until Discord is connected, it says so and offers Connect Discord.
  */
-export function BotDiscordField({ value, onChange, state, channel, note, saved, busy, onTest, onConnect, engine = 'claude', level = 'ask' }: { value: DiscordBotSettings | null; onChange: (value: DiscordBotSettings | null) => void; state?: DiscordState;
+export function BotDiscordField({ value, onChange, state, channel, note, saved, busy, onTest, onConnect, engine = 'claude', level = 'ask', bare = false }: { bare?: boolean; value: DiscordBotSettings | null; onChange: (value: DiscordBotSettings | null) => void; state?: DiscordState;
   /** Its channel's name once made, and why Trace turned Post to Discord off. */ channel: string | null; note: string | null; /** Saved as shown (a test goes to its channel). */ saved: boolean; busy: boolean; onTest: () => Promise<{ ok: boolean; text: string } | null>; onConnect: () => void;
   /** The bot's agent (only Claude Code takes messages from Discord) and its chat's own level (Allow edits needs at least that). */ engine?: BotEngine['engine']; level?: BotLevel }) {
   const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null); const connected = state && state !== 'off';
   const set = (change: Partial<DiscordBotSettings>) => { setTested(null); onChange({ ...(value ?? {}), ...change }); };
   const talks = value?.talk !== false; const claude = engine === 'claude'; const editsAllowed = level !== 'ask';
-  return <fieldset className="bot-list-field bot-discord"><legend>Discord</legend>
+  return <fieldset className="bot-list-field bot-discord"><legend className={bare ? 'tr-visually-hidden' : undefined}>Discord</legend>
     {!connected && <p className="ui-hint bot-discord-off">Connect Discord once, and each bot can post its news to a channel of its own in your server. <button type="button" className="button secondary small" onClick={onConnect}><MessagesSquare aria-hidden="true" />Connect Discord</button></p>}
     <label className="ui-check"><input type="checkbox" checked={Boolean(value)} onChange={(e) => { setTested(null); onChange(e.target.checked ? {} : null); }} />Post to Discord</label>
     {note && !value && <small className="error-message" role="status">{note}</small>}
