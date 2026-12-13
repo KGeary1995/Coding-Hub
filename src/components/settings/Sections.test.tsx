@@ -52,3 +52,17 @@ describe('quiet hours for bots (Alerts and budget)', () => {
     expect(useSettingChanges.getState().changes).toHaveLength(listed);
   });
 });
+
+describe('Memory and rules, Alerts and budget', () => {
+  // With the Shared rules panel (a wide card), Shared memory spans the row too, so two columns leave no empty half (A11).
+  it('lays Shared memory across the section beside the Shared rules panel', () => {
+    expect(renderToStaticMarkup(<SectionContent section="memory" page={null} asked="rules" />)).toMatch(/<article class="ui-card tr-settings-card tr-wide"[^>]*aria-label="Shared memory"/);
+    expect(renderToStaticMarkup(<SectionContent section="memory" page={null} />)).toMatch(/<article class="ui-card tr-settings-card"[^>]*aria-label="Shared memory"/);
+  });
+  // The panel's cards are h3 under the section's h2, as every other card in Settings (A6).
+  it('titles the Shared rules cards one level under the section', () => {
+    const html = renderToStaticMarkup(<SectionContent section="memory" page={null} asked="rules" />);
+    expect(html).toContain('<h3>Your shared instructions</h3>'); expect(html).toContain('<h3>Apply to projects</h3>'); expect(html).not.toMatch(/<h2>/);
+  });
+});
+

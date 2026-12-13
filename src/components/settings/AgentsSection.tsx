@@ -1,6 +1,6 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { ArrowLeft, ChartColumn, ChevronRight, CircleUserRound, Bot, Monitor, Power, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ChartColumn, ChevronRight, CircleUserRound, Bot, Info, Monitor, Power, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { AccountConnection } from '../../../shared/accounts';
 import type { CLIEngine, Session } from '../../../shared/types';
 import { readingTime, type PlanLimits } from '../../../shared/plan-limits';
@@ -34,7 +34,7 @@ export function refreshAccountStatus() {
   void window.codingHub?.accounts({ action: 'status' }).then((result) => { if (result.ok) useAccountStatus.setState({ accounts: result.value as AccountConnection[] }); }).catch(() => {});
 }
 
-const NOTE: Record<CLIEngine, string> = { claude: 'Terminal and chat channels, Round Tables, usage and memory.', codex: 'Terminal and chat channels, Round Tables, usage and memory.', gemini: 'Terminal and chat channels and Round Tables (agy).' };
+const NOTE: Record<CLIEngine, string> = { claude: 'Terminal and chat channels, Round Tables, usage and memory.', codex: 'Terminal and chat channels, Round Tables, usage and memory.', gemini: 'Terminal and chat channels and Round Tables.' };
 const live = (session: Session) => session.status === 'starting' || session.status === 'running' || session.status === 'waiting';
 /** The channels of one agent: a built-in engine's, or an added agent's (`custom` with its id). */
 function agentChannels(sessions: Session[], engine: CLIEngine | 'custom', agentId?: string) {
@@ -43,11 +43,12 @@ function agentChannels(sessions: Session[], engine: CLIEngine | 'custom', agentI
 /** The plan limits to draw for an agent: its default sign-in's, else the first it has. Hermes Agent's are its provider's. */
 function limitsFor(all: PlanLimits[], engine: PlanLimits['engine']) { const own = all.filter((item) => item.engine === engine && item.windows.length); return own.find((item) => item.account === 'Default') ?? own[0] ?? null; }
 /**
- * A built-in agent switched on that is not installed here: said on its card and its page, with where to install it from.
- * The switch stays as it is (the owner's choice): it takes effect as soon as the CLI is there.
+ * A built-in agent switched on that is not installed here: said on its card and its page, calmly (not a warning: an agent
+ * you have not installed is not a fault), with How to install, which opens Accounts at its install line and page. The switch
+ * stays on (the owner's choice): it takes effect as soon as the CLI is there, and turning it off hides this line.
  */
 export function NotInstalled({ engine }: { engine: CLIEngine }) {
-  return <p className="ui-banner warning tr-agent-missing" role="note"><TriangleAlert aria-hidden="true" /><span>{ENGINE_TITLE[engine]} is on but not installed on this computer, so new channels cannot use it yet. Install it, then restart Trace.<button type="button" className="quiet-button small" onClick={() => openSettings('accounts')}>How to install</button></span></p>;
+  return <p className="tr-agent-missing" role="note"><Info aria-hidden="true" /><span>Not installed on this computer yet. New channels can use {ENGINE_TITLE[engine]} once it is.<button type="button" className="quiet-button small" onClick={() => openSettings('accounts')}>How to install</button></span></p>;
 }
 const customState = (agent: AgentEntry) => agent.problem ? { word: 'Needs a fix', tone: 'warning' } : agent.active ? { word: 'On', tone: 'success' } : { word: 'Off', tone: 'neutral' };
 

@@ -28,7 +28,7 @@ describe('Settings → Agents', () => {
   it('says a switched-on agent is not installed, with where to install it, and keeps its switch as it is', () => {
     expect(onButMissing(true, gemini)).toBe(true); expect(onButMissing(false, gemini)).toBe(false); expect(onButMissing(true, { ...gemini, installed: true })).toBe(false); expect(onButMissing(true, undefined)).toBe(false);
     const html = renderToStaticMarkup(<NotInstalled engine="gemini" />);
-    expect(html).toContain('Gemini CLI is on but not installed on this computer'); expect(html).toContain('>How to install</button>'); expect(html).toContain('role="note"');
+    expect(html).toContain('New channels can use Gemini CLI once it is.'); expect(html).not.toContain('ui-banner warning tr-agent-missing'); expect(html).toContain('>How to install</button>'); expect(html).toContain('role="note"');
   });
   it('has the agents’ tabs in the page’s title card, and Change for every agent going forward', () => {
     vi.stubGlobal('window', {});

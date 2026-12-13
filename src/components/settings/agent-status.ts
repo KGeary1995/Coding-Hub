@@ -7,7 +7,8 @@ import type { AccountConnection } from '../../../shared/accounts';
 export const STATUS = { checking: 'Checking', missing: 'Not installed', signedIn: 'Signed in', signIn: 'Sign-in needed', unknown: 'Status unknown' } as const;
 export function accountWord(account: AccountConnection | null | undefined): { word: string; tone: 'neutral' | 'success' | 'warning' } {
   if (!account) return { word: STATUS.checking, tone: 'neutral' };
-  if (!account.installed) return { word: STATUS.missing, tone: 'warning' };
+  // Not installed is neutral: an agent you have not installed is not a fault (until 2026-12-13 it was a warning).
+  if (!account.installed) return { word: STATUS.missing, tone: 'neutral' };
   return account.state === 'authenticated' ? { word: STATUS.signedIn, tone: 'success' } : account.state === 'not-authenticated' ? { word: STATUS.signIn, tone: 'warning' } : { word: STATUS.unknown, tone: 'neutral' };
 }
 /** An engine's version as Settings says it: the CLI's own, Checking until it is looked for, else Not installed. */

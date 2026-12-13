@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FocusEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useId, useState, type FocusEvent, type ReactNode } from 'react';
 import { ArrowLeft, Bell, BookOpen, ChevronRight, Cloud, Coins, Eye, GitPullRequest, Power, ScrollText, TerminalSquare } from 'lucide-react';
 import type { PriceRate } from '../../../shared/hub';
 import type { SettingsSectionId } from '../../../shared/settings-index';
@@ -12,7 +12,6 @@ import { workbench } from '../../runtime/workbench';
 import { MAC } from '../platform';
 import { HowThisWorks } from '../HowThisWorks';
 import { AccessibilityControls } from '../AccessibilityControls';
-import { AccountsPanel } from '../AccountsPanel';
 import { AutoApplyRules, RulesPanel } from '../RulesPanel';
 import { useRulesDraft } from '../../state/rules-draft';
 import { LocalStorageCard, MemoryPanel, PricingEditor } from '../HubPanels';
@@ -22,7 +21,6 @@ import { VSCodeCard } from '../VSCodeCard';
 import { EventHooksCard } from '../EventHooksCard';
 import { WorktreeManager } from '../WorktreeManager';
 import { PhoneAccessCard } from '../PhoneAccess';
-import { DiscordCard } from '../DiscordSetup';
 import { OtherComputersCard } from '../OtherComputers';
 import { DeviceSyncCard } from '../DeviceSync';
 import { UpdatesPanel } from '../UpdatesPanel';
@@ -30,6 +28,10 @@ import { LocalBackupCard, RunningApplicationCard, useRuntimeBackup } from '../Ru
 import { Support } from '../WorkflowCenter';
 import { AgentPage, AgentsSection } from './AgentsSection';
 import { BlockRow, FieldRow, PrefFolder, PrefNumber, PrefSwitch, SavedNote, SettingsCard, SwitchRow, savePreferences, useSave, useSyncKey } from './SettingRows';
+
+/** Accounts (with its sign-in terminal, xterm) and Discord, each loaded when its section first opens, not with Settings. */
+const AccountsPanel = lazy(() => import('../AccountsPanel').then((module) => ({ default: module.AccountsPanel })));
+const DiscordCard = lazy(() => import('../DiscordSetup').then((module) => ({ default: module.DiscordCard })));
 
 /** A page moved here from Agent setup, as it was: its own heading names it inside the section (styles/settings.css). */
 function Embedded({ children, flat = false }: { children: ReactNode; flat?: boolean }) { return <div className={`tr-embed tr-wide${flat ? ' flat' : ''}`}>{children}</div>; }
@@ -39,7 +41,7 @@ function MemorySection({ page, asked }: { page: string | null; asked: boolean })
   const kept = useRulesDraft((state) => state.text !== null); const advanced = useAdvanced() || asked || kept;
   if (page === 'notes') return <><nav className="tr-crumb" aria-label="Where you are"><button type="button" onClick={() => openSettings('memory')}><ArrowLeft aria-hidden="true" />Memory and rules</button><ChevronRight aria-hidden="true" /><span aria-current="page">Shared memory notes</span></nav><Embedded><MemoryPanel /></Embedded></>;
   return <>
-    <SettingsCard title="Shared memory" icon={BookOpen} caption="Decisions, checks and remaining work, carried between Claude Code and Codex channels.">
+    <SettingsCard title="Shared memory" icon={BookOpen} wide={advanced} caption="Decisions, checks and remaining work, carried between Claude Code and Codex channels.">
       <PrefSwitch field="automaticMemory" label="Automatic shared memory for every project" hint="Agents get recent handoff notes and save a summary." applies="New channels use this." help="Each Claude Code and Codex channel started here gets the project's recent handoff notes and the memory tools, and a summary note is saved when it ends. Project files are not changed." />
       <BlockRow label="Shared memory notes" hint="Pinned decisions, open items and handoffs, the project key, Google Drive sync, and memory for CLIs run outside Trace." help="The notes are what agents wrote, not settings: they open as their own page, as Needs you opens them.">
         <div className="ui-actions"><button type="button" className="button secondary" onClick={() => openSettings('memory', 'notes')}>Open shared memory notes<ChevronRight aria-hidden="true" /></button></div>
@@ -73,7 +75,7 @@ function DevicesSection() {
     <PhoneAccessCard /><OtherComputersCard />
     <SettingsCard title="Google Drive folder" icon={Cloud} caption="Settings, rules, templates, custom agents and usage follow you through this folder. Running channels and recorded output stay on each computer.">
       <PrefFolder field="driveDirectory" label="Local Drive folder" hint="Trace mirrors handoff notes into a subfolder; Drive for desktop uploads them." placeholder={MAC ? '/Users/you/Library/CloudStorage/GoogleDrive-you/My Drive/Coding Hub' : 'G:\\My Drive\\Coding Hub'} />
-      <PrefSwitch field="syncDevices" on={(value) => Boolean(value)} disabled={!driveDirectory && !syncing} label="Sync settings, rules, templates and usage between computers" hint={driveDirectory ? 'Uses this Drive folder. Turn it on with the same folder on each computer.' : 'Choose the Local Drive folder above first.'} />
+      <PrefSwitch field="syncDevices" on={(value) => Boolean(value)} disabled={!driveDirectory && !syncing} label="Sync settings, rules, templates and usage between computers" hint={driveDirectory ? 'Uses this Drive folder. Turn it on with the same folder on each computer.' : 'Choose a Local Drive folder first.'} />
       {advanced && <FieldRow advanced label="Drive folder ID" hint="For reference only." wide mono value={folderId} commit={(text) => /^[A-Za-z0-9_-]{1,200}$/.test(text.trim()) ? { value: text.trim() } : { error: 'Use the ID in the folder’s Drive address: letters, digits, - and _.' }} onSave={(next) => savePreferences({ folderId: next as string }, 'Drive folder ID', String(next) || 'None')} />}
     </SettingsCard>
     {/* Its state, the other computers and any conflict, once sync is on: the switch is in the Google Drive folder card. */}
@@ -183,7 +185,7 @@ function DataSection() { const runtime = useRuntimeBackup(); return <><LocalBack
 export function SectionContent({ section, page, asked = null }: { section: SettingsSectionId; page: string | null; asked?: 'rules' | 'connectors' | null }) {
   const advanced = useAdvanced();
   if (section === 'agents') return page?.startsWith('agent:') ? <AgentPage id={page.slice(6)} /> : <AgentsSection />;
-  if (section === 'accounts') return <Embedded flat><AccountsPanel /></Embedded>;
+  if (section === 'accounts') return <Embedded flat><Suspense fallback={<p className="ui-hint" role="status">Loading accounts…</p>}><AccountsPanel /></Suspense></Embedded>;
   if (section === 'memory') return <MemorySection page={page} asked={asked === 'rules'} />;
   // What each agent loads, as one grid (docs/design/proposals-tools-2026-12, option B). Trace's own plugins, event hooks
   // and VS Code are add-ons for Trace, not something the agents load: they are in Extend Trace (owner, 2026-12-12).
@@ -193,7 +195,7 @@ export function SectionContent({ section, page, asked = null }: { section: Setti
   if (section === 'devices') return <DevicesSection />;
   if (section === 'alerts') return <AlertsSection />;
   // Bots' Discord (docs/bots.md, section 18): one wide card, its steps then where it stands.
-  if (section === 'discord') return <div className="tr-wide"><DiscordCard /></div>;
+  if (section === 'discord') return <div className="tr-wide"><Suspense fallback={<p className="ui-hint" role="status">Loading Discord…</p>}><DiscordCard /></Suspense></div>;
   if (section === 'appearance') return <AppearanceSection />;
   if (section === 'starting') return <StartingSection />;
   if (section === 'about') return <AboutSection />;

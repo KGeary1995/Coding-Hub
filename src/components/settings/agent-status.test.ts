@@ -7,7 +7,7 @@ const connection = (extra: Partial<AccountConnection>) => ({ provider: 'gemini',
 describe('one word for a CLI’s state across Settings', () => {
   it('says Checking, Not installed, Signed in, Sign-in needed or Status unknown, and nothing else', () => {
     expect(accountWord(undefined)).toEqual({ word: 'Checking', tone: 'neutral' });
-    expect(accountWord(connection({ installed: false, state: 'not-authenticated' }))).toEqual({ word: 'Not installed', tone: 'warning' });
+    expect(accountWord(connection({ installed: false, state: 'not-authenticated' }))).toEqual({ word: 'Not installed', tone: 'neutral' });
     expect(accountWord(connection({}))).toEqual({ word: 'Signed in', tone: 'success' });
     expect(accountWord(connection({ state: 'not-authenticated' }))).toEqual({ word: 'Sign-in needed', tone: 'warning' });
     expect(accountWord(connection({ state: 'unknown' as AccountConnection['state'] }))).toEqual({ word: 'Status unknown', tone: 'neutral' });
