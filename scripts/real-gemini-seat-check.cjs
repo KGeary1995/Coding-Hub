@@ -46,7 +46,7 @@ const thread = (page) => page.locator('.chat-view.at-table .chat-thread').last()
       await panel.getByLabel('Rounds', { exact: true }).selectOption('1'); await shot(page, '01-setup');
     });
     const box = page.getByRole('textbox', { name: 'Message to the Round Table' }); await box.waitFor({ timeout: 240000 });
-    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('drives'), null, { timeout: 240000 });
+    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('edits files'), null, { timeout: 240000 });
     note('table-open', { bar: (await page.locator('.table-bar').innerText()).replace(/\s+/g, ' ') });
     if (process.argv.includes('--full')) {
       // Full access, set on the open table: it must reach the Gemini CLI seat, whose commands then run without an approval card. Nothing here clicks Allow.

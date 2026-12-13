@@ -50,7 +50,7 @@ async function until(page, bar, test, minutes, label) {
       await panel.getByLabel('Rounds', { exact: true }).selectOption('1'); await shot(page, '01-setup');
     });
     const box = page.getByRole('textbox', { name: 'Message to the Round Table' }); await box.waitFor({ timeout: 240000 });
-    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('drives'), null, { timeout: 240000 });
+    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('edits files'), null, { timeout: 240000 });
     note('discussion-open', { bar: await page.locator('.table-bar').innerText() });
     await box.fill('Do not change any file. In one sentence each: what is this project about, going by README.md? Remember the code word HERON for later.'); await box.press('Enter');
     await page.waitForTimeout(8000);
@@ -68,7 +68,7 @@ async function until(page, bar, test, minutes, label) {
     const closed = await edit.waitFor({ state: 'detached', timeout: 240000 }).then(() => true, () => false);
     note('model-change-applied', { closed, error: closed ? null : await edit.locator('[role=alert]').allInnerTexts().catch(() => []) });
     if (!closed) await edit.getByRole('button', { name: 'Cancel', exact: true }).click().catch(() => {});
-    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('drives') && document.querySelector('.table-bar select'), null, { timeout: 240000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('edits files') && document.querySelector('.table-bar select'), null, { timeout: 240000 }).catch(() => {});
     await page.waitForTimeout(4000); note('after-model-change', { bar: await page.locator('.table-bar').innerText().catch(() => 'no bar'), tiles: await page.locator('.session-tile').count() });
     await box.fill('Do not change any file. Each of you: which code word did I ask you to remember? Answer in three words at most.'); await box.press('Enter');
     await page.waitForTimeout(8000);

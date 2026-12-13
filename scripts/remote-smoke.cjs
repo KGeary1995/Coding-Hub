@@ -344,7 +344,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     // A Round Table from the phone: Codex joins this chat as a chat channel in the same folder, started, and seated.
     // On the phone the Round Table is under the message box's + (2026-12 critique: three icons squeezed the box).
     await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Round Table: add Codex', exact: true }).click();
-    await phone.locator('.phone-chat .table-bar').filter({ hasText: 'Claude Code drives' }).waitFor({ timeout: 90000 });
+    await phone.locator('.phone-chat .table-bar').filter({ hasText: 'Claude Code edits files' }).waitFor({ timeout: 90000 });
     await phone.locator('#channel-list, .phone-chat').first().waitFor();
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-table.png') });
     await stopFromPhone('CH3');
