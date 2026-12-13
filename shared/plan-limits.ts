@@ -39,10 +39,13 @@ export interface PlanLimits {
 /** Parses Claude Code's `/usage` text ("Current session: 5% used · resets Oct 25 at 11:59pm (America/Los_Angeles)"). */
 export function parseClaudeUsage(text: string): LimitWindow[] {
   const windows: LimitWindow[] = [];
-  // An indented line, and a share under one percent ("<1% used", read as 1), are read too.
-  for (const match of text.matchAll(/^[ \t]*Current (session|week)( \(([^)]+)\))?:\s*<?\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets ([^\n(]+?)(?:\s*\([^)]*\))?)?\s*$/gm)) {
+  // An indented line, and a share under one percent ("<1% used", read as 1), are read too. Other "·" parts are skipped:
+  // a later Claude Code (seen 2026-12-13) prints "· day 2 of 7 ·" before the reset, and that line was dropped whole, so the
+  // bar showed the Fable week instead of the week for all models.
+  for (const match of text.matchAll(/^[ \t]*Current (session|week)( \(([^)]+)\))?:\s*<?\s*(\d+(?:\.\d+)?)% used([^\n]*)$/gm)) {
     const scope = match[3]; const label = match[1] === 'session' ? 'Session' : !scope || /^all models$/i.test(scope) ? 'Week' : `Week (${scope})`;
-    windows.push({ label, usedPercent: Number(match[4]), resets: match[5]?.trim() || null });
+    const resets = /·\s*resets ([^·\n(]+?)(?:\s*\([^)]*\))?\s*(?:·|$)/.exec(match[5])?.[1]?.trim() || null;
+    windows.push({ label, usedPercent: Number(match[4]), resets });
   }
   return windows;
 }
