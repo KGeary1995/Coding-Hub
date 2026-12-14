@@ -89,7 +89,7 @@ const healthy = () => fetch(`http://127.0.0.1:${PORT}/health`).then((response) =
       await until(async () => (await canvas.evaluate((element) => element.width)) === size[0], 'all displays again');
     } else console.log('one display here: the display choice is not checked');
     // Back to the channels: the service lets go of the viewer.
-    await page.getByRole('button', { name: 'Channels', exact: true }).click();
+    await page.getByRole('button', { name: 'Screen', exact: true, pressed: true }).click();
     await until(async () => (await fs.readFile(log, 'utf8')).includes('close'), 'the viewer to leave');
     // An error nothing caught, five times: each time the service starts itself again (it has run longer than the test's
     // 1 s), and answers again within 15 s. The relaunched one must get past the single-instance lock the old one held.
@@ -108,7 +108,7 @@ const healthy = () => fetch(`http://127.0.0.1:${PORT}/health`).then((response) =
     await new Promise((resolve) => setTimeout(resolve, 4000)); assert.ok(await healthy(), 'The service stays for starting Trace');
     await page.getByRole('button', { name: 'Screen', exact: true }).click();
     await panel.getByText(/Screen sharing is off on Test-PC/).first().waitFor();
-    await page.getByRole('button', { name: 'Channels', exact: true }).click();
+    await page.getByRole('button', { name: 'Screen', exact: true, pressed: true }).click();
     await fs.writeFile(path.join(serviceRoot, 'trace-start.json'), JSON.stringify({ enabled: false }));
     await until(async () => !(await healthy()), 'the service to quit', 100);
     console.log('screen service smoke passed');

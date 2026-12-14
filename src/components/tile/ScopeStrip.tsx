@@ -8,6 +8,16 @@ import { Coins, Gauge } from 'lucide-react';
 import { LevelMeter } from '../LevelMeter';
 
 const EMPTY: readonly number[] = Array(ACTIVITY_WINDOW).fill(0);
+/** Seconds with no output after which a trace is drawn faint: what it shows is past, and the channel is quiet now. */
+export const RESTING_SECONDS = 15;
+/**
+ * A trace's look: 'quiet' (no output in its two minutes: not drawn), 'resting' (output earlier, none in the last
+ * RESTING_SECONDS: drawn faint, so an old burst is not read as work now; audit 1.72, F17) or 'live'.
+ */
+export function traceState(samples: readonly number[]): 'quiet' | 'resting' | 'live' {
+  if (!samples.some((sample) => sample > 0)) return 'quiet';
+  return samples.slice(-RESTING_SECONDS).some((sample) => sample > 0) ? 'live' : 'resting';
+}
 
 /**
  * The channel's footer: at the left its context (or the channel's budget) as a level meter with its share, which turn
@@ -30,6 +40,7 @@ export function ScopeStrip({ sessionId, state, engine, limit, limitLabel, limitN
   const rate = samples.at(-1) ?? 0;
   const percent = limit === null ? 0 : limit * 100;
   const head = place === 'head';
+  const trace = traceState(samples);
   return <div className={`tr-scope tr-tile-foot state-${state} ${head ? 'in-head' : 'in-foot'}`}>
     {engine !== 'shell' && <>
       {/* With a share to show, the meter carries the name ("Context 13%") and the label is for the eye only; without one
@@ -40,7 +51,7 @@ export function ScopeStrip({ sessionId, state, engine, limit, limitLabel, limitN
         : contextUsed ? <span className="tr-foot-item" title={`${contextUsed.toLocaleString()} tokens in context. Claude Code does not report its context window, so Trace shows no share of it.`}><Gauge size={12} aria-hidden="true" /><b className="tr-foot-value amount">{compact(contextUsed)}</b><span className="tr-foot-ctx"> in context</span></span> : null}
       <span className="tr-foot-item" title={tokensTitle}><Coins size={12} aria-hidden="true" /><b className="tr-foot-value">{tokens === null ? '—' : compact(tokens ?? 0)}</b> {head ? 'today' : <><span className="tr-foot-long">tokens </span>today</>}</span>
     </>}
-    {!chat && <><svg className={`tr-scope-plot ${samples.some((sample) => sample > 0) ? '' : 'quiet'}`} viewBox={`0 0 ${TRACE_WIDTH} ${TRACE_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={`Terminal output over the last two minutes${rate ? `, ${compact(rate)} characters in the last second` : ', quiet'}`}>
+    {!chat && <><svg className={`tr-scope-plot ${trace === 'live' ? '' : trace}`} viewBox={`0 0 ${TRACE_WIDTH} ${TRACE_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={`Terminal output over the last two minutes${rate ? `, ${compact(rate)} characters in the last second` : trace === 'resting' ? `, none in the last ${RESTING_SECONDS} seconds` : ', quiet'}`}>
       <path className="tr-scope-trace" d={tracePath(samples)} />
     </svg>
     {!head && <span className="tr-scope-rate" title="Terminal output, characters per second">{compact(rate)} chars/s</span>}</>}

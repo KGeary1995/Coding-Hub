@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { Bot as BotIcon, FolderOpen, History, MessageSquare, MessagesSquare, Pause, Play, Plug, Plus, Settings2, Sparkles, Trash2, X } from 'lucide-react';
 import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
@@ -44,8 +44,10 @@ export function triggerWords(routine: Pick<Routine, 'trigger'>, local?: string):
   const trigger = routine.trigger;
   if (trigger.kind === 'schedule') return `${describeCron(trigger.cron)}${trigger.timezone === local ? '' : ` (${zoneCity(trigger.timezone)} time)`}`;
   if (trigger.kind === 'github') return `GitHub ${trigger.repos.join(', ')}: ${trigger.events.map((event) => GITHUB_EVENT_NAMES[event].toLowerCase()).join('; ')}`;
-  return 'Signed webhook';
+  return WEBHOOK_WORDS;
 }
+/** A webhook routine in words: what starts it first, the technical name after. */
+export const WEBHOOK_WORDS = 'When another program asks (webhook)';
 /** The bot's picture: its image, or its initial on its colour. */
 export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'avatar'>; size?: number }) {
   const style = { width: size, height: size };
@@ -58,14 +60,16 @@ export function BotAvatar({ bot, size = 36 }: { bot: Pick<BotView, 'name' | 'ava
  * it saves); closing gives focus back to the button that opened it.
  */
 export function BotSheet({ onClose, busy = false, children }: { onClose: () => void; busy?: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null); const gone = useRef(false);
+  const ref = useRef<HTMLDialogElement>(null); const gone = useRef(false); const title = useId();
   useEffect(() => {
     const dialog = ref.current; if (!dialog) return; const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!dialog.open) dialog.showModal(); dialog.querySelector<HTMLElement>('.bot-sheet-head h2')?.focus();
     return () => { gone.current = true; if (dialog.open) dialog.close(); if (opener?.isConnected) opener.focus(); };
   }, []);
-  return <dialog ref={ref} className="bot-sheet" onCancel={(event) => cancelSheet(event, busy, onClose)} onClose={() => closedSheet(gone.current, onClose)}>{children}</dialog>;
+  return <dialog ref={ref} className="bot-sheet" aria-labelledby={title} onCancel={(event) => cancelSheet(event, busy, onClose)} onClose={() => closedSheet(gone.current, onClose)}><SheetTitle.Provider value={title}>{children}</SheetTitle.Provider></dialog>;
 }
+/** The id of the open sheet's heading, which names its dialog (a screen reader says "Settings · Ops, dialog"). */
+const SheetTitle = createContext<string | undefined>(undefined);
 /** Escape on a sheet: it stays while it is busy (saving, creating a bot), so what is under way is not hidden. */
 export function cancelSheet(event: { preventDefault: () => void }, busy: boolean, onClose: () => void) { event.preventDefault(); if (!busy) onClose(); }
 /**
@@ -84,7 +88,8 @@ export const besideWarning = (warning: string, message: string) => [warning, mes
 export const useLostBotWarning = create<{ text: string | null }>(() => ({ text: null }));
 /** A sheet's heading: the bot's picture when it is about one bot, the title ("Morning check · Ops"), and Close. */
 export function SheetHead({ title, bot, onClose }: { title: string; bot?: Pick<BotView, 'name' | 'avatar'>; onClose?: () => void }) {
-  return <header className="bot-sheet-head">{bot && <BotAvatar bot={bot} size={28} />}<h2 tabIndex={-1} autoFocus>{title}</h2>
+  const id = useContext(SheetTitle);
+  return <header className="bot-sheet-head">{bot && <BotAvatar bot={bot} size={28} />}<h2 id={id} tabIndex={-1} autoFocus>{title}</h2>
     {onClose && <button type="button" className="icon-button" aria-label="Close" onClick={onClose}><X size={16} aria-hidden="true" /></button>}</header>;
 }
 /** A part of a long form: a heading and its fields. `more` folds it (closed unless `open`), with a word on where it stands. */
@@ -206,23 +211,30 @@ export function BotsPanel() {
   const settings = (view: BotView) => { setError(''); setRemoving(false); setBot(botForm(view)); void openLearned(view.id); };
   const local = localZone(); const sheet = Boolean(bot || routine || runs || wizard || offer);
   const newBot = () => { setError(''); setWizard(true); };
+  const editRoutine = (view: BotView, item: Routine) => { setError(''); setRoutine({ botId: view.id, form: routineForm(item, view.notify?.[item.id], view.webhooks?.[item.id]), engine: view.engine.engine }); };
+  const newRoutine = (view: BotView) => { setError(''); setRoutine({ botId: view.id, form: { ...NEW_ROUTINE(), target: routineTargets(view.engine.engine)[0] }, engine: view.engine.engine }); };
+  // N opens New bot (newBotKey): the page's one action, by key as well (the 1.72 audit).
+  useEffect(() => { const key = (event: KeyboardEvent) => { if (!newBotKey(event, event.target as HTMLElement | null, Boolean(document.querySelector(BOT_KEY_OVERLAYS)))) return; event.preventDefault(); setError(''); setWizard(true); }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
+  // The roster is drawn again only when what it shows changes: not with each key typed in a sheet's form (the 1.72 audit).
+  const roster = useMemo(() => <BotsRoster data={data} agents={agents} busy={busy} local={local} removingRoutine={removingRoutine} started={started} act={act} open={open} settings={settings} history={(view) => void history(view)} runNow={(botId, routineId) => void runNow(botId, routineId)}
+    review={review} editRoutine={editRoutine} newRoutine={newRoutine} setSecret={setSecret} setRemovingRoutine={setRemovingRoutine} />, [data, agents, busy, local, removingRoutine, started]);
 
   return <section className="ui-page wide bots-panel">
-    <header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><BotIcon /></span><div><h1>Bots</h1><p>Named bots with their own chat, and routines they run on a schedule, on GitHub events or on a signed webhook.</p></div>
+    <header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><BotIcon /></span><div><h1>Bots</h1><p>Named bots with their own chat, and routines they run on a schedule, on GitHub events or when another program asks.</p></div>
       <div className="ui-page-actions">
         {/* Discord (docs/bots.md, section 18): connect it from here; once connected, where it stands opens Settings → Discord. */}
         {data.discord && (data.discord.state === 'off' ? <button type="button" className="button secondary" onClick={() => openSettings('discord')}><MessagesSquare aria-hidden="true" />Connect Discord</button>
           : <button type="button" className="quiet-button" onClick={() => openSettings('discord')}><MessagesSquare aria-hidden="true" />Discord: {data.discord.state === 'connected' && data.discord.server ? data.discord.server : DISCORD_STATE[data.discord.state][0]}</button>)}
         <button type="button" className="button secondary" disabled={busy} onClick={() => void act({ action: 'bot-pause-all', paused: !data.pausedAll })}>{data.pausedAll ? <><Play aria-hidden="true" />Resume all</> : <><Pause aria-hidden="true" />Pause all</>}</button>
         {/* With no bots, the empty card below holds New bot: a page shows its action once (Midnight, section 6). */}
-        {data.bots.length > 0 && <button type="button" className="button primary" onClick={newBot}><Plus aria-hidden="true" />New bot</button>}
+        {data.bots.length > 0 && <button type="button" className="button primary" aria-keyshortcuts="N" title="New bot (N)" onClick={newBot}><Plus aria-hidden="true" />New bot</button>}
       </div></header>
     <HowThisWorks><ul className="bot-how">
       <li>Each bot has one chat that stays: it opens as a channel, and its routines write into it, or run on their own and report there.</li>
       <li>Routines never write into the chat while you are typing in it, and run with no more permission than the bot’s routine level, Ask unless you change it.</li>
       <li>{data.runnerRoutines ? 'While Trace is closed, the background runner keeps scheduled routines of Claude Code and Codex bots going on their own.' : 'Turn on Keep channels running after Trace quits (Settings) to keep scheduled routines going while Trace is closed.'} A scheduled time missed while Trace was closed runs once when Trace opens, however late; several missed times run once. Times that pass while a routine or bot is paused are not made up.</li>
     </ul></HowThisWorks>
-    {data.pausedAll && <p className="ui-banner warning" role="status">Every bot is paused. Nothing runs until you resume them.</p>}
+    {data.pausedAll && <p className="ui-banner warning" role="status">Every bot is paused. Nothing runs, Run now included, until you press Resume all.</p>}
     {error && !sheet && <p key={error} className="error-message" role="alert" ref={reveal}>{error}</p>}
     {secret && <div key={secret.secret} className="ui-card bot-secret" role="status" ref={reveal}><h2>The webhook’s secret</h2><p>Shown once. Copy it now: Trace keeps it, but never shows it again (make a new one to change it).</p>
       <code className="bot-secret-value">{secret.secret}</code>
@@ -252,15 +264,40 @@ export function BotsPanel() {
       onRunAgain={(routineId) => void runNow(runs.bot.id, routineId).then((done) => { if (done) void history(runs.bot); })} onOpenChat={() => open(runs.bot)} /></BotSheet>}
     {!data.bots.length && <div className="ui-card bot-empty"><div className="ui-empty"><BotIcon aria-hidden="true" /><strong>No bots yet</strong>
       <p>A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning.</p>
-      <button type="button" className="button primary" onClick={newBot}><Plus aria-hidden="true" />New bot</button></div></div>}
-    <div className="bots-roster">{data.bots.map((view) => <article key={view.id} className={`ui-card bot-card ${engineTone(view.engine)} ${view.state}`} aria-label={view.name}>
-      <div className="bot-card-head"><BotAvatar bot={view} /><div className="bot-card-name"><strong>{view.name}</strong>{view.title && <small>{view.title}</small>}
+      <button type="button" className="button primary" aria-keyshortcuts="N" title="New bot (N)" onClick={newBot}><Plus aria-hidden="true" />New bot</button></div></div>}
+    {roster}
+  </section>;
+}
+
+/** Why Run now, Run again and Save and run now are off while every bot is paused: said beside them, not only in a tooltip. */
+export const PAUSED_ALL_RUN = 'Every bot is paused, so nothing runs now. Resume all on the Bots page to run it.';
+/** On a paused bot's card: what Pause holds and what it does not (Run now is a person's choice, so it still runs one: service.ts). */
+export const PAUSED_NOTE = 'Paused: its routines do not run on their own. Run now still runs one.';
+/**
+ * What N waits for while any is open: a sheet or dialog (the Needs you list is one, `role="dialog"`), a list of choices or a
+ * menu. Only a dialog element was checked, so N opened New bot behind the Needs you list or a listbox (1.72 review).
+ */
+export const BOT_KEY_OVERLAYS = 'dialog[open], [role="dialog"], [role="listbox"], [role="menu"], .needs-you-list';
+/** The roster's own key: N opens New bot, from anywhere on the Bots page but a field, a terminal, or while an overlay is open (BOT_KEY_OVERLAYS). */
+export function newBotKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'defaultPrevented'>, target: { closest?: (selector: string) => unknown } | null, overlayOpen: boolean): boolean {
+  if (event.key.toLowerCase() !== 'n' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.defaultPrevented || overlayOpen) return false;
+  return !target?.closest?.('input, textarea, select, [contenteditable="true"], .xterm, [role="menu"], dialog');
+}
+/** Tokens as people read them: 21,400, not 21400. */
+export const tokenWords = (count: number) => `${count.toLocaleString('en')} tokens`;
+
+export function BotsRoster({ data, agents, busy, local, removingRoutine, started, act, open, settings, history, runNow, review, editRoutine, newRoutine, setSecret, setRemovingRoutine }: { data: BotData; agents: ReturnType<typeof useAgentStore.getState>['agents']; busy: boolean; local: string; removingRoutine: string | null; started: { routineId: string; text: string } | null;
+  act: (request: Parameters<typeof workbench>[0], after?: (value: BotData & Partial<BotSaved>) => void) => Promise<boolean>; open: (view: BotView) => void; settings: (view: BotView) => void; history: (view: BotView) => void; runNow: (botId: string, routineId: string) => void;
+  review: (view: Pick<BotView, 'id' | 'name'>, routineId: string, routine: string, skill: BotSkill) => void; editRoutine: (view: BotView, item: Routine) => void; newRoutine: (view: BotView) => void; setSecret: (secret: BotSaved['secret']) => void; setRemovingRoutine: (id: string | null) => void }) {
+    return <div className="bots-roster">{data.bots.map((view) => <article key={view.id} className={`ui-card bot-card ${engineTone(view.engine)} ${view.state}`} aria-label={view.name}>
+      <div className="bot-card-head"><BotAvatar bot={view} /><div className="bot-card-name"><h2 title={view.name}>{view.name}</h2>{view.title && <small title={view.title}>{view.title}</small>}
         <small><span className="bot-engine">{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}</span>{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
         <span className={`ui-badge ${stateTone(view)}`}>{STATE[view.state]}</span></div>
       <p className="ui-hint">{view.lastRun ? `Last run ${when(view.lastRun.endedAt ?? view.lastRun.at)}: ${RESULT[view.lastRun.result]}.` : 'No runs yet.'} {view.nextAt ? `Next: ${when(view.nextAt)}.` : ''}</p>
       {view.discord?.on && <p className="ui-hint">Posts to Discord{view.discord.channel ? ` in #${view.discord.channel}` : ', once its channel is made'}{view.discord.talk && view.engine.engine === 'claude' && view.discord.channel ? '; you can write to it there' : ''}.</p>}
       {view.discord?.note && <p className="error-message bot-routine-note" role="status">{view.discord.note}</p>}
       {view.handoff && view.handoff.acceptsFrom.length > 0 && <p className="ui-hint">Takes jobs from {view.handoff.acceptsFrom.map((id) => data.bots.find((item) => item.id === id)?.name).filter(Boolean).join(', ')}{view.handoff.paused ? ' (paused)' : ''}.</p>}
+      {view.paused && !data.pausedAll && <p className="ui-hint">{PAUSED_NOTE}</p>}
       <BotLearningNote view={view} onOpen={() => settings(view)} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
       <div className="bot-card-actions">
         {botHasChat(view.engine.engine) && <button type="button" className="button secondary small" onClick={() => open(view)}><MessageSquare aria-hidden="true" />Open chat</button>}
@@ -269,22 +306,21 @@ export function BotsPanel() {
         <button type="button" className="quiet-button small" onClick={() => void history(view)}><History aria-hidden="true" />Runs</button>
       </div>
       {!view.routines.length && <p className="ui-hint">No routines yet. A routine runs it on a schedule or when something happens on GitHub.</p>}
-      <ul className="ui-list bot-routines">{view.routines.map((item) => <li key={item.id} className="ui-row">
+      {view.routines.length > 0 && <ul className="ui-list bot-routines">{view.routines.map((item) => <li key={item.id} className="ui-row">
         <span className="ui-row-main"><strong>{item.name}</strong><small>{triggerWords(item, local)} · {WHERE_SHORT[routineTargets(view.engine.engine).includes(item.target) ? item.target : routineTargets(view.engine.engine)[0]]}{item.paused ? ' · paused' : ''}{item.pausedUntil && Date.parse(item.pausedUntil) > Date.now() ? ` · rate limited until ${when(item.pausedUntil)}` : ''}</small>
           {view.routineNext[item.id] && <small>Next: {when(view.routineNext[item.id]!)}</small>}
           {view.runnerProblem?.[item.id] && <small className="error-message">Won’t run while Trace is closed: {view.runnerProblem[item.id]}</small>}</span>
         {removingRoutine === item.id ? <ConfirmStep question={`Delete routine ${item.name}? Its past runs stay in Runs.`} action="Delete routine" busy={busy} onCancel={() => setRemovingRoutine(null)} onConfirm={() => { setRemovingRoutine(null); void act({ action: 'bot-routine-delete', botId: view.id, routineId: item.id }); }} />
           : <span className="scheduled-job-actions">
-            <button type="button" className="button secondary small" disabled={busy || data.pausedAll} title={data.pausedAll ? 'Every bot is paused: resume them to run' : undefined} onClick={() => void runNow(view.id, item.id)}><Play aria-hidden="true" />Run now</button>
-            <button type="button" className="quiet-button small" onClick={() => { setError(''); setRoutine({ botId: view.id, form: routineForm(item, view.notify?.[item.id], view.webhooks?.[item.id]), engine: view.engine.engine }); }}>Edit</button>
-            {item.trigger.kind === 'webhook' && <button type="button" className="quiet-button small" disabled={busy} onClick={() => void act({ action: 'bot-routine-secret', botId: view.id, routineId: item.id }, (value) => { if (value.secret) setSecret(value.secret); })}>New secret</button>}
+            <button type="button" className="button secondary small" aria-label={`Run now, ${item.name}`} disabled={busy || data.pausedAll} title={data.pausedAll ? 'Every bot is paused: resume them to run' : undefined} onClick={() => void runNow(view.id, item.id)}><Play aria-hidden="true" />Run now</button>
+            <button type="button" className="quiet-button small" aria-label={`Edit ${item.name}`} onClick={() => editRoutine(view, item)}>Edit</button>
+            {item.trigger.kind === 'webhook' && <button type="button" className="quiet-button small" aria-label={`New secret for ${item.name}`} disabled={busy} onClick={() => void act({ action: 'bot-routine-secret', botId: view.id, routineId: item.id }, (value) => { if (value.secret) setSecret(value.secret); })}>New secret</button>}
             <button type="button" className="icon-button" aria-label={`Delete routine ${item.name}`} disabled={busy} onClick={() => setRemovingRoutine(item.id)}><Trash2 size={14} aria-hidden="true" /></button>
           </span>}
         {started?.routineId === item.id && <small className="ui-hint bot-routine-note" role="status">{started.text} <button type="button" className="quiet-button small" onClick={() => void history(view)}>Runs</button></small>}
-        {view.secretLost?.includes(item.id) && <small className="error-message bot-routine-note" role="status">This web request’s secret can’t be read on this computer: make a new secret.</small>}</li>)}</ul>
-      <button type="button" className="quiet-button small" onClick={() => { setError(''); setRoutine({ botId: view.id, form: { ...NEW_ROUTINE(), target: routineTargets(view.engine.engine)[0] }, engine: view.engine.engine }); }}><Plus aria-hidden="true" />Add routine</button>
-    </article>)}</div>
-  </section>;
+        {view.secretLost?.includes(item.id) && <small className="error-message bot-routine-note" role="status">This web request’s secret can’t be read on this computer: make a new secret.</small>}</li>)}</ul>}
+      <button type="button" className="quiet-button small" onClick={() => newRoutine(view)}><Plus aria-hidden="true" />Add routine</button>
+    </article>)}</div>;
 }
 
 /**
@@ -300,7 +336,7 @@ export function RunsList({ bot, runs, busy, pausedAll, error, onClose, onRunAgai
       {bot.routines.length > 1 && <label className="ui-field bot-runs-filter">Show<select aria-label="Runs of routine" value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Every routine</option>{bot.routines.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
       {!shown.length ? <p className="ui-hint">No runs yet.</p> : <ul className="ui-list bot-runs">{shown.map((run) => { const again = ['failed', 'limited', 'missed'].includes(run.result); const routine = bot.routines.some((item) => item.id === run.routineId); return <li key={run.id} className="ui-row"><span className="ui-row-main">
         <strong className="bot-run-title">{name(run)} <span className={`ui-badge ${RESULT_TONE[run.result]}`}>{RESULT[run.result]}</span></strong>
-        <small>{when(run.startedAt ?? run.at)} · {run.trigger}{run.where ? ` · ${run.where === 'runner' ? 'in the background runner' : WHERE_SHORT[run.where]}` : ''}{run.usage ? ` · ${run.usage.input + run.usage.output} tokens${run.usage.costUsd !== undefined ? `, $${run.usage.costUsd.toFixed(3)}` : ''}` : ''}</small>
+        <small>{when(run.startedAt ?? run.at)} · {run.trigger}{run.where ? ` · ${run.where === 'runner' ? 'in the background runner' : WHERE_SHORT[run.where]}` : ''}{run.usage ? ` · ${tokenWords(run.usage.input + run.usage.output)}${run.usage.costUsd !== undefined ? `, $${run.usage.costUsd.toFixed(3)}` : ''}` : ''}</small>
         {run.note && <small className={run.result === 'failed' || run.result === 'limited' ? 'error-message' : 'ui-hint'}>{run.note}</small>}
         {run.summary && <details><summary>Answer</summary><p className="bot-run-summary">{run.summary}</p></details>}
         {again && (routine || botHasChat(bot.engine.engine)) && <span className="bot-pick-actions">
@@ -308,7 +344,9 @@ export function RunsList({ bot, runs, busy, pausedAll, error, onClose, onRunAgai
           {botHasChat(bot.engine.engine) && <button type="button" className="quiet-button small" onClick={onOpenChat}><MessageSquare aria-hidden="true" />Open chat</button>}</span>}
       </span></li>; })}</ul>}
     </div>
-    <footer className="bot-sheet-foot">{error && <p className="error-message" role="alert">{error}</p>}<div className="ui-actions"><button type="button" className="button secondary" onClick={onClose}>Close</button></div></footer>
+    <footer className="bot-sheet-foot">{error && <p className="error-message" role="alert">{error}</p>}
+      {pausedAll && shown.some((run) => ['failed', 'limited', 'missed'].includes(run.result)) && <small className="ui-hint" role="status">{PAUSED_ALL_RUN}</small>}
+      <div className="ui-actions"><button type="button" className="button secondary" onClick={onClose}>Close</button></div></footer>
   </section>;
 }
 
@@ -359,6 +397,8 @@ export function SkillOfferEditor({ name, routine, skill, setSkill, busy, error, 
   </form>;
 }
 
+/** A bot's skills and apps in a few words, beside their folded part: "2 skills, 1 app", or "None". */
+export const listWords = (skills: number, apps: number) => [skills && `${skills} ${skills === 1 ? 'skill' : 'skills'}`, apps && `${apps} ${apps === 1 ? 'app' : 'apps'}`].filter(Boolean).join(', ') || 'None';
 /** Why a bot cannot be saved yet, in words beside its Save; empty when it can. */
 export const botProblem = (form: Pick<BotForm, 'name' | 'folder'>) => !form.name.trim() ? 'Give the bot a name.' : form.folder.kind === 'project' && !form.folder.directory.trim() ? 'Choose its project folder.' : '';
 /**
@@ -370,7 +410,7 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, onSav
   /** Its saved web address: a test request, and a new secret. */ onTest?: () => Promise<{ ok: boolean; text: string } | null>; onSecret?: () => void;
   /** Discord's state, the bot's channel and Trace's note, and Send a test (docs/bots.md, section 18); none: no Discord field (the wizard). */ discord?: { state?: DiscordView['state']; channel?: string | null; note?: string | null; test: () => Promise<{ ok: boolean; text: string } | null> };
   remove?: { asking: boolean; ask: () => void; keep: () => void; confirm: () => void }; children?: ReactNode }) {
-  const [problem, setProblem] = useState(''); const [picking, setPicking] = useState<'skill' | 'app' | null>(null);
+  const [problem, setProblem] = useState(''); const [picking, setPicking] = useState<'skill' | 'app' | null>(null); const file = useRef<HTMLInputElement>(null);
   // Skills and servers are listed for the bot's project too, and Codex lists its models there.
   const directory = form.folder.kind === 'project' && form.folder.directory.trim() || null;
   const picture = (file: File | undefined) => { if (!file) return; if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 96 * 1024) { setProblem('Use a PNG, JPEG or WebP picture of at most 96 KB.'); return; } setProblem(''); const reader = new FileReader(); reader.onload = () => setForm({ ...form, avatar: { kind: 'image', data: String(reader.result) } }); reader.readAsDataURL(file); };
@@ -387,7 +427,8 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, onSav
         </div>
         <fieldset className="bot-avatar-pick"><legend>Picture</legend><BotAvatar bot={form} />
           {BOT_COLORS.map((color) => <button key={color} type="button" className={`bot-color ${botTone(color)}`} aria-label={`Colour ${botColorName(color)}`} aria-pressed={form.avatar.kind === 'initial' && form.avatar.color === color} onClick={() => setForm({ ...form, avatar: { kind: 'initial', color } })} />)}
-          <label className="button secondary small">Picture…<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => picture(e.target.files?.[0])} /></label>{problem && <small className="error-message">{problem}</small>}</fieldset>
+          {/* A button that opens the file box: a label around a hidden input could not be reached with Tab (the 1.72 audit). */}
+          <button type="button" className="button secondary small" onClick={() => file.current?.click()}>Picture…</button><input ref={file} type="file" accept="image/png,image/jpeg,image/webp" hidden tabIndex={-1} onChange={(e) => { picture(e.target.files?.[0]); e.target.value = ''; }} />{problem && <small className="error-message">{problem}</small>}</fieldset>
       </Section>
       <Section title="Agent and folder">
         <div className="task-form-pair">
@@ -414,7 +455,8 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, onSav
         <label className="ui-field">Its role and rules<textarea aria-label="Bot instructions" rows={5} maxLength={20000} value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} placeholder="For example: Check the build every morning and tell me what broke." /></label>
         <label className="ui-field">What it knows about you (one per line)<textarea aria-label="Bot facts" rows={3} value={form.factsText} onChange={(e) => setForm({ ...form, factsText: e.target.value })} placeholder="For example: I work in London time." /></label>
       </Section>
-      <Section title="Skills and apps">
+      {/* A saved bot's skills and apps fold, saying how many: its settings form is a screen shorter (the 1.72 audit). */}
+      <Section title="Skills and apps" more={Boolean(form.id)} state={listWords(form.skills.length, form.apps.length)}>
         <fieldset className="bot-list-field"><legend>Skills</legend>{form.skills.map((skill, index) => <div key={index} className="bot-skill">
           <input aria-label="Skill name" required maxLength={80} value={skill.name} placeholder="Name" onChange={(e) => setForm({ ...form, skills: form.skills.map((item, at) => at === index ? { ...item, name: e.target.value } : item) })} />
           <input aria-label="Skill use" maxLength={500} value={skill.description} placeholder="When to use it" onChange={(e) => setForm({ ...form, skills: form.skills.map((item, at) => at === index ? { ...item, description: e.target.value } : item) })} />
@@ -446,7 +488,7 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, onSav
       {why && <small className="ui-hint" role="status">{why}</small>}
       <div className="ui-actions"><button className="button primary" disabled={busy || Boolean(why)}>{form.id ? 'Save' : 'Add bot'}</button><button type="button" className="quiet-button" onClick={onCancel}>Cancel</button>
         {remove && <span className="bot-sheet-delete">{remove.asking ? <ConfirmStep question="Delete this bot and its routines? Its chat channel and memory notes stay." action="Delete bot" busy={busy} onCancel={remove.keep} onConfirm={remove.confirm} />
-          : <button type="button" className="button danger small" aria-label={`Delete ${form.name}`} disabled={busy} onClick={remove.ask}><Trash2 aria-hidden="true" />Delete bot</button>}</span>}</div></footer>
+          : <button type="button" className="button danger small" aria-label={`Delete bot ${form.name}`} disabled={busy} onClick={remove.ask}><Trash2 aria-hidden="true" />Delete bot</button>}</span>}</div></footer>
   </form>;
 }
 
@@ -459,7 +501,8 @@ export function routineProblem(form: RoutineForm): string {
 }
 /**
  * A routine (a new one too), titled with its bot ("Morning check · Ops"): what it does, when, where it runs and what it
- * tells; a web address folds under More. Save, and Save and run now (off while every bot or the routine is paused).
+ * tells; a web address folds under More. Save, and Save and run now: a paused routine runs too (Run now is a person's
+ * choice, service.ts), off only while every bot is paused, and then the reason is said beside it.
  */
 export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave, onCancel, fallback, bot, canRun = true, onTest = () => Promise.resolve(null), onSecret = () => {} }: { form: RoutineForm; engine: BotEngine['engine']; hook?: BotData['webhook']; setForm: (form: RoutineForm) => void; busy: boolean; error?: string; onSave: (run?: boolean) => void; onCancel: () => void;
   /** Its bot, named in the title. */ bot?: Pick<BotView, 'name' | 'avatar'>; /** Run now is allowed (not while every bot is paused). */ canRun?: boolean;
@@ -469,6 +512,8 @@ export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave
   const pickKind = form.pick?.kind ?? 'cron'; const targets = routineTargets(engine);
   const setPick = (kind: string) => setForm(kind === 'cron' ? { ...form, pick: null, cron } : { ...form, pick: kind === 'minutes' ? { kind, every: 15 } : kind === 'hourly' ? { kind, minute: 0 } : kind === 'days' ? { kind, time: '08:00', days: [1, 3, 5] } : kind === 'monthly' ? { kind, day: 1, time: '08:00' } : { kind: kind as 'daily' | 'weekdays', time: '08:00' } });
   const why = routineProblem(form); const allowance = routineAllowance({ instruction: form.instruction, trigger: { kind: form.kind } });
+  // 418 time zones: worked out once per zone chosen, not with each key typed in the form.
+  const zoneList = useMemo(() => zoneChoices(zones, localZone(), form.timezone), [form.timezone]);
   const name = form.id ? form.name.trim() || 'Routine' : 'New routine'; const hookOn = Boolean(form.webhook);
   return <form className="bot-editor bot-sheet-form" onSubmit={(e) => { e.preventDefault(); onSave(); }} aria-label={form.id ? `Routine ${form.name}` : 'New routine'}>
     <SheetHead title={bot ? `${name} · ${bot.name}` : name} bot={bot} onClose={onCancel} />
@@ -480,18 +525,20 @@ export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave
           : <small className="ui-hint" role="status">Changed from its template: it no longer has the read-only commands it may run on its own (Cancel keeps them). Anything that needs your approval is declined.</small>)}
       </Section>
       <Section title="When">
-        <label className="ui-field">It runs<select aria-label="Routine trigger" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as RoutineForm['kind'] })}><option value="schedule">On a schedule</option><option value="github">On GitHub events</option><option value="webhook">On a signed webhook</option></select></label>
+        <label className="ui-field">It runs<select aria-label="Routine trigger" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as RoutineForm['kind'] })}><option value="schedule">On a schedule</option><option value="github">On GitHub events</option><option value="webhook">{WEBHOOK_WORDS}</option></select></label>
         {form.kind === 'schedule' && <div className="scheduled-job-when">
-          <label className="ui-field">Repeats<select aria-label="Routine schedule" value={pickKind} onChange={(e) => setPick(e.target.value)}><option value="minutes">Every few minutes</option><option value="hourly">Every hour</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="days">On chosen days</option><option value="monthly">Once a month</option><option value="cron">Custom (cron)</option></select></label>
+          <label className="ui-field">Repeats<select aria-label="Routine schedule" value={pickKind} onChange={(e) => setPick(e.target.value)}><option value="minutes">Every few minutes</option><option value="hourly">Every hour</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="days">On chosen days</option><option value="monthly">Once a month</option>{!form.pick && <option value="cron">Custom (cron)</option>}</select></label>
           {form.pick?.kind === 'minutes' && <label className="ui-field">Every<select aria-label="Routine minutes" value={form.pick.every} onChange={(e) => setForm({ ...form, pick: { kind: 'minutes', every: Number(e.target.value) as 5 | 10 | 15 | 30 } })}>{[5, 10, 15, 30].map((value) => <option key={value} value={value}>{value} minutes</option>)}</select></label>}
           {form.pick?.kind === 'hourly' && <label className="ui-field">At minute<input type="number" aria-label="Routine minute" min={0} max={59} value={form.pick.minute} onChange={(e) => setForm({ ...form, pick: { kind: 'hourly', minute: Math.max(0, Math.min(59, Number(e.target.value))) } })} /></label>}
           {form.pick?.kind === 'monthly' && <label className="ui-field">Day<input type="number" aria-label="Routine day" min={1} max={31} value={form.pick.day} onChange={(e) => setForm({ ...form, pick: { ...(form.pick as Extract<CronPick, { kind: 'monthly' }>), day: Math.max(1, Math.min(31, Number(e.target.value))) } })} /></label>}
           {form.pick && 'time' in form.pick && <label className="ui-field">At<input type="time" aria-label="Routine time" required value={form.pick.time} onChange={(e) => setForm({ ...form, pick: { ...form.pick, time: e.target.value } as CronPick })} /></label>}
           {!form.pick && <label className="ui-field">Cron<input aria-label="Routine cron" value={form.cron} onChange={(e) => setForm({ ...form, cron: e.target.value })} placeholder="0 8 * * 1-5" /></label>}
-          <label className="ui-field bot-zone">Time zone<select aria-label="Routine time zone" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>{zoneChoices(zones, localZone(), form.timezone).map((zone) => <option key={zone.value} value={zone.value}>{zone.label}</option>)}</select></label>
+          <label className="ui-field bot-zone">Time zone<select aria-label="Routine time zone" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>{zoneList.map((zone) => <option key={zone.value} value={zone.value}>{zone.label}</option>)}</select></label>
         </div>}
         {form.kind === 'schedule' && form.pick?.kind === 'days' && <fieldset className="scheduled-job-days"><legend>Days</legend>{DAYS.map((day, index) => <label key={day} className="ui-check"><input type="checkbox" checked={(form.pick as Extract<CronPick, { kind: 'days' }>).days.includes(index)} onChange={(e) => { const pick = form.pick as Extract<CronPick, { kind: 'days' }>; const days = e.target.checked ? [...pick.days, index].sort() : pick.days.filter((item) => item !== index); if (days.length) setForm({ ...form, pick: { ...pick, days } }); }} />{day}</label>)}</fieldset>}
         {form.kind === 'schedule' && <small className={parsed && zoneOk ? 'ui-hint' : 'error-message'}>{!parsed ? 'Use a five-field cron, such as 0 8 * * 1-5.' : !zoneOk ? 'Choose a time zone such as Europe/London.' : `${describeCron(cron)}, ${zoneLabel(form.timezone.trim())}. Next: ${upcoming.map((date) => when(date.toISOString())).join(' · ')}`}</small>}
+        {/* A cron expression is the technical way to say when: one step away, for developers (PRODUCT.md, principle 3). */}
+        {form.kind === 'schedule' && form.pick && <ForDevelopers><button type="button" className="quiet-button small" onClick={() => setPick('cron')}>Write a cron expression instead</button></ForDevelopers>}
         {form.kind === 'github' && <>
           <label className="ui-field">Repositories (owner/name, comma separated)<input aria-label="Routine repositories" value={form.repos} onChange={(e) => setForm({ ...form, repos: e.target.value })} placeholder="owner/repo" spellCheck={false} /></label>
           <fieldset className="scheduled-job-days"><legend>Events</legend>{GITHUB_EVENTS.map((event) => <label key={event} className="ui-check"><input type="checkbox" checked={form.events.includes(event)} onChange={(e) => setForm({ ...form, events: e.target.checked ? [...form.events, event] : form.events.filter((item) => item !== event) })} />{GITHUB_EVENT_NAMES[event]}</label>)}</fieldset>
@@ -512,9 +559,9 @@ export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave
         <BotSendField bare legend="Also send results to" value={form.webhook ?? null} onChange={(webhook) => setForm({ ...form, webhook })} saved={hookSaved(form)} fallback={fallback} busy={busy} onTest={onTest} onSecret={onSecret} /></Section>
     </div>
     <footer className="bot-sheet-foot">{error && <p className="error-message" role="alert">{error}</p>}
-      {why && <small className="ui-hint" role="status">{why}</small>}
+      {(why || !canRun) && <small className="ui-hint" role="status">{why || PAUSED_ALL_RUN}</small>}
       <div className="ui-actions"><button className="button primary" disabled={busy || Boolean(why)}>{form.id ? 'Save routine' : 'Add routine'}</button>
-        <button type="button" className="button secondary" disabled={busy || Boolean(why) || !canRun || form.paused} title={!canRun ? 'Every bot is paused: resume them to run' : form.paused ? 'The routine is paused' : undefined} onClick={() => onSave(true)}><Play aria-hidden="true" />{form.id ? 'Save and run now' : 'Add and run now'}</button>
+        <button type="button" className="button secondary" disabled={busy || Boolean(why) || !canRun} title={!canRun ? 'Every bot is paused: resume them to run' : undefined} onClick={() => onSave(true)}><Play aria-hidden="true" />{form.id ? 'Save and run now' : 'Add and run now'}</button>
         <button type="button" className="quiet-button" onClick={onCancel}>Cancel</button></div></footer>
   </form>;
 }

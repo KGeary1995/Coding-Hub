@@ -11,8 +11,8 @@ function setup() {
   const runs: Record<string, { sessionId: string; engine: 'claude' | 'codex'; cwd: string; owner: number; permissions?: 'ask' | 'edits' | 'full' }> = {
     [BUILDER]: { sessionId: 'builder', engine: 'claude', cwd: '/p', owner: 1 }, [REVIEWER]: { sessionId: 'reviewer', engine: 'codex', cwd: '/p', owner: 1 }, [PLANNER]: { sessionId: 'planner', engine: 'claude', cwd: '/p', owner: 1 },
   };
-  const sent: { runId: string; text: string; images: ChatImage[] }[] = []; const modes: Record<string, boolean> = {}; const answers: { requestId: string; allow: boolean }[] = []; const interrupted: string[] = []; const events: ChatEnvelope[] = [];
-  const host: TableHost = { run: (id) => runs[id] ?? null, send: (runId, text, images) => { sent.push({ runId, text, images }); }, setReadOnly: (id, ro) => { modes[id] = ro; }, answer: (_r, requestId, allow) => { answers.push({ requestId, allow }); }, interrupt: (id) => { interrupted.push(id); }, emit: (_o, e) => { events.push(e); } };
+  const sent: { runId: string; text: string; images: ChatImage[] }[] = []; const modes: Record<string, boolean> = {}; const answers: { requestId: string; allow: boolean }[] = []; const interrupted: string[] = []; const stoppedBy: string[] = []; const events: ChatEnvelope[] = [];
+  const host: TableHost = { run: (id) => runs[id] ?? null, send: (runId, text, images) => { sent.push({ runId, text, images }); }, setReadOnly: (id, ro) => { modes[id] = ro; }, answer: (_r, requestId, allow) => { answers.push({ requestId, allow }); }, interrupt: (id, by) => { interrupted.push(id); stoppedBy.push(by); }, emit: (_o, e) => { events.push(e); } };
   const chains = new ReviewChains(host);
   const reply = async (runId: string, text: string, isError = false) => {
     const event: ChatEvent = { type: 'assistant', messageId: `m-${Math.random()}`, blocks: [{ type: 'text', text }] }; chains.observe({ sessionId: runs[runId].sessionId, runId, event });
@@ -23,7 +23,7 @@ function setup() {
   const challenges = { auto: true };
   const last = () => (events.filter((e) => e.event.type === 'table').at(-1)!.event as Extract<ChatEvent, { type: 'table' }>).table!;
   const tables = () => events.filter((e) => e.event.type === 'table').map((e) => (e.event as Extract<ChatEvent, { type: 'table' }>).table!);
-  return { chains, sent, modes, answers, interrupted, reply, last, runs, challenges, tables, events };
+  return { chains, sent, modes, answers, interrupted, stoppedBy, reply, last, runs, challenges, tables, events };
 }
 /** A table at its final review: the task given, the plan approved, built, and reviewed with no findings. */
 async function atFinal(task = 'Add a footer.') {
@@ -104,9 +104,14 @@ describe('hierarchy Round Table', () => {
     expect(ask(BUILDER, 'b1', 'Bash')).toBeNull();
     expect(answers).toEqual([{ requestId: 'p1', allow: true }, { requestId: 'r1', allow: true }, { requestId: 'p2', allow: false }, { requestId: 'p3', allow: false }]);
   });
+  it('stops the seat at work with Trace\'s own stop when another seat\'s process ends, not as the person\'s (B1)', async () => {
+    const { chains, interrupted, stoppedBy, reply } = setup(); chains.open(1, BUILDER, legacySeats(REVIEWER, PLANNER)); chains.send(BUILDER, 'Task', []); await reply(PLANNER, 'Plan'); chains.plan(BUILDER, true);
+    chains.ended(REVIEWER); expect(interrupted).toEqual([BUILDER]); expect(stoppedBy).toEqual(['trace']);
+  });
   it('stops at a step and continues it; an error stops it too; a restart brings it back stopped at that step', async () => {
-    const { chains, sent, interrupted, reply, last } = setup(); chains.open(1, BUILDER, legacySeats(REVIEWER, PLANNER)); chains.send(BUILDER, 'Task', []); await reply(PLANNER, 'Plan'); chains.plan(BUILDER, true);
-    chains.stop(BUILDER); expect(interrupted).toEqual([BUILDER]); expect(last().chain).toMatchObject({ step: 'stopped', stoppedAt: 'implementing' });
+    const { chains, sent, interrupted, stoppedBy, reply, last } = setup(); chains.open(1, BUILDER, legacySeats(REVIEWER, PLANNER)); chains.send(BUILDER, 'Task', []); await reply(PLANNER, 'Plan'); chains.plan(BUILDER, true);
+    // The person's Stop at the table is theirs: its reply says "Stopped by you." (B1).
+    chains.stop(BUILDER); expect(interrupted).toEqual([BUILDER]); expect(stoppedBy).toEqual(['you']); expect(last().chain).toMatchObject({ step: 'stopped', stoppedAt: 'implementing' });
     await reply(BUILDER, 'partial'); expect(last().chain!.step).toBe('stopped');
     chains.continue(BUILDER); expect(last().chain!.step).toBe('implementing'); expect(sent.at(-1)!.runId).toBe(BUILDER);
     await reply(BUILDER, 'boom', true); expect(last().chain).toMatchObject({ step: 'stopped', stoppedAt: 'implementing', note: 'crashed' });

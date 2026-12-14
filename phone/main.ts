@@ -3,7 +3,12 @@ import '../src/fonts/fonts.css';
 import '@xterm/xterm/css/xterm.css';
 import '../src/tokens.css';
 import './phone.css';
-import { ENGINE_ICON, iconSvg, mountScreen } from './screens';
+import { ENGINE_ICON, iconSvg } from './icons';
+import type { PhoneScreen, ScreenLinks } from './screens';
+import { openSheet } from './sheets';
+import { drawKeyed } from './keyed';
+import { wireMenu } from '../src/runtime/menu-keys';
+import { followTextScale } from './text-scale';
 import type { Terminal } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import { measureLikeTheCLIs } from '../shared/terminal-width';
@@ -26,6 +31,7 @@ import { dictationSupported, startDictation, withSpoken } from '../src/runtime/d
 const moreContrast = matchMedia('(prefers-contrast: more)');
 const followContrast = () => { document.documentElement.dataset.contrast = moreContrast.matches ? 'high' : 'normal'; };
 followContrast(); moreContrast.addEventListener('change', followContrast);
+followTextScale();
 
 /** Keys a CLI prompt usually needs, which a phone keyboard does not offer. */
 /** In three rows, all in view without scrolling and each key at least 44 px wide: the named keys, the arrows, the usual answers. */
@@ -65,8 +71,11 @@ type ChatModule = typeof import('./chat'); type XtermModule = { Terminal: typeof
 let chatModule: ChatModule | null = null; let xtermModule: XtermModule | null = null;
 const loadChat = () => import('./chat').then((module) => { chatModule = module; return module; });
 const loadXterm = () => Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]).then(([xterm, fit]) => { xtermModule = { Terminal: xterm.Terminal, FitAddon: fit.FitAddon }; return xtermModule; });
+/** Usage, Tasks, History and More (React) load when a tab first opens them, not with the channel list (audit A6: React was a third of the first file). */
+type ScreensModule = typeof import('./screens'); let screensModule: ScreensModule | null = null;
+const loadScreens = () => import('./screens').then((module) => { screensModule = module; return module; });
 let preloaded = false;
-function preloadChannels() { if (preloaded) return; preloaded = true; setTimeout(() => { void loadXterm().catch(() => {}); void loadChat().catch(() => {}); }, 2000); }
+function preloadChannels() { if (preloaded) return; preloaded = true; setTimeout(() => { void loadXterm().catch(() => {}); void loadChat().catch(() => {}); void loadScreens().catch(() => {}); }, 2000); }
 let stop: (() => void) | null = null; let terminal: Terminal | null = null; let fit: FitAddon | null = null; let connected = false;
 /** The other computer the phone is talking to directly while this app's own computer is off, if any. */
 let via: string | null = null;
@@ -121,8 +130,14 @@ function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory', bot: 
   const main = h('main', { className: 'list' }, h('h1', {}, label), tab === 'more' ? morePages(page) : '', many && from ? h('p', { className: 'dim tab-computer' }, `From ${from}, the computer this phone is connected to`) : '', directNotice(), screen);
   app.replaceChildren(header(), main, tabBar(tab));
   // A bot's chat opens as any channel does, once the channel list has it.
-  unmountScreen = mountScreen(screen, tab !== 'more' ? tab : page, me?.canRun ?? false, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); }, bot,
-    { hasChannel: (sessionId) => channels.some((channel) => channel.sessionId === sessionId), openAlerts: () => { showList(); requestAnimationFrame(() => document.getElementById('alerts-title')?.scrollIntoView({ block: 'center' })); } });
+  const which: PhoneScreen = tab !== 'more' ? tab : page;
+  const links: ScreenLinks = { hasChannel: (sessionId) => channels.some((channel) => channel.sessionId === sessionId), openAlerts: () => { showList(); requestAnimationFrame(() => document.getElementById('alerts-title')?.scrollIntoView({ block: 'center' })); } };
+  const mount = (module: ScreensModule) => { unmountScreen = module.mountScreen(screen, which, me?.canRun ?? false, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); }, bot, links); };
+  if (screensModule) mount(screensModule);
+  else {
+    screen.append(h('p', { className: 'dim', aria: { role: 'status' } }, 'Loading…'));
+    void loadScreens().then((module) => { if (screen.isConnected && !unmountScreen) { screen.replaceChildren(); mount(module); } }, () => { if (screen.isConnected) screen.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, 'This page could not be opened. Check the connection, then try again.')); });
+  }
   listen(null);
 }
 /** The chat shown, as it was when it was drawn: it is drawn again when that chat starts, stops or restarts. */
@@ -160,7 +175,12 @@ function mark(big = false) {
   element.innerHTML = '<svg width="20" height="20" viewBox="34 33 188 188" aria-hidden="true"><path transform="translate(0 16)" fill-rule="evenodd" class="mark-lip" d="M101 35H155c19.570 0 29.354 0 37.073 3.197a42 42 0 0 1 22.730 22.730c3.197 7.718 3.197 17.503 3.197 37.073V140.000c0 19.570 0 29.354 -3.197 37.073a42 42 0 0 1 -22.730 22.730c-7.718 3.197 -17.503 3.197 -37.073 3.197H101c-19.570 0 -29.354 0 -37.073 -3.197a42 42 0 0 1 -22.730 -22.730c-3.197 -7.718 -3.197 -17.503 -3.197 -37.073V98.000c0 -19.570 0 -29.354 3.197 -37.073a42 42 0 0 1 22.730 -22.730c7.718 -3.197 17.503 -3.197 37.073 -3.197ZM76 50H180A8 8 0 0 1 188 58V78A8 8 0 0 1 180 86H154A6 6 0 0 0 148 92V150A8 8 0 0 1 140 158H116A8 8 0 0 1 108 150V92A6 6 0 0 0 102 86H76A8 8 0 0 1 68 78V58A8 8 0 0 1 76 50Z"/><path class="mark-face" fill-rule="evenodd" d="M101 35H155c19.570 0 29.354 0 37.073 3.197a42 42 0 0 1 22.730 22.730c3.197 7.718 3.197 17.503 3.197 37.073V140.000c0 19.570 0 29.354 -3.197 37.073a42 42 0 0 1 -22.730 22.730c-7.718 3.197 -17.503 3.197 -37.073 3.197H101c-19.570 0 -29.354 0 -37.073 -3.197a42 42 0 0 1 -22.730 -22.730c-3.197 -7.718 -3.197 -17.503 -3.197 -37.073V98.000c0 -19.570 0 -29.354 3.197 -37.073a42 42 0 0 1 22.730 -22.730c7.718 -3.197 17.503 -3.197 37.073 -3.197ZM76 66H180A8 8 0 0 1 188 74V94A8 8 0 0 1 180 102H154A6 6 0 0 0 148 108V166A8 8 0 0 1 140 174H116A8 8 0 0 1 108 166V108A6 6 0 0 0 102 102H76A8 8 0 0 1 68 94V74A8 8 0 0 1 76 66Z"/></svg><span>Trace</span>';
   return element;
 }
+/** The top bar's drawn height, which grows with the text size: the chat is sized to the window under it (phone.css --bar-h). */
+const barHeight = new ResizeObserver((entries) => { const bar = entries.at(-1)?.target as HTMLElement | undefined; if (bar?.isConnected) document.documentElement.style.setProperty('--bar-h', `${bar.offsetHeight}px`); });
 function header(back?: () => void, title?: Node, ...tools: Node[]) {
+  const bar = drawHeader(back, title, ...tools); barHeight.disconnect(); barHeight.observe(bar); return bar;
+}
+function drawHeader(back?: () => void, title?: Node, ...tools: Node[]) {
   return h('header', { className: 'bar' },
     back ? h('button', { className: 'icon', onclick: back, aria: { label: 'Back to channels' } }, '‹') : mark(),
     title ?? h('span'), ...tools,
@@ -213,7 +233,7 @@ function showPair(error = '') {
     try { await pair(codeInput.value.trim(), nameInput.value.trim()); history.replaceState(null, '', '/'); showList(); }
     catch (e) { failed((e as Error).message); }
   };
-  app.replaceChildren(form);
+  app.replaceChildren(h('main', { className: 'pair-main' }, form));
 }
 
 const linkText = () => !connected ? 'Reconnecting…' : via ? `Live · ${via}` : 'Live';
@@ -329,7 +349,7 @@ async function showSettings(channel: RemoteChannel) {
   const actions = h('div', { className: 'channel-actions' });
   const sheet = h('div', { className: 'copy-sheet settings-sheet', aria: { role: 'dialog', modal: 'true', label: 'Channel settings' } },
     h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} · ${channel.title}`), status, h('button', { className: 'icon small', type: 'button', onclick: leave }, 'Close')), actions, body);
-  close = openSheet(sheet);
+  close = openSheet(sheet, undefined, leave);
   if (channel.running) actions.replaceChildren(h('h2', {}, 'Run'), h('div', { className: 'row' }, guardedControl(channel, 'restart', () => close()), guardedControl(channel, 'stop', () => close())));
   try {
     const now = await channelSettings(channel.sessionId); status.textContent = '';
@@ -423,15 +443,21 @@ function addMenu() {
     // Only the engines used on the computer (Settings → Agents); an older Trace says none, and all three are offered.
     ...([['Claude Code', 'claude'], ['Codex', 'codex'], ['Gemini', 'gemini']] as const).filter(([, engine]) => !me?.engines || me.engines.includes(engine)).map(([label, engine]) => ({ label, ways: [{ label: `${label} chat`, engine, chat: true }, { label, engine, chat: false }] })),
     ...(me?.agents ?? []).map((agent) => ({ label: agent.chatOnly ? `${agent.name} chat` : agent.name, ways: [...(agent.chat ? [{ label: `${agent.name} chat`, engine: 'custom' as const, chat: true, agent: agent.id }] : []), ...(agent.chatOnly ? [] : [{ label: agent.name, engine: 'custom' as const, chat: false, agent: agent.id }])] }))];
-  const add = (kind: Kind) => async () => { menu.hidden = true; try { await addChannel(kind.engine, kind.chat, undefined, kind.agent); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
+  let unwire: (() => void) | null = null;
+  const hide = () => { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); unwire?.(); unwire = null; };
+  const add = (kind: Kind) => async () => { hide(); try { await addChannel(kind.engine, kind.chat, undefined, kind.agent); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
   // Plain words first (2026-12 critique: "CLI" meant nothing to someone who does not use one): Chat, then Terminal, with a line on each.
   const menu = h('div', { className: 'add-menu', hidden: true, aria: { role: 'menu', label: 'New channel' } },
     h('p', { className: 'add-hint' }, 'Chat: messages and approval cards. Terminal: the agent’s own screen.'),
-    ...rows.map((row) => row.ways.length === 1
-      ? h('button', { type: 'button', aria: { role: 'menuitem' }, onclick: add(row.ways[0]) }, row.label)
-      : h('div', { className: 'add-row', aria: { role: 'group', label: row.label } }, h('span', {}, row.label),
-        ...row.ways.map((kind) => h('button', { type: 'button', className: 'add-way', aria: { role: 'menuitem', label: kind.label }, onclick: add(kind) }, kind.chat ? 'Chat' : 'Terminal')))));
-  const button = h('button', { id: 'add-channel', className: 'fab', type: 'button', aria: { label: 'New channel', haspopup: 'menu' }, onclick: () => { menu.hidden = !menu.hidden; } }, '+');
+    // Every row is its name and its ways as outlined buttons, the plain terminal too (it was a bare word that did not
+    // look pressable). Each button's name holds its word (Claude Code chat, Claude Code terminal), as WCAG 2.5.3 asks.
+    ...rows.map((row) => h('div', { className: 'add-row', aria: { role: 'group', label: row.label } }, h('span', {}, row.label),
+      ...row.ways.map((kind) => h('button', { type: 'button', className: 'add-way', aria: { role: 'menuitem', label: kind.chat ? kind.label : kind.engine === 'shell' ? kind.label : `${kind.label} terminal` }, onclick: add(kind) }, kind.chat ? 'Chat' : 'Terminal')))));
+  const button = h('button', { id: 'add-channel', className: 'fab', type: 'button', aria: { label: 'New channel', haspopup: 'menu', expanded: 'false' }, onclick: () => {
+    if (!menu.hidden) { hide(); return; }
+    // As every menu: focus on its first choice, the arrow keys, Escape back to +, a press outside closes it (audit A3).
+    menu.hidden = false; button.setAttribute('aria-expanded', 'true'); unwire = wireMenu(menu, button, hide);
+  } }, '+');
   return h('div', { id: 'add-wrap', className: 'add-wrap', hidden: !me?.canRun }, menu, button);
 }
 
@@ -462,8 +488,9 @@ function showList() {
   void whoAmI().then((value) => { me = value; renderList(); }).catch(() => {});
   const list = h('ul', { id: 'channel-list', className: 'channels' });
   const remove = h('button', { className: 'quiet', onclick: async () => { if (!confirm('Remove this device from all your computers? You will need a new pairing code to use it again.')) return; await unpair().catch(() => {}); showPair(); } }, 'Remove this device');
-  app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, emptyList(), alertsPanel()), h('footer', {}, remove));
-  app.append(addMenu(), tabBar('channels'));
+  app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, emptyList(), alertsPanel(), addMenu()), h('footer', {}, remove));
+  // + Channel sits in the page's main landmark (it is fixed at the thumb wherever it is in the page), so all of it is in a landmark (audit A12).
+  app.append(tabBar('channels'));
   renderList(); listen(null);
 }
 
@@ -474,7 +501,7 @@ function screenButton() {
 }
 /** Keys a phone keyboard lacks, as X keysyms. */
 /** Two rows of four, so each key is at least 44 px wide on a phone. */
-const SCREEN_KEYS: [string, number, string][][] = [[['Esc', 0xff1b, 'Escape'], ['Tab', 0xff09, 'Tab'], ['⌫', 0xff08, 'Backspace'], ['⏎', 0xff0d, 'Enter']], [['←', 0xff51, 'ArrowLeft'], ['↑', 0xff52, 'ArrowUp'], ['↓', 0xff54, 'ArrowDown'], ['→', 0xff53, 'ArrowRight']]];
+const SCREEN_KEYS: [string, number, string, string?][][] = [[['Esc', 0xff1b, 'Escape'], ['Tab', 0xff09, 'Tab'], ['⌫', 0xff08, 'Backspace', 'Backspace'], ['⏎', 0xff0d, 'Enter', 'Enter']], [['←', 0xff51, 'ArrowLeft', 'Left'], ['↑', 0xff52, 'ArrowUp', 'Up'], ['↓', 0xff54, 'ArrowDown', 'Down'], ['→', 0xff53, 'ArrowRight', 'Right']]];
 let viewer: RFB | null = null;
 /**
  * The phone's Screen choices (1.31.7), kept through reconnects: which display of a Windows computer (0: all side by side;
@@ -498,7 +525,7 @@ async function showScreen() {
   const user = h('input', { autocomplete: 'username', autocapitalize: 'none', placeholder: 'Mac user name', aria: { label: 'User name' } });
   const password = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Password', aria: { label: 'Password' } });
   const signin = h('form', { className: 'compose screen-signin', hidden: true }, user, password, h('button', { className: 'primary', type: 'submit' }, 'Sign in'));
-  const view = h('div', { className: 'screen-view', aria: { label: 'Computer screen' } });
+  const view = h('div', { className: 'screen-view', aria: { role: 'application', label: 'Computer screen' } });
   const display = h('select', { className: 'screen-display', hidden: true, aria: { label: 'Display' }, onchange: () => { screenDisplay = Number(display.value); void showScreen(); } });
   const zoom = h('button', { type: 'button', aria: { pressed: String(screenActual) }, onclick: () => { screenActual = !screenActual; zoom.setAttribute('aria-pressed', String(screenActual)); fit(); } }, 'Actual size');
   const only = h('button', { type: 'button', aria: { pressed: String(screenViewOnly) }, onclick: () => { screenViewOnly = !screenViewOnly; only.setAttribute('aria-pressed', String(screenViewOnly)); if (viewer) viewer.viewOnly = screenViewOnly; } }, 'View only');
@@ -509,9 +536,9 @@ async function showScreen() {
   // What the phone's keyboard inserts goes over as key presses; the field itself stays empty.
   typing.addEventListener('input', () => { if (typing.value) { send(unlockKeys(typing.value).filter((key) => key.keysym !== 0xff0d)); typing.value = ''; } });
   typing.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === 'Backspace') { event.preventDefault(); send([{ keysym: event.key === 'Enter' ? 0xff0d : 0xff08, code: event.key, down: true }, { keysym: event.key === 'Enter' ? 0xff0d : 0xff08, code: event.key, down: false }]); } });
-  const keys = h('div', { className: 'keys screen-keys', aria: { role: 'group', label: 'Keys' } }, ...SCREEN_KEYS.map((row) => h('div', {}, ...row.map(([label, keysym, code]) => h('button', { type: 'button', onclick: () => send([{ keysym, code, down: true }, { keysym, code, down: false }]), aria: { label: code } }, label)))));
+  const keys = h('div', { className: 'keys screen-keys', aria: { role: 'group', label: 'Keys' } }, ...SCREEN_KEYS.map((row) => h('div', {}, ...row.map(([label, keysym, code, name]) => h('button', { type: 'button', onclick: () => send([{ keysym, code, down: true }, { keysym, code, down: false }]), ...(name ? { aria: { label: name } } : {}) }, label)))));
   const back = () => { leaveScreen(); showList(); };
-  app.replaceChildren(header(back, h('span', { className: 'title' }, `Screen${activeTarget().name ? ` · ${activeTarget().name}` : ''}`)), h('main', { className: 'screen' }, status, signin, tools, view, typing, keys));
+  app.replaceChildren(header(back, h('h1', { className: 'title' }, `Screen${activeTarget().name ? ` · ${activeTarget().name}` : ''}`)), h('main', { className: 'screen' }, status, signin, tools, view, typing, keys));
   try {
     const { ticket } = await (await api('/api/phone-screen-ticket', { method: 'POST' })).json() as { ticket: string };
     const { default: Viewer } = await import('@novnc/novnc');
@@ -566,8 +593,8 @@ function computerSwitcher() {
   // A computer that is off (or unlinked) is not offered; the list falls back to every computer.
   if (shownComputer && !computers.some(([id]) => id === shownComputer)) shownComputer = '';
   const choose = (id: string) => { shownComputer = id; localStorage.setItem(COMPUTER_KEY, id); renderList(); };
-  switcher.replaceChildren(...[['', 'All'] as const, ...computers].map(([id, name]) => h('button', { className: id === shownComputer ? 'active' : '', aria: { pressed: String(id === shownComputer) }, onclick: () => choose(id) }, name,
-    h('span', { className: 'count' }, String(channels.filter((channel) => (!id || channel.computer?.id === id) && channelState(channel) === 'waiting').length || '')))));
+  drawKeyed(switcher, [['', 'All'] as const, ...computers].map(([id, name]) => ({ key: id, element: h('button', { className: id === shownComputer ? 'active' : '', aria: { pressed: String(id === shownComputer) }, onclick: () => choose(id) }, name,
+    h('span', { className: 'count' }, String(channels.filter((channel) => (!id || channel.computer?.id === id) && channelState(channel) === 'waiting').length || ''))) })));
 }
 
 /** Whose Claude account a channel runs on (personal, work…), in that account's colour, as on the computer's tiles. */
@@ -588,10 +615,15 @@ function renderNeeds() {
   const flagged = phoneTasks.filter((task) => taskFlag(task));
   const why = (task: RemoteTask) => taskFlag(task) ?? '';
   box.hidden = !asking.length && !planned.length && !flagged.length;
-  box.replaceChildren(h('h2', {}, 'Needs you ', h('span', { className: 'count waiting' }, String(asking.length + planned.length + flagged.length))), h('ul', {},
-    ...asking.map((channel) => h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel} needs approval`), h('span', {}, channel.attention ?? '')))),
-    ...planned.map((channel) => h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel}: a Round Table plan waits for your approval`), h('span', {}, channel.title)))),
-    ...flagged.map((task) => h('li', {}, h('button', { type: 'button', className: `need ${task.outcome ?? 'review'}`, onclick: () => showTab('tasks') }, h('strong', {}, task.title), h('span', {}, `${task.channel ? `CH${task.channel} · ` : ''}${why(task)}`))))));
+  // Its heading and list are kept and updated in place (audit A2), so a focused request keeps the focus.
+  const count = String(asking.length + planned.length + flagged.length);
+  let heading = box.querySelector<HTMLElement>(':scope > h2'); let items = box.querySelector<HTMLElement>(':scope > ul');
+  if (!heading || !items) { heading = h('h2', {}, 'Needs you ', h('span', { className: 'count waiting' })); items = h('ul'); box.replaceChildren(heading, items); }
+  const badge = heading.querySelector('.count')!; if (badge.textContent !== count) badge.textContent = count;
+  drawKeyed(items, [
+    ...asking.map((channel) => ({ key: `ask:${channel.sessionId}`, element: h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel} needs approval`), h('span', {}, channel.attention ?? ''))) })),
+    ...planned.map((channel) => ({ key: `plan:${channel.sessionId}`, element: h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel}: a Round Table plan waits for your approval`), h('span', {}, channel.title))) })),
+    ...flagged.map((task) => ({ key: `task:${task.id}`, element: h('li', {}, h('button', { type: 'button', className: `need ${task.outcome ?? 'review'}`, onclick: () => showTab('tasks') }, h('strong', {}, task.title), h('span', {}, `${task.channel ? `CH${task.channel} · ` : ''}${why(task)}`))) }))]);
 }
 /** What a channel is, under its name: the engine (unless that is its name), a chat or a Round Table (two agents in one channel), and whose computer. */
 const meta = (channel: RemoteChannel, several: boolean) => [channel.engine === 'custom' ? (channel.agent && channel.title !== channel.agent.name ? channel.agent.name : null) : channel.title !== ENGINE[channel.engine] ? ENGINE[channel.engine] : null, channel.table ? 'Round Table' : channel.chat ? 'Chat' : null, several && !shownComputer ? channel.computer?.name : null].filter(Boolean).join(' · ');
@@ -603,14 +635,16 @@ function renderList() {
   computerSwitcher();
   const shown = channels.filter((channel) => !shownComputer || channel.computer?.id === shownComputer);
   const several = new Set(channels.map((channel) => channel.computer?.id)).size > 1;
-  list.replaceChildren(...shown.map((channel) => h('li', {},
+  // Each card is kept while it looks the same and drawn again in its place when it changes (audit A2/A8): an update that
+  // changes nothing on screen (most do: one per input or output) touches nothing, and a focused card keeps the focus.
+  drawKeyed(list, shown.map((channel) => ({ key: channel.sessionId, element: h('li', {},
     h('button', { className: `channel ${state(channel)}`, dataset: { ...tone(channel), engine: channel.engine }, onclick: () => showChannel(channel.sessionId) },
       avatar(channel.engine, channel.agent),
       h('span', { className: 'main' }, h('span', { className: 'line' }, h('span', { className: 'chip', dataset: { engine: channel.engine } }, `CH${channel.channel}`), h('strong', {}, channel.title)), (meta(channel, several) || channel.account) && h('span', { className: 'line' }, meta(channel, several) && h('small', {}, meta(channel, several)), account(channel))),
       badge(channel, 'tag'),
       channel.topic && h('span', { className: 'topic' }, channel.topic),
       // An approval is listed once, in Needs you above (with its exact request); the card keeps its colour and word.
-      !channel.attention && !channel.running && channel.failed && h('span', { className: 'ask failed' }, channel.failed)))));
+      !channel.attention && !channel.running && channel.failed && h('span', { className: 'ask failed' }, channel.failed))) })));
   showEmpty();
   // Built again when who this phone is (its custom agents and the engines used there among it) is known or changes.
   const offered = JSON.stringify([me?.agents ?? [], me?.engines ?? null]);
@@ -701,8 +735,9 @@ function frame(top: Node, ...rest: Node[]) {
 /** The channels beside the one shown, in the list's order, each a row that opens it. */
 function renderSide() {
   const side = document.getElementById('side-list'); if (!side) return;
-  side.replaceChildren(h('h2', {}, 'Channels'), ...channels.map((item) => h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, aria: { current: item.sessionId === current ? 'page' : 'false' }, onclick: () => { if (item.sessionId !== current) showChannel(item.sessionId); } },
-    h('span', { className: 'chip', dataset: { engine: item.engine } }, `CH${item.channel}`), h('span', { className: 'switch-name' }, item.title), badge(item))));
+  let rows = side.querySelector<HTMLElement>(':scope > .side-rows'); if (!rows) { rows = h('div', { className: 'side-rows' }); side.replaceChildren(h('h2', {}, 'Channels'), rows); }
+  drawKeyed(rows, channels.map((item) => ({ key: item.sessionId, element: h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, aria: { current: item.sessionId === current ? 'page' : 'false' }, onclick: () => { if (item.sessionId !== current) showChannel(item.sessionId); } },
+    h('span', { className: 'chip', dataset: { engine: item.engine } }, `CH${item.channel}`), h('span', { className: 'switch-name' }, item.title), badge(item)) })));
 }
 /** While no computer answers: said in words over the channel, not only by the header's dot turning amber. */
 function offlineNote() {
@@ -732,14 +767,14 @@ function showChannel(sessionId: string) {
     holding = false; shownChat = chatKey(channel);
     const container = h('main', { className: 'chat-host' });
     // Where Start, Stop and Restart say why they failed: a chat has no send-error line of its own here.
-    frame(header(showList, h('span', { className: 'title', id: 'channel-title' }), switcherButton(), controlsBox(channel)), offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
+    frame(header(showList, h('h1', { className: 'title', id: 'channel-title' }), switcherButton(), controlsBox(channel)), offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
     unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
       follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}) });
     renderChannel(); listen(sessionId);
     return;
   }
-  const title = h('span', { className: 'title', id: 'channel-title' });
+  const title = h('h1', { className: 'title', id: 'channel-title' });
   const waiting = h('div', { id: 'waiting', className: 'banner waiting', hidden: true, aria: { role: 'status' } });
   const stopped = h('p', { id: 'stopped', className: 'banner neutral', hidden: true, aria: { role: 'status' } });
   const watchNote = h('p', { id: 'watch-only', className: 'banner neutral', hidden: true, aria: { role: 'note' } }, WATCH_ONLY);
@@ -768,7 +803,7 @@ function showChannel(sessionId: string) {
   // The channel's tools sit with the keys, under the thumb, leaving the header room for the channel's name.
   const tools = h('div', { className: 'tools', hidden: localStorage.getItem(MORE_KEY) !== 'open', aria: { role: 'toolbar', label: 'Channel' } }, h('button', { type: 'button', onclick: () => showCopy(), aria: { label: 'Copy text from the channel' } }, 'Copy'),
     channel && (channel.engine === 'claude' || channel.engine === 'codex' || channel.engine === 'gemini') ? h('button', { type: 'button', onclick: () => void showConversation(sessionId), title: 'The whole conversation, including what was said before restarts' }, 'Conversation') : null,
-    h('button', { type: 'button', onclick: () => resizeText(-1), aria: { label: 'Smaller text' } }, 'A−'), h('button', { type: 'button', onclick: () => resizeText(1), aria: { label: 'Larger text' } }, 'A+'));
+    h('button', { type: 'button', onclick: () => resizeText(-1), aria: { label: 'A− smaller text' } }, 'A−'), h('button', { type: 'button', onclick: () => resizeText(1), aria: { label: 'A+ larger text' } }, 'A+'));
   // Touching anything in the channel (the screen, the keys, the message box) is using it.
   const selected = h('div', { className: 'select-bar', hidden: true, aria: { role: 'toolbar', label: 'Selected text' } });
   const computerSize = h('p', { id: 'computer-size', className: 'dim computer-size', hidden: true, aria: { role: 'status' } }, 'Shown at the computer’s size, where it was last used. Touch the screen to bring it to this phone.');
@@ -972,7 +1007,7 @@ function renderWaiting(channel: RemoteChannel) {
     else if (!answered.has(asked)) { sent.textContent = ''; for (const button of buttons.querySelectorAll('button')) button.disabled = false; }
   };
   const sent = h('span', { className: 'dim', aria: { live: 'polite' } });
-  const buttons = h('div', { className: 'row approval' }, h('button', { type: 'button', className: 'allow', onclick: answer(keys.allow, 'Allowed. Waiting for the agent…') }, 'Allow'), h('button', { type: 'button', onclick: answer(keys.deny, 'Denied. Waiting for the agent…') }, 'Deny'), sent);
+  const buttons = h('div', { className: 'row approval' }, h('button', { type: 'button', className: 'allow primary', onclick: answer(keys.allow, 'Allowed. Waiting for the agent…') }, 'Allow'), h('button', { type: 'button', onclick: answer(keys.deny, 'Denied. Waiting for the agent…') }, 'Deny'), sent);
   box.replaceChildren(h('div', { className: 'banner-body' }, text, buttons));
 }
 /** Requests this phone heard were already answered (their attention ids): shown so, without buttons, until the channel moves on (pruneAnswered). */
@@ -1119,28 +1154,15 @@ function switcherButton() {
 function updateSwitcher() {
   const button = document.getElementById('switcher'); if (!button) return;
   const waiting = channels.filter((item) => item.sessionId !== current && channelState(item) === 'waiting').length;
+  // Drawn again only when the count changes (audit A8), not at every update.
+  if (button.dataset.waiting === String(waiting)) return; button.dataset.waiting = String(waiting);
   button.innerHTML = iconSvg(LAYERS); if (waiting) button.append(h('span', { className: 'count waiting', aria: { hidden: 'true' } }, String(waiting)));
   button.setAttribute('aria-label', waiting ? `Switch channel, ${waiting} need you` : 'Switch channel');
-}
-/**
- * Opens a sheet as the dialog it says it is: focus moves into it (its title, so a screen reader starts there), Escape
- * closes it, and closing puts focus back on what opened it (WCAG 2.4.3; before, focus stayed outside an aria-modal sheet
- * and fell to the page when it closed). `onClose` runs once, however it is closed. Returns the sheet's close.
- */
-function openSheet(sheet: HTMLElement, onClose?: () => void): () => void {
-  const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-  let closed = false;
-  const close = () => { if (closed) return; closed = true; sheet.remove(); onClose?.(); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
-  sheet.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); close(); } });
-  document.body.append(sheet);
-  const title = sheet.querySelector<HTMLElement>('strong') ?? sheet.querySelector<HTMLElement>('button, input, select, textarea, [tabindex]');
-  if (title) { if (!title.matches('button, input, select, textarea, [tabindex]')) title.tabIndex = -1; title.focus({ preventScroll: true }); }
-  return close;
 }
 function showSwitcher() {
   document.getElementById('switch-sheet')?.remove();
   let close = () => {};
-  const rows = switcherOrder(channels).map((item) => h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, onclick: () => { close(); if (item.sessionId !== current) showChannel(item.sessionId); } },
+  const rows = switcherOrder(channels).map((item) => h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, aria: { current: item.sessionId === current ? 'true' : 'false' }, onclick: () => { close(); if (item.sessionId !== current) showChannel(item.sessionId); } },
     h('span', { className: 'chip', dataset: { engine: item.engine } }, `CH${item.channel}`), h('span', { className: 'switch-name' }, item.title), badge(item)));
   const sheet = h('div', { id: 'switch-sheet', className: 'switch-sheet', aria: { role: 'dialog', modal: 'true', label: 'Switch channel' } },
     h('div', { className: 'switch-panel' }, h('div', { className: 'switch-head' }, h('strong', {}, 'Channels'), h('button', { type: 'button', onclick: () => close() }, 'Close')), ...rows));

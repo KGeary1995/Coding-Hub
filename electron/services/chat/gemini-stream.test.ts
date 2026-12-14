@@ -40,7 +40,7 @@ describe('a message sent while a Gemini turn runs', () => {
     expect(events.filter((event) => event.type === 'done')).toHaveLength(2);
     // Stop ends the turn and the message behind it.
     stream.send('Third', []); stream.send('Fourth', []); stream.interrupt();
-    expect(events.at(-1)).toMatchObject({ type: 'done', isError: true, error: 'Stopped.' });
+    expect(events.at(-1)).toMatchObject({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
     feed({ jsonrpc: '2.0', id: prompts()[2].id, result: { stopReason: 'cancelled' } });
     expect(prompts()).toHaveLength(3);
   });
@@ -151,7 +151,12 @@ describe('Gemini seat over ACP (agy acp)', () => {
     // agy's reply to the cancelled prompt (log3): stopReason cancelled.
     const stopped = recorded.find((item) => item.file === 'log3' && (item.message.result as { stopReason?: string } | undefined)?.stopReason === 'cancelled')!.message;
     answer('session/prompt', stopped);
-    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
+  });
+  it('says a turn Trace stopped (a Round Table seat that ended) was not stopped by the person (B1)', () => {
+    const { stream, events, answer, open } = setup(); open(); stream.send('Count slowly', []); stream.interrupt('trace');
+    answer('session/prompt', recorded.find((item) => item.file === 'log3' && (item.message.result as { stopReason?: string } | undefined)?.stopReason === 'cancelled')!.message);
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'trace' });
   });
   it('refuses requests it does not serve (file system, terminal), so agy uses its own', () => {
     const { written, feed, open } = setup(); open();
@@ -162,7 +167,7 @@ describe('Gemini seat over ACP (agy acp)', () => {
     const { stream, written, events, answer, feed } = setup();
     stream.start(); answer('initialize'); stream.send('Challenge this plan', []);
     stream.interrupt();
-    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
     expect(written.some((item) => item.method === 'session/cancel')).toBe(false);
     answer('session/new'); answer('session/set_model'); answer('session/set_mode'); for (const update of updates('config_option_update')) feed(update);
     expect(events.some((event) => event.type === 'ready')).toBe(true);

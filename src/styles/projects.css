@@ -1,6 +1,9 @@
 /* Projects: Your projects, one card per project (ProjectsPanel.tsx). Built from the shared parts in ui.css; the page's
    Add project forms keep their layout in start.css. */
-.tr-projects-add { margin-bottom: 24px; }
+.tr-projects-add { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-bottom: 24px; }
+/* Add project: one way at a time, chosen above its form, so the page asks one thing (audit 2026-12; it showed three cards). */
+.tr-projects-add > .ui-card { align-self: stretch; max-width: 960px; }
+.tr-projects-kind { flex-wrap: wrap; }
 .tr-projects-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; }
 .tr-projects-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
 .tr-projects-search { flex: 0 1 320px; min-height: 32px; margin: 0 0 0 auto; }
@@ -49,3 +52,11 @@
 .tr-template-none { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .tr-template-save { margin-top: 0; }
 .tr-template-apply { margin-top: 12px; }
+/* Form lines stay readable on a wide window: 72 characters at most (Midnight section 7), not the card's whole width. */
+.tr-template-save .ui-field, .tr-template-apply > :is(.ui-banner, .ui-field) { max-width: 72ch; }
+/* A disclosure's line is a target: 24 px tall at least (WCAG 2.5.8), not the 16 px of its text. */
+.tr-projects summary { min-height: 24px; }
+/* A check box's label is part of its target: 24 px tall, so the 16 px box with its words is a 24 px target. */
+.tr-projects .update-checkbox { min-height: 24px; align-items: center; }
+/* A Windows contrast theme draws no fills: the chosen way to add a project takes a Highlight outline instead. */
+@media (forced-colors: active) { .tr-projects-kind > button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }

@@ -63,3 +63,45 @@ describe('a level meter', () => {
     }
   });
 });
+
+describe('the 1.72 audit of the workspace shell', () => {
+  const shell = read('shell.css'); const ui = read('ui.css');
+  it('keeps meaning with reduced motion: nothing moves, but fades, blinks and a still, breathing spinner stay (A12)', () => {
+    const reduced = sheet.slice(sheet.indexOf('@media (prefers-reduced-motion: reduce)'));
+    expect(reduced).not.toMatch(/animation: none !important/); expect(reduced).not.toMatch(/transition: none !important/);
+    expect(reduced).toMatch(/transition-property: color, background-color, border-color, outline-color, opacity/);
+    expect(reduced).not.toMatch(/transition-property:[^;]*transform/);
+    expect(reduced).toMatch(/\.spin \{ animation: tr-still-pulse/); expect(reduced).toMatch(/\.tr-toast \{ animation: tr-fade-in/);
+    expect(sheet).toMatch(/@keyframes tr-fade-in \{ from \{ opacity: 0; \} \}/);
+  });
+  it('draws what is current, chosen or pressed in system colours when Windows forces its colours (A9)', () => {
+    const forced = ui.slice(ui.indexOf('@media (forced-colors: active)'));
+    expect(forced).toMatch(/\.active, \[aria-current="page"\]\) \{ box-shadow: none; border-bottom: 3px solid Highlight; \}/);
+    expect(forced).toMatch(/\[aria-pressed="true"\]/); expect(forced).toMatch(/\.selected/); expect(forced).toMatch(/outline: 2px solid Highlight/);
+  });
+  it('makes the status bar’s chips 24 px tall, the least for a target (A7)', () => { expect(shell).toMatch(/\.tr-sb-cell \{ flex: none; height: 24px;/); });
+  it('stands the getting started guide beside the channels, never over them (A2)', () => {
+    expect(shell).not.toMatch(/\.getting-started \{[^}]*position: fixed/);
+    expect(shell).toMatch(/\.getting-started\.docked \{[^}]*flex: none; width: var\(--tr-guide-w\)/);
+    expect(shell).toMatch(/\.app-shell:has\(\.getting-started\.docked\) \.tr-toasts \{ right:/);
+  });
+});
+
+
+describe('the phone\'s chat follows the phone\'s text size once (audit C4)', () => {
+  const phone = read('../phone/phone.css'); const zoomed = '.phone-chat :is(.chat-thread > *, .chat-composer, .table-bar, .chain-bar)';
+  it('works the type tokens out in px inside the zoomed chat, the desktop\'s own values', () => {
+    expect(phone).toContain(`${zoomed} { --u: 1px; }`); expect(phone).toContain(`:root, ${zoomed} {`);
+    const block = phone.slice(phone.indexOf(`:root, ${zoomed} {`), phone.indexOf('\n}', phone.indexOf(`:root, ${zoomed} {`)));
+    const tokens = [...block.matchAll(/(--tr-t-[\w-]+):\s*([^;]+);/g)]; expect(tokens.length).toBeGreaterThan(5);
+    for (const [, name, value] of tokens) expect(`${name}: ${value.replace(/calc\((\d+) \* var\(--u\)\)/g, '$1px')}`).toBe(`${name}: ${defined.get(name)}`);
+  });
+  it('sizes nothing in the chat in --u, which the zoom would scale a second time', () => {
+    for (const rule of phone.match(/^\.phone-chat[^{]*\{[^}]*\}/gm) ?? []) expect(rule).not.toContain('var(--u)');
+    expect(phone).toContain('.phone-chat .chat-thread { padding: 16px; font-size: 15px; }'); expect(phone).toContain('.phone-chat .chat-input-row textarea { font-size: 16px; }');
+  });
+  it('lets the channel switcher\'s count grow with its text, and spaces the side list\'s rows', () => {
+    const count = /\.channel-switcher \.count \{([^}]*)\}/.exec(phone)![1]; expect(count).toContain('min-height: 18px'); expect(count).not.toMatch(/(^|[ ;])height: 18px/);
+    expect(phone).toMatch(/\.side-list \.side-rows \{[^}]*display: flex;[^}]*flex-direction: column;[^}]*gap: 6px/);
+  });
+});

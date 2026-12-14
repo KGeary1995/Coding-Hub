@@ -116,6 +116,17 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await second.getByRole('button', { name: 'Start channel', exact: true }).click();
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'started').length === 2);
     pids.push(...await page.evaluate(() => window.testEvents.filter((event) => event.type === 'started').map((event) => event.pid)));
+    // The Claude plan cell holds still while the pointer is on the status bar, also when its limits arrive after it was
+    // drawn empty (audit-all A3: the bar was watched only if the cell existed on mount). Empty first, then limits, then hover.
+    const pushLimits = (limits) => app.evaluate(({ BrowserWindow }, value) => { for (const win of BrowserWindow.getAllWindows()) win.webContents.send('coding-hub:plan-limits-changed', value); }, limits);
+    await pushLimits([]); await page.waitForFunction(() => !document.querySelector('.tr-sb-plan'));
+    const smokeLimits = [{ engine: 'claude', account: 'Default', windows: [{ label: 'Session', usedPercent: 12, resets: null }, { label: 'Week', usedPercent: 30, resets: null }], plan: null, checkedAt: new Date().toISOString(), error: null }];
+    // The app's own check may answer meanwhile and replace them: sent again until the cell shows them.
+    for (let tries = 0; tries < 20 && !(await page.evaluate(() => /30%/.test(document.querySelector('.tr-sb-plan')?.textContent ?? ''))); tries++) { await pushLimits(smokeLimits); await page.waitForTimeout(250); }
+    await page.locator('.app-statusbar').hover({ position: { x: 4, y: 4 } });
+    await page.waitForFunction(() => document.querySelector('.tr-sb-plan')?.dataset.held === 'true', null, { timeout: 5000 });
+    await page.mouse.move(400, 300);
+    await page.waitForFunction(() => document.querySelector('.tr-sb-plan') && !document.querySelector('.tr-sb-plan').dataset.held, null, { timeout: 5000 });
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join('').includes('READY'));
     const first = page.locator('.session-tile').nth(0);
     await first.locator('.xterm').evaluate((element) => { window.firstTerminalElement = element; });
@@ -167,7 +178,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const appServer = require('node:http').createServer((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<title>Fixture app</title><h1>Fixture app</h1>'); });
     await new Promise((resolve) => appServer.listen(0, '127.0.0.1', resolve)); const appPort = appServer.address().port;
     await first.locator('.xterm-helper-textarea').focus(); await page.keyboard.type(`serve-at http://127.0.0.1:${appPort}/`); await page.keyboard.press('Enter');
-    await first.getByRole('button', { name: `Open the app at 127.0.0.1:${appPort} from channel 1`, exact: true }).waitFor();
+    await first.getByRole('button', { name: `Preview: open the app at 127.0.0.1:${appPort} from channel 1`, exact: true }).waitFor();
     await page.locator('.app-preview-page[data-status="ready"]').waitFor({ timeout: 15000 });
     const previewPage = (script) => app.evaluate(async ({ webContents }, [port, code]) => { const found = webContents.getAllWebContents().find((item) => item.getURL().startsWith(`http://127.0.0.1:${port}/`)); if (!found) return null; if (code) { await found.executeJavaScript(code).catch(() => {}); await new Promise((resolve) => setTimeout(resolve, 500)); } return { url: found.getURL(), title: found.getTitle(), node: await found.executeJavaScript('typeof require + typeof process') }; }, [appPort, script ?? null]);
     assert.deepEqual(await previewPage(), { url: `http://127.0.0.1:${appPort}/`, title: 'Fixture app', node: 'undefinedundefined' });
@@ -264,7 +275,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(metadata.ok, false);
     await page.evaluate((repositoryId) => window.codingHub.closeRepository({ repositoryId }), context.value.id);
     await page.getByRole('button', { name: 'Changes', exact: true }).click();
-    await page.getByRole('button', { name: 'Not included src/main.ts', exact: true }).click();
+    await page.getByRole('button', { name: /^src\/main\.ts, .+, Not included$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('working desktop edit'));
     // A comment on a diff line goes to the agent working in this repository, in one message, typed in (1.32.2).
     const commented = page.locator('[aria-label="Git diff"] .diff-line.addition').filter({ hasText: 'working desktop edit' }).first();
@@ -283,26 +294,26 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       return data.includes(flat('ECHO:Review comments on your changes (one comment, from Changes in Trace):')) && data.includes(flat('Use the saved value here.'));
     });
     assert.equal(await page.locator('.diff-comment').count(), 0, 'sent comments are cleared');
-    await page.getByRole('button', { name: 'Included src/main.ts', exact: true }).click();
+    await page.getByRole('button', { name: /^src\/main\.ts, .+, Included$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('"staged"'));
     assert.ok(await page.locator('.diff-line.deletion').count());
     if (process.env.CODING_HUB_TEST_DIFF_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_TEST_DIFF_SCREENSHOT, fullPage: true });
-    await page.getByRole('button', { name: 'New file scratch.md', exact: true }).click();
+    await page.getByRole('button', { name: /^scratch\.md, New file$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"]')?.textContent.includes('An untracked note.'));
-    await page.getByRole('button', { name: 'Not included binary.bin', exact: true }).click();
+    await page.getByRole('button', { name: /^binary\.bin, .+, Not included$/ }).click();
     await page.getByRole('heading', { name: 'Binary file changed', exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Binary file changed', exact: true }).isVisible(), true);
     await writeFile(path.join(projects[0], 'later.md'), 'Added while the view was open.\n');
     await page.getByRole('button', { name: 'Refresh changes', exact: true }).click();
-    await page.getByRole('button', { name: 'New file later.md', exact: true }).waitFor();
+    await page.getByRole('button', { name: /^later\.md, New file$/ }).waitFor();
     // The page's Refresh reaches the delivery reading too (before 1.30.3 it kept the files it had read before): the list offers to stage the new file.
     await page.getByRole('button', { name: 'Include later.md', exact: true }).waitFor({ timeout: 15000 });
     // History reads the commits and the chosen one's files, and only reads (the index is checked below).
     await page.getByRole('button', { name: 'History', exact: true }).click();
-    await page.getByRole('button', { name: /^HEAD, main: Desktop fixture baseline, [0-9a-f]{7} by Fixture, / }).waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: /^Current, main: Desktop fixture baseline, [0-9a-f]{7} · Fixture · / }).waitFor({ timeout: 15000 });
     await page.locator('.commit-files li').first().waitFor();
     await page.getByRole('button', { name: 'Uncommitted', exact: true }).click();
-    await page.getByRole('button', { name: 'New file later.md', exact: true }).waitFor();
+    await page.getByRole('button', { name: /^later\.md, New file$/ }).waitFor();
     // A file opened from the command menu shows in the Files tree, its folder opened to it (1.31.1).
     await page.keyboard.press('Control+Shift+P'); await page.getByLabel('Search commands', { exact: true }).fill('/working desktop edit');
     await page.getByRole('option').filter({ hasText: 'main.ts' }).first().click();
@@ -530,7 +541,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'New channel', exact: true }).click();
     assert.deepEqual(await page.locator('.tr-new-channel [role="group"]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))), ['Claude Code', 'Codex', 'Gemini', 'Round Table']);
     assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['TerminalYour own shell, no agent', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Discuss', 'Plan and build']);
-    assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Terminal', 'Claude Code', 'Claude Code chat', 'Codex', 'Codex chat', 'Gemini', 'Gemini chat', 'Round Table', 'Round Table (hierarchy)']);
+    assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.querySelector(':scope > span:not([aria-hidden])')?.textContent ?? item.textContent)), ['Terminal', 'Claude Code terminal', 'Claude Code chat', 'Codex terminal', 'Codex chat', 'Gemini terminal', 'Gemini chat', 'Round Table: discuss', 'Round Table: plan and build']);
     await page.keyboard.press('Escape');
     // Deliberately close immediately after a layout change; the host requests a final snapshot.
     await arrange(page, 'Rows');
@@ -665,6 +676,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
     await openView(restored, 'Projects');
     await restored.getByRole('button', { name: 'Add project', exact: true }).click();
+    // One way to add at a time (2026-12 audit): New project's form shows once it is chosen.
+    await restored.getByRole('group', { name: 'How to add a project' }).getByRole('button', { name: 'New project', exact: true }).click();
     await restored.getByLabel('Project parent folder', { exact: true }).fill(root);
     await restored.getByLabel('New project name', { exact: true }).fill('new-desktop-project');
     await restored.getByLabel('Initialize a Git repository (requires Git)', { exact: true }).uncheck();

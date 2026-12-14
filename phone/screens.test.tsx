@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotLearned, LeaveHandoff, LimitNote, LoadError, SettingResults, settingNumber } from './screens';
+import { BotLearned, LeaveHandoff, LimitNote, LoadError, SettingResults, settingNumber, withNextStep } from './screens';
 
 describe('what a bot learned, on the phone', () => {
   it('lists it to read, with no buttons, and nothing when there is none', () => {
@@ -65,5 +65,13 @@ describe('a screen that could not be read', () => {
   it('says why and offers Retry, with a next step when there is one', () => {
     const html = renderToStaticMarkup(<LoadError message="Usage could not be read." onRetry={() => {}} next="Open Settings on the computer." />);
     expect(html).toContain('role="alert"'); expect(html).toContain('Usage could not be read. Open Settings on the computer.'); expect(html).toContain('>Retry</button>');
+  });
+});
+
+describe('a failure and what to do next (audit A16)', () => {
+  it('ends the CLI\'s message with a stop when it has none, so the next step is its own sentence', () => {
+    expect(withNextStep('Unsupported fixture method', 'Refresh to try again.')).toBe('Unsupported fixture method. Refresh to try again.');
+    expect(withNextStep('Codex could not be started. ', 'Refresh.')).toBe('Codex could not be started. Refresh.');
+    expect(renderToStaticMarkup(<LimitNote limit={{ error: 'Unsupported fixture method', failed: true }} />)).toBe('<p class="limit-failed">Unsupported fixture method. Refresh to try again, or check the agent on the computer.</p>');
   });
 });

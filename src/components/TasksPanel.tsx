@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
-import { createElement, useEffect, useState, type DragEvent } from 'react';
+import { createElement, useEffect, useRef, useState, type DragEvent } from 'react';
+import { closeOnEscape, focusSoon, usePanelFocus } from './focus-return';
 import { ClipboardList, FolderOpen, GitBranch, GitPullRequest, Inbox, Plus, Send, CircleAlert, CircleCheck } from 'lucide-react';
 import { MenuButton } from './shell/MenuButton';
 import { ENGINE_ICONS } from './tile/engine-icons';
@@ -69,6 +70,10 @@ export function TasksPanel() {
   const [settingUp, setSettingUp] = useState<ManagedWorktree | null>(null); const [setupFailed, setSetupFailed] = useState<{ text: string; output?: string } | null>(null);
   /** The task whose Remove was pressed: removing has no undo, so it asks first. */
   const [removing, setRemoving] = useState<string | null>(null);
+  /** The form takes focus when it opens and gives it back when it closes: to Edit or a channel's Task, else New task (focus-return.ts). */
+  const newTask = useRef<HTMLButtonElement>(null); const title = useRef<HTMLInputElement>(null);
+  usePanelFocus(open, { first: () => title.current, fallback: () => newTask.current });
+  const cancel = () => { setForm(EMPTY_FORM); setOpen(false); };
   const [checks, setChecks] = useState<VerificationData>({ profiles: [], results: [], running: false }); const [fresh, setFresh] = useState<VerificationFreshness>({});
   // A Round Table's hidden seats are not offered: tasks go to the channel that leads it.
   // Tasks read their outcome from the CLI's transcript: Claude Code and Codex only.
@@ -99,14 +104,14 @@ export function TasksPanel() {
   return <section className="ui-page wide task-panel">
     <header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><ClipboardList /></span><div><h1>Tasks</h1>
       <p>Give each channel a job and, if you like, the files it may change.</p></div>
-      {!open && <div className="ui-page-actions"><button className="button primary" onClick={() => { setForm({ ...EMPTY_FORM, directory: rootDirectory ?? '' }); setOpen(true); }}><Plus />New task</button></div>}</header>
+      {!open && <div className="ui-page-actions"><button ref={newTask} className="button primary" onClick={() => { setForm({ ...EMPTY_FORM, directory: rootDirectory ?? '' }); setOpen(true); }}><Plus />New task</button></div>}</header>
     {error && <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}{note && <p className="ui-banner success" role="status"><CircleCheck aria-hidden="true" /><span>{note}</span></p>}{settingUp && <p className="ui-banner info" role="status"><GitBranch aria-hidden="true" /><span>Setting up {settingUp.branch} (its dependencies, and this project’s own setup if it has one) before the agent starts.</span><button type="button" className="quiet-button small" onClick={() => stopWorktreeSetup(settingUp.id)}>Stop</button></p>}{setupFailed && <div className="ui-banner warning" role="status"><CircleAlert aria-hidden="true" /><span>{setupFailed.text}{setupFailed.output && <details><summary>Output</summary><pre className="task-notes">{setupFailed.output}</pre></details>}</span></div>}
     <details className="task-howto"><summary>How this works</summary><ol><li><strong>Write a task</strong> and pick the channel to do it, or press <strong>Task</strong> on a channel.</li><li><strong>Send it.</strong> Trace types it into that agent, with its files and a request to say what it changed, and moves it along as the agent works.</li><li><strong>Check the result.</strong> When the agent finishes, the task moves to Ready for review with the files it changed. Look them over and mark it done.</li></ol><p>Trace warns you when an agent changes files outside its task or the same files as another task.</p></details>
     {/* Scheduled jobs became bot routines (docs/bots.md, section 10): a routine that runs as a task lands on this board. */}
     <p className="ui-hint">To have an agent do a task on a schedule, give a bot a routine that runs as a task. <button type="button" className="quiet-button small" onClick={() => useWorkspaceStore.getState().setView('bots')}>Open Bots</button></p>
-    {open && <form className="ui-card task-form" onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
+    {open && <form className="ui-card task-form" onKeyDown={closeOnEscape(cancel)} onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
       <div className="ui-card-head"><ClipboardList aria-hidden="true" /><h2>{form.id ? 'Edit task' : 'New task'}</h2></div>
-      <label className="ui-field">What should the agent do?<input aria-label="Task title" required maxLength={150} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="For example: Add a dark mode switch to Settings" /></label>
+      <label className="ui-field">What should the agent do?<input ref={title} aria-label="Task title" required maxLength={150} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="For example: Add a dark mode switch to Settings" /></label>
       <label className="ui-field">More details (optional)<textarea aria-label="Task details" rows={3} maxLength={2000} value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="What it should look like, what to avoid, how to check it" /></label>
       <div className="task-form-pair">
         <label className="ui-field">Channel<select aria-label="Task agent channel" value={form.sessionId} onChange={(e) => setForm({ ...form, sessionId: e.target.value, directory: e.target.value ? folderOf(e.target.value) : form.directory })}><option value="">Choose later</option>{agents.map((session) => <option key={session.id} value={session.id}>{channelLabel(session.id)}{session.status === 'running' ? '' : ' (not running)'}</option>)}</select></label>
@@ -117,7 +122,7 @@ export function TasksPanel() {
         <label className="ui-field">Notes (optional)<textarea aria-label="Task review notes" rows={2} maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
         <label className="ui-field">Passing check (from Verification profiles)<select aria-label="Task verification evidence" value={form.verificationId} onChange={(e) => setForm({ ...form, verificationId: e.target.value })}><option value="">None</option>{checks.results.filter((r) => r.passed && r.directory === (form.directory || folderOf(form.sessionId))).map((r) => <option key={r.id} value={r.id}>{r.profileName} · {new Date(r.endedAt).toLocaleString()}</option>)}</select></label>
       </details>
-      <div className="ui-actions"><button className="button primary" type="button" disabled={busy || !form.title.trim() || !form.sessionId || !running(form.sessionId)} title={form.sessionId && !running(form.sessionId) ? 'Start that channel first' : undefined} onClick={() => void submit(true)}><Send />Save and send</button><button className="button secondary" disabled={busy || !form.title.trim()}>{form.id ? 'Save' : 'Save to To do'}</button><button type="button" className="quiet-button" onClick={() => { setForm(EMPTY_FORM); setOpen(false); }}>Cancel</button></div>
+      <div className="ui-actions"><button className="button primary" type="button" disabled={busy || !form.title.trim() || !form.sessionId || !running(form.sessionId)} title={form.sessionId && !running(form.sessionId) ? 'Start that channel first' : undefined} onClick={() => void submit(true)}><Send />Save and send</button><button className="button secondary" disabled={busy || !form.title.trim()}>{form.id ? 'Save' : 'Save to To do'}</button><button type="button" className="quiet-button" onClick={cancel}>Cancel</button></div>
     </form>}
     <div className="task-board">{TASK_COLUMNS.map((column) => { const inColumn = tasks.filter((task) => task.status === column.status); return <section key={column.status} className="ui-card task-column" onDragOver={(e) => e.preventDefault()} onDrop={drop(column.status)} aria-label={column.label}>
       <div className="ui-card-head"><h2>{column.label}</h2><span className={`ui-count ${inColumn.length ? 'accent' : 'neutral'}`}>{inColumn.length}</span></div>
@@ -146,10 +151,10 @@ export function TasksPanel() {
             {task.status === 'review' && <button className="button secondary small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'done'))}>Mark done</button>}
             {task.status === 'done' && <button className="quiet-button small" disabled={busy} onClick={() => void run(() => setTaskStatus(task.id, 'review'))}>Reopen</button>}
             {/* Every move a drag makes, by the keyboard too: the other columns, as a menu. */}
-            <MenuButton buttonClassName="quiet-button small" ariaLabel={`Move ${task.title}`} disabled={busy} label="Move to…" items={moveTargets(task.status).map((column) => ({ label: column.label, onSelect: () => void run(() => setTaskStatus(task.id, column.status), `Moved to ${column.label}.`) }))} />
+            <MenuButton buttonClassName="quiet-button small" ariaLabel={`Move to…, ${task.title}`} disabled={busy} label="Move to…" items={moveTargets(task.status).map((column) => ({ label: column.label, onSelect: () => void run(() => setTaskStatus(task.id, column.status), `Moved to ${column.label}.`) }))} />
             <button className="quiet-button small" onClick={() => edit(task)}>Edit</button>
             {removing === task.id
-              ? <ConfirmStep question={task.status === 'active' ? 'Remove this task while a channel works on it?' : 'Remove this task and its notes?'} action="Remove" busy={busy} onConfirm={() => { setRemoving(null); void run(() => removeTask(task.id)); }} onCancel={() => setRemoving(null)} />
+              ? <ConfirmStep question={task.status === 'active' ? 'Remove this task while a channel works on it?' : 'Remove this task and its notes?'} action="Remove" busy={busy} onConfirm={() => { setRemoving(null); void run(() => removeTask(task.id)).then(() => focusSoon(() => newTask.current)); }} onCancel={() => setRemoving(null)} />
               : <button className="quiet-button small" disabled={busy} onClick={() => setRemoving(task.id)}>Remove</button>}
           </div>
         </article>;

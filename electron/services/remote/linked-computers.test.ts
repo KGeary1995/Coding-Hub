@@ -6,7 +6,8 @@ import type { RunReference, RunningSession } from '../../../shared/ipc';
 import type { ChannelControl, LinkedComputerEvent } from '../../../shared/remote';
 import type { AgentLook } from '../../../shared/agent-look';
 import { RemoteServer, type RemoteHost } from './remote-server';
-import { INPUT_TIMEOUT, LINK_LIMIT, LinkedComputers, linkableAddress, siblingOrigin, tailnetOf } from './linked-computers';
+import { INPUT_TIMEOUT, LINK_LIMIT, LinkFailed, LinkedComputers, connectionError, isOldTrace, linkableAddress, siblingOrigin, tailnetOf } from './linked-computers';
+import { HubError } from '../cli/engine-adapter';
 import { ChatReplayBuffer } from './chat-replay';
 import { save } from '../workbench/local-store';
 
@@ -92,6 +93,11 @@ describe('linked computers', () => {
     // A Trace there without these routes says to update it.
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
     await expect(mac.history(PC)).rejects.toMatchObject({ code: 'LINK_OLD' }); await expect(mac.resumeHistory(PC, 'codex:def')).rejects.toMatchObject({ code: 'LINK_OLD' });
+    // Only the status says so: a 404 with any words is an old Trace; "not found" in another answer's words is that answer, said as it is.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Gone.' }), { status: 404 });
+    await expect(mac.history(PC)).rejects.toMatchObject({ code: 'LINK_OLD' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Conversation not found.' }), { status: 400 });
+    await expect(mac.resumeHistory(PC, 'codex:def')).rejects.toMatchObject({ code: 'LINK_FAILED', status: 400, message: 'Conversation not found.' });
   });
   it("reads and changes a channel's settings there, as its phones that may start agents do, refusing what it cannot read", async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const changes: unknown[] = [];
@@ -765,5 +771,21 @@ describe('linked computers', () => {
     mac.watch(PC); expect((mac as unknown as { activeTimer: unknown }).activeTimer).not.toBeNull();
     mac.unwatchAll(); expect((mac as unknown as { activeTimer: unknown }).activeTimer).toBeNull();
     expect((mac as unknown as { watching: Set<string> }).watching.size).toBe(0);
+  });
+});
+
+describe('a linked computer that answers not found (audit F11)', () => {
+  it('says to update Trace there instead of showing its words', () => {
+    for (const message of ['Not found.', 'Test-Mac did not accept the request (404).', 'Gone.']) {
+      expect(isOldTrace(new LinkFailed(message, 404))).toBe(true);
+      expect(connectionError(new LinkFailed(message, 404), 'Test-Mac')).toBe('Update Trace on Test-Mac: it answered, but is too old to show its channels here.');
+    }
+  });
+  it('keeps other answers and failures as they were, whatever their words say (the status decides, never the message)', () => {
+    expect(isOldTrace(new LinkFailed('Test-Mac did not accept the request (500).', 500))).toBe(false);
+    for (const message of ['Not found.', 'Channel not found.', 'Test-Mac did not accept the request (404).']) { expect(isOldTrace(new LinkFailed(message, 400))).toBe(false); expect(isOldTrace(new HubError('LINK_FAILED', message))).toBe(false); }
+    expect(connectionError(new LinkFailed('Channel not found.', 409), 'Test-Mac')).toBe('Channel not found.');
+    expect(connectionError(new HubError('LINK_REVOKED', 'Test-Mac no longer accepts this computer.'), 'Test-Mac')).toBe('Test-Mac no longer accepts this computer.');
+    expect(connectionError(new Error('socket'), 'Test-Mac')).toBe('Test-Mac could not be reached.');
   });
 });

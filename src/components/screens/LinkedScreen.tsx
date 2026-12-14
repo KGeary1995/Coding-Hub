@@ -198,13 +198,13 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
       <strong>Screen</strong>
       <span className="linked-computer-status" role="status">{status === 'connected' ? (control ? 'Controlling' : 'Viewing') : status === 'signin' ? 'Sign in' : status === 'connecting' ? 'Connecting…' : status === 'reconnecting' ? 'Reconnecting…' : 'Disconnected'}</span>
       <span className="tr-spacer" />
-      <button className="tr-detail-button" title={control ? 'Mouse and keyboard reach the other computer' : 'Only watching: nothing is sent'} onClick={() => setControl((value) => !value)}><MousePointer2 size={13} className="tr-detail-icon" /><span className="tr-detail-label">{control ? 'Control' : 'View only'}</span></button>
-      {lockUnknown && <button className="tr-detail-button" aria-expanded={showUnlock} title={`Wake ${computer.name} and type your password at its lock screen`} onClick={() => setUnlockOpen((value) => !value)}><LockKeyhole size={13} className="tr-detail-icon" /><span className="tr-detail-label">Unlock</span></button>}
+      <button className="tr-detail-button" title={control ? 'Mouse and keyboard reach the other computer' : 'Only watching: nothing is sent'} onClick={() => setControl((value) => !value)}><MousePointer2 size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">{control ? 'Control' : 'View only'}</span></button>
+      {lockUnknown && <button className="tr-detail-button" aria-expanded={showUnlock} title={`Wake ${computer.name} and type your password at its lock screen`} onClick={() => setUnlockOpen((value) => !value)}><LockKeyhole size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Unlock</span></button>}
       {displays !== undefined && displays > 1 && <label className="linked-screen-toggle" title="All displays side by side, or one of them at full size"><select aria-label="Display" value={shownDisplay} onChange={(event) => showDisplay(Number(event.target.value))}><option value={0}>All displays</option>{Array.from({ length: displays }, (_, index) => <option key={index + 1} value={index + 1}>Display {index + 1}</option>)}</select></label>}
       {swap && <label className="linked-screen-toggle" title={swap.title}><input type="checkbox" checked={command} onChange={(event) => setCommand(event.target.checked)} /> {swap.label}</label>}
       {hasSaved && <button className="tr-detail-button" title={`Forget the password saved for ${computer.name}`} onClick={forget}><span className="tr-detail-label">Forget password</span></button>}
-      <button className="tr-detail-button" onClick={retry}><RotateCcw size={13} className="tr-detail-icon" /><span className="tr-detail-label">Reconnect</span></button>
-      <button className="tr-detail-button icon" title="Close the screen" aria-label="Close the screen" onClick={onClose}><X size={13} /></button>
+      <button className="tr-detail-button" onClick={retry}><RotateCcw size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Reconnect</span></button>
+      <button className="tr-detail-button icon" title="Close the screen" aria-label="Close the screen" onClick={onClose}><X size={13} aria-hidden="true" /></button>
     </header>
     {message && <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{message}</span></p>}
     {/* What cannot work stays in the banner; how to keep it from locking is behind the help mark. */}

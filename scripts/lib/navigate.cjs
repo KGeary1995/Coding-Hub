@@ -18,13 +18,14 @@ async function openView(page, name, advanced = true) {
   if (MOVED[name]) { const [section, button] = MOVED[name]; if (advanced) await showAdvanced(page); await openSettings(page, section, false); if (button) await page.getByRole('button', { name: button, exact: true }).click(); return; }
   if (name === 'Projects') {
     // With no project open the bar has Open project (the folder picker) and, beside it, Project choices with Manage projects.
-    const menu = page.getByRole('button', { name: /^Project /, exact: false }).first();
+    const menu = page.getByRole('button', { name: /^(Project |No project: )/, exact: false }).first();
     if (await menu.count()) { await menu.click(); await page.getByRole('menuitem', { name: 'Manage projects', exact: true }).click(); } else await runCommand(page, 'Open, create, or clone a project');
     await page.locator('.tr-projects').first().waitFor(); return;
   }
   if (name === 'Search') { await runCommand(page, 'Search files, notes and rules'); return; }
-  const activity = page.getByRole('button', { name: 'Activity views', exact: true });
-  await (await activity.isVisible() ? activity : page.getByRole('button', { name: 'More views', exact: true })).click();
+  // Each menu's name starts with the view it is on when it is on one ("Usage, Activity views").
+  const activity = page.getByRole('button', { name: /^(.+, )?Activity views$/ });
+  await (await activity.isVisible() ? activity : page.getByRole('button', { name: /^(.+, )?More views$/ })).click();
   const item = page.getByRole('menuitem', { name, exact: true });
   if (await item.count()) { await item.click(); return; }
   await page.keyboard.press('Escape');
@@ -66,9 +67,15 @@ async function openSettings(page, section, advanced = true) {
 }
 
 /** Adds a channel (session tile) for an engine through + Channel. */
+/**
+ * + Channel's item for a kind: an agent's terminal choice is named with the word it shows ("Claude Code terminal", the
+ * 1.72 audit's label-in-name fix), and a Round Table's two ways the same ("Round Table: discuss").
+ */
+const MENU_NAMES = { 'Claude Code': 'Claude Code terminal', Codex: 'Codex terminal', Gemini: 'Gemini terminal', 'Round Table': 'Round Table: discuss', 'Round Table (hierarchy)': 'Round Table: plan and build' };
+const menuName = (kind) => MENU_NAMES[kind] ?? kind;
 async function addChannel(page, engine = 'Claude Code') {
   await page.getByRole('button', { name: 'New channel', exact: true }).click();
-  await page.getByRole('menuitem', { name: engine, exact: true }).click();
+  await page.getByRole('menuitem', { name: menuName(engine), exact: true }).click();
 }
 
 /**
@@ -77,7 +84,7 @@ async function addChannel(page, engine = 'Claude Code') {
  */
 async function startTable(page, item = 'Round Table', setup) {
   await page.getByRole('button', { name: 'New channel', exact: true }).click();
-  await page.getByRole('menuitem', { name: item, exact: true }).click();
+  await page.getByRole('menuitem', { name: menuName(item), exact: true }).click();
   const panel = page.locator('dialog.table-setup'); await panel.waitFor();
   if (setup) await setup(panel);
   await panel.getByRole('button', { name: 'Start Round Table', exact: true }).click();

@@ -7,7 +7,7 @@ import { useHubStore, dollars } from '../../state/hub-store';
 import { channelNumber, useWorkspaceStore } from '../../state/workspace-store';
 import { CHANNEL_STATES, channelState, type ChannelState } from '../../state/channel-state';
 import { USAGE_WINDOWS, axisMax, lastContext, dailySeries, delta, inWindow, logRecords, median, usageTotals, type UsageWindow } from '../../state/usage-summary';
-import { refreshUsageDays, useDayUsage } from '../../state/day-usage-store';
+import { refreshUsageDaysSoon, useDayUsage } from '../../state/day-usage-store';
 import { compact } from '../shell/StatusBar';
 import { LevelMeter } from '../LevelMeter';
 import { useAgentStore } from '../../state/agent-store';
@@ -40,7 +40,9 @@ export function UsageScreen() {
   // Windows end today: re-anchored whenever usage changes or is refreshed, so a screen left open over midnight moves on.
   const now = useMemo(() => new Date(), [updated, usage]);
   const logs = useDayUsage((state) => state.days);
-  useEffect(() => { void refreshUsageDays(); }, [updated, usage]);
+  // Opening the screen and Refresh read every day's logs at once; a change in usage (runs report as they go) at most every 15 s.
+  useEffect(() => { refreshUsageDaysSoon(true); }, [updated]);
+  useEffect(() => { refreshUsageDaysSoon(); }, [usage]);
   const filtered = useMemo(() => engine === 'all' ? usage : usage.filter((record) => record.engine === engine), [usage, engine]);
   // Tokens and cost: this computer's from the CLIs' logs, by the day they were used (in Trace or not), and other
   // computers' synced runs. The session rows, counts and context stay Trace's own runs.
@@ -48,20 +50,21 @@ export function UsageScreen() {
   const measured = useMemo(() => logs ? [...logRecords(logs).filter((record) => engine === 'all' || record.engine === engine), ...filtered.filter((record) => record.machine)] : filtered.filter((record) => record.engine !== 'custom'), [logs, filtered, engine]);
   const current = useMemo(() => inWindow(filtered, days, now), [filtered, days, now]);
   const counted = useMemo(() => inWindow(measured, days, now), [measured, days, now]);
-  const sessionTotals = usageTotals(current);
-  // The unpriced count is of the records the cost is summed from (before 1.31.5 it was of Trace's own runs, another set).
-  const totals = { ...usageTotals(counted), sessions: sessionTotals.sessions, overContext: sessionTotals.overContext }; const prior = usageTotals(inWindow(measured, days, now, 1));
+  // Totals for the window and the one before, worked out again when the records or the window change, not on each hover of the chart.
+  const { totals, prior } = useMemo(() => { const sessionTotals = usageTotals(current);
+    // The unpriced count is of the records the cost is summed from (before 1.31.5 it was of Trace's own runs, another set).
+    return { totals: { ...usageTotals(counted), sessions: sessionTotals.sessions, overContext: sessionTotals.overContext }, prior: usageTotals(inWindow(measured, days, now, 1)) }; }, [current, counted, measured, days, now]);
   const series = useMemo(() => dailySeries(counted, days, now), [counted, days, now]);
   const hermes = hermesAdded || usage.some((record) => record.engine === 'hermes') || Boolean(logs && Object.values(logs.days).some((day) => day.hermes));
   const engines = hermes ? ['claude', 'codex', 'gemini', 'hermes'] as const : ['claude', 'codex', 'gemini'] as const;
   const top = axisMax(Math.max(...series.map(dayTokens)));
   const focus = series[hovered ?? series.length - 1];
   const contexts = current.map(lastContext).filter((value): value is number => value !== null);
-  const byEngine = engines.map((name) => { const records = counted.filter((record) => record.engine === name); const sum = usageTotals(records); return { name, tokens: sum.input + sum.output, cost: sum.cost, unpriced: sum.unpriced, runs: current.filter((record) => record.engine === name).length }; });
+  const byEngine = useMemo(() => engines.map((name) => { const records = counted.filter((record) => record.engine === name); const sum = usageTotals(records); return { name, tokens: sum.input + sum.output, cost: sum.cost, unpriced: sum.unpriced, runs: current.filter((record) => record.engine === name).length }; }), [engines.length, counted, current]);
   const engineTotal = Math.max(1, byEngine.reduce((sum, item) => sum + item.tokens, 0));
   // Hermes' turns on the Claude subscription (docs/hermes.md, Cost): counted at no cost, and drawing on the Claude plan's limits, which have no meter of their own here.
   const claudePlan = logs && (engine === 'all' || engine === 'hermes') ? inWindow(logRecords(logs).filter((record) => record.engine === 'hermes'), days, now).reduce((sum, record) => sum + (logs.days[record.runId.split(':')[1]]?.hermes?.claudePlan ?? 0), 0) : 0;
-  const windowLabel = days === 1 ? 'today' : `${days} d`;
+  const windowLabel = days === 1 ? 'today' : `${days} days`;
   async function refresh() {
     setBusy(true); setError('');
     try { const result = await window.codingHub?.hub({ action: 'usage' }); if (result && !result.ok) throw new Error(result.error.message); if (result?.ok) setUsage(result.value as UsageRecord[]); setUpdated(new Date()); }
@@ -82,7 +85,7 @@ export function UsageScreen() {
       <div><h1>Usage</h1><p>From your agents’ records on this computer, not your bill · updated {time(updated)}</p></div>
       <div className="ui-page-actions">
         <div className="tr-seg" role="group" aria-label="Window">{USAGE_WINDOWS.map((item) => <button key={item.id} className={days === item.id ? 'active' : ''} aria-pressed={days === item.id} onClick={() => { setDays(item.id); setHovered(null); }}>{item.label}</button>)}</div>
-        <div className="tr-seg" role="group" aria-label="Engine">{(['all', ...engines] as const).map((item) => <button key={item} className={engine === item ? 'active' : ''} aria-pressed={engine === item} onClick={() => setEngine(item)}>{item !== 'all' && <i className={`tr-engine-square ${item}`} aria-hidden="true" />}{item === 'all' ? 'All engines' : ENGINE_LABEL[item]}</button>)}</div>
+        <div className="tr-seg" role="group" aria-label="Agent">{(['all', ...engines] as const).map((item) => <button key={item} className={engine === item ? 'active' : ''} aria-pressed={engine === item} onClick={() => setEngine(item)}>{item !== 'all' && <i className={`tr-engine-square ${item}`} aria-hidden="true" />}{item === 'all' ? 'All agents' : ENGINE_LABEL[item]}</button>)}</div>
         <button className="button secondary" onClick={() => void refresh()} disabled={busy}><RefreshCw className={busy ? 'spin' : ''} />Refresh</button>
       </div>
     </header>
@@ -106,14 +109,14 @@ export function UsageScreen() {
             </button>; })}
           </div></>}
         </div>
-        <p className="ui-hint tr-chart-hint">{logs ? "This computer's CLI logs for the last 60 days, in Trace or not, plus other computers' synced sessions." : "Days follow each session's start."}</p>
+        <p className="ui-hint tr-chart-hint">{logs ? "Your agents' records on this computer for the last 60 days, in Trace or not, plus other computers' synced sessions." : "Days follow each session's start."}</p>
       </article>
       <aside className="ui-card span-4 tr-usage-side">
-        <div className="ui-card-head"><ChartPie aria-hidden="true" /><h2>By engine · {windowLabel}</h2></div>
+        <div className="ui-card-head"><ChartPie aria-hidden="true" /><h2>By agent · {windowLabel}</h2></div>
         {/* With nothing counted, the bar was an empty track and every row read 0 · 0%. */}
         {byEngine.some((item) => item.tokens > 0) ? <><div className="tr-split" aria-hidden="true">{byEngine.map((item) => <i key={item.name} className={item.name} style={{ flexGrow: item.tokens }} />)}</div>
         <div className="ui-list">{byEngine.map((item) => <div key={item.name} className="ui-row tr-side-row"><span><i className={`tr-engine-square ${item.name}`} aria-hidden="true" />{ENGINE_LABEL[item.name]}</span><span className="tnum">{compact(item.tokens)} · {Math.round(item.tokens / engineTotal * 100)}%</span><span className="tnum">{dollars(item.cost)}</span></div>)}</div></>
-          : <div className="ui-empty"><ChartPie aria-hidden="true" /><h3>No tokens in this window</h3><p>Each engine’s share shows once one reports its use.</p></div>}
+          : <div className="ui-empty"><ChartPie aria-hidden="true" /><h3>No tokens in this window</h3><p>Each agent’s share shows once one reports its use.</p></div>}
         {claudePlan > 0 && <p className="ui-hint">{compact(claudePlan)} of Hermes' tokens ran on the Claude subscription through Hermes. They are not counted as spend, and they draw on the Claude plan's limits above, the same account as Claude Code's.</p>}
         {customAgents && <p className="ui-hint">Agents you added under Settings → Agents{hermes ? ', other than Hermes,' : ''} are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them, in a chat; the others say “not reported”.</p>}
         <h3 title="Context at the last report">How full conversations got</h3>
@@ -141,7 +144,7 @@ export function UsageScreen() {
               </tr>;
             })}</tbody>
           </table>
-        </div> : <div className="ui-empty"><ChartColumn aria-hidden="true" /><h3>No reported usage in this window</h3><p>Usage appears after a CLI writes its session log.</p></div>}
+        </div> : <div className="ui-empty"><ChartColumn aria-hidden="true" /><h3>No reported usage in this window</h3><p>Usage appears once an agent records a session.</p></div>}
       </section>
     </div>
   </section>;

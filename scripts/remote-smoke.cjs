@@ -282,7 +282,29 @@ else if (args.startsWith('serve --bg --https=443')) {
     // The computer has them, as its own settings now hold them (its window shows Settings here, not the tiles).
     const saved = await phone.evaluate(async (id) => (await fetch('/api/channel-settings?sessionId=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token') } })).json(), claudeId);
     assert.deepEqual([saved.title, saved.permissions, saved.model], ['From the phone', 'ask', 'claude-haiku-5-5'], 'the settings changed on the phone are saved on the computer');
+    // A sheet is a modal dialog (2026-12-13 audit A1): Tab stays inside it, the page behind is inert, and Escape closes
+    // it wherever the focus is, with the focus back on Channel.
+    await phone.getByRole('button', { name: /^Channel CH1:/ }).click(); await sheet.getByLabel('Channel name').waitFor();
+    for (let i = 0; i < 14; i++) { await phone.keyboard.press(i % 5 === 4 ? 'Shift+Tab' : 'Tab'); assert.ok(await phone.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]'))), `Tab ${i + 1} stays in the Channel sheet`); }
+    assert.equal(await phone.evaluate(() => document.getElementById('app').inert), true, 'the page behind the sheet is inert');
+    await phone.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+    assert.match(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''), /^Channel CH1:/, 'Escape puts the focus back on Channel');
+    assert.equal(await phone.evaluate(() => document.getElementById('app').inert), false, 'the page is usable again');
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
+    // The list is redrawn in place (audit A2/A8): a card whose channel changes keeps the focus, and an update that changes
+    // nothing on screen leaves every card as it was.
+    { const card = phone.locator('#channel-list button').filter({ hasText: 'CH1' }); await card.focus();
+      await phone.evaluate(() => { window.__kept = document.querySelector('#channel-list li:last-child'); });
+      const renamed = await phone.evaluate(async (sessionId) => (await fetch('/api/channel-settings', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, title: 'Renamed here' }) })).status, claudeId);
+      assert.equal(renamed, 200); await phone.locator('#channel-list button').filter({ hasText: 'Renamed here' }).waitFor();
+      assert.match(await phone.evaluate(() => document.activeElement?.textContent ?? ''), /CH1.*Renamed here/, 'the changed card keeps the focus');
+      assert.ok(await phone.evaluate(() => window.__kept?.isConnected === true), 'a card that did not change is the same element');
+      await phone.evaluate(async (sessionId) => fetch('/api/channel-settings', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, title: 'From the phone' }) }), claudeId);
+      await phone.locator('#channel-list button').filter({ hasText: 'From the phone' }).waitFor(); }
+    // The phone app's files go compressed to a browser that takes it (audit A7), and plain otherwise.
+    { const script = await phone.evaluate(() => document.querySelector('script[type="module"]').getAttribute('src'));
+      const head = (encoding) => new Promise((resolve, reject) => { require('node:http').get({ host: '127.0.0.1', port: PORT, path: script, headers: encoding ? { 'Accept-Encoding': encoding } : {} }, (response) => { response.resume(); response.on('end', () => resolve(response.headers['content-encoding'] ?? null)); }).on('error', reject); });
+      assert.equal(await head('gzip, deflate, br'), 'br', 'the app\'s script goes as brotli'); assert.equal(await head('gzip'), 'gzip'); assert.equal(await head(''), null); }
     // A terminal channel's buttons follow it (1.31.4; they stayed as first drawn): stopped, Start; started, none. Stop is
     // in the Channel sheet and asks once more (2026-12 critique: one stray tap on a header icon stopped an agent).
     await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).click(); await stopFromPhone('CH2');
@@ -311,10 +333,17 @@ else if (args.startsWith('serve --bg --https=443')) {
     // The phone's + Channel offers each agent as a terminal and, from 1.39.1, as a chat, as the computer's does: from 1.43.0
     // one row each with Chat and Terminal (CLI until the 2026-12 critique), each keeping its full name. The chat checks below add theirs through the same request
     // the menu sends.
-    await phone.locator('#add-channel').click(); await phone.getByRole('menuitem', { name: 'Claude Code', exact: true }).waitFor();
-    assert.deepEqual(await phone.getByRole('menuitem').allTextContents(), ['Plain terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal'], 'the phone\'s + Channel rows');
-    assert.deepEqual(await phone.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Plain terminal', 'Claude Code chat', 'Claude Code', 'Codex chat', 'Codex', 'Gemini chat', 'Gemini'], 'the phone\'s + Channel names');
-    await phone.locator('#add-channel').click();
+    await phone.locator('#add-channel').click(); await phone.getByRole('menuitem', { name: 'Claude Code terminal', exact: true }).waitFor();
+    // Every row is a name and its ways as buttons, the plain terminal too; each button's name holds its word (audit A12).
+    assert.deepEqual(await phone.getByRole('menuitem').allTextContents(), ['Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal'], 'the phone\'s + Channel rows');
+    assert.deepEqual(await phone.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Plain terminal', 'Claude Code chat', 'Claude Code terminal', 'Codex chat', 'Codex terminal', 'Gemini chat', 'Gemini terminal'], 'the phone\'s + Channel names');
+    // As every menu (audit A3): its first choice has the focus, the arrows move, Escape closes it back on +, and a press outside closes it.
+    assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Plain terminal', 'the menu opens on its first choice');
+    await phone.keyboard.press('ArrowDown'); assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Claude Code chat');
+    await phone.keyboard.press('Escape'); assert.equal(await phone.locator('.add-menu').isVisible(), false, 'Escape closes + Channel');
+    assert.equal(await phone.evaluate(() => document.activeElement?.id), 'add-channel', 'and puts the focus back on +');
+    await phone.locator('#add-channel').click(); await phone.locator('.add-menu').waitFor(); await phone.locator('main.list h1').click();
+    assert.equal(await phone.locator('.add-menu').isVisible(), false, 'a press outside closes + Channel');
     assert.equal(await phone.evaluate(async () => (await fetch('/api/channel-add', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: 'claude', chat: true }) })).status), 200);
     await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).waitFor();
     await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).click();
@@ -357,6 +386,10 @@ else if (args.startsWith('serve --bg --https=443')) {
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-chat.png') });
     // A Round Table from the phone: Codex joins this chat as a chat channel in the same folder, started, and seated.
     // On the phone the Round Table is under the message box's + (2026-12 critique: three icons squeezed the box).
+    // The chat's + is a menu as + Channel is (audit A3): Escape closes it back on +.
+    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Attach images', exact: true }).waitFor();
+    await phone.keyboard.press('Escape'); assert.equal(await phone.getByRole('menuitem', { name: 'Attach images', exact: true }).count(), 0, 'Escape closes the chat\'s +');
+    assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Attach or add an agent');
     await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Round Table: add Codex', exact: true }).click();
     await phone.locator('.phone-chat .table-bar').filter({ hasText: 'Claude Code edits files' }).waitFor({ timeout: 90000 });
     await phone.locator('#channel-list, .phone-chat').first().waitFor();

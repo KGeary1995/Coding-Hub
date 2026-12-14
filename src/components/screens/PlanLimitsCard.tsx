@@ -5,6 +5,11 @@ import { useWorkspaceStore } from '../../state/workspace-store';
 
 /** What to try when a limit check failed: the CLI answers the check, so it must be installed and signed in. */
 const CLI_NAME: Record<keyof typeof PLAN_NAME, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', hermes: 'Hermes Agent' };
+/**
+ * A check that failed is a warning, not danger: nothing the person did is wrong, and nothing is lost; the check could not be
+ * read, and the line under it says what to try (audit F16; until 1.73 it was red). A fact about the account is information.
+ */
+export const limitTone = (failed: boolean) => failed ? 'warning' : 'info';
 export const limitAdvice = (engine: keyof typeof PLAN_NAME) => `Check that ${CLI_NAME[engine]} is installed and signed in, then press Check now.`;
 import { LevelMeter } from '../LevelMeter';
 
@@ -12,7 +17,7 @@ import { LevelMeter } from '../LevelMeter';
 export function PlanLimitsCard() {
   const { limits, loading, stale } = usePlanLimits();
   return <section className="ui-card tr-plan-limits" aria-labelledby="plan-limits-title">
-    <div className="ui-card-head"><Gauge aria-hidden="true" /><h2 id="plan-limits-title">Plan limits</h2><span className="ui-caption">From each CLI · no tokens used{limits[0] ? ` · checked ${new Date(limits[0].checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}{stale ? ' · the last check failed' : ''}</span>
+    <div className="ui-card-head"><Gauge aria-hidden="true" /><h2 id="plan-limits-title">Plan limits</h2><span className="ui-caption">From each agent · no tokens used{limits[0] ? ` · checked ${new Date(limits[0].checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}{stale ? ' · the last check failed' : ''}</span>
       <div className="ui-card-actions"><button className="button secondary small" onClick={() => void refreshPlanLimits(true)} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} />Check now</button></div></div>
     {!limits.length && (loading ? <p className="ui-caption tr-plan-checking"><RefreshCw className="spin" aria-hidden="true" />Checking…</p> : <div className="ui-empty"><Gauge aria-hidden="true" /><h3>No limits to show</h3><p>No Claude Code, Codex, Gemini or Hermes found to check.</p></div>)}
     <div className="tr-plan-accounts">{limits.map((item) => <div key={`${item.engine}-${item.account}`} className={`tr-plan-account${item.kept ? ' kept' : ''}`}>
@@ -22,7 +27,7 @@ export function PlanLimitsCard() {
       {/* An earlier reading the latest check could not read (keptHermes): said, with when it was read, and dimmed. */}
       {item.kept && <p className="ui-caption">As of {readingTime(item.checkedAt)}, the last reading: {item.kept}</p>}
       {item.note && <p className="ui-banner info"><Info aria-hidden="true" /><span>{item.note}</span></p>}
-      {item.error ? <><p className={`ui-banner ${item.failed === true ? 'danger' : 'info'}`}>{item.failed === true ? <CircleAlert aria-hidden="true" /> : <Info aria-hidden="true" />}<span>{item.error}</span></p>{item.failed === true && <p className="ui-hint tr-plan-advice">{limitAdvice(item.engine)} <button type="button" className="quiet-button small" onClick={() => useWorkspaceStore.getState().setView('accounts')}>Open Accounts</button></p>}</> : item.windows.map((window, index) => <div key={`${index}:${window.label}`} className={`tr-plan-window ${limitLevel(window.usedPercent)}`}>
+      {item.error ? <><p className={`ui-banner ${limitTone(item.failed === true)}`}>{item.failed === true ? <CircleAlert aria-hidden="true" /> : <Info aria-hidden="true" />}<span>{item.error}</span></p>{item.failed === true && <p className="ui-hint tr-plan-advice">{limitAdvice(item.engine)} <button type="button" className="quiet-button small" onClick={() => useWorkspaceStore.getState().setView('accounts')}>Open Accounts</button></p>}</> : item.windows.map((window, index) => <div key={`${index}:${window.label}`} className={`tr-plan-window ${limitLevel(window.usedPercent)}`}>
         <span className="tr-plan-label">{window.label}</span>
         <LevelMeter percent={window.usedPercent} segments={20} label={`${window.label} used`} />
         <span className="tnum">{Math.round(window.usedPercent)}%</span>

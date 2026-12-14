@@ -1,4 +1,4 @@
-import type { ChatImage } from '../../../shared/chat';
+import type { ChatImage, StopBy } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import type { JournalEntry } from '../runner/journal';
 import type { ChatStream } from './claude-stream';
@@ -21,7 +21,7 @@ import type { ChatStream } from './claude-stream';
 
 /** What Trace did to a chat's stream, as a note says it. `timer`: a timer the stream set went off (its number, from 1). `table`: the chat sat at a Round Table, whose state a replay cannot rebuild. */
 export type ChatAction =
-  | { do: 'start' } | { do: 'send'; text: string; images: ChatImage[] } | { do: 'compact' } | { do: 'interrupt' }
+  | { do: 'start' } | { do: 'send'; text: string; images: ChatImage[] } | { do: 'compact' } | { do: 'interrupt'; by?: StopBy }
   | { do: 'answer'; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string }
   | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'timer'; n: number } | { do: 'table' };
 
@@ -87,7 +87,7 @@ export class ChatTape {
       start: () => { this.record({ do: 'start' }); stream.start(); },
       send: (text, images) => { this.record({ do: 'send', text, images }); stream.send(text, images); },
       answer: (requestId, allow, allowEdits, answers, reason) => { this.record({ do: 'answer', requestId, allow, ...(allowEdits !== undefined ? { allowEdits } : {}), ...(answers ? { answers } : {}), ...(reason !== undefined ? { reason } : {}) }); return stream.answer(requestId, allow, allowEdits, answers, reason); },
-      interrupt: () => { this.record({ do: 'interrupt' }); stream.interrupt(); },
+      interrupt: (by) => { this.record({ do: 'interrupt', ...(by && by !== 'you' ? { by } : {}) }); stream.interrupt(by); },
       setPermissions: (level) => { this.record({ do: 'permissions', level }); stream.setPermissions(level); },
       setReadOnly: (value) => { this.record({ do: 'read-only', value }); stream.setReadOnly(value); },
       permissions: () => stream.permissions(),

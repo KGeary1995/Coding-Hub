@@ -1,5 +1,17 @@
 ## What's new
 
+1.73.0 fixes what a second full design and accessibility audit found across the whole app, Help and Files included, and shows your overall Claude week again.
+
+- **Your Claude week is right again.** Claude Code now reports its weekly limit as "Current week (all models): 23% used · day 2 of 7". Trace missed that line and showed only the Fable week. The status bar and phone show your overall week again.
+- **Personal and Work in turn.** With two or more Claude accounts in use, the status bar shows each one in turn, every 6 seconds. It holds still while you point at it or it has the focus, stops while Trace is hidden, keeps an account near its cap in view, and never hides one at 75% or more.
+- **Keyboard.** F6 and Shift+F6 move between the top bar, each channel, the guide and the status bar. Tab no longer gets stuck in a terminal. In a plain shell F6 goes to the program, and Ctrl+F6 leaves any terminal. Menus answer the arrow keys, Home and End, and Escape everywhere, and focus returns to what you were on after a question closes.
+- **Getting started** sits beside your channels instead of over them, folds to a narrow rail when a channel needs you or the window shrinks, and stays open once you open it.
+- **Help and Files.** Pages no longer get cut off at 175% and 200% on small laptops (the Help header). Help groups its topics with Start here first and works with the arrow keys. The file tree works like a real tree, long files open quickly, and Ctrl+A and Copy take the whole file.
+- **Chat.** "Stopped by you." appears only for stops you made; a stop from Discord or from Trace itself says so. Question choices no longer all look picked. Screen readers hear who said each message.
+- **Bots, Settings and tools.** Plainer words ("Default account (the CLI's own sign-in)"), buttons named with what they act on, Gemini CLI's install help leads to Google's real instructions, and Settings and the diff load faster. Verification profiles show commands as rows, and switching to Edit as JSON keeps your arguments exactly.
+- **Phone.** Panels behave like real dialogs, text follows your phone's text size, the app starts with a third of the code (it loads the rest as you open it), and buttons and fields are easier to tap.
+- **Contrast.** Higher contrast and Windows contrast themes outline what is chosen and focused across the app.
+
 1.72.0 is a design overhaul of the whole app, from a full design review of every screen at every common screen size.
 
 - **Honest channel states.** "Working" now means an agent is actually busy. A channel waiting for you says **Ready**; one that finished while you weren't looking says **Replied** (it replaces "Done", which clashed with the Tasks board); **Needs you** is for approvals and plans to review. The computer, your phone and linked computers always show the same state.

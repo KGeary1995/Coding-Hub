@@ -131,7 +131,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // it in its left half (it was 1200 px, left-aligned: a third of a 4K window).
     const pageBox = await page.locator('.verification-panel').evaluate((panel) => { const style = getComputedStyle(panel); return { max: style.maxWidth, left: style.marginLeft, right: style.marginRight }; });
     assert.ok(pageBox.max === '1600px' && pageBox.left === pageBox.right, `a form page's width and centring: ${JSON.stringify(pageBox)}`);
-    assert.equal(await page.getByRole('button', { name: 'Activity views', exact: true }).textContent(), 'Verification profiles▾');
+    // Its name starts with the words it shows (WCAG 2.5.3).
+    assert.equal(await page.getByRole('button', { name: 'Verification profiles, Activity views', exact: true }).textContent(), 'Verification profiles▾');
     // A "?" opens its words as a note, from the keyboard too, and Escape closes it (1.31.5; it was a tooltip only).
     const help = page.getByRole('button', { name: 'Help: verification profiles', exact: true }); await help.focus(); await page.keyboard.press('Enter');
     await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor(); assert.equal(await help.getAttribute('aria-expanded'), 'true');
@@ -169,6 +170,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const looks = await page.evaluate(async () => {
       const root = document.documentElement; const before = { contrast: root.dataset.contrast, density: root.dataset.density }; root.dataset.contrast = 'high'; root.dataset.density = 'compact';
       const input = document.querySelector('[aria-label="Workspace search query"]'); input.focus(); await new Promise((resolve) => setTimeout(resolve, 500)); // after the border's fade
+      // A hidden window (CODING_HUB_TEST_HIDDEN, every local run) draws no frames, so its transitions never move: the border stayed
+      // at its first colour and this check failed on every computer but CI's, whose window shows. The fade is finished here.
+      for (const animation of input.getAnimations()) animation.finish();
       const probe = document.createElement('i'); probe.style.color = 'var(--tr-accent)'; document.body.append(probe); const accent = getComputedStyle(probe).color;
       probe.style.color = 'var(--tr-danger)'; const danger = getComputedStyle(probe).color; probe.className = 'ui-hint error-message'; probe.style.color = ''; const hint = getComputedStyle(probe).color; probe.remove();
       const card = document.createElement('div'); card.className = 'repository-workbench ui-card'; document.body.append(card); const padding = getComputedStyle(card).paddingTop; card.remove();

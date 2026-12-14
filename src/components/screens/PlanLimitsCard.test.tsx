@@ -11,9 +11,9 @@ const reading = (fields: Partial<PlanLimits>): PlanLimits => ({ engine: 'codex',
 const shown = (limits: PlanLimits[]) => { store.limits = limits; return renderToStaticMarkup(<PlanLimitsCard />); };
 
 describe('a reading without limits on Usage', () => {
-  it('shows a failed check as a failure', () => {
+  it('shows a failed check as a warning, with what to try next (not red: nothing the person did is wrong)', () => {
     const html = shown([reading({ error: 'Codex could not be started.', failed: true })]);
-    expect(html).toMatch(/<p class="ui-banner danger"><svg[^>]*lucide-circle-alert[^>]*>.*<span>Codex could not be started\.<\/span><\/p>/);
+    expect(html).toMatch(/<p class="ui-banner warning"><svg[^>]*lucide-circle-alert[^>]*>.*<span>Codex could not be started\.<\/span><\/p>/);
     // And what to try next, which a failed check never said.
     expect(html).toContain('Check that Codex is installed and signed in, then press Check now.'); expect(html).toContain('Open Accounts');
   });

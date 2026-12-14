@@ -21,6 +21,8 @@ import { StatusBar } from './components/shell/StatusBar';
 import { Toasts } from './components/shell/Toasts';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GettingStarted } from './components/GettingStarted';
+import { TERMINAL_KEYS_ID } from './runtime/terminals';
+import { CHANNEL_KEYS_ID } from './components/SessionTile';
 
 /** Channels, or the empty screen until a project is chosen. Mounted per visit, so setup state is re-read each time. */
 function WorkspaceView({ explorer, onCloseExplorer }: { explorer: boolean; onCloseExplorer: () => void }) {
@@ -31,6 +33,8 @@ function WorkspaceView({ explorer, onCloseExplorer }: { explorer: boolean; onClo
       {explorer && <Suspense fallback={null}><WorkspaceExplorer onClose={onCloseExplorer} /></Suspense>}
       <SessionGrid />
       <AppPreviewPanel />
+      {/* Beside the channels, in the layout, so it never covers a tile or a notice (audit 1.72 A2). */}
+      <GettingStarted />
     </div>
   </section>;
 }
@@ -56,6 +60,9 @@ export function App() {
   return (
     <div className="app-shell" data-view={activeView}>
       <a className="skip-link" href="#main-content">Skip to workspace content</a>
+      {/* Read out with a terminal (its input's description) and a channel's tile: how the keys work there (shell/pane-keys.ts). Hidden: a description is read from hidden text too. */}
+      <div hidden><p id={TERMINAL_KEYS_ID}>Keys go to the program, Tab too. F6 leaves the terminal for its channel; F6 again goes to the next channel. In a shell or program channel F6 is the program's: Ctrl+F6 leaves any terminal.</p>
+        <p id={CHANNEL_KEYS_ID}>Enter types in this channel. Tab goes through its buttons, then to the next channel. F6 goes to the next part of the window.</p></div>
       <Topbar explorer={explorer} onToggleExplorer={() => setExplorer(!explorer)} />
       <main id="main-content" tabIndex={-1} className="main-shell">
         {/* A saving problem stays until a save works; a recording problem can be dismissed, as nothing else clears it. */}
@@ -69,7 +76,6 @@ export function App() {
               : <FeaturePanel />}
         </ErrorBoundary>
       </main>
-      <GettingStarted />
       <StatusBar />
       <Toasts />
     </div>

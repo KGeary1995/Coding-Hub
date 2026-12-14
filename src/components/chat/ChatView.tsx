@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowDown, ImagePlus, MessageCircleQuestion, MessagesSquare, RotateCcw, Send, Settings2, ShieldCheck, Square, TriangleAlert, Users, X } from 'lucide-react';
+import { ArrowDown, ImagePlus, MessageCircleQuestion, MessagesSquare, RotateCcw, Send, Settings2, ShieldCheck, Square, Users, X } from 'lucide-react';
 import { sideQuestion, type ChatImage } from '../../../shared/chat';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
-import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatSuggestionUsed, chatWorking, retryMessage, useChatStore } from '../../state/chat-store';
+import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatSuggestionUsed, chatWorking, retryMessage, seatOwner, useChatStore } from '../../state/chat-store';
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
 import { useHubStore } from '../../state/hub-store';
@@ -22,7 +22,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, approvesPlan, type BarSeat, ChainBar, CloseTable, currentStep, followsBottom, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, waitsForAnswer, workingText } from './ChatParts';
+import { AGENT, approvesPlan, type BarSeat, ChainBar, CloseTable, currentStep, emptyThread, followOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, waitsForAnswer, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, withShades, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -67,7 +67,7 @@ export function ChatView({ session }: { session: Session }) {
   /** Whether each seat has any usage recorded: a Gemini CLI seat has none until its conversation's first request is read. */
   const measured = useHubStore(useShallow((state) => [session.id, ...hiddenIds].map((id) => state.usage.some((record) => record.sessionId === id))));
   /** This chat sits at another channel's table: it is written to from there. */
-  const seatedAt = useChatStore((state) => Object.entries(state.threads).find(([, thread]) => thread.table?.partner.sessionId === session.id || thread.table?.planner?.sessionId === session.id || thread.table?.seats?.some((seat, index) => index > 0 && seat.sessionId === session.id))?.[0] ?? null);
+  const seatedAt = useChatStore((state) => seatOwner(state.threads, session.id));
   const channels = useWorkspaceStore((state) => state.sessions.length);
   const engine = seatEngineOf(session.config); const agentId = session.config.engine === 'custom' ? session.config.agentId : undefined;
   const permissions: PermissionLevel = isAgentConfig(session.config) ? permissionLevel(session.config) : 'ask';
@@ -85,11 +85,12 @@ export function ChatView({ session }: { session: Session }) {
   /** The seat whose own conversation the thread shows instead of the table's; the setup panel, when open. */
   const [shown, setShown] = useState<string | null>(null); const [setup, setSetup] = useState<SetupMode | null>(null);
   const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const lastTop = useRef(0); const [away, setAway] = useState(false); const input = useRef<HTMLTextAreaElement>(null); const file = useRef<HTMLInputElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null); const root = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null); const root = useRef<HTMLDivElement>(null); const level = useRef<HTMLSelectElement>(null);
   /** Words quoted from a reply join the message box below what is written (Quote.tsx); the draft keeps them as typed text. */
   const { quote, note } = useQuoteInto(input, text, setText);
   useEffect(() => { if (viewing) dialog.current?.showModal(); else dialog.current?.close(); }, [viewing]);
-  useLayoutEffect(() => { const area = input.current; if (area) { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; } }, [text]);
+  // An empty box takes the stylesheet's height, which a short tile lowers to 32 px: a height set here stayed at what it was measured at.
+  useLayoutEffect(() => { const area = input.current; if (!area) return; if (!text) { area.style.height = ''; return; } area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; }, [text]);
 
   const showable = hidden.some(Boolean);
   const plannerId = table?.planner?.sessionId ?? record?.planner ?? null; const plannerSession = hidden.find((item) => item?.id === plannerId) ?? null;
@@ -107,6 +108,8 @@ export function ChatView({ session }: { session: Session }) {
   const entries = useMemo(() => shownSeat?.session && shownView ? shownSeat.thread.items.map((item) => ({ item, seat: shownView, thread: shownSeat.thread })) : merged, [shownSeat?.thread.items, shownSeat?.session, shownView, merged]);
   // Follow new content while the person is at the bottom; scrolling up to read stops that.
   useLayoutEffect(() => { const element = scroller.current; if (element && pinned.current) element.scrollTop = element.scrollHeight; }, [chat, entries]);
+  // And when the thread changes size while at the bottom (followOnResize).
+  useEffect(() => { const element = scroller.current; if (!element || typeof ResizeObserver === 'undefined') return; return followOnResize(element, pinned, ResizeObserver); }, []);
 
   const attach = async (files: Blob[]) => {
     setError('');
@@ -192,14 +195,18 @@ export function ChatView({ session }: { session: Session }) {
     if (!result?.ok) { chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.', settles, sent); restore(); } else undoNoteSent(session.id);
   };
   /** Sets the table's level; Full access only once confirmed (the select shows the level in effect until then). */
-  const choose = (level: PermissionLevel, confirmed = false) => {
-    if (level === 'full' && !confirmed) { setConfirmFull(true); return; }
-    setConfirmFull(false); void setPermissions(session.id, level).then((failure) => setError(failure ?? ''));
+  const choose = (chosen: PermissionLevel, confirmed = false) => {
+    if (chosen === 'full' && !confirmed) { setConfirmFull(true); return; }
+    if (confirmFull) backToLevel();
+    setConfirmFull(false); void setPermissions(session.id, chosen).then((failure) => setError(failure ?? ''));
   };
+  /** The confirm question went (Cancel, Escape or Turn on): the focus goes back to the level it came from, not to the page (after a timer, not a frame: a window not shown draws none). */
+  const backToLevel = () => setTimeout(() => refocus(document, level.current));
   const answerFor = (target: Session | null) => (requestId: string) => async (allow: boolean, allowEdits?: boolean, answers?: Record<string, string>) => {
     if (!target?.runId || !window.codingHub) return;
     const result = await window.codingHub.chat({ action: 'answer', sessionId: target.id, runId: target.runId, requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(answers ? { answers } : {}) }).catch(() => null);
-    if (result?.ok) chatAnswered(target.id, requestId, allow); else setError(result?.error.message ?? 'The answer could not be delivered.');
+    // The answered card's buttons go: the focus goes to the message box rather than to the page (refocus).
+    if (result?.ok) { chatAnswered(target.id, requestId, allow); setTimeout(() => refocus(document, input.current)); } else setError(result?.error.message ?? 'The answer could not be delivered.');
   };
   // Steady across renders, so a message that did not change is not drawn again (sameItem); an approval from any seat goes to that seat's run.
   const answerSeat = useSeatAnswers((seatId, requestId, allow, allowEdits, answers) => answerFor(seatId === session.id ? session : hidden.find((item) => item?.id === seatId) ?? null)(requestId)(allow, allowEdits, answers));
@@ -269,6 +276,7 @@ export function ChatView({ session }: { session: Session }) {
   const approvePlan = () => request({ action: 'table-plan', approve: true, note: '' });
   /** A reply that ended in an error, in a chat of its own with an empty box: Send again sends that message once more, exactly (retryMessage). */
   const retry = running && !busy && !table && !seatedAt && !text && !images.length ? retryMessage(chat.items) : null;
+  const empty = emptyThread(agent, running, table ? everyone : null);
   return <div ref={root} className={`chat-view ${table ? 'at-table' : ''}`} data-chat-session={session.id} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={onDrop}>
     {table && hierarchy && <ChainBar table={table} busy={busy} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={request}
       show={showable ? { seats: others.filter((view) => bySeat.get(view.id)?.session).map(({ id, name }) => ({ id, name })), showing: shownSeat?.session ? shown : null, onShow: setShown } : undefined} />}
@@ -280,15 +288,15 @@ export function ChatView({ session }: { session: Session }) {
       {others.map((view) => { const found = bySeat.get(view.id)?.session; return <span key={view.id} className="table-partner" title={found?.error ?? undefined}><b className={seatTone('seat-text', view)}>{view.name}</b> {stateOf(view)}</span>; })}
       <span className="table-status" aria-live="polite">{!running ? `${joinNames(others.map((view) => view.name))} ${others.length === 1 ? 'starts' : 'start'} with this channel` : missing ? 'A seat is gone: close the Round Table to chat with this agent alone' : stopped.length ? `Reopen to talk to ${others.length === 1 ? 'both' : 'everyone'} again` : hidden.every((item) => item?.status === 'running') ? 'Seating again…' : ''}</span>
       {running && !missing && stopped.length > 0 && <button className="quiet-button small" onClick={reopen}>Reopen</button>}
-      {editSeats && <button className="quiet-button small" title="Add or remove agents, and change their names, instructions and models" onClick={editSeats}><Settings2 size={13} /><span className="table-label">Seats</span></button>}
+      {editSeats && <button className="quiet-button small table-seats-button" title="Add or remove agents, and change their names, instructions and models" onClick={editSeats}><Settings2 size={13} /><span className="table-label">Seats</span></button>}
       {showable && <SeatShow lead={leadSeat.name} seats={others.filter((view) => bySeat.get(view.id)?.session)} showing={shownSeat?.session ? shown : null} onShow={setShown} />}
       <CloseTable others={others.map((view) => view.name)} onClose={closeTable} />
     </div>}
     {shownSeat?.session && shownView && <p className="table-seated" role="note">{shownView.name}'s own conversation, with what Trace passed to it. Your messages still go to the Round Table.</p>}
     {seatedAt && <p className="table-seated" role="note">At a Round Table: this chat answers there, and you write to it in that channel.</p>}
     <div className="chat-thread" ref={scroller} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
-      {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{running ? <><strong>No messages yet</strong><p>Ask {agent} about this project. Paste or drop screenshots to include them.</p></> : <><strong>{agent} is not running</strong><p>Start the channel to chat with {agent} in this folder.</p></>}</div>}
-      <ThreadItems entries={entries} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} />
+      {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" /><strong>{empty.title}</strong><p>{empty.line}</p></div>}
+      <ThreadItems entries={entries} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} tileAnnounces />
       {planReview && <div className="chain-plan-actions" role="group" aria-label="The plan waits for you"><button className="button primary small" title="Approve the plan, and the builder starts (Ctrl+Enter in the empty message box)" onClick={approvePlan}>Approve plan</button><span>or say what to change in the message box</span></div>}
       {retry && <div className="chat-retry"><button className="quiet-button small" title={`Send your last message again: ${retry.text.slice(0, 120)}${retry.images.length ? ` (${retry.images.length === 1 ? 'with its image' : `with its ${retry.images.length} images`})` : ''}`} onClick={() => void send(retry)}><RotateCcw size={13} aria-hidden="true" />Send again</button></div>}
       {busy && <p className={`chat-working${waitingAnswer ? ' waiting' : ''}`} aria-live="polite">{!waitingAnswer && <span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>}{workingText(waitingAnswer ? waitingSeats : workers, step, Boolean(table), waitingAnswer)}</p>}
@@ -303,8 +311,7 @@ export function ChatView({ session }: { session: Session }) {
       {commandNote && <p className="chat-notice" role="status">{commandNote}</p>}
       {/* A long Claude chat left idle is offered a compact first (T3 Code's idle compaction). */}
       {engine === 'claude' && running && session.runId && !chat.busy && !table && !seatedAt && <IdleCompact sessionId={session.id} runId={session.runId} usage={idleUsage} />}
-      {confirmFull && <div className="ui-banner warning chat-confirm" role="alertdialog" aria-label="Turn on Full access?"><TriangleAlert aria-hidden="true" /><div><p><strong>Turn on Full access?</strong> {permissionHelp(engine, 'full', true, agent)}{tableNote}</p>
-        <div className="ui-actions"><button className="button danger solid small" onClick={() => choose('full', true)}>Turn on Full access</button><button className="button secondary small" onClick={() => setConfirmFull(false)}>Cancel</button></div></div></div>}
+      {confirmFull && <FullAccessConfirm text={`${permissionHelp(engine, 'full', true, agent)}${tableNote}`} onConfirm={() => choose('full', true)} onCancel={() => { setConfirmFull(false); backToLevel(); }} />}
       {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
       {mention.list}
       {command.list}
@@ -313,7 +320,7 @@ export function ChatView({ session }: { session: Session }) {
         {!table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={channels >= MAX_CHANNELS ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || channels >= MAX_CHANNELS} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /><span className="chat-icon-label" aria-hidden="true">Add agents</span></button>}
         {asideable && !side && <button className="chat-icon" aria-label="Side question" title={replied ? `Side question: ask ${agent} something about this conversation without adding it (or type /btw and the question)` : `Side questions start from the conversation so far: ask once ${agent} has replied`} disabled={!replied} onClick={() => void aside()}><MessageCircleQuestion size={16} /></button>}
         {/* The level with its mark, so it reads as permissions; in a narrow tile only the mark shows (the level is its tooltip). */}
-        {!seatedAt && isAgentConfig(session.config) && <label className={`chat-permissions-wrap ${permissions}`}><ShieldCheck size={14} aria-hidden="true" /><select className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${isHermesChat(session.config) ? ` ${HERMES_COMMANDS_NOTE}` : ''}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>
+        {!seatedAt && isAgentConfig(session.config) && <label className={`chat-permissions-wrap ${permissions}`}><ShieldCheck size={14} aria-hidden="true" /><select ref={level} className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${isHermesChat(session.config) ? ` ${HERMES_COMMANDS_NOTE}` : ''}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>
           {levelsFor(engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select></label>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />

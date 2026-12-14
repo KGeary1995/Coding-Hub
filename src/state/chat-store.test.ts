@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, retryMessage, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { type ChatThread, applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, retryMessage, seatOwner, STOPPED, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
 import { workingText } from '../components/chat/ChatParts';
 
 const items = () => useChatStore.getState().threads.s.items;
@@ -282,5 +282,31 @@ describe('Send again after a reply that ended in an error', () => {
   it('offers nothing for a message whose images are another device’s thumbnails', () => {
     const said = { kind: 'user' as const, id: 'u', text: 'look', images: ['data:image/png;base64,AAAA'], at: '' }; const failed = { kind: 'notice' as const, id: 'n', text: 'failed', error: true };
     expect(retryMessage([said, failed])).toBeNull(); expect(retryMessage([{ ...said, whole: true as const }, failed])).toEqual({ text: 'look', images: [png] });
+  });
+});
+
+describe('the 1.72 audit fixes in the thread store', () => {
+  beforeEach(() => { useChatStore.setState({ threads: {} }); chatStarted('s', 'r', false); });
+  it('says a reply the person stopped plainly, not as an error, and offers no Send again for it (I3)', () => {
+    chatSent('s', 'build it', []); event({ type: 'done', isError: true, error: STOPPED, stopped: 'you' });
+    expect(items().at(-1)).toMatchObject({ kind: 'notice', text: 'Stopped by you.', error: false }); expect(retryMessage(items())).toBeNull();
+    // Any other error stays one, with Send again.
+    chatSent('s', 'again', []); event({ type: 'done', isError: true, error: 'The API returned 529.' });
+    expect(items().at(-1)).toMatchObject({ kind: 'notice', text: 'The API returned 529.', error: true }); expect(retryMessage(items())).toEqual({ text: 'again', images: [] });
+  });
+  it('says "Stopped by you." only for a Stop the person pressed: Discord\'s and Trace\'s own say so, and a host that does not say is plain (B1)', () => {
+    const said = (stopped?: 'you' | 'discord' | 'trace') => { chatSent('s', 'go', []); event({ type: 'done', isError: true, error: STOPPED, ...(stopped ? { stopped } : {}) }); return items().at(-1); };
+    expect(said('discord')).toMatchObject({ kind: 'notice', text: 'Stopped from Discord.', error: false });
+    expect(said('trace')).toMatchObject({ kind: 'notice', text: 'Stopped.', error: false });
+    expect(said()).toMatchObject({ kind: 'notice', text: 'Stopped.', error: false });
+    expect(retryMessage(items())).toBeNull();
+  });
+  it('finds the channel whose Round Table a chat sits at, from one pass kept for each version of the threads (P2)', () => {
+    const table = (partner: string, seats: string[] = []) => ({ partner: { sessionId: partner, runId: 'r', engine: 'codex' as const }, driver: 'claude' as const, rounds: 2, round: 0, phase: 'idle' as const, agreed: false, ...(seats.length ? { seats: seats.map((sessionId) => ({ sessionId, runId: 'r', engine: 'codex' as const })) } : {}) });
+    const empty = { runId: null, items: [], results: {}, busy: false, model: null };
+    const threads: Record<string, ChatThread> = { lead: { ...empty, table: table('codex1', ['lead', 'codex1', 'tests']) }, other: { ...empty, table: table('codex2') }, alone: empty };
+    expect(seatOwner(threads, 'codex1')).toBe('lead'); expect(seatOwner(threads, 'tests')).toBe('lead'); expect(seatOwner(threads, 'codex2')).toBe('other');
+    // The lead is not seated at its own table, and a chat at no table is at none.
+    expect(seatOwner(threads, 'lead')).toBeNull(); expect(seatOwner(threads, 'alone')).toBeNull();
   });
 });

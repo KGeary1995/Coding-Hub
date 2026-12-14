@@ -176,7 +176,7 @@ export function CommandMenu() {
     else if (event.key === 'Enter') { event.preventDefault(); run(items[selected]); }
   };
   const groups = GROUP_ORDER.map((group) => ({ group, entries: items.map((item, index) => ({ item, index })).filter(({ item }) => item.group === group) })).filter(({ entries }) => entries.length);
-  return <><button className="command-trigger" aria-label="Search or run a command" title={`Search or run a command (${MOD_KEY} ⇧ P; ${MOD_KEY} ⇧ F searches files)`} onClick={() => openCommandMenu()}><Search className="command-trigger-icon" size={16} aria-hidden="true" /><span>Search or run a command</span><kbd aria-hidden="true">{MOD_KEY} ⇧ P</kbd></button>
+  return <><button className="command-trigger" title={`Search or run a command (${MOD_KEY} ⇧ P; ${MOD_KEY} ⇧ F searches files)`} onClick={() => openCommandMenu()}><Search className="command-trigger-icon" size={16} aria-hidden="true" /><span>Search or run a command</span><kbd aria-hidden="true">{MOD_KEY} ⇧ P</kbd></button>
     {open && <div className="command-backdrop tr-scrim" onClick={() => setOpen(false)}>
       <section ref={dialog} className="command-menu tr-command" role="dialog" aria-modal="true" aria-label="Workspace commands" onClick={(event) => event.stopPropagation()}>
         <div className="tr-command-input"><Search size={16} aria-hidden="true" />
@@ -195,7 +195,7 @@ export function CommandMenu() {
           {limited && <p className="tr-command-empty" role="status">The search stopped before it read everything, so some files or notes may be missing. Type more, or search memory alone with #.</p>}
           {!items.length && <p className="tr-command-empty">{searchesFiles(scope, text) || scope === 'actions' || scope === 'channels' || !text ? 'No matches.' : 'Keep typing to search files and memory.'}</p>}
         </div>
-        <footer className="tr-command-footer"><span><kbd>↑↓</kbd> move</span><span><kbd>⏎</kbd> run</span><span><kbd>Tab</kbd> scope</span><span><kbd>Esc</kbd> close</span></footer>
+        <div className="tr-command-footer"><span><kbd>↑↓</kbd> move</span><span><kbd>⏎</kbd> run</span><span><kbd>Tab</kbd> scope</span><span><kbd>Esc</kbd> close</span></div>
       </section>
     </div>}</>;
 }

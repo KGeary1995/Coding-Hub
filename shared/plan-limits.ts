@@ -39,10 +39,13 @@ export interface PlanLimits {
 /** Parses Claude Code's `/usage` text ("Current session: 5% used · resets Oct 25 at 11:59pm (America/Los_Angeles)"). */
 export function parseClaudeUsage(text: string): LimitWindow[] {
   const windows: LimitWindow[] = [];
-  // An indented line, and a share under one percent ("<1% used", read as 1), are read too.
-  for (const match of text.matchAll(/^[ \t]*Current (session|week)( \(([^)]+)\))?:\s*<?\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets ([^\n(]+?)(?:\s*\([^)]*\))?)?\s*$/gm)) {
+  // An indented line, and a share under one percent ("<1% used", read as 1), are read too. Other "·" parts are skipped:
+  // a later Claude Code (seen 2026-12-13) prints "· day 2 of 7 ·" before the reset, and that line was dropped whole, so the
+  // bar showed the Fable week instead of the week for all models.
+  for (const match of text.matchAll(/^[ \t]*Current (session|week)( \(([^)]+)\))?:\s*<?\s*(\d+(?:\.\d+)?)% used([^\n]*)$/gm)) {
     const scope = match[3]; const label = match[1] === 'session' ? 'Session' : !scope || /^all models$/i.test(scope) ? 'Week' : `Week (${scope})`;
-    windows.push({ label, usedPercent: Number(match[4]), resets: match[5]?.trim() || null });
+    const resets = /·\s*resets ([^·\n(]+?)(?:\s*\([^)]*\))?\s*(?:·|$)/.exec(match[5])?.[1]?.trim() || null;
+    windows.push({ label, usedPercent: Number(match[4]), resets });
   }
   return windows;
 }
@@ -73,6 +76,27 @@ export function codexWindows(windows: unknown[]): LimitWindow[] {
 export const limitLevel = (percent: number) => percent >= 90 ? 'critical' : percent >= 75 ? 'warning' : 'ok';
 /** Each engine's name on a plan's limits (status bar, Usage, alerts, the phone). */
 export const PLAN_NAME: Record<PlanLimits['engine'], string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes' };
+
+/** Whether two readings are one login: the default sign-in signed in to a profile's account (`signedInAs` names that profile, by the email both keep). */
+export const sameLogin = (a: PlanLimits, b: PlanLimits) => a !== b && a.engine === b.engine && Boolean(a.account === 'Default' && a.signedInAs && a.signedInAs === b.account || b.account === 'Default' && b.signedInAs && b.signedInAs === a.account);
+/**
+ * One reading per account: the default sign-in and a Claude profile signed in to the same account report the same limits,
+ * which warned twice. The default is left out when it is signed in to a profile's account (sameLogin) and that profile has
+ * its own reading: a profile whose check failed (no windows, an expired sign-in) leaves the default's reading to warn.
+ * Where that is unknown (no email beside a sign-in), a reading whose windows match an earlier one of the same engine
+ * exactly (each share and reset time, read in the same check) is taken for the same account. Used by the desktop alerts
+ * and the status bar's Claude cell, so both count an account once.
+ */
+export function distinctAccounts(limits: PlanLimits[]): PlanLimits[] {
+  const same = (a: PlanLimits, b: PlanLimits) => JSON.stringify(a.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets])) === JSON.stringify(b.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets]));
+  const kept: PlanLimits[] = [];
+  for (const plan of limits) {
+    if (plan.account === 'Default' && limits.some((other) => sameLogin(plan, other) && other.windows.length > 0)) continue;
+    if (plan.windows.length && kept.some((other) => other.engine === plan.engine && other.account !== plan.account && same(other, plan))) continue;
+    kept.push(plan);
+  }
+  return kept;
+}
 
 /**
  * `hermes usage --json` (Hermes Agent 0.23.6; its keys are documented as stable): the account limits of the provider Hermes

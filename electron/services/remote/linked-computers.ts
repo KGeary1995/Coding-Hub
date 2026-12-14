@@ -33,6 +33,18 @@ const linkSchema = z.object({ id: z.uuid(), name: z.string().min(1).max(100), ur
 type Link = z.infer<typeof linkSchema>;
 /** The most computers one Trace links. */
 export const LINK_LIMIT = 20;
+/** A request the computer answered with an error status: the status is kept, so "not found" is read from it, never from its words. */
+export class LinkFailed extends HubError { constructor(message: string, readonly status: number) { super('LINK_FAILED', message); } }
+/** A request a computer answered with 404: its Trace is older than the request. Only the status counts, so an error whose own words say "not found" (a missing file, a channel) is not taken for an old Trace. */
+export const isOldTrace = (error: unknown) => error instanceof LinkFailed && error.status === 404;
+/**
+ * What a linked computer's tab says when its channel stream fails. A 404 means it answered but its Trace has no stream
+ * yet: said as what to do, not as its own words ("Not found." beside "not reachable", audit F11).
+ */
+export function connectionError(error: unknown, name: string): string {
+  if (isOldTrace(error)) return `Update Trace on ${name}: it answered, but is too old to show its channels here.`;
+  return error instanceof HubError ? error.message : `${name} could not be reached.`;
+}
 const limitReached = () => new HubError('LINK_LIMIT', `Trace links at most ${LINK_LIMIT} computers. Unlink one in Settings → Other computers, then link again.`);
 const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.number().int(), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), runId: z.string().max(100).nullable(), running: z.boolean(), attention: z.string().max(2000).nullable(), cols: dimensions.cols.nullable().catch(null), rows: dimensions.rows.nullable().catch(null), topic: z.string().max(200).optional(), failed: z.string().max(300).optional(), done: z.literal(true).optional(), ready: z.literal(true).optional(), review: z.literal(true).optional(), coaching: z.object({ id: z.uuid(), tips: z.array(z.string().max(500)).max(4), review: z.object({ advice: z.string().max(2000), rewrite: z.string().max(8000) }).nullable() }).optional(), chat: z.literal(true).optional(), table: z.enum(['claude', 'codex', 'gemini']).optional(), account: z.object({ name: z.string().min(1).max(120), tone: z.number().int().min(0).max(20) }).optional(),
   // A custom agent's channel (1.40.0) and how it looks: without it, its channels were dropped here. No `preview`: GET /api/preview is for this computer's own channels.
@@ -97,7 +109,7 @@ export function tailnetOf(url: string): string | null {
 }
 
 interface Connection {
-  link: Link; controller: AbortController | null; stopped: boolean; connected: boolean; error: string | null;
+  link: Link; controller: AbortController | null; stopped: boolean; connected: boolean; error: string | null; /** It answered, but has no channel stream: Trace there is too old (audit F11). */ old?: boolean;
   channels: RemoteChannel[]; mirrors: Map<string, ScreenMirror>; wake?: () => void; /** Woken from sleep: the next try is now. */ woken?: boolean;
   /** Its chat channels' recent events, for this window's tab and this computer's phones. */
   chats: ChatReplayBuffer;
@@ -174,7 +186,7 @@ export class LinkedComputers implements RemoteRelay {
       const link = links.get(id); const advertised = found.get(id); const connection = this.connections.get(id); const removed = link ? undefined : this.removed.get(id);
       const name = advertised?.name ?? link?.name ?? removed!.name;
       // A linked computer is reached only at the address saved with its key; Drive's address is only offered for linking.
-      return { id, name, url: link?.url ?? this.trusted(advertised?.url ?? null) ?? removed?.url ?? null, linked: Boolean(link), connected: Boolean(connection?.connected), error: connection?.error ?? (removed ? `Removed on ${name}. Enter a code from ${name} to link again.` : null), channels: connection?.connected ? this.tagged(connection) : [] };
+      return { id, name, url: link?.url ?? this.trusted(advertised?.url ?? null) ?? removed?.url ?? null, linked: Boolean(link), connected: Boolean(connection?.connected), old: Boolean(connection?.old && !connection.connected), error: connection?.error ?? (removed ? `Removed on ${name}. Enter a code from ${name} to link again.` : null), channels: connection?.connected ? this.tagged(connection) : [] };
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
   /**
@@ -324,7 +336,7 @@ export class LinkedComputers implements RemoteRelay {
     const link = this.linked(id);
     try { await this.request(link, 'api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chat ? { chat } : {}), ...(engine === 'custom' && agent ? { agent } : {}) }), signal: AbortSignal.timeout(30000) }); }
     catch (error) {
-      if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to add channels there from here.`); throw error; }
+      if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to add channels there from here.`); throw error; }
   }
   /**
    * The custom agents turned on there (docs/custom-agents.md), for + Channel on its tab: its /api/me, as its phones read
@@ -340,25 +352,25 @@ export class LinkedComputers implements RemoteRelay {
   async pasteImage(id: string, sessionId: string, runId: string, image: string) {
     const link = this.linked(id);
     try { await this.request(link, 'api/paste-image', { method: 'POST', body: JSON.stringify({ sessionId, runId, image }), signal: AbortSignal.timeout(60000) }); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to paste images there from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to paste images there from here.`); throw error; }
   }
   /** Has the AI review the prompt a channel there was coached on (that computer's Claude Code or Codex does it). */
   async coachReview(id: string, tip: string) {
     const link = this.linked(id);
     try { await this.request(link, 'api/coaching-review', { method: 'POST', body: JSON.stringify({ id: tip }), signal: AbortSignal.timeout(150000) }); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to ask about its prompts from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to ask about its prompts from here.`); throw error; }
   }
   /** Restart and install the latest version there. A Trace before 1.15 there answers 404. */
   async update(id: string): Promise<{ message: string }> {
     const link = this.linked(id);
     try { const body = await (await this.request(link, 'api/update', { method: 'POST', body: '{}', signal: AbortSignal.timeout(10 * 60000) })).json() as { message?: unknown }; return { message: typeof body.message === 'string' ? body.message.slice(0, 300) : `Trace on ${link.name} is updating.` }; }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Trace on ${link.name} is older than 1.15, so it can't be updated from here. Install the latest version there by hand once.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Trace on ${link.name} is older than 1.15, so it can't be updated from here. Install the latest version there by hand once.`); throw error; }
   }
   /** That computer's Trace (GET /api/trace-status, after 1.63.1), checked here; null from a Trace there too old to say. */
   async traceStatus(id: string): Promise<LinkedTraceStatus | null> {
     const link = this.linked(id); let body: unknown;
     try { body = await (await this.request(link, 'api/trace-status', { signal: AbortSignal.timeout(10000) })).json(); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) return null; throw error; }
+    catch (error) { if (isOldTrace(error)) return null; throw error; }
     const parsed = TRACE_STATUS_SCHEMA.safeParse(body); if (!parsed.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
     return parsed.data;
   }
@@ -366,7 +378,7 @@ export class LinkedComputers implements RemoteRelay {
   async restart(id: string): Promise<{ message: string }> {
     const link = this.linked(id); let body: { message?: unknown };
     try { body = await (await this.request(link, 'api/trace-restart', { method: 'POST', body: '{}', signal: AbortSignal.timeout(30000) })).json() as { message?: unknown }; }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to restart it from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to restart it from here.`); throw error; }
     return { message: typeof body.message === 'string' ? body.message.slice(0, 400) : `Trace on ${link.name} is restarting.` };
   }
   /**
@@ -377,7 +389,7 @@ export class LinkedComputers implements RemoteRelay {
     const link = this.linked(id); let body: unknown;
     try { body = await (await this.request(link, 'api/trace-update', { method: 'POST', body: JSON.stringify(stopKept ? { stopKept } : {}), signal: AbortSignal.timeout(60000) })).json(); }
     catch (error) {
-      if (!(error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message))) throw error;
+      if (!(isOldTrace(error))) throw error;
       return { state: 'installing', version: null, message: (await this.update(id)).message };
     }
     const parsed = UPDATE_ANSWER_SCHEMA.safeParse(body); if (!parsed.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
@@ -402,7 +414,7 @@ export class LinkedComputers implements RemoteRelay {
   async transcript(id: string, sessionId: string): Promise<ChannelTranscript> {
     const link = this.linked(id);
     try { return ((await (await this.request(link, `api/transcript?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(20000) })).json()) as { transcript?: ChannelTranscript }).transcript ?? null; }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to read its conversations from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to read its conversations from here.`); throw error; }
   }
   /**
    * That computer's CLI conversations (its phones' History, GET /api/history, from 1.16), checked here: at most 100, each
@@ -411,7 +423,7 @@ export class LinkedComputers implements RemoteRelay {
   async history(id: string): Promise<RemoteHistoryItem[]> {
     const link = this.linked(id); let body: unknown;
     try { body = await (await this.request(link, 'api/history', { signal: AbortSignal.timeout(20000) })).json(); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to see its conversations from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to see its conversations from here.`); throw error; }
     const listed = HISTORY_SCHEMA.safeParse(body);
     if (!listed.success) throw new HubError('LINK_FAILED', `${link.name} sent a conversation list Trace could not read.`);
     return listed.data;
@@ -420,7 +432,7 @@ export class LinkedComputers implements RemoteRelay {
   async resumeHistory(id: string, key: string) {
     const link = this.linked(id);
     try { await this.request(link, 'api/history-resume', { method: 'POST', body: JSON.stringify({ key }), signal: AbortSignal.timeout(30000) }); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to resume its conversations from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to resume its conversations from here.`); throw error; }
   }
   /**
    * Starts Trace there when it is closed, through its start service (Let my other computers start Trace here: Windows'
@@ -444,7 +456,7 @@ export class LinkedComputers implements RemoteRelay {
   async chat(id: string, request: ChatRequest) {
     const link = this.linked(id);
     try { await this.request(link, 'api/chat', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(120000) }); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to use its chat channels from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to use its chat channels from here.`); throw error; }
   }
   /** A chat channel's recent events there, as this computer received them over the link. */
   chatHistory(id: string, sessionId: string): ChatReplay { this.linked(id); return this.connections.get(id)?.chats.take(sessionId) ?? { sessionId, runId: null, events: [] }; }
@@ -462,7 +474,7 @@ export class LinkedComputers implements RemoteRelay {
     catch (error) { throw this.settingsOld(link, error); }
     return this.checkedSettings(link, body);
   }
-  private settingsOld(link: Link, error: unknown) { return error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to change its channel settings from here.`) : error; }
+  private settingsOld(link: Link, error: unknown) { return isOldTrace(error) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to change its channel settings from here.`) : error; }
   private checkedSettings(link: Link, body: unknown): RemoteChannelSettings {
     const read = SETTINGS_SCHEMA.safeParse(body); if (!read.success) throw new HubError('LINK_FAILED', `${link.name} sent channel settings Trace could not read.`);
     return read.data;
@@ -473,7 +485,7 @@ export class LinkedComputers implements RemoteRelay {
    */
   async seen(id: string, sessionId: string) {
     try { await this.request(this.linked(id), 'api/seen', { method: 'POST', body: JSON.stringify({ sessionId }), signal: AbortSignal.timeout(15000) }); }
-    catch (error) { if (!(error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message))) throw error; }
+    catch (error) { if (!(isOldTrace(error))) throw error; }
   }
   async control(id: string, sessionId: string, control: ChannelControl) { await this.request(this.linked(id), 'api/control', { method: 'POST', body: JSON.stringify({ sessionId, control }), signal: AbortSignal.timeout(60000) }); }
   /** A phone key from a linked computer for one of this computer's phones, so the phone can reach it directly. */
@@ -578,7 +590,7 @@ export class LinkedComputers implements RemoteRelay {
     try { response = await this.fetcher(new URL(path, link.url), { ...init, headers: { ...init.headers, Authorization: `Bearer ${link.token}`, 'Content-Type': 'application/json' } }); }
     catch (error) { if ((error as Error).name === 'AbortError') throw error; throw new HubError('LINK_UNREACHABLE', `${link.name} could not be reached.`); }
     if (response.status === 401) throw new HubError('LINK_REVOKED', `${link.name} no longer accepts this computer. Link it again in Settings → Other computers.`);
-    if (!response.ok) throw new HubError('LINK_FAILED', (await response.json().catch(() => ({})) as { error?: string }).error ?? `${link.name} did not accept the request.`);
+    if (!response.ok) throw new LinkFailed((await response.json().catch(() => ({})) as { error?: string }).error ?? `${link.name} did not accept the request (${response.status}).`, response.status);
     return response;
   }
   /** Coalesces status updates for the desktop window. */
@@ -597,7 +609,7 @@ export class LinkedComputers implements RemoteRelay {
         connection.controller = new AbortController();
         try {
           const response = await this.request(link, 'api/stream?all=1', { signal: connection.controller.signal });
-          connection.connected = true; connection.error = null; connectedAt = Date.now(); this.notify();
+          connection.connected = true; connection.error = null; connection.old = false; connectedAt = Date.now(); this.notify();
           void this.sendRevocations(link);
           // The other computer gave the tiles' sizes back when the last stream closed: ask for them again.
           for (const [sessionId, fit] of connection.fits) void this.request(link, 'api/size', { method: 'POST', body: JSON.stringify({ sessionId, ...fit }) }).catch(() => {});
@@ -621,7 +633,7 @@ export class LinkedComputers implements RemoteRelay {
           if (!connection.stopped) connection.error = `${link.name} closed the connection.`;
         } catch (error) {
           if (connection.stopped) return;
-          connection.error = error instanceof HubError ? error.message : `${link.name} could not be reached.`; oversized = error instanceof HubError && error.code === 'LINK_TOO_LARGE';
+          connection.error = connectionError(error, link.name); connection.old = isOldTrace(error); oversized = error instanceof HubError && error.code === 'LINK_TOO_LARGE';
           // A removed key will not start working again by itself.
           if (error instanceof HubError && error.code === 'LINK_REVOKED') { this.forget(connection); return; }
         }

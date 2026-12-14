@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type SubagentStep } from '../../../shared/chat';
+import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type StopBy, type SubagentStep, STOPPED } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
@@ -46,7 +46,9 @@ export interface ChatStream {
   start(): void; send(message: string, images: ChatImage[]): void;
   /** `answers`: an AskUserQuestion's answers (askedQuestions), for Claude; other agents ask no such questions. */
   /** `reason`: what the person wrote instead of answering (Claude chats): the request is declined and Claude is told it. */
-  answer(requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>, reason?: string): boolean; interrupt(): void; close(): void; push(data: string): void;
+  answer(requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>, reason?: string): boolean; close(): void; push(data: string): void;
+  /** Stops the reply under way. `by`: who stopped it (the person when not said), which its `done` carries as `stopped`. */
+  interrupt(by?: StopBy): void;
   /** A Round Table's reviewer reads but does not edit: Claude's plan mode, Codex's read-only sandbox. */
   setReadOnly(readOnly: boolean): void;
   /** What the agent may do without asking, from its next action (Claude) or next turn (Codex). */
@@ -89,6 +91,9 @@ export function limitNotice(info: unknown, now = new Date()): { key: string; tex
   const used = limit.unifiedWindows?.[type]?.utilization; const share = typeof used === 'number' && used > 0 && used <= 1 ? ` ${Math.round(used * 100)}% of` : '';
   return { key, text: `Claude has used${share || ' most of'} its ${name} usage limit.${resets}` };
 }
+
+/** How a reply ends, when Trace ends it rather than its result (watch). */
+type Ending = { isError: boolean; error: string | null; stopped?: StopBy };
 
 export class ClaudeStream implements ChatStream {
   private lines = new Lines();
@@ -181,16 +186,16 @@ export class ClaudeStream implements ChatStream {
   private lost: unknown = null;
   /** Whether the watch is Stop's (`watch`'s `stop`): an approval left open does not put it off. */
   private stopping = false;
-  private watch(end: { isError: boolean; error: string | null } | null, stop = false, ms = stop ? STOP_DONE_MS : HELD_DONE_MS) {
+  private watch(end: Ending | null, stop = false, ms = stop ? STOP_DONE_MS : HELD_DONE_MS) {
     this.timers.clear(this.lost); this.stopping = !!end && stop;
-    this.lost = end ? this.timers.set(() => { this.lost = null; this.stopping = false; if (this.pending.size && !stop) this.watch(end); else { this.finish(end.isError, end.error); this.stopEnded = stop; } }, ms, 'watch') : null;
+    this.lost = end ? this.timers.set(() => { this.lost = null; this.stopping = false; if (this.pending.size && !stop) this.watch(end); else { this.finish(end.isError, end.error, end.stopped); this.stopEnded = stop; } }, ms, 'watch') : null;
   }
   /**
    * How the owed reply ends if the watch ends it: the first error of Trace's turns since the last message sent (a
    * notification's success does not undo it). A message sent clears it, since that error was said as a notice already, as
    * the end of a message that starts its own reply says only how that reply went. Every end of the reply clears it.
    */
-  private ending: { isError: boolean; error: string | null } | null = null;
+  private ending: Ending | null = null;
   /** A turn begins: a message started (`command_lifecycle`), or its `init`. Its result follows. */
   private begins(message: Record<string, unknown>) { return (message.type === 'command_lifecycle' && message.state === 'started') || (message.type === 'system' && message.subtype === 'init'); }
   /** Lines only a turn under way sends (not a background subagent's): its words, tools and approvals, or its start. */
@@ -201,15 +206,18 @@ export class ClaudeStream implements ChatStream {
   /** Stop ended the reply itself (its watch went off): a result that still comes for the stopped turn ends nothing more. */
   private stopEnded = false;
   /** Ends Trace's reply: nothing is owed or waiting any more. */
-  private finish(isError: boolean, error: string | null) {
+  private finish(isError: boolean, error: string | null, stopped?: StopBy) {
     this.stopped = false; this.stopNotice = false; this.release(false); this.watch(null); this.ending = null; this.owed = 0; this.waiting.clear();
-    this.emit({ type: 'done', isError, error, ...this.stillOpen() });
+    this.emit({ type: 'done', isError, error, ...this.stillOpen(), ...(stopped ? { stopped } : {}) });
   }
+  /** How a reply Stop ended ends: Stopped, saying who stopped it. */
+  private stopEnd(): Ending { return { isError: true, error: STOPPED, stopped: this.stopBy }; }
   /** Claude Code takes /compact as a message in this mode too (seen with 2.1.332: a compact_boundary, then its result). */
   compact() { this.send('/compact', []); }
   send(message: string, images: ChatImage[]) {
-    // Stop ended the reply itself just now: the stopped turn's result may still come, and say Stopped (stopNotice).
-    this.watch(null); this.ending = null; this.stopNotice ||= this.stopped || this.stopEnded; this.stopEnded = false; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
+    // Stop ended the reply itself just now: the stopped turn's result may still come, and say Stopped (stopNotice). A Stop
+    // while nothing was owed stopped no reply of Trace's: it is not carried into the next one (1.72 review).
+    this.watch(null); this.ending = null; this.stopNotice ||= (this.stopped && this.owed > 0) || this.stopEnded; this.stopEnded = false; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
     const content = [...images.map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.line({ type: 'user', uuid, message: { role: 'user', content } });
   }
@@ -231,10 +239,10 @@ export class ClaudeStream implements ChatStream {
    * of it does. With none (the watch runs, or a held turn with a message still waiting), the reply ends STOP_DONE_MS later.
    * Either way as Stopped, unless a turn begins meanwhile (a message waiting starts): its result decides.
    */
-  interrupt() {
-    const idle = (this.lost !== null && !this.stopping) || this.held; this.stopped = true; this.control({ subtype: 'interrupt' }); this.release(true);
+  interrupt(by: StopBy = 'you') {
+    const idle = (this.lost !== null && !this.stopping) || this.held; this.stopped = true; this.stopBy = by; this.control({ subtype: 'interrupt' }); this.release(true);
     // Pressed again while Stop's watch runs, it keeps that one; once a turn began since, it watches that turn.
-    if (this.owed > 0 && !this.stopping) this.watch({ isError: true, error: 'Stopped.' }, true, idle ? STOP_DONE_MS : STOP_QUIET_MS);
+    if (this.owed > 0 && !this.stopping) this.watch(this.stopEnd(), true, idle ? STOP_DONE_MS : STOP_QUIET_MS);
   }
   /** Requests still waiting when the run ends are closed in the window. */
   close() { this.release(false); this.watch(null); this.ending = null; this.owed = 0; this.waiting.clear(); for (const requestId of this.pending.keys()) this.emit({ type: 'permission-done', requestId }); this.pending.clear(); }
@@ -248,9 +256,12 @@ export class ClaudeStream implements ChatStream {
   private read(message: Record<string, unknown>) {
     const type = message.type;
     // A turn beginning ends the stopped turn's notice and Stop's own end of it: any result of the stopped turn came before.
-    if (this.begins(message)) { this.stopNotice = false; this.stopEnded = false; }
+    // With nothing owed, so does a Stop pressed before it: a turn Claude started itself decides by its result, and a real
+    // error in it says its own words. With a reply owed, the turn beginning may be the one Stop was pressed for (its init
+    // can come after Stop).
+    if (this.begins(message)) { this.stopNotice = false; this.stopEnded = false; if (this.owed === 0) this.stopped = false; }
     // Stop's watch: a turn beginning gives way to it; a line of the turn under way waits on (STOP_QUIET_MS from it).
-    if (this.lost && this.stopping) { if (this.begins(message)) this.watch(null); else if (this.working(message)) this.watch({ isError: true, error: 'Stopped.' }, true, STOP_QUIET_MS); }
+    if (this.lost && this.stopping) { if (this.begins(message)) this.watch(null); else if (this.working(message)) this.watch(this.stopEnd(), true, STOP_QUIET_MS); }
     else if (this.lost && this.working(message)) this.watch(null);
     // A subagent's messages carry its Agent call's id (the main agent's carry null): not the agent's own words, but its
     // subagent's steps, shown under that call's card. The Agent call and its result are the main agent's.
@@ -261,7 +272,7 @@ export class ClaudeStream implements ChatStream {
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
       if (response?.subtype !== 'error') return;
       // Refused while a turn from Discord needs it to ask: that turn does not go on at the person's own mode.
-      if (sent.strict && this.strict) { this.emit({ type: 'notice', text: STRICT_REFUSED }); this.interrupt(); return; }
+      if (sent.strict && this.strict) { this.emit({ type: 'notice', text: STRICT_REFUSED }); this.interrupt('trace'); return; }
       this.emit({ type: 'notice', text: `Claude did not change its permissions: ${text(response.error) || 'it refused'}.` });
       // Only a refused change of level (not a reviewer's plan mode) is undone, and only if it was the last one sent:
       // a later change, whether its answer came already or not, is what the person chose since.
@@ -370,11 +381,13 @@ export class ClaudeStream implements ChatStream {
           return;
         }
       }
-      const error = isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null;
+      // The turn Stop ended says Stopped, as the watch does, not the CLI's own words for it ("Interrupted by the person." read as an error).
+      const stop = isError && (this.stopped || this.stopNotice);
+      const error = isError ? (stop ? STOPPED : text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null;
       // A message Claude has not taken in yet starts the next reply: the reply goes on (after Stop too, and the thread says so),
       // unless that message never shows up (watch).
-      if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped || this.stopNotice ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.stopNotice = false; this.release(false); if (isError || !this.ending) this.ending = { isError, error }; this.watch(this.ending); return; }
-      this.finish(isError, error);
+      if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped || this.stopNotice ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.stopNotice = false; this.release(false); if (isError || !this.ending) this.ending = stop ? this.stopEnd() : { isError, error }; this.watch(this.ending); return; }
+      this.finish(isError, error, stop ? this.stopBy : undefined);
     }
   }
   /**
@@ -410,6 +423,8 @@ export class ClaudeStream implements ChatStream {
   }
   /** Background subagents running now, whether a `done` is held for them, the wait for a result after they end, and whether Stop was pressed since the last send. */
   private agents = 0; private held = false; private timer: unknown = null; private stopped = false;
+  /** Who pressed the last Stop (interrupt's `by`): what a reply it ended says. */
+  private stopBy: StopBy = 'you';
   /** Stop was pressed before a message sent since (which clears `stopped`, as that turn is the next one): the interrupted turn's end still says Stopped. */
   private stopNotice = false;
   private streaming: string | null = null;

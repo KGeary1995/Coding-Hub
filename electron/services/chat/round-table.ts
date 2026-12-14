@@ -1,4 +1,4 @@
-import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, MISSED_NOTE_LENGTH, MISSED_NOTES, type MissedNotes, type RoundTableState } from '../../../shared/chat';
+import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, MISSED_NOTE_LENGTH, MISSED_NOTES, type MissedNotes, type RoundTableState, type StopBy } from '../../../shared/chat';
 import { HubError } from '../cli/engine-adapter';
 import type { PermissionLevel, SeatEngine } from '../../../shared/types';
 import { apply, type Finding, findingsFor, makeRoomForFinding, MAX_FINDINGS, parseAnswers, parseFindings, unreadLines, unreadNotice } from '../../../shared/findings';
@@ -14,7 +14,8 @@ export interface TableHost {
   send(runId: string, text: string, images: ChatImage[]): void;
   setReadOnly(runId: string, readOnly: boolean): void;
   answer(runId: string, requestId: string, allow: boolean): void;
-  interrupt(runId: string): void;
+  /** `by`: the person's Stop at the table, or Trace's own (a seat busy from before, a seat whose process ended). */
+  interrupt(runId: string, by: StopBy): void;
   /** Compacts the run's conversation as a turn of its own (its `done` ends it); false when its agent cannot from Trace. */
   compact?(runId: string): boolean;
   emit(owner: number, envelope: ChatEnvelope): void;
@@ -252,7 +253,7 @@ export class RoundTables {
     this.tables.set(leadRunId, table); this.roles(table);
     // A seat still at work from before (a table closed while it worked) is stopped; nothing is sent to it until that
     // turn has ended.
-    for (const seat of made) if (seat.stale) { try { this.host.interrupt(seat.runId); } catch { /* Ended. */ } }
+    for (const seat of made) if (seat.stale) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } }
     // Seated again (every conversation resumed): they know each other already, so no summary and no new brief.
     if (saved.rejoin) for (const seat of made) seat.briefed = true;
     // A conversation already under way: the leading agent sums it up, and the newcomers get that plus the latest messages.
@@ -427,7 +428,7 @@ export class RoundTables {
     const left = table.seats.filter((seat) => !made.includes(seat));
     for (const seat of left) { try { this.host.setReadOnly(seat.runId, false); } catch { /* Ended. */ } }
     table.seats = made; table.driver = driver; this.roles(table);
-    for (const seat of made) { seat.briefed = false; if (seat.stale) { try { this.host.interrupt(seat.runId); } catch { /* Ended. */ } } }
+    for (const seat of made) { seat.briefed = false; if (seat.stale) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } } }
     this.publish(table); return this.state(table);
   }
 
@@ -437,7 +438,7 @@ export class RoundTables {
    */
   stop(leadRunId: string) {
     const table = this.leading(leadRunId); table.round = table.rounds; table.over = true; table.halted = true; table.act = false;
-    for (const seat of table.seats) if (seat.busy) this.host.interrupt(seat.runId);
+    for (const seat of table.seats) if (seat.busy) this.host.interrupt(seat.runId, 'you');
     table.phase = this.busy(table) ? table.phase : 'idle'; this.publish(table);
   }
 
@@ -458,7 +459,7 @@ export class RoundTables {
     this.recent.delete(runId);
     const table = this.tableOf(runId); if (!table) return;
     // Stopped before its read-only is lifted: the interrupt reaches the CLI ahead of the change of mode.
-    for (const seat of table.seats) if (seat.busy && seat.runId !== runId) { try { this.host.interrupt(seat.runId); } catch { /* Ended. */ } }
+    for (const seat of table.seats) if (seat.busy && seat.runId !== runId) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } }
     this.close(table.lead.runId, false);
   }
 

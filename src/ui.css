@@ -15,10 +15,12 @@
   --ui-chevron-down: linear-gradient(45deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)), linear-gradient(135deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)); }
 * { box-sizing: border-box; }
 /* After Tailwind's reset, which sets the line height back to the page's. */
-/* 840 px: a 1280x720 screen at 150% gives a window 853 px wide (electron/window-size.ts fits the window to the screen). */
-body { margin: 0; min-width: calc(840px / var(--display-scale, 1)); font: var(--tr-t-body); }
-/* Read out, not drawn: a view's first heading where its look needs none. */
-.tr-sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The floor under every page, in what the person sees. It was 840 px: but the window's minimum is the screen's work area
+   when that is smaller (electron/window-size.ts), so at 175% or 200% on a 1366x768 laptop (780 and 683 px) every page was
+   cut at the window's right edge, with the top bar's Help, Settings and + Channel out of reach (audit F5). 560 px is below
+   the smallest such window (a 1280x720 screen at 200% gives 640 px); pages reflow down to it. */
+body { margin: 0; min-width: calc(560px / var(--display-scale, 1)); font: var(--tr-t-body); }
+/* Read out, not drawn: .tr-sr-only is in styles/chat.css, which the phone loads too. */
 h1 { margin: 0; font: var(--tr-t-title); letter-spacing: -.01em; color: var(--tr-fg-strong); }
 h2 { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
 /* No word left alone on a last line, and headings in even lines. A class that keeps text on one line still wins. */
@@ -128,7 +130,9 @@ input[type="file"]::file-selector-button { height: 28px; margin-right: 12px; pad
 :root input:is([type="checkbox"], [type="radio"]) { appearance: none; flex: none; display: inline-grid; place-content: center; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; border: 1px solid var(--tr-line-control); border-radius: 4px; background: var(--tr-well); vertical-align: -3px; cursor: pointer; }
 :root input[type="radio"] { border-radius: 50%; }
 :root input:is([type="checkbox"], [type="radio"]):hover:not(:disabled) { border-color: var(--tr-line-strong); }
-:root input:is([type="checkbox"], [type="radio"]):is(:checked, :indeterminate) { border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); }
+/* Indeterminate is a check box's own state: a radio matches :indeterminate while no radio of its group is chosen, and
+   took the filled look of a chosen one (every option of a question looked picked until one was, 1.72 audit). */
+:root input:is([type="checkbox"], [type="radio"]):checked, :root input[type="checkbox"]:indeterminate { border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); }
 :root input:is([type="checkbox"], [type="radio"]):disabled { cursor: not-allowed; }
 input[type="checkbox"]:checked::before { content: ""; width: 5px; height: 9px; margin-top: -2px; border: solid var(--tr-on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 input[type="checkbox"]:indeterminate::before { content: ""; width: 8px; height: 2px; background: var(--tr-on-accent); }
@@ -274,7 +278,7 @@ kbd { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; b
    focus ring is the global one, and aria-selected / aria-current say it to a screen reader. */
 .ui-row:is(.selected, [aria-selected="true"], [aria-current="true"], [aria-current="page"]) { background: color-mix(in srgb, var(--tr-accent) 10%, var(--tr-raised)); box-shadow: inset 0 0 0 1px var(--tr-accent-line); color: var(--tr-fg-strong); }
 /* A selected row is lighter than any other surface, so a check box in it takes the stronger line. */
-.ui-row:is(.selected, [aria-selected="true"], [aria-current="true"], [aria-current="page"]) input:is([type="checkbox"], [type="radio"]):not(:checked, :indeterminate) { border-color: var(--tr-line-strong); }
+.ui-row:is(.selected, [aria-selected="true"], [aria-current="true"], [aria-current="page"]) input:is([type="checkbox"], [type="radio"]):not(:checked, [type="checkbox"]:indeterminate) { border-color: var(--tr-line-strong); }
 /* The row's words: a title over one line of detail, taking the spare width and shortening first. */
 .ui-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ui-row-main > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -441,4 +445,12 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
   .session-tile.tr-tile:is(.state-working, .state-waiting, .state-failed, .state-limit) { border-left-color: Highlight; }
   .ui-level > i { border: 1px solid CanvasText; }
   .ui-level > i.on { forced-color-adjust: none; background: CanvasText; }
+  /* What is chosen, current or pressed was a fill, an accent underline or an inset shadow, all of which forced colours
+     drop, so the current tab or view could not be told from the rest (audit 1.72 A9). Each is drawn again in system
+     colours, app-wide: an underline for the bar's tabs and menus, a frame for the rest. */
+  :is(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button)):is(.active, [aria-current="page"]) { box-shadow: none; border-bottom: 3px solid Highlight; }
+  :is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-selected="true"], [aria-checked="true"]:not([role="switch"]), .selected, .current, .active):not(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button), .session-tile) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .session-tile.tr-tile.selected { border-color: Highlight; border-width: 2px; }
+  .ui-switch[aria-checked="true"] { border-color: Highlight; }
+  .ui-switch[aria-checked="true"]::after { forced-color-adjust: none; background: Highlight; }
 }

@@ -611,6 +611,8 @@ describe('Chat channels', () => {
     manager.chat(1, { action: 'interrupt', sessionId: session.sessionId, runId: session.runId });
     expect(manager.interrupted()).toEqual([]);
     await until(() => done() === 1);
+    // The person's Stop says so (B1).
+    expect(chats.filter((chat) => chat.event.type === 'done').at(-1)!.event).toMatchObject({ isError: true, error: 'Stopped.', stopped: 'you' });
     // Waiting for an approval: the person decides, so it is not continued by itself.
     manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'please write a file', images: [] });
     await until(() => chats.some((chat) => chat.event.type === 'permission'));
@@ -619,6 +621,10 @@ describe('Chat channels', () => {
     manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: permission.requestId, allow: true });
     await until(() => done() === 2);
     expect(manager.interrupted()).toEqual([]);
+    // Discord's stop (interruptTurn) says it came from Discord, not "Stopped by you." (B1).
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'slow-fixture-reply', images: [] });
+    expect(manager.interruptTurn(session.sessionId)).toBe(true); await until(() => done() === 3);
+    expect(chats.filter((chat) => chat.event.type === 'done').at(-1)!.event).toMatchObject({ isError: true, error: 'Stopped.', stopped: 'discord' });
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
   it('takes messages, answers and interruptions from a phone or linked computer, as if the owning window sent them', async () => {

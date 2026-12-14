@@ -9,6 +9,7 @@ import { openCommandMenu } from './CommandMenu';
 import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
 import { CHANNEL_KEYS, channelKey } from './channel-key';
 import { MOD_KEY } from './platform';
+import { f6IsProgram, movePane } from './shell/pane-keys';
 import { INTERFACE_SCALES, stepScale, zoomKey, zoomKeyIsTrace } from './interface-scale';
 import { setScreenReaderChoice, setScreenReaderSystem } from '../state/screen-reader';
 /** `screenReader`: terminals build xterm's accessibility tree even when the OS reports no screen reader (state/screen-reader.ts; absent before 1.71.0). */
@@ -32,6 +33,8 @@ export function displayChange(before: DisplaySettings, next: DisplaySettings): {
 }
 /** Undo of one display setting: only that one goes back, on top of the settings now (a later change to another stays). */
 export const undoDisplay = (now: DisplaySettings, before: DisplaySettings, key: keyof DisplaySettings): DisplaySettings => ({ ...now, [key]: before[key] });
+/** The engine of the channel an element is in, by its tile. */
+const sessionEngine = (element: Element) => { const id = element.closest<HTMLElement>('[data-session]')?.dataset.session; return id ? useWorkspaceStore.getState().sessions.find((session) => session.id === id)?.config.engine : undefined; };
 export function useAccessibility() {
   useEffect(() => {
     apply(load());
@@ -59,12 +62,10 @@ export function useAccessibility() {
         }
       }
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); event.stopPropagation(); openCommandMenu('files'); }
-      // F6 in a channel leaves its terminal or chat for the tile's own buttons: Tab in a terminal goes to the CLI, so this
-      // is the way out that is not a jump elsewhere (WCAG 2.1.2).
-      if (event.key === 'F6' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.target instanceof Element) {
-        const head = event.target.closest('.session-tile')?.querySelector<HTMLElement>('.tr-tile-head button:not(:disabled)');
-        if (head) { event.preventDefault(); event.stopPropagation(); head.focus(); return; }
-      }
+      // F6 and Shift+F6 move between the top bar, the channels and the status bar (shell/pane-keys.ts). In a terminal or
+      // chat F6 first leaves it for its channel: Tab there goes to the CLI, so this is the way out (WCAG 2.1.2). In a shell's
+      // or a custom program's terminal F6 is the program's (f6IsProgram); Ctrl+F6 moves from anywhere, so it always leaves.
+      if (event.key === 'F6' && !event.altKey && !event.metaKey && event.target instanceof Element && (event.ctrlKey || !f6IsProgram(sessionEngine(event.target), Boolean(event.target.closest('.xterm')))) && movePane(event.target, event.shiftKey ? -1 : 1)) { event.preventDefault(); event.stopPropagation(); return; }
       if (event.key === 'F1') { event.preventDefault(); event.stopPropagation(); useWorkspaceStore.getState().setView('help'); }
     };
     window.addEventListener('keydown', handler, true); return () => { window.removeEventListener('keydown', handler, true); stopScreenReader?.(); };
@@ -107,7 +108,7 @@ export function AccessibilityControls() {
       {row('higher-contrast', 'Higher contrast', 'Draws a frame round every card, row and control.', 'Raises the borders of controls and tiles and the dimmest marks.', <Switch id="higher-contrast" checked={value.contrast} onChange={(on) => update({ ...value, contrast: on })} describedBy="higher-contrast-hint" />, false)}
       {row('screen-reader-terminals', 'Screen reader support in terminals', 'Lets a screen reader read what agents write in terminal channels. On by itself while the computer reports a screen reader.', 'Terminal channels read out what agents write. Trace turns it on by itself while the computer reports a screen reader.', <Switch id="screen-reader-terminals" checked={value.screenReader === true} onChange={(on) => update({ ...value, screenReader: on })} describedBy="screen-reader-terminals-hint" />, false)}
       <div className="tr-setting block" data-setting="Keyboard shortcuts" data-help="Keys that work anywhere in Trace." data-applies="At once"><div className="tr-setting-text"><div className="tr-setting-line"><span className="tr-setting-name">Keyboard shortcuts</span></div>
-        <dl className="settings-facts settings-keys" aria-label="Keyboard shortcuts"><dt><kbd>{CHANNEL_KEYS}</kbd></dt><dd>Focuses a channel</dd><dt><kbd>F1</kbd></dt><dd>Opens help</dd><dt><kbd>F6</kbd></dt><dd>In a channel, leaves its terminal or chat for the channel's buttons</dd><dt><kbd>{MOD_KEY}+=</kbd> <kbd>{MOD_KEY}+-</kbd></dt><dd>Makes all of Trace bigger or smaller (Interface scale); <kbd>{MOD_KEY}+0</kbd> goes back to 100%</dd><dt><kbd>{MOD_KEY}+Shift+F</kbd></dt><dd>Searches files, notes and rules from the command field</dd><dt><kbd>{MOD_KEY}+Shift+P</kbd></dt><dd>Opens commands</dd><dt><kbd>Tab</kbd></dt><dd>Follows keyboard focus; inside a terminal it passes to the CLI</dd><dt><kbd>Alt+Shift+←</kbd> <kbd>Alt+Shift+→</kbd></dt><dd>Moves the focused channel’s tile earlier or later</dd></dl></div></div>
+        <dl className="settings-facts settings-keys" aria-label="Keyboard shortcuts"><dt><kbd>{CHANNEL_KEYS}</kbd></dt><dd>Focuses a channel</dd><dt><kbd>F1</kbd></dt><dd>Opens help</dd><dt><kbd>F6</kbd> <kbd>Shift+F6</kbd></dt><dd>Moves to the next or previous part: the top bar, each channel, the status bar. In a terminal or chat, F6 first leaves it for its channel. In a shell or program channel's terminal F6 goes to the program: use <kbd>Ctrl+F6</kbd>, which works everywhere</dd><dt><kbd>Enter</kbd></dt><dd>On a channel, types in its terminal or chat (or starts it)</dd><dt><kbd>{MOD_KEY}+=</kbd> <kbd>{MOD_KEY}+-</kbd></dt><dd>Makes all of Trace bigger or smaller (Interface scale); <kbd>{MOD_KEY}+0</kbd> goes back to 100%</dd><dt><kbd>{MOD_KEY}+Shift+F</kbd></dt><dd>Searches files, notes and rules from the command field</dd><dt><kbd>{MOD_KEY}+Shift+P</kbd></dt><dd>Opens commands</dd><dt><kbd>Tab</kbd></dt><dd>Moves through the controls; from a channel's buttons to the next channel. Inside a terminal it goes to the CLI</dd><dt><kbd>Alt+Shift+←</kbd> <kbd>Alt+Shift+→</kbd></dt><dd>Moves the focused channel’s tile earlier or later</dd></dl></div></div>
     </div>
     <p className="ui-hint ui-help-line">These apply at once, on this computer only. Terminal font size is in Terminal.<HelpTip label="Help: where display settings are kept" text="They are kept in Trace's Electron profile on this computer, not with the preferences that sync between computers." /></p>{error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
   </article>;

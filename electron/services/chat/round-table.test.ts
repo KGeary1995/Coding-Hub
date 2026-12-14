@@ -167,10 +167,12 @@ describe('Round Table', () => {
   });
 
   it('still stops both agents on Stop', () => {
-    const { tables, interrupted } = setup();
+    const { tables, interrupted } = setup(); const host = (tables as unknown as { host: TableHost }).host; const interrupt = host.interrupt; const reasons: string[] = [];
+    host.interrupt = (runId, by) => { reasons.push(by); interrupt(runId, by); };
     tables.open(1, CLAUDE, CODEX, 'claude', 2);
     tables.send(CLAUDE, 'First', []); tables.stop(CLAUDE);
-    expect(interrupted).toEqual([CLAUDE, CODEX]);
+    // The person's Stop: both replies say "Stopped by you." (B1).
+    expect(interrupted).toEqual([CLAUDE, CODEX]); expect(reasons).toEqual(['you', 'you']);
   });
 
   it('keeps a message sent before Stop and sends it to both once they have stopped', () => {
@@ -276,10 +278,11 @@ describe('Round Table', () => {
   it('stops the other agent at work before lifting its read-only when one seat’s process ends', () => {
     const { tables, interrupted, modes } = setup(); const order: string[] = [];
     const host = (tables as unknown as { host: TableHost }).host; const interrupt = host.interrupt; const setReadOnly = host.setReadOnly;
-    host.interrupt = (runId) => { order.push(`interrupt ${runId}`); interrupt(runId); }; host.setReadOnly = (runId, readOnly) => { order.push(`readOnly ${runId} ${readOnly}`); setReadOnly(runId, readOnly); };
+    host.interrupt = (runId, by) => { order.push(`interrupt ${runId} ${by}`); interrupt(runId, by); }; host.setReadOnly = (runId, readOnly) => { order.push(`readOnly ${runId} ${readOnly}`); setReadOnly(runId, readOnly); };
     tables.open(1, CLAUDE, CODEX, 'codex', 2); tables.send(CLAUDE, 'Review', []); order.length = 0;
     tables.ended(CODEX);
-    expect(interrupted).toEqual([CLAUDE]); expect(order[0]).toBe(`interrupt ${CLAUDE}`); expect(modes[CLAUDE]).toBe(false);
+    // Trace's own stop, not the person's: its reply does not say "Stopped by you." (B1).
+    expect(interrupted).toEqual([CLAUDE]); expect(order[0]).toBe(`interrupt ${CLAUDE} trace`); expect(modes[CLAUDE]).toBe(false);
   });
   it('passes the lead’s summary to a newcomer whose old turn ended after it', () => {
     const { tables, sent, say, done, last, runs } = setup();

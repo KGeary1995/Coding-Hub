@@ -2,7 +2,7 @@ import { localDay, type LogUsage, type UsageRecord } from '../../shared/hub';
 import { freshInput } from './channel-state';
 
 /** Usage windows on the Usage screen, in days ("Today" is the current local day). */
-export const USAGE_WINDOWS = [{ id: 1, label: 'Today' }, { id: 7, label: '7 d' }, { id: 14, label: '14 d' }, { id: 30, label: '30 d' }] as const;
+export const USAGE_WINDOWS = [{ id: 1, label: 'Today' }, { id: 7, label: '7 days' }, { id: 14, label: '14 days' }, { id: 30, label: '30 days' }] as const;
 export type UsageWindow = typeof USAGE_WINDOWS[number]['id'];
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
