@@ -1,5 +1,9 @@
 ## What's new
 
+1.73.1 puts each channel's header back the way it was before 1.72.
+
+- **Channel header, as before.** The usage numbers and the model sit at the right again, with the account, ··· and the state. A wide channel no longer pulls Working (or Ready) into the middle of the header.
+
 1.73.0 fixes what a second full design and accessibility audit found across the whole app, Help and Files included, and shows your overall Claude week again.
 
 - **Your Claude week is right again.** Claude Code now reports its weekly limit as "Current week (all models): 23% used · day 2 of 7". Trace missed that line and showed only the Fable week. The status bar and phone show your overall week again.
