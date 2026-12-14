@@ -121,3 +121,9 @@ test('the release description fits GitHub\'s 125,000 characters: newest notes fi
   assert.equal(out.includes('1.1.0 does'), false); assert.equal(releaseDescription('## What\'s new\n\n1.2.0 small.\n'), '## What\'s new\n\n1.2.0 small.\n');
   assert.ok(releaseDescription(fs.readFileSync(path.resolve(__dirname, '../docs/RELEASE_NOTES.md'), 'utf8')).length <= LIMIT);
 });
+
+test('the app calls itself Trace at run time (the Mac menu bar), not package.json\'s ai-coding-hub', () => {
+  const { CURRENT } = require('./product.cjs');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.ts'), 'utf8');
+  assert.ok(main.split(/\r?\n/).includes(`app.setName('${CURRENT.name}');`), 'electron/main.ts names the app for the Mac menu bar');
+});
