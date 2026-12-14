@@ -1,5 +1,10 @@
 ## What's new
 
+1.74.0 keeps Claude Code, Codex and Gemini CLI up to date by themselves.
+
+- **Agents update themselves.** Trace checks Claude Code, Codex and Gemini CLI a few minutes after it starts and every 6 hours, and installs a new version when there is one, with no windows. It never updates an agent while one of its channels, bot runs or sign-ins is working: it waits and tries again. Starting a channel during the minute an update takes says so and asks you to start it again shortly.
+- **Settings → Agents → Updates** shows each agent's version and what happened last (updated, up to date, or why it couldn't), with **Update now**. Turn off **Keep Claude Code, Codex and Gemini CLI up to date** to manage them yourself. An agent installed in a way Trace can't recognise is left alone, and the line says why.
+
 1.73.2 names each channel after its project again.
 
 - **Channels show their project.** A channel's header says the project it works in ("CH1 Coding-Hub") instead of its agent's name, as before 1.72. The agent still shows by its icon and coloured edge, and a channel you renamed keeps your name. Notices and the command menu still say which agent is asking ("Codex · CH2 needs approval").
