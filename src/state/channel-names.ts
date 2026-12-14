@@ -20,11 +20,15 @@ export function clearTerminalTitle(sessionId: string) {
 /** The folder a channel works in: where it runs, else where it will start. */
 export const channelDirectory = (session: Session, rootDirectory: string | null) => session.runningCwd ?? (session.binding.mode === 'independent' ? session.binding.cwd : rootDirectory);
 
-/** A channel's name (its engine's, its folder when outside the open project, unless the person named it) and, while running, what it is working on. */
+/**
+ * A channel tile's name (its project folder, unless the person named it) and, while running, what it is working on. The tile
+ * names its project, as before 1.72 (the owner's choice): its agent shows in its icon and edge. Notices and menus keep
+ * channelNameNow's agent name, which says whose a request is.
+ */
 export function useChannelName(session: Session) {
   const rootDirectory = useWorkspaceStore((state) => state.rootDirectory);
   const title = useTitleStore((state) => state.titles[session.id]);
-  const name = channelName({ engine: session.config.engine, title: session.title, cwd: channelDirectory(session, rootDirectory) }, rootDirectory);
+  const name = channelName({ engine: session.config.engine, title: session.title, cwd: channelDirectory(session, rootDirectory) });
   const topic = title && session.status === 'running' ? sessionTopic(title, session.config.engine, name) : null;
   return { name, topic };
 }
