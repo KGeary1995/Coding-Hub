@@ -239,6 +239,12 @@ export class BotService {
   /** A run is being delivered or a fresh run goes on in Trace: updates and backups wait (AGENTS.md rule 9). */
   get running() { return [...this.active.values()].some((item) => item.where === 'fresh') || this.delivering > 0 || this.opening.size > 0; }
   private delivering = 0; private starting = new Set<string>();
+  /** The CLIs routines run outside a channel now: a fresh run here, or one the runner still runs. Agent updates wait for them (cli/agent-updates.ts). */
+  freshEngines(): Set<string> {
+    const engines = new Set<string>(); let saved: Bot[]; try { saved = this.store.bots(); } catch { return engines; }
+    for (const bot of saved) if (this.active.get(bot.id)?.where === 'fresh' || this.runnerGoing(bot.id)) engines.add(bot.engine.engine);
+    return engines;
+  }
   /** Task routines whose run's channel is being opened. */
   private opening = new Set<string>();
 

@@ -85,6 +85,14 @@ describe('PTY lifecycle and IPC ownership', () => {
     await expect(manager.start(7, { ...request('profiled'), config: { engine: 'claude', accountProfileId: '11111111-1111-4111-8111-111111111111', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } } })).rejects.toMatchObject({ code: 'PROFILE_LOGIN_REQUIRED', message: expect.stringContaining('in time') });
     expect(options).toEqual([{ authentication: false }, { authentication: true }]);
   });
+  it('refuses a channel of an engine that is updating, and counts its starting and running runs as using it', async () => {
+    let updating: string | null = 'codex'; let release!: () => void; const environment = () => new Promise<Record<string, string>>((resolve) => { release = () => resolve({ PATH: '/bin' }); });
+    const manager = new PtyManager(() => {}, { spawn: () => new FakePty() as unknown as IPty, discover: async (engine) => engines(engine), environment, refuseStart: (engine) => { if (engine === updating) throw Object.assign(new Error('Codex is updating.'), { code: 'ENGINE_UPDATING' }); }, stopDependencies: { platform: 'linux', signalGroup: () => {} } }); managers.push(manager);
+    await expect(manager.start(7, request())).rejects.toMatchObject({ code: 'ENGINE_UPDATING' }); expect(manager.usesEngine('codex')).toBe(false);
+    updating = null; const started = manager.start(7, request());
+    expect(manager.usesEngine('codex')).toBe(true); expect(manager.usesEngine('claude')).toBe(false);
+    await vi.waitFor(() => expect(release).toBeTypeOf('function')); release(); await started; expect(manager.usesEngine('codex')).toBe(true);
+  });
   it('waits for beforeLaunch before preparing an agent launch, but never fails or hangs a start for it', async () => {
     const order: string[] = []; let finish!: () => void;
     const prepareLaunch = vi.fn(() => { order.push('prepare'); });

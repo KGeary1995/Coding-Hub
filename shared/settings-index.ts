@@ -7,7 +7,7 @@ import type { HubPreferences } from './hub';
  */
 export const SETTINGS_GROUPS = ['Agents', 'Trace', 'This computer'] as const;
 export const SETTINGS_SECTIONS = [
-  { id: 'agents', group: 'Agents', title: 'Agents', about: 'The coding agents your channels run, and what they may do by themselves.', fields: ['useClaude', 'useCodex', 'useGemini', 'safeActions', 'suggestReplies', 'suggestRepliesOthers', 'taskTools', 'channelTools'] },
+  { id: 'agents', group: 'Agents', title: 'Agents', about: 'The coding agents your channels run, and what they may do by themselves.', fields: ['useClaude', 'useCodex', 'useGemini', 'updateAgents', 'safeActions', 'suggestReplies', 'suggestRepliesOthers', 'taskTools', 'channelTools'] },
   { id: 'accounts', group: 'Agents', title: 'Accounts', about: 'Sign in to the CLIs, and choose a Claude account for each channel.', fields: [] },
   { id: 'memory', group: 'Agents', title: 'Memory and rules', about: 'What every agent remembers between channels, and the instructions they all follow.', fields: ['automaticMemory', 'autoApplyRules'] },
   { id: 'tools', group: 'Agents', title: 'Tools', about: 'What your agents load when a channel starts: MCP servers, skills and plugins.', fields: [] },
@@ -32,6 +32,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { section: 'agents', name: 'Use Claude Code', words: 'engines agents switch off turn off hide disable unused subscription' },
   { section: 'agents', name: 'Use Codex', words: 'engines agents switch off turn off hide disable unused subscription openai' },
   { section: 'agents', name: 'Use Gemini CLI', words: 'engines agents switch off turn off hide disable unused subscription google agy' },
+  { section: 'agents', name: 'Keep Claude Code, Codex and Gemini CLI up to date', words: 'update upgrade cli version latest npm automatic install' },
   { section: 'agents', name: 'Let agents run safe commands without asking', words: 'permissions approvals prompts allow' },
   { section: 'agents', name: 'Suggest your next message after each reply', words: 'suggestions predicted prompt reply chat tab autocomplete' },
   { section: 'agents', name: 'Also in Codex and Gemini chats', words: 'suggestions predicted prompt reply small model cost' },

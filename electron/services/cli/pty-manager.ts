@@ -281,7 +281,7 @@ export class PtyManager {
     if (!draws && !this.queued) { step(); return Promise.resolve(); }
     this.queued++; return this.drawn = this.drawn.then(step).catch(() => { this.dependencies.onEventError?.(); }).finally(() => { this.queued--; });
   }
-  private pending = new Map<string, { owner: number; cancelled: boolean; cwd: string; nativeKey?: string; profileId?: string }>();
+  private pending = new Map<string, { owner: number; cancelled: boolean; cwd: string; nativeKey?: string; profileId?: string; engine?: string }>();
   private closing = false;
   private spawn: Spawn;
   private discover: typeof discoverEngine;
@@ -308,6 +308,8 @@ export class PtyManager {
       sudoMode?: () => Promise<number>;
       /** A launch that was prepared but did not start: what prepareLaunch set up for it is released. */
       abandonLaunch?: (session: AgentRunningSession) => void;
+      /** Throws when a channel of this engine may not start now: its CLI is updating (agent-updates.ts). */
+      refuseStart?: (engine: string) => void;
       /**
        * What a channel must start with whatever the window sent (a bot chat's Claude account: docs/bots.md, section 15.5),
        * and a stamp of how it was set up: a chat the runner kept with another stamp (launched before the bot changed) is
@@ -491,6 +493,9 @@ export class PtyManager {
   /** Includes launches still starting in that folder (their folder is checked as given; it resolves the same way). */
   usesDirectory(directory: string): boolean { return [...this.runs.values()].some((run) => isWithinDirectory(directory, run.session.cwd)) || [...this.pending.values()].some((run) => isWithinDirectory(directory, run.cwd)); }
 
+  /** A run of this engine is running or starting (agent-updates.ts waits for none to be). */
+  usesEngine(engine: string): boolean { return [...this.runs.values()].some((run) => !run.finished && run.session.engine === engine) || [...this.pending.values()].some((run) => run.engine === engine); }
+
   usesProfile(id: string): boolean { return [...this.runs.values()].some((run) => run.session.accountProfileId === id) || [...this.pending.values()].some((run) => run.profileId === id); }
 
   get hasSessions(): boolean { return this.active().length > 0 || this.pending.size > 0; }
@@ -548,7 +553,9 @@ export class PtyManager {
     const resumeId = isAgentConfig(request.config) ? request.config.resumeId : undefined;
     const nativeKey = resumeId ? `${request.config.engine}:${profileId ?? 'default'}:${resumeId}` : undefined;
     if (nativeKey && ([...this.runs.values()].some((run) => run.nativeKey === nativeKey) || [...this.pending.values()].some((run) => run.nativeKey === nativeKey))) throw new HubError('RESUME_BUSY', 'This conversation is already running or starting in another tile.');
-    const reservation = { owner, cancelled: false, cwd: request.cwd, profileId, nativeKey };
+    // In the same turn as the reservation below, so an agent update either sees this start or refuses it.
+    this.dependencies.refuseStart?.(request.config.engine);
+    const reservation = { owner, cancelled: false, cwd: request.cwd, profileId, nativeKey, engine: request.config.engine };
     let prepared: AgentRunningSession | null = null;
     this.pending.set(request.sessionId, reservation);
     try {
