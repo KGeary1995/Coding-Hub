@@ -1,5 +1,9 @@
 ## What's new
 
+1.73.2 names each channel after its project again.
+
+- **Channels show their project.** A channel's header says the project it works in ("CH1 Coding-Hub") instead of its agent's name, as before 1.72. The agent still shows by its icon and coloured edge, and a channel you renamed keeps your name. Notices and the command menu still say which agent is asking ("Codex · CH2 needs approval").
+
 1.73.1 puts each channel's header back the way it was before 1.72.
 
 - **Channel header, as before.** The usage numbers and the model sit at the right again, with the account, ··· and the state. A wide channel no longer pulls Working (or Ready) into the middle of the header.
