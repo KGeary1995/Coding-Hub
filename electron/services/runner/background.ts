@@ -70,6 +70,8 @@ export class BackgroundRunner implements HeldTerminals {
    * may be there but could not be listed (auto-memory then removes none of the runs' files); none running kept none.
    */
   async keptRuns(): Promise<string[]> { await this.leftOver(); return [...this.left.values()].flatMap((terminal) => { const runId = (terminal.meta as HeldMeta | undefined)?.session?.runId; return typeof runId === 'string' ? [runId] : []; }); }
+  /** Their engines: an agent update waits while one of them runs (cli/agent-updates.ts). */
+  async keptEngines(): Promise<string[]> { await this.leftOver(); return [...this.left.values()].flatMap((terminal) => { const engine = (terminal.meta as HeldMeta | undefined)?.session?.engine; return typeof engine === 'string' ? [engine] : []; }); }
 
   /**
    * What Trace's MCP servers (shared memory, channel tools) run with on Windows: the kit's copy of Electron, never

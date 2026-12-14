@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { ArrowLeft, ChartColumn, ChevronRight, CircleUserRound, Bot, Info, Monitor, Power, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { AccountConnection } from '../../../shared/accounts';
@@ -18,6 +18,7 @@ import { refreshEngines } from '../../runtime/use-native-host';
 import { workbench } from '../../runtime/workbench';
 import { useAdvanced } from '../../state/simple-mode';
 import type { AgentList } from '../../../shared/agents';
+import { updateWords, type AgentUpdateStatus } from '../../../shared/agent-updates';
 import { EngineAvatar } from '../tile/EngineAvatar';
 import { LevelMeter } from '../LevelMeter';
 import { HowThisWorks } from '../HowThisWorks';
@@ -93,6 +94,29 @@ function YourAgents() {
   </section>;
 }
 
+/** A time in an update line: "at 14:05" today, "on 12 Dec at 14:05" before. */
+function updateTime(iso: string) {
+  const at = new Date(iso); const time = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  return at.toDateString() === new Date().toDateString() ? `at ${time}` : `on ${at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} at ${time}`;
+}
+/**
+ * Keeping the CLIs up to date (cli/agent-updates.ts): the switch, then one line per agent. Update now runs the same check
+ * as the automatic one; the lines are read again every few seconds while it runs.
+ */
+function AgentUpdatesCard() {
+  const [status, setStatus] = useState<AgentUpdateStatus | null>(null); const [error, setError] = useState('');
+  const read = (action: 'cli-updates' | 'cli-updates-run') => workbench<AgentUpdateStatus>({ action }).then((value) => { setStatus(value); setError(''); }, (e: unknown) => setError(e instanceof Error ? e.message : 'Trace could not check for updates.'));
+  useEffect(() => { void read('cli-updates'); }, []);
+  const checking = Boolean(status?.checking);
+  useEffect(() => { if (!checking) return; const timer = window.setInterval(() => void read('cli-updates'), 3000); return () => window.clearInterval(timer); }, [checking]);
+  return <SettingsCard title="Updates" icon={RefreshCw} caption="Trace updates each agent quietly, only while none of its channels or bots is running."
+    actions={<button type="button" className="button secondary small" disabled={!status || checking || status.test} onClick={() => void read('cli-updates-run')}><RefreshCw aria-hidden="true" />{checking ? 'Checking…' : 'Update now'}</button>}>
+    <PrefSwitch field="updateAgents" label="Keep Claude Code, Codex and Gemini CLI up to date" hint="Checks a few minutes after Trace starts, then every 6 hours." />
+    {status && <ul className="ui-list">{status.agents.map((line) => <li key={line.engine} className="ui-row"><EngineAvatar engine={line.engine} size="" /><span className="ui-row-main"><strong>{ENGINE_TITLE[line.engine]}</strong><small>{line.version ? `Version ${line.version}. ` : ''}{updateWords(line, updateTime)}</small></span></li>)}</ul>}
+    {error && <p className="error-message" role="alert">{error}</p>}
+  </SettingsCard>;
+}
+
 /** What every agent may do (the owner's choice: one switch for suggestions in Codex and Gemini chats, shown once, here). */
 export function MayDoCard() {
   const advanced = useAdvanced(); const suggest = useHubStore((state) => state.preferences.suggestReplies !== false); const others = useHubStore((state) => state.preferences.suggestRepliesOthers === true);
@@ -106,11 +130,11 @@ export function MayDoCard() {
   </SettingsCard>;
 }
 
-/** Settings → Agents: the agents as cards, what they may do, and adding one; Local engines with advanced tools. */
+/** Settings → Agents: the agents as cards, their updates, what they may do, and adding one; Local engines with advanced tools. */
 export function AgentsSection() {
   const advanced = useAdvanced();
   useEffect(() => { void refreshAgents(); }, []);
-  return <><YourAgents /><MayDoCard /><AddAgentCard />{advanced && <EngineHealth detailed />}</>;
+  return <><YourAgents /><AgentUpdatesCard /><MayDoCard /><AddAgentCard />{advanced && <EngineHealth detailed />}</>;
 }
 
 /** The agents as tabs over an agent's page: one click to the next agent. */

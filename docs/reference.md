@@ -578,6 +578,22 @@ Its channels already open keep working until they are closed (they can be starte
 
 A CLI installed while Trace runs is found without a restart: channel starts, custom agents (the Agents page, Test start, saving, launches), Accounts, plan limits and engine discovery read Windows' PATH as it is now (the machine and user `Path` in the registry, read again when older than 5 seconds; `freshHostEnvironment`). Checked 2026-12-06 with Hermes Agent, whose installer added `%LOCALAPPDATA%\hermes\bin` to the user PATH while Trace ran: Trace's own start-time PATH lacked it, and the fresh one found `hermes.exe`. Plan limits used the start-time PATH plus the last registry read until this release.
 
+## Agent CLI updates
+
+**Settings → Agents → Updates → Keep Claude Code, Codex and Gemini CLI up to date** (`updateAgents` in the preferences; on unless switched off; this computer only, not synced). Trace checks each agent a few minutes after it starts and then every 6 hours (30 minutes after a check that had to wait), one agent at a time, with no window ever opening. **Update now** runs the same check at once, also with the switch off. An agent switched off under **Your agents** is never checked.
+
+- **How each is updated.** Trace finds each CLI on PATH as a channel start does, then decides how it was installed from where it is (`installKind` in `electron/services/cli/agent-updates.ts`):
+  - Claude Code's native install (`~/.local/bin/claude`, on a Mac linked into `~/.local/share/claude/versions`): `claude update`, which checks for itself.
+  - Claude Code or Codex installed globally with npm (Windows `<prefix>
+ode_modules\…`, elsewhere `<prefix>/lib/node_modules/…`): `npm view <package> version` first, and `npm install --global --prefix <that prefix> <package>@latest` only when npm's version is newer, so the copy that runs is the one updated.
+  - Codex from Homebrew on a Mac (`…/Caskroom/codex/…` or `…/Cellar/codex/…`, with `brew` beside it): `brew upgrade [--cask] codex`.
+  - Gemini CLI (`agy`) from Google's installer (Windows `%LOCALAPPDATA%gy`; elsewhere under your home folder): `agy update`, with agy's own background updater kept off (`AGY_CLI_DISABLE_AUTO_UPDATE=true`), since its detached child opens a console window on Windows.
+  - Anything else is not updated, and its line says why: "Not updated automatically: installed by Homebrew" (Claude Code, Gemini CLI), "installed by npm in a project folder", or "Trace can't tell how it was installed".
+- **Never while it runs.** An agent is updated only while none of its channels (terminal, chat, Round Table seat), bot routine runs, background-runner terminals or sign-ins is running or starting; otherwise its line says "Not updated yet" and Trace tries again in 30 minutes. While one updates, a new channel or bot run of it is refused with "<Agent> is updating. Start it again in a minute." Trace's own update and backups wait for an agent update to finish.
+- **Each line** says the agent's version and "Updated to X at <time>", "Up to date, checked <time>", "Couldn't update: <reason>. Trace tries again at the next check." (no network, a file in use, not allowed to change its files, a run longer than 10 minutes, which is stopped with its whole process tree), or "Not updated automatically: …".
+- **Safety.** Every update runs hidden (`windowsHide`, plain pipes, no shell, stdin closed) with a 10-minute limit. The window only asks for the lines (`cli-updates`) or Update now (`cli-updates-run`); neither takes a program, path or argument. Output is read only for a version or a reason and never logged or kept. Tests and smoke runs set `CODING_HUB_TEST_NO_CLI_UPDATES=1` (in `scripts/lib/no-drive.cjs`), and such a Trace never checks or updates anything.
+- **Data:** the last line per agent in `cli-updates.json` in the storage root.
+
 ## Hermes Agent (ready-made custom agent)
 
 Settings → **Agents** → Add an agent → **Ready-made** → **Hermes Agent** → **Add** adds [Hermes Agent](custom-agents.md#ready-made-agents) (Nous Research; one sign-in for Claude, GPT, Gemini and other models) with no form. The usual system dialog names the exact command first. Trace finds `hermes` on PATH, else at `%LOCALAPPDATA%\hermes\bin\hermes.exe` (where its Windows installer puts it), else says to install it. Then it is a custom agent like any other: **Hermes Agent** (terminal) and **Hermes Agent chat** in + Channel, on the phone, and at Round Tables.
@@ -662,6 +678,7 @@ All runtime data is outside the source folder, normally `C:\Users\<you>\.coding-
 | `worktree-setup.json` | Each project's own setup for new worktrees: files to copy and a command |
 | `pr-watch.json` | Task pull requests being watched: what Trace has said about each (so a restart does not say it again), its last commit, and whether it was merged or closed and cleaned up |
 | `updates.json` | Automatic update-check preference |
+| `cli-updates.json` | What the last agent CLI update check found per agent: its version, the result (updated, up to date, couldn't update and why, skipped and why) and when. No output, no credentials. Safe to delete |
 | `shared-rules.json` | Canonical shared rules and registered project folders |
 | `shared-rules-approved.json` | The revision of the rules text you approved on this computer (made here, **Use the new rules**, or **Save and apply**); saved text with another revision came from another computer and waits. Kept in backups. An install updated from before it treats its text as approved unless device sync says it came from another computer and no registered project holds it already; rules restored from a backup made before it wait for one approval ("arrived from a restored backup") |
 | `memory/<project>/<note-id>.json`, `memory/.drive-compared.json` | Curated handoffs; note pairs already compared with the Drive copy (a cache, safe to delete) |

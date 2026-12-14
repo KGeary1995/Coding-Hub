@@ -61,6 +61,7 @@ import { macScreenLock } from './services/remote/screen-lock';
 import { POWERSHELL, windowsPowerShellEnv } from './services/remote/screen-input';
 import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSession, type HostResult, type SessionEvent } from '../shared/ipc';
 import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironment, hostEnvironment } from './services/cli/discovery';
+import { AgentUpdates } from './services/cli/agent-updates';
 import { geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
 import { LaunchError, LaunchRules } from './services/hub/launch-rules';
@@ -529,6 +530,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { if (engine !== 'hermes') dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
   // A bot chat's Claude account, whatever the window sent, and how it was set up (docs/bots.md, section 15.5).
+  refuseStart: (engine) => agentUpdates?.refuse(engine),
   launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
   launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
@@ -661,6 +663,8 @@ const botConversations = new Map<string, string>();
 let customAgents: CustomAgents | null = null;
 /** Bots (docs/bots.md): built once storage is known, below. */
 let bots: BotService | null = null;
+/** Keeps the agents' CLIs up to date (Settings → Agents; cli/agent-updates.ts): built with the bots, whose runs it waits for. */
+let agentUpdates: AgentUpdates | null = null;
 /** Bots' Discord (docs/bots.md, section 18): built with them. */
 let discord: DiscordService | null = null;
 /**
@@ -1611,6 +1615,7 @@ else app.whenReady().then(() => {
       // signed in as its account profile as a channel on that profile is (CLAUDE_CONFIG_DIR, its sign-in overrides
       // cleared), so its usage and limits count under that profile. A profile since removed refuses the run.
       const profile = bots!.profileOf(bot); const signed = profile ? claudeProfiles.environment(env, profile) : env;
+      agentUpdates?.refuse(engine);
       return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: { ...signed, ...found.executable.extraEnv }, stdin } satisfies SealedSpawn;
     },
     run: (spawn, minutes) => {
@@ -1654,6 +1659,15 @@ else app.whenReady().then(() => {
     else if (moved) hostHealth?.record('jobs-migrated', `${moved.moved} jobs into ${moved.bots} bots`);
   } catch { hostHealth?.record('jobs-migration-failed'); }
   bots.start(); discord.start();
+  // A check a few minutes after start, then every 6 hours, each engine only while nothing of it runs. A test's Trace
+  // (CODING_HUB_TEST_NO_CLI_UPDATES, set by every smoke) never checks or updates the person's CLIs.
+  agentUpdates = new AgentUpdates(storageRoot, {
+    automatic: () => preference((saved) => saved.updateAgents !== false, true), engineOn: (engine) => engineUse()[engine],
+    busy: (engine) => manager.usesEngine(engine) || Boolean(bots?.freshEngines().has(engine)) || accounts.active || updateRestart || scriptUpdate || Boolean(backups?.busy),
+    kept: async () => { const held = runner(); return held instanceof BackgroundRunner ? held.keptEngines() : []; },
+    find: async (engine) => discoverEngine(engine, await freshHostEnvironment(), { authentication: false }), environment: () => freshHostEnvironment(), record: (event) => hostHealth?.record(event),
+  }, { disabled: process.env.CODING_HUB_TEST_NO_CLI_UPDATES === '1' });
+  agentUpdates.start();
   // GitHub events for routines: the PR watch's gh, read only, every 2 minutes; it waits out updates and backups.
   new GitHubWatch(storageRoot, { api: async (route) => { const read = await gh(['api', '-H', 'Accept: application/vnd.github+json', route]); if (read.code !== 0) throw new HubError('BOTS_GH', 'GitHub CLI could not read it.'); return JSON.parse(read.stdout) as unknown; },
     routines: () => bots?.githubRoutines() ?? [], fire: (botId, routineId, fired, details) => { bots?.fire(botId, routineId, fired, details); }, held: () => updateRestart || scriptUpdate || Boolean(backups?.busy) || !workspaceLoaded }).start();
@@ -1693,7 +1707,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   { const left = hermesTurns.list(); if (left.length) cancelHermes(left); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
-  const longJobs = () => autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running);
+  const longJobs = () => autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running) || Boolean(agentUpdates?.running);
   const readyForBackup = async () => { if (manager.hasSessions || longJobs()) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
   backups = new Backups(storageBase, storageRoot, profileRoot, app.getVersion(), { ready: readyForBackup,
     exportFile: async () => (await dialog.showSaveDialog(window!, { title: 'Export local backup', defaultPath: `Trace-${app.getVersion()}.hub-backup.gz`, filters: [{ name: 'Trace backup', extensions: ['gz'] }] })).filePath ?? null,
@@ -1928,6 +1942,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       await shell.openExternal(link.href); return null;
     }
     if (action.startsWith('preview-')) return previewRequest(payload);
+    // Agent updates (Settings → Agents): their lines, and Update now. The host finds each CLI itself; the window names none.
+    if (action.startsWith('cli-updates')) { if (!agentUpdates) throw new HubError('CLI_UPDATES', 'Agent updates are unavailable: Trace’s storage could not be opened.'); return agentUpdates.execute(payload); }
     if (action === 'plan-limits') { const request = z.object({ action: z.literal('plan-limits'), force: z.boolean().optional() }).strict().parse(payload); return planLimits.refresh(request.force); }
     if ((delivery?.running || workflows?.running) && ['verification-run', 'flow-template-apply'].includes(action)) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before starting another job.');
     if (action.startsWith('flow-')) {
