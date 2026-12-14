@@ -276,9 +276,6 @@
 /* From 560 to 719 px (four tiles on a 1280 px screen) the header was full: the topic cut to one letter and the model to
    "fixture-mo…". There the topic leaves (it stays in the name's tooltip) and so does the header's trace (1.72). */
 @container (max-width: 719px) { .tr-tile-topic, .tr-scope.in-head .tr-scope-plot { display: none; } }
-/* A wide tile (a maximised one on a large screen): its controls and state stay near the name and numbers instead of a
-   screen's width away (audit 1.72, F16); the header's free room goes to the right of them. */
-@container (min-width: 960px) { .tr-tile-head > .tr-spacer { max-width: 160px; } .tr-tile-head > .tr-state-chip { margin-right: auto; } }
 .tr-foot-value { flex: none; font-weight: 600; color: var(--tr-fg); }
 .tr-foot-value.warning { color: var(--tr-st-limit); }
 /* An amount in context (no window known): quieter than a share, so it is not read as one. */
