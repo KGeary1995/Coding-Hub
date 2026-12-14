@@ -17,6 +17,10 @@ describe('Claude’s plan cell as drawn (the owner’s request of 2026-12-13)', 
     const html = cell([reading('Default', 23), reading('Work', 91)], ['Work']);
     expect(html).toContain('<span class="tr-sb-plan-account"> · Work</span>'); expect(html).toContain('Claude · Work · checked');
   });
+  it('pinned on another account, still names the default login near its cap (audit-all A1)', () => {
+    const html = cell([reading('Default', 80), reading('Personal', 95)], ['Personal']);
+    expect(html).toMatch(/class="tr-sb-plan-account">[^<]*Personal<\/span>/); expect(html).toContain('<span class="tr-sb-account warning">Default 80%</span>');
+  });
   it('is as before with one account that applies: no account name, nothing turning', () => {
     const html = cell([reading('Default', 23), reading('Personal', 12)], []);
     expect(html).toContain('tr-sb-plan'); expect(html).not.toContain('tr-sb-plan-account'); expect(html).not.toContain('turning'); expect(html).not.toContain('tr-sr-only');

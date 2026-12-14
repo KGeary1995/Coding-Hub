@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage } from '../../../shared/chat';
+import { STOPPED, TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage, type StopBy } from '../../../shared/chat';
 import type { ChatStream } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { basicLevel } from '../../../shared/schemas';
@@ -42,8 +42,8 @@ export class CodexStream implements ChatStream {
   private failed: string | null = null;
   /** Stop was pressed before Codex named the turn; it is interrupted as soon as it has an id. */
   private interruptWanted = false;
-  /** Stop was pressed during this turn: its end, interrupted, says Stopped. */
-  private stopAsked = false;
+  /** Stop was pressed during this turn, and by whom: its end, interrupted, says Stopped. A new turn starts without it. */
+  private stopAsked: StopBy | null = null;
   /** A turn of Trace's is under way: from turn/start (or a compaction) until it ends. */
   private turning = false;
   /**
@@ -105,7 +105,7 @@ export class CodexStream implements ChatStream {
   }
   /** Codex compacts a thread as a turn of its own (thread/compact/start, then turn/started and turn/completed: `done`). */
   compact() {
-    const go = () => { this.turnId = null; this.interruptWanted = false; this.active = true; this.turning = true; this.request('thread/compact/start', { threadId: this.threadId }, (response) => { if (response.error) { this.active = false; this.turning = false; this.end(true, text(record(response.error).message) || 'Codex did not compact the conversation.'); } }); };
+    const go = () => { this.turnId = null; this.interruptWanted = false; this.stopAsked = null; this.active = true; this.turning = true; this.request('thread/compact/start', { threadId: this.threadId }, (response) => { if (response.error) { this.active = false; this.turning = false; this.end(true, text(record(response.error).message) || 'Codex did not compact the conversation.'); } }); };
     if (this.failed) { this.emit({ type: 'done', isError: true, error: `${this.failed} Restart the channel to try again.` }); return; }
     if (this.threadId) go(); else this.queued.push(go);
   }
@@ -118,7 +118,8 @@ export class CodexStream implements ChatStream {
     if (this.threadId) go(); else this.queued.push(go);
   }
   private begin(input: unknown[]) {
-    this.turnId = null; this.interruptWanted = false; this.active = true; this.turning = true;
+    // A Stop that ended no turn (pressed between turns) is not this turn's: Codex interrupting it itself keeps its own word.
+    this.turnId = null; this.interruptWanted = false; this.stopAsked = null; this.active = true; this.turning = true;
     // The sandbox and approval policy carry over to later turns, so they are sent whenever they changed
     // (read-only for a Round Table reviewer, or the person's permission level).
     const sentLevel = this.policyChanged ? this.level : null; const policy = this.policyChanged ? this.policy() : {}; this.policyChanged = false;
@@ -159,8 +160,8 @@ export class CodexStream implements ChatStream {
   private end(isError: boolean, error: string | null) {
     // A turn the person's Stop interrupted says Stopped, as every chat stream does (the thread says it plainly, not as an
     // error); one Codex interrupted itself (after a declined request) keeps its own word.
-    const stopped = this.stopAsked && error === 'Interrupted.'; this.stopAsked = false;
-    if (!this.steered.size) { this.emit({ type: 'done', isError, error: stopped ? 'Stopped.' : error }); return; }
+    const stopped = error === 'Interrupted.' ? this.stopAsked : null; this.stopAsked = null;
+    if (!this.steered.size) { this.emit(stopped ? { type: 'done', isError, error: STOPPED, stopped } : { type: 'done', isError, error }); return; }
     for (const message of this.steered.values()) if (message.state === 'joined') message.state = 'waiting';
     if (isError) this.emit({ type: 'notice', text: `${error === 'Interrupted.' ? 'Stopped.' : error} Codex goes on with the message you sent since.` });
     this.next();
@@ -168,7 +169,7 @@ export class CodexStream implements ChatStream {
   /** The turn has an id (from turn/start's reply or the turn/started notification): a Stop pressed meanwhile applies, and messages sent meanwhile join it. */
   private started(turnId: string) {
     if (this.turnId === turnId) return; this.turnId = turnId;
-    if (this.interruptWanted) { this.interruptWanted = false; this.interrupt(); }
+    if (this.interruptWanted) { this.interruptWanted = false; this.interrupt(this.stopAsked ?? 'you'); }
     else this.steer();
   }
   answer(requestId: string, allow: boolean, allowEdits = false) {
@@ -182,12 +183,13 @@ export class CodexStream implements ChatStream {
     this.emit({ type: 'permission-done', requestId });
     return true;
   }
-  interrupt() {
-    this.stopAsked = true;
+  interrupt(by: StopBy = 'you') {
+    this.stopAsked = by;
     if (this.threadId && this.turnId) this.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }, () => {});
     else if (this.threadId) this.interruptWanted = true;
-    // Still opening the conversation: the waiting message is dropped and its turn ends here, so Stop is never left waiting.
-    else if (this.queued.length) { this.queued.splice(0); this.emit({ type: 'done', isError: true, error: 'Stopped before Codex had opened the conversation.' }); }
+    // Still opening the conversation: the waiting message is dropped and its turn ends here, so Stop is never left waiting
+    // (nor marks a turn after it).
+    else { this.stopAsked = null; if (this.queued.length) { this.queued.splice(0); this.emit({ type: 'done', isError: true, error: 'Stopped before Codex had opened the conversation.' }); } }
   }
   close() { for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
 

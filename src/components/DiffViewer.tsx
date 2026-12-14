@@ -34,6 +34,8 @@ export function nextLine(at: number, count: number, key: string): number | null 
 }
 /** Diff rows drawn at first, and added by Show more lines: a long diff is not thousands of rows drawn at once (up to MAX_ROWS). */
 export const ROW_PAGE = 500; const MAX_ROWS = 4000;
+/** How many rows to draw: the file's own limit, stretched to the last row holding a comment so no comment is hidden (`commented`: row indexes). */
+export const drawnCount = (limit: number, commented: readonly number[]) => Math.min(MAX_ROWS, commented.reduce((most, index) => Math.max(most, index + 1), limit));
 /** The badge tone of a status letter: added and new are green, deleted and conflicted red, the rest need a look. */
 const letterTone = (letter: string) => ({ '!': 'danger', D: 'danger', A: 'success', '?': 'success', R: 'accent', C: 'accent' } as Record<string, string>)[letter] ?? 'warning';
 
@@ -53,9 +55,10 @@ export function DiffViewer({ repository, revision, delivery }: { repository: Rep
   const [statusRevision, setStatusRevision] = useState(0);
   /** Comments on lines of this repository's diffs, kept while Changes is open, and the line one is being written on (1.32.2). */
   const [comments, setComments] = useState<ReviewComment[]>([]); const [drafting, setDrafting] = useState<string | null>(null);
-  /** The rows drawn so far, and the line whose comment button Tab reaches (the arrow keys move it). */
-  const [limit, setLimit] = useState(ROW_PAGE); const [roving, setRoving] = useState<string | null>(null);
-  useEffect(() => { setLimit(ROW_PAGE); setRoving(null); }, [selected]);
+  /** The rows drawn so far per file (going to another file and back keeps them), and the line whose comment button Tab reaches (the arrow keys move it). */
+  const [limits, setLimits] = useState<Record<string, number>>({}); const [roving, setRoving] = useState<string | null>(null);
+  const fileKey = selected ? JSON.stringify([repository.id, selected.area, selected.path]) : ''; const limit = limits[fileKey] ?? ROW_PAGE;
+  useEffect(() => { setRoving(null); }, [selected]);
   useEffect(() => {
     let cancelled = false; setError(null); setStatus(null); setDiff(null);
     void window.codingHub!.gitStatus({ repositoryId: repository.id }).then((result) => {
@@ -80,7 +83,8 @@ export function DiffViewer({ repository, revision, delivery }: { repository: Rep
   /** Where a row's comments hang: its new line, or its old one for a removed line. Header and notice rows take none. */
   const anchor = (row: DiffRow) => { const line = row.kind === 'deletion' ? row.oldLine : row.newLine ?? row.oldLine; return line === null || !selected ? null : { key: `${selected.path}:${row.kind === 'deletion' ? '-' : '+'}${line}`, line, removed: row.kind === 'deletion' }; };
   const labelOf = (line: number, removed: boolean) => `${selected?.path} line ${line}${removed ? ' (removed)' : ''}`;
-  const drawn = rows.slice(0, Math.min(limit, MAX_ROWS)); const lineKeys = split ? [] : drawn.map(anchor).flatMap((at) => at ? [at.key] : []);
+  const commented = rows.flatMap((row, index) => { const at = anchor(row); return at && comments.some((comment) => comment.path === selected?.path && comment.line === at.line && comment.removed === at.removed) ? [index] : []; });
+  const drawn = rows.slice(0, drawnCount(limit, commented)); const lineKeys = split ? [] : drawn.map(anchor).flatMap((at) => at ? [at.key] : []);
   const tabLine = roving && lineKeys.includes(roving) ? roving : lineKeys[0];
   function moveLine(event: KeyboardEvent<HTMLDivElement>) {
     const target = event.target as HTMLElement; if (!target.classList.contains('diff-comment-add')) return;
@@ -106,5 +110,5 @@ export function DiffViewer({ repository, revision, delivery }: { repository: Rep
     : drawn.map((row, index) => { const at = anchor(row); const here = at ? comments.filter((comment) => comment.path === selected?.path && comment.line === at.line && comment.removed === at.removed) : [];
       return <Fragment key={index}><div className={`diff-line ${row.kind}`}>{at ? <CommentButton label={labelOf(at.line, at.removed)} tabIndex={at.key === tabLine ? 0 : -1} line={at.key} describedBy="diff-line-keys" onClick={() => setDrafting(at.key)} /> : <span className="diff-comment-gap" />}<span className="line-number">{row.oldLine}</span><span className="line-number">{row.newLine}</span><span className="diff-prefix">{row.kind === 'addition' ? '+' : row.kind === 'deletion' ? '−' : ''}</span><code>{row.text || ' '}</code></div>
         {here.map((comment) => <CommentNote key={comment.id} comment={comment} onRemove={() => setComments(comments.filter((item) => item.id !== comment.id))} />)}
-        {at && drafting === at.key && <CommentForm label={labelOf(at.line, at.removed)} onCancel={() => setDrafting(null)} onAdd={(note) => { setComments([...comments, { id: crypto.randomUUID(), path: selected!.path, line: at.line, removed: at.removed, code: row.text, note }]); setDrafting(null); }} />}</Fragment>; })}</div>}{diff?.patch && !diff.binary && drawn.length < Math.min(rows.length, MAX_ROWS) && <button type="button" className="quiet-button small tr-diff-more" onClick={() => setLimit(limit + ROW_PAGE)}>Show {Math.min(ROW_PAGE, Math.min(rows.length, MAX_ROWS) - drawn.length)} more lines ({Math.min(rows.length, MAX_ROWS) - drawn.length} not shown yet)</button>}</article></div>}</>;
+        {at && drafting === at.key && <CommentForm label={labelOf(at.line, at.removed)} onCancel={() => setDrafting(null)} onAdd={(note) => { setComments([...comments, { id: crypto.randomUUID(), path: selected!.path, line: at.line, removed: at.removed, code: row.text, note }]); setDrafting(null); }} />}</Fragment>; })}</div>}{diff?.patch && !diff.binary && drawn.length < Math.min(rows.length, MAX_ROWS) && <button type="button" className="quiet-button small tr-diff-more" onClick={() => setLimits({ ...limits, [fileKey]: drawn.length + ROW_PAGE })}>Show {Math.min(ROW_PAGE, Math.min(rows.length, MAX_ROWS) - drawn.length)} more lines ({Math.min(rows.length, MAX_ROWS) - drawn.length} not shown yet)</button>}</article></div>}</>;
 }

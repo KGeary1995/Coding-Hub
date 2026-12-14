@@ -5,7 +5,7 @@ import { ConfirmStep } from './ConfirmStep';
 import type { VerificationData, VerificationFreshness, VerificationResult, VerificationStep } from '../../shared/workbench';
 import { workbench } from '../runtime/workbench';
 import { useWorkspaceStore } from '../state/workspace-store';
-import { MAX_VERIFICATION_STEPS, VERIFICATION_TOOLS, formatArgs, rowsFromJson, rowsFromSteps, stepsFromRows, type StepRow } from './verification-steps';
+import { MAX_VERIFICATION_STEPS, VERIFICATION_TOOLS, formatArgs, jsonFromRows, rowsFromJson, rowsFromSteps, stepsFromRows, type StepRow } from './verification-steps';
 /** After each result: whether it still describes the folder's files. */
 const FRESH_TEXT = { current: ' · On the current files', changed: ' · Files changed since', during: ' · Files changed while it ran', unknown: ' · Cannot tell which files it tested' };
 export function VerificationPanel() {
@@ -17,7 +17,7 @@ export function VerificationPanel() {
   const editRow = (index: number, change: Partial<StepRow>) => setRows((current) => current.map((row, i) => i === index ? { ...row, ...change } : row));
   /** Into JSON, or back to rows: going back reads the JSON, and a mistake in it is said rather than lost. */
   function toggleJson() {
-    if (json === null) { const read = stepsFromRows(rows); setJson(JSON.stringify('steps' in read ? read.steps : rows.map((row) => ({ label: row.label, tool: row.tool, args: row.args.split(/s+/).filter(Boolean) })), null, 2)); setError(''); return; }
+    if (json === null) { setJson(jsonFromRows(rows)); setError(''); return; }
     const read = rowsFromJson(json); if ('error' in read) { setError(read.error); return; } setRows(read.rows); setJson(null); setError('');
   } const [timeout, setTimeout] = useState(60);
   const [data, setData] = useState<VerificationData>({ profiles: [], results: [], running: false }); const [selected, setSelected] = useState<VerificationResult | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [fresh, setFresh] = useState<VerificationFreshness>({}); const [loaded, setLoaded] = useState(false);

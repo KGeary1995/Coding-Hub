@@ -214,7 +214,7 @@ export function BotsPanel() {
   const editRoutine = (view: BotView, item: Routine) => { setError(''); setRoutine({ botId: view.id, form: routineForm(item, view.notify?.[item.id], view.webhooks?.[item.id]), engine: view.engine.engine }); };
   const newRoutine = (view: BotView) => { setError(''); setRoutine({ botId: view.id, form: { ...NEW_ROUTINE(), target: routineTargets(view.engine.engine)[0] }, engine: view.engine.engine }); };
   // N opens New bot (newBotKey): the page's one action, by key as well (the 1.72 audit).
-  useEffect(() => { const key = (event: KeyboardEvent) => { if (!newBotKey(event, event.target as HTMLElement | null, Boolean(document.querySelector('dialog[open]')))) return; event.preventDefault(); setError(''); setWizard(true); }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
+  useEffect(() => { const key = (event: KeyboardEvent) => { if (!newBotKey(event, event.target as HTMLElement | null, Boolean(document.querySelector(BOT_KEY_OVERLAYS)))) return; event.preventDefault(); setError(''); setWizard(true); }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
   // The roster is drawn again only when what it shows changes: not with each key typed in a sheet's form (the 1.72 audit).
   const roster = useMemo(() => <BotsRoster data={data} agents={agents} busy={busy} local={local} removingRoutine={removingRoutine} started={started} act={act} open={open} settings={settings} history={(view) => void history(view)} runNow={(botId, routineId) => void runNow(botId, routineId)}
     review={review} editRoutine={editRoutine} newRoutine={newRoutine} setSecret={setSecret} setRemovingRoutine={setRemovingRoutine} />, [data, agents, busy, local, removingRoutine, started]);
@@ -273,9 +273,14 @@ export function BotsPanel() {
 export const PAUSED_ALL_RUN = 'Every bot is paused, so nothing runs now. Resume all on the Bots page to run it.';
 /** On a paused bot's card: what Pause holds and what it does not (Run now is a person's choice, so it still runs one: service.ts). */
 export const PAUSED_NOTE = 'Paused: its routines do not run on their own. Run now still runs one.';
-/** The roster's own key: N opens New bot, from anywhere on the Bots page but a field, a terminal, a menu or an open sheet. */
-export function newBotKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'defaultPrevented'>, target: { closest?: (selector: string) => unknown } | null, sheetOpen: boolean): boolean {
-  if (event.key.toLowerCase() !== 'n' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.defaultPrevented || sheetOpen) return false;
+/**
+ * What N waits for while any is open: a sheet or dialog (the Needs you list is one, `role="dialog"`), a list of choices or a
+ * menu. Only a dialog element was checked, so N opened New bot behind the Needs you list or a listbox (1.72 review).
+ */
+export const BOT_KEY_OVERLAYS = 'dialog[open], [role="dialog"], [role="listbox"], [role="menu"], .needs-you-list';
+/** The roster's own key: N opens New bot, from anywhere on the Bots page but a field, a terminal, or while an overlay is open (BOT_KEY_OVERLAYS). */
+export function newBotKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'defaultPrevented'>, target: { closest?: (selector: string) => unknown } | null, overlayOpen: boolean): boolean {
+  if (event.key.toLowerCase() !== 'n' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.defaultPrevented || overlayOpen) return false;
   return !target?.closest?.('input, textarea, select, [contenteditable="true"], .xterm, [role="menu"], dialog');
 }
 /** Tokens as people read them: 21,400, not 21400. */

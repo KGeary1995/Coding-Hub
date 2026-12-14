@@ -68,7 +68,7 @@
 .file-tree-entry small { margin-left: auto; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .file-tree-entry:hover { background: var(--tr-hover); color: var(--tr-fg); }
 .file-tree-entry.selected { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg-strong); }
-.file-tree-entry:disabled { opacity: .45; }
+.file-tree-entry[aria-disabled="true"] { opacity: .45; cursor: default; }
 .folder-icon { color: var(--tr-fg-dim); }
 .tree-spacer { width: 12px; }
 .tree-message { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font: var(--tr-t-small); color: var(--tr-fg-faint); }

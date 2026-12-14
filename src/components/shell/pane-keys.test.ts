@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { orderPanes, paneMove, type PaneInfo } from './pane-keys';
+import { f6IsProgram, landing, movePane, orderPanes, paneMove, type PaneInfo } from './pane-keys';
 
 const pane = (kind: PaneInfo['kind'], top = 0, left = 0, holds = false, inBody = false): PaneInfo => ({ kind, top, left, holds, inBody });
 
@@ -21,5 +21,35 @@ describe('F6 between the parts of the window (audit 1.72 A1)', () => {
   it('starts at the top bar, or at the end going back, when the focus is in no part', () => {
     const parts = [pane('top'), pane('tile'), pane('status')];
     expect(paneMove(parts, 1)).toBe(0); expect(paneMove(parts, -1)).toBe(2); expect(paneMove([], 1)).toBe(-1);
+  });
+});
+
+/** A top-bar control as pane-keys reads it: drawn or not, its tabIndex, aria-current, and whether it sits in an open menu. */
+const control = (name: string, { shown = true, current = false, inMenu = false, tabIndex = 0 } = {}) => ({ name, tabIndex, getBoundingClientRect: () => ({ width: shown ? 40 : 0, height: shown ? 20 : 0, top: 0, left: 0 }), getAttribute: (key: string) => key === 'aria-current' && current ? 'page' : null, closest: (selector: string) => selector === '[role="menu"]' && inMenu ? {} : null }) as unknown as HTMLElement & { name: string };
+const bar = (controls: ReturnType<typeof control>[]) => ({ querySelectorAll: () => controls }) as unknown as HTMLElement;
+const landed = (element: HTMLElement) => (landing('top', element) as unknown as { name: string } | null)?.name;
+
+describe('where F6 lands in the top bar (audit-all A2)', () => {
+  it('is the current view’s tab while it is drawn', () => {
+    expect(landed(bar([control('Project'), control('Workspace', { current: true }), control('More')]))).toBe('Workspace');
+  });
+  it('is the More or Activity button holding the view when a narrow window hides its tab, not the hidden tab', () => {
+    expect(landed(bar([control('Project'), control('Files', { current: true, shown: false }), control('More', { current: true })]))).toBe('More');
+  });
+  it('is the first drawn control when no control shows the view, never an open menu’s item', () => {
+    expect(landed(bar([control('Hidden', { shown: false }), control('Item', { current: true, inMenu: true }), control('Project'), control('Help')]))).toBe('Project');
+  });
+  it('is nothing when nothing can take the focus, so F6 is not swallowed', () => {
+    expect(landing('top', bar([control('Hidden', { shown: false, current: true }), control('Off', { tabIndex: -1 })]))).toBeNull();
+    const root = { querySelector: () => null, querySelectorAll: () => [] } as unknown as Document;
+    expect(movePane({ closest: () => null } as unknown as Element, 1, root)).toBe(false);
+  });
+});
+
+describe('F6 in a terminal (audit-all A6)', () => {
+  it('is the program’s in a shell or custom program’s terminal, and leaves Claude Code’s, Codex’s and Gemini’s, and any chat', () => {
+    expect(f6IsProgram('shell', true)).toBe(true); expect(f6IsProgram('custom', true)).toBe(true); expect(f6IsProgram(undefined, true)).toBe(true);
+    for (const engine of ['claude', 'codex', 'gemini']) expect(f6IsProgram(engine, true)).toBe(false);
+    expect(f6IsProgram('shell', false)).toBe(false);
   });
 });

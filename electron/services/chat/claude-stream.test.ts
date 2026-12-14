@@ -188,14 +188,14 @@ describe('Claude chat protocol', () => {
         // Lines Claude sends while idle do not put it off.
         push({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } });
         vi.advanceTimersByTime(2999); expect(dones()).toBe(0); vi.advanceTimersByTime(1);
-        expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
+        expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
         push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '' }); expect(dones()).toBe(1); expect(events.at(-1)).toEqual({ type: 'settled' });
         echo(send('next')); result(); expect(dones()).toBe(2); expect(events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
         // A Stop Claude answers ends once, with its own result; Stop with nothing owed starts no wait.
         echo(send('again')); stream.interrupt(); push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '' }); expect(dones()).toBe(3);
         // Its end says Stopped, as the watch does, not the CLI's own words for it (1.72 audit: they read as an error).
-        expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
-        echo(send('once more')); stream.interrupt(); push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted by the person.' }); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
+        expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
+        echo(send('once more')); stream.interrupt(); push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted by the person.' }); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
         // A turn that ends in an error with no Stop keeps the CLI's words.
         echo(send('last')); push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'The API returned 529.' }); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'The API returned 529.' });
         stream.interrupt(); vi.advanceTimersByTime(60000); expect(dones()).toBe(5); expect(vi.getTimerCount()).toBe(0);
@@ -255,7 +255,7 @@ describe('Claude chat protocol', () => {
         push({ type: 'assistant', message: { id: 'a', content: [{ type: 'text', text: 'Partial.' }] } }); vi.advanceTimersByTime(600000); expect(dones()).toBe(0);
         // Stop: nothing of a turn comes for STOP_QUIET_MS, and the reply ends as Stopped; pressed again meanwhile, it keeps its time.
         stream.interrupt(); vi.advanceTimersByTime(5000); stream.interrupt(); vi.advanceTimersByTime(4999); expect(dones()).toBe(0);
-        vi.advanceTimersByTime(1); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' }); expect(vi.getTimerCount()).toBe(0);
+        vi.advanceTimersByTime(1); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' }); expect(vi.getTimerCount()).toBe(0);
       } finally { vi.useRealTimers(); }
     });
     it('keeps the owed reply’s error when a notification’s turn comes before the watch ends it', () => {
@@ -657,6 +657,39 @@ describe('a turn from Discord: Ask as Claude’s default mode (docs/bots.md, sec
     const id = written.find((line) => line.request?.subtype === 'set_permission_mode')!.request_id;
     stream.push(JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'not allowed' } }) + '\n');
     expect(events).toContainEqual({ type: 'notice', text: STRICT_REFUSED }); expect(written.at(-1)).toMatchObject({ request: { subtype: 'interrupt' } });
+    // Trace stopped it, not the person: its end says so (B1).
+    stream.push(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '' }) + '\n');
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'trace' });
+  });
+});
+
+describe('who stopped a reply, and Stop flags that outlive their Stop (B1, B2)', () => {
+  const setup = () => {
+    const events: ChatEvent[] = []; const written: Record<string, unknown>[] = []; let id = 0;
+    const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), 'ask', 'ask', () => `id-${++id}`);
+    const push = (message: Record<string, unknown>) => stream.push(JSON.stringify(message) + '\n');
+    const send = (text: string) => { stream.send(text, []); push({ type: 'user', isReplay: true, uuid: written.at(-1)!.uuid, message: { role: 'user', content: [] } }); };
+    const failed = (result: string) => push({ type: 'result', subtype: 'error_during_execution', is_error: true, result });
+    return { events, stream, push, send, failed };
+  };
+  it('says a Stop from Discord came from Discord, by its result or by the watch', () => {
+    vi.useFakeTimers();
+    try {
+      const { events, stream, send, failed } = setup();
+      send('one'); stream.interrupt('discord'); failed(''); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'discord' });
+      send('two'); stream.interrupt('discord'); vi.advanceTimersByTime(10000); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'discord' });
+      // The next Stop is the person's.
+      send('three'); stream.interrupt(); failed(''); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
+    } finally { vi.useRealTimers(); }
+  });
+  it('a Stop with nothing owed does not mark the next reply: its real error keeps its words', () => {
+    const { events, stream, send, failed } = setup();
+    stream.interrupt(); send('go'); failed('The API returned 529.'); expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'The API returned 529.' });
+  });
+  it('a turn beginning after a Stop decides by its own result: a turn Claude started itself that fails keeps its words', () => {
+    const { events, stream, push, failed } = setup();
+    stream.interrupt(); push({ type: 'system', subtype: 'init', session_id: 's', model: 'm' }); failed('It broke.');
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'It broke.' });
   });
 });
 

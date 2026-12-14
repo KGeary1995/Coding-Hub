@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotSheet, BotsRoster, listWords, newBotKey, PAUSED_ALL_RUN, PAUSED_NOTE, SheetHead, tokenWords, WEBHOOK_WORDS, besideWarning, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, BotLearningNote, engineTone, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, stateTone, triggerWords } from './BotsPanel';
+import { BOT_KEY_OVERLAYS, BotSheet, BotsRoster, listWords, newBotKey, PAUSED_ALL_RUN, PAUSED_NOTE, SheetHead, tokenWords, WEBHOOK_WORDS, besideWarning, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, BotLearningNote, engineTone, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, stateTone, triggerWords } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
@@ -345,6 +345,10 @@ describe('the Bots page, after the 1.72 audit', () => {
     for (const field of ['input', 'textarea', 'select', '.xterm', '[role="menu"]', 'dialog']) expect(newBotKey(key('n'), on(field), false)).toBe(false);
     expect(newBotKey(key('n'), on(null), true)).toBe(false); expect(newBotKey(key('m'), on(null), false)).toBe(false);
     for (const mod of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey', 'defaultPrevented'] as const) expect(newBotKey(key('n', { [mod]: true }), on(null), false)).toBe(false);
+  });
+  it('waits while any overlay is open, not only a dialog element: the Needs you list, a listbox, a menu (B4)', () => {
+    expect(BOT_KEY_OVERLAYS.split(', ')).toEqual(['dialog[open]', '[role="dialog"]', '[role="listbox"]', '[role="menu"]', '.needs-you-list']);
+    expect(newBotKey({ key: 'n', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false }, null, true)).toBe(false);
   });
 
   it('names its sheet by its heading, and reaches Picture… with Tab', () => {

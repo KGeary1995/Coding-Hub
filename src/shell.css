@@ -273,7 +273,8 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-sb-plan-reading { display: contents; }
 .tr-sb-plan-reading.turning { display: inline-flex; align-items: center; min-width: 0; overflow: hidden; animation: tr-fade-in .4s var(--tr-ease); }
 /* Which account it is leaves with the second limit, before the name and the fullest limit. */
-.tr-sb-plan-account { overflow: hidden; color: var(--tr-fg); max-width: calc(var(--sb-detail) * 999); margin-right: calc(var(--sb-detail) * 2); }
+/* A long profile name ends in an ellipsis within the room the bar keeps for it (--sb-turn), so it never pushes the limits out. */
+.tr-sb-plan-account { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--tr-fg); max-width: min(calc(var(--sb-detail) * 999), 88px); margin-right: calc(var(--sb-detail) * 2); }
 /* A limit's meter is the first thing to leave, and the 4 px beside it closes with it (while the limits' own gaps stand:
    collapsed, they are closed already). */
 .tr-sb-meter { max-width: calc(var(--sb-meters) * 999); margin-right: calc((var(--sb-meters) - var(--sb-detail)) * 4); }

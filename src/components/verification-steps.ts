@@ -7,11 +7,19 @@ export const MAX_VERIFICATION_STEPS = 8;
 /** One command as the editor shows it: its words as typed, not a JSON list (audit F12). */
 export interface StepRow { label: string; tool: VerificationTool; args: string }
 
-/** The words after the program, as typed: split at spaces, with "double" or 'single' quotes keeping a word with spaces whole. */
+/**
+ * The words after the program, as typed: split at spaces, with "double" or 'single' quotes keeping a word with spaces
+ * whole. Both are literal, so a Windows path keeps its backslashes. $'…' is the one escaped form (\\ \' \n \r), which
+ * formatArgs writes only for a word no plain quote can hold: one with both quote kinds or a line break, which a
+ * one-line field would otherwise lose.
+ */
 export function parseArgs(text: string): string[] {
   const words: string[] = []; let word = ''; let quote: string | null = null; let started = false;
-  for (const char of text) {
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (quote === '$') { if (char === "'") quote = null; else if (char === '\\' && i + 1 < text.length) { const next = text[++i]; word += next === 'n' ? '\n' : next === 'r' ? '\r' : next; } else word += char; continue; }
     if (quote) { if (char === quote) quote = null; else word += char; continue; }
+    if (char === '$' && text[i + 1] === "'") { quote = '$'; started = true; i++; continue; }
     if (char === '"' || char === "'") { quote = char; started = true; continue; }
     if (/\s/.test(char)) { if (started) words.push(word); word = ''; started = false; continue; }
     word += char; started = true;
@@ -19,8 +27,16 @@ export function parseArgs(text: string): string[] {
   if (started) words.push(word);
   return words;
 }
-/** The words written back for the field: a word with a space, a quote or nothing in it is quoted. */
-export const formatArgs = (args: readonly string[]) => args.map((arg) => !arg || /[\s"']/.test(arg) ? (arg.includes('"') ? `'${arg}'` : `"${arg}"`) : arg).join(' ');
+/** One word as parseArgs reads it back: bare when it can be, else in the plainest quotes that hold it (audit: a word with both quote kinds or a line break did not survive). */
+function formatArg(arg: string): string {
+  if (arg && !/[\s"'$]/.test(arg)) return arg;
+  if (!/[\r\n]/.test(arg)) { if (!arg.includes('"')) return `"${arg}"`; if (!arg.includes("'")) return `'${arg}'`; }
+  return `$'${arg.replace(/[\\'\n\r]/g, (char) => char === '\n' ? '\\n' : char === '\r' ? '\\r' : '\\' + char)}'`;
+}
+/** The words written back for the field, on one line, so that parseArgs gives the same list for any words. */
+export const formatArgs = (args: readonly string[]) => args.map(formatArg).join(' ');
+/** The editor's rows as the JSON field shows them: rows that cannot be saved yet keep their words as parseArgs reads them. */
+export const jsonFromRows = (rows: readonly StepRow[]) => { const read = stepsFromRows(rows); return JSON.stringify('steps' in read ? read.steps : rows.map((row) => ({ label: row.label, tool: row.tool, args: parseArgs(row.args) })), null, 2); };
 
 export const rowsFromSteps = (steps: readonly VerificationStep[]): StepRow[] => steps.map((step) => ({ label: step.label, tool: step.tool, args: formatArgs(step.args) }));
 /** The commands to save, or the first thing to put right, said as the editor names it ("Command 2 needs a label"). */

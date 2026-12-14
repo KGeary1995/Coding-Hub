@@ -8,7 +8,7 @@ import { CHANNEL_STATES, channelState, channelTokensToday, chatTurnOf, todayTota
 import { useChatStore } from '../../state/chat-store';
 import { useStartScreen } from '../../state/start-screen';
 import { focusTerminal } from '../../runtime/terminals';
-import { PLAN_NAME, readingTime, type LimitWindow, type PlanLimits } from '../../../shared/plan-limits';
+import { PLAN_NAME, distinctAccounts, readingTime, sameLogin, type LimitWindow, type PlanLimits } from '../../../shared/plan-limits';
 import { dayTotal, refreshDayUsage, useDayUsage } from '../../state/day-usage-store';
 import { NeedsYouCell } from './NeedsYou';
 import { Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from 'lucide-react';
@@ -93,14 +93,19 @@ export function planReading(all: PlanLimits[]): LimitWindow[] | null {
   return [main.windows.reduce((fullest, window) => window.usedPercent > fullest.usedPercent ? window : fullest)];
 }
 /**
- * The named accounts in use whose limits are nearing their cap, each with its fullest limit: the cell counts the default
- * login, so a channel running on another account would otherwise reach its cap with nothing in the bar to say so.
- * `inUse`: the account names this computer's channels run on. The cell's own reading is left out.
+ * The readings with limits that apply here: the default login, and each account a channel runs on (`inUse`, by the name
+ * their readings carry; a bot's chat is a channel). Each login once (distinctAccounts): the default login signed in to a
+ * profile in use is that profile's reading, which showed twice.
  */
-export function accountWarnings(all: PlanLimits[], inUse: ReadonlySet<string>): { account: string; window: LimitWindow }[] {
-  const main = all.find((item) => item.account === 'Default') ?? all[0];
-  return all.filter((item) => item !== main && inUse.has(item.account) && item.windows.length > 0)
-    .map((item) => ({ account: item.account, window: item.windows.reduce((fullest, window) => window.usedPercent > fullest.usedPercent ? window : fullest) }))
+export const applyingReadings = (all: PlanLimits[], inUse: ReadonlySet<string>) => distinctAccounts(all.filter((item) => item.windows.length > 0 && (item.account === 'Default' || inUse.has(item.account))));
+/**
+ * The accounts that apply whose limits are nearing their cap (75% or more), each with its fullest limit, besides the one
+ * the cell shows (`shown`, the default login unless the Claude cell turns): every one is named, so no account near its cap
+ * is ever out of sight, the default login included while the cell is pinned on another (audit-all A1).
+ */
+export function accountWarnings(all: PlanLimits[], inUse: ReadonlySet<string>, shown: PlanLimits | undefined = all.find((item) => item.account === 'Default') ?? all[0]): { account: string; window: LimitWindow }[] {
+  return applyingReadings(all, inUse).filter((item) => item !== shown && !(shown && sameLogin(item, shown)))
+    .map((item) => ({ account: accountName(item), window: item.windows.reduce((fullest, window) => window.usedPercent > fullest.usedPercent ? window : fullest) }))
     .filter(({ window }) => limitLevel(window.usedPercent) !== 'ok');
 }
 /** How long the Claude cell shows one account before the next (the owner's request of 2026-12-13: "every 6 s or so"). */
@@ -110,7 +115,7 @@ export const ROTATE_MS = 6000;
  * (a bot's chat is a channel), the default login first. Empty when fewer than two: the cell then shows one as it always did.
  */
 export function rotatingReadings(all: PlanLimits[], inUse: ReadonlySet<string>): PlanLimits[] {
-  const applies = all.filter((item) => item.engine === 'claude' && item.windows.length > 0 && (item.account === 'Default' || inUse.has(item.account)));
+  const applies = applyingReadings(all.filter((item) => item.engine === 'claude'), inUse);
   return applies.length > 1 ? [...applies].sort((a, b) => Number(b.account === 'Default') - Number(a.account === 'Default')) : [];
 }
 /** An account as the cell names it: a profile's own name, or for the CLI's own login the profile it is signed in as, else "Default" (an email is too long for the bar). */
@@ -152,18 +157,28 @@ function PlanLimitCells() {
   return <>{planEngines(use, limits).map((engine) => <PlanCell key={engine} engine={engine} all={limits.filter((item) => item.engine === engine)} stale={stale} inUse={inUse} />)}</>;
 }
 
-/** Whether the person asked for less motion: the Claude cell then turns only when pressed. Kept current. */
+/** Whether the person asked for less motion: the Claude cell then turns only when pressed. Kept current, from one query (a new one each draw subscribed again each draw). */
 function useReducedMotion() {
-  const query = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const [query] = useState(() => typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null);
   const [reduced, setReduced] = useState(query?.matches ?? false);
   useEffect(() => { if (!query) return; const change = () => setReduced(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, [query]);
   return reduced;
 }
-/** Whether the pointer or the focus is in the status bar, where the Claude cell holds still so it can be read. */
-function useBarHeld(cell: React.RefObject<HTMLElement | null>) {
+/** Whether Trace's window is hidden or minimised: the Claude cell does not turn where no one can see it. */
+function usePageHidden() {
+  const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
+  useEffect(() => { const change = () => setHidden(document.hidden); document.addEventListener('visibilitychange', change); return () => document.removeEventListener('visibilitychange', change); }, []);
+  return hidden;
+}
+/**
+ * Whether the pointer or the focus is in the status bar, where the Claude cell holds still so it can be read. `cell` is the
+ * button itself, set by a callback ref: the cell draws nothing until limits arrive, so a ref read once on mount was empty
+ * and the bar was never watched (audit-all A3).
+ */
+function useBarHeld(cell: HTMLElement | null) {
   const [held, setHeld] = useState(false);
   useEffect(() => {
-    const bar = cell.current?.closest('.app-statusbar'); if (!bar) return;
+    const bar = cell?.closest('.app-statusbar'); if (!bar) { setHeld(false); return; }
     const update = () => setHeld(bar.matches(':hover') || bar.contains(document.activeElement));
     const events = ['pointerenter', 'pointerleave', 'focusin', 'focusout'] as const;
     // After the event, so the focus has moved and :hover is current.
@@ -177,12 +192,12 @@ function useBarHeld(cell: React.RefObject<HTMLElement | null>) {
 /** One engine's plan cell: its limits, and for Claude with several accounts in use, each account in turn. */
 export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['engine']; all: PlanLimits[]; stale: boolean; inUse: ReadonlySet<string> }) {
   const turning = engine === 'claude' ? rotatingReadings(all, inUse) : [];
-  const reduced = useReducedMotion(); const cell = useRef<HTMLButtonElement>(null); const held = useBarHeld(cell);
+  const reduced = useReducedMotion(); const hidden = usePageHidden(); const [cell, setCell] = useState<HTMLButtonElement | null>(null); const held = useBarHeld(cell);
   const [step, setStep] = useState(0);
   const pinned = pinnedReading(turning);
   const current = turning.length ? shownReading(turning, step, reduced) : null;
-  // Every ROTATE_MS, unless one is pinned, the bar is held, or less motion was asked for (then a press turns it).
-  useEffect(() => { if (turning.length < 2 || pinned || held || reduced) return; const timer = setInterval(() => setStep((at) => at + 1), ROTATE_MS); return () => clearInterval(timer); }, [turning.length, pinned, held, reduced]);
+  // Every ROTATE_MS, unless one is pinned, the bar is held, the window is hidden, or less motion was asked for (then a press turns it).
+  useEffect(() => { if (turning.length < 2 || pinned || held || hidden || reduced) return; const timer = setInterval(() => setStep((at) => at + 1), ROTATE_MS); return () => clearInterval(timer); }, [turning.length, pinned, held, hidden, reduced]);
   const shown = current ? planReading([current]) : planReading(all);
   if (!shown) return null;
   const worst = Math.max(0, ...shown.map((window) => window.usedPercent));
@@ -190,14 +205,14 @@ export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['en
   const kept = shown.findIndex((window) => window.usedPercent === worst);
   // The bar's reading is an earlier one, kept while the check cannot read it (keptHermes): dimmed as a stale one is, without the failure mark.
   const older = Boolean((current ?? all.find((item) => item.account === 'Default') ?? all[0]).kept);
-  // Accounts near a cap that the cell does not show now: the turning ones are each shown in turn, so only a pinned one or another in use is a warning.
-  const warnings = accountWarnings(all, inUse).filter(({ account }) => !current || (account !== current.account && !turning.some((item) => item.account === account && !pinned)));
+  // Every account near a cap that the cell does not show now. Turning, none is near one unless one is pinned, and then each other one is named, the default login too.
+  const warnings = current ? accountWarnings(all, inUse, current) : accountWarnings(all, inUse);
   const EngineIcon = ENGINE_ICONS[engine === 'hermes' ? 'custom' : engine];
   // When each reading was taken, and first of all that the last check failed: the numbers then are that old.
   const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (turning.length ? `The bar shows each Claude account in use in turn${reduced ? ' (press it for the next)' : ''}, and keeps one near a limit in view.\n\n` : all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · ${item.kept ? 'as of' : 'checked'} ${readingTime(item.checkedAt)}\n${item.kept ? `  The last reading, shown until a check reads it again: ${item.kept}\n` : ''}${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}${item.credit ? `\n  ${item.credit} credit left` : ''}${item.note ? `\n  ${item.note}` : ''}`).join('\n\n');
   // Turning, the cell has one name that lists every account and does not change, so a screen reader is not told each turn.
   const press = () => { if (turning.length > 1 && reduced && !pinned) setStep((at) => at + 1); else useWorkspaceStore.getState().setView('usage'); };
-  return <button ref={cell} className={`tr-sb-cell tr-sb-plan ${stale || older ? 'stale' : ''}`} title={title} onClick={press}>
+  return <button ref={setCell} className={`tr-sb-cell tr-sb-plan ${stale || older ? 'stale' : ''}`} data-held={held || undefined} title={title} onClick={press}>
     {/* The engine's own mark, as on its tiles: a shape as well as a colour, so the chip still says whose limits these are when its name has left. */}
     <EngineIcon className={`tr-sb-engine tr-state ${engine}`} size={12} aria-hidden="true" /><span className="tr-sb-plan-name">{PLAN_NAME[engine]}</span>
     {turning.length > 0 && <span className="tr-sr-only">{turningName(turning)}</span>}

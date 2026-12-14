@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { DUTY_LABEL, isBuiltInPreset, MAX_PRESET_NAME, MAX_SEAT_INSTRUCTIONS, MAX_SEAT_NAME, MAX_SEATS, SEAT_DUTIES, type TableKind } from '../../../shared/table-seats';
 import { MAX_CHANNELS, MAX_MODEL_LENGTH } from '../../../shared/schemas';
@@ -29,6 +29,15 @@ const KIND_LABEL: Record<TableKind, string> = { discussion: 'Discussion: agents 
 
 /** The panel's first field (Table, or Seat 1's agent when a table's seats are changed): it takes the focus as the panel opens. */
 export function firstField(dialog: Pick<ParentNode, 'querySelector'> | null) { return dialog?.querySelector<HTMLElement>('.table-setup-body :is(select, input, textarea):not(:disabled)') ?? null; }
+
+/**
+ * A folded section the person opens and closes: `initial` decides only as it first shows, and `force` opens it. Its open
+ * state was worked out from what it held, so clearing a name or instructions typed in it folded it with the focus inside.
+ */
+export function Fold({ className, initial, force = false, summary, children }: { className: string; initial: boolean; force?: boolean; summary: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(initial || force); useEffect(() => { if (force) setOpen(true); }, [force]);
+  return <details className={className} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}><summary>{summary}</summary>{children}</details>;
+}
 
 /** The models Codex lists, for the model fields' suggestions; none when it cannot be asked (any text can still be typed). */
 interface NamedModel { id: string; name: string }
@@ -160,9 +169,9 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
               </div>
               {hint && <small id={`${base}-model`} className={`ui-hint ${why ? 'error-message' : ''}`} role={why ? 'alert' : undefined}>{hint}</small>}
               {/* Folded unless it holds words (1.72): three open boxes made a default table a long scroll before Start. */}
-              <details className="table-setup-more" open={Boolean(seat.instructions)}><summary>Instructions{seat.instructions ? '' : ' (optional)'}</summary>
+              <Fold className="table-setup-more" initial={Boolean(seat.instructions)} summary={`Instructions${seat.instructions ? '' : ' (optional)'}`}>
                 <label className="ui-field"><textarea aria-label={`${label} instructions`} rows={3} maxLength={MAX_SEAT_INSTRUCTIONS} placeholder="Optional: what this seat should focus on or keep in mind" value={seat.instructions} onChange={(event) => change(patchSeat(draft, index, { instructions: event.target.value }))} />
-                <small className="ui-hint tnum">{seat.instructions.length.toLocaleString('en-US')} of {MAX_SEAT_INSTRUCTIONS.toLocaleString('en-US')} characters</small></label></details>
+                <small className="ui-hint tnum">{seat.instructions.length.toLocaleString('en-US')} of {MAX_SEAT_INSTRUCTIONS.toLocaleString('en-US')} characters</small></label></Fold>
               {/* Its duties (or Edits files) and Remove seat on one line: on a 1280 x 720 screen the panel scrolled 338 px before Start (1.72 audit). */}
               <div className="table-setup-seat-foot">
               {hierarchy
@@ -181,8 +190,8 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
           <select aria-label={hierarchy ? 'Review rounds' : 'Rounds'} value={draft.rounds} onChange={(event) => change({ ...draft, rounds: Number(event.target.value) })}>{Array.from({ length: high - low + 1 }, (_, at) => low + at).map((count) => <option key={count} value={count}>{count}</option>)}</select>
           <small className="ui-hint">{hierarchy ? 'How many times the reviewers review and the builder fixes, before the final review (if there is one).' : 'How many times each agent replies to the others.'}</small></label>
 
-        {/* Saving it as a preset is folded until wanted (open for one of the person's own, or a name typed): it was always open. */}
-        <details className="table-setup-presets" open={own || Boolean(draft.name) || deleting}><summary>Save as a preset</summary><div className="table-setup-presets-body">
+        {/* Saving it as a preset is folded until wanted (open for one of the person's own, or a name given): it was always open. */}
+        <Fold className="table-setup-presets" initial={own || Boolean(draft.name)} force={own || deleting} summary="Save as a preset"><div className="table-setup-presets-body">
           <label className="ui-field">Name for a saved table<input aria-label="Name for a saved table" maxLength={MAX_PRESET_NAME} value={draft.name} placeholder="For example: Two reviewers" onChange={(event) => change({ ...draft, name: event.target.value })} /></label>
           <div className="ui-actions">
             <button type="button" className="button secondary small" disabled={busy} onClick={() => { const next = crypto.randomUUID(); void keep(() => saveAsPreset(draft, next, { savePreset, deletePreset }), 'Saved as one of your tables.', () => setDraft((current) => { const saved = { ...current, presetId: next }; setChosen(saved); return saved; })); }}>Save as preset</button>
@@ -190,7 +199,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
             {own && !deleting && <button type="button" className="button secondary small" disabled={busy} onClick={() => setDeleting(true)}>Delete preset</button>}
             {own && deleting && <ConfirmStep question="Delete this table?" action="Delete preset" busy={busy} onCancel={() => setDeleting(false)} onConfirm={() => { setDeleting(false); void keep(() => removePreset(draft.presetId, { savePreset, deletePreset }), 'Deleted. Tables already open keep their seats.', () => setDraft((current) => ({ ...current, presetId: pickPreset(presets, current.kind, null).id }))); }} />}
           </div>
-        </div></details>
+        </div></Fold>
       </div>
       <footer role="none">
         <div className="table-setup-messages">

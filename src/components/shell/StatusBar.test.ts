@@ -37,6 +37,20 @@ describe('a named account in use that nears its cap', () => {
     expect(accountWarnings([reading({ windows: [window('Week', 95)] })], new Set(['Default']))).toEqual([]);
     expect(accountWarnings([reading(), reading({ account: 'Work', error: 'Sign in to Claude Code to see its limits.' })], new Set(['Work']))).toEqual([]);
   });
+  it('names the default login near its cap while the cell shows another account, so no account at 75% or more is hidden (audit-all A1)', () => {
+    const turning = [reading({ windows: [window('Week', 80)] }), reading({ account: 'Personal', windows: [window('Week', 95)] })];
+    expect(accountWarnings(turning, new Set(['Personal']), turning[1])).toEqual([{ account: 'Default', window: window('Week', 80) }]);
+    expect(accountWarnings(turning, new Set(['Personal']), turning[0])).toEqual([{ account: 'Personal', window: window('Week', 95) }]);
+  });
+  it('counts the default login once when it is signed in as a profile in use (audit-all A4)', () => {
+    const same = [reading({ signedInAs: 'Work', windows: [window('Week', 92)] }), reading({ account: 'Work', windows: [window('Week', 92)] })];
+    expect(accountWarnings(same, new Set(['Work']))).toEqual([]);
+    expect(rotatingReadings(same, new Set(['Work']))).toEqual([]);
+    // With a third account the two are still one turn.
+    expect(rotatingReadings([...same, reading({ account: 'Personal', windows: [window('Week', 10)] })], new Set(['Work', 'Personal'])).map((item) => item.account)).toEqual(['Work', 'Personal']);
+    // Signed in as a profile no channel uses: the default login stays.
+    expect(rotatingReadings([...same, reading({ account: 'Personal', windows: [window('Week', 10)] })], new Set(['Personal'])).map((item) => item.account)).toEqual(['Default', 'Personal']);
+  });
 });
 
 describe('how far a grid scrolls to show the channel a person jumps to', () => {

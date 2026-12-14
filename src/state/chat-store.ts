@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { answersOf, isSideChat, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
+import { answersOf, isSideChat, STOP_SAID, STOPPED, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type StopBy, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
 import type { ChatCommand } from '../../shared/chat-commands';
 
@@ -163,8 +163,12 @@ export function chatNotice(sessionId: string, text: string) { update(sessionId, 
  * `sent`: the refused message's id (chatSent), which leaves the thread: it goes back in the box, so a retry shows once.
  */
 export function chatFailed(sessionId: string, text: string, settle = true, sent?: string) { update(sessionId, (current) => ({ ...current, busy: settle ? false : current.busy, items: [...current.items.filter((item) => !sent || item.id !== sent), { kind: 'notice', order: ++counter, id: nextId(), text, error: true, ...(sent ? { withdrawn: true as const } : {}) }] })); }
-/** How every chat stream ends a reply the person stopped (`done`'s error; Claude's, Codex's, Gemini's and ACP agents'). */
-export const STOPPED = 'Stopped.';
+export { STOPPED };
+/**
+ * A stopped reply's line: who stopped it (`stopped`), or plainly "Stopped." from a host that does not say (before 1.73).
+ * Said plainly, not as an error in the danger colour (1.72 audit: "Interrupted by the person." in red).
+ */
+const stopLine = (event: { error: string | null; stopped?: StopBy }) => event.stopped && STOP_SAID[event.stopped] ? STOP_SAID[event.stopped] : event.error === STOPPED ? STOPPED : null;
 const SEAT_OWNERS = new WeakMap<Record<string, ChatThread>, Map<string, string>>();
 /**
  * The channel whose Round Table a chat sits at as another seat (not its lead), or null. Worked out once for each version
@@ -266,8 +270,8 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         // An approval still open when its reply ended no longer belongs to anything, unless the agent says it still waits on it (`open`).
         const open = new Set(event.open ?? []);
         const settled = items.map((item) => item.kind === 'assistant' && item.streaming ? { ...item, blocks: [...item.blocks, { type: 'text' as const, text: item.streaming }], streaming: '' } : item.kind === 'permission' && !item.answer && !open.has(item.id) ? { ...item, answer: 'closed' as const } : item);
-        // A reply the person stopped is said plainly, not as an error in the danger colour (1.72 audit: "Interrupted by the person." in red).
-        return { ...current, busy: false, results: endTools(current), agents: endAgents(current), items: event.type === 'done' && event.isError && event.error ? [...settled, event.error === STOPPED ? { kind: 'notice', order: ++counter, id: nextId(), text: 'Stopped by you.', error: false } : { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
+        const stop = event.type === 'done' ? stopLine(event) : null;
+        return { ...current, busy: false, results: endTools(current), agents: endAgents(current), items: event.type === 'done' && event.isError && event.error ? [...settled, stop ? { kind: 'notice', order: ++counter, id: nextId(), text: stop, error: false } : { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
       }
       // A newer Trace on a linked computer may send events this version does not know: they leave the thread as it is.
       default: return current;

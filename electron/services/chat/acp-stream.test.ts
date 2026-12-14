@@ -104,7 +104,7 @@ describe('custom agent chat over ACP (AcpStream)', () => {
     expect(events.some((event) => event.type === 'notice' && event.text.startsWith('Fixture ACP writes'))).toBe(true);
     stream.setReadOnly(false); stream.interrupt();
     await until(() => events.find((event) => event.type === 'done'), 'stopped');
-    expect(events.find((event) => event.type === 'done')).toMatchObject({ isError: true, error: 'Stopped.' });
+    expect(events.find((event) => event.type === 'done')).toMatchObject({ isError: true, error: 'Stopped.', stopped: 'you' });
     await until(() => modes(received()).length === 3, 'back to its level’s mode'); expect(modes(received()).at(-1)).toBe('yolo');
   });
   it('without a mode for a level keeps the mode it started in, and a seat never stays in a freer one', async () => {

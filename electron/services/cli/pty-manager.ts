@@ -880,7 +880,7 @@ export class PtyManager {
     else if (action.do === 'send') { run.turnOpen = true; run.stopped = false; chat.send(action.text, action.images); }
     else if (action.do === 'compact') { run.turnOpen = true; if (chat.compact?.() === false) run.turnOpen = false; }
     else if (action.do === 'answer') chat.answer(action.requestId, action.allow, action.allowEdits, action.answers, action.reason);
-    else if (action.do === 'interrupt') { run.stopped = true; chat.interrupt(); }
+    else if (action.do === 'interrupt') { run.stopped = true; chat.interrupt(action.by); }
     else if (action.do === 'permissions') chat.setPermissions(action.level);
     else if (action.do === 'read-only') chat.setReadOnly(action.value);
     else if (action.do === 'strict') { chat.strictAsk?.(action.value); run.strict = action.value; }
@@ -981,7 +981,7 @@ export class PtyManager {
   /** Whether the chat on that session leads or sits at a Round Table: a turn from Discord is not sent to a table. */
   seatedAtTable(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run && this.leadsTableOrSeat(run.session.runId)); }
   /** Stops the reply under way in a chat, as its Stop does, when one is (Discord's stop, docs/bots.md section 19): whether there was one. */
-  interruptTurn(sessionId: string): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt(); return true; }
+  interruptTurn(sessionId: string): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt('discord'); return true; }
   /** Whether a run leads an open Round Table of either kind, so a message to it goes to the table (`table-send`). */
   leadsTable(runId: string) { return this.tables.leads(runId) || this.chains.has(runId); }
   chatRemote(payload: unknown) {
@@ -1052,7 +1052,7 @@ export class PtyManager {
       // What was written instead of answering is part of the conversation, as a message is (the phone shows it from this).
       if (reason) this.said(owner, request, reason, [], remote);
     }
-    else if (request.action === 'interrupt') { run.stopped = true; run.chat.interrupt(); }
+    else if (request.action === 'interrupt') { run.stopped = true; run.chat.interrupt('you'); }
     else if (request.action === 'permissions') {
       // Only on the computer itself: a phone or linked computer must not be able to give an agent full access.
       if (remote) throw new HubError('PERMISSIONS_LOCAL', 'Change an agent’s permissions on the computer it runs on.');
@@ -1131,7 +1131,7 @@ export class PtyManager {
     send: (runId, text, images) => { const run = this.chatRun(runId); if (!run?.chat) return; this.capSend(run, text); run.turnOpen = true; run.chat.send(text, images); },
     setReadOnly: (runId, readOnly) => this.chatRun(runId)?.chat?.setReadOnly(readOnly),
     answer: (runId, requestId, allow) => { this.chatRun(runId)?.chat?.answer(requestId, allow); },
-    interrupt: (runId) => this.chatRun(runId)?.chat?.interrupt(),
+    interrupt: (runId, by) => this.chatRun(runId)?.chat?.interrupt(by),
     compact: (runId) => { const run = this.chatRun(runId); if (!run?.chat?.compact || run.turnOpen) return false; run.turnOpen = true; if (run.chat.compact() !== false) return true; run.turnOpen = false; return false; },
     emit: (owner, envelope) => { if (envelope.event.type === 'table' && atRest(envelope.event.table)) this.settleTable(envelope.runId); try { this.dependencies.onChat?.(owner, envelope); } catch { this.dependencies.onEventError?.(); } },
     stateOf: (cwd) => repositoryState(cwd),
@@ -1317,7 +1317,7 @@ export class PtyManager {
     // quitting with several channels waits that bound once, not once per channel (stopOwner, dispose).
     if (run.chat && run.session.engine === 'custom' && !run.finished) {
       const ended = run.turnOpen ? new Promise<boolean>((resolve) => { run.turnEnded = () => resolve(true); }) : null;
-      try { run.chat.interrupt(); } catch { /* Stopped below anyway. */ }
+      try { run.chat.interrupt('trace'); } catch { /* Stopped below anyway. */ }
       if (ended && !await this.within(run, ended, this.dependencies.turnEndMilliseconds ?? CANCEL_WAIT_MS) && run.hermesSession) this.cancelHermes(run.hermesSession);
     }
     // A Hermes terminal mid-turn: its turn runs in the gateway too, and Ctrl+C is how its prompt stops one (prompt_toolkit's

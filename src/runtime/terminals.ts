@@ -360,11 +360,16 @@ export function terminalDimensions(id: string) {
   const terminal = terminals.get(id)?.terminal;
   return { cols: Math.min(500, Math.max(2, terminal?.cols ?? 100)), rows: Math.min(300, Math.max(1, terminal?.rows ?? 24)) };
 }
-export function focusTerminal(id: string) {
+/** How many frames focusTerminal waits for a chat view still loading (SessionTile draws ChatView lazily): about 2 s. */
+const CHAT_WAIT_FRAMES = 120;
+export function focusTerminal(id: string, frames = CHAT_WAIT_FRAMES, from = document.activeElement) {
   // A chat channel has no terminal: go to its waiting approval (its Allow button), or else its message box.
   const chat = document.querySelector<HTMLElement>(`[data-chat-session="${CSS.escape(id)}"]`);
   if (chat) { const target = chat.querySelector<HTMLElement>('.chat-permission.open button') ?? chat.querySelector<HTMLElement>('textarea'); target?.scrollIntoView({ block: 'nearest' }); target?.focus(); return; }
-  terminals.get(id)?.terminal.focus();
+  const entry = terminals.get(id); if (entry) { entry.terminal.focus(); return; }
+  // Neither yet: a chat whose view is still loading, the first time one is drawn. Tried again each frame until it is, unless
+  // the focus has moved on meanwhile (the person went elsewhere) or it never comes (audit-all; the jump focused nothing).
+  if (frames > 0 && document.activeElement === from) requestAnimationFrame(() => { if (document.activeElement === from) focusTerminal(id, frames - 1, from); });
 }
 export function releaseRemovedTerminals(ids: string[]) {
   const retained = new Set(ids);

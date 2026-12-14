@@ -77,6 +77,27 @@ export const limitLevel = (percent: number) => percent >= 90 ? 'critical' : perc
 /** Each engine's name on a plan's limits (status bar, Usage, alerts, the phone). */
 export const PLAN_NAME: Record<PlanLimits['engine'], string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes' };
 
+/** Whether two readings are one login: the default sign-in signed in to a profile's account (`signedInAs` names that profile, by the email both keep). */
+export const sameLogin = (a: PlanLimits, b: PlanLimits) => a !== b && a.engine === b.engine && Boolean(a.account === 'Default' && a.signedInAs && a.signedInAs === b.account || b.account === 'Default' && b.signedInAs && b.signedInAs === a.account);
+/**
+ * One reading per account: the default sign-in and a Claude profile signed in to the same account report the same limits,
+ * which warned twice. The default is left out when it is signed in to a profile's account (sameLogin) and that profile has
+ * its own reading: a profile whose check failed (no windows, an expired sign-in) leaves the default's reading to warn.
+ * Where that is unknown (no email beside a sign-in), a reading whose windows match an earlier one of the same engine
+ * exactly (each share and reset time, read in the same check) is taken for the same account. Used by the desktop alerts
+ * and the status bar's Claude cell, so both count an account once.
+ */
+export function distinctAccounts(limits: PlanLimits[]): PlanLimits[] {
+  const same = (a: PlanLimits, b: PlanLimits) => JSON.stringify(a.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets])) === JSON.stringify(b.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets]));
+  const kept: PlanLimits[] = [];
+  for (const plan of limits) {
+    if (plan.account === 'Default' && limits.some((other) => sameLogin(plan, other) && other.windows.length > 0)) continue;
+    if (plan.windows.length && kept.some((other) => other.engine === plan.engine && other.account !== plan.account && same(other, plan))) continue;
+    kept.push(plan);
+  }
+  return kept;
+}
+
 /**
  * `hermes usage --json` (Hermes Agent 0.23.6; its keys are documented as stable): the account limits of the provider Hermes
  * uses, `{ provider, plan, windows: [{ label, used_percent, resets_at, detail }], unavailable_reason }`. Checked, not

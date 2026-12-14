@@ -5,6 +5,12 @@
  * channel first, and from there on to the next part. A modal dialog (the command menu) keeps the keys to itself.
  */
 export type PaneKind = 'top' | 'tile' | 'guide' | 'main' | 'status';
+/**
+ * Whether F6 itself is the program's: in the terminal of a shell or a custom program's channel, whose program may use it
+ * (Midnight Commander's Move is F6). There Ctrl+F6 moves instead; it does everywhere, so it is the one way out of any
+ * terminal (audit-all A6). Claude Code, Codex and Gemini do not use F6, so in theirs, and in a chat, F6 leaves as before.
+ */
+export const f6IsProgram = (engine: string | undefined, inTerminal: boolean) => inTerminal && engine !== 'claude' && engine !== 'codex' && engine !== 'gemini';
 export interface PaneInfo { kind: PaneKind; top: number; left: number; /** The focus is in it. */ holds: boolean; /** The focus is in a channel's terminal or chat, not on its tile or header. */ inBody?: boolean }
 
 const RANK: Record<PaneKind, number> = { top: 0, tile: 1, guide: 2, main: 3, status: 4 };
@@ -23,11 +29,16 @@ export function paneMove(panes: PaneInfo[], step: 1 | -1): number {
 
 const visible = (element: Element) => { const rect = element.getBoundingClientRect(); return rect.width > 0 && rect.height > 0; };
 const FOCUSABLE = 'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
-/** Where a part takes the focus: a tile or the page itself, the top bar's current view, else its first control. */
-function landing(kind: PaneKind, element: HTMLElement): HTMLElement | null {
+/**
+ * Where a part takes the focus: a tile or the page itself; in the top bar the control that shows the current view (its tab,
+ * or in a narrow window the More or Activity button that holds it, or Settings), else its first control. Only one that is
+ * drawn: a tab a narrow window hides took the focus nowhere and swallowed the key. Null when nothing can take it, so the
+ * part is skipped (audit-all A2). An open menu's items are not the bar's own controls.
+ */
+export function landing(kind: PaneKind, element: HTMLElement): HTMLElement | null {
   if (kind === 'tile' || kind === 'main') return element;
-  const current = kind === 'top' ? element.querySelector<HTMLElement>('.tr-tabs [aria-current="page"]') : null;
-  return current ?? [...element.querySelectorAll<HTMLElement>(FOCUSABLE)].find((item) => visible(item) && item.tabIndex >= 0) ?? null;
+  const controls = [...element.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((item) => visible(item) && item.tabIndex >= 0 && !item.closest('[role="menu"]'));
+  return (kind === 'top' ? controls.find((item) => item.getAttribute('aria-current') === 'page') : undefined) ?? controls[0] ?? null;
 }
 /** Moves the focus one part on from `from`; false when the key is not for this (inside a modal dialog). */
 export function movePane(from: Element, step: 1 | -1, root: Document = document): boolean {

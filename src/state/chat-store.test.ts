@@ -288,11 +288,18 @@ describe('Send again after a reply that ended in an error', () => {
 describe('the 1.72 audit fixes in the thread store', () => {
   beforeEach(() => { useChatStore.setState({ threads: {} }); chatStarted('s', 'r', false); });
   it('says a reply the person stopped plainly, not as an error, and offers no Send again for it (I3)', () => {
-    chatSent('s', 'build it', []); event({ type: 'done', isError: true, error: STOPPED });
+    chatSent('s', 'build it', []); event({ type: 'done', isError: true, error: STOPPED, stopped: 'you' });
     expect(items().at(-1)).toMatchObject({ kind: 'notice', text: 'Stopped by you.', error: false }); expect(retryMessage(items())).toBeNull();
     // Any other error stays one, with Send again.
     chatSent('s', 'again', []); event({ type: 'done', isError: true, error: 'The API returned 529.' });
     expect(items().at(-1)).toMatchObject({ kind: 'notice', text: 'The API returned 529.', error: true }); expect(retryMessage(items())).toEqual({ text: 'again', images: [] });
+  });
+  it('says "Stopped by you." only for a Stop the person pressed: Discord\'s and Trace\'s own say so, and a host that does not say is plain (B1)', () => {
+    const said = (stopped?: 'you' | 'discord' | 'trace') => { chatSent('s', 'go', []); event({ type: 'done', isError: true, error: STOPPED, ...(stopped ? { stopped } : {}) }); return items().at(-1); };
+    expect(said('discord')).toMatchObject({ kind: 'notice', text: 'Stopped from Discord.', error: false });
+    expect(said('trace')).toMatchObject({ kind: 'notice', text: 'Stopped.', error: false });
+    expect(said()).toMatchObject({ kind: 'notice', text: 'Stopped.', error: false });
+    expect(retryMessage(items())).toBeNull();
   });
   it('finds the channel whose Round Table a chat sits at, from one pass kept for each version of the threads (P2)', () => {
     const table = (partner: string, seats: string[] = []) => ({ partner: { sessionId: partner, runId: 'r', engine: 'codex' as const }, driver: 'claude' as const, rounds: 2, round: 0, phase: 'idle' as const, agreed: false, ...(seats.length ? { seats: seats.map((sessionId) => ({ sessionId, runId: 'r', engine: 'codex' as const })) } : {}) });

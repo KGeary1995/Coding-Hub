@@ -241,7 +241,7 @@ describe('Codex chat protocol', () => {
     expect(stream.answer('codex-53', true)).toBe(false);
     // A turn the person stopped says Stopped, as every chat stream does; the one above, which Codex interrupted itself, kept its word.
     stream.interrupt(); stream.push(JSON.stringify({ method: 'turn/completed', params: { turn: { id: 'u', status: 'interrupted' } } }) + '\n');
-    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
     // A failed start says so.
     const failed = codex(); failed.stream.start(); failed.reply(1, {}); failed.stream.push(JSON.stringify({ id: 2, error: { message: 'Not signed in' } }) + '\n');
     expect(failed.events).toEqual([{ type: 'done', isError: true, error: 'Not signed in' }]);
@@ -264,6 +264,35 @@ describe('Codex chat protocol', () => {
     const { stream, events } = codex(); stream.start();
     expect(() => stream.push('null\n[1,2]\n"text"\n42\n{"method":"turn/completed","params":null}\n')).not.toThrow();
     expect(events.filter((event) => event.type !== 'done')).toEqual([]);
+  });
+});
+
+describe('who stopped a Codex turn, and a Stop that ended no turn (B1, B2)', () => {
+  const ready = () => { const chat = codex(); chat.stream.start(); chat.reply(1, {}); chat.reply(2, { thread: { id: 't' } }); return chat; };
+  const turn = (chat: ReturnType<typeof codex>, id: string) => { chat.stream.send('go', []); chat.reply((chat.sent.at(-1) as { id: number }).id, { turn: { id } }); };
+  it('says a Stop from Discord or Trace came from it', () => {
+    const chat = ready(); turn(chat, 'u1'); chat.stream.interrupt('discord'); chat.notify('turn/completed', { turn: { id: 'u1', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'discord' });
+    turn(chat, 'u2'); chat.stream.interrupt('trace'); chat.notify('turn/completed', { turn: { id: 'u2', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'trace' });
+  });
+  it('a Stop pressed between turns does not mark the next one: Codex interrupting it itself keeps its own word', () => {
+    const chat = ready(); turn(chat, 'u1'); chat.notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    chat.stream.interrupt(); turn(chat, 'u2');
+    expect(chat.sent.some((line) => line.method === 'turn/interrupt')).toBe(false);
+    chat.notify('turn/completed', { turn: { id: 'u2', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Interrupted.' });
+  });
+  it('a Stop before the turn is named still applies to it, with who stopped it', () => {
+    const chat = ready(); chat.stream.send('go', []); const start = (chat.sent.at(-1) as { id: number }).id;
+    chat.stream.interrupt('discord'); chat.reply(start, { turn: { id: 'u1' } }); expect(chat.sent.at(-1)).toMatchObject({ method: 'turn/interrupt' });
+    chat.notify('turn/completed', { turn: { id: 'u1', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'discord' });
+  });
+  it('a Stop while still opening, with nothing waiting, does not mark the first turn', () => {
+    const chat = codex(); chat.stream.start(); chat.reply(1, {}); chat.stream.interrupt(); chat.reply(2, { thread: { id: 't' } });
+    turn(chat, 'u1'); chat.notify('turn/completed', { turn: { id: 'u1', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Interrupted.' });
   });
 });
 

@@ -6,6 +6,15 @@
 import type { PermissionLevel, SeatEngine } from './types';
 import type { SeatReference, TableSeatState } from './table-seats';
 import type { ChatCommand } from './chat-commands';
+/**
+ * Who stopped a reply: the person (Stop on the desktop or phone, or Esc), Discord's stop, or Trace itself (Claude refusing
+ * a lower mode for a turn from Discord, a Round Table seat whose process ended). Only the person's own is "Stopped by you."
+ */
+export type StopBy = 'you' | 'discord' | 'trace';
+/** How every chat stream ends a reply Stop ended (`done`'s error; Claude's, Codex's, Gemini's and ACP agents'). */
+export const STOPPED = 'Stopped.';
+/** What the thread says for a reply stopped by each. */
+export const STOP_SAID: Record<StopBy, string> = { you: 'Stopped by you.', discord: 'Stopped from Discord.', trace: 'Stopped.' };
 export interface ChatImage { mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; data: string }
 export type ChatBlock =
   | { type: 'text'; text: string }
@@ -64,7 +73,8 @@ export type ChatEvent =
   | { type: 'permission-done'; requestId: string; answers?: Record<string, string> }
   /** The reply finished: whether it ended in an error, and Claude's own error text then. */
   /** `open`: requests the agent still waits on after the reply (a background subagent's approval): their cards stay answerable. */
-  | { type: 'done'; isError: boolean; error: string | null; open?: string[] }
+  /** `stopped`: who stopped it (interrupt's StopBy), when Stop ended it; its `error` is then STOPPED, as before 1.73. */
+  | { type: 'done'; isError: boolean; error: string | null; open?: string[]; stopped?: StopBy }
   /**
    * A reply Trace did not ask for has ended: one Claude Code started by itself, when a background task of its own
    * finished and told it so. For the conversation's display only: it closes that reply and its "is working" line as

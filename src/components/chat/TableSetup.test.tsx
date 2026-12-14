@@ -108,6 +108,13 @@ describe('the setup panel after the 1.72 audit', () => {
     expect(html).toMatch(/<div class="table-setup-seat-foot"><label class="ui-check"><input type="radio"[^>]*\/>Edits files <span class="ui-hint">\(the others review and stay read-only\)<\/span><\/label><button type="button" class="quiet-button small" aria-label="Remove Seat 2"/);
     expect(html).toMatch(/<details class="table-setup-presets"><summary>Save as a preset<\/summary>/); expect(html).toContain('Save as preset');
   });
+  it('keeps a folded section\'s open state its own: what it holds decides only as it first shows (B3)', async () => {
+    const { Fold } = await import('./TableSetup');
+    expect(renderToStaticMarkup(<Fold className="f" initial={false} summary="S"><input /></Fold>)).toBe('<details class="f"><summary>S</summary><input/></details>');
+    expect(renderToStaticMarkup(<Fold className="f" initial summary="S">x</Fold>)).toBe('<details class="f" open=""><summary>S</summary>x</details>');
+    // `force` opens it however it started (one of the person's own presets, Delete preset asked); typing in it is checked in table-seats-smoke.
+    expect(renderToStaticMarkup(<Fold className="f" initial={false} force summary="S">x</Fold>)).toBe('<details class="f" open=""><summary>S</summary>x</details>');
+  });
   it('has no landmarks in its header and footer (A7)', () => {
     const html = draw({ type: 'new', table: 'hierarchy' }); expect(html).toContain('<header role="none">'); expect(html).toContain('<footer role="none">');
   });

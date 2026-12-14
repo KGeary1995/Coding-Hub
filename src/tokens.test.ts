@@ -87,3 +87,21 @@ describe('the 1.72 audit of the workspace shell', () => {
   });
 });
 
+
+describe('the phone\'s chat follows the phone\'s text size once (audit C4)', () => {
+  const phone = read('../phone/phone.css'); const zoomed = '.phone-chat :is(.chat-thread > *, .chat-composer, .table-bar, .chain-bar)';
+  it('works the type tokens out in px inside the zoomed chat, the desktop\'s own values', () => {
+    expect(phone).toContain(`${zoomed} { --u: 1px; }`); expect(phone).toContain(`:root, ${zoomed} {`);
+    const block = phone.slice(phone.indexOf(`:root, ${zoomed} {`), phone.indexOf('\n}', phone.indexOf(`:root, ${zoomed} {`)));
+    const tokens = [...block.matchAll(/(--tr-t-[\w-]+):\s*([^;]+);/g)]; expect(tokens.length).toBeGreaterThan(5);
+    for (const [, name, value] of tokens) expect(`${name}: ${value.replace(/calc\((\d+) \* var\(--u\)\)/g, '$1px')}`).toBe(`${name}: ${defined.get(name)}`);
+  });
+  it('sizes nothing in the chat in --u, which the zoom would scale a second time', () => {
+    for (const rule of phone.match(/^\.phone-chat[^{]*\{[^}]*\}/gm) ?? []) expect(rule).not.toContain('var(--u)');
+    expect(phone).toContain('.phone-chat .chat-thread { padding: 16px; font-size: 15px; }'); expect(phone).toContain('.phone-chat .chat-input-row textarea { font-size: 16px; }');
+  });
+  it('lets the channel switcher\'s count grow with its text, and spaces the side list\'s rows', () => {
+    const count = /\.channel-switcher \.count \{([^}]*)\}/.exec(phone)![1]; expect(count).toContain('min-height: 18px'); expect(count).not.toMatch(/(^|[ ;])height: 18px/);
+    expect(phone).toMatch(/\.side-list \.side-rows \{[^}]*display: flex;[^}]*flex-direction: column;[^}]*gap: 6px/);
+  });
+});

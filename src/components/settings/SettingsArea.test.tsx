@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { dockEscape, groupId, nextAbout, savingNote, SettingsArea } from './SettingsArea';
+import { dockEscape, groupId, nextAbout, savingNote, settingInHand, SettingsArea } from './SettingsArea';
 import { SETTINGS_GROUPS } from '../../state/settings-section';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -29,6 +29,16 @@ describe('the panel about the setting in hand', () => {
     expect(nextAbout(about, { ...about, label: 'Quiet hours for bots' }, true)).toEqual({ ...about, label: 'Quiet hours for bots' });
     expect(nextAbout(null, about, false)).toBeNull();
     expect(nextAbout(null, about, true)).toBe(about);
+  });
+  it('as it comes into view, shows the setting in focus, else the one under the pointer, not one from before (B5)', () => {
+    const row = (name: string) => ({ name }) as unknown as HTMLElement; const hovered = [row('outer'), row('inner')]; const focusedRow = row('focused');
+    const content = (hover: HTMLElement[], inside = true) => ({ querySelectorAll: (selector: string) => { expect(selector).toBe('[data-setting]:hover'); return hover; }, contains: () => inside }) as never;
+    const active = { closest: (selector: string) => { expect(selector).toBe('[data-setting]'); return focusedRow; } };
+    expect(settingInHand(content(hovered), active)).toBe(focusedRow);
+    // Focus outside the section (the search box): the pointer decides, the innermost row under it.
+    expect(settingInHand(content(hovered, false), active)).toBe(hovered[1]);
+    expect(settingInHand(content(hovered), null)).toBe(hovered[1]);
+    expect(settingInHand(content([]), { closest: () => null })).toBeNull(); expect(settingInHand(null, active)).toBeNull();
   });
 });
 

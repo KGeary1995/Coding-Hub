@@ -343,7 +343,7 @@ export class ReviewChains {
     this.chains.set(leadRunId, chain);
     for (const seat of made) this.host.setReadOnly(seat.runId, seat !== builder);
     // A seat still at work from before is stopped; the table waits (Stopping…) until its old turn has ended.
-    for (const seat of made) if (seat.stale) { try { this.host.interrupt(seat.runId); } catch { /* Ended. */ } }
+    for (const seat of made) if (seat.stale) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } }
     this.publish(chain); return this.state(chain);
   }
 
@@ -371,7 +371,7 @@ export class ReviewChains {
     chain.seats = made;
     if (chain.turn && !made.includes(chain.turn)) chain.turn = null;
     if (chain.blocked && !made.includes(chain.blocked)) chain.blocked = null;
-    for (const seat of made) { this.host.setReadOnly(seat.runId, seat !== chain.builder); seat.briefed = false; if (seat.stale) { try { this.host.interrupt(seat.runId); } catch { /* Ended. */ } } }
+    for (const seat of made) { this.host.setReadOnly(seat.runId, seat !== chain.builder); seat.briefed = false; if (seat.stale) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } } }
     this.publish(chain); return this.state(chain);
   }
   /** Review rounds from now on (1 to MAX_REVIEW_ROUNDS), while the table is at rest. */
@@ -535,7 +535,7 @@ export class ReviewChains {
     // A message the person already sent stays: it goes with the step when it continues (it was shown as sent).
     const chain = this.leading(leadRunId); chain.blocked = null;
     if (!RESTING.includes(chain.step)) { chain.stoppedAt = chain.step; chain.step = 'stopped'; }
-    for (const seat of chain.seats) if (seat.busy) this.host.interrupt(seat.runId);
+    for (const seat of chain.seats) if (seat.busy) this.host.interrupt(seat.runId, 'you');
     this.publish(chain);
   }
   /**
@@ -562,7 +562,7 @@ export class ReviewChains {
    */
   ended(runId: string) {
     const chain = this.chainOf(runId); if (!chain) return;
-    for (const seat of chain.seats) if (seat.busy && seat.runId !== runId) { try { this.host.interrupt(seat.runId); } catch { /* Ended. */ } }
+    for (const seat of chain.seats) if (seat.busy && seat.runId !== runId) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } }
     this.close(chain.builder.runId, false);
   }
 

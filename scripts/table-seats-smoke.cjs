@@ -67,7 +67,11 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await startTable(page, 'Round Table', async (panel) => {
       assert.equal(await panel.getByRole('heading', { name: 'New Round Table' }).count(), 1);
       await panel.getByRole('button', { name: 'Add seat', exact: true }).click();
-      await panel.getByLabel('Seat 3 agent', { exact: true }).selectOption('codex'); await panel.getByLabel('Seat 3 name', { exact: true }).fill('Tests'); await panel.getByLabel('Seat 3 instructions', { exact: true }).locator('xpath=ancestor::details').locator('summary').click(); await panel.getByLabel('Seat 3 instructions', { exact: true }).fill(INSTRUCTIONS);
+      await panel.getByLabel('Seat 3 agent', { exact: true }).selectOption('codex'); await panel.getByLabel('Seat 3 name', { exact: true }).fill('Tests'); await panel.getByLabel('Seat 3 instructions', { exact: true }).locator('xpath=ancestor::details').locator('summary').click();
+      // Cleared while typing, the section stays open with the focus in it (1.72 review B3: its open state followed what it held).
+      await panel.getByLabel('Seat 3 instructions', { exact: true }).fill('x'); await panel.getByLabel('Seat 3 instructions', { exact: true }).fill('');
+      assert.equal(await panel.getByLabel('Seat 3 instructions', { exact: true }).locator('xpath=ancestor::details').evaluate((element) => element.open), true, 'clearing the instructions does not fold them');
+      await panel.getByLabel('Seat 3 instructions', { exact: true }).fill(INSTRUCTIONS);
       assert.equal(await panel.getByRole('list', { name: 'Seats' }).getByRole('listitem').count(), 3);
       await shot('1-setup-three-seats');
     });
@@ -136,7 +140,11 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await panel.getByRole('button', { name: 'Add seat', exact: true }).click();
     // Saving is folded until wanted (1.72 audit): closed on a built-in table, opened by its summary.
     assert.equal(await panel.locator('details.table-setup-presets').evaluate((element) => element.open), false, 'Save as a preset is folded on a built-in table');
-    await panel.locator('details.table-setup-presets > summary').click(); await panel.getByLabel('Name for a saved table', { exact: true }).fill('Smoke trio');
+    await panel.locator('details.table-setup-presets > summary').click();
+    // A name typed and cleared leaves it open (B3).
+    await panel.getByLabel('Name for a saved table', { exact: true }).fill('x'); await panel.getByLabel('Name for a saved table', { exact: true }).fill('');
+    assert.equal(await panel.locator('details.table-setup-presets').evaluate((element) => element.open), true, 'clearing the preset name does not fold Save as a preset');
+    await panel.getByLabel('Name for a saved table', { exact: true }).fill('Smoke trio');
     await panel.getByRole('button', { name: 'Save as preset', exact: true }).click(); await panel.getByRole('status').filter({ hasText: 'Saved as one of your tables.' }).waitFor();
     await panel.getByRole('button', { name: 'Close', exact: true }).click(); await panel.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table: discuss', exact: true }).click();

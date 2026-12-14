@@ -116,6 +116,17 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await second.getByRole('button', { name: 'Start channel', exact: true }).click();
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'started').length === 2);
     pids.push(...await page.evaluate(() => window.testEvents.filter((event) => event.type === 'started').map((event) => event.pid)));
+    // The Claude plan cell holds still while the pointer is on the status bar, also when its limits arrive after it was
+    // drawn empty (audit-all A3: the bar was watched only if the cell existed on mount). Empty first, then limits, then hover.
+    const pushLimits = (limits) => app.evaluate(({ BrowserWindow }, value) => { for (const win of BrowserWindow.getAllWindows()) win.webContents.send('coding-hub:plan-limits-changed', value); }, limits);
+    await pushLimits([]); await page.waitForFunction(() => !document.querySelector('.tr-sb-plan'));
+    const smokeLimits = [{ engine: 'claude', account: 'Default', windows: [{ label: 'Session', usedPercent: 12, resets: null }, { label: 'Week', usedPercent: 30, resets: null }], plan: null, checkedAt: new Date().toISOString(), error: null }];
+    // The app's own check may answer meanwhile and replace them: sent again until the cell shows them.
+    for (let tries = 0; tries < 20 && !(await page.evaluate(() => /30%/.test(document.querySelector('.tr-sb-plan')?.textContent ?? ''))); tries++) { await pushLimits(smokeLimits); await page.waitForTimeout(250); }
+    await page.locator('.app-statusbar').hover({ position: { x: 4, y: 4 } });
+    await page.waitForFunction(() => document.querySelector('.tr-sb-plan')?.dataset.held === 'true', null, { timeout: 5000 });
+    await page.mouse.move(400, 300);
+    await page.waitForFunction(() => document.querySelector('.tr-sb-plan') && !document.querySelector('.tr-sb-plan').dataset.held, null, { timeout: 5000 });
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join('').includes('READY'));
     const first = page.locator('.session-tile').nth(0);
     await first.locator('.xterm').evaluate((element) => { window.firstTerminalElement = element; });

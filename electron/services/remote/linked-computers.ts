@@ -33,9 +33,10 @@ const linkSchema = z.object({ id: z.uuid(), name: z.string().min(1).max(100), ur
 type Link = z.infer<typeof linkSchema>;
 /** The most computers one Trace links. */
 export const LINK_LIMIT = 20;
-/** A request a computer answered with "not found": its Trace is older than the request (the same test the other calls make). */
-export const isOldTrace = (error: unknown) => error instanceof HubError && error.code === 'LINK_FAILED' && OLD_ANSWER.test(error.message);
-const OLD_ANSWER = /(^| |\()404\b|not found/i;
+/** A request the computer answered with an error status: the status is kept, so "not found" is read from it, never from its words. */
+export class LinkFailed extends HubError { constructor(message: string, readonly status: number) { super('LINK_FAILED', message); } }
+/** A request a computer answered with 404: its Trace is older than the request. Only the status counts, so an error whose own words say "not found" (a missing file, a channel) is not taken for an old Trace. */
+export const isOldTrace = (error: unknown) => error instanceof LinkFailed && error.status === 404;
 /**
  * What a linked computer's tab says when its channel stream fails. A 404 means it answered but its Trace has no stream
  * yet: said as what to do, not as its own words ("Not found." beside "not reachable", audit F11).
@@ -335,7 +336,7 @@ export class LinkedComputers implements RemoteRelay {
     const link = this.linked(id);
     try { await this.request(link, 'api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chat ? { chat } : {}), ...(engine === 'custom' && agent ? { agent } : {}) }), signal: AbortSignal.timeout(30000) }); }
     catch (error) {
-      if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to add channels there from here.`); throw error; }
+      if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to add channels there from here.`); throw error; }
   }
   /**
    * The custom agents turned on there (docs/custom-agents.md), for + Channel on its tab: its /api/me, as its phones read
@@ -351,25 +352,25 @@ export class LinkedComputers implements RemoteRelay {
   async pasteImage(id: string, sessionId: string, runId: string, image: string) {
     const link = this.linked(id);
     try { await this.request(link, 'api/paste-image', { method: 'POST', body: JSON.stringify({ sessionId, runId, image }), signal: AbortSignal.timeout(60000) }); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to paste images there from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to paste images there from here.`); throw error; }
   }
   /** Has the AI review the prompt a channel there was coached on (that computer's Claude Code or Codex does it). */
   async coachReview(id: string, tip: string) {
     const link = this.linked(id);
     try { await this.request(link, 'api/coaching-review', { method: 'POST', body: JSON.stringify({ id: tip }), signal: AbortSignal.timeout(150000) }); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to ask about its prompts from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to ask about its prompts from here.`); throw error; }
   }
   /** Restart and install the latest version there. A Trace before 1.15 there answers 404. */
   async update(id: string): Promise<{ message: string }> {
     const link = this.linked(id);
     try { const body = await (await this.request(link, 'api/update', { method: 'POST', body: '{}', signal: AbortSignal.timeout(10 * 60000) })).json() as { message?: unknown }; return { message: typeof body.message === 'string' ? body.message.slice(0, 300) : `Trace on ${link.name} is updating.` }; }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Trace on ${link.name} is older than 1.15, so it can't be updated from here. Install the latest version there by hand once.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Trace on ${link.name} is older than 1.15, so it can't be updated from here. Install the latest version there by hand once.`); throw error; }
   }
   /** That computer's Trace (GET /api/trace-status, after 1.63.1), checked here; null from a Trace there too old to say. */
   async traceStatus(id: string): Promise<LinkedTraceStatus | null> {
     const link = this.linked(id); let body: unknown;
     try { body = await (await this.request(link, 'api/trace-status', { signal: AbortSignal.timeout(10000) })).json(); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) return null; throw error; }
+    catch (error) { if (isOldTrace(error)) return null; throw error; }
     const parsed = TRACE_STATUS_SCHEMA.safeParse(body); if (!parsed.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
     return parsed.data;
   }
@@ -377,7 +378,7 @@ export class LinkedComputers implements RemoteRelay {
   async restart(id: string): Promise<{ message: string }> {
     const link = this.linked(id); let body: { message?: unknown };
     try { body = await (await this.request(link, 'api/trace-restart', { method: 'POST', body: '{}', signal: AbortSignal.timeout(30000) })).json() as { message?: unknown }; }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to restart it from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to restart it from here.`); throw error; }
     return { message: typeof body.message === 'string' ? body.message.slice(0, 400) : `Trace on ${link.name} is restarting.` };
   }
   /**
@@ -388,7 +389,7 @@ export class LinkedComputers implements RemoteRelay {
     const link = this.linked(id); let body: unknown;
     try { body = await (await this.request(link, 'api/trace-update', { method: 'POST', body: JSON.stringify(stopKept ? { stopKept } : {}), signal: AbortSignal.timeout(60000) })).json(); }
     catch (error) {
-      if (!(error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message))) throw error;
+      if (!(isOldTrace(error))) throw error;
       return { state: 'installing', version: null, message: (await this.update(id)).message };
     }
     const parsed = UPDATE_ANSWER_SCHEMA.safeParse(body); if (!parsed.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
@@ -413,7 +414,7 @@ export class LinkedComputers implements RemoteRelay {
   async transcript(id: string, sessionId: string): Promise<ChannelTranscript> {
     const link = this.linked(id);
     try { return ((await (await this.request(link, `api/transcript?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(20000) })).json()) as { transcript?: ChannelTranscript }).transcript ?? null; }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to read its conversations from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to read its conversations from here.`); throw error; }
   }
   /**
    * That computer's CLI conversations (its phones' History, GET /api/history, from 1.16), checked here: at most 100, each
@@ -422,7 +423,7 @@ export class LinkedComputers implements RemoteRelay {
   async history(id: string): Promise<RemoteHistoryItem[]> {
     const link = this.linked(id); let body: unknown;
     try { body = await (await this.request(link, 'api/history', { signal: AbortSignal.timeout(20000) })).json(); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to see its conversations from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to see its conversations from here.`); throw error; }
     const listed = HISTORY_SCHEMA.safeParse(body);
     if (!listed.success) throw new HubError('LINK_FAILED', `${link.name} sent a conversation list Trace could not read.`);
     return listed.data;
@@ -431,7 +432,7 @@ export class LinkedComputers implements RemoteRelay {
   async resumeHistory(id: string, key: string) {
     const link = this.linked(id);
     try { await this.request(link, 'api/history-resume', { method: 'POST', body: JSON.stringify({ key }), signal: AbortSignal.timeout(30000) }); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to resume its conversations from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to resume its conversations from here.`); throw error; }
   }
   /**
    * Starts Trace there when it is closed, through its start service (Let my other computers start Trace here: Windows'
@@ -455,7 +456,7 @@ export class LinkedComputers implements RemoteRelay {
   async chat(id: string, request: ChatRequest) {
     const link = this.linked(id);
     try { await this.request(link, 'api/chat', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(120000) }); }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to use its chat channels from here.`); throw error; }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to use its chat channels from here.`); throw error; }
   }
   /** A chat channel's recent events there, as this computer received them over the link. */
   chatHistory(id: string, sessionId: string): ChatReplay { this.linked(id); return this.connections.get(id)?.chats.take(sessionId) ?? { sessionId, runId: null, events: [] }; }
@@ -473,7 +474,7 @@ export class LinkedComputers implements RemoteRelay {
     catch (error) { throw this.settingsOld(link, error); }
     return this.checkedSettings(link, body);
   }
-  private settingsOld(link: Link, error: unknown) { return error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to change its channel settings from here.`) : error; }
+  private settingsOld(link: Link, error: unknown) { return isOldTrace(error) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to change its channel settings from here.`) : error; }
   private checkedSettings(link: Link, body: unknown): RemoteChannelSettings {
     const read = SETTINGS_SCHEMA.safeParse(body); if (!read.success) throw new HubError('LINK_FAILED', `${link.name} sent channel settings Trace could not read.`);
     return read.data;
@@ -484,7 +485,7 @@ export class LinkedComputers implements RemoteRelay {
    */
   async seen(id: string, sessionId: string) {
     try { await this.request(this.linked(id), 'api/seen', { method: 'POST', body: JSON.stringify({ sessionId }), signal: AbortSignal.timeout(15000) }); }
-    catch (error) { if (!(error instanceof HubError && error.code === 'LINK_FAILED' && / 404|Not found/i.test(error.message))) throw error; }
+    catch (error) { if (!(isOldTrace(error))) throw error; }
   }
   async control(id: string, sessionId: string, control: ChannelControl) { await this.request(this.linked(id), 'api/control', { method: 'POST', body: JSON.stringify({ sessionId, control }), signal: AbortSignal.timeout(60000) }); }
   /** A phone key from a linked computer for one of this computer's phones, so the phone can reach it directly. */
@@ -589,7 +590,7 @@ export class LinkedComputers implements RemoteRelay {
     try { response = await this.fetcher(new URL(path, link.url), { ...init, headers: { ...init.headers, Authorization: `Bearer ${link.token}`, 'Content-Type': 'application/json' } }); }
     catch (error) { if ((error as Error).name === 'AbortError') throw error; throw new HubError('LINK_UNREACHABLE', `${link.name} could not be reached.`); }
     if (response.status === 401) throw new HubError('LINK_REVOKED', `${link.name} no longer accepts this computer. Link it again in Settings → Other computers.`);
-    if (!response.ok) throw new HubError('LINK_FAILED', (await response.json().catch(() => ({})) as { error?: string }).error ?? `${link.name} did not accept the request (${response.status}).`);
+    if (!response.ok) throw new LinkFailed((await response.json().catch(() => ({})) as { error?: string }).error ?? `${link.name} did not accept the request (${response.status}).`, response.status);
     return response;
   }
   /** Coalesces status updates for the desktop window. */

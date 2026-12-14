@@ -18,6 +18,16 @@ type About = { label: string; help: string; applies: string } | null;
 /** A group's id in the list. Ids hold no spaces: aria-labelledby reads a space as two ids, so "This computer" named nothing. */
 export const groupId = (group: string) => `settings-group-${group.toLowerCase().replace(/\s+/g, '-')}`;
 /** Pointing at another setting draws the panel again; pointing at the same one again, or while the panel is hidden, does not. */
+/** What the panel says about a setting's row. */
+const aboutRow = (row: HTMLElement): About => ({ label: row.dataset.setting!, help: row.dataset.help || row.querySelector('.tr-setting-hint')?.textContent || '', applies: row.dataset.applies ?? 'At once' });
+/**
+ * The setting in hand as the panel comes into view (the window widened): the one in focus in the section, else the one under
+ * the pointer (the innermost), else none. Hovers while it was hidden are not kept, so it showed the last one from when it was wide.
+ */
+export function settingInHand(content: Pick<ParentNode, 'querySelectorAll'> & { contains(node: unknown): boolean } | null, active: { closest(selector: string): HTMLElement | null } | null): HTMLElement | null {
+  if (!content) return null; const focused = active && content.contains(active) ? active.closest('[data-setting]') : null;
+  return focused ?? [...content.querySelectorAll<HTMLElement>('[data-setting]:hover')].at(-1) ?? null;
+}
 export const nextAbout = (now: About, next: About, panelShown: boolean): About => !panelShown || (now && next && now.label === next.label && now.help === next.help && now.applies === next.applies) ? now : next;
 /**
  * What Escape does in the dock: with "Leave without saving?" asked, it answers Keep editing; with the list of changes open,
@@ -98,8 +108,14 @@ export function SettingsArea() {
     document.addEventListener('mousedown', outside); return () => document.removeEventListener('mousedown', outside);
   }, [menuOpen]);
   const go = (id: SettingsSectionId) => { openSettings(id); setMenuOpen(false); };
-  const aside = useRef<HTMLElement>(null);
-  const point = (event: ReactMouseEvent | ReactFocusEvent) => { const row = (event.target as HTMLElement).closest<HTMLElement>('[data-setting]'); if (!row) return; const help = row.dataset.help || row.querySelector('.tr-setting-hint')?.textContent || ''; const next = { label: row.dataset.setting!, help, applies: row.dataset.applies ?? 'At once' }; const shownNow = Boolean(aside.current?.offsetParent); setAbout((now) => nextAbout(now, next, shownNow)); };
+  const aside = useRef<HTMLElement>(null); const content = useRef<HTMLDivElement>(null);
+  const point = (event: ReactMouseEvent | ReactFocusEvent) => { const row = (event.target as HTMLElement).closest<HTMLElement>('[data-setting]'); if (!row) return; const next = aboutRow(row); const shownNow = Boolean(aside.current?.offsetParent); setAbout((now) => nextAbout(now, next, shownNow)); };
+  // The panel coming into view (display none to shown, so its size changes) says the setting in hand now (settingInHand).
+  useEffect(() => {
+    const panel = aside.current; if (!panel || typeof ResizeObserver === 'undefined') return; let shown = Boolean(panel.offsetParent);
+    const watch = new ResizeObserver(() => { const now = Boolean(panel.offsetParent); if (now && !shown) { const row = settingInHand(content.current, document.activeElement as HTMLElement | null); setAbout(row ? aboutRow(row) : null); } shown = now; });
+    watch.observe(panel); return () => watch.disconnect();
+  }, []);
   const agentName = shownPage?.startsWith('agent:') ? (BUILT_IN_ENGINES as readonly string[]).includes(shownPage.slice(6)) ? ENGINE_TITLE[shownPage.slice(6) as 'claude'] : agents.find((item) => item.id === shownPage.slice(6))?.look.name ?? 'Agent' : null;
   const Icon = ICONS[shown];
   const draft = useSettingsDraft((state) => state.draft); const leaving = useSettingsDraft((state) => state.leaving); const [listOpen, setListOpen] = useState(false);
@@ -126,7 +142,7 @@ export function SettingsArea() {
       </nav>
       <div className="tr-settings-body" ref={body}>
         <div className="tr-settings-page">
-          <div className="tr-settings-content" onMouseOver={point} onFocus={point} onMouseLeave={() => setAbout(null)}>
+          <div ref={content} className="tr-settings-content" onMouseOver={point} onFocus={point} onMouseLeave={() => setAbout(null)}>
             {searching && !found.length ? <div className="ui-empty"><Search aria-hidden="true" /><h3>Nothing matches “{query.trim()}”</h3><p>Try another word for it, such as phone, update, budget or backup.</p></div>
               : !shownPage && <header className="tr-section-head"><h2 id="settings-section-title" tabIndex={-1}>{current.title}</h2><p>{current.about}</p></header>}
             {/* How this section saves, which the panel says from 1600 px: narrower, it is a line under the heading. */}

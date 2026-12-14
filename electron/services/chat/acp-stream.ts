@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type SubagentStep } from '../../../shared/chat';
+import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type StopBy, type SubagentStep } from '../../../shared/chat';
 import { STALE_GATEWAY } from './hermes-gateway';
 import type { ChatStream } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
@@ -126,6 +126,8 @@ export class AcpStream implements ChatStream {
   private joining: { message: string; images: ChatImage[]; state: 'waiting' | 'steering' | 'joined' }[] = [];
   /** The turn's own prompt has no answer yet; and why it ended, when an error or Stop ended it (said if the reply goes on). */
   private prompting = false; private ending: string | null = null;
+  /** Who stopped this turn (interrupt's `by`), so its end says so; a new turn starts without it. */
+  private stopBy: StopBy | null = null;
   /** Read-only at a Round Table: Ask's mode, whatever the level. The mode last asked for, while its answer is awaited. */
   private readOnly = false; private asked: string | null = null;
   /** A loaded conversation's messages as the agent replays them before it answers `session/load` (their text only), for the thread. */
@@ -296,7 +298,7 @@ export class AcpStream implements ChatStream {
     // An agent that does not take images gets the text, and the thread says so.
     if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return false; } }
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
-    this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0, heard: false, joined: false }; this.prompting = true; this.said = { id: '', text: '' }; this.drifts = 0; this.answered = null;
+    this.stopBy = null; this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0, heard: false, joined: false }; this.prompting = true; this.said = { id: '', text: '' }; this.drifts = 0; this.answered = null;
     const count = this.turn.count; const sessionId = this.sessionId!;
     this.request('session/prompt', { sessionId, prompt }, (response) => {
       if (count !== this.turn.count) { this.options.onTurn?.(sessionId, false); return; }
@@ -319,7 +321,7 @@ export class AcpStream implements ChatStream {
       const model = this.answered?.model || this.config.model;
       if (tokens) this.emit({ type: 'agent-usage', tokens, ...(model ? { model } : {}) });
     }
-    const error = response.error ? `${this.agent.name}: ${this.errorText(response)}` : stop === 'cancelled' ? 'Stopped.' : stop === 'refusal' ? `${this.agent.name} refused to answer.` : null;
+    const error = response.error ? `${this.agent.name}: ${this.errorText(response)}` : stop === 'cancelled' ? STOPPED : stop === 'refusal' ? `${this.agent.name} refused to answer.` : null;
     // Hermes drops a stopped turn's steers it has not yet passed to its model (agent/interrupt_control.py `clear_interrupt`), and Trace cannot tell which.
     if (stop === 'cancelled' && this.turn.joined) this.emit({ type: 'notice', text: `${this.agent.name} may not have read the message you sent during its reply. Send it again if it is not answered.` });
     if (error) this.ending = error;
@@ -343,7 +345,7 @@ export class AcpStream implements ChatStream {
       return;
     }
     this.options.onTurn?.(sessionId, false);
-    this.emit(error ? { type: 'done', isError: true, error } : { type: 'done', isError: false, error: null });
+    this.emit(error ? { type: 'done', isError: true, error, ...(error === STOPPED && this.stopBy ? { stopped: this.stopBy } : {}) } : { type: 'done', isError: false, error: null });
     // The next message sent during the turn goes now (one at a time: the rest wait behind it).
     this.after.shift()?.();
   }
@@ -384,12 +386,13 @@ export class AcpStream implements ChatStream {
     return true;
   }
   /** Stops the turn: ACP's cancel, and any approval still open is answered "cancelled", as the protocol asks. */
-  interrupt() {
+  interrupt(by: StopBy = 'you') {
     // Messages still waiting for the session to be ready are dropped, each ending as stopped, so the table's Stop holds
     // (they would otherwise go once the session is ready) and Continue becomes available; so are those behind the turn.
     const waiting = this.queued.splice(0).length + this.after.splice(0).length;
-    for (let index = 0; index < waiting; index++) this.emit({ type: 'done', isError: true, error: 'Stopped.' });
+    for (let index = 0; index < waiting; index++) this.emit({ type: 'done', isError: true, error: STOPPED, stopped: by });
     if (!this.sessionId || !this.turn.busy) return;
+    this.stopBy = by;
     this.line({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });
     for (const [requestId, pending] of this.approvals) { this.line({ jsonrpc: '2.0', id: pending.id, result: { outcome: { outcome: 'cancelled' } } }); this.emit({ type: 'permission-done', requestId }); }
     this.approvals.clear();

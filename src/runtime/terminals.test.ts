@@ -28,7 +28,7 @@ const written: { data: string; at: number }[] = [];
 const submitted: unknown[] = []; const host = { submit: { ok: true, value: 'sent' } as unknown };
 vi.stubGlobal('window', { codingHub: { copyText: async (text: string) => { copied.push(text); }, writeSession: async (input: { data: string }) => { written.push({ data: input.data, at: Date.now() }); return { ok: true, value: null }; }, submitSession: async (input: unknown) => { submitted.push(input); return host.submit; }, resizeSession: async () => ({ ok: true, value: null }) } });
 
-const { getTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, submitTerminal, untabTerminal, TERMINAL_KEYS_ID } = await import('./terminals');
+const { focusTerminal, getTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, submitTerminal, untabTerminal, TERMINAL_KEYS_ID } = await import('./terminals');
 const { useHubStore } = await import('../state/hub-store');
 const { createSession, useWorkspaceStore } = await import('../state/workspace-store');
 
@@ -120,5 +120,22 @@ describe('a terminal and the Tab key (audit 1.72 A1)', () => {
     untabTerminal(textarea);
     expect(textarea.tabIndex).toBe(-1); expect(attributes['aria-describedby']).toBe(TERMINAL_KEYS_ID);
     expect(() => untabTerminal(undefined)).not.toThrow();
+  });
+});
+
+describe('focusing a chat channel whose view is still loading', () => {
+  it('waits for the lazily drawn chat, then focuses its message box, and gives up once the focus has moved on', () => {
+    const page = document as unknown as { querySelector: (selector: string) => unknown; activeElement: unknown }; const frames: (() => void)[] = [];
+    vi.stubGlobal('CSS', { escape: (text: string) => text }); vi.stubGlobal('requestAnimationFrame', (run: () => void) => { frames.push(run); return frames.length; });
+    let chat: unknown = null; const focused: string[] = []; page.activeElement = 'tile';
+    page.querySelector = () => chat;
+    focusTerminal('chat-1'); expect(frames).toHaveLength(1); frames.shift()!(); expect(frames).toHaveLength(1);
+    const box = { focus: () => focused.push('box'), scrollIntoView: () => {} };
+    chat = { querySelector: (selector: string) => selector === 'textarea' ? box : null }; frames.shift()!();
+    expect(focused).toEqual(['box']); expect(frames).toHaveLength(0);
+    // The person moved on before it loaded: nothing takes the focus from them.
+    chat = null; focusTerminal('chat-2'); page.activeElement = 'elsewhere'; frames.shift()!(); expect(frames).toHaveLength(0);
+    // It never loads: tried for a while, then given up.
+    page.activeElement = 'tile'; focusTerminal('chat-3', 3); let ran = 0; while (frames.length) { frames.shift()!(); ran++; } expect(ran).toBe(3);
   });
 });
