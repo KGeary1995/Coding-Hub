@@ -1,5 +1,9 @@
 ## What's new
 
+1.74.1 names Trace in the Mac's menu bar.
+
+- **About Trace, Hide Trace, Quit Trace.** On a Mac, Trace's menu in the menu bar said "About ai-coding-hub" and "Hide ai-coding-hub", the name of its code package. It now says Trace. Your settings stay where they are.
+
 1.74.0 keeps Claude Code, Codex and Gemini CLI up to date by themselves.
 
 - **Agents update themselves.** Trace checks Claude Code, Codex and Gemini CLI a few minutes after it starts and every 6 hours, and installs a new version when there is one, with no windows. It never updates an agent while one of its channels, bot runs or sign-ins is working: it waits and tries again. Starting a channel during the minute an update takes says so and asks you to start it again shortly.

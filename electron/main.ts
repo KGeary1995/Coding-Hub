@@ -130,6 +130,9 @@ const storageBase = process.env.CODING_HUB_STORAGE_DIR ? path.resolve(process.en
 // The app installed as "AI Coding Hub" before it was renamed Trace; its Electron profile (window and display settings,
 // a restored data folder) stays in the folder that name gave it, so the rename loses nothing.
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'AI Coding Hub'));
+// Its name in the Mac's menu bar (About Trace, Hide Trace, Quit Trace): Electron otherwise takes package.json's name,
+// ai-coding-hub, which stays as it is (AGENTS.md). After the profile's path, which keeps the old name.
+app.setName('Trace');
 /**
  * A source run on a Mac with HOME pointed elsewhere (the smoke tests and tours keep a throwaway home): macOS looks for the
  * keychain under that HOME, finds none and asks the person to reset theirs ("Keychain Not Found"). A mock keychain instead.
