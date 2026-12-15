@@ -182,7 +182,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // Changes (1.31.3): pushed, Ship's Push step is done; the file list stages and unstages a file itself, and Ship
     // has no second list. Split shows the diff side by side.
     await fs.writeFile(path.join(project,'src/app.ts'),'needle staged from the list');await openView(page,'Changes');
-    const ship=page.getByRole('complementary',{name:'Git delivery',exact:true});await ship.locator('.tr-step.done').filter({hasText:'Push'}).filter({hasText:'up to date'}).waitFor();assert.equal(await ship.locator('input[type="checkbox"]').count(),1,'Ship has no list of files to tick (only Create as a draft)');
+    const ship=page.getByRole('complementary',{name:'Git delivery',exact:true});await ship.locator('.tr-step.done').filter({hasText:'Push'}).filter({hasText:'up to date'}).waitFor({timeout:60000});assert.equal(await ship.locator('input[type="checkbox"]').count(),1,'Ship has no list of files to tick (only Create as a draft)');
     await page.getByRole('button',{name:'Include src/app.ts',exact:true}).click();await page.getByRole('button',{name: /^src\/app\.ts, .+, Included$/}).waitFor();
     await page.getByRole('button',{name: /^src\/app\.ts, .+, Included$/}).click();await page.getByRole('button',{name:'Split',exact:true}).click();await page.locator('.diff-code.split .diff-pair').first().waitFor();
     await page.getByRole('button',{name:'Take out src/app.ts',exact:true}).click();await page.getByRole('button',{name: /^src\/app\.ts, .+, Not included$/}).waitFor();

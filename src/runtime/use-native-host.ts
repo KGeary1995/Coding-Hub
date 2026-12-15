@@ -379,6 +379,15 @@ export async function stopSession(id: string): Promise<boolean> {
  * Stops a channel and closes it, with a Round Table's hidden seats; false when it could not be stopped, or when the table's
  * findings could not be saved to shared memory (the channel stays then, with the reason on it).
  */
+/**
+ * Removes a stopped channel, and with it its Undo copies in its project's repository (owner's decision, 2026-12-15):
+ * nothing else ever deleted them. Only once the channel is really gone: the store keeps the last channel and a live one.
+ */
+export function removeChannel(id: string) {
+  const before = useWorkspaceStore.getState(); const session = before.sessions.find((item) => item.id === id);
+  before.removeSession(id);
+  if (session && !useWorkspaceStore.getState().sessions.some((item) => item.id === id)) void Promise.resolve().then(() => window.codingHub?.workbench?.({ action: 'undo-forget', sessionId: id, directory: channelDirectory(session, before.rootDirectory) })).catch(() => {});
+}
 export async function closeChannel(id: string): Promise<boolean> {
   const seats = hiddenSeats(useWorkspaceStore.getState().sessions, id); const ids = [id, ...seats.map((seat) => seat.id)];
   if (!(await stopSession(id))) {
@@ -389,7 +398,7 @@ export async function closeChannel(id: string): Promise<boolean> {
   // The exit events can arrive just after the stop requests return; a session still running is never removed.
   await settled(ids);
   const unsaved = await keepTableFindings(id); if (unsaved) { useWorkspaceStore.getState().setSessionError(id, unsaved); return false; }
-  useWorkspaceStore.getState().removeSession(id);
+  removeChannel(id);
   return !useWorkspaceStore.getState().sessions.some((session) => session.id === id);
 }
 /**
@@ -494,7 +503,7 @@ export async function remoteControl(id: string, control: ChannelControl): Promis
     // The same rule as the X on its tile: a computer keeps at least one channel.
     if (channelsOf(useWorkspaceStore.getState().sessions).length <= 1) return 'This is the only channel on this computer, so it was stopped but not closed.';
     const unsaved = await keepTableFindings(id); if (unsaved) return unsaved;
-    useWorkspaceStore.getState().removeSession(id);
+    removeChannel(id);
     return current() ? 'The channel could not be closed.' : undefined;
   }
   const ready = current(); if (!ready) return 'That channel is no longer on this computer.';

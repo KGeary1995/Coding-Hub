@@ -1,6 +1,6 @@
 import { CircleAlert, Gauge, Info, RefreshCw } from 'lucide-react';
 import { limitLevel, refreshPlanLimits, resetText, usePlanLimits } from '../../state/plan-limits-store';
-import { PLAN_NAME, readingTime } from '../../../shared/plan-limits';
+import { PLAN_NAME, distinctAccounts, readingTime } from '../../../shared/plan-limits';
 import { useWorkspaceStore } from '../../state/workspace-store';
 
 /** What to try when a limit check failed: the CLI answers the check, so it must be installed and signed in. */
@@ -15,7 +15,9 @@ import { LevelMeter } from '../LevelMeter';
 
 /** Every account's subscription limits, as level meters (green, orange from 75%, red from 90%): Claude's session and weekly limits, and Codex's. */
 export function PlanLimitsCard() {
-  const { limits, loading, stale } = usePlanLimits();
+  // Each login once, as the status bar and the alerts count it: the default sign-in signed in to a profile's account
+  // (Personal, say) reported the same limits as that profile, and both showed as "Claude · Personal".
+  const { limits: all, loading, stale } = usePlanLimits(); const limits = distinctAccounts(all);
   return <section className="ui-card tr-plan-limits" aria-labelledby="plan-limits-title">
     <div className="ui-card-head"><Gauge aria-hidden="true" /><h2 id="plan-limits-title">Plan limits</h2><span className="ui-caption">From each agent · no tokens used{limits[0] ? ` · checked ${new Date(limits[0].checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}{stale ? ' · the last check failed' : ''}</span>
       <div className="ui-card-actions"><button className="button secondary small" onClick={() => void refreshPlanLimits(true)} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} />Check now</button></div></div>

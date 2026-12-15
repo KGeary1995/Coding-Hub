@@ -6,7 +6,7 @@ const spy = vi.hoisted(() => ({ tasks: [] as string[], handoffs: [] as string[] 
 vi.mock('../state/task-store', async (original) => ({ ...(await original<typeof import('../state/task-store')>()), taskTurnDone: async (id: string) => { spy.tasks.push(id); } }));
 vi.mock('./auto-handoff', async (original) => ({ ...(await original<typeof import('./auto-handoff')>()), askForHandoff: async (id: string) => { spy.handoffs.push(id); } }));
 const { createSession, useWorkspaceStore } = await import('../state/workspace-store');
-const { chainTurnDone, hookTurnDone, remoteAdd, remoteResume } = await import('./use-native-host');
+const { chainTurnDone, hookTurnDone, remoteAdd, remoteResume, removeChannel } = await import('./use-native-host');
 
 const running = (session: Session, chat = false): Session => ({ ...session, status: 'running', runId: 'r1', config: chat ? { ...session.config, chat: true } as Session['config'] : session.config });
 const unseen = () => useWorkspaceStore.getState().sessions.map((session) => Boolean(session.unseen));
@@ -24,6 +24,19 @@ describe('Claude Code’s Stop hook', () => {
     const lead = running(createSession('claude'), true); useWorkspaceStore.setState({ sessions: [lead], activeView: 'workspace' });
     hookTurnDone(lead.id);
     expect(unseen()).toEqual([false]); expect(spy.tasks).toEqual([]); expect(spy.handoffs).toEqual([]);
+  });
+});
+
+describe('closing a channel', () => {
+  it('asks the computer to delete its Undo copies in its folder, only when the channel really went', async () => {
+    const asked: unknown[] = []; vi.stubGlobal('window', { codingHub: { workbench: async (request: unknown) => { asked.push(request); return { ok: true, value: null }; } } });
+    const first = createSession('claude'); const second = { ...createSession('codex'), binding: { mode: 'independent', cwd: 'C:/work/app' } } as Session; const live = running(createSession('claude'));
+    useWorkspaceStore.setState({ sessions: [first, second, live], rootDirectory: 'C:/work/root' });
+    removeChannel(live.id); await Promise.resolve(); await Promise.resolve(); expect(asked).toEqual([]);
+    removeChannel(second.id); removeChannel(first.id); await Promise.resolve(); await Promise.resolve();
+    expect(asked).toEqual([{ action: 'undo-forget', sessionId: second.id, directory: 'C:/work/app' }, { action: 'undo-forget', sessionId: first.id, directory: 'C:/work/root' }]);
+    // The last channel stays (a computer keeps one), so its copies stay too.
+    useWorkspaceStore.setState({ sessions: [first] }); asked.length = 0; removeChannel(first.id); await Promise.resolve(); await Promise.resolve(); expect(asked).toEqual([]);
   });
 });
 

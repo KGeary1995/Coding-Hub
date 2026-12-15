@@ -40,6 +40,21 @@ describe('Undo last turn', () => {
     expect(refs(git).some((ref) => ref.includes('sh-1'))).toBe(false);
   });
 
+  it('deletes a closed channel\u2019s Undo copies and Redo, leaves another channel\u2019s alone, and drops its waiting end-of-turn snapshot', async () => {
+    const { repo, git, write, snapshots } = fixture(); const other = { id: 'ch-2', engine: 'codex' };
+    await snapshots.started(agent, repo); write('src/edit.txt', 'first turn\n'); await snapshots.turnEnded(agent, repo);
+    await snapshots.started(other, repo); write('keep.txt', 'two\n'); await snapshots.turnEnded(other, repo);
+    await snapshots.restore(agent, repo);
+    expect(refs(git).filter((ref) => ref.includes('/ch-1')).some((ref) => ref.startsWith('refs/trace/redo/'))).toBe(true);
+    // A turn that has just ended waits for its last writes (settleMs): closing the channel now must not snapshot it after all.
+    write('src/edit.txt', 'second turn\n'); const ending = snapshots.turnEnded(agent, repo);
+    await snapshots.forget(agent.id, repo); await ending; await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(refs(git).filter((ref) => ref.includes('/ch-1'))).toEqual([]);
+    expect(refs(git).filter((ref) => ref.includes('/ch-2')).length).toBeGreaterThan(0);
+    // No folder, a folder that is gone and one that is no repository: nothing to do, and no error.
+    await snapshots.forget('ch-9', null); await snapshots.forget('ch-9', path.join(repo, 'missing')); await snapshots.forget('ch-9', os.tmpdir());
+    expect(snapshots.running).toBe(false);
+  });
   it('takes a snapshot without changing the index, HEAD, branches or stash, and skips one when nothing changed', async () => {
     const { repo, git, write, snapshots } = fixture();
     write('src/edit.txt', 'staged\n'); git('add', 'src/edit.txt'); write('src/edit.txt', 'staged then edited\n'); git('stash', 'list');

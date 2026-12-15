@@ -407,6 +407,23 @@ export class TurnSnapshots {
   }
 
   /** A terminal's output, approval questions and turn ends: what tells whether its agent is mid-turn. */
+  /**
+   * The channel was closed: its Undo copies go from the repository (its snapshots and Redo), with what was remembered of
+   * its turns (owner's decision, 2026-12-15; kept, every channel ever closed left up to SNAPSHOT_KEEP commits there for
+   * good). An end-of-turn snapshot still waiting is dropped first, so it does not bring one back. A folder that is gone
+   * or is no repository has nothing to delete. The folder is the one the channel had when it closed: copies made while
+   * it worked in another repository stay there.
+   */
+  async forget(sessionId: string, folder: string | null): Promise<void> {
+    this.cancelSettle(sessionId); clearInterval(this.openChecks.get(sessionId)); this.openChecks.delete(sessionId);
+    for (const kept of [this.lastOutput, this.turns, this.asked, this.earlier]) kept.delete(sessionId); this.working.delete(sessionId); this.open.delete(sessionId);
+    const root = folder ? await snapshotRoot(folder).catch(() => null) : null; if (!root) return;
+    await this.serial(root, async () => {
+      const repo = await open(root); this.recorded.get(root)?.delete(sessionId);
+      for (const entry of await entries(repo, sessionId)) await run(repo, ['update-ref', '-d', entry.ref]);
+      await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {}); await run(repo, ['update-ref', '-d', redoFromRef(sessionId)]).catch(() => {});
+    });
+  }
   activity(event: { type: string; sessionId: string }) {
     if (event.type === 'data') this.lastOutput.set(event.sessionId, Date.now());
     else if (event.type === 'attention') this.working.add(event.sessionId);

@@ -353,7 +353,8 @@ describe('Discord: the release review’s fixes', () => {
 
   it('a restart says approvals still showing buttons are to be answered in Trace', async () => {
     const ops = await inTurn(); chat(permission('r1')); await until(() => buttons(last(ops)).length > 0); const id = last(ops)!.id;
-    expect(JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).pending).toHaveLength(1);
+    // The approval is saved just after its buttons are posted: waited for, as a busy computer read the file before that.
+    await until(() => { try { return JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).pending.length === 1; } catch { return false; } });
     service.close(); service = make(); service.start();
     await until(() => /Trace restarted: answer in Trace\./.test(fake.messages.find((message) => message.id === id)!.content));
     expect(fake.messages.find((message) => message.id === id)!.components).toEqual([]); await until(() => JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).pending.length === 0);

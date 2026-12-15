@@ -745,6 +745,16 @@ function workspaceChannels() {
 }
 /** A channel's folder: where it runs, else where it would start (Undo last turn works on a stopped channel too). */
 function channelFolder(sessionId: string) { const saved = storage?.load(); const session = saved?.sessions.find((item) => item.id === sessionId); return manager.running().find((run) => run.sessionId === sessionId)?.cwd ?? (!session ? null : session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null); }
+/**
+ * A channel was closed in the window: its Undo copies go from its project's repository. The window names the folder, as
+ * the channel is no longer in the workspace by now. Never for a channel that still runs, and only refs under that
+ * channel's own id are touched (an id is letters, digits, - and _, so it names no other ref).
+ */
+async function forgetUndo(payload: unknown) {
+  const request = z.object({ action: z.literal('undo-forget'), sessionId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), directory: z.string().min(1).max(4096).nullable() }).strict().parse(payload);
+  if (manager.running().some((run) => run.sessionId === request.sessionId)) throw new HubError('UNDO_BUSY', 'This channel is still running.');
+  await turnSnapshots.forget(request.sessionId, request.directory); return null;
+}
 /** Undo last turn's requests from a tile: its state, what it would change, and Undo or Redo itself (refused while that agent works). */
 async function undoRequest(payload: unknown) {
   const request = z.object({ action: z.enum(['undo-status', 'undo-preview', 'undo-turn', 'redo-turn']), sessionId: z.string().min(1).max(100), redo: z.boolean().optional() }).strict().parse(payload);
@@ -2012,6 +2022,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action.startsWith('verification-')) return verification!.execute(payload);
     if (action.startsWith('hook-')) return eventHooks!.execute(payload);
     if (action.startsWith('agent-')) { if (!customAgents) throw new HubError('CUSTOM_AGENTS', 'Custom agents are unavailable: Trace’s storage could not be opened.'); return customAgents.execute(payload); }
+    if (action === 'undo-forget') return forgetUndo(payload);
     if (action.startsWith('undo-') || action === 'redo-turn') return undoRequest(payload);
     if (action === 'editor-status') return vscodeStatus();
     if (action === 'editor-connect') { await installVSCodeExtension(app.getVersion(), path.join(app.getPath('temp'), 'trace-vscode')); return vscodeStatus(); }

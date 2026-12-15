@@ -27,6 +27,13 @@ describe('a reading without limits on Usage', () => {
 });
 
 describe('a reading with limits on Usage', () => {
+  it('shows each login once: the default sign-in signed in to a profile\u2019s account is that profile, not a second "Claude · Personal"', () => {
+    const week = [{ label: 'Week', usedPercent: 58, resets: '2026-12-19T15:00:00.000Z' }] as PlanLimits['windows'];
+    const html = shown([reading({ engine: 'claude', account: 'Default', signedInAs: 'Personal', windows: week }), reading({ engine: 'claude', account: 'Personal', windows: week }), reading({ engine: 'claude', account: 'Work', windows: [{ ...week[0], usedPercent: 16 }] })]);
+    expect(html.split('Claude · Personal').length - 1).toBe(1); expect(html.split('Claude · Work').length - 1).toBe(1);
+    // Without the profile's own reading, the default's stays, under the profile's name.
+    expect(shown([reading({ engine: 'claude', account: 'Default', signedInAs: 'Personal', windows: week })]).split('Claude · Personal').length - 1).toBe(1);
+  });
   it('draws each limit as a level meter of 20 segments, read out by the limit’s name and its percentage', () => {
     const html = shown([reading({ engine: 'claude', windows: [{ label: 'Session', usedPercent: 30, resets: null }, { label: 'Week', usedPercent: 92, resets: null }] })]);
     expect(html).toContain('<span class="ui-level ok" role="meter" aria-label="Session used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" aria-valuetext="30%">');

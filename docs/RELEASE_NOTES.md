@@ -1,5 +1,11 @@
 ## What's new
 
+1.75.1 hides passwords written inside an address on the Tools page, and cleans up Undo copies when you close a channel.
+
+- **Passwords in addresses stay hidden.** A tool server started with an address that holds a user and password, such as `postgresql://user:password@host/db`, showed them in full on the Tools page. Trace now shows `postgresql://[redacted]@host/db`, wherever the address appears. The value after short key options (`--key`, `--pat`, `--pwd`) is hidden too.
+- **Closing a channel deletes its Undo copies.** Undo last turn keeps copies of your files inside the project's Git repository, up to 40 per channel. They used to stay there for good after the channel was closed. Closing a channel now deletes them. Stopping or restarting a channel keeps them, and your own commits and branches are never touched.
+- **Each Claude account once on Usage.** Plan limits showed "Claude · Personal" twice when Claude Code's own sign-in and your Personal account were the same login. It now shows each login once, as the status bar already did.
+
 1.75.0 fixes what a full audit of Trace's code found: about 130 bugs, security gaps, leftovers and out-of-date help pages, each one checked twice before it was fixed.
 
 - **Discord bots answer every message.** A message sent from Discord to a bot whose chat was already open never got its answer posted back; only the first one did. Sending **stop** now also stops a message still on its way, a permission problem has a **Try again** button, and a Discord channel you deleted is not made again.
