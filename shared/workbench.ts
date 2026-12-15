@@ -45,7 +45,7 @@ export type WorkbenchRequest = import('./bots').BotRequest | import('./bot-disco
   /** A channel's whole conversation across restarts (ChannelTranscript). */
   | { action: 'channel-transcript'; sessionId: string }
   /** Undo last turn (UndoStatus, UndoPreview, UndoResult): `redo` previews Redo instead of Undo. */
-  | { action: 'undo-status'; sessionId: string } | { action: 'undo-preview'; sessionId: string; redo?: boolean } | { action: 'undo-turn'; sessionId: string } | { action: 'redo-turn'; sessionId: string }
+  | { action: 'undo-status'; sessionId: string } | { action: 'undo-preview'; sessionId: string; redo?: boolean } | { action: 'undo-turn'; sessionId: string } | { action: 'redo-turn'; sessionId: string } | { action: 'undo-forget'; sessionId: string; directory: string | null }
   /** One task's part of a channel's conversation, from the prompt carrying `mark` (its send mark) to the end, however long (ChannelTranscript). */
   | { action: 'channel-task-transcript'; sessionId: string; mark: string }
  | import('./productivity').WorkflowRequest

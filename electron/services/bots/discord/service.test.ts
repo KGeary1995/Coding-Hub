@@ -84,7 +84,7 @@ describe('Discord: the server and pairing', () => {
     await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().state === 'invite');
     fake.join({ id: GUILD, name: 'Kim’s server' }); await until(() => service.view().server?.id === GUILD);
     expect(service.view().pairing?.code).toMatch(/^\d{6}$/);
-    fake.join({ id: OTHER, name: 'Someone else’s' }); await until(() => fake.left.includes(OTHER));
+    fake.join({ id: OTHER, name: 'Someone else’s' }); await until(() => fake.left.includes(OTHER) && notes.some((note) => /left a server/.test(note.title)));
     expect(notes.some((note) => /left a server/.test(note.title) && /Someone else’s/.test(note.body))).toBe(true); expect(service.view().server?.id).toBe(GUILD);
   });
 
