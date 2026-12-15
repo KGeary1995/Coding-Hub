@@ -156,7 +156,7 @@ export function firstRunWords(run: BotRun | null): { tone: 'hint' | 'success' | 
 
 /** The line before when it runs, once the first run ended: none after a task run, whose work goes on in its channel. */
 export function firstRunAfter(run: BotRun): string {
-  return run.result !== 'done' ? 'Fix what it says above, then press Run now on its card to try again. ' : run.where === 'task' ? '' : 'That’s what it will do on its own from now on. ';
+  return run.result !== 'done' ? 'Fix what it says above, then press Run now under its Routines to try again. ' : run.where === 'task' ? '' : 'That’s what it will do on its own from now on. ';
 }
 
 /**

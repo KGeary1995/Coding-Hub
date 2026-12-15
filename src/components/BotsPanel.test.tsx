@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BOT_KEY_OVERLAYS, BotSheet, BotsRoster, listWords, newBotKey, PAUSED_ALL_RUN, PAUSED_NOTE, SheetHead, tokenWords, WEBHOOK_WORDS, besideWarning, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, BotLearningNote, engineTone, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, stateTone, triggerWords, learnedSkillChange, within } from './BotsPanel';
+import { BOT_KEY_OVERLAYS, BotSheet, listWords, newBotKey, PAUSED_ALL_RUN, SheetHead, tokenWords, WEBHOOK_WORDS, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, triggerWords, learnedSkillChange, within } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
+import { besideWarning } from '../state/bot-store';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
 import { BotWizard, firstRunAfter, firstRunWords, WizardReview } from './BotWizard';
@@ -99,13 +100,11 @@ describe('the Bots page', () => {
     expect(renderToStaticMarkup(<LearnedList name="Ops" view={{ on: false, items: [] }} busy={false} onSwitch={() => {}} onApprove={() => {}} onDismiss={() => {}} onUndo={() => {}} onReview={() => {}} />)).toMatch(/<input type="checkbox"\/>Learn from runs[\s\S]*Nothing learned yet\./);
   });
 
-  it('shows an offered skill’s full text to edit before saving, and offers it on the bot’s card', () => {
+  // The offer itself is on the page's Memory (bots/BotTeams.test.tsx): the cards that carried it are gone (bot teams, stage 1).
+  it('shows an offered skill’s full text to edit before saving', () => {
     const skill = { name: 'Morning check', description: 'How Ops does “Morning check”.', instructions: 'Check the board.\n\nWhat earlier runs taught:\n- Wait for CI.' };
     const html = renderToStaticMarkup(<SkillOfferEditor name="Ops" routine="Morning check" skill={skill} setSkill={() => {}} busy={false} onSave={() => {}} onDismiss={() => {}} onCancel={() => {}} />);
     expect(html).toContain('Save how Ops does “Morning check” as a skill?'); expect(html).toContain('What earlier runs taught:\n- Wait for CI.</textarea>'); expect(html).toContain('>Save skill<');
-    const card = renderToStaticMarkup(<BotLearningNote view={{ name: 'Ops', learning: { on: true, pending: 2, offers: [{ routineId: 'r', routine: 'Morning check', skill }] } }} onOpen={() => {}} onReview={() => {}} />);
-    expect(card).toContain('2 lessons wait for you to approve.'); expect(card).toContain('Save how Ops does “Morning check” as a skill?');
-    expect(renderToStaticMarkup(<BotLearningNote view={{ name: 'Ops', learning: { on: true, pending: 0, offers: [] } }} onOpen={() => {}} onReview={() => {}} />)).toBe('');
   });
 
   it('chooses a bot’s model by name from its agent’s list, with the agent’s default first and a typed ID as the way out', () => {
@@ -239,10 +238,8 @@ describe('the Bots page, after the December 2026 critique', () => {
     routines: [{ id: routineId, name: 'Morning check', instruction: 'Check.', trigger: { kind: 'schedule', cron: '0 8 * * 1-5', timezone: 'UTC' }, target: 'chat', paused: false, checkedAt: '2026-12-01T00:00:00Z' }, { id: '88888888-8888-4888-8888-888888888888', name: 'Triage', instruction: 'Triage.', trigger: { kind: 'webhook' }, target: 'chat', paused: false, checkedAt: '2026-12-01T00:00:00Z' }], ...change }) as unknown as BotView;
   const run = (change: Partial<BotRun>): BotRun => ({ id: 'r1', botId, routineId, trigger: 'Schedule', at: '2026-12-09T09:00:00Z', result: 'done', note: 'Answered in its chat.', ...change });
 
-  it('draws idle, queued and paused quietly, a running bot in its agent’s colour, and waiting for its chat as a warning', () => {
-    expect(stateTone({ state: 'idle', engine: { engine: 'claude', model: '' } })).toBe('neutral'); expect(stateTone({ state: 'queued', engine: { engine: 'claude', model: '' } })).toBe('neutral');
-    expect(stateTone({ state: 'paused', engine: { engine: 'codex', model: '' } })).toBe('neutral'); expect(stateTone({ state: 'running', engine: { engine: 'codex', model: '' } })).toBe('codex');
-    expect(stateTone({ state: 'held', engine: { engine: 'claude', model: '' } })).toBe('warning'); expect(engineTone({ engine: 'custom', agent: 'hermes', model: '' })).toBe('hermes');
+  // What a bot is doing is the roster's words and dot now (shared/bot-teams.test.ts); a run's result keeps its badge.
+  it('draws a run’s result green only when it did its work', () => {
     expect(RESULT_TONE.done).toBe('success'); expect(RESULT_TONE.failed).toBe('danger'); expect(RESULT_TONE.skipped).toBe('neutral');
   });
 
@@ -320,24 +317,7 @@ describe('what the Bots page says after an action', () => {
 });
 
 describe('the Bots page, after the 1.72 audit', () => {
-  const routine = { id: '11111111-1111-4111-8111-111111111111', name: 'Morning check', instruction: 'Check.', trigger: { kind: 'schedule' as const, cron: '0 8 * * 1-5', timezone: 'UTC' }, target: 'chat' as const, paused: false, checkedAt: '2026-12-01T00:00:00.000Z' };
-  const view = (over: Partial<BotView> = {}) => ({ id: '22222222-2222-4222-8222-222222222222', name: 'Ops', title: 'Release manager', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], skills: [], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, chatSessionId: '33333333-3333-4333-8333-333333333333', paused: false, routines: [routine], createdAt: '2026-12-01T00:00:00.000Z', state: 'idle', lastRun: null, nextAt: null, routineNext: {}, ...over }) as unknown as BotView;
-  const roster = (bots: BotView[], pausedAll = false) => renderToStaticMarkup(<BotsRoster data={{ bots, pausedAll, runnerRoutines: false }} agents={[]} busy={false} local="UTC" removingRoutine={null} started={null} act={async () => true} open={() => {}} settings={() => {}} history={() => {}} runNow={() => {}} review={() => {}} editRoutine={() => {}} newRoutine={() => {}} setSecret={() => {}} setRemovingRoutine={() => {}} />);
-
-  it('names each bot as a heading, each routine button by its routine, and draws no empty list', () => {
-    const html = roster([view(), view({ id: '44444444-4444-4444-8444-444444444444', name: 'Scribe', routines: [] })]);
-    expect(html).toContain('<h2 title="Ops">Ops</h2>'); expect(html).toContain('<small title="Release manager">Release manager</small>');
-    // The visible words come first in each name (WCAG 2.5.3), then the routine they act on.
-    expect(html).toContain('aria-label="Run now, Morning check"'); expect(html).toContain('aria-label="Edit Morning check"'); expect(html).toContain('aria-label="Delete routine Morning check"');
-    expect(html.match(/<ul/g)).toHaveLength(1); expect(html).toContain('No routines yet.');
-  });
-
-  it('says what Pause holds on a paused bot, and nothing extra while every bot is paused', () => {
-    expect(roster([view({ paused: true, state: 'paused' })])).toContain(PAUSED_NOTE); expect(roster([view()])).not.toContain(PAUSED_NOTE);
-    expect(roster([view({ paused: true, state: 'paused' })], true)).not.toContain(PAUSED_NOTE);
-    expect(PAUSED_NOTE).toContain('Run now still runs one');
-  });
-
+  // The roster of cards these tests drew is the team roster now: its names and its Paused note are in bots/BotTeams.test.tsx.
   it('opens New bot with N, but never while typing, in a terminal or menu, with a modifier, or over an open sheet', () => {
     const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false, ...mods });
     const on = (selector: string | null) => ({ closest: (wanted: string) => selector && wanted.split(', ').includes(selector) ? {} : null });

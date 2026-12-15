@@ -1,0 +1,230 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { BotRun, BotView, Routine } from '../../../shared/bots';
+import type { BotLearningView, LearnedItem } from '../../../shared/bot-learning';
+import { botTeams } from '../../../shared/bot-teams';
+import { TEAM_OVERVIEW, type BotTab } from '../../state/bot-store';
+import { PAUSED_ALL_RUN, PAUSED_NOTE } from '../BotsPanel';
+import { BotDesk, comingUp, lastRunWords, latestWork, tabAfter, TeamSections, whileBusy, type BotActions } from './BotDesk';
+import { botFacts, BotTeamsView, jobWords, memberAfter, type BotTeamsViewProps } from './BotTeams';
+import { BotsPage } from './BotsPage';
+
+const routine = (id: string, name: string, change: Partial<Routine> = {}): Routine => ({ id, name, instruction: 'Look.', trigger: { kind: 'schedule', cron: '0 8 * * 1-5', timezone: 'UTC' }, target: 'chat', paused: false, checkedAt: '2026-12-01T00:00:00.000Z', ...change });
+const view = (id: string, name: string, change: Partial<BotView> = {}) => ({ id, name, title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'project', directory: 'C:\\Work\\App' }, instructions: '', facts: [], skills: [], apps: [],
+  permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, chatSessionId: id, paused: false, routines: [], createdAt: '2026-12-01T00:00:00.000Z', memoryKey: 'bot-x', directory: 'C:\\Work\\App', nextAt: null, state: 'idle', lastRun: null, routineNext: {}, learning: { on: true, pending: 0, offers: [] }, ...change }) as unknown as BotView;
+const run = (id: string, routineId: string, change: Partial<BotRun> = {}): BotRun => ({ id, botId: 'a', routineId, trigger: 'schedule', at: '2026-12-14T09:00:00.000Z', result: 'done', note: 'Replied in the bot’s chat.', ...change });
+const lesson = (id: string, change: Partial<LearnedItem> = {}): LearnedItem => ({ id, kind: 'lesson', status: 'pending', routineId: 'r1', routine: 'Morning check', run: { id: 'run', at: '2026-12-14T09:00:00.000Z' }, at: '2026-12-14T09:05:00.000Z', text: 'Wait for CI.', ...change });
+const actions = new Proxy({}, { get: () => () => {} }) as BotActions;
+
+const scout = view('a', 'Scout', { title: 'Team lead', instructions: '\nYou lead this team.\nKeep it short.', skills: [{ name: 'Read check results', description: 'Find the first step that failed', instructions: 'Steps.' }],
+  routines: [routine('r1', 'Morning check'), routine('r2', 'Watch for failing checks', { trigger: { kind: 'github', repos: ['o/r'], events: ['checks-failed'] }, paused: true }), routine('r3', 'When asked', { trigger: { kind: 'webhook' } })],
+  routineNext: { r1: '2026-12-16T08:00:00.000Z', r2: null, r3: null }, nextAt: '2026-12-16T08:00:00.000Z', lastRun: run('x1', 'r1') });
+const vera = view('b', 'Vera', { title: 'Reviewer', engine: { engine: 'codex', model: 'gpt-x' }, folder: { kind: 'project', directory: 'c:/work/app/' }, state: 'running', doing: { routineId: 'r9', routine: 'Review new pull requests' }, learning: { on: true, pending: 2, offers: [] },
+  routines: [routine('r9', 'Review new pull requests')], routineNext: { r9: '2026-12-15T08:00:00.000Z' }, lastRun: run('x2', 'r9', { result: 'failed', note: 'The bot’s reply ended with an error.', endedAt: '2026-12-14T11:00:00.000Z' }) });
+const quill = view('c', 'Quill', { engine: { engine: 'gemini', model: '' }, folder: { kind: 'project', directory: 'D:\\Sites\\Academy' }, paused: true, state: 'paused', routines: [routine('r5', 'Draft notes', { target: 'task' })] });
+const solo = view('d', 'Solo', { folder: { kind: 'own' } });
+const bots = [scout, vera, quill, solo]; const teams = botTeams(bots);
+const draw = (change: Partial<BotTeamsViewProps> = {}) => renderToStaticMarkup(<BotTeamsView teams={teams} team={teams[1]} bot={null} data={{ bots, pausedAll: false }} learned={{}} runs={{}} tab="about" panelOpen={false} busy={false} started={null} local="UTC" agentName={(engine) => engine.engine === 'codex' ? 'Codex' : engine.engine === 'gemini' ? 'Gemini CLI' : 'Claude Code'} actions={actions} {...change} />);
+const part = (html: string, start: string, end: string) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
+
+describe('the Bots page’s teams', () => {
+  it('lists a team for each project in the rail, named with its bots, its bots at work and its lessons waiting, and marks the one shown', () => {
+    const rail = part(draw(), '<nav class="bot-rail"', '</nav>');
+    expect(rail).toContain('aria-label="Teams, one for each project"'); expect(rail).toContain('<h2>Teams</h2>'); expect(rail).not.toContain('Add a team');
+    expect(rail.match(/aria-label="[^"]*"/g)).toEqual(['aria-label="Teams, one for each project"', 'aria-label="Academy, 1 bot"', 'aria-label="App, 2 bots, 1 working, 2 lessons waiting for approval"', 'aria-label="Not in a project, 1 bot"']);
+    // The two spellings of one folder are one team; its folder is in the tooltip, and its count is the shared part.
+    expect(rail).toContain('data-team="project:c:/work/app" aria-current="true" aria-label="App, 2 bots, 1 working, 2 lessons waiting for approval" title="App, 2 bots, 1 working, 2 lessons waiting for approval. C:\\Work\\App"');
+    expect(rail).toContain('<span class="bot-rail-mark" aria-hidden="true">A</span><span class="bot-rail-name">App</span><span class="bot-rail-count" aria-hidden="true"><span class="ui-count waiting">2</span></span>');
+    expect(rail.match(/aria-current/g)).toHaveLength(1); expect(rail.match(/ui-count/g)).toHaveLength(1);
+  });
+  it('lists the team’s overview, then each bot by name, title and what it is doing, in words as well as by its dot', () => {
+    const roster = part(draw(), '<nav class="bot-roster"', '</nav>');
+    expect(roster).toContain('aria-label="The App team"'); expect(roster).toContain('<h2 title="C:\\Work\\App">App</h2><p>2 bots, 1 working, 2 lessons waiting for approval</p>');
+    expect(roster.match(/<button[^>]*aria-label="([^"]*)"/g)?.map((button) => /aria-label="([^"]*)"/.exec(button)![1])).toEqual(['Team overview, 2 bots, 1 working, 2 lessons waiting for approval', 'Scout, Team lead, Ready', 'Vera, Reviewer, Working on Review new pull requests']);
+    expect(roster).toContain('data-member="team" aria-current="true"'); expect(roster).toContain('<b>Team overview</b>'); expect(roster).not.toContain('Team room');
+    // Its own colour, its title beside its name, the words of its state, and the short name a narrow roster keeps.
+    expect(roster).toContain('<span class="bot-avatar bot-tone-0" style="width:40px;height:40px" aria-hidden="true">V</span><i class="bot-dot working"></i>');
+    expect(roster).toContain('<span class="bot-member-name"><b>Vera</b><span>Reviewer</span></span><span class="bot-member-doing working">Working on Review new pull requests</span></span><span class="bot-member-short">Vera</span>');
+    // Ready has no dot: the word says it.
+    expect(roster).toContain('aria-hidden="true">S</span></span><span class="bot-member-who">'); expect(roster).toContain('<span class="bot-member-doing idle">Ready</span>');
+    expect(part(draw({ bot: vera }), '<nav class="bot-roster"', '</nav>')).toContain('data-member="b" aria-current="true"');
+    // The one switch says so for every bot.
+    const all = bots.map((item) => ({ ...item, state: 'paused' }) as BotView); const paused = part(draw({ teams: botTeams(all), team: botTeams(all)[1], data: { bots: all, pausedAll: true } }), '<nav class="bot-roster"', '</nav>');
+    expect(paused).toContain('<p>Every bot is paused</p>'); expect(paused).toContain('aria-label="Scout, Team lead, Paused with every bot"');
+  });
+  it('shows a team’s overview in the middle, with its three lists in the page for when the details are not beside it', () => {
+    const html = draw({ learned: { b: { on: true, items: [lesson('l1', { routine: 'Review new pull requests', text: 'Name the pull request.\nA skipped run is not a failure.' })] } }, how: <p>How this works</p> });
+    const main = part(html, '<section class="bot-main"', '</section><button type="button" class="bot-scrim"');
+    expect(main).toContain('<h2 tabindex="-1" data-bot-fallback="true">Team overview</h2>'); expect(main).toContain('<h3>App</h3>'); expect(main).toContain('These 2 bots work in C:\\Work\\App.');
+    expect(main).toContain('<dt class="bot-fact-label">Needs you</dt><dd class="bot-fact-value">2 lessons</dd>'); expect(main).toContain('<dd class="bot-fact-detail">1 working now.</dd>');
+    expect(main).toContain('<div class="bot-narrow bot-team-inline"><div class="bot-team-secs">'); expect(main).toContain('<p>How this works</p>');
+    // No Details button for a team, and the panel never lies over the page for it.
+    expect(main).not.toContain('data-bot-details'); expect(draw({ panelOpen: true })).toContain('<div class="bot-teams">');
+    const desk = html.slice(html.indexOf('<aside class="bot-desk"'));
+    expect(desk).toContain('aria-label="About this team"'); expect(desk).toContain('<h2 tabindex="-1" data-bot-fallback="true">App</h2><p>2 bots in this team</p>'); expect(desk).not.toContain('role="tablist"');
+    for (const where of [main, desk]) { expect(where).toContain('<h4>Needs you</h4>'); expect(where).toContain('<h4>Coming up</h4>'); expect(where).toContain('<h4>Latest work</h4>'); expect(where).toContain('Vera wants to keep these 2 lessons'); }
+    expect(draw({ team: teams[2] })).toContain('This bot works in a folder of its own, with its own memory.');
+  });
+  it('shows a bot in the middle with its job, three facts, Open chat and Run now, and nothing that says the chat is on this page', () => {
+    const html = draw({ bot: scout, learned: { a: { on: true, items: [lesson('l1', { status: 'saved' }), lesson('l2', { status: 'saved' }), lesson('l3', { status: 'undone' })] } } });
+    const main = part(html, '<section class="bot-main"', '</section><button type="button" class="bot-scrim"');
+    expect(main).toContain('<section class="bot-main" aria-label="Scout">'); expect(main).toContain('<h2 tabindex="-1" data-bot-fallback="true">Scout</h2><p>Team lead. Ready</p>');
+    expect(main).toContain('<h3>Scout, Team lead</h3><p>You lead this team.</p>');
+    expect(main.match(/<span class="bot-fact-label">[^<]*<\/span><span class="bot-fact-value">[^<]*/g)).toEqual(['<span class="bot-fact-label">Routines</span><span class="bot-fact-value">2 routines', '<span class="bot-fact-label">Work</span><span class="bot-fact-value">Morning check', '<span class="bot-fact-label">Memory</span><span class="bot-fact-value">2 lessons, 1 skill']);
+    expect(main).toContain('<button type="button" class="button primary"><svg'); expect(main).toContain('Open chat</button>'); expect(main).toContain('Its chat opens as a channel in the workspace.');
+    expect(main.match(/aria-label="Run now, [^"]*"/g)).toEqual(['aria-label="Run now, Morning check"', 'aria-label="Run now, Watch for failing checks"', 'aria-label="Run now, When asked"']);
+    expect(main).toMatch(/<button type="button" class="button secondary" title="[^"]*">.*Pause<\/button><button type="button" class="quiet-button bot-narrow" data-bot-details="true" aria-expanded="false">Details<\/button>/);
+    for (const chat of ['<textarea', '<input', 'Message', 'Send', 'Ask ']) expect(main, chat).not.toContain(chat);
+    // The details lie over a narrow page only once opened, for a bot.
+    expect(draw({ bot: scout, panelOpen: true })).toContain('<div class="bot-teams panel-open">'); expect(draw({ bot: scout, panelOpen: true })).toContain('aria-expanded="true">Details');
+    expect(html).toContain('<button type="button" class="bot-scrim" aria-label="Close details" tabindex="-1"></button>');
+  });
+  it('says plainly that a Gemini CLI bot has no chat, and what Pause and the one switch hold', () => {
+    const gemini = draw({ team: teams[0], bot: quill });
+    expect(gemini).not.toContain('Open chat'); expect(gemini).toContain('Quill has no chat: Gemini CLI has no chat channel in Trace. It works through its routines, each as a task in a new channel.');
+    expect(gemini).toContain(PAUSED_NOTE); expect(gemini).toContain('Resume</button>'); expect(gemini).toContain('<p>Paused</p>');
+    const all = draw({ bot: scout, data: { bots, pausedAll: true } });
+    expect(all).toContain(PAUSED_ALL_RUN); expect(all).not.toContain(PAUSED_NOTE); expect(all).toMatch(/aria-label="Run now, Morning check" disabled="" title="Every bot is paused: resume them to run"/);
+    // After Run now: a word in a status region.
+    expect(draw({ bot: scout, started: { routineId: 'r1', text: 'Started. Its result will be under Work.' } })).toContain('role="status">Started. Its result will be under Work.</p>');
+  });
+  it('keeps a busy control focusable instead of disabling it, so the keyboard keeps its place', () => {
+    expect(whileBusy(true)).toEqual({ 'aria-disabled': true }); expect(whileBusy(false)).toEqual({});
+    const busy = part(draw({ bot: scout, busy: true }), '<header class="bot-main-head"', '</header>');
+    expect(busy).toContain('aria-disabled="true"'); expect(busy).not.toContain('disabled=""');
+  });
+  it('moves through the roster with Alt and the arrow keys, round the end', () => {
+    const order = [TEAM_OVERVIEW, 'a', 'b'];
+    expect(memberAfter(order, TEAM_OVERVIEW, 'ArrowDown')).toBe('a'); expect(memberAfter(order, 'b', 'ArrowDown')).toBe(TEAM_OVERVIEW); expect(memberAfter(order, TEAM_OVERVIEW, 'ArrowUp')).toBe('b'); expect(memberAfter(order, 'a', 'ArrowUp')).toBe(TEAM_OVERVIEW);
+    expect(memberAfter(order, 'a', 'Enter')).toBeNull(); expect(memberAfter([], 'a', 'ArrowDown')).toBeNull(); expect(memberAfter(order, 'gone', 'ArrowDown')).toBe('a');
+  });
+  it('says what a bot does from its instructions’ first line, and its three facts', () => {
+    expect(jobWords(scout)).toBe('You lead this team.'); expect(jobWords(solo)).toBe('No job written yet. Write one under About.');
+    const facts = botFacts(scout, undefined, 'UTC');
+    expect(facts.map((fact) => [fact.tab, fact.value])).toEqual([['routines', '2 routines'], ['work', 'Morning check'], ['memory', '1 skill']]);
+    expect(facts[0].detail).toMatch(/^Next: Morning check\. /); expect(facts[1].detail).toMatch(/^Done\. /); expect(facts[2].detail).toBe('Lessons that came from GitHub or another program wait for your approval.');
+    expect(botFacts(vera, undefined, 'UTC')[2].detail).toBe('2 lessons are waiting for your approval.'); expect(botFacts(view('e', 'E', { learning: { on: true, pending: 1, offers: [] } }), undefined, 'UTC')[2].detail).toBe('One lesson is waiting for your approval.');
+    const none = botFacts(view('e', 'E', { learning: { on: false, pending: 0, offers: [] } }), { on: false, items: [] }, 'UTC');
+    expect(none.map((fact) => fact.value)).toEqual(['None yet', 'Nothing yet', 'No lessons, no skills']); expect(none[0].detail).toBe('Routines are jobs it does without being asked.'); expect(none[2].detail).toBe('Learning from runs is off.');
+    // A routine an event starts has no next time: its trigger is said instead.
+    expect(botFacts(view('e', 'E', { routines: [routine('r', 'On a push', { trigger: { kind: 'webhook' } })] }), undefined, 'UTC')[0].detail).toBe('Next: On a push. When another program asks (webhook)');
+  });
+});
+
+describe('the details beside a bot', () => {
+  const learned: BotLearningView = { on: true, items: [
+    lesson('p1', { text: 'Name the pull request that started the run.\nA skipped nightly run is not a failure.\nQuote the failing line.' }), lesson('s1', { status: 'saved', text: 'Wait for CI before reporting.' }), lesson('u1', { status: 'undone', text: 'An undone one.' }),
+    lesson('skill:r1', { kind: 'skill', status: 'offered', skill: { name: 'Morning check', description: 'How Scout does it', instructions: 'Check.' }, text: 'Check.' }), lesson('k1', { kind: 'skill', status: 'saved', skill: { name: 'Read check results', description: '', instructions: 'Steps.' }, text: 'Steps.' }) ] };
+  const runs = [run('x3', 'r1', { result: 'running', note: '', startedAt: '2026-12-15T08:00:00.000Z' }), run('x1', 'r1', { summary: '\nTwo pull requests are open.\nAll checks pass.' }), run('x0', 'gone', { result: 'failed', note: 'No reply within 30 minutes.' })];
+  const desk = (tab: BotTab, change: Partial<Parameters<typeof BotDesk>[0]> = {}) => renderToStaticMarkup(<BotDesk bot={{ ...scout, learning: { on: true, pending: 1, offers: [] } } as BotView} data={{ bots, pausedAll: false }} learned={learned} runs={runs} tab={tab} busy={false} started={null} local="UTC" agentName={() => 'Claude Code'} actions={actions} {...change} />);
+  const panel = (html: string, id: BotTab) => part(html, `<section class="bot-panel" role="tabpanel" id="bot-panel-${id}"`, '</section>');
+
+  it('follows the ARIA tabs pattern: one tab in the Tab order, each naming its panel, the others’ panels hidden', () => {
+    const html = desk('routines');
+    expect(html).toContain('<aside class="bot-desk" aria-label="About Scout">'); expect(html).toContain('<div class="bot-tabs" role="tablist" aria-label="Scout">');
+    expect(html.match(/<button type="button" role="tab"[^>]*>/g)).toEqual([
+      '<button type="button" role="tab" id="bot-tab-about" aria-selected="false" aria-controls="bot-panel-about" tabindex="-1">', '<button type="button" role="tab" id="bot-tab-routines" aria-selected="true" aria-controls="bot-panel-routines" tabindex="0">',
+      '<button type="button" role="tab" id="bot-tab-memory" aria-selected="false" aria-controls="bot-panel-memory" tabindex="-1">', '<button type="button" role="tab" id="bot-tab-work" aria-selected="false" aria-controls="bot-panel-work" tabindex="-1">']);
+    expect(html.match(/<section class="bot-panel" role="tabpanel"[^>]*>/g)).toEqual([
+      '<section class="bot-panel" role="tabpanel" id="bot-panel-about" aria-labelledby="bot-tab-about" hidden="">', '<section class="bot-panel" role="tabpanel" id="bot-panel-routines" aria-labelledby="bot-tab-routines">',
+      '<section class="bot-panel" role="tabpanel" id="bot-panel-memory" aria-labelledby="bot-tab-memory" hidden="">', '<section class="bot-panel" role="tabpanel" id="bot-panel-work" aria-labelledby="bot-tab-work" hidden="">']);
+    // Memory's count says what it counts; every part is drawn, so a wide panel can show all four under their headings.
+    expect(html).toContain('Memory<span class="ui-count waiting" aria-label="1 lesson waiting">1</span></button>'); for (const heading of ['<h3>About</h3>', '<h3>Routines</h3>', '<h3>Work</h3>']) expect(html).toContain(heading);
+    expect(html).toContain('<h2 tabindex="-1" data-bot-fallback="true">Scout</h2><p>Team lead. Wants to keep a lesson</p>'); expect(html).toContain('aria-label="Close details"');
+  });
+  it('moves between tabs with the arrow keys, Home and End, round the end', () => {
+    expect(tabAfter('about', 'ArrowRight')).toBe('routines'); expect(tabAfter('work', 'ArrowRight')).toBe('about'); expect(tabAfter('about', 'ArrowLeft')).toBe('work'); expect(tabAfter('memory', 'ArrowLeft')).toBe('routines');
+    expect(tabAfter('memory', 'Home')).toBe('about'); expect(tabAfter('about', 'End')).toBe('work'); expect(tabAfter('about', 'ArrowDown')).toBeNull(); expect(tabAfter('about', 'a')).toBeNull();
+  });
+  it('shows About: its job with Edit, how it runs with both permission levels and All settings, and its skills to read', () => {
+    const about = panel(desk('about'), 'about');
+    expect(about).toContain('<h4>Its job</h4><button type="button" id="bot-job-edit" class="button secondary small" aria-label="Edit its job">Edit</button>'); expect(about).toContain('<div class="bot-brief">\nYou lead this team.\nKeep it short.</div>');
+    expect(about).toMatch(/<h4>How it runs<\/h4><button type="button" class="button secondary small"><svg[^>]*>.*<\/svg>All settings<\/button>/);
+    expect(about).toContain('<dt>Name</dt><dd>Scout<small>Team lead</small></dd><dt>Agent</dt><dd>Claude Code</dd><dt>Model</dt><dd>The agent’s default</dd><dt>Works in</dt><dd>C:\\Work\\App</dd><dt>Permissions</dt><dd>Its chat: Ask<small>Its routines: Ask</small></dd><dt>Limits</dt><dd>24 runs a day, 30 minutes each<small>');
+    expect(about).toContain('<h4>Skills</h4></div><ul class="bot-list"><li class="bot-item"><span class="bot-item-head"><strong>Read check results</strong></span><span class="bot-item-sub">Find the first step that failed</span></li></ul>');
+    for (const later of ['Remove', 'Write a skill', '<input', '<select']) expect(about, later).not.toContain(later);
+    // Being rewritten: a labelled field, Cancel and Save, and no Edit.
+    const editing = panel(desk('about', { jobDraft: 'Lead the team.' }), 'about');
+    expect(editing).toContain('<label class="ui-field">What should Scout do, in your own words?<textarea id="bot-job" rows="6" maxLength="20000">Lead the team.</textarea></label>'); expect(editing).toContain('>Cancel</button><button class="button primary small">Save</button>'); expect(editing).not.toContain('bot-job-edit');
+    const own = panel(desk('about', { bot: view('d', 'Solo', { folder: { kind: 'own' }, permissions: 'full', routineLevel: 'edits', budgets: { runsPerDay: 1, minutesPerRun: 1 }, engine: { engine: 'codex', model: 'gpt-x' }, discord: { on: true, full: false, handoffs: false, channel: 'solo', note: null, talk: true, level: 'ask', minutes: 15 }, handoff: { acceptsFrom: ['a'], instruction: '', target: 'chat', paused: false, routineId: 'h' } } as Partial<BotView>) }), 'about');
+    expect(own).toContain('No job written yet. Edit says what Solo should do.'); expect(own).toContain('<dd>Its own folder, with its own memory</dd>'); expect(own).toContain('<dd>gpt-x</dd>'); expect(own).toContain('Its chat: Full access<small>Its routines: Allow edits</small>'); expect(own).toContain('1 run a day, 1 minute each');
+    expect(own).toContain('Posts to Discord in #solo.'); expect(own).toContain('Takes jobs from Scout.'); expect(own).toContain('No skills yet.');
+  });
+  it('shows Routines: each with its switch, when it runs in words, its last result, Run now, Edit and Delete, and Add a routine', () => {
+    const routines = panel(desk('routines', { started: { routineId: 'r1', text: 'Started. Its result will be under Work.' } }), 'routines');
+    expect(routines).toMatch(/<h4>Jobs it does without being asked<\/h4><button type="button" class="button secondary small"><svg[^>]*>.*?<\/svg>Add a routine<\/button>/);
+    expect(routines.match(/<button type="button" role="switch"[^>]*>/g)).toEqual(['<button type="button" role="switch" class="ui-switch small" aria-checked="true" aria-label="Morning check, runs without being asked">', '<button type="button" role="switch" class="ui-switch small" aria-checked="false" aria-label="Watch for failing checks, runs without being asked">', '<button type="button" role="switch" class="ui-switch small" aria-checked="true" aria-label="When asked, runs without being asked">']);
+    expect(routines).toContain('<span class="bot-item-sub">Weekdays at 08:00 · in its chat</span><span class="bot-item-sub">Next: '); expect(routines).toContain('GitHub o/r: checks fail on a pull request · in its chat · off'); expect(routines).toContain('When another program asks (webhook) · in its chat');
+    // Its last result from the bot's runs: the run under way for the first, none yet for the others.
+    expect(routines).toMatch(/<span class="bot-item-sub">Last run [^<]*: Running\.<\/span>/); expect(routines.match(/Not run yet\./g)).toHaveLength(2);
+    expect(routines.match(/aria-label="(Run now, |Edit |Delete routine |New secret for )[^"]*"/g)).toEqual(['aria-label="Run now, Morning check"', 'aria-label="Edit Morning check"', 'aria-label="Delete routine Morning check"', 'aria-label="Run now, Watch for failing checks"', 'aria-label="Edit Watch for failing checks"', 'aria-label="Delete routine Watch for failing checks"',
+      'aria-label="Run now, When asked"', 'aria-label="Edit When asked"', 'aria-label="New secret for When asked"', 'aria-label="Delete routine When asked"']);
+    expect(routines).toContain('<span class="bot-item-sub" role="status">Started. Its result will be under Work.</span>');
+    expect(lastRunWords(undefined, 'r1')).toBe(''); expect(lastRunWords([], 'r1')).toBe('Not run yet.'); expect(lastRunWords([run('q', 'r1', { result: 'queued' })], 'r1')).toBe('Not run yet.'); expect(lastRunWords(runs, 'gone')).toMatch(/^Last run .*: Failed\.$/);
+    const none = panel(desk('routines', { bot: view('d', 'Solo', { paused: true, state: 'paused' }) }), 'routines');
+    expect(none).toContain('No routines yet. A routine runs it on a schedule or when something happens on GitHub.'); expect(none).toContain(PAUSED_NOTE);
+    const problems = panel(desk('routines', { bot: { ...scout, runnerProblem: { r1: 'its folder is gone' }, secretLost: ['r3'] } as BotView, data: { bots, pausedAll: true } }), 'routines');
+    expect(problems).toContain('Won’t run while Trace is closed: its folder is gone'); expect(problems).toContain('make a new secret.'); expect(problems).toContain(PAUSED_ALL_RUN); expect(problems).toMatch(/aria-label="Run now, Morning check" disabled=""/);
+  });
+  it('shows Memory: a run’s waiting lessons together with Approve and Dismiss, lessons in effect with Undo, and skills offered or learned', () => {
+    const memory = panel(desk('memory'), 'memory');
+    // One waiting item of three lines: one card, one Approve.
+    expect(memory).toContain('<strong>Scout wants to keep these 3 lessons</strong></p><ul class="bot-item-body"><li>Name the pull request that started the run.</li><li>A skipped nightly run is not a failure.</li><li>Quote the failing line.</li></ul><p class="bot-item-sub">From Morning check, ');
+    expect(memory.match(/class="bot-ask"/g)).toHaveLength(1); expect(memory).toContain('aria-label="Approve these 3 lessons from Morning check">Approve</button>'); expect(memory).toContain('aria-label="Dismiss these 3 lessons from Morning check">Dismiss</button>');
+    expect(memory).toContain('<li class="bot-item"><p class="bot-item-body">Wait for CI before reporting.</p><span class="bot-item-sub">From Morning check, '); expect(memory).toContain('aria-label="Undo the lesson from Morning check">Undo</button>');
+    // One that was undone is not in effect: it stays in All settings' list only.
+    expect(memory).not.toContain('An undone one.'); expect(memory).not.toContain('Forget');
+    expect(memory).toContain('<h4>Skills from its runs</h4>'); expect(memory).toContain('<strong>Save how Scout does “Morning check” as a skill?</strong>'); expect(memory).toContain('aria-label="Review skill from Morning check">Review skill</button>'); expect(memory).toContain('aria-label="Dismiss the skill from Morning check">Dismiss</button>');
+    expect(memory).toContain('<strong>Read check results</strong>'); expect(memory).toContain('aria-label="Undo the skill Read check results">Undo</button>');
+    expect(panel(desk('memory', { learned: undefined }), 'memory')).toContain('Reading what Scout learned…');
+    expect(panel(desk('memory', { learned: { on: true, items: [] } }), 'memory')).toContain('No lessons yet. A run may end with up to 3 lessons. Those that came from GitHub or another program wait here for you first.');
+    expect(panel(desk('memory', { learned: { on: false, items: [] } }), 'memory')).toContain('Learning from runs is off. Turn it on in All settings, under What Scout learned.');
+    // One line: said as one lesson.
+    expect(panel(desk('memory', { learned: { on: true, items: [lesson('p2')] } }), 'memory')).toContain('<strong>Scout wants to keep this lesson</strong></p><p class="bot-item-body">Wait for CI.</p>');
+  });
+  it('shows Work: each run with what it was, how it ended as a word, what it said and when, and All runs', () => {
+    const work = panel(desk('work'), 'work');
+    expect(work).toContain('<h4>What it has done</h4><button type="button" class="button secondary small">All runs</button>');
+    expect(work.match(/<strong>[^<]*<\/strong><span class="ui-badge [a-z]*">[^<]*<\/span>/g)).toEqual(['<strong>Morning check</strong><span class="ui-badge accent">Running</span>', '<strong>Morning check</strong><span class="ui-badge success">Done</span>', '<strong>A deleted routine</strong><span class="ui-badge danger">Failed</span>']);
+    expect(work).toContain('<span class="bot-item-sub bot-clamp">Two pull requests are open.</span>'); expect(work).toContain('<span class="bot-item-sub bot-clamp error-message">No reply within 30 minutes.</span>'); expect(work).not.toContain('UTC');
+    expect(panel(desk('work', { runs: undefined }), 'work')).toContain('Reading Scout’s runs…'); expect(panel(desk('work', { runs: [] }), 'work')).toContain('No work yet. Each run of a routine is listed here.');
+    const many = panel(desk('work', { runs: Array.from({ length: 31 }, (_item, index) => run(`m${index}`, 'r1')) }), 'work');
+    expect(many.match(/<li class="bot-item">/g)).toHaveLength(30); expect(many).toContain('The newest 30 of 31. All runs lists the rest.');
+  });
+});
+
+describe('the details beside a team', () => {
+  it('lists what comes next, the timed routines first by their time, and leaves out a routine that is switched off', () => {
+    expect(comingUp([scout, vera, quill]).map((item) => [item.bot.name, item.routine.name, item.at])).toEqual([['Vera', 'Review new pull requests', '2026-12-15T08:00:00.000Z'], ['Scout', 'Morning check', '2026-12-16T08:00:00.000Z'], ['Scout', 'When asked', null], ['Quill', 'Draft notes', null]]);
+    expect(latestWork([scout, vera, quill]).map((item) => [item.bot.name, item.run.id])).toEqual([['Vera', 'x2'], ['Scout', 'x1']]);
+  });
+  it('draws Needs you, Coming up and Latest work, each row a way to that bot’s part', () => {
+    const html = renderToStaticMarkup(<TeamSections team={botTeams([scout, vera, quill].map((item) => ({ ...item, folder: scout.folder }) as BotView))[0]} pausedAll={false} learned={{}} busy={false} local="UTC" actions={actions} />);
+    // Until a bot's waiting lessons are read, the page says it is reading them.
+    expect(html).toContain('<h4>Needs you</h4></div><p class="bot-none">Reading what Vera wants to keep…</p>');
+    expect(html.match(/<strong>[^<]*<\/strong>/g)).toEqual(['<strong>Review new pull requests</strong>', '<strong>Morning check</strong>', '<strong>When asked</strong>', '<strong>Draft notes</strong>', '<strong>Review new pull requests</strong>', '<strong>Morning check</strong>']);
+    expect(html).toContain('<strong>Draft notes</strong><span class="ui-badge neutral">Paused</span></span><span class="bot-item-sub">Quill. Weekdays at 08:00</span>'); expect(html).toContain('<span class="bot-item-sub">Scout. When another program asks (webhook)</span>');
+    expect(html).toContain('<strong>Review new pull requests</strong><span class="ui-badge danger">Failed</span></span><span class="bot-item-sub">The bot’s reply ended with an error.</span><span class="bot-item-sub">Vera. ');
+    const empty = renderToStaticMarkup(<TeamSections team={botTeams([solo])[0]} pausedAll={false} learned={{}} busy={false} local="UTC" actions={actions} />);
+    expect(empty).toContain('Nothing is waiting for you. A bot asks here before it keeps a lesson that came from GitHub or another program.'); expect(empty).toContain('No routines yet. A routine is a job a bot does without being asked.'); expect(empty).toContain('No work yet. Each bot’s last run is listed here.');
+  });
+});
+
+describe('the Bots page', () => {
+  it('says what the page is under its heading, and offers Pause all, before the bots are read', () => {
+    const html = renderToStaticMarkup(<BotsPage />);
+    expect(html).toContain('<h1>Bots</h1><p>A team for each project. This page shows every team, whichever project your channels have open.</p>');
+    expect(html).toContain('Pause all</button>'); expect(html).toContain('Reading the bots…'); expect(html).not.toContain('<textarea');
+  });
+  it('lays the page out by its own box, never the screen’s: container queries, with the mock-up’s steps', () => {
+    const css = readFileSync(resolve(__dirname, '../../styles/bots.css'), 'utf8'); const page = css.slice(0, css.indexOf('.bot-avatar {'));
+    expect(page).not.toMatch(/@media \((min|max)-(width|height)/); expect(page).not.toMatch(/\d(vw|vh)\b/);
+    expect(page).toContain('.bots-panel { height: 100%; min-height: 0; display: flex; flex-direction: column; container: bots / inline-size; }');
+    for (const step of ['@container bots (max-width: 1180px)', '@container bots (max-width: 760px)', '@container bots (max-width: 600px)', '@container bots (min-width: 1600px)', '@container bots (min-width: 2200px)', '@container bot-desk (min-width: 560px)']) expect(page, step).toContain(step);
+    // The details lie over a narrow page (BotTeams.tsx reads --bot-desk), and no colour is written outside the tokens.
+    expect(page).toContain('.bot-teams { --bot-desk: over;'); expect(page).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+    expect(page).toContain('@media (prefers-reduced-motion: reduce) { .bot-dot.working { animation: none; } }');
+  });
+});

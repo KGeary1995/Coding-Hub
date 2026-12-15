@@ -1,43 +1,40 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { Bot as BotIcon, FolderOpen, History, MessageSquare, MessagesSquare, Pause, Play, Plug, Plus, Settings2, Sparkles, Trash2, X } from 'lucide-react';
-import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotSaved, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
+import { FolderOpen, MessageSquare, Play, Plug, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
 import type { BotLearningView, LearnedItem } from '../../shared/bot-learning';
 import { cronOf, describeCron, localZone, nextCron, parseCron, pickOf, validZone, zoneChoices, zoneCity, zoneLabel, type CronPick } from '../../shared/cron';
-import { workbench } from '../runtime/workbench';
-import { openBotChat } from '../runtime/bot-run';
-import { useAgentStore } from '../state/agent-store';
 import { ConfirmStep } from './ConfirmStep';
-import { ForDevelopers, HowThisWorks } from './HowThisWorks';
+import { ForDevelopers } from './HowThisWorks';
 import { AppPicker, BotAccountField, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
-import { BotWizard } from './BotWizard';
 import { commandList, commandWords, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
 import { HANDOFF_ROUTINE, type HandoffSettings } from '../../shared/bot-handoff';
 import { approvalWait, BotDiscordField, BotHandoffField, BotSendField, type HookValue } from './BotLinks';
 import { APPROVAL_MINUTES, type DiscordBotSettings, type DiscordView } from '../../shared/bot-discord';
 import { openSettings } from '../state/settings-section';
-import { DISCORD_STATE } from './DiscordSetup';
 import type { WebhookInput, WebhookView } from '../../shared/bot-webhook';
 
-const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
+/**
+ * The Bots page's sheets and their words (docs/bots.md, section 6): a bot's settings, a routine, its runs and a skill
+ * offered, each in a side sheet (BotSheet). The page itself, a team for each project, is bots/BotsPage.tsx.
+ */
+
+/** A bot's levels in words, as its settings and the page's About say them. */
+export const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
 const ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2 };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+/** A time as the person's computer says it: its own zone, never UTC. */
+export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const zones = (() => { try { return (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ?? []; } catch { return []; } })();
-const RESULT: Record<BotRun['result'], string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped', missed: 'Missed', held: 'Not sent (chat busy)', limited: 'Rate limited' };
+export const RESULT: Record<BotRun['result'], string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped', missed: 'Missed', held: 'Not sent (chat busy)', limited: 'Rate limited' };
 /** Each result's badge tone (docs/design/midnight/README.md, section 2): green only for a run that did its work. */
 export const RESULT_TONE: Record<BotRun['result'], string> = { queued: 'neutral', running: 'accent', done: 'success', failed: 'danger', skipped: 'neutral', missed: 'warning', held: 'warning', limited: 'limit' };
-const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as const;
+export const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as const;
 const WHERE: Record<RoutineTarget, string> = { chat: 'In the bot’s chat', fresh: 'On its own, then reports in the chat', task: 'As a task in a new channel (on the Tasks board)' };
-const WHERE_SHORT: Record<RoutineTarget, string> = { chat: 'in its chat', fresh: 'runs on its own', task: 'as a task in a new channel' };
+export const WHERE_SHORT: Record<RoutineTarget, string> = { chat: 'in its chat', fresh: 'runs on its own', task: 'as a task in a new channel' };
 /** What each "Tell me" choice tells, on the phone (with its alerts on) and as a desktop notification (docs/bots.md, section 14). */
 const TELL: Record<NotifyPolicy, string> = { important: 'On your phone and this computer when a run flags something for you, fails, is blocked or had an approval declined.', always: 'Each run’s summary, and anything important, on your phone and this computer.', never: 'Nothing: its runs are only on this page.' };
-const STATE: Record<BotView['state'], string> = { idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
-/** The class of a bot's agent: its colour on the card (`--ch`), as a channel tile's (Midnight, section 2). */
-export const engineTone = (engine: BotEngine) => engine.engine === 'custom' ? engine.agent === 'hermes' ? 'hermes' : 'custom' : engine.engine;
-/** A state's badge tone: idle, queued and paused are quiet; running takes its agent's colour; waiting for its chat, warning. */
-export const stateTone = (view: Pick<BotView, 'state' | 'engine'>) => view.state === 'running' ? engineTone(view.engine) : view.state === 'held' ? 'warning' : 'neutral';
 
 /** A routine's trigger in words: its schedule (with its zone, unless it is `local`, this computer's), its repositories and events, or its webhook. */
 export function triggerWords(routine: Pick<Routine, 'trigger'>, local?: string): string {
@@ -79,8 +76,6 @@ export function cancelSheet(event: { preventDefault: () => void }, busy: boolean
 export function closedSheet(gone: boolean, onClose: () => void) { if (!gone) onClose(); }
 /** Text that appears after an action (a secret shown once, an error) is scrolled to once, as it appears, wherever the page was (a ref callback, the same on every draw). */
 export function reveal(node: HTMLElement | null) { node?.scrollIntoView({ block: 'nearest' }); }
-/** A warning kept for the page: an action's warning, then a later action's error beside it (Save and run now). */
-export const besideWarning = (warning: string, message: string) => [warning, message].filter(Boolean).join(' ');
 /**
  * A New bot wizard's warning (or error) that arrived after the wizard was gone (the page left while it created): the
  * Bots page shows it, now or when it next opens, so it is not lost.
@@ -135,7 +130,7 @@ export const botForm = (view: BotView): BotForm => { const handoff: HandoffSetti
 /** A bot's Discord choices as its form holds them: only the ones that are on, or null when it does not post. */
 /** Only what differs from the default, as the host keeps it: so a form opened and saved unchanged sends nothing. */
 const discordOf = (value: (DiscordBotSettings & { on?: boolean }) | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && approvalWait(value.minutes) !== APPROVAL_MINUTES ? { minutes: approvalWait(value.minutes) } : {}) } : null;
-const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY, hook?: WebhookView): RoutineForm => ({ ...NEW_ROUTINE(), ...hookOf(hook), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
+export const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY, hook?: WebhookView): RoutineForm => ({ ...NEW_ROUTINE(), ...hookOf(hook), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
 /**
@@ -162,127 +157,11 @@ export const botSave = (form: BotForm) => {
 export const routineSave = (botId: string, form: RoutineForm, engine: BotEngine['engine']) => ({ action: 'bot-routine-save' as const, botId, routine: routineInput({ ...form, target: routineTargets(engine).includes(form.target) ? form.target : routineTargets(engine)[0] }), ...(form.notify !== (form.notifyWas ?? DEFAULT_NOTIFY) ? { notify: form.notify } : {}), ...hookChange(form) });
 
 
-/**
- * Bots (docs/bots.md): named bots, each with a permanent chat, and their routines. The host keeps the bots, the clock and
- * the runs (electron/services/bots/); a routine's message opens the bot's chat here (src/runtime/bot-run.ts). A bot's
- * settings, a routine, its runs and New bot open in a side sheet (BotSheet), wherever the page is scrolled.
- */
-export function BotsPanel() {
-  const agents = useAgentStore((state) => state.agents);
-  const [data, setData] = useState<BotData>({ bots: [], pausedAll: false, runnerRoutines: false }); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  const [bot, setBot] = useState<BotForm | null>(null); const [routine, setRoutine] = useState<{ botId: string; form: RoutineForm; engine: BotEngine['engine'] } | null>(null);
-  /** New bot opens the wizard (BotWizard.tsx): a template, or Start from scratch, which opens the editor. */
-  const [wizard, setWizard] = useState(false); const [wizardBusy, setWizardBusy] = useState(false);
-  // A wizard's warning that came after it was gone (useLostBotWarning) is said here, once.
-  const lost = useLostBotWarning((state) => state.text); useEffect(() => { if (lost) { setError(lost); useLostBotWarning.setState({ text: null }); } }, [lost]);
-  const [secret, setSecret] = useState<BotSaved['secret'] | null>(null); const [sendSecret, setSendSecret] = useState<BotSaved['sendSecret'] | null>(null);
-  /** A routine being deleted (its question in its row), and a word after Run now beside the routine it started. */
-  const [removingRoutine, setRemovingRoutine] = useState<string | null>(null); const [started, setStarted] = useState<{ routineId: string; text: string } | null>(null);
-  useEffect(() => { if (!started) return; const timer = setTimeout(() => setStarted(null), 8000); return () => clearTimeout(timer); }, [started]);
-  /** A web address's test and new secret (docs/bots.md, section 17): the bot's own address, or a routine's. */
-  const hookTest = (botId: string, routineId?: string) => workbench<BotData & Partial<BotSaved>>({ action: 'bot-webhook-test', botId, ...(routineId ? { routineId } : {}) }).then((value) => { setData(value); return value.test ?? null; }).catch((e: Error) => ({ ok: false, text: e.message }));
-  const hookSecret = (botId: string, routineId?: string) => void act({ action: 'bot-webhook-secret', botId, ...(routineId ? { routineId } : {}) }, (value) => { if (value.sendSecret) setSendSecret(value.sendSecret); }); const [runs, setRuns] = useState<{ bot: BotView; runs: BotRun[] } | null>(null); const [removing, setRemoving] = useState(false);
-  /** Send a test to a bot's Discord channel (docs/bots.md, section 18). */
-  const discordTest = (botId: string) => workbench<DiscordView & { test?: { ok: boolean; text: string } }>({ action: 'discord-test', botId }).then((value) => value.test ?? null).catch((e: Error) => ({ ok: false, text: e.message }));
-  const refresh = () => workbench<BotData>({ action: 'bot-list' }).then((value) => { setData(value); return value; }).catch((e: Error) => { setError(e.message); return null; });
-  /** What a bot learned (docs/bots.md, section 12): shown under its settings; `offer` is a skill being reviewed before it is saved. */
-  const [learned, setLearned] = useState<{ botId: string; view: BotLearningView } | null>(null); const [offer, setOffer] = useState<{ botId: string; name: string; routineId: string; routine: string; skill: BotSkill } | null>(null);
-  const openLearned = (botId: string) => workbench<BotLearningView>({ action: 'bot-learning', botId }).then((view) => setLearned({ botId, view })).catch((e: Error) => setError(e.message));
-  const learn = async (request: Parameters<typeof workbench>[0] & { botId: string }, kind?: LearnedItem['kind']) => {
-    setBusy(true); setError('');
-    try {
-      const view = await workbench<BotLearningView>(request); setLearned({ botId: request.botId, view });
-      // A learned skill changes the bot's skills: an open settings form takes them, so saving it does not put the old ones back.
-      // Only then: any other choice here (Approve, Dismiss, the switch) leaves the skills being written in the form alone.
-      const fresh = await refresh(); const saved = fresh?.bots.find((item) => item.id === request.botId);
-      if (saved && learnedSkillChange(request.action, kind)) setBot((form) => form?.id === saved.id ? { ...form, skills: saved.skills } : form); return true;
-    } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
-  };
-  const review = (view: Pick<BotView, 'id' | 'name'>, routineId: string, routine: string, skill: BotSkill) => setOffer({ botId: view.id, name: view.name, routineId, routine, skill });
-  useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 30000); const unsubscribe = window.codingHub?.onBotsChanged?.(() => void refresh()); return () => { clearInterval(timer); unsubscribe?.(); }; }, []);
-  /** `keep`: a warning already shown stays (Save and run now keeps the save's), and an error is said beside it. */
-  const act = async (request: Parameters<typeof workbench>[0], after?: (value: BotData & Partial<BotSaved>) => void, keep = false) => {
-    setBusy(true); if (!keep) setError(''); try { const value = await workbench<BotData & Partial<BotSaved>>(request); setData(value); after?.(value); return true; } catch (e) { const message = (e as Error).message; setError((current) => keep ? besideWarning(current, message) : message); return false; } finally { setBusy(false); }
-  };
-  const chatAgents = agents.filter((agent) => agent.active && agent.definition?.acp).map((agent) => ({ id: agent.id, name: agent.look.name }));
-  /** Run now, then a word beside the routine that it started (the card's state follows as the run goes). */
-  const runNow = (botId: string, routineId: string, keep = false) => act({ action: 'bot-run-now', botId, routineId }, () => setStarted({ routineId, text: 'Started. Its result will be in Runs.' }), keep);
-  const saveBot = () => { if (!bot) return; void act(botSave(bot), (value) => { setBot(null); if (value.sendSecret) setSendSecret(value.sendSecret); if (value.warning) setError(value.warning); }); };
-  /** Saves the routine, then (Save and run now) runs it once: a new routine is the bot's last after the save. */
-  const saveRoutine = async (run = false) => {
-    if (!routine) return; const { botId, form } = routine; let saved: (BotData & Partial<BotSaved>) | null = null;
-    if (!await act(routineSave(botId, form, routine.engine), (value) => { saved = value; })) return;
-    const value = saved as (BotData & Partial<BotSaved>) | null; setRoutine(null); if (value?.secret) setSecret(value.secret); if (value?.sendSecret) setSendSecret(value.sendSecret); if (value?.warning) setError(value.warning);
-    const id = form.id ?? value?.bots.find((item) => item.id === botId)?.routines.at(-1)?.id; if (run && id) await runNow(botId, id, true);
-  };
-  const open = (view: BotView) => { setError(''); void openBotChat(view).then((why) => { if (why) setError(why); }); };
-  const history = (view: BotView) => workbench<BotRun[]>({ action: 'bot-runs', botId: view.id }).then((list) => setRuns({ bot: view, runs: list })).catch((e: Error) => setError(e.message));
-  const settings = (view: BotView) => { setError(''); setRemoving(false); setBot(botForm(view)); void openLearned(view.id); };
-  const local = localZone(); const sheet = Boolean(bot || routine || runs || wizard || offer);
-  const newBot = () => { setError(''); setWizard(true); };
-  const editRoutine = (view: BotView, item: Routine) => { setError(''); setRoutine({ botId: view.id, form: routineForm(item, view.notify?.[item.id], view.webhooks?.[item.id]), engine: view.engine.engine }); };
-  const newRoutine = (view: BotView) => { setError(''); setRoutine({ botId: view.id, form: { ...NEW_ROUTINE(), target: routineTargets(view.engine.engine)[0] }, engine: view.engine.engine }); };
-  // N opens New bot (newBotKey): the page's one action, by key as well (the 1.72 audit).
-  useEffect(() => { const key = (event: KeyboardEvent) => { if (!newBotKey(event, event.target as HTMLElement | null, Boolean(document.querySelector(BOT_KEY_OVERLAYS)))) return; event.preventDefault(); setError(''); setWizard(true); }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
-  // The roster is drawn again only when what it shows changes: not with each key typed in a sheet's form (the 1.72 audit).
-  const roster = useMemo(() => <BotsRoster data={data} agents={agents} busy={busy} local={local} removingRoutine={removingRoutine} started={started} act={act} open={open} settings={settings} history={(view) => void history(view)} runNow={(botId, routineId) => void runNow(botId, routineId)}
-    review={review} editRoutine={editRoutine} newRoutine={newRoutine} setSecret={setSecret} setRemovingRoutine={setRemovingRoutine} />, [data, agents, busy, local, removingRoutine, started]);
-
-  return <section className="ui-page wide bots-panel">
-    <header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><BotIcon /></span><div><h1>Bots</h1><p>Named bots with their own chat, and routines they run on a schedule, on GitHub events or when another program asks.</p></div>
-      <div className="ui-page-actions">
-        {/* Discord (docs/bots.md, section 18): connect it from here; once connected, where it stands opens Settings → Discord. */}
-        {data.discord && (data.discord.state === 'off' ? <button type="button" className="button secondary" onClick={() => openSettings('discord')}><MessagesSquare aria-hidden="true" />Connect Discord</button>
-          : <button type="button" className="quiet-button" onClick={() => openSettings('discord')}><MessagesSquare aria-hidden="true" />Discord: {data.discord.state === 'connected' && data.discord.server ? data.discord.server : DISCORD_STATE[data.discord.state][0]}</button>)}
-        <button type="button" className="button secondary" disabled={busy} onClick={() => void act({ action: 'bot-pause-all', paused: !data.pausedAll })}>{data.pausedAll ? <><Play aria-hidden="true" />Resume all</> : <><Pause aria-hidden="true" />Pause all</>}</button>
-        {/* With no bots, the empty card below holds New bot: a page shows its action once (Midnight, section 6). */}
-        {data.bots.length > 0 && <button type="button" className="button primary" aria-keyshortcuts="N" title="New bot (N)" onClick={newBot}><Plus aria-hidden="true" />New bot</button>}
-      </div></header>
-    <HowThisWorks><ul className="bot-how">
-      <li>Each bot has one chat that stays: it opens as a channel, and its routines write into it, or run on their own and report there.</li>
-      <li>Routines never write into the chat while you are typing in it, and run with no more permission than the bot’s routine level, Ask unless you change it.</li>
-      <li>{data.runnerRoutines ? 'While Trace is closed, the background runner keeps scheduled routines of Claude Code and Codex bots going on their own.' : 'Turn on Keep channels running after Trace quits (Settings) to keep scheduled routines going while Trace is closed.'} A scheduled time missed while Trace was closed runs once when Trace opens, however late; several missed times run once. Times that pass while a routine or bot is paused are not made up.</li>
-    </ul></HowThisWorks>
-    {data.pausedAll && <p className="ui-banner warning" role="status">Every bot is paused. Nothing runs, Run now included, until you press Resume all.</p>}
-    {error && !sheet && <p key={error} className="error-message" role="alert" ref={reveal}>{error}</p>}
-    {secret && <div key={secret.secret} className="ui-card bot-secret" role="status" ref={reveal}><h2>The webhook’s secret</h2><p>Shown once. Copy it now: Trace keeps it, but never shows it again (make a new one to change it).</p>
-      <code className="bot-secret-value">{secret.secret}</code>
-      <ForDevelopers><p className="ui-hint">POST to <code>{data.webhook?.url ?? `http://127.0.0.1:${BOT_HOOK_PORT}`}{secret.path}</code> from this computer, or, with Phone access on, the same path at this computer’s Tailscale address. Sign with <code>X-Trace-Timestamp</code> (Unix seconds) and <code>X-Trace-Signature: sha256=</code>HMAC-SHA256 of <code>timestamp.body</code>.</p></ForDevelopers>
-      <div className="ui-actions"><button type="button" className="button secondary small" onClick={() => void navigator.clipboard?.writeText(secret.secret)}>Copy secret</button><button type="button" className="quiet-button small" onClick={() => setSecret(null)}>I have copied it</button></div></div>}
-    {sendSecret && <div key={sendSecret.secret} className="ui-card bot-secret" role="status" ref={reveal}><h2>The signing secret for {sendSecret.url}</h2><p>Shown once. Copy it into the program at that address: Trace keeps it encrypted and never shows it again (make a new one to change it).</p>
-      <code className="bot-secret-value">{sendSecret.secret}</code>
-      <ForDevelopers><p className="ui-hint">Check each request: HMAC-SHA256 of <code>X-Trace-Timestamp</code>, a dot and the raw body, with this secret, must equal the hex after <code>sha256=</code> in <code>X-Trace-Signature</code> (compare in constant time), and the timestamp must be within 5 minutes. <code>X-Trace-Delivery</code> is the same for each try of one result.</p></ForDevelopers>
-      <div className="ui-actions"><button type="button" className="button secondary small" onClick={() => void navigator.clipboard?.writeText(sendSecret.secret)}>Copy secret</button><button type="button" className="quiet-button small" onClick={() => setSendSecret(null)}>I have copied it</button></div></div>}
-    {wizard && <BotSheet busy={wizardBusy} onClose={() => setWizard(false)}><BotWizard bots={data.bots} pausedAll={data.pausedAll} agents={chatAgents} onData={setData} onBusy={setWizardBusy} onLost={(text) => useLostBotWarning.setState({ text })} onScratch={() => { setWizard(false); setBot(NEW_BOT()); }} onClose={() => setWizard(false)} /></BotSheet>}
-    {bot && <BotSheet busy={busy} onClose={() => setBot(null)}><BotEditor form={bot} setForm={setBot} agents={chatAgents} bots={data.bots.map((item) => ({ id: item.id, name: item.name }))} busy={busy} error={error} onSave={saveBot} onCancel={() => setBot(null)}
-      onTest={() => bot.id ? hookTest(bot.id) : Promise.resolve(null)} onSecret={() => { if (bot.id) hookSecret(bot.id); }}
-      discord={{ state: data.discord?.state, ...(bot.id ? { channel: data.bots.find((item) => item.id === bot.id)?.discord?.channel ?? null, note: data.bots.find((item) => item.id === bot.id)?.discord?.note ?? null } : {}), test: () => bot.id ? discordTest(bot.id) : Promise.resolve(null) }}
-      remove={bot.id ? { asking: removing, ask: () => setRemoving(true), keep: () => setRemoving(false), confirm: () => { const id = bot.id!; setRemoving(false); void act({ action: 'bot-delete', id }, () => setBot(null)); } } : undefined}>
-      {bot.id && learned?.botId === bot.id && <LearnedList name={bot.name} view={learned.view} busy={busy} onSwitch={(on) => void learn({ action: 'bot-learning-switch', botId: learned.botId, on })}
-        onApprove={(item) => void learn({ action: 'bot-learning-approve', botId: learned.botId, id: item.id })} onUndo={(item) => void learn({ action: 'bot-learning-undo', botId: learned.botId, id: item.id }, item.kind)}
-        onDismiss={(item) => void learn(item.status === 'offered' ? { action: 'bot-skill-dismiss', botId: learned.botId, routineId: item.routineId } : { action: 'bot-learning-dismiss', botId: learned.botId, id: item.id })}
-        onReview={(item) => { if (item.skill) review({ id: learned.botId, name: bot.name }, item.routineId, item.routine, item.skill); }} />}
-    </BotEditor></BotSheet>}
-    {offer && <BotSheet busy={busy} onClose={() => setOffer(null)}><SkillOfferEditor name={offer.name} routine={offer.routine} skill={offer.skill} setSkill={(skill) => setOffer({ ...offer, skill })} busy={busy} error={error}
-      onSave={() => void learn({ action: 'bot-skill-save', botId: offer.botId, routineId: offer.routineId, skill: offer.skill }).then((done) => { if (done) setOffer(null); })}
-      onDismiss={() => void learn({ action: 'bot-skill-dismiss', botId: offer.botId, routineId: offer.routineId }).then((done) => { if (done) setOffer(null); })} onCancel={() => setOffer(null)} /></BotSheet>}
-    {routine && <BotSheet busy={busy} onClose={() => setRoutine(null)}><RoutineEditor form={routine.form} engine={routine.engine} hook={data.webhook} setForm={(form) => setRoutine({ ...routine, form })} busy={busy} error={error} onSave={(run) => void saveRoutine(run)} onCancel={() => setRoutine(null)}
-      bot={data.bots.find((item) => item.id === routine.botId)} canRun={!data.pausedAll}
-      fallback={data.bots.find((item) => item.id === routine.botId)?.webhook?.shown} onTest={() => routine.form.id ? hookTest(routine.botId, routine.form.id) : Promise.resolve(null)} onSecret={() => { if (routine.form.id) hookSecret(routine.botId, routine.form.id); }} /></BotSheet>}
-    {runs && <BotSheet onClose={() => setRuns(null)}><RunsList bot={runs.bot} runs={runs.runs} busy={busy} pausedAll={data.pausedAll} error={error} onClose={() => setRuns(null)}
-      onRunAgain={(routineId) => void runNow(runs.bot.id, routineId).then((done) => { if (done) void history(runs.bot); })} onOpenChat={() => open(runs.bot)} /></BotSheet>}
-    {!data.bots.length && <div className="ui-card bot-empty"><div className="ui-empty"><BotIcon aria-hidden="true" /><strong>No bots yet</strong>
-      <p>A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning.</p>
-      <button type="button" className="button primary" aria-keyshortcuts="N" title="New bot (N)" onClick={newBot}><Plus aria-hidden="true" />New bot</button></div></div>}
-    {roster}
-  </section>;
-}
-
 /** Whether a "What it learned" choice changed the bot's skills: a learned skill saved, or one undone (the host's `learn`, service.ts). */
 export const learnedSkillChange = (action: string, kind?: LearnedItem['kind']) => action === 'bot-skill-save' || (action === 'bot-learning-undo' && kind === 'skill');
 /** Why Run now, Run again and Save and run now are off while every bot is paused: said beside them, not only in a tooltip. */
 export const PAUSED_ALL_RUN = 'Every bot is paused, so nothing runs now. Resume all on the Bots page to run it.';
-/** On a paused bot's card: what Pause holds and what it does not (Run now is a person's choice, so it still runs one: service.ts). */
+/** Beside a paused bot: what Pause holds and what it does not (Run now is a person's choice, so it still runs one: service.ts). */
 export const PAUSED_NOTE = 'Paused: its routines do not run on their own. Run now still runs one.';
 /**
  * What N waits for while any is open: a sheet or dialog (the Needs you list is one, `role="dialog"`), a list of choices or a
@@ -297,50 +176,15 @@ export function newBotKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKe
 /** Tokens as people read them: 21,400, not 21400. */
 export const tokenWords = (count: number) => `${count.toLocaleString('en')} tokens`;
 
-export function BotsRoster({ data, agents, busy, local, removingRoutine, started, act, open, settings, history, runNow, review, editRoutine, newRoutine, setSecret, setRemovingRoutine }: { data: BotData; agents: ReturnType<typeof useAgentStore.getState>['agents']; busy: boolean; local: string; removingRoutine: string | null; started: { routineId: string; text: string } | null;
-  act: (request: Parameters<typeof workbench>[0], after?: (value: BotData & Partial<BotSaved>) => void) => Promise<boolean>; open: (view: BotView) => void; settings: (view: BotView) => void; history: (view: BotView) => void; runNow: (botId: string, routineId: string) => void;
-  review: (view: Pick<BotView, 'id' | 'name'>, routineId: string, routine: string, skill: BotSkill) => void; editRoutine: (view: BotView, item: Routine) => void; newRoutine: (view: BotView) => void; setSecret: (secret: BotSaved['secret']) => void; setRemovingRoutine: (id: string | null) => void }) {
-    return <div className="bots-roster">{data.bots.map((view) => <article key={view.id} className={`ui-card bot-card ${engineTone(view.engine)} ${view.state}`} aria-label={view.name}>
-      <div className="bot-card-head"><BotAvatar bot={view} /><div className="bot-card-name"><h2 title={view.name}>{view.name}</h2>{view.title && <small title={view.title}>{view.title}</small>}
-        <small><span className="bot-engine">{view.engine.engine === 'custom' ? agents.find((agent) => agent.id === (view.engine as { agent: string }).agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[view.engine.engine]}</span>{view.engine.model ? ` · ${view.engine.model}` : ''} · {LEVELS[view.permissions]}</small></div>
-        <span className={`ui-badge ${stateTone(view)}`}>{STATE[view.state]}</span></div>
-      <p className="ui-hint">{view.lastRun ? `Last run ${when(view.lastRun.endedAt ?? view.lastRun.at)}: ${RESULT[view.lastRun.result]}.` : 'No runs yet.'} {view.nextAt ? `Next: ${when(view.nextAt)}.` : ''}</p>
-      {view.discord?.on && <p className="ui-hint">Posts to Discord{view.discord.channel ? ` in #${view.discord.channel}` : ', once its channel is made'}{view.discord.talk && view.engine.engine === 'claude' && view.discord.channel ? '; you can write to it there' : ''}.</p>}
-      {view.discord?.note && <p className="error-message bot-routine-note" role="status">{view.discord.note}</p>}
-      {view.handoff && view.handoff.acceptsFrom.length > 0 && <p className="ui-hint">Takes jobs from {view.handoff.acceptsFrom.map((id) => data.bots.find((item) => item.id === id)?.name).filter(Boolean).join(', ')}{view.handoff.paused ? ' (paused)' : ''}.</p>}
-      {view.paused && !data.pausedAll && <p className="ui-hint">{PAUSED_NOTE}</p>}
-      <BotLearningNote view={view} onOpen={() => settings(view)} onReview={(offered) => review(view, offered.routineId, offered.routine, offered.skill)} />
-      <div className="bot-card-actions">
-        {botHasChat(view.engine.engine) && <button type="button" className="button secondary small" onClick={() => open(view)}><MessageSquare aria-hidden="true" />Open chat</button>}
-        <button type="button" className="quiet-button small" disabled={busy} onClick={() => void act({ action: 'bot-pause', id: view.id, paused: !view.paused })}>{view.paused ? <><Play aria-hidden="true" />Resume</> : <><Pause aria-hidden="true" />Pause</>}</button>
-        <button type="button" className="quiet-button small" onClick={() => settings(view)}><Settings2 aria-hidden="true" />Settings</button>
-        <button type="button" className="quiet-button small" onClick={() => void history(view)}><History aria-hidden="true" />Runs</button>
-      </div>
-      {!view.routines.length && <p className="ui-hint">No routines yet. A routine runs it on a schedule or when something happens on GitHub.</p>}
-      {view.routines.length > 0 && <ul className="ui-list bot-routines">{view.routines.map((item) => <li key={item.id} className="ui-row">
-        <span className="ui-row-main"><strong>{item.name}</strong><small>{triggerWords(item, local)} · {WHERE_SHORT[routineTargets(view.engine.engine).includes(item.target) ? item.target : routineTargets(view.engine.engine)[0]]}{item.paused ? ' · paused' : ''}{item.pausedUntil && Date.parse(item.pausedUntil) > Date.now() ? ` · rate limited until ${when(item.pausedUntil)}` : ''}</small>
-          {view.routineNext[item.id] && <small>Next: {when(view.routineNext[item.id]!)}</small>}
-          {view.runnerProblem?.[item.id] && <small className="error-message">Won’t run while Trace is closed: {view.runnerProblem[item.id]}</small>}</span>
-        {removingRoutine === item.id ? <ConfirmStep question={`Delete routine ${item.name}? Its past runs stay in Runs.`} action="Delete routine" busy={busy} onCancel={() => setRemovingRoutine(null)} onConfirm={() => { setRemovingRoutine(null); void act({ action: 'bot-routine-delete', botId: view.id, routineId: item.id }); }} />
-          : <span className="scheduled-job-actions">
-            <button type="button" className="button secondary small" aria-label={`Run now, ${item.name}`} disabled={busy || data.pausedAll} title={data.pausedAll ? 'Every bot is paused: resume them to run' : undefined} onClick={() => void runNow(view.id, item.id)}><Play aria-hidden="true" />Run now</button>
-            <button type="button" className="quiet-button small" aria-label={`Edit ${item.name}`} onClick={() => editRoutine(view, item)}>Edit</button>
-            {item.trigger.kind === 'webhook' && <button type="button" className="quiet-button small" aria-label={`New secret for ${item.name}`} disabled={busy} onClick={() => void act({ action: 'bot-routine-secret', botId: view.id, routineId: item.id }, (value) => { if (value.secret) setSecret(value.secret); })}>New secret</button>}
-            <button type="button" className="icon-button" aria-label={`Delete routine ${item.name}`} disabled={busy} onClick={() => setRemovingRoutine(item.id)}><Trash2 size={14} aria-hidden="true" /></button>
-          </span>}
-        {started?.routineId === item.id && <small className="ui-hint bot-routine-note" role="status">{started.text} <button type="button" className="quiet-button small" onClick={() => void history(view)}>Runs</button></small>}
-        {view.secretLost?.includes(item.id) && <small className="error-message bot-routine-note" role="status">This web request’s secret can’t be read on this computer: make a new secret.</small>}</li>)}</ul>}
-      <button type="button" className="quiet-button small" onClick={() => newRoutine(view)}><Plus aria-hidden="true" />Add routine</button>
-    </article>)}</div>;
-}
-
+/** What a run was of: its routine's name, a job another bot handed over, or a routine since deleted. */
+export const runName = (bot: Pick<BotView, 'routines' | 'handoff'>, run: Pick<BotRun, 'routineId'>) => bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === bot.handoff?.routineId ? HANDOFF_ROUTINE : 'A deleted routine');
 /**
  * A bot's runs, newest first, in its sheet: each with its result as a badge, when and why it ran, Trace's note, its answer,
  * and, for one that failed, was rate limited or was missed, Run again and Open chat. Several routines: a filter by routine.
  */
 export function RunsList({ bot, runs, busy, pausedAll, error, onClose, onRunAgain, onOpenChat }: { bot: BotView; runs: BotRun[]; busy: boolean; pausedAll: boolean; error?: string; onClose: () => void; onRunAgain: (routineId: string) => void; onOpenChat: () => void }) {
   const [only, setOnly] = useState(''); const shown = only ? runs.filter((run) => run.routineId === only) : runs;
-  const name = (run: BotRun) => bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === bot.handoff?.routineId ? HANDOFF_ROUTINE : 'A deleted routine');
+  const name = (run: BotRun) => runName(bot, run);
   return <section className="bot-editor bot-sheet-form" aria-label={`Runs of ${bot.name}`}>
     <SheetHead title={`Runs · ${bot.name}`} bot={bot} onClose={onClose} />
     <div className="bot-sheet-body">
@@ -361,14 +205,6 @@ export function RunsList({ bot, runs, busy, pausedAll, error, onClose, onRunAgai
   </section>;
 }
 
-/** On a bot's card: lessons waiting for the person, and each skill offered, "Save how <bot> does <routine> as a skill?". */
-export function BotLearningNote({ view, onOpen, onReview }: { view: Pick<BotView, 'name' | 'learning'>; onOpen: () => void; onReview: (offer: NonNullable<BotView['learning']>['offers'][number]) => void }) {
-  const learning = view.learning; if (!learning || !learning.pending && !learning.offers.length) return null;
-  return <div className="bot-learned-note">
-    {learning.pending > 0 && <p className="ui-hint"><Sparkles size={14} aria-hidden="true" /> {learning.pending === 1 ? '1 lesson waits' : `${learning.pending} lessons wait`} for you to approve. <button type="button" className="quiet-button small" onClick={onOpen}>What it learned</button></p>}
-    {learning.offers.map((offered) => <p key={offered.routineId} className="ui-hint"><Sparkles size={14} aria-hidden="true" /> Save how {view.name} does “{offered.routine}” as a skill? <button type="button" className="button secondary small" onClick={() => onReview(offered)}>Review skill</button></p>)}
-  </div>;
-}
 const LEARNED_KIND: Record<LearnedItem['kind'], string> = { lesson: 'Lesson', skill: 'Skill' };
 const LEARNED_STATUS: Record<LearnedItem['status'], [string, string]> = { saved: ['In effect', 'success'], pending: ['Waiting for you', 'warning'], offered: ['Offered', 'accent'], undone: ['Undone', 'neutral'] };
 /**

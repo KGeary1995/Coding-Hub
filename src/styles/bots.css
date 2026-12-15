@@ -1,30 +1,163 @@
-/* Bots page (docs/bots.md, section 6): the roster of cards, the editors and the run history. */
-.bots-roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 12px; margin-top: 16px; }
-/* A page's cards stand 12 px apart (8 in compact density), as .ui-grid's do. */
-[data-density="compact"] .bots-roster { gap: 8px; }
-.bot-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-/* A bot's state is its card's left edge, as a channel tile's (Midnight, sections 5 and 6): quiet while idle, queued or
-   paused, its agent's colour while it runs, the warning colour while a routine waits for its chat. Its agent's name is in
-   that colour too. */
-.bot-card { --ch: var(--tr-ch-claude); --bot-edge: var(--tr-edge-idle); box-shadow: inset var(--tr-edge) 0 0 var(--bot-edge); }
-.bot-card.codex { --ch: var(--tr-ch-codex); } .bot-card.gemini { --ch: var(--tr-ch-gemini); } .bot-card.hermes { --ch: var(--tr-ch-hermes); } .bot-card.custom { --ch: var(--tr-ch-custom); }
-.bot-card.running { --bot-edge: var(--ch); } .bot-card.held { --bot-edge: var(--tr-warning); }
-.bot-card-name .bot-engine { color: var(--ch); }
-.bot-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.bot-card-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.bot-card-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A bot's name is its card's heading (screen readers move between bots by heading), drawn as the name it was. */
-.bot-card-name > h2 { margin: 0; font: inherit; font-weight: 600; color: var(--tr-fg-strong); }
-.bot-card-name small { color: var(--tr-fg-dim); }
-/* A paused bot's name steps back, beside its Paused badge and quiet edge. */
-.bot-card.paused .bot-card-name > h2 { color: var(--tr-fg-muted); }
-.bot-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+/* Bots page (docs/bots.md, sections 6 and 20): a team for each project, then the editors and the run history.
+   The page fills the window's room under the top bar, as Settings does: its columns scroll, the page does not. It is a
+   container, so every step below follows the page's own box (and with it the Interface scale), not the screen: the page
+   stands inside Trace's top bar and status bar. From the approved mock-up, whose steps were the window's: the details
+   are beside the page above 1180 px and laid over it below; the roster keeps only pictures and names from 760 px; from
+   600 px the teams and the roster are bars across the top. From 2200 px the page is drawn larger, as Settings is. */
+.app-shell .main-shell:has(> .bots-panel) { padding: 0; overflow: hidden; }
+.bots-panel { height: 100%; min-height: 0; display: flex; flex-direction: column; container: bots / inline-size; }
+.bot-page-top { flex: none; padding: 12px 24px; border-bottom: 1px solid var(--tr-line-faint); background: var(--tr-panel); }
+.bot-page-top > .ui-page-head { margin-bottom: 0; }
+/* What the page says after an action (an error, a secret shown once, every bot paused) stands over the teams and scrolls in itself. */
+.bot-page-notes { flex: none; max-height: 40%; overflow-y: auto; display: grid; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--tr-line-faint); }
+.bot-page-notes > * { margin: 0; }
+.bot-page-wait { margin: 0; padding: 24px; }
+.bot-page-none { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; }
+.bot-page-none > .bot-empty { max-width: 640px; margin: 0 auto; }
+.bot-teams { flex: 1; min-height: 0; position: relative; display: grid; grid-template-columns: 96px clamp(256px, 17cqi, 320px) minmax(0, 1fr) clamp(340px, 30cqi, 760px); }
+/* The rail: a team for each project. The chosen one takes the selected row's tint and hairline frame (ui.css .ui-row). */
+.bot-rail { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; padding: 12px 8px; overflow: hidden auto; border-right: 1px solid var(--tr-line-faint); background: var(--tr-panel); }
+.bot-rail > h2 { margin-bottom: 4px; font: var(--tr-t-small); color: var(--tr-fg-faint); text-align: center; }
+.bot-rail-team { position: relative; flex: none; display: grid; justify-items: center; gap: 4px; min-width: 0; padding: 8px 4px; border: 1px solid transparent; border-radius: var(--tr-r-panel); background: none; color: var(--tr-fg-dim); font: 500 11px/14px var(--tr-font-ui); }
+.bot-rail-team:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.bot-rail-team[aria-current="true"], .bot-member[aria-current="true"] { border-color: var(--tr-accent-line); background: color-mix(in srgb, var(--tr-accent) 10%, var(--tr-raised)); color: var(--tr-fg-strong); }
+.bot-rail-mark { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-tile); background: var(--tr-surface); color: var(--tr-fg-muted); font: 600 15px/1 var(--tr-font-ui); }
+.bot-rail-team[aria-current="true"] .bot-rail-mark { border-color: var(--tr-accent); color: var(--tr-fg-strong); }
+.bot-rail-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; text-align: center; }
+/* Lessons waiting in a team: the shared count, on the rail's own fill so the mark under its corner does not show through its tint. */
+.bot-rail-count { position: absolute; top: 4px; right: 8px; display: inline-grid; border-radius: var(--tr-r-chip); background: var(--tr-panel); }
+/* The roster: the team's overview, then its bots. What a bot is doing is said in words; the dot on its picture only repeats it. */
+.bot-roster { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--tr-line-faint); background: var(--tr-panel); }
+.bot-team-head { flex: none; min-width: 0; padding: 16px 16px 8px; }
+.bot-team-head h2 { font: var(--tr-t-section); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-team-head p { margin: 4px 0 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.bot-roster-list { flex: 1; min-width: 0; min-height: 0; overflow: hidden auto; display: grid; align-content: start; gap: 4px; padding: 4px 8px 12px; }
+.bot-roster-list > h3 { margin: 12px 8px 4px; font: var(--tr-t-small); color: var(--tr-fg-faint); }
+.bot-member { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 8px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg); text-align: left; }
+.bot-member:hover { background: var(--tr-hover); }
+.bot-member-who { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.bot-member-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.bot-member b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.bot-member-name > span { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-faint); }
+.bot-member-doing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.bot-member-doing.working { color: var(--tr-accent); } .bot-member-doing.needs { color: var(--tr-st-waiting); } .bot-member-doing.waiting { color: var(--tr-warning); }
+.bot-member-short { display: none; }
+.bot-face { --ring: var(--tr-panel); position: relative; flex: none; display: inline-grid; }
+.bot-member:hover .bot-face, .bot-member[aria-current="true"] .bot-face { --ring: var(--tr-raised); }
+:is(.bot-main, .bot-desk) .bot-face { --ring: var(--tr-bg); } .bot-item .bot-face { --ring: var(--tr-surface); }
+.bot-dot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border: 2px solid var(--ring); border-radius: 50%; background: var(--tr-edge-idle); }
+.bot-dot.working { background: var(--tr-accent); animation: bot-beat 1.8s ease-out infinite; }
+.bot-dot.needs { background: var(--tr-st-waiting); } .bot-dot.waiting { background: var(--tr-warning); }
+.bot-dot.paused { background: var(--ring); box-shadow: inset 0 0 0 2px var(--tr-edge-idle); }
+@keyframes bot-beat { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tr-accent) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
+@media (prefers-reduced-motion: reduce) { .bot-dot.working { animation: none; } }
+/* The middle: the chosen bot, or the team's overview. A heading that takes focus after an action shows the ring only for the keyboard. */
+.bot-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bot-main-head { flex: none; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 64px; padding: 12px 24px; border-bottom: 1px solid var(--tr-line-faint); }
+.bot-main-title, .bot-desk-title { flex: 1; min-width: 0; }
+:is(.bot-main-title, .bot-desk-title) h2 { width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--tr-r-small); }
+.bot-desk-title h2 { font: var(--tr-t-section); }
+:is(.bot-main-title, .bot-desk-title) h2:focus { outline: none; }
+:is(.bot-main-title, .bot-desk-title) h2:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: 2px; }
+:is(.bot-main-title, .bot-desk-title) p { margin: 4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.bot-main-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; }
+.bot-col { display: grid; gap: 16px; max-width: var(--tr-chat-max); margin: 0 auto; }
+.bot-col > :is(p, dl) { margin: 0; }
+.bot-intro-top { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.bot-intro-top > div { min-width: 0; }
+.bot-intro-top h3 { margin: 0; font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); overflow-wrap: anywhere; }
+.bot-intro-top p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-width: 70ch; margin: 4px 0 0; overflow: hidden; overflow-wrap: anywhere; color: var(--tr-fg-muted); }
+.bot-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 8px; }
+.bot-fact { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 12px 16px; border: 1px solid transparent; border-radius: var(--tr-r-panel); background: var(--tr-surface); color: var(--tr-fg); text-align: left; }
+button.bot-fact:hover, button.bot-item:hover { border-color: var(--tr-line); background: var(--tr-hover); }
+.bot-fact-label, .bot-fact-detail { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.bot-fact-value { margin: 0; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
+.bot-asks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.bot-asks-lead { font: var(--tr-t-control); color: var(--tr-fg-dim); }
+.bot-asks > .button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.bot-none { margin: 0; font: var(--tr-t-control); line-height: 20px; color: var(--tr-fg-dim); }
+/* The details: beside a bot, About, Routines, Memory and Work; beside a team's overview, its three lists. */
+.bot-desk { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--tr-line-faint); background: var(--tr-bg); container: bot-desk / inline-size; }
+.bot-desk-top { flex: none; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 16px 20px 12px; }
+.bot-desk-close { display: none; }
+.bot-tabs { flex: none; flex-wrap: nowrap; gap: 0; padding: 0 8px; border-bottom: 1px solid var(--tr-line-faint); }
+.bot-panels { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 24px; padding: 16px 20px 24px; }
+.bot-panel { display: grid; align-content: start; gap: 16px; min-width: 0; }
+.bot-panel[hidden] { display: none; }
+.bot-panel > h3 { display: none; align-items: center; gap: 8px; margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+.bot-sec { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.bot-sec > p { margin: 0; }
+.bot-sec-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.bot-sec-head h4 { flex: 1; min-width: 0; margin: 0; font: 600 13px/16px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.bot-kv { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px 12px; margin: 0; font: var(--tr-t-control); }
+.bot-kv dt { color: var(--tr-fg-dim); } .bot-kv dd { margin: 0; color: var(--tr-fg); overflow-wrap: anywhere; }
+.bot-kv dd small { display: block; margin-top: 4px; font: var(--tr-t-small); color: var(--tr-fg-faint); }
+.bot-brief { max-height: 320px; overflow-y: auto; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: var(--tr-surface); color: var(--tr-fg-muted); font: var(--tr-t-control); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-form { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-panel); background: var(--tr-surface); }
+.bot-form-end { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* A row of the details: a card on the window (a .ui-row is a well, drawn inside a card: on the window it would not show). */
+.bot-list { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.bot-item { display: grid; gap: 4px; width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-panel); background: var(--tr-surface); color: var(--tr-fg); font: var(--tr-t-control); text-align: left; }
+.bot-item-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bot-item-head strong { flex: 1; min-width: 0; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
+.bot-item-body { margin: 0; color: var(--tr-fg); font: var(--tr-t-control); line-height: 20px; overflow-wrap: anywhere; }
+ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc; }
+.bot-item-sub { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
+.bot-item-sub.error-message { color: var(--tr-danger); }
+.bot-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.bot-item-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+/* A lesson that waits for the person: framed in the waiting colour, as a request in a conversation is. */
+.bot-ask { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--tr-st-waiting); border-radius: var(--tr-r-panel); background: color-mix(in srgb, var(--tr-st-waiting) 8%, var(--tr-bg)); }
+.bot-ask-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; }
+.bot-ask-head strong { min-width: 0; font: 600 13px/16px var(--tr-font-ui); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
+.bot-ask .bot-item-acts { margin-top: 0; }
+.bot-team-secs { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; }
+/* A wide panel shows a bot's four parts at once, in two columns under their headings; the tabs are for a narrow one. */
+@container bot-desk (min-width: 560px) {
+  .bot-tabs { display: none; }
+  .bot-panels { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; }
+  .bot-panel[hidden] { display: grid; } .bot-panel > h3 { display: flex; }
+  .bot-panels.team > .bot-team-secs { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; }
+}
+.bot-scrim, .bot-teams .bot-narrow { display: none; }
+@container bots (min-width: 1600px) { .bot-teams { grid-template-columns: 104px clamp(256px, 17cqi, 320px) minmax(0, 1fr) clamp(340px, 30cqi, 760px); } }
+/* No room beside the page: a bot's details open over it from Details (BotTeams.tsx reads --bot-desk), and a team's lists are in the page. */
+@container bots (max-width: 1180px) {
+  .bot-teams { --bot-desk: over; grid-template-columns: 96px 248px minmax(0, 1fr); }
+  .bot-teams button.bot-narrow { display: inline-flex; } .bot-teams div.bot-narrow { display: block; }
+  .bot-desk { display: none; }
+  .bot-teams.panel-open .bot-desk { display: flex; position: absolute; inset: 0 0 0 auto; z-index: 6; width: min(420px, 100%); box-shadow: var(--tr-shadow-overlay); }
+  .bot-teams.panel-open .bot-scrim { display: block; position: absolute; inset: 0; z-index: 5; border: 0; border-radius: 0; background: var(--tr-scrim); }
+  .bot-teams.panel-open .bot-desk-close { display: inline-flex; }
+}
+@container bots (max-width: 760px) {
+  .bot-teams { grid-template-columns: 84px 84px minmax(0, 1fr); }
+  .bot-rail > h2, .bot-team-head, .bot-roster-list > h3, .bot-member-who, .bot-member > .ui-count { display: none; }
+  .bot-roster-list { padding: 12px 4px; }
+  .bot-member { flex-direction: column; gap: 4px; padding: 8px 4px; }
+  .bot-member-short { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px/14px var(--tr-font-ui); color: var(--tr-fg-muted); }
+  .bot-main-head, .bot-main-scroll { padding-left: 12px; padding-right: 12px; }
+}
+@container bots (max-width: 600px) {
+  .bot-teams { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  .bot-rail { flex-direction: row; align-items: flex-start; padding: 4px 8px; overflow: auto hidden; border-right: 0; border-bottom: 1px solid var(--tr-line-faint); }
+  .bot-rail-team { width: 64px; padding: 4px; } .bot-rail-name { -webkit-line-clamp: 1; } .bot-rail-count { right: 4px; }
+  .bot-roster { border-right: 0; border-bottom: 1px solid var(--tr-line-faint); }
+  .bot-roster-list { display: flex; align-items: flex-start; overflow: auto hidden; padding: 4px 8px; } .bot-member { flex: none; width: 64px; }
+  .bot-main-head { min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
+  .bot-teams.panel-open .bot-desk { width: 100%; }
+  /* The page's heading keeps one line: its sentence leaves, and its title takes only its own width, so the actions stay beside it. */
+  .bot-page-top { padding: 8px 12px; } .bot-page-top .ui-page-head p { display: none; } .bot-page-top .ui-page-head > div:not(.ui-page-actions) { flex: 1 1 auto; }
+}
+/* A wide window draws the page larger, not only wider (the container is measured outside the zoom, so these do not loop). */
+@container bots (min-width: 2200px) { :is(.bot-page-top, .bot-page-notes, .bot-teams) { zoom: 1.125; } }
+@container bots (min-width: 3000px) { :is(.bot-page-top, .bot-page-notes, .bot-teams) { zoom: 1.35; } }
+@container bots (min-width: 3700px) { :is(.bot-page-top, .bot-page-notes, .bot-teams) { zoom: 1.6; } }
+[data-contrast="high"] :is(.bot-item, .bot-fact, .bot-brief, .bot-form, .bot-page-top, .bot-page-notes, .bot-rail, .bot-roster, .bot-main-head, .bot-desk, .bot-tabs) { border-color: var(--tr-line-strong); }
 .bot-avatar { flex: none; display: inline-grid; place-items: center; border-radius: 50%; object-fit: cover; color: var(--tr-avatar-ink); font: var(--tr-t-name); line-height: 1; }
 /* A bot's colour (botTone in shared/bots.ts), on its initial and on its swatch in the editor. */
 .bot-tone-0 { background: var(--tr-avatar-0); } .bot-tone-1 { background: var(--tr-avatar-1); } .bot-tone-2 { background: var(--tr-avatar-2); } .bot-tone-3 { background: var(--tr-avatar-3); }
 .bot-tone-4 { background: var(--tr-avatar-4); } .bot-tone-5 { background: var(--tr-avatar-5); } .bot-tone-6 { background: var(--tr-avatar-6); }
-.bot-routines .ui-row { align-items: flex-start; flex-wrap: wrap; }
-.bot-routines .ui-row-main > small { white-space: normal; overflow-wrap: anywhere; }
 .bot-editor { display: flex; flex-direction: column; gap: 12px; }
 .bot-avatar-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bot-color { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
@@ -32,13 +165,11 @@
 .bot-list-field { display: flex; flex-direction: column; gap: 8px; }
 .bot-skill, .bot-app { display: grid; gap: 6px; }
 .bot-app { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; align-items: center; }
-.bot-secret { margin-top: 16px; }
 .bot-secret-value { display: block; padding: 8px; overflow-wrap: anywhere; user-select: all; }
 .bot-run-summary { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
-/* What a bot learned (docs/bots.md, section 12): the list under its settings, and the note on its card. */
+/* What a bot learned (docs/bots.md, section 12): the list under its settings. */
 .bot-learned { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .bot-learned .ui-row { align-items: flex-start; flex-wrap: wrap; }
-.bot-learned-note p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
 /* The bot editor's pickers (BotPickers.tsx): skills and apps chosen from this computer's lists, beside writing one. */
 .bot-pick-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bot-pick { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -81,9 +212,6 @@
 .bot-send-saved code { overflow-wrap: anywhere; }
 .bot-send-label { flex-basis: 100%; font: var(--tr-t-small); color: var(--tr-fg-muted); }
 .bot-send-keep { align-self: flex-start; }
-/* A routine's name and trigger keep a readable width: its buttons wrap below them on a narrow card, and a note takes a line of its own. */
-.bot-routines .ui-row-main { flex: 1 1 180px; }
-.bot-routine-note { flex-basis: 100%; }
 /* Discord in a bot's settings (docs/bots.md, section 18): Connect Discord beside its words until Discord is connected. */
 .bot-discord-off { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
 /* The side sheet (BotSheet in BotsPanel.tsx): a bot's settings, a routine, its runs and New bot open over the page at its
@@ -132,7 +260,6 @@
 .bot-how { margin: 0; padding-left: 16px; display: grid; gap: 4px; max-width: 72ch; color: var(--tr-fg-muted); font: var(--tr-t-small); }
 :is(.bots-panel, .bot-sheet) .confirm-step { flex-wrap: wrap; max-width: 100%; }
 :is(.bots-panel, .bot-sheet) .confirm-step-question { flex: 1 1 100%; white-space: normal; overflow: visible; }
-.bot-empty { margin-top: 16px; }
 /* The page's folds (How this works, For developers, a run's Answer) are at least 24 px tall to click, not a 16 px line of words. */
 :is(.bots-panel, .bot-sheet, .discord-card) :is(.ui-how, .bot-runs details) > summary { min-height: 24px; }
 .bot-runs details > summary { width: fit-content; }
