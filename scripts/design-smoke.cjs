@@ -253,7 +253,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       await ask({ action: 'bot-save', bot: bot('Quill', 'Writer', { kind: 'project', directory: other }, 'gemini', '#7c5cff') });
       const data = await ask({ action: 'bot-save', bot: bot('Solo', '', { kind: 'own' }, 'claude', '#2bb673') });
       const scout = data.bots.find((item) => item.name === 'Scout');
-      for (const [name, cron] of [['Morning briefing', '0 7 * * 1-5'], ['Watch for failing checks', '0 9 * * *']]) await ask({ action: 'bot-routine-save', botId: scout.id, routine: { name, instruction: 'Look and report.', trigger: { kind: 'schedule', cron, timezone: 'UTC' }, target: 'chat', paused: false } });
+      for (const [name, cron] of [['Morning briefing', '0 7 * * 1-5'], ['Watch for failing checks', '0 9 * * *']]) await ask({ action: 'bot-routine-save', botId: scout.id, routine: { name, instruction: 'Look and report.', trigger: { kind: 'schedule', cron, timezone: 'America/Los_Angeles' }, target: 'chat', paused: false } });
       return (await ask({ action: 'bot-list' })).bots.map((item) => ({ id: item.id, name: item.name }));
     }, [process.cwd(), otherFolder]);
     assert.deepEqual(bots.map((item) => item.name), ['Scout', 'Vera', 'Quill', 'Solo']);
@@ -263,14 +263,25 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // Teams by name, the bots with a folder of their own last; the two spellings of this project's folder are one team.
     const thisTeam = path.basename(process.cwd());
     assert.deepEqual(await page.locator('.bot-rail-team .bot-rail-name').allTextContents(), [thisTeam, 'Other-Project'].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).concat('Not in a project'));
-    await page.locator('.bot-rail-team').filter({ hasText: thisTeam }).click();
-    assert.deepEqual(await page.locator('.bot-member').evaluateAll((list) => list.map((item) => item.getAttribute('aria-label'))), ['Team overview, 2 bots', 'Scout, Team lead, Ready', 'Vera, Reviewer with a long title that must shorten in the roster, Ready']);
-    for (const [width, height, scale] of [[1440, 960, 100], [1100, 800, 100], [900, 700, 100], [1100, 800, 125], [1280, 720, 125], [900, 700, 150], [1440, 960, 60]]) {
+    // Chosen by what each is, never by words that another team's or bot's name could hold: the team by its key, a roster row by its bot.
+    const thisKey = await page.evaluate((name) => [...document.querySelectorAll('.bot-rail-team')].find((team) => team.querySelector('.bot-rail-name').textContent === name)?.dataset.team, thisTeam); assert.ok(thisKey, 'this project has a team in the rail');
+    const railTeam = page.locator(`.bot-rail-team[data-team=${JSON.stringify(thisKey)}]`); const scoutId = bots.find((item) => item.name === 'Scout').id; const veraId = bots.find((item) => item.name === 'Vera').id;
+    const row = (id) => page.locator(`.bot-member[data-member="${id}"]`);
+    /** Presses a roster row and waits until the page shows it: its row marked, and the middle named for it. */
+    const show = async (id, name) => { await row(id).click(); await page.waitForFunction(([wanted, label]) => document.querySelector('.bot-member[aria-current="true"]')?.dataset.member === wanted && document.querySelector('.bot-main')?.getAttribute('aria-label') === label && !document.querySelector('.bot-teams.panel-open'), [id, name]); };
+    /** The window at a size and scale, once the page has taken it: the page's width is the window's over the scale. */
+    const sized = async (width, height, scale) => {
       await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
       await page.evaluate((value) => { document.documentElement.style.zoom = String(value / 100); document.documentElement.style.setProperty('--display-scale', String(value / 100)); }, scale);
-      await page.waitForTimeout(350);
-      for (const member of ['Team overview', 'Scout']) {
-        await page.locator('.bot-member').filter({ hasText: member }).first().click(); await page.waitForTimeout(150);
+      const [inner] = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getContentSize());
+      await page.waitForFunction(([wide, zoom]) => Math.abs(innerWidth - wide) <= 1 && Math.abs(document.querySelector('.bots-panel').clientWidth - wide / zoom) <= 2, [inner, scale / 100]);
+    };
+    await railTeam.click(); await page.waitForFunction((key) => document.querySelector('.bot-rail-team[aria-current="true"]')?.dataset.team === key, thisKey);
+    assert.deepEqual(await page.locator('.bot-member').evaluateAll((list) => list.map((item) => item.getAttribute('aria-label'))), ['Team overview, 2 bots', 'Scout, Team lead, Ready', 'Vera, Reviewer with a long title that must shorten in the roster, Ready']);
+    for (const [width, height, scale] of [[1440, 960, 100], [1100, 800, 100], [900, 700, 100], [1100, 800, 125], [1280, 720, 125], [900, 700, 150], [1440, 960, 60]]) {
+      await sized(width, height, scale);
+      for (const [id, member] of [['team', 'Team overview'], [scoutId, 'Scout']]) {
+        await show(id, member);
         const at = `${member} at ${width}px / ${scale}%`;
         const drawn = await page.evaluate(() => {
           const box = (node) => { const { left, right, top, bottom, width, height } = node.getBoundingClientRect(); return { left, right, top, bottom, width, height }; };
@@ -284,7 +295,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
           return { css: document.querySelector('.bots-panel').clientWidth, bodyOverflow: document.body.scrollWidth > document.body.clientWidth + 1 /* both in the page's own pixels: innerWidth is not, under a zoom below 100% */, widths: { scroll: document.body.scrollWidth, client: document.body.clientWidth }, edge, parts, past, sideways, statusTop: document.querySelector('.app-statusbar').getBoundingClientRect().top,
             desk: { display: style('.bot-desk').display, position: style('.bot-desk').position }, details: Boolean(document.querySelector('[data-bot-details]')?.checkVisibility()), who: style('.bot-member-who').display, short: style('.bot-member-short').display,
             tabs: document.querySelector('.bot-tabs') ? style('.bot-tabs').display : null, tabRows: new Set([...document.querySelectorAll('.bot-tabs [role="tab"]')].filter(visible).map((tab) => Math.round(tab.getBoundingClientRect().top))).size,
-            current: [...document.querySelectorAll('.bot-member[aria-current="true"]')].map((item) => item.querySelector('.bot-member-short').textContent), inline: Boolean(document.querySelector('.bot-team-inline')?.checkVisibility()), zoom: style('.bot-teams').zoom, stacked: style('.bot-teams').gridTemplateColumns.split(' ').length === 1 };
+            current: [...document.querySelectorAll('.bot-member[aria-current="true"]')].map((item) => item.querySelector('.bot-member-short').textContent), stateWords: [...document.querySelectorAll('.bot-member-state')].filter(visible).map((item) => item.textContent), inline: Boolean(document.querySelector('.bot-team-inline')?.checkVisibility()), zoom: style('.bot-teams').zoom, stacked: style('.bot-teams').gridTemplateColumns.split(' ').length === 1 };
         });
         assert.deepEqual(drawn.current, [member === 'Scout' ? 'Scout' : 'Team'], `one row of the roster is marked as the one shown: ${at}`);
         assert.equal(drawn.bodyOverflow, false, `the Bots page overflows the window: ${at}: ${JSON.stringify(drawn.widths)}`);
@@ -297,6 +308,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
         assert.equal(drawn.details, !wide && member !== 'Team overview', `Details shows only for a bot on a narrow page (${drawn.css} px): ${at}`);
         if (member === 'Team overview') assert.equal(drawn.inline, !wide, `a team's lists are in the page where the details are not beside it: ${at}`);
         assert.equal(drawn.who === 'none' && drawn.short !== 'none', drawn.css <= 760, `the roster keeps only pictures and names from 760 px (${drawn.css} px): ${at}`);
+        // With the sentence gone, each bot keeps one word of what it is doing under its name: the dot's colour is never the only sign.
+        assert.deepEqual(drawn.stateWords, drawn.css <= 760 ? ['Ready', 'Ready'] : [], `a narrow roster says each bot's state in a word (${drawn.css} px): ${at}`);
         assert.equal(drawn.stacked, drawn.css <= 600, `the teams and the roster are bars from 600 px (${drawn.css} px): ${at}`);
         assert.equal(Number(drawn.zoom) > 1, drawn.css >= 2200, `the page is drawn larger from 2200 px (${drawn.css} px, zoom ${drawn.zoom}): ${at}`);
         if (member === 'Scout' && wide) assert.ok(drawn.tabs === 'none' || drawn.tabRows === 1, `the details' tabs keep one row: ${at}`);
@@ -305,6 +318,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
           const details = page.locator('[data-bot-details]'); await details.focus(); await page.keyboard.press('Enter');
           await page.waitForFunction(() => document.activeElement?.matches('.bot-desk [data-bot-fallback]'));
           const over = await page.evaluate(() => { const desk = document.querySelector('.bot-desk').getBoundingClientRect(); const teams = document.querySelector('.bot-teams').getBoundingClientRect(); return { inside: desk.left >= teams.left - 1 && desk.right <= teams.right + 1 && desk.bottom <= teams.bottom + 1, position: getComputedStyle(document.querySelector('.bot-desk')).position, scrim: document.querySelector('.bot-scrim').checkVisibility(), expanded: document.querySelector('[data-bot-details]').getAttribute('aria-expanded'), rows: new Set([...document.querySelectorAll('.bot-tabs [role="tab"]')].filter((tab) => tab.checkVisibility()).map((tab) => Math.round(tab.getBoundingClientRect().top))).size }; });
+          // What the details cover is out of reach while they are open: Tab cannot go under the scrim or a full-width panel.
+          assert.deepEqual(await page.evaluate(() => ['.bot-rail', '.bot-roster', '.bot-main', '.bot-desk'].map((selector) => document.querySelector(selector).inert)), [true, true, true, false], `what the details cover is inert: ${at}`);
           // Over a page of 560 to 600 px the panel is the page's whole width, wide enough for its two columns: it has no tabs then.
           const tabbed = await page.locator('.bot-tabs').isVisible();
           assert.deepEqual(over, { inside: true, position: 'absolute', scrim: true, expanded: 'true', rows: tabbed ? 1 : 0 }, `the details over the page: ${at}`);
@@ -316,14 +331,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
           await page.keyboard.press('Home'); await page.waitForFunction(() => document.activeElement?.id === 'bot-tab-about');
           }
           await shoot(`details-${width}-${scale}`); await page.keyboard.press('Escape');
-          await page.waitForFunction(() => document.activeElement?.matches('[data-bot-details]') && getComputedStyle(document.querySelector('.bot-desk')).display === 'none');
+          await page.waitForFunction(() => document.activeElement?.matches('[data-bot-details]') && getComputedStyle(document.querySelector('.bot-desk')).display === 'none' && !document.querySelector('.bot-teams [inert]'));
         }
         await shoot(`${member === 'Scout' ? 'bot' : 'team'}-${width}-${scale}`);
       }
     }
     // An action keeps the keyboard's place: a routine's switch stays focused after it saves, and Pause keeps focus as it becomes Resume.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
-    await page.evaluate(() => { document.documentElement.style.zoom = '1'; document.documentElement.style.setProperty('--display-scale', '1'); }); await page.waitForTimeout(350);
+    await sized(1440, 960, 100);
     await page.getByRole('tab', { name: 'Routines', exact: true }).click();
     const routineSwitch = page.getByRole('switch', { name: 'Morning briefing, runs without being asked', exact: true }); await routineSwitch.focus(); await page.keyboard.press('Space');
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'switch' && document.activeElement.getAttribute('aria-checked') === 'false' && document.activeElement.getAttribute('aria-busy') !== 'true');
@@ -334,24 +348,29 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.evaluate(() => document.activeElement?.blur());
     // A lesson that waits (one run's item, two lines; written as the host keeps it, since no agent runs here): its team's count in
     // the rail, the bot's words in the roster, the card under Needs you with both lines, and Dismiss, after which focus is not lost.
-    const vera = bots.find((item) => item.name === 'Vera').id; const uuid = () => require('node:crypto').randomUUID();
+    const vera = veraId; const uuid = () => require('node:crypto').randomUUID();
     await require('node:fs/promises').mkdir(path.join(root, 'storage', 'bots', 'learning'), { recursive: true });
     await require('node:fs/promises').writeFile(path.join(root, 'storage', 'bots', 'learning', `${vera}.json`), JSON.stringify({ on: true, entries: [], dismissed: [], outcomes: [],
       proposals: [{ id: uuid(), at: '2026-12-14T10:00:00.000Z', routineId: uuid(), routine: 'Review new pull requests', run: { id: uuid(), at: '2026-12-14T09:58:00.000Z' }, lessons: ['Name the pull request that started a failed check.', 'A skipped nightly run is not a failure.'], hash: 'design-smoke' }] }));
     // The page reads the bots as it opens: left and opened again, it shows the lesson.
     await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor(); await page.keyboard.press('g'); await page.keyboard.press('b'); await page.locator('.bot-teams').waitFor();
-    const railTeam = page.locator('.bot-rail-team').filter({ hasText: thisTeam }); await page.waitForFunction((name) => [...document.querySelectorAll('.bot-rail-team')].find((team) => team.textContent.includes(name))?.getAttribute('aria-label')?.endsWith('2 bots, 1 lesson waiting for approval'), thisTeam);
+    await page.waitForFunction((key) => [...document.querySelectorAll('.bot-rail-team')].find((team) => team.dataset.team === key)?.getAttribute('aria-label')?.endsWith('2 bots, 1 lesson waiting for approval'), thisKey);
     assert.equal(await railTeam.locator('.ui-count').textContent(), '1');
-    await page.locator('.bot-member').filter({ hasText: 'Team overview' }).click();
-    assert.equal(await page.locator('.bot-member').filter({ hasText: 'Vera' }).getAttribute('aria-label'), 'Vera, Reviewer with a long title that must shorten in the roster, Wants to keep a lesson');
+    await show('team', 'Team overview');
+    assert.equal(await row(veraId).getAttribute('aria-label'), 'Vera, Reviewer with a long title that must shorten in the roster, Wants to keep a lesson');
     const card = page.locator('.bot-desk .bot-ask'); await card.waitFor();
     assert.deepEqual([await card.locator('strong').textContent(), ...await card.locator('li').allTextContents()], ['Vera wants to keep these 2 lessons', 'Name the pull request that started a failed check.', 'A skipped nightly run is not a failure.']);
     await shoot('needs-you'); await card.getByRole('button', { name: 'Dismiss these 2 lessons from Review new pull requests', exact: true }).focus(); await page.keyboard.press('Enter');
     await card.waitFor({ state: 'detached' }); await page.waitForFunction(() => document.activeElement?.matches('.bot-desk [data-bot-fallback]'));
     assert.equal(await railTeam.locator('.ui-count').count(), 0);
     // All settings opens the bot's settings sheet as before, and New bot still opens the wizard.
-    await page.locator('.bot-member').filter({ hasText: 'Scout' }).click(); await page.getByRole('tab', { name: 'About', exact: true }).click(); await page.getByRole('button', { name: 'All settings', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Settings · Scout', exact: true }).waitFor(); await page.keyboard.press('Escape');
+    await show(scoutId, 'Scout'); await page.getByRole('tab', { name: 'About', exact: true }).click(); await page.getByRole('button', { name: 'All settings', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Settings · Scout', exact: true }).waitFor(); await page.keyboard.press('Escape'); await page.locator('dialog.bot-sheet').waitFor({ state: 'detached' });
+    // The bot shown, saved into another folder, is followed into its new team: it stays on the page, and its heading takes focus.
+    await page.getByRole('button', { name: 'All settings', exact: true }).click(); const settings = page.getByRole('dialog', { name: 'Settings · Scout', exact: true });
+    await settings.getByLabel('Bot project folder', { exact: true }).fill(otherFolder); await settings.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction((id) => document.querySelector('.bot-rail-team[aria-current="true"] .bot-rail-name')?.textContent === 'Other-Project' && document.querySelector('.bot-member[aria-current="true"]')?.dataset.member === id && document.activeElement?.matches('.bot-main [data-bot-fallback]'), scoutId);
+    assert.deepEqual(await page.locator('.bot-member .bot-member-short').allTextContents(), ['Team', 'Scout', 'Quill']); // in their saved order
     await page.getByRole('button', { name: 'New bot', exact: true }).click(); await page.locator('dialog.bot-sheet[open]').waitFor(); await page.keyboard.press('Escape'); await page.locator('dialog.bot-sheet').waitFor({ state: 'detached' });
     await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor();
     console.log('PASS: four-channel workbench, responsive canvas, 125% zoom, visible status bar, explorer toggle, G-letter view shortcuts, AI coaching and Verification in the Activity menu, eight channels in the narrowest windows, and the teams of the Bots page at seven sizes.');
