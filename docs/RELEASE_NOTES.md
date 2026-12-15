@@ -4,6 +4,7 @@
 
 - **Passwords in addresses stay hidden.** A tool server started with an address that holds a user and password, such as `postgresql://user:password@host/db`, showed them in full on the Tools page. Trace now shows `postgresql://[redacted]@host/db`, wherever the address appears. The value after short key options (`--key`, `--pat`, `--pwd`) is hidden too.
 - **Closing a channel deletes its Undo copies.** Undo last turn keeps copies of your files inside the project's Git repository, up to 40 per channel. They used to stay there for good after the channel was closed. Closing a channel now deletes them. Stopping or restarting a channel keeps them, and your own commits and branches are never touched.
+- **Each Claude account once on Usage.** Plan limits showed "Claude · Personal" twice when Claude Code's own sign-in and your Personal account were the same login. It now shows each login once, as the status bar already did.
 
 1.75.0 fixes what a full audit of Trace's code found: about 130 bugs, security gaps, leftovers and out-of-date help pages, each one checked twice before it was fixed.
 
