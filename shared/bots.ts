@@ -71,6 +71,8 @@ export interface BotRun {
 }
 /** A bot as the Bots page and the phone see it: the next run and the state, never a webhook's secret. */
 export interface BotView extends Bot { memoryKey: string; /** The folder its chat and runs work in. */ directory: string; nextAt: string | null; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; lastRun: BotRun | null; routineNext: Record<string, string | null>;
+  /** The routine it is running now, for the Bots page's roster ("Working on Morning check"); none while it runs nothing, or a routine since deleted. */
+  doing?: { routineId: string; routine: string };
   /** Whether it learns from its runs, lessons waiting for the person, and skills offered (docs/bots.md, section 12). */
   learning?: import('./bot-learning').BotLearningSummary;
   /** Each routine's "Tell me" choice, from bots-extra.json (docs/bots.md, section 14). */

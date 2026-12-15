@@ -8,8 +8,10 @@ export const isDefaultTitle = (engine: ChannelEngine, title: string) => title ==
 
 export const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolean).at(-1) || directory;
 
-/** Whether two folder paths name the same folder: separators, a trailing separator and (as on Windows and macOS) case aside. */
-export const sameFolder = (a: string, b: string) => { const plain = (path: string) => path.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase(); return plain(a) === plain(b); };
+/** A folder path as it is compared: separators, a trailing separator and (as on Windows and macOS) case aside. Two paths with one key name one folder. */
+export const folderKey = (path: string) => path.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
+/** Whether two folder paths name the same folder (`folderKey`). */
+export const sameFolder = (a: string, b: string) => folderKey(a) === folderKey(b);
 
 /**
  * What a channel is called: the name the person gave it, or, while it still has its engine's default name, that name
