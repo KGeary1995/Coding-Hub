@@ -9,7 +9,7 @@ import type { IPty, IPtyForkOptions } from 'node-pty';
 import type { AgentConfig, ChannelConfig, CLIEngineConfig, CustomChannelConfig, PermissionLevel, SeatEngine } from '../../../shared/types';
 import type { AgentDefinition } from '../../../shared/agent-definition';
 import { CustomStatusReader, type CustomStatusChange } from '../agents/status';
-import { isAgentConfig, isBuiltInAgent, isChatEngineConfig, isChatRun, submitDelay, typedRequest } from '../../../shared/types';
+import { isAgentConfig, isBuiltInAgent, isChatRun, submitDelay, typedRequest } from '../../../shared/types';
 import { inputPieces } from '../../../shared/input-pieces';
 import type { AgentRunningSession, BuiltInRunningSession, RunningSession, RunReference, SessionEvent, EngineInfo } from '../../../shared/ipc';
 import { isPersonInput } from '../../../shared/terminal-input';
@@ -499,8 +499,6 @@ export class PtyManager {
   usesProfile(id: string): boolean { return [...this.runs.values()].some((run) => run.session.accountProfileId === id) || [...this.pending.values()].some((run) => run.profileId === id); }
 
   get hasSessions(): boolean { return this.active().length > 0 || this.pending.size > 0; }
-  /** Runs an update would stop: all but those in the background runner, which an update leaves running. */
-  get hasLocalSessions(): boolean { return [...this.runs.values()].some((run) => !this.keeps(run)) || this.pending.size > 0; }
   /**
    * Whether quitting leaves a run going in the background runner: a held run, except a chat at a Round Table, which stops
    * as a chat Trace runs itself does (its table's state between seats is not kept, so it opens again from its saved table).
@@ -1044,6 +1042,9 @@ export class PtyManager {
       this.capSend(run, request.text);
       run.turnOpen = true; run.stopped = false; run.chat.send(request.text, request.images);
       this.said(owner, request, request.text, request.images, remote);
+      // Remembered for a Round Table opened later: its newcomers get the latest messages, the person's too (a table's own
+      // messages are remembered by the table, so not from `said`).
+      try { this.tables.observe({ sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: request.text, images: request.images.length } }); } catch { this.dependencies.onEventError?.(); }
     }
     else if (request.action === 'compact') {
       if (!run.chat.compact) throw new HubError('COMPACT_UNAVAILABLE', 'This agent cannot compact its conversation from Trace.');

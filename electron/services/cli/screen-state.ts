@@ -72,7 +72,7 @@ export function screenState(engine: string, lines: string[], title: string): { s
  * resize or a switch between the normal and alternate screen forgets the form (forget).
  */
 export class ScreenWatch {
-  private last: ScreenState = 'unknown'; private pending: ScreenState = 'unknown'; private seen = 0; private stable: ScreenState = 'unknown';
+  private pending: ScreenState = 'unknown'; private seen = 0; private stable: ScreenState = 'unknown';
   /** Readings of a form in a row, and whether the screen has shown the current one (twice in a row). */
   private forms = 0; private shown = false;
   push(reading: { state: ScreenState }): 'blocked' | 'resolved' | 'working' | 'settled' | 'closed' | null {
@@ -80,7 +80,7 @@ export class ScreenWatch {
     this.forms = reading.state === 'blocked' ? this.forms + 1 : 0; if (this.forms >= 2) this.shown = true;
     if (this.seen < 2 || reading.state === this.stable) return null;
     // Kept through unknown readings (a wrapped form): only working or the idle box ends it.
-    const before = this.stable; const shown = this.shown; this.stable = reading.state; this.last = before;
+    const before = this.stable; const shown = this.shown; this.stable = reading.state;
     if (reading.state === 'blocked') return 'blocked';
     if (reading.state === 'working') { this.shown = false; return before === 'blocked' ? 'resolved' : 'working'; }
     if (before === 'working') return 'settled';
@@ -94,6 +94,4 @@ export class ScreenWatch {
    * form now, this is another question than the form it showed before, which closes nothing (only one it read does).
    */
   asked() { this.stable = 'blocked'; this.pending = 'blocked'; this.seen = 2; if (!this.forms) this.shown = false; }
-  get state() { return this.stable; }
-  get previous() { return this.last; }
 }

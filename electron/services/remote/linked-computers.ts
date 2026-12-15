@@ -354,12 +354,6 @@ export class LinkedComputers implements RemoteRelay {
     try { await this.request(link, 'api/paste-image', { method: 'POST', body: JSON.stringify({ sessionId, runId, image }), signal: AbortSignal.timeout(60000) }); }
     catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to paste images there from here.`); throw error; }
   }
-  /** Has the AI review the prompt a channel there was coached on (that computer's Claude Code or Codex does it). */
-  async coachReview(id: string, tip: string) {
-    const link = this.linked(id);
-    try { await this.request(link, 'api/coaching-review', { method: 'POST', body: JSON.stringify({ id: tip }), signal: AbortSignal.timeout(150000) }); }
-    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to ask about its prompts from here.`); throw error; }
-  }
   /** Restart and install the latest version there. A Trace before 1.15 there answers 404. */
   async update(id: string): Promise<{ message: string }> {
     const link = this.linked(id);

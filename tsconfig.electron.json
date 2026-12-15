@@ -11,5 +11,5 @@
     "types": ["node"]
   },
   "include": ["electron", "shared"],
-  "exclude": ["**/*.test.ts"]
+  "exclude": ["**/*.test.ts", "**/*.fixture.ts", "electron/services/chat/fixtures/**"]
 }

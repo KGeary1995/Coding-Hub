@@ -101,7 +101,7 @@ export class RulesService {
     catch { throw new HubError('RULES_DIRECTORY', 'A selected rules project is missing or inaccessible. Remove it from the selection or restore its folder.'); }
   }
   read(directories: string[]): SharedRules {
-    const { source, state } = this.state(); const seen = new Set<string>();
+    const { state } = this.state(); const seen = new Set<string>();
     const targets = [...new Set(directories)].map((input) => {
       try {
       const directory = this.directory(input);

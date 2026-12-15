@@ -31,6 +31,13 @@ const KIND_LABEL: Record<TableKind, string> = { discussion: 'Discussion: agents 
 export function firstField(dialog: Pick<ParentNode, 'querySelector'> | null) { return dialog?.querySelector<HTMLElement>('.table-setup-body :is(select, input, textarea):not(:disabled)') ?? null; }
 
 /**
+ * A click on the backdrop (the dialog itself) closes the panel only when the press began there too. A text selection
+ * dragged out of a field ends in a click on the dialog (the nearest element holding both ends), which closed the panel
+ * and lost every seat typed in.
+ */
+export const closesOnBackdrop = (pressedOutside: boolean, click: { target: unknown; currentTarget: unknown }) => pressedOutside && click.target === click.currentTarget;
+
+/**
  * A folded section the person opens and closes: `initial` decides only as it first shows, and `force` opens it. Its open
  * state was worked out from what it held, so clearing a name or instructions typed in it folded it with the focus inside.
  */
@@ -97,7 +104,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
     return draftFromPreset(pickPreset(presets, mode.type === 'new' ? mode.table ?? 'discussion' : 'discussion'), fixed);
   });
   const [error, setError] = useState(''); const [note, setNote] = useState(''); const [busy, setBusy] = useState(false); const [deleting, setDeleting] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null); const pressedOutside = useRef(false);
   // The lead's own folder when it has one (an independent repository), running or not (before, an idle lead's was ignored).
   const directory = lead ? channelDirectory(lead, rootDirectory) : rootDirectory;
   const claudeIds = useHubStore((state) => state.catalog.claudeModels); const claudeSeatModels = useMemo<NamedModel[]>(() => claudeIds.map((id) => ({ id, name: modelLabel(id) })), [claudeIds]);
@@ -140,7 +147,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const keep = async (work: () => Promise<string | null>, done: string, after?: () => void) => { setError(''); setNote(''); setBusy(true); const failure = await work(); setBusy(false); if (failure) setError(failure); else { setNote(done); after?.(); } };
   const kindOf = (value: string) => value as TableKind;
 
-  return <dialog ref={dialog} className="table-setup" aria-labelledby={`${id}-title`} onClose={onClose} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+  return <dialog ref={dialog} className="table-setup" aria-labelledby={`${id}-title`} onClose={onClose} onMouseDown={(event) => { pressedOutside.current = event.target === event.currentTarget; }} onClick={(event) => { if (closesOnBackdrop(pressedOutside.current, event)) onClose(); }}>
     <form onSubmit={(event) => { event.preventDefault(); void submit(); }} onKeyDown={(event) => { /* Enter in a field must not start up to eight agents: Start is its button. */ if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') event.preventDefault(); }}>
       {/* Not landmarks (role none): a dialog's header and footer inside its form read as the page's banner and contentinfo. */}
       <header role="none"><h2 id={`${id}-title`}>{mode.type === 'new' ? 'New Round Table' : mode.type === 'chat' ? 'Round Table on this chat' : 'Seats at this Round Table'}</h2><button type="button" className="icon-button" aria-label="Close" onClick={onClose}><X size={14} /></button></header>
@@ -197,7 +204,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
             <button type="button" className="button secondary small" disabled={busy} onClick={() => { const next = crypto.randomUUID(); void keep(() => saveAsPreset(draft, next, { savePreset, deletePreset }), 'Saved as one of your tables.', () => setDraft((current) => { const saved = { ...current, presetId: next }; setChosen(saved); return saved; })); }}>Save as preset</button>
             {own && <button type="button" className="button secondary small" disabled={busy} onClick={() => void keep(() => updatePreset(draft, { savePreset, deletePreset }), 'Your table is updated.')}>Update preset</button>}
             {own && !deleting && <button type="button" className="button secondary small" disabled={busy} onClick={() => setDeleting(true)}>Delete preset</button>}
-            {own && deleting && <ConfirmStep question="Delete this table?" action="Delete preset" busy={busy} onCancel={() => setDeleting(false)} onConfirm={() => { setDeleting(false); void keep(() => removePreset(draft.presetId, { savePreset, deletePreset }), 'Deleted. Tables already open keep their seats.', () => setDraft((current) => ({ ...current, presetId: pickPreset(presets, current.kind, null).id }))); }} />}
+            {own && deleting && <ConfirmStep question="Delete this table?" action="Delete preset" busy={busy} onCancel={() => setDeleting(false)} onConfirm={() => { setDeleting(false); void keep(() => removePreset(draft.presetId, { savePreset, deletePreset }), 'Deleted. Tables already open keep their seats.', () => setDraft((current) => { /* `chosen` follows, in its preset only: seats nobody changed are not asked about at the next Table or Kind, and changed ones still are. */ const presetId = pickPreset(presets, current.kind, null).id; setChosen((was) => ({ ...was, presetId })); return { ...current, presetId }; })); }} />}
           </div>
         </div></Fold>
       </div>

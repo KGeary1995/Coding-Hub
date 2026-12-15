@@ -1,5 +1,18 @@
 ## What's new
 
+1.75.0 fixes what a full audit of Trace's code found: about 130 bugs, security gaps, leftovers and out-of-date help pages, each one checked twice before it was fixed.
+
+- **Discord bots answer every message.** A message sent from Discord to a bot whose chat was already open never got its answer posted back; only the first one did. Sending **stop** now also stops a message still on its way, a permission problem has a **Try again** button, and a Discord channel you deleted is not made again.
+- **Updates from another computer.** Pressing Update for a linked computer that was already up to date left that computer unable to update until Trace was restarted. It no longer does.
+- **Closing and quitting.** With "Keep running when the window is closed" off, closing the window on Windows now quits Trace properly, so your channels start again next time. Quitting twice no longer cuts a save short, and choosing Keep Trace open leaves Trace fully usable.
+- **Phone.** Auto permissions can be chosen from the phone. A Round Table with five or more seats no longer keeps reconnecting. Tabs opened from an alert are no longer stuck as watch-only, panels close when you leave a channel, the microphone works again after a failed start, and a Mac with Screen Sharing off says so.
+- **Safer.** Text one agent sends into another's terminal can no longer break out and be typed as keys. A custom agent's confirmation shows every argument it can run. The Tools page hides keys written inside a server's arguments. A secret address Trace gives Codex and custom agents is no longer visible to other accounts on the same computer.
+- **Chat and Round Tables.** Numbered steps keep counting (1, 2, 3) across blank lines and code blocks, and file patterns like `src/**/*.ts` show as written. Agents joining a Round Table see your recent messages. The setup panel no longer closes while you select text. Alerts name the right agent.
+- **Channels.** A running channel can be renamed and given budget alerts without stopping it. Start in order no longer gives up on a channel that is already running. A terminal kept running in the background shows as running again in Session history.
+- **Agents.** Settings → Agents no longer says an installed agent is "Not installed" when it was only slow to answer. A custom agent that asks for you stays at Needs you until you answer. Tests and lists for a custom agent can no longer hang.
+- **Bots, memory and tools.** Shared memory shows and saves to the project you chose. Bot settings keep skills you were still writing, number fields accept a retyped value, and lesson notes carry your local date. An event hook that cannot start says so instead of switching every hook off. Ship no longer shows the previous repository after a quick switch.
+- **Tidier.** Unused code, styles and settings were removed, and the help pages and README now match what Trace does today.
+
 1.74.1 names Trace in the Mac's menu bar.
 
 - **About Trace, Hide Trace, Quit Trace.** On a Mac, Trace's menu in the menu bar said "About ai-coding-hub" and "Hide ai-coding-hub", the name of its code package. It now says Trace. Your settings stay where they are.

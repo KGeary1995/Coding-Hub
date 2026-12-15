@@ -66,10 +66,10 @@ function MemoryProjectControl({ config, directory, onChange }: { config: ChatEng
 }
 
 /** A custom agent's channel has its own settings (docs/custom-agents.md); the built-in CLIs have theirs below. */
-export function EngineControls({ id, config, directory = null, onChange }: { id: string; config: AgentConfig; directory?: string | null; onChange: (config: AgentConfig) => void }) {
-  return config.engine === 'custom' ? <CustomAgentControls config={config} directory={directory} onChange={onChange} /> : <BuiltInControls id={id} config={config} directory={directory} onChange={onChange} />;
+export function EngineControls({ config, directory = null, onChange }: { config: AgentConfig; directory?: string | null; onChange: (config: AgentConfig) => void }) {
+  return config.engine === 'custom' ? <CustomAgentControls config={config} directory={directory} onChange={onChange} /> : <BuiltInControls config={config} directory={directory} onChange={onChange} />;
 }
-function BuiltInControls({ id, config, directory, onChange }: { id: string; config: CLIEngineConfig; directory: string | null; onChange: (config: CLIEngineConfig) => void }) {
+function BuiltInControls({ config, directory, onChange }: { config: CLIEngineConfig; directory: string | null; onChange: (config: CLIEngineConfig) => void }) {
   const { profiles, error } = useAccountStore(useShallow((s) => ({ profiles: s.profiles, error: s.error })));
   useEffect(() => { void refreshClaudeProfiles(); }, []);
   const permissions = permissionLevel(config);
@@ -84,7 +84,7 @@ function BuiltInControls({ id, config, directory, onChange }: { id: string; conf
         </select>
         <small className="ui-hint">{permissionHelp(config.engine, permissions, config.chat === true)} {config.chat ? 'A running chat can also change this from its message box.' : 'Applies when the channel starts.'}</small>
       </label>
-      {config.engine === 'gemini' ? <GeminiModelPicker id={id} config={config} onChange={onChange} /> : <MemoryProjectControl config={config} directory={directory} onChange={onChange} />}
+      {config.engine === 'gemini' ? <GeminiModelPicker config={config} onChange={onChange} /> : <MemoryProjectControl config={config} directory={directory} onChange={onChange} />}
       {config.engine === 'claude' && <ClaudeModelControl config={config} onChange={onChange} />}
       {config.engine === 'claude' ? <>
         <label className="model-control ui-field">Claude account profile
@@ -100,7 +100,7 @@ function BuiltInControls({ id, config, directory, onChange }: { id: string; conf
         <label className="ui-field">thinking.budget_tokens<input type="number" min="0" max={MAX_TOKEN_SETTING} step="1" placeholder="CLI default" value={config.thinking.budget_tokens ?? ''} onChange={(event) => onChange({ ...config, thinking: { budget_tokens: tokenValue(event.target.value) } })} /></label>
         <label className="ui-field">Max output tokens<input type="number" min="0" max={MAX_TOKEN_SETTING} step="1" placeholder="CLI default" value={config.tokenLimits.maxOutputTokens ?? ''} onChange={(event) => onChange({ ...config, tokenLimits: { ...config.tokenLimits, maxOutputTokens: limitValue(event.target.value) } })} /></label>
         <label className="ui-field">Session token limit<input type="number" min="0" max={MAX_TOKEN_SETTING} step="1" placeholder="Unset" value={config.tokenLimits.maxSessionTokens ?? ''} onChange={(event) => onChange({ ...config, tokenLimits: { ...config.tokenLimits, maxSessionTokens: limitValue(event.target.value) } })} /></label>
-      </> : config.engine === 'codex' ? <CodexModelPicker id={id} config={config} directory={directory} onChange={onChange} /> : null}
+      </> : config.engine === 'codex' ? <CodexModelPicker config={config} directory={directory} onChange={onChange} /> : null}
       <p className="control-note">{config.engine === 'gemini' ? 'Gemini channels can take tasks (Trace reads TASK COMPLETE from their screen), share this folder’s project memory with Claude Code and Codex, and get the channel and task tools (through Trace’s plugin for Gemini), the automatic checks, Undo last turn and safe actions. Their tokens count in today’s total, on the Usage screen and, from the conversation each channel writes to, on its tile, and Gemini can sit at a Round Table as a seat that reviews or plans.' : <>Blank values inherit local CLI settings. {config.engine === 'claude' ? 'Thinking budgets require an explicit manual-thinking model. Session limits stop the CLI after reported usage reaches the threshold; a response can exceed it. Usage must be available for enforcement.' : 'Reasoning overrides use model_reasoning_effort. The selected model determines which effort levels it accepts.'}</>}</p>
     </div>
   );

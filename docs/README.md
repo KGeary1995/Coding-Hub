@@ -15,7 +15,9 @@ Keep these accurate when you change the behaviour they describe.
 | [hermes.md](hermes.md) | Hermes Agent in Trace: why it is a custom agent with an engine's depth, its usage from its state.db, cost, plan limits, chats, @Hermes-<model>, permissions, and the parity table with Claude Code and Codex |
 | [bots.md](bots.md) | Bots: named bots with a permanent chat, routines on a schedule, GitHub events and signed webhooks, and how they keep running in the background runner (design and first build) |
 | [reference.md](reference.md) | What each feature does, from the user's side, plus local storage. The top sections are older release notes (v1.2–v1.7) |
-| [RELEASE_NOTES.md](RELEASE_NOTES.md) | Notes for the current or next release. The Release workflow publishes this file as the release description |
+| [RELEASE_NOTES.md](RELEASE_NOTES.md) | Every version's notes, newest first: add the next release's at the top. The Release workflow publishes the newest that fit, with the Install section, as the release description (`scripts/release-notes.cjs`) |
+| [custom-agents.md](custom-agents.md) | Custom agents: the design, with **as built** sections for 1.40.0 and 1.41.0 that say where the code differs from it |
+| [background-runner.md](background-runner.md) | The background runner: the reviewed plan, with what is built (terminal channels from 1.36.0; Claude Code and Codex chats behind a preference, section 10) |
 | [design/midnight/](design/midnight/README.md) | **Midnight**, the visual design specification: tokens, shared parts, the frame, the channel tile, pages, words and the rules for changing a screen. `src/tokens.css` and `src/ui.css` implement it |
 | [design/trace/DECISIONS.md](design/trace/DECISIONS.md) | Design decisions and deviations from October 2026 on, including why Midnight replaced Flight Deck Lite |
 
@@ -33,6 +35,9 @@ Snapshots from earlier versions. They are useful for the reasoning behind decisi
 | [audit-v1.7.1.md](audit-v1.7.1.md) | Code audit at 1.7.1 |
 | [models-stability-v1.7.2.md](models-stability-v1.7.2.md) | Codex model catalog and crash-recovery work in 1.7.2 |
 | [workflows-v1.6.md](workflows-v1.6.md), [workflows-v1.7.md](workflows-v1.7.md) | Workflow guides for 1.6 and 1.7 |
+| [plugins.md](plugins.md) | The design of Trace plugins as reviewed on 2026-11-24, before they were built (1.35.0). Its status line still says nothing is built; [architecture.md](architecture.md) names the code |
+| [plans/](plans/) | Plans written for the owner's review on 2026-11-25: `runner-chat-channels.md` (built; [background-runner.md](background-runner.md) section 10 describes the result), `admin-terminal.md` (closed, nothing to build), `admin-screen-service.md` and `several-projects.md` (drafts; each one's status line says what was built) |
+| [design/proposals-settings-2026-12/](design/proposals-settings-2026-12/index.html), [design/proposals-tools-2026-12/](design/proposals-tools-2026-12/index.html) | Mocks of the directions considered for Settings and for its Tools section in December 2026 |
 | [design/proposals-2026-12/](design/proposals-2026-12/index.html) | The three directions for the December 2026 refinement, as mocks with screenshots: C (Midnight refined) with A's level meters was chosen on 2026-12-06 |
 | [design/trace/README.md](design/trace/README.md), [design/trace/design/](design/trace/design/) | The October 2026 Trace design hand-off and its prototypes: fonts, colours and look replaced by Midnight |
 | [design/trace/CLAUDE_CODE_PROMPT.md](design/trace/CLAUDE_CODE_PROMPT.md) | The prompt used to implement the redesign |

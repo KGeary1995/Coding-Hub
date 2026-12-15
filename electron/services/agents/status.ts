@@ -1,10 +1,13 @@
 import { Terminal } from '@xterm/headless';
 import type { AgentDefinition } from '../../../shared/agent-definition';
+import { isPersonInput } from '../../../shared/terminal-input';
 import { measureLikeTheCLIs } from '../../../shared/terminal-width';
 import { cleanMessage, OscSequences } from '../cli/attention';
 
 /** How many of the screen's last lines with text a `waiting` pattern is tried on. */
 const RECENT_LINES = 6;
+/** Keys that only move the choice at a question (arrows, Tab, Shift+Tab): they do not answer it. */
+const MOVES = /\x1b\[[ABCDZ]|\x1bO[ABCD]|\t/g;
 export type CustomStatusChange = { kind: 'waiting'; message: string } | { kind: 'resolved' } | { kind: 'turn-ended' };
 
 /**
@@ -21,6 +24,8 @@ export class CustomStatusReader {
   private program: OscSequences | null;
   /** OSC 7501 said blocked: Needs you holds until it reports another state, whatever the screen shows. */
   private held = false;
+  /** A notification asked (its text is never drawn on the screen): Needs you holds until the person types, a later notification or the turn's end. */
+  private notified = false;
   private waiting: RegExp[]; private turnEnd: RegExp[]; private quietMs: number;
   /** Enter was pressed and that turn has not ended yet; `answered` is when, `output` says the agent printed since, and `typed` that an Enter started it. */
   private armed = false; private answered = 0; private output = false; private typed = false;
@@ -36,8 +41,12 @@ export class CustomStatusReader {
     this.quietMs = options.quietMs ?? (status?.quietSeconds ?? 0) * 1000;
   }
 
-  /** What the person typed in the channel: Enter starts a turn (and answers a question the agent asked). */
-  input(data: string) { if (/[\r\n]/.test(data)) { this.begin(); this.typed = true; } }
+  /**
+   * What the window's terminal sent: Enter starts a turn (and answers a question the agent asked). Only a key the person
+   * pressed that can answer lets a notification's question go: focus and mouse reports and the terminal's own replies
+   * arrive without the person, and an arrow or Tab only moves the choice (as PtyManager.writeRemote says).
+   */
+  input(data: string) { if (isPersonInput(data.replace(MOVES, ''))) this.notified = false; if (/[\r\n]/.test(data)) { this.begin(); this.typed = true; } }
   /** A turn starts: Enter in the channel, or a run started with its first request as arguments (`firstRequest`). */
   begin() { this.armed = true; this.answered = Date.now(); this.output = false; this.typed = false; this.wait(); }
   /**
@@ -53,8 +62,8 @@ export class CustomStatusReader {
       // OSC 9 is the text; OSC 777 is notify;title;body; OSC 99 (kitty) is metadata;payload. OSC 9;4 is a progress bar.
       if (code === '9' && /^4;/.test(body)) continue;
       const message = cleanMessage(code === '777' ? body.split(';').slice(1).join(' ') : code === '99' ? body.slice(body.indexOf(';') + 1) : body);
-      if (this.waiting.some((pattern) => pattern.test(message))) this.ask(message || 'Waiting for your answer');
-      else if (this.armed) this.ended();
+      if (this.waiting.some((pattern) => pattern.test(message))) { this.notified = true; this.ask(message || 'Waiting for your answer'); }
+      else { this.notified = false; if (this.armed) this.ended(); }
     }
     for (const body of this.program?.push(data) ?? []) this.programStatus(body);
     this.terminal.write(data);
@@ -86,7 +95,7 @@ export class CustomStatusReader {
     else if ((state === 'done' || state === 'error') && this.armed) this.ended();
   }
   private ask(message: string) { if (this.asking === message) return; this.asking = message; this.report({ kind: 'waiting', message }); }
-  private ended() { this.armed = false; this.output = false; clearTimeout(this.quiet); this.report({ kind: 'turn-ended' }); }
+  private ended() { this.notified = false; this.armed = false; this.output = false; clearTimeout(this.quiet); this.report({ kind: 'turn-ended' }); }
 
   private check() {
     if (this.disposed) return;
@@ -97,7 +106,7 @@ export class CustomStatusReader {
       // Only the bottom of the screen: a question answered earlier can still be visible higher up.
       const question = this.waiting.length ? lines.filter((line) => line.trim()).slice(-RECENT_LINES).find((line) => this.waiting.some((pattern) => pattern.test(line))) : undefined;
       if (question !== undefined) { this.ask(cleanMessage(question) || 'Waiting for your answer'); return; }
-      if (this.asking && !this.held) { this.asking = null; this.report({ kind: 'resolved' }); }
+      if (this.asking && !this.held && !this.notified) { this.asking = null; this.report({ kind: 'resolved' }); }
       if (!this.armed || !this.output || !this.turnEnd.length) return;
       // The prompt line as typed up to the cursor keeps its trailing space ("> "); the last line with text, without it.
       const cursor = buffer.getLine(buffer.viewportY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX) ?? '';

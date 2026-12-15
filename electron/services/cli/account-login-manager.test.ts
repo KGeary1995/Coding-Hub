@@ -22,6 +22,13 @@ function fixture(inspect = async (provider: AccountProvider) => discovery(provid
   return { manager, pty, spawn, events, openGuide };
 }
 describe('account setup independent of project sessions', () => {
+  it('refuses a sign-in for an engine whose CLI is updating, and never asks for GitHub', async () => {
+    const pty = new FakePty(); const spawn = vi.fn(() => pty as unknown as IPty); const asked: string[] = [];
+    const manager = new AccountLoginManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, inspect: async (provider) => discovery(provider), spawn, openGuide: async () => {}, refuseUpdating: (engine) => { asked.push(engine); if (engine === 'claude') throw Object.assign(new Error('Claude Code is updating.'), { code: 'ENGINE_UPDATING' }); } });
+    await expect(manager.execute(7, { action: 'login', provider: 'claude', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'ENGINE_UPDATING' });
+    expect(spawn).not.toHaveBeenCalled(); expect(manager.active).toBe(false);
+    await manager.execute(7, { action: 'login', provider: 'github', cols: 80, rows: 24 }); expect(spawn).toHaveBeenCalledTimes(1); expect(asked).toEqual(['claude']);
+  });
   it('starts only official login arguments, routes private input/output, and cancels without session storage', async () => {
     const { manager, pty, spawn, events } = fixture();
     const login = await manager.execute(7, { action: 'login', provider: 'claude', cols: 80, rows: 24 });

@@ -372,7 +372,8 @@ export class ClaudeStream implements ChatStream {
       // A Stop or an error ends the turn at once. Otherwise a result while a background subagent runs is held until a later
       // one, and a result of a turn Claude started itself (a subagent's notification) ends no turn of Trace's.
       if (!isError && !this.stopped) {
-        if (this.agents > 0) { this.held = true; return; }
+        // Not a turn Claude started itself with nothing owed or held: held, it would end as a `done` nobody is waiting for.
+        if (this.agents > 0 && !(notified && this.owed === 0 && !this.held)) { this.held = true; return; }
         if (notified && !this.held) {
           // It still wrote a reply, which the conversation shows as being written until it is told the reply ended:
           // dropped whole, "Claude Code is working" stayed on under a Round Table's "Your turn" (seen 2026-11-22, after

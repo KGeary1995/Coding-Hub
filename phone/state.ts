@@ -60,3 +60,8 @@ export function pruneAnswered(answered: Set<string>, channels: readonly Pick<Rem
  * the computer said) is not taken for watch-only, so the controls do not blink away as the app opens.
  */
 export const watchesOnly = (phone: { canRun?: boolean } | null) => phone !== null && phone.canRun !== true;
+/**
+ * Whether a tab's screen (Tasks, History, Memory, Bots, Settings) must be mounted again: it was mounted for a phone that
+ * could, or could not, start agents (`mounted`; not, while the computer had not said), and the computer now says otherwise.
+ */
+export const tabOutdated = (mounted: boolean, phone: { canRun?: boolean } | null) => mounted !== (phone?.canRun ?? false);

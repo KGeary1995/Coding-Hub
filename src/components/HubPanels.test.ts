@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { committedKey, keptHandoff, openingKey } from './HubPanels';
+import { committedKey, followedKey, heldKey, keptHandoff, openingKey } from './HubPanels';
 
 describe('the shared project key field', () => {
   it('keeps a valid typed key, and goes back to the key in use for one that is not valid', () => {
@@ -21,5 +21,26 @@ describe('a handoff revision draft', () => {
     expect(openingKey({ title: 'New', content: 'text', project: 'rce-research' })).toBeNull();
     expect(keptHandoff(revision, 'coding-hub')).toEqual({ title: '', content: '' });
     const fresh = { title: 'New', content: 'text' }; expect(keptHandoff(fresh, 'coding-hub')).toBe(fresh);
+  });
+});
+
+describe('the key Shared memory uses when Project context changes', () => {
+  it('follows the folder chosen: another project shows and writes its own notes, not the first project’s', () => {
+    // The first folder's key is adopted from the placeholder; it stayed when another folder was chosen, so Pin and Save handoff wrote to the first project.
+    const first = followedKey('coding-hub', 'repo-a', null, null); expect(first).toBe('repo-a');
+    expect(followedKey(first, 'repo-b', 'repo-a', null)).toBe('repo-b');
+  });
+  it('keeps a key typed by hand, a picked note’s key and a revision’s key', () => {
+    expect(followedKey('rce-research', 'repo-b', 'repo-a', null)).toBe('rce-research');
+    expect(followedKey('coding-hub', 'repo-a', null, 'rce-research')).toBe('coding-hub');
+    expect(followedKey('rce-research', 'repo-a', null, 'rce-research')).toBe('rce-research');
+  });
+  it('stays on a revision’s key while it is being written, so choosing another folder does not drop what was typed', () => {
+    // The revision was started under the first folder's automatic key: the key followed the next folder and the draft was dropped (keptHandoff).
+    const revision = { title: 'Auth', content: 'Typed since', supersedes: 'note-1', project: 'repo-a' };
+    const key = followedKey('repo-a', 'repo-b', 'repo-a', openingKey(revision)); expect(key).toBe('repo-a'); expect(keptHandoff(revision, key)).toBe(revision);
+    // The folder's key is followed once the revision is saved or cancelled; nothing is held when the key would not have moved.
+    expect(heldKey('repo-a', 'repo-b', 'repo-a', openingKey(revision))).toBe('repo-b');
+    expect(heldKey('rce-research', 'repo-b', 'repo-a', 'rce-research')).toBeNull(); expect(heldKey('repo-a', 'repo-b', 'repo-a', null)).toBeNull();
   });
 });

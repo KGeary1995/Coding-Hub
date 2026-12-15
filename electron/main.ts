@@ -104,6 +104,8 @@ import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './servi
 import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
 import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { hiddenStartWindow, relaunchArgs } from './relaunch-args';
+import { closingQuits, holdsQuit, neverHeldBack, quitOutcome } from './quit-plan';
+import { codexChannelToolsArgs } from './services/hub/channel-address';
 import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
 import { PlanLimitsService } from './services/hub/plan-limits';
@@ -120,9 +122,9 @@ import { TelemetryService } from './services/hub/telemetry';
 import { AutoMemory, codexInstructions, projectMemoryKey } from './services/hub/auto-memory';
 import { GEMINI_PLUGIN, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin } from './services/hub/gemini-plugin';
 import { setBackupRoot } from './services/hub/file-backups';
-import { isAgentConfig, isBuiltInAgent, isChatEngineConfig, isChatRun } from '../shared/types';
+import { isAgentConfig, isBuiltInAgent, isChatRun } from '../shared/types';
 import { CustomAgents } from './services/agents/agents';
-import { buildAcpLaunch, buildCustomLaunch, takesTools, type McpServer } from './services/agents/launch';
+import { buildAcpLaunch, buildCustomLaunch, serversInArguments, takesTools, type McpServer } from './services/agents/launch';
 import { AGENT_ID } from '../shared/agent-definition';
 import { isBuiltInRun, type BuiltInRunningSession } from '../shared/ipc';
 
@@ -251,7 +253,7 @@ function watchHermes(sessionId: string, listener: (type: string, payload: Record
   return { close() { closed = true; hermesWatched.delete(sessionId); handle?.close(); } };
 }
 const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram, () => [...hermesWatched].at(-1) ?? null, undefined, hermesInUse);
-const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: hermesProgram, profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), openGuide: (url) => shell.openExternal(url) });
+const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: hermesProgram, profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), refuseUpdating: (engine) => agentUpdates?.refuse(engine), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
 // Hermes Agent's sessions in Session history (docs/hermes.md), only once its agent is turned on here.
@@ -429,7 +431,7 @@ const savedPorts = () => readPorts(runnerPlace(storageRoot));
 function savePorts() { try { writePorts(runnerPlace(storageRoot), { attention: attention.listening, tools: channelTools.listening }); } catch { hostHealth?.record('runner-ports-unsaved'); } }
 /** The tray's Stop all channels and quit: the runner's channels stop too, instead of running on, and so do the bot routines it holds (docs/bots.md, section 4.4). Cleared when that quit is called off (quitAborted), so a later ordinary quit keeps them. */
 let stopChannelsOnQuit = false;
-/** The channel-tools MCP server's settings file for each Claude run, removed when the run ends. */
+/** The channel-tools MCP server's private file for each run (Claude's settings file, Codex's address file; a custom agent's is one or the other), removed when the run ends. A run taken up after a restart is listed again (onAdopted). */
 const channelToolFiles = new Map<string, string>();
 /**
  * Trace's agy plugin (gemini-plugin.ts), written or pointed at this Trace before each Gemini launch. False when it could
@@ -449,7 +451,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (event.type === 'started') hostHealth?.record('cli-started', event.engine);
   if (event.type === 'exit') hostHealth?.record('cli-exited', null, event.exitCode);
   try {
-    // A replay is what the background runner kept for a channel taken up again: its log has it, or it ran while Trace was closed.
+    // A replay is what the background runner kept for a channel taken up again: its log has it already, or it was
+    // printed while Trace was closed, which is not saved (it cannot be told from what the log has).
     if (event.type === 'data' && !event.replay) storage?.append(event.runId, event.data);
     if (event.type === 'exit') storage?.endRun(event.runId, event.exitCode);
   } catch { reportStorageError('Session output could not be saved. Live terminal output remains available.'); }
@@ -497,6 +500,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // Claude's usage is followed again (telemetry.adopt), so its context, tokens and limits do not stop where Trace closed.
   onAdopted: (session, meta, owner) => {
     runOwners.set(session.runId, owner); attention.restore(session.runId, meta.attention); channelTools.restore(session.runId, meta.tools);
+    // Its channel-tools file was written by the Trace that started it: listed again, so it is removed when the run ends.
+    for (const name of [`${session.runId}.address`, `${session.runId}.mcp.json`]) { const file = path.join(storageRoot, 'channel-tools', name); if (fs.existsSync(file)) channelToolFiles.set(session.runId, file); }
+    // Its run is running again in history and its log goes on: this launch had marked it interrupted (WorkspaceStorage.resumeRun).
+    if (isAgentConfig(meta.config)) try { storage?.resumeRun(session as AgentRunningSession, meta.config); } catch { reportStorageError('This run\'s later output could not be saved to local history. The CLI session is still available.'); }
     const config = meta.config; if (session.engine === 'claude' && isBuiltInAgent(config) && config.engine === 'claude') try { hub?.telemetry?.adopt(session as BuiltInRunningSession, config, config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); } catch { hostHealth?.record('telemetry-read-failed'); }
   },
   pluginTile: (plugin) => { if (!plugins) throw new HubError('PLUGIN_TILE', 'Plugins are unavailable: Trace\'s storage could not be opened.'); return plugins.tile(plugin.id, plugin.tile); },
@@ -609,7 +616,15 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
         const file = path.join(folder, `${run.runId}.mcp.json`); fs.writeFileSync(file, JSON.stringify({ mcpServers: { 'trace-channels': server } }), { mode: 0o600 }); channelToolFiles.set(run.runId, file);
         if (launch.args.at(-2) === '--mcp-config') launch.args.push(file); else launch.args.push('--mcp-config', file);
       } catch { channelTools.unregister(run.runId); }
-    } else if (config.engine === 'codex' && info.supportsConfig) launch.args.push('--config', `mcp_servers.trace-channels.command=${JSON.stringify(server.command)}`, '--config', `mcp_servers.trace-channels.args=${JSON.stringify(server.args)}`, '--config', `mcp_servers.trace-channels.env={ELECTRON_RUN_AS_NODE="1",CODING_HUB_CHANNEL_TOOLS_URL=${JSON.stringify(toolsUrl)}}`, ...LOOK_ONLY_TOOLS.flatMap((tool) => ['--config', `mcp_servers.trace-channels.tools.${tool}.approval_mode="approve"`]));
+    } else if (config.engine === 'codex' && info.supportsConfig) {
+      // Codex takes the server as arguments, which other accounts on the computer can read: they name a private file
+      // that holds the address (channel-address.ts), never the address.
+      try {
+        const folder = path.join(storageRoot, 'channel-tools'); fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+        const file = path.join(folder, `${run.runId}.address`); fs.writeFileSync(file, toolsUrl, { mode: 0o600 }); channelToolFiles.set(run.runId, file);
+        launch.args.push(...codexChannelToolsArgs(server.command, server.args, file), ...LOOK_ONLY_TOOLS.flatMap((tool) => ['--config', `mcp_servers.trace-channels.tools.${tool}.approval_mode="approve"`]));
+      } catch { channelTools.unregister(run.runId); }
+    }
     else channelTools.unregister(run.runId);
   }
   // A bot's chat (docs/bots.md, section 3): its system prompt joins the launch's, and a Claude Code bot's apps join the
@@ -701,7 +716,14 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
       // A bot's chat: its system prompt, where the definition takes instructions (docs/bots.md, section 3).
       const bot = config.chat ? bots?.botOfChat(run.sessionId) : null; if (bot) instructions = [bots!.promptFor(bot), instructions].filter(Boolean).join('\n\n');
       const toolsUrl = channelTools.register(run.runId);
-      if (toolsUrl) servers['trace-channels'] = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
+      // Servers given as arguments (codex-toml) name a private file that holds the address, never the address, as Codex's do (prepareLaunch).
+      let toolsEnv: Record<string, string> | null = toolsUrl ? { CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } : null;
+      if (toolsUrl && serversInArguments(definition, Boolean(config.chat))) try {
+        const folder = path.join(storageRoot, 'channel-tools'); fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+        const file = path.join(folder, `${run.runId}.address`); fs.writeFileSync(file, toolsUrl, { mode: 0o600 }); channelToolFiles.set(run.runId, file);
+        toolsEnv = { CODING_HUB_CHANNEL_TOOLS_FILE: file };
+      } catch { channelTools.unregister(run.runId); toolsEnv = null; }
+      if (toolsEnv) servers['trace-channels'] = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', ...toolsEnv } };
     }
     const common = { file: executable.file, name: definition.name, status: definition.status };
     // A chat (phase 2): the program as an ACP server; its level is Trace's to keep (modes and answers), so the channel's own.
@@ -764,7 +786,7 @@ function channelLabel(sessionId: string) {
   const all = workspaceChannels(); const seat = all.find((channel) => channel.id === sessionId && channel.seatedAt);
   // A Round Table's partner is named after the channel it sits in, with its agent.
   const channels = all.filter((channel) => !channel.seatedAt); const index = channels.findIndex((channel) => channel.id === (seat?.seatedAt ?? sessionId));
-  return index >= 0 ? `CH${index + 1} · ${channels[index].title}${seat ? ` (${seat.engine === 'codex' ? 'Codex' : 'Claude'})` : ''}` : 'A channel';
+  return index >= 0 ? `CH${index + 1} · ${channels[index].title}${seat ? ` (${seat.agent?.name ?? DEFAULT_TITLES[seat.engine]})` : ''}` : 'A channel';
 }
 function sendToRenderer(channel: string, value: unknown, owner?: number): boolean {
   try {
@@ -805,11 +827,9 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-history'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-history-resume'), id: z.uuid(), key: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal('linked-open-trace'), id: z.uuid() }).strict(),
-  z.object({ action: z.literal('linked-update'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-trace-status'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-restart'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-trace-update'), id: z.uuid(), stopKept: z.boolean().optional() }).strict(),
-  z.object({ action: z.literal('linked-coach-review'), id: z.uuid(), tip: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-paste-image'), id: z.uuid(), sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), image: z.string().min(8).max(21 * 1024 * 1024) }).strict(),
   z.object({ action: z.literal('linked-watch'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-unwatch'), id: z.uuid() }).strict(),
@@ -1009,11 +1029,9 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-history') return linked.history(request.id);
   if (request.action === 'linked-history-resume') { await linked.resumeHistory(request.id, request.key); return null; }
   if (request.action === 'linked-open-trace') { await linked.openTrace(request.id); return null; }
-  if (request.action === 'linked-update') return linked.update(request.id);
   if (request.action === 'linked-trace-status') return linked.traceStatus(request.id);
   if (request.action === 'linked-restart') return linked.restart(request.id);
   if (request.action === 'linked-trace-update') return linked.traceUpdate(request.id, request.stopKept === true);
-  if (request.action === 'linked-coach-review') { await linked.coachReview(request.id, request.tip); return null; }
   if (request.action === 'linked-paste-image') { await linked.pasteImage(request.id, request.sessionId, request.runId, request.image); return null; }
   if (request.action === 'linked-screen-state') return linked.screenState(request.id);
   // Written here, so the text never passes through the page: only whether something was copied goes back.
@@ -1147,8 +1165,10 @@ function handle<T>(channel: string, operation: (owner: number, payload: unknown)
   ipcMain.handle(channel, async (event, payload): Promise<HostResult<T>> => {
     try {
       assertSender(event);
-      if (backups?.busy && [IPC_CHANNELS.startSession, IPC_CHANNELS.accounts, IPC_CHANNELS.projects, IPC_CHANNELS.projectChecks, IPC_CHANNELS.projectTools].includes(channel as never)) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before starting or changing local jobs.');
-      if ((delivery?.running || workflows?.running) && [IPC_CHANNELS.startSession, IPC_CHANNELS.projectChecks, IPC_CHANNELS.projectTools].some((item) => item === channel)) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before starting or changing local jobs.');
+      // Stopping a worktree's setup is let through whatever runs (quit-plan.ts); before, a delivery refused it here.
+      const held = !neverHeldBack(channel === IPC_CHANNELS.projectTools, payload);
+      if (held && backups?.busy && [IPC_CHANNELS.startSession, IPC_CHANNELS.accounts, IPC_CHANNELS.projects, IPC_CHANNELS.projectChecks, IPC_CHANNELS.projectTools].includes(channel as never)) throw new HubError('BACKUP_BUSY', 'Finish the backup operation before starting or changing local jobs.');
+      if (held && (delivery?.running || workflows?.running) && [IPC_CHANNELS.startSession, IPC_CHANNELS.projectChecks, IPC_CHANNELS.projectTools].some((item) => item === channel)) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before starting or changing local jobs.');
       return { ok: true, value: await timed(jobLabel(channel, payload), () => operation(event.sender.id, payload)) };
     } catch (error) {
       return { ok: false, error: error instanceof z.ZodError ? { code: 'INVALID_REQUEST', message: error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(' ').slice(0, 1500) } : error instanceof HubError ? { code: error.code, message: error.message, ...(error instanceof LaunchError ? { rulesApplied: error.rulesApplied } : {}) } : { code: 'HOST_ERROR', message: 'The native operation failed. Check file permissions and refresh before retrying.' } };
@@ -1205,6 +1225,9 @@ function applyLoginItem(changed = false) {
  * "Don't ask again" turns it off (Settings → Ask before quitting). `stopChannels`: the tray's Stop all channels and quit.
  */
 async function quitFromTrace(stopChannels = false) {
+  // Already quitting: a second Quit neither asks again nor changes what that quit stops. Once the clean-up has finished
+  // (a Mac waiting for its update to install, up to a minute with no window), it quits at once, as the Dock's Quit does.
+  if (quitting) { if (!holdsQuit(quitting, quitReady)) app.quit(); return; }
   let reached = 0; let ask = false;
   try { reached = remote?.enabled ? remote.status().devices.length : 0; ask = reached > 0 && closeToTray() && hub?.preferences().quitWarning !== false; } catch { /* Unreadable: quit as asked. */ }
   if (ask) {
@@ -1377,6 +1400,9 @@ function createWindow(hidden = false) {
         return;
       }
     }
+    // Not hidden, on Windows and Linux: closing the window ends Trace, so it is Trace's own quit (quit-plan.ts), which
+    // asks the same questions, records the channels to start again and leaves the background runner its channels.
+    if (closingQuits(process.platform)) { app.quit(); return; }
     if (delivery?.running || workflows?.running || worktrees?.active) { void dialog.showMessageBox(current, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before closing the app.' }); return; }
     if (unsavedWork) { void leaveUnsaved(current, false).then((leave) => { if (leave && !current.isDestroyed()) current.close(); }); return; }
     closing = true;
@@ -1432,14 +1458,18 @@ let quitAttempt: { kept: boolean } | null = null;
  */
 function quitAborted() {
   // A quit called off (a Restart's, or an update's) happens later or not at all: no notice, nothing to start hidden for.
-  dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; remoteRestarting = false; if (!quitAttempt) return; quitAttempt = null;
+  dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; remoteRestarting = false;
+  // An update's restart called off (Keep Trace open, on a Mac, where the install goes through this quit): Trace works
+  // again and the update waits, ready. Windows' installer is already running by then and ends Trace itself.
+  if (updateRestart && process.platform !== 'win32') { updateRestart = false; updates?.installCalledOff(); }
+  if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
   // Stop all channels and quit stopped the bots' clock; kept open, it runs again (and sends the runner its table).
   bots?.start();
 }
-/** app.relaunch() was already called (Restart); a second call would start two copies. */
-let relaunching = false;
+/** The clean-up of the quit under way has finished: its own last quit, and the updater's, pass before-quit (quit-plan.ts holdsQuit). */
+let quitReady = false;
 // Opening Trace again (Start menu, shortcut, Dock) while it runs shows the window it already has, instead of nothing.
 // While it is quitting (saving memory summaries can take seconds after the window is gone), it opens again afterwards.
 app.on('second-instance', (_event, argv) => {
@@ -1550,7 +1580,9 @@ else app.whenReady().then(() => {
     // Ready for review pushes a branch: not while a Mac script update would cut it off, from any of them.
     refuseDuringScriptUpdate(); refuseDataWrite();
     const id = (payload as { id?: unknown } | null)?.id; const before = tasks.list().find((task) => task.id === id)?.status;
-    const result = await tasks.execute(payload) as Task | null; if (result?.status === 'review' && before !== 'review') void taskPullRequests?.ready(result.id);
+    const result = await tasks.execute(payload) as Task | null;
+    // Plugins hear it too (task.ready-for-review), once, whoever moved it.
+    if (result?.status === 'review' && before !== 'review') { void taskPullRequests?.ready(result.id); plugins?.fire('task.ready-for-review', result.id, { project: storage?.load()?.rootDirectory ?? null, message: result.title ?? '' }); }
     return result;
   };
   channelTools.tasks = {
@@ -1578,6 +1610,7 @@ else app.whenReady().then(() => {
       pause: async (botId, paused) => { await bots?.execute({ action: 'bot-pause', id: botId, paused }); },
       resumeAll: async () => { await bots?.execute({ action: 'bot-pause-all', paused: false }); },
       stop: (by) => bots?.stopAll(by),
+      interrupt: (sessionId) => { manager.interruptTurn(sessionId); },
       status: (botId) => bots?.discordStatus(botId) ?? 'Bots are unavailable on this computer.',
       routineIn: (sessionId) => Boolean(bots?.routineIn(sessionId)),
       answer: (reference, requestId, allow, allowEdits, answers) => manager.chatRemote({ action: 'answer', ...reference, requestId, allow, ...(allowEdits ? { allowEdits: true } : {}), ...(answers ? { answers } : {}) }),
@@ -1924,7 +1957,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'runtime') { z.object({ action: z.literal('runtime') }).strict().parse(payload); return { version: app.getVersion(), rendererVersion: app.getVersion(), edition: !app.isPackaged ? 'source' : process.env.PORTABLE_EXECUTABLE_DIR ? 'portable' : 'installed', executable: process.execPath, applicationPath: app.getAppPath(), storagePath: storageRoot, platform: process.platform, restartRequired: backups!.restartRequired }; }
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The application is restarting.');
     // Restart waits out every long job, as a backup does (and a backup itself, which readyForBackup runs inside).
-    if (action === 'restart') { z.object({ action: z.literal('restart') }).strict().parse(payload); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.'); if (delivery?.running || workflows?.running) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before restarting.'); await readyForBackup(); relaunching = true; app.relaunch({ args: relaunchArgs(process.argv, false) }); app.quit(); return null; }
+    if (action === 'restart') { z.object({ action: z.literal('restart') }).strict().parse(payload); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.'); if (delivery?.running || workflows?.running) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before restarting.'); await readyForBackup(); /* Started again only once the quit is certain (before-quit): app.relaunch() here could not be undone when the quit was called off. */ restartAfterQuit = { hidden: false }; app.quit(); return null; }
     if (action === 'codex-models') return modelCatalog.execute(payload);
     if (action === 'gemini-models') { z.object({ action: z.literal('gemini-models') }).strict().parse(payload); return geminiModels(); }
     if (action === 'host-health') { z.object({ action: z.literal('host-health') }).strict().parse(payload); return hostHealth!.report(); }
@@ -1983,8 +2016,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'editor-status') return vscodeStatus();
     if (action === 'editor-connect') { await installVSCodeExtension(app.getVersion(), path.join(app.getPath('temp'), 'trace-vscode')); return vscodeStatus(); }
     if (action.startsWith('plugin-')) return plugins!.execute(payload);
-    // A task the agent says is done: plugins hear it (task.ready-for-review).
-    if (action === 'task-status') { const result = await setTaskStatus(payload); const value = result as { status?: string; id?: string; title?: string } | null; if (value?.status === 'review') plugins?.fire('task.ready-for-review', value.id ?? '', { project: storage?.load()?.rootDirectory ?? null, message: value.title ?? '' }); return result; }
+    if (action === 'task-status') return setTaskStatus(payload);
     if (action.startsWith('task-')) return tasks.execute(payload);
     if (action.startsWith('bot-')) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable: Trace’s storage could not be opened.'); return bots.execute(payload); }
     // Discord for bots (docs/bots.md, section 18): its token goes in here once and never comes back out.
@@ -2118,7 +2150,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const saved = workspaceLoaded || !workspace ? { sessions: [], interrupted: [] } : takeResume(storageRoot);
     const resume = saved.sessions.filter((id) => !kept.includes(id)); const interrupted = saved.interrupted.filter((id) => resume.includes(id));
     workspaceLoaded = true;
-    // Only Gemini channels were saved: no workspace is left, but its project folder is kept.
+    // Only 1.20's hidden Gemini seats were saved (migrateWorkspace dropped them): no workspace is left, but its project folder is kept.
     return { workspace, info: database.info, ...(removedChannels ? { removedChannels } : {}), ...(!workspace && rootDirectory ? { rootDirectory } : {}), ...(resume.length ? { resume } : {}), ...(interrupted.length ? { interrupted } : {}), ...(kept.length ? { kept } : {}) };
   });
   handle(IPC_CHANNELS.saveWorkspace, (_owner, payload) => {
@@ -2273,7 +2305,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
 // that clean-up quits it itself.
 app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !quitting) app.quit(); });
 app.on('before-quit', (event) => {
-  if (quitting) return;
+  // A second Quit during the clean-up waits for it, instead of ending Trace before summaries and storage are saved.
+  if (quitting) { if (holdsQuit(quitting, quitReady)) event.preventDefault(); return; }
   event.preventDefault();
   // Unsaved work asks first (an update's restart was chosen in its own question).
   // Unattended quits do not wait on it: an update's restart (its question says so), a restart or update another computer asked for.
@@ -2281,7 +2314,7 @@ app.on('before-quit', (event) => {
   // A start note left by the start service while this Trace ran would be shown at some later start (dropStartNote).
   dropStartNote(storageRoot);
   if (delivery?.running || workflows?.running || worktrees?.active) { quitAborted(); if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }
-  quitting = true; editorBridge.stop();
+  quitting = true; quitReady = false; editorBridge.stop();
   // Try stopping again runs this again with only the stuck runs left: the list, and whether channels were kept, are the first try's.
   const first = !quitAttempt; const attempt = quitAttempt ??= { kept: false };
   // The channels running now start again on their conversations when Trace next opens, unless that is turned off.
@@ -2302,7 +2335,7 @@ app.on('before-quit', (event) => {
       hostHealth?.record('shutdown-processes-left', String(left.length));
       const choice = await leftRunningChoice(window && !window.isDestroyed() ? window : null, left, 'Quit anyway', 'Keep Trace open');
       if (choice === 'quit') { leftBehind = true; return true; }
-      quitting = false; manager.reopen(); accounts.reopen();
+      quitting = false; quitReady = false; manager.reopen(); accounts.reopen();
       // Trying again keeps a request to reopen, so the relaunch after that quit still happens.
       if (choice === 'retry') { app.quit(); return false; }
       quitAborted();
@@ -2321,16 +2354,17 @@ app.on('before-quit', (event) => {
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
     try { mainStalls.stop(); bots?.close(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
-      // A linked computer's Restart opens it again too, in the tray unless its window was showing (or it was opened again).
-      const reopening = (reopenAfterQuit || restartAfterQuit !== null) && !relaunching && !updateRestart && !scriptUpdate;
-      const hidden = restartAfterQuit?.hidden === true && !reopenAfterQuit;
+      // From here every quit passes before-quit: this one's own, Windows' updater's (updates.quitting) and Squirrel's on a Mac.
+      quitReady = true;
+      // A Restart (here, or a linked computer's) opens it again too, in the tray unless its window was showing (or it was opened again).
+      const { reopening, hidden, safe } = quitOutcome({ reopened: reopenAfterQuit, restart: restartAfterQuit, updateRestart, scriptUpdate, leftBehind });
       // A downloaded update installs now (Install when Trace quits), unless something was left running, Trace opens
       // again at once, or this quit is itself a restart. On Windows with the screen service wanted (Share this screen,
       // or Let my other computers start Trace here with a computer linked), the installer stops that service and only
       // Trace starts it again, so Trace starts after the install, hidden in the tray. On a Mac the updater quits once
       // Squirrel has it; if it fails, or has not within a minute, Trace quits anyway, opening again if asked to meanwhile.
-      const giveUp = () => { if (reopenAfterQuit && !relaunching) app.relaunch({ args: relaunchArgs(process.argv, false) }); app.quit(); };
-      let installing = false; try { installing = Boolean(updates?.quitting({ safe: !leftBehind && !reopening && !relaunching && !updateRestart && !scriptUpdate, kept: attempt.kept && !keptThroughUpdate(), giveUp, relaunch: Boolean(screenShare?.shared) })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
+      const giveUp = () => { if (reopenAfterQuit) app.relaunch({ args: relaunchArgs(process.argv, false) }); app.quit(); };
+      let installing = false; try { installing = Boolean(updates?.quitting({ safe, kept: attempt.kept && !keptThroughUpdate(), giveUp, relaunch: Boolean(screenShare?.shared) })); } catch { /* Quits as usual; the update stays for Restart and install. */ }
       // Always its own arguments, --hidden only when it is to start hidden (relaunchArgs): never this start's --hidden.
       if (reopening) app.relaunch({ args: relaunchArgs(process.argv, hidden) });
       // Its windows go while Squirrel fetches the update: storage is closed, so nothing done in them would be kept.
@@ -2340,5 +2374,7 @@ app.on('before-quit', (event) => {
       else if (updateRestart && process.platform === 'darwin') { try { squirrel.quitAndInstall(); } catch { app.quit(); } }
       else app.quit();
     }
-  });
+  // The clean-up failed before it could quit: quit all the same, or nothing could (a second Quit is held until quitReady).
+  // Only while that quit is still held: not once it has quit, nor after Keep Trace open, where Trace stays open.
+  }).catch(() => { if (!holdsQuit(quitting, quitReady)) return; hostHealth?.record('shutdown-stop-failed'); quitReady = true; app.quit(); });
 });

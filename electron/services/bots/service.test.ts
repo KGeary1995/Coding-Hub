@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotData, BotInput, RoutineInput } from '../../../shared/bots';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
-import { BotService, type BotChatRequest, type BotHost } from './service';
+import { BotService, RUNNER_LOST_NOTE, type BotChatRequest, type BotHost } from './service';
 import type { BotSaved } from '../../../shared/bots';
 import { sign } from './webhook';
 import { fromTemplate, templateAnswers } from '../../../shared/bot-templates';
@@ -310,6 +310,23 @@ describe('BotService', () => {
     runner.fired.push(fired); await service.tick(); runner.fired.push({ ...fired }); await service.tick();
     expect(runner.forgotten).toEqual([fired.id, fired.id]); expect(notices).toHaveLength(1); expect(notes).toHaveLength(1);
     expect(service.store.runs(bot.id).filter((run) => run.id === fired.id)).toHaveLength(1);
+  });
+
+  it('ends a run the runner was making when it went away, past its minutes; one it reports after all is saved as it went', async () => {
+    const { service, clock, runner, runnerOn, notices } = setup('2026-12-07T12:00:00Z'); runnerOn();
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    const going: FiredRun = { id: '11111111-1111-4111-8111-111111111111', routineId: routine.id, botId: bot.id, at: '2026-12-07T13:00:00.000Z', checkedAt: '2026-12-07T13:00:10.000Z', startedAt: '2026-12-07T13:00:10.000Z' };
+    clock.now = new Date('2026-12-07T13:01:00Z'); runner.fired.push(going); await service.tick();
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ id: going.id, result: 'running', where: 'runner' });
+    // A new runner (the computer restarted) lists nothing: within the run's minutes and two more it may still be going.
+    clock.now = new Date('2026-12-07T13:31:00Z'); await service.tick(); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'running' });
+    clock.now = new Date('2026-12-07T13:33:00Z'); await service.tick();
+    expect(service.store.runs(bot.id).filter((run) => run.id === going.id)).toEqual([expect.objectContaining({ result: 'failed', where: 'runner', note: RUNNER_LOST_NOTE, endedAt: '2026-12-07T13:33:00.000Z' })]);
+    // It was there after all (its record came on a later page): what it really did replaces the interruption, told once.
+    runner.fired.push({ ...going, endedAt: '2026-12-07T13:20:00.000Z', exitCode: 0, output: '{"type":"result","result":"Done while away.","is_error":false}' }); await service.tick(); await service.tick();
+    expect(service.store.runs(bot.id).filter((run) => run.id === going.id)).toEqual([expect.objectContaining({ result: 'done', where: 'runner', summary: 'Done while away.', endedAt: '2026-12-07T13:20:00.000Z' })]);
+    expect(runner.forgotten).toEqual([going.id]); expect(notices).toHaveLength(1);
   });
 
   it('waits for a run the runner still makes for the same bot: one run per bot across Trace and the runner', async () => {
@@ -990,6 +1007,15 @@ describe('Discord (section 18)', () => {
     expect(env.notices).toContain('Stopped from Discord by Kim.'); expect(env.alerts.some((alert) => /^Stopped from Discord: Stopped from Discord by Kim/.test(alert))).toBe(true);
     expect(env.service.discordPaused(bot.id)).toBe('all');
     expect(env.service.discordStatus(bot.id)).toMatch(/paused, as every bot is \(send resume all\)/);
+  });
+
+  it('a turn from Discord is not sent once every bot is paused, also when the stop came while its chat was started again', async () => {
+    const env = withDiscord(); let running: string | null | undefined = 'stale'; env.host.chatStamp = () => running;
+    const bot = (await env.service.execute({ action: 'bot-save', bot: botInput(), discord: {} }) as BotData).bots[0];
+    env.host.stopChat = () => { setTimeout(() => { env.service.stopAll('Kim'); running = undefined; }, 50); };
+    await expect(env.service.discordTurn(bot.id, 'delete the old branches', [], 'ask', '[Discord · Kim]')).rejects.toMatchObject({ code: 'BOTS_PAUSED', message: 'Bots are paused; send resume all.' });
+    expect(env.delivered).toEqual([]); expect(env.turns).toEqual([]);
+    await env.service.execute({ action: 'bot-pause-all', paused: false }); expect(await env.service.discordTurn(bot.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('sent');
   });
 
   it('a hand-off posts “↪ from” to the receiver, masked, when it asks for them', async () => {

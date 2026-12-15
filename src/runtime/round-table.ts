@@ -25,8 +25,6 @@ const NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', custom: 
 const agentLabel = (seat: TablePresetSeat) => seat.engine === 'custom' && seat.agent ? lookOf(useAgentStore.getState().agents, seat.agent).name : NAME[seat.engine];
 /** The custom agent a preset seat names, as a new channel takes it. */
 const agentOf = (seat: TablePresetSeat) => seat.engine === 'custom' && seat.agent ? { id: seat.agent, name: agentLabel(seat) } : undefined;
-/** Rounds a new table discusses after each message: both answer, then each replies to the other twice at most. */
-export const DEFAULT_ROUNDS = 2;
 /** The person sees one channel for a Round Table, but each seat is a CLI process of its own, so each counts toward the eight. */
 export const TABLE_FULL = `Close a channel first: a Round Table runs several agents in one channel, and Trace runs at most ${MAX_CHANNELS} agents and terminals at once.`;
 const tableFull = (seats: number) => seats <= 2 ? TABLE_FULL : `A Round Table of ${seats} agents runs ${seats} CLIs, and Trace runs at most ${MAX_CHANNELS} agents and terminals at once. Close a channel first, or take a seat away.`;
@@ -356,13 +354,6 @@ export async function startTable(preset: TablePreset): Promise<string | null> {
   if (started?.status !== 'running') return started?.error ?? `${agentLabel(seat)} could not be started.`;
   return openTable(lead.id, preset);
 }
-/** + Channel → Round Table: Claude Code with Codex (the built-in discussion table). Claude drives first; the person can swap. */
-export const startRoundTable = (): Promise<string | null> => startTable(builtIn('discussion'));
-/**
- * + Channel → Round Table (hierarchy): the built-in table, a Claude chat that builds (Opus 5.5 by default), with a hidden
- * Claude planner and final reviewer (Fable 5.2 by default) and a hidden Codex reviewer, who also challenges the plan.
- */
-export const startHierarchyTable = (): Promise<string | null> => startTable(builtIn('hierarchy'));
 /** Seats the planner and the reviewer of the built-in hierarchy table at a running chat channel (the builder). */
 export const openHierarchy = (leadId: string): Promise<string | null> => openTable(leadId, builtIn('hierarchy'));
 
@@ -376,8 +367,6 @@ export async function reopenTable(leadId: string): Promise<string | null> {
   const failed = hidden.map(({ seat }) => useWorkspaceStore.getState().sessions.find((session) => session.id === seat.session)).find((seat) => !live(seat));
   return failed ? failed.error ?? 'A seat of the Round Table could not be started.' : null;
 }
-/** The same as reopenTable, under the name a hierarchy's Reopen button already uses. */
-export const reopenHierarchy = reopenTable;
 
 /** A seat of an open or saved table as an editor shows it: what the person set, its agent and model, and who it is. */
 export type EditableSeat = TablePresetSeat & { session: string; lead: boolean; driver: boolean; status: Session['status'] };

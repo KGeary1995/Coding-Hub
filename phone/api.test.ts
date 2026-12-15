@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { connectionProblem, follow, INPUT_TIMEOUT, meOn, revive, send, type Target } from './api';
+import { activeTarget, connectionProblem, follow, INPUT_TIMEOUT, meOn, revive, send, type Target } from './api';
 
 describe('why the phone app cannot connect', () => {
   const host = 'macbook.tail0000.ts.net';
@@ -83,5 +83,33 @@ describe('the phone talking to its computer', () => {
       revive(5); await until(() => opened === 2, 'the new stream', 50);
       expect(states).toEqual([true, false, true]);
     } finally { stop(); }
+  });
+
+  it('lets only the leading stream choose the computer: a Round Table seat’s stream goes where that one is, and moves with it', async () => {
+    localStorage.setItem('trace-remote-token', 'home-key');
+    localStorage.setItem('trace-remote-computers', JSON.stringify([{ id: 'mac', name: 'MacBook', url: 'https://mac.tail0000.ts.net/', token: 'mac-key' }]));
+    const asked: string[] = []; let homeOff = false; let seatOff = true; const home: ReadableStreamDefaultController<Uint8Array>[] = [];
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      asked.push(url); const mac = url.startsWith('https://mac');
+      if (!url.includes('/api/stream')) return Promise.resolve(new Response('{}'));
+      if (!mac && (homeOff || (seatOff && url.includes('sessionId=seat')))) return Promise.reject(new TypeError('Failed to fetch'));
+      return Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start(controller) { if (!mac) home.push(controller); init.signal!.addEventListener('abort', () => { try { controller.error(init.signal!.reason); } catch { /* Ended already. */ } }); } })));
+    });
+    const seatOnMac = 'https://mac.tail0000.ts.net/api/stream?sessionId=seat';
+    const connected: Target[] = []; const stops = [follow('lead', () => {}, (value, target) => { if (value) connected.push(target); }, () => {})];
+    try {
+      await until(() => connected.length === 1, 'the leading stream'); expect(connected[0].id).toBeNull();
+      // One seat's stream cannot open while the channel's own is live here: it waits and tries here again. Before, it went
+      // on to the Mac by itself, and from then on every request (a message, Stop) went there too.
+      stops.push(follow('seat', () => {}, () => {}, () => {}, false));
+      await until(() => asked.includes('/api/stream?sessionId=seat'), 'the seat’s try'); await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(asked).not.toContain(seatOnMac); expect(activeTarget().id).toBeNull();
+      // A seat's stream open here, then this computer goes off: the leading stream moves to the Mac, and the seat's follows at once.
+      stops.pop()!(); seatOff = false; stops.push(follow('seat', () => {}, () => {}, () => {}, false));
+      await until(() => home.length === 2, 'the seat’s stream'); expect(asked).not.toContain(seatOnMac);
+      homeOff = true; home[0].error(new TypeError('network error'));
+      await until(() => connected.length === 2, 'the move to the Mac'); expect(connected[1].id).toBe('mac'); expect(activeTarget().id).toBe('mac');
+      await until(() => asked.includes(seatOnMac), 'the seat’s stream on the Mac');
+    } finally { for (const stop of stops) stop(); }
   });
 });

@@ -185,6 +185,10 @@ export class AgentUpdates {
     if (!this.host.engineOn(engine)) return this.set(engine, { state: 'off' });
     const before = this.lines.get(engine); this.lines.set(engine, { engine, state: 'checking', version: before?.version ?? null, at: before?.at ?? null });
     const found = await this.host.find(engine); const version = shortVersion(found.info.version);
+    // Found, but its version or help check failed or timed out (discovery.ts gives no executable then either): it is installed.
+    // Its npm launcher is on PATH but the package behind it could not be read (discovery throws before it has a path to give).
+    if (!found.executable && found.code === 'UNSUPPORTED_WINDOWS_SHIM') return this.set(engine, { state: 'failed', reason: 'its npm launcher could not be read' });
+    if (!found.executable && found.info.executable) return this.set(engine, { state: 'failed', reason: 'it did not answer a version check' });
     if (!found.executable) return this.set(engine, { state: 'missing', version: null });
     const kind = installKind(engine, found.executable, this.facts);
     if (kind.kind === 'skip') return this.set(engine, { state: 'skipped', version, reason: kind.reason });
@@ -193,7 +197,7 @@ export class AgentUpdates {
     if (kind.kind === 'npm') {
       const npm = this.npmCommand(env, ['view', kind.packageName, 'version']);
       const result = npm ? await this.run(npm.file, npm.args, { cwd: probeDirectory(), env: npm.env, timeoutMs: 60_000 }) : null;
-      if (!npm || !result || result.exitCode !== 0) return this.set(engine, { state: 'failed', version, reason: !npm ? 'npm was not found' : failureReason(result!) });
+      if (!npm || !result || result.exitCode !== 0) return this.set(engine, { state: 'failed', version, reason: !npm ? 'npm was not found' : result!.timedOut ? 'the version check took longer than a minute' : failureReason(result!) });
       const latest = [...result.output.matchAll(/^\s*(\d+\.\d+\.\d+\S*)\s*$/gm)].at(-1)?.[1] ?? null;
       if (newerVersion(latest, version) === false) return this.set(engine, { state: 'current', version });
     }

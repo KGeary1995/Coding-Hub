@@ -6,6 +6,11 @@ import { MAX_CHAIN_STEPS, MAX_HANDOFF_INSTRUCTION, NO_HANDOFF, type HandoffSetti
 import { ForDevelopers } from './HowThisWorks';
 import { APPROVAL_MAX, APPROVAL_MIN, APPROVAL_MINUTES, DISCORD_LEVEL_WORDS, type DiscordBotSettings, type DiscordState } from '../../shared/bot-discord';
 
+/**
+ * The minutes an approval waits in Discord, within its range. The field keeps what is typed until the person leaves it
+ * (an emptied field used to snap to 5, so typing 20 after it made 520, saved as 60); a save takes this too.
+ */
+export const approvalWait = (minutes: number | undefined) => Math.min(APPROVAL_MAX, Math.max(APPROVAL_MIN, Math.round(minutes ?? APPROVAL_MINUTES) || APPROVAL_MIN));
 const TARGETS: Record<HandoffTarget, string> = { chat: 'In its chat', fresh: 'On its own, then reports in its chat' };
 
 /**
@@ -103,7 +108,7 @@ export function BotDiscordField({ value, onChange, state, channel, note, saved, 
       {talks && claude && <>
         <div className="task-form-pair">
           <label className="ui-field">From Discord it may<select aria-label="Discord level" value={editsAllowed && value.level === 'edits' ? 'edits' : 'ask'} onChange={(e) => set({ level: e.target.value === 'edits' ? 'edits' : 'ask' })}><option value="ask">Ask before edits and commands</option><option value="edits" disabled={!editsAllowed}>Edit files, ask before commands</option></select></label>
-          <label className="ui-field">An approval waits (minutes)<input type="number" aria-label="Discord approval wait" min={APPROVAL_MIN} max={APPROVAL_MAX} value={value.minutes ?? APPROVAL_MINUTES} onChange={(e) => set({ minutes: Math.round(Number(e.target.value)) || APPROVAL_MIN })} onBlur={() => set({ minutes: Math.min(APPROVAL_MAX, Math.max(APPROVAL_MIN, value.minutes ?? APPROVAL_MINUTES)) })} /></label>
+          <label className="ui-field">An approval waits (minutes)<input type="number" aria-label="Discord approval wait" min={APPROVAL_MIN} max={APPROVAL_MAX} value={value.minutes ?? APPROVAL_MINUTES} onChange={(e) => set({ minutes: Math.round(Number(e.target.value)) })} onBlur={() => set({ minutes: approvalWait(value.minutes) })} /></label>
         </div>
         <small className="ui-hint">{DISCORD_LEVEL_WORDS[editsAllowed && value.level === 'edits' ? 'edits' : 'ask']}. Never Full access from Discord{editsAllowed ? '' : ', and Ask while its chat may only ask'}.</small>
         <small className="ui-hint">While this is on, its whole chat (routines and your own messages in Trace too) runs without Trace’s safe commands, so npm test, builds and the like ask first. Your own allow rules in Claude Code’s settings still apply. Write in its channel and it answers there; its approvals come as Yes and No buttons, also for routines that run in its chat, and one nobody answers in time counts as No. Send help there for commands.</small>

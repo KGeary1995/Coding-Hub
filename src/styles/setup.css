@@ -42,12 +42,9 @@
 
 /* MCP servers and Skills: the project field takes the spare width; each server is a card, each extension a row. */
 .hub-project { flex: 1; min-width: 232px; }
-.form-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 /* A new server's fields are as wide as a line of reading, not as the page. */
 /* The note on what saving does sits under the project field as its hint. */
 /* An extension: its engine's avatar, the name and its state on one line, the kind and scope under the name. */
-.hub-inspector { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; min-height: 400px; }
-@container shell (max-width: 1180px) { .hub-inspector { grid-template-columns: 248px minmax(0, 1fr); } }
 /* Tools grouped by where each comes from (ToolGroups.tsx): a heading with its count and one line, which collapses; a
    plugin's skills indented under it; a line for connectors that live on claude.ai or in ChatGPT. */
 .tool-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

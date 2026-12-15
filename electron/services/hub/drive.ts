@@ -30,7 +30,7 @@ const hash = (note: MemoryNote) => createHash('sha256').update(JSON.stringify(no
  */
 export class DriveMirror {
   constructor(private local: MemoryService, private preferences: () => HubPreferences) {}
-  status(): DriveStatus { const p = this.preferences(); const problem = driveFolderProblem(p.driveDirectory); return { connected: !problem, clientConfigured: !!p.driveDirectory, persistent: true, folderId: p.folderId, problem }; }
+  status(): DriveStatus { const p = this.preferences(); const problem = driveFolderProblem(p.driveDirectory); return { connected: !problem, problem }; }
   /** The Drive copy of the notes. Offline or misplaced folders throw; local notes stay usable. */
   private async mirror(): Promise<MemoryService> {
     const problem = this.status().problem;

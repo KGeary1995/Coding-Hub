@@ -112,7 +112,6 @@ export const isAgentConfig = (config: ChannelConfig): config is AgentConfig => c
 export const isBuiltInAgent = (config: ChannelConfig): config is CLIEngineConfig => config.engine === 'claude' || config.engine === 'codex' || config.engine === 'gemini';
 /** Claude Code or Codex: an agent that also has chat, shared memory, tasks and Round Table seats. */
 export const isChatEngineConfig = (config: ChannelConfig): config is ChatEngineConfig => config.engine === 'claude' || config.engine === 'codex';
-export const isChatEngine = (engine: string): engine is ChatEngine => engine === 'claude' || engine === 'codex';
 /** An agent terminal whose conversation Trace can't read (Gemini CLI, a custom agent): a task's outcome is read from its screen. */
 export const readsFromScreen = (engine: ChannelEngine) => engine === 'gemini' || engine === 'custom';
 
@@ -188,24 +187,6 @@ export interface MCPConfig {
   origin?: import('./tool-sources').ToolOrigin;
   /** Discovery must retain unknown fields when a later adapter edits the file. */
   extra?: Record<string, unknown>;
-}
-
-export interface UsageTelemetry {
-  id: string;
-  sessionId: Session['id'];
-  timestamp: string;
-  engine: CLIEngine;
-  model: string;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cachedInputTokens: number | null;
-  /** Thinking/reasoning can be included in output; do not blindly sum both. */
-  reasoningTokens: number | null;
-  reasoningIncludedInOutput: boolean | null;
-  context: { usedTokens: number; limitTokens: number } | null;
-  estimatedCostUSD: number | null;
-  pricingVersion: string | null;
-  source: 'cli-structured-event' | 'cli-stream-parser';
 }
 
 export interface Workspace {
@@ -345,10 +326,11 @@ export interface GitCommitDetail { sha: string; parents: string[]; author: strin
 export const SUBMIT_DELAY_MS = 200;
 /**
  * A request as it is typed into an agent's terminal: a bracketed paste when the program asked for one (mode 2004), so it
- * knows where the paste ends and the Enter after it sends, however long the text. A paste end inside the text is
- * dropped, so the text cannot end the paste early and type the rest as keys.
+ * knows where the paste ends and the Enter after it sends, however long the text. A paste mark inside the text
+ * loses its ESC (every one before it), so the text cannot end the paste early and type the rest as keys. Only the ESC
+ * goes: taking the whole mark out could join the text around it into a new one (`ESC[20` + `ESC[201~` + `1~`).
  */
-export const typedRequest = (text: string, bracketed: boolean) => bracketed ? `\x1b[200~${text.replace(/\x1b\[20[01]~/g, '')}\x1b[201~` : text;
+export const typedRequest = (text: string, bracketed: boolean) => bracketed ? `\x1b[200~${text.replace(/\x1b+(?=\[20[01]~)/g, '')}\x1b[201~` : text;
 /**
  * How long its Enter waits. Typed as keys, a long request is taken in as one paste burst for longer: 4,000 characters
  * sent to a Codex terminal (2026-11-27) were still being taken in after 200 ms, so their Enter became a new line.

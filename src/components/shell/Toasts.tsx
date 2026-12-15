@@ -234,7 +234,7 @@ function RulesNotice() {
   return applied.length ? <RulesNoticeCard applied={applied} onDismiss={dismissRulesNotice} /> : null;
 }
 
-/** What loading the saved workspace changed (Gemini channels removed, as Trace no longer runs Gemini), until dismissed. */
+/** What loading the saved workspace changed or found (a Trace 1.20 Gemini seat removed, channels that kept running while Trace was closed), until dismissed. */
 function LoadNotice() {
   const notice = useWorkspaceStore((state) => state.loadNotice);
   if (!notice) return null;

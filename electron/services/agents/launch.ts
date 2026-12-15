@@ -54,6 +54,12 @@ export function firstRequestFits(definition: AgentDefinition, prompt: string): b
   if (!definition.firstRequest || !promptFits(prompt)) return false;
   return !(definition.firstRequest.args.includes('{prompt}') && prompt.trimStart().startsWith('-'));
 }
+/**
+ * Whether a terminal run of this definition gets its MCP servers as arguments (codex-toml), which other accounts on the
+ * computer can read: a secret such as the channel tools' address must then go in a private file the arguments only name
+ * (hub/channel-address.ts). A claude-json definition gets a private file, and a chat gets them over ACP.
+ */
+export const serversInArguments = (definition: AgentDefinition, chat: boolean) => !chat && definition.mcp?.format === 'codex-toml';
 /** Whether a definition can take Trace's shared memory and channel tools at all (its settings say so when not). */
 export const takesTools = (definition: AgentDefinition) => Boolean(definition.mcp && definition.mcp.format !== 'none');
 

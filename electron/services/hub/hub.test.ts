@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { claudeProjectKey, ConfigService, readConfig, updateConfig } from './config';
+import { claudeProjectKey, ConfigService, publicArgs, readConfig, updateConfig } from './config';
 import { MemoryService } from './memory';
 import { COMPARED_FILE, DriveMirror } from './drive';
 import { decisions, decisionTitle, itemTitle, openItems, resolvedTitle, retiredTitle } from '../../../shared/memory-items';
@@ -56,6 +56,22 @@ describe('native configuration management', () => {
   });
   it.skipIf(!canSymlink)('rejects config files reached through symbolic links', () => {
     const { root, project } = setup(); const file = path.join(project, '.mcp.json'); fs.symlinkSync(path.join(root, 'outside.json'), file); expect(() => readConfig(file)).toThrow('symbolic');
+  });
+  // Before, `Authorization: Bearer <token>` (mcp-remote --header) was shown whole and the argument after it hidden instead.
+  it('hides a key in a server argument wherever its value is: the next argument, the same one, or a header', () => {
+    expect(publicArgs(['-y', 'mcp-remote', 'https://mcp.example.com/sse', '--header', 'Authorization: Bearer sk-live-abc123'])).toEqual(['-y', 'mcp-remote', 'https://mcp.example.com/sse', '--header', 'Authorization: [redacted]']);
+    expect(publicArgs(['-H', 'X-API-Key: k123', '--verbose'])).toEqual(['-H', 'X-API-Key: [redacted]', '--verbose']);
+    // A header under a name that does not look like a key, a value with base64 padding, and one with no flag before it.
+    expect(publicArgs(['--header', 'X-Custom-Auth: abc', '--header=Authorization: Basic dXNlcjpwYXNz=='])).toEqual(['--header', 'X-Custom-Auth: [redacted]', '--header=Authorization: [redacted]']);
+    expect(publicArgs(['Authorization: Bearer YWJj=='])).toEqual(['Authorization: [redacted]']); expect(publicArgs(['Bearer-token abc'])).toEqual(['[redacted]']);
+    expect(publicArgs(['--api-key', 'v', '--token=v', 'server.js'])).toEqual(['--api-key', '[redacted]', '--token=[redacted]', 'server.js']);
+    expect(publicArgs(['https://mcp.example.com/sse?token=abc', '-H', 'localhost'])).toEqual(['https://mcp.example.com/sse?token=[redacted]', '-H', 'localhost']);
+    // A server's own file in a folder with a space in its name is no key, though a word in its path looks like one.
+    expect(publicArgs(['C:\\Users\\John Smith\\mcp\\secrets-mcp\\index.js'])).toEqual(['C:\\Users\\John Smith\\mcp\\secrets-mcp\\index.js']);
+    expect(publicArgs(['/Users/john smith/token-server/index.js', '--port=1'])).toEqual(['/Users/john smith/token-server/index.js', '[redacted]']);
+    // Through the inventory, as the Tools page gets it.
+    const { root, project } = setup(); fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { remote: { command: 'npx', args: ['mcp-remote', 'https://mcp.example.com/sse', '--header', 'Authorization: Bearer sk-live-abc123'] } } }));
+    expect(JSON.stringify(new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')).inventory(project))).not.toContain('sk-live-abc123');
   });
   it('discovers instruction/skill files and disables a Codex skill without disturbing other settings', () => {
     const { root, project } = setup(); fs.writeFileSync(path.join(project, 'AGENTS.md'), 'Project instructions'); const skill = path.join(root, '.codex', 'skills', 'review'); fs.mkdirSync(skill, { recursive: true }); fs.writeFileSync(path.join(skill, 'SKILL.md'), '# Review skill'); fs.writeFileSync(path.join(root, '.codex', 'config.toml'), 'model="custom"\n'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project); expect(inventory.extensions.some((s) => s.kind === 'memory' && s.preview === 'Project instructions')).toBe(true); const found = inventory.extensions.find((s) => s.kind === 'skill')!; service.mutate({ action: 'toggle-extension', id: found.id, enabled: false }); const cfg = readConfig(path.join(root, '.codex', 'config.toml')).data; expect(cfg.model).toBe('custom'); expect(cfg.skills.config).toEqual([{ path: skill, enabled: false }]);

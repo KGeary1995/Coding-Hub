@@ -11,7 +11,8 @@ import { atLeast } from './attention';
 import { HubError } from './engine-adapter';
 
 export interface Executable { file: string; prefixArgs: string[]; extraEnv: Record<string, string>; displayPath: string }
-export interface DiscoveredEngine { info: EngineInfo; executable: Executable | null }
+/** `code` is the HubError code discovery stopped at, so a caller can tell a CLI that is not there from one found but unusable. */
+export interface DiscoveredEngine { info: EngineInfo; executable: Executable | null; code?: string }
 
 /**
  * The PATH a login shell sets up. A Mac app opened from Finder or the Dock starts with only the system folders, so a
@@ -309,6 +310,6 @@ export async function discoverEngine(engine: CLIEngine, environment?: Record<str
     return { info, executable };
   } catch (error) {
     info.error = error instanceof HubError ? error.message : 'CLI discovery failed. Check the local installation.';
-    return { info, executable: null };
+    return { info, executable: null, ...(error instanceof HubError ? { code: error.code } : {}) };
   }
 }

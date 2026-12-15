@@ -48,7 +48,8 @@ export class PluginApi {
   constructor(private host: PluginApiHost) {}
   start() {
     return new Promise<void>((resolve, reject) => {
-      const server = http.createServer((request, response) => void this.handle(request, response));
+      // A throw before handle's own try (a broken %-escape in the id, storage that cannot be read) is answered, never left hanging.
+      const server = http.createServer((request, response) => void this.handle(request, response).catch(() => { request.resume(); if (response.headersSent) return; response.writeHead(400, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ error: 'The request could not be read.' })); }));
       server.on('error', (error) => { if (this.server !== server) reject(error); });
       server.listen(0, '127.0.0.1', () => { this.server = server; this.port = (server.address() as AddressInfo).port; resolve(); });
     });

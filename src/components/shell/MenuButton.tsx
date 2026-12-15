@@ -36,10 +36,11 @@ export function MenuButton({ label, ariaLabel, items, className = '', buttonClas
   return <div className={`tr-menu ${className}`} ref={root} onKeyDown={onKeyDown}>
     <button ref={button} className={`tr-menu-button ${buttonClassName} ${active ? 'active' : ''}`} aria-label={ariaLabel} aria-current={current ? 'page' : undefined} title={title} aria-describedby={describedBy} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled} onClick={() => setOpen(!open)}>{label}<span aria-hidden="true" className="tr-caret">▾</span></button>
     {open && <div className="tr-menu-list" role="menu" id={id} aria-label={ariaLabel}>
-      {items.map((item, index) => item.choices ? <div key={item.label} className="tr-menu-row" role="group" aria-label={item.label}>
+      {/* Keyed by place too: two projects whose folders have the same name are two rows with one label. */}
+      {items.map((item, index) => item.choices ? <div key={`${index}:${item.label}`} className="tr-menu-row" role="group" aria-label={item.label}>
         {item.icon}<span className="tr-menu-row-label">{item.label}{item.detail && <small>{item.detail}</small>}</span>
         <span className="tr-menu-choices">{item.choices.map((choice) => <button key={choice.name} role="menuitem" aria-label={choice.name} title={choice.title ?? choice.name} disabled={item.disabled} onClick={() => { setOpen(false); choice.onSelect(); }}>{choice.label}</button>)}</span>
-      </div> : <button key={item.label} role={item.role ?? 'menuitem'} aria-describedby={item.detail ? `${id}-${index}` : undefined} className={item.current || item.checked ? 'current' : ''} aria-current={item.current ? 'page' : undefined} aria-checked={item.role ? Boolean(item.checked) : undefined} disabled={item.disabled} onClick={() => { setOpen(false); item.onSelect(); }}>
+      </div> : <button key={`${index}:${item.label}`} role={item.role ?? 'menuitem'} aria-describedby={item.detail ? `${id}-${index}` : undefined} className={item.current || item.checked ? 'current' : ''} aria-current={item.current ? 'page' : undefined} aria-checked={item.role ? Boolean(item.checked) : undefined} disabled={item.disabled} onClick={() => { setOpen(false); item.onSelect(); }}>
         {/* With a detail, the label is the item's name and the detail its description, so it is found and read by its name:
             the detail is left out of the name (aria-hidden; still read as the description), and the name comes from the
             words shown rather than an aria-label, so it is those words (WCAG 2.5.3; audit 1.72 A4). */}

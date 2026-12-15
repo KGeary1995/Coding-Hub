@@ -350,16 +350,15 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
 :is(.ui-table, .usage-table) :is(th, td).num { text-align: right; font-variant-numeric: tabular-nums; }
 .usage-table { white-space: nowrap; }
 /* Empty state: centred in its card, never a dashed box. */
-.ui-empty, .hub-empty, .history-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px 16px; text-align: center; color: var(--tr-fg-dim); }
-:is(.ui-empty, .hub-empty, .history-empty) > svg { flex: none; width: 44px; height: 44px; padding: 12px; border-radius: 50%; background: var(--tr-accent-soft); color: var(--tr-accent); }
+.ui-empty, .history-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px 16px; text-align: center; color: var(--tr-fg-dim); }
+:is(.ui-empty, .history-empty) > svg { flex: none; width: 44px; height: 44px; padding: 12px; border-radius: 50%; background: var(--tr-accent-soft); color: var(--tr-accent); }
 /* Its title is the heading one level under its card's title (h3 under h2, h4 under h3), or a strong: the same look. */
-:is(.ui-empty, .hub-empty, .history-empty) :is(h2, h3, h4, strong) { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
-:is(.ui-empty, .hub-empty, .history-empty) p { max-width: 440px; margin: 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
-:is(.ui-empty, .hub-empty, .history-empty) > .button { margin-top: 8px; }
+:is(.ui-empty, .history-empty) :is(h2, h3, h4, strong) { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+:is(.ui-empty, .history-empty) p { max-width: 440px; margin: 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+:is(.ui-empty, .history-empty) > .button { margin-top: 8px; }
 /* An empty state that reports a failure takes the danger tone, so it reads as an error, not as "nothing here". */
 .ui-empty.danger > svg { background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
 .ui-empty.danger p { color: var(--tr-fg); }
-.hub-empty { min-height: 240px; }
 .history-empty { min-height: 320px; margin: 24px 0; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
 
 /* ---------- The forms and panels the pages had before ---------- */
@@ -392,7 +391,6 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
 .hub-warning, .persistence-alert { --tone: var(--tr-warning); }
 /* A notice that starts with an icon (Saved., Pinned.) keeps the icon level with its words. */
 .hub-feedback:has(> svg) { display: flex; align-items: center; gap: 8px; }
-.hub-list { max-height: 580px; overflow: auto; border: 1px solid transparent; border-radius: var(--tr-r-control); background: var(--tr-well); }
 .extension-row { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border: 0; border-bottom: 1px solid var(--tr-line-faint); background: none; color: var(--tr-fg-muted); text-align: left; }
 .extension-row strong { flex: 1; overflow-wrap: anywhere; font-size: 13px; color: var(--tr-fg-strong); }
 .extension-row > .muted { width: 100%; }
@@ -425,7 +423,7 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
    1.31.1) outweighed the focus and invalid borders, so a focused or invalid field looked like any other. */
 [data-contrast="high"] :is(.muted, .control-note, .eyebrow, .ui-hint):not(.error-message) { color: var(--tr-fg); }
 [data-contrast="high"] :is(.ui-card, .storage-card, .hub-form, .hub-preview, .memory-connection, .help-article, .history-empty) { border-color: var(--tr-fg-dim); }
-[data-contrast="high"] :is(.ui-row, .hub-list, .diagnostic-step:not(.failed), .check-output) { border-color: var(--tr-line-strong); }
+[data-contrast="high"] :is(.ui-row, .diagnostic-step:not(.failed), .check-output) { border-color: var(--tr-line-strong); }
 /* The flat parts' frames come back, in their tone. */
 [data-contrast="high"] :is(.ui-badge, .ui-count, .ui-avatar, .ui-banner, .hub-feedback, .hub-warning, .persistence-alert) { border-color: color-mix(in srgb, var(--tone) 60%, transparent); }
 /* Apart from the list above: inside :is() its element name would outweigh an area's own rule for a row. */

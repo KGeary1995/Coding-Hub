@@ -4,18 +4,23 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ManagedWorktree, ProjectToolsResponse } from '../../../shared/project-tools';
 import { HubError } from '../cli/engine-adapter';
+import { hostEnvironment } from '../cli/discovery';
 import { noHookGitOptions, readOnlyGitOptions } from './git-safety';
-import { execFileTree } from './process-tree';
+import { execFileTree, type TreeError } from './process-tree';
 const recordSchema = z.object({ id: z.uuid(), repository: z.string(), directory: z.string(), branch: z.string(), createdAt: z.string() }).strict();
 const requestSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('worktree-list') }).strict(), z.object({ action: z.literal('worktree-create'), directory: z.string().min(1).max(4096).refine((v) => path.isAbsolute(v) && !v.includes('\0')) }).strict(), z.object({ action: z.literal('worktree-remove'), id: z.uuid() }).strict()]);
 /**
  * Reads use readOnlyGitOptions; `worktree add` checks files out, which needs the repository's filters (`checkout`).
  * A checkout of a large repository can take minutes; a time limit ends Git and everything it started (execFileTree).
+ * The environment is the other Git calls' (hostEnvironment): a Git installed since Trace started is found here too.
  */
 async function git(directory: string, args: string[], checkout = false): Promise<string> {
   const safe = checkout ? noHookGitOptions() : await readOnlyGitOptions(directory);
-  try { return (await execFileTree('git', [...safe, ...args], { cwd: directory, timeout: checkout ? 300_000 : 30_000, maxBuffer: 1024 * 1024, windowsHide: true })).stdout.toString('utf8').trim(); }
-  catch { throw new HubError('WORKTREE_GIT_FAILED', 'Git could not complete the worktree operation. Check that the repository has a commit, is unlocked, and has no unsaved changes before removal.'); }
+  try { return (await execFileTree('git', [...safe, ...args], { cwd: directory, env: { ...hostEnvironment(), GIT_TERMINAL_PROMPT: '0' }, timeout: checkout ? 300_000 : 30_000, maxBuffer: 1024 * 1024, windowsHide: true })).stdout.toString('utf8').trim(); }
+  catch (error) {
+    if ((error as TreeError).code === 'ENOENT') throw new HubError('GIT_NOT_FOUND', 'Git was not found on PATH. Install Git and restart Trace.');
+    throw new HubError('WORKTREE_GIT_FAILED', 'Git could not complete the worktree operation. Check that the repository has a commit, is unlocked, and has no unsaved changes before removal.');
+  }
 }
 /**
  * Deletes Trace's worktree branches (`coding-hub/<id>`) in a repository that no worktree uses any more, but only those

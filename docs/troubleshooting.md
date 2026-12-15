@@ -41,7 +41,7 @@ Crash dumps stay on this computer and are never uploaded. From this version Trac
 
 ### Drive memory sync reports a conflict, or a project says it exceeds its note limit
 
-A Drive note whose content differs from the copy here (same id) is reported as a conflict and neither copy is overwritten; the project's other notes keep syncing (`DriveMirror.run`). Review it with **Shared memory → Inspect Drive conflicts**.
+A Drive note whose content differs from the copy here (same id) is reported as a conflict and neither copy is overwritten; the project's other notes keep syncing (`DriveMirror.run`). Review it with **Settings → Memory and rules → Open shared memory notes → Check for sync conflicts**.
 
 Notes whose copies differ only in bytes (another program rewrote their line endings, say) are compared once and remembered in `~/.coding-hub/memory/.drive-compared.json`. Deleting that file is safe: Trace compares those notes once more.
 
@@ -125,7 +125,7 @@ The message names the cause. From source, run `npm run rebuild:native`, because 
 
 **Symptom:** after an update, a banner says the older administrator helper keeps running, followed by "Windows could not set up the administrator screen service (…)". Up to 1.56.0 the brackets held only "code 1".
 
-**Cause:** when an update ships a different `trace-input.exe`, Trace sets it up again as administrator (`refreshHelper`, `registerTaskScript` in `electron/services/remote/screen-share.ts`). Windows returns only the exit code of a program started with RunAs, so the script's own error was lost. Now `notedScript` writes it, with the run's id, to `last-error.txt` in `C:\Program Files\Trace Input` (only administrators can write there), and `adminError` puts it in the banner. The helper is also waited for until it has exited before it is replaced (`STOP_HELPER`). Seen once on 2026-12-03 (1.53.3 → 1.54.0); the same script then ran without error, so that failure's cause is not known.
+**Cause:** when an update ships a different `trace-input.exe`, Trace sets it up again as administrator (`settleHelper`, `registerTaskScript` in `electron/services/remote/screen-share.ts`). Windows returns only the exit code of a program started with RunAs, so the script's own error was lost. Now `notedScript` writes it, with the run's id, to `last-error.txt` in `C:\Program Files\Trace Input` (only administrators can write there), and `adminError` puts it in the banner. The helper is also waited for until it has exited before it is replaced (`STOP_HELPER`). Seen once on 2026-12-03 (1.53.3 → 1.54.0); the same script then ran without error, so that failure's cause is not known.
 
 **Fix:** the old helper still works. To set up the new one, turn **Also control apps running as administrator** off and on under **Settings → Other computers**, and choose Yes when Windows asks.
 

@@ -28,8 +28,8 @@ export interface FiredRun {
 }
 export const OUTPUT_BYTES = 256 * 1024; const ERROR_BYTES = 16 * 1024;
 /**
- * At most this much JSON in one `fired` answer (at least one record): far below a frame's 16 MB, which all records in one
- * answer passed, so the connection was cut and nothing was collected. A record is at most 256 KB of output and 16 KB of
+ * At most this much JSON in one `fired` answer (at least one record): far below a frame's limit (40 MB; 16 MB when all
+ * records in one answer passed it, so the connection was cut and nothing was collected). A record is at most 256 KB of output and 16 KB of
  * error (in characters; escaped, under 2 MB). Trace forgets what it saved and asks again at its next tick.
  */
 export const FIRED_PAGE_BYTES = 4 * 1024 * 1024;
@@ -58,7 +58,6 @@ export class RunnerRoutines {
   }
   /** Something to run later or now: the runner stays while this is so, even with no Trace and no terminal. */
   armed() { return this.running.size > 0 || this.queue.length > 0 || [...this.table.values()].some((routine) => !routine.paused); }
-  busy() { return this.running.size > 0; }
   start(connected: () => boolean) { this.connected = connected; if (!this.timer) { this.timer = setInterval(() => { if (!connected()) this.tick(); }, ROUTINE_TICK_MS); this.timer.unref?.(); } }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
@@ -140,6 +139,4 @@ export class RunnerRoutines {
    * sends one again.
    */
   async stopAll() { this.table.clear(); this.queue = []; await Promise.all([...this.running.values()].map(({ pty, exited }) => this.deps.stop(pty, exited).catch(() => {}))); }
-  /** Stops every routine run (the runner is leaving). */
-  async close() { this.stop(); await Promise.all([...this.running.values()].map(({ pty, exited }) => this.deps.stop(pty, exited).catch(() => {}))); }
 }

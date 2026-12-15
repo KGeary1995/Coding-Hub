@@ -31,7 +31,8 @@ function Heading({ title, description, icon: Icon, actions }: { title: string; d
 function NoteCommits({ directory, content }: { directory: string | null; content: string }) {
   // At most MAX_REFS are checked; the line says how many more the note names, as read_memory does.
   const all = allCommitRefs(content); const refs = all.slice(0, MAX_REFS); const key = refs.join(','); const [status, setStatus] = useState<CommitStatus | null>(null);
-  useEffect(() => { setStatus(null); if (directory && refs.length) void hubCall<CommitStatus>({ action: 'memory-commits', directory, shas: refs }).then(setStatus).catch(() => setStatus(null)); }, [directory, key]);
+  // An answer for a note or folder no longer shown is dropped (a slower earlier check would otherwise land under this note).
+  useEffect(() => { let active = true; setStatus(null); if (directory && refs.length) void hubCall<CommitStatus>({ action: 'memory-commits', directory, shas: refs }).then((value) => { if (active) setStatus(value); }).catch(() => { if (active) setStatus(null); }); return () => { active = false; }; }, [directory, key]);
   if (!refs.length) return null;
   return <p className="muted" role="status">{status ? describeCommits(status, all.length - refs.length) : directory ? 'Checking its commits…' : 'Choose the project folder to check its commits.'}</p>;
 }
@@ -71,13 +72,27 @@ const NO_HANDOFF: HandoffDraft = { title: '', content: '' };
 export function openingKey(draft: HandoffDraft): string | null { return draft.supersedes && draft.project ? draft.project : null; }
 /** A revision belongs to its note's key: it is dropped once notes under another key are shown, and kept under its own. */
 export function keptHandoff(draft: HandoffDraft, project: string): HandoffDraft { return draft.supersedes && draft.project !== project ? NO_HANDOFF : draft; }
+/** The key no folder has given yet: the page opens on it until the folder's automatic key answers. */
+const NO_KEY = 'coding-hub';
+/**
+ * The key in use once a folder's automatic key answers: the new key while the one in use was automatic (none yet, or the
+ * folder before's), so choosing another project shows and writes that project's notes. A key typed by hand, a picked
+ * note's, or a revision's (`kept`) stays.
+ */
+export function followedKey(current: string, key: string, previousAuto: string | null, kept: string | null): string { return (current === NO_KEY || current === previousAuto) && !kept ? key : current; }
+/** The folder's key a revision being written holds back (it would be dropped under another key): followed once the revision is saved or cancelled. Null when the key would not have moved. */
+export function heldKey(current: string, key: string, previousAuto: string | null, kept: string | null): string | null { return kept && followedKey(current, key, previousAuto, null) !== current ? key : null; }
 export function MemoryPanel() {
   const root = useWorkspaceStore((s) => s.rootDirectory); const [directory, setDirectory] = useState(root); const [notes, setNotes] = useState<MemoryNote[]>([]); const [selected, setSelected] = useState<string | null>(null); const [installing, setInstalling] = useState(false);
   const [query, setQuery] = useState(''); const [conflicts, setConflicts] = useState<MemoryConflict[]>([]);
   /** The handoff being written outlives the page and a change of key (useDraft); a revision belongs to its note's key. */
   const [handoff, setHandoff] = useDraft('memory:handoff', NO_HANDOFF); const { title, content, supersedes } = handoff;
   // A revision under a key chosen by hand opens on that key again: the folder's automatic key would drop it (keptHandoff).
-  const restored = useRef(openingKey(handoff)); const [project, setProject] = useState(restored.current ?? 'coding-hub');
+  const restored = useRef(openingKey(handoff)); const [project, setProject] = useState(restored.current ?? NO_KEY);
+  /** The draft and key as they are when a folder's key answers, and the folder's key a revision held back (`from`: the key it stayed on). */
+  const draft = useRef(handoff); draft.current = handoff; const shown = useRef(project); shown.current = project; const held = useRef<{ from: string; to: string } | null>(null);
+  // The revision is saved or cancelled: the folder chosen meanwhile is followed, unless another key was chosen since.
+  useEffect(() => { const wait = held.current; if (supersedes || !wait) return; held.current = null; setProject((current) => current === wait.from ? wait.to : current); }, [supersedes]);
   const setTitle = (value: string) => setHandoff((current) => ({ ...current, title: value })); const setContent = (value: string) => setHandoff((current) => ({ ...current, content: value }));
   // Filtered again only when the notes or the search change, not on each key typed in the title or notes fields.
   const visibleNotes = useMemo(() => { const wanted = query.toLowerCase().trim(); return wanted ? notes.filter((note) => `${note.title} ${note.content} ${note.author}`.toLowerCase().includes(wanted)) : notes; }, [notes, query]);
@@ -100,6 +115,8 @@ export function MemoryPanel() {
   useEffect(() => { const timer = setTimeout(() => applyKey(keyText), KEY_PAUSE_MS); return () => clearTimeout(timer); }, [keyText]); // eslint-disable-line react-hooks/exhaustive-deps
   // Automatic memory files notes under a key derived from the repository, so show it for the selected project.
   const [autoKey, setAutoKey] = useState<string | null>(null);
+  /** The last folder's automatic key that answered: a folder whose key cannot be read, or no folder, leaves it, so the next one still follows. */
+  const previousAuto = useRef<string | null>(null);
   /** Why the Drive folder cannot be used (a Windows path on a Mac, a folder that is gone), so sync never fails unseen. */
   const [driveProblem, setDriveProblem] = useState<string | null>(null);
   /** The project's own coding-hub-memory entries: one with another key or notes folder splits the notes in two. */
@@ -107,7 +124,7 @@ export function MemoryPanel() {
   useEffect(() => { let active = true; setEntries([]); if (directory) hubCall<MemoryEntry[]>({ action: 'memory-entries', directory }).then((value) => { if (active) setEntries(value); }).catch(() => { /* Shown as no entries. */ }); return () => { active = false; }; }, [directory, entriesLoad]);
   const splitEntries = entries.filter((entry) => entry.key !== null && !entry.current); const foreignEntries = entries.filter((entry) => entry.key === null);
   useEffect(() => { let active = true; hubCall<DriveStatus>({ action: 'drive-status' }).then((status) => { if (active) setDriveProblem(status.problem ?? null); }).catch(() => { /* The Sync now button reports it. */ }); return () => { active = false; }; }, [prefs.driveDirectory]);
-  useEffect(() => { let active = true; setAutoKey(null); if (directory) hubCall<string>({ action: 'memory-key', directory }).then((key) => { if (!active) return; setAutoKey(key); /* Open on the notes channels in this folder actually use, unless another key was chosen (a revision's, once). */ const kept = restored.current; restored.current = null; setProject((current) => current === 'coding-hub' && !kept ? key : current); }).catch(() => {}); return () => { active = false; }; }, [directory]);
+  useEffect(() => { let active = true; setAutoKey(null); if (directory) hubCall<string>({ action: 'memory-key', directory }).then((key) => { if (!active) return; setAutoKey(key); /* Open on the notes channels in this folder actually use, and follow the folder when it changes, unless another key was chosen or a revision is being written (it would be dropped under the new key: held until it is saved or cancelled). */ const kept = restored.current ?? openingKey(draft.current); restored.current = null; const before = previousAuto.current; previousAuto.current = key; const later = heldKey(shown.current, key, before, kept); held.current = later ? { from: shown.current, to: later } : null; setProject((current) => followedKey(current, key, before, kept)); }).catch(() => {}); return () => { active = false; }; }, [directory]);
   // A note picked in the command menu switches to its project key and reloads it. The pick belongs to that one load: an
   // earlier load (one that answered before React discarded it, as on a slow computer) neither takes it nor clears it.
   const requested = useWorkspaceStore((s) => s.openMemoryNote); const pendingNote = useRef<{ id: string; load: number } | null>(null); const loads = useRef(0); const [load, setLoad] = useState(0);

@@ -61,7 +61,7 @@ Field rules (validated with zod in `shared/agent-definition.ts`; unknown fields 
   - All regexes are compiled once, limited to 200 characters, and tried only on the screen's lines.
 - `mcp.format`:
   - `claude-json` writes `{"mcpServers":{…}}` to a per-run file passed through `{file}`.
-  - `codex-toml` passes `--config mcp_servers.<name>.*` arguments the way Codex's launch does.
+  - `codex-toml` passes `--config mcp_servers.<name>.*` arguments the way Codex's launch does. The channel tools' secret address is never among them: they name a private per-run file that holds it.
   - `none` (the default) means no MCP.
 - `instructions`: `args` with `{text}`, or `env` naming a variable. It carries the memory context, the same text Claude gets through `--append-system-prompt`.
 - `acp` (phase 2, optional): `args` start the program as an Agent Client Protocol server, with no placeholder (empty when the program is the server itself). `modes` names the session mode (`session/set_mode`) for `ask`, `edits` and `full`; each is optional and is a mode id the agent lists (`^[A-Za-z0-9][\w.:/-]{0,79}$`, so never a flag). A definition without `acp` is still `schema: 1` and valid.
@@ -117,8 +117,10 @@ Everything above is built, with these differences. Each was chosen to keep the p
 - **Placeholders are per field.** `{model}` works only in `models.arg`, `{id}` in `resume.args`, `{prompt}` in `firstRequest.args`, `{file}` in `mcp.args` and `{text}` in `instructions.args`. Each of those fields must contain its placeholder. Braces that are not a placeholder (JSON in an argument) are left alone.
 - **Models and conversation IDs** must start with a letter or digit, so neither can be read as a flag (`AGENT_MODEL`, `AGENT_RESUME_ID`).
 - **Environment.** `env` may not set `PATH`, `ELECTRON_RUN_AS_NODE` or any `CODING_HUB_*` variable. At most 20 variables are allowed.
-- **Confirmation.** A definition is on when its hash is in `agents-confirmed.json`. Saving or **Turn on** puts it there after the native dialog. A definition changed by hand, or copied in from elsewhere, is **Off** until confirmed. **Test start** also asks before it runs a definition that is not saved and confirmed.
+- **Confirmation.** A definition is on when its hash is in `agents-confirmed.json`. Saving or **Turn on** puts it there after the native dialog. A definition changed by hand, or copied in from elsewhere, is **Off** until confirmed. **Test start** also asks before it runs a definition that is not saved and confirmed. The dialog (`describeDefinition`) also names the arguments run as given elsewhere: `Conversation list:` (`resume.listArgs`) and `First request:` (`firstRequest.args`).
+- **Probes.** Test start, the `--help` and `--version` runs of Draft it for me and the conversation list are stopped at their limit (time or output) with everything they started (`stopTree`), and end with the program even when something it left running holds its output open.
 - **Status signals.**
+  - A question announced by a notification (an OSC notification whose text matches a `waiting` pattern; its text is never drawn on the screen) keeps the channel at Needs you until the person types, a later notification comes, or the turn ends. Before, the next screen read cleared it, since the screen did not show the question.
   - `waiting` patterns are tried on the bottom six lines of the screen that have text, not the whole screen, so a question answered earlier and still visible higher up does not keep the channel at Needs you.
   - `turnEnd` is tried on the line the cursor is on, up to the cursor (so `^> $` matches its trailing space), and on the last line with text.
   - A turn can end only after Enter was pressed in the channel and the agent printed something more than 250 ms later. The program's start screen is therefore never read as a finished turn.
@@ -167,7 +169,7 @@ Many agents speak the [Agent Client Protocol](https://agentclientprotocol.com): 
 **Not built in phase 2**
 
 - Usage and cost from a custom agent's own files or output. From 1.60 its runs are recorded (agent, start, end) and listed in **Usage → Sessions**; an ACP chat's tokens count when the prompt response carries `usage` (ACP's unstable `Usage`), and its cost when a `usage_update` carries `cost` in USD. Nothing else is counted, and a run that reports nothing says "not reported" (see reference.md, **Usage and prices**).
-- Linked computers: another computer's tab offers its custom agents' terminals, but does not show or add a custom chat as a chat yet (its channel list does not know engine `custom`).
+- Linked computers: another computer's tab offers its custom agents' terminals, but does not show or add a custom chat as a chat yet. The channel list carries it (engine `custom` with `chat` and `agent`), but the tab's chat view (`LinkedChat`) is not offered for a custom agent: its tile says "<Agent>'s chat is on <computer>. This tab does not show a custom agent's chat yet. Write to it on <computer>, or from a phone linked to it."
 - Tasks from Tasks and bot routines that run as a task (scheduled jobs before) still open a custom agent as a terminal; a custom chat takes a task sent to it, read from its thread like other chats.
 
 ## Phase 2 as built: from a list and sync between computers

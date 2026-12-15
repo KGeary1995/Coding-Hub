@@ -372,7 +372,8 @@ export class AcpStream implements ChatStream {
    * Compacts the conversation as a turn of its own (from 1.47, for a Round Table seat's handoff): agy runs a prompt of
    * `/compact` as its command once it has listed it (agy 1.5.16, checked 2026-11-25: no reply text, and the next turn's
    * input was smaller by the history). Sent before that list came, agy's model took it as a message, so only then; and
-   * only for agy, the one agent it was checked with. Returns whether it was sent.
+   * only for an agent with a command of its own (`compactCommand`: Hermes Agent's `compress`) or agy, the agents it was
+   * checked with. Returns whether it was sent.
    */
   compact() { const command = this.agent.compactCommand ?? (this.agent.agy ? 'compact' : null); if (!command || !this.commands.has(command)) return false; this.send(`/${command}`, []); return true; }
   /** `shown`: the request was shown as an approval, so its end is said (one Trace answered itself never was). */

@@ -8,8 +8,6 @@ import { promisify } from 'node:util';
  * decompress in memory (Node's zlib has zstd from 22.15; Electron 44 ships Node 24) and read them as they read a `.jsonl`.
  */
 export const COMPRESSED = '.zst';
-/** A conversation file name: Claude Code's transcripts and Codex's rollouts, compressed or not. */
-export const isLog = (name: string) => name.endsWith('.jsonl') || name.endsWith(`.jsonl${COMPRESSED}`);
 export const isCompressed = (file: string) => file.endsWith(COMPRESSED);
 /** The rollout's name as a `.jsonl`: the same rollout before and after Codex compressed it. */
 export const plainName = (file: string) => isCompressed(file) ? file.slice(0, -COMPRESSED.length) : file;

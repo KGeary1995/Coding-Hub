@@ -16,7 +16,7 @@ import { topicList, type Git, type RepoUrl } from '../plugins/github';
 import type { SyncedAgents } from '../hub/device-sync';
 import { fetchDefinition } from './from-github';
 import { offeredModels } from '../chat/acp-stream';
-import { stopTree } from '../repository/process-tree';
+import { onChildEnd, stopTree } from '../repository/process-tree';
 import { readyAgent, type ReadyAgent } from '../../../shared/agent-catalog';
 import { terminalModelArg } from '../../../shared/hermes';
 
@@ -117,19 +117,25 @@ export async function findReady(ready: ReadyAgent, env: Record<string, string>, 
   }
 }
 
-/** Runs a program without a shell and keeps what it prints, at most `limit` bytes; stopped after `timeout`. */
+/**
+ * Runs a program without a shell and keeps what it prints, at most `limit` bytes; stopped after `timeout`. The stop ends
+ * everything it started (a pip launcher's Python), and the run ends with the program even while something it left
+ * running holds the output open (onChildEnd), so a probe never waits for ever.
+ */
 export function runCaptured(executable: Executable, args: string[], options: { env: Record<string, string>; timeout: number; limit: number; input?: string; cwd?: string }): Promise<{ output: string; exitCode: number | null; timedOut: boolean }> {
   return new Promise((resolve) => {
-    let output = ''; let timedOut = false; let done = false;
+    let output = ''; let timedOut = false; let done = false; let stopped = false;
     const finish = (exitCode: number | null) => { if (done) return; done = true; clearTimeout(timer); resolve({ output: output.slice(0, options.limit), exitCode, timedOut }); };
     let child: ReturnType<typeof spawn>;
-    try { child = spawn(executable.file, [...executable.prefixArgs, ...args], { cwd: options.cwd ?? probeDirectory(), env: { ...options.env, ...executable.extraEnv }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); }
+    try { child = spawn(executable.file, [...executable.prefixArgs, ...args], { cwd: options.cwd ?? probeDirectory(), env: { ...options.env, ...executable.extraEnv }, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] }); }
     catch (error) { resolve({ output: `It could not start: ${(error as Error).message}`, exitCode: null, timedOut: false }); return; }
-    const timer = setTimeout(() => { timedOut = true; try { child.kill(); } catch { /* Gone. */ } }, options.timeout);
-    const take = (chunk: Buffer) => { if (output.length < options.limit) output += chunk.toString('utf8'); else try { child.kill(); } catch { /* Gone. */ } };
+    /** Once: every later chunk past the limit would start another taskkill on Windows. */
+    const stop = () => { if (stopped) return; stopped = true; stopTree(child.pid); };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, options.timeout);
+    const take = (chunk: Buffer) => { if (output.length < options.limit) output += chunk.toString('utf8'); else stop(); };
     child.stdout?.on('data', take); child.stderr?.on('data', take);
     child.once('error', (error) => { output += `It could not start: ${error.message}`; finish(null); });
-    child.once('close', (code) => finish(code));
+    onChildEnd(child, finish);
     child.stdin?.on('error', () => {}); child.stdin?.end(options.input ?? '');
   });
 }
@@ -195,6 +201,9 @@ export function describeDefinition(definition: AgentDefinition, program: string)
   else lines.push('Permissions: the program’s own settings (no arguments)');
   const modelArg = terminalModelArg(definition); if (modelArg) lines.push(`Model: ${commandLine([...modelArg])}`);
   if (definition.resume) lines.push(`Resume: ${commandLine(definition.resume.args)}`);
+  // Run as given too: the list alone (conversations), and a first request after the other arguments (launch.ts).
+  if (definition.resume?.listArgs) lines.push(`Conversation list: ${commandLine(definition.resume.listArgs)}`);
+  if (definition.firstRequest) lines.push(`First request: ${commandLine(definition.firstRequest.args)}`);
   if (definition.mcp && definition.mcp.format !== 'none') lines.push(`Shared memory and channel tools: ${definition.mcp.format === 'claude-json' ? commandLine(definition.mcp.args ?? []) : 'Codex-style --config mcp_servers.* arguments'}`);
   if (definition.instructions) lines.push(`Instructions: ${'args' in definition.instructions ? commandLine(definition.instructions.args) : `in ${definition.instructions.env}`}`);
   // A chat or Round Table seat starts the program with these instead (docs/custom-agents.md, phase 2).

@@ -11,15 +11,15 @@ import type { SettingsSectionId } from './settings-index';
 export interface PhoneSettings { safeActions: boolean; taskPullRequests: boolean; watchPullRequests: boolean; autoCleanup: boolean; autoChecks: boolean; taskTools: boolean; alerts: boolean; dailyTokens: number | null; dailyCost: number | null; limitWarning: number | null }
 /** What a phone sends: the fields to change, the others left out. `null` clears a budget, or puts the warning share back to 80%. */
 export type PhoneSettingsChange = Partial<PhoneSettings>;
-/** `run`: decides how agents run, so changing it takes Can start and stop agents, as a channel's settings do. `name` is the setting's name in shared/settings-index.ts, where the phone's search finds it. */
-export interface PhoneSetting { field: keyof PhoneSettings; section: SettingsSectionId; name: string; note: string; kind: 'switch' | 'tokens' | 'dollars' | 'percent'; run?: true }
+/** `name` is the setting's name in shared/settings-index.ts, where the phone's search finds it. Changing any of them takes Can start and stop agents (remote-server.ts). */
+export interface PhoneSetting { field: keyof PhoneSettings; section: SettingsSectionId; name: string; note: string; kind: 'switch' | 'tokens' | 'dollars' | 'percent' }
 export const PHONE_SETTINGS: PhoneSetting[] = [
-  { field: 'safeActions', section: 'agents', run: true, kind: 'switch', name: 'Let agents run safe commands without asking', note: 'Look-only commands, tests and builds skip the prompt. For channels started after this.' },
-  { field: 'taskPullRequests', section: 'tasks', run: true, kind: 'switch', name: 'Open a pull request when a task is ready for review', note: 'Pushes a new branch to GitHub, never to main and never forced.' },
-  { field: 'watchPullRequests', section: 'tasks', run: true, kind: 'switch', name: 'Watch each task\'s pull request', note: 'Every 2 minutes: failing checks go back to the agent to fix; passing checks, reviews and a merge come to you.' },
-  { field: 'autoCleanup', section: 'tasks', run: true, kind: 'switch', name: 'Clean up finished work by itself', note: 'When a task’s pull request is merged, the task moves to Done and its worktree is removed if nothing in it would be lost.' },
-  { field: 'autoChecks', section: 'tasks', run: true, kind: 'switch', name: 'Check the project after each agent turn', note: 'Runs the project’s own checks and sends a failure back to the agent, up to 3 times.' },
-  { field: 'taskTools', section: 'agents', run: true, kind: 'switch', name: 'Let agents read and update Tasks', note: 'Agents can’t move a task to Done or remove it: you do, or Trace once its pull request is merged. For channels started after this.' },
+  { field: 'safeActions', section: 'agents', kind: 'switch', name: 'Let agents run safe commands without asking', note: 'Look-only commands, tests and builds skip the prompt. For channels started after this.' },
+  { field: 'taskPullRequests', section: 'tasks', kind: 'switch', name: 'Open a pull request when a task is ready for review', note: 'Pushes a new branch to GitHub, never to main and never forced.' },
+  { field: 'watchPullRequests', section: 'tasks', kind: 'switch', name: 'Watch each task\'s pull request', note: 'Every 2 minutes: failing checks go back to the agent to fix; passing checks, reviews and a merge come to you.' },
+  { field: 'autoCleanup', section: 'tasks', kind: 'switch', name: 'Clean up finished work by itself', note: 'When a task’s pull request is merged, the task moves to Done and its worktree is removed if nothing in it would be lost.' },
+  { field: 'autoChecks', section: 'tasks', kind: 'switch', name: 'Check the project after each agent turn', note: 'Runs the project’s own checks and sends a failure back to the agent, up to 3 times.' },
+  { field: 'taskTools', section: 'agents', kind: 'switch', name: 'Let agents read and update Tasks', note: 'Agents can’t move a task to Done or remove it: you do, or Trace once its pull request is merged. For channels started after this.' },
   { field: 'alerts', section: 'alerts', kind: 'switch', name: 'Desktop notifications', note: 'On the computer, when a channel needs you or fails, or a limit gets close.' },
   { field: 'dailyTokens', section: 'alerts', kind: 'tokens', name: 'Daily token budget', note: 'New tokens on the computer. Leave empty for none.' },
   { field: 'dailyCost', section: 'alerts', kind: 'dollars', name: 'Daily cost budget in USD', note: 'Leave empty for none.' },

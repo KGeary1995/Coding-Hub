@@ -28,9 +28,6 @@ export function resetKey(resets: string | null, day: string): string {
 }
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-/** In shared/plan-limits.ts since the status bar's Claude cell needs the same rule (audit-all A4); kept exported here. */
-export { distinctAccounts };
-
 /**
  * Warnings for today's usage against the daily budgets set in Settings, and for each plan limit the CLIs report, each
  * at most once: at the warning share and again when it is reached (a plan limit once per window, by when it resets).
@@ -45,7 +42,7 @@ export function usageAlerts(today: DayUsage, limits: PlanLimits[], preferences: 
   const budget = (kind: 'tokens' | 'cost', used: number | null, limit: number | null | undefined, text: (value: number) => string) => {
     if (!limit || used === null) return;
     const share = used / limit; const level = share >= 1 ? 100 : share >= warning ? Math.round(warning * 100) : 0; if (!level) return;
-    once(`${today.day}:${kind}:${level}`, { title: level === 100 ? `Today's ${kind === 'tokens' ? 'token' : 'cost'} budget is used up` : `${Math.round(share * 100)}% of today's ${kind === 'tokens' ? 'token' : 'cost'} budget used`, body: `${text(used)} of ${text(limit)} today on this computer.`, target: { view: 'usage' } });
+    once(`${today.day}:${kind}:${level}`, { title: level === 100 ? `Today's ${kind === 'tokens' ? 'token' : 'cost'} budget is used up` : `${Math.round(share * 100)}% of today's ${kind === 'tokens' ? 'token' : 'cost'} budget used`, body: `${text(used)} of ${text(limit)} today${today.others?.length ? ' on all your computers' : ' on this computer'}.`, target: { view: 'usage' } });
   };
   budget('tokens', tokens, preferences.dailyTokens, (value) => `${compact(value)} tokens`);
   budget('cost', cost, preferences.dailyCost, (value) => `$${value.toFixed(2)}`);

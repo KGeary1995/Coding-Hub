@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { channelNumber, channelsOf, useWorkspaceStore } from '../state/workspace-store';
 import { startSession } from './use-native-host';
-import { watchOutput, writeTerminal } from './terminals';
+import { terminalLines, watchOutput, writeTerminal } from './terminals';
 import { sendToChannel } from './send-to-channel';
 import { DEFAULT_WAIT_SECONDS, outputMatcher, startOrder, STARTUP_QUESTIONS } from '../../shared/start-order';
 import { isAgentConfig, isChatRun, type Session } from '../../shared/types';
@@ -70,6 +70,20 @@ const sessionOf = (id: string) => useWorkspaceStore.getState().sessions.find((it
 /** The tiles as laid out, row by row: channels on the same step start in this order. */
 const tileOrder = () => [...useWorkspaceStore.getState().tiles].sort((a, b) => a.y - b.y || a.x - b.x).map((tile) => tile.sessionId);
 
+/** A shell's prompt with nothing typed after it (bash and zsh end theirs with $, # or %, PowerShell and cmd with >, some themes with ❯): the command before it has ended. */
+const PROMPT = /[$#%>❯]$/;
+/**
+ * What a running shell's terminal shows of a command still running: the lines after the last one that typed `command`
+ * (all of them for a step with no command), and nothing once the last line is a prompt. Text a command printed before
+ * it ended (a dev server's "ready", then Ctrl+C) says nothing about now. A prompt this does not know reads as still running.
+ */
+export function runningOutput(lines: string[], command?: string): string {
+  let end = lines.length; while (end > 0 && !lines[end - 1].trim()) end--;
+  if (!end || PROMPT.test(lines[end - 1].trimEnd())) return '';
+  const typed = command?.trim(); let start = 0;
+  if (typed) for (let index = end - 1; index >= 0; index--) if (lines[index].includes(typed)) { start = index + 1; break; }
+  return lines.slice(start, end).join('\n');
+}
 /**
  * Starts the channels that have a step, one after another (shared/start-order.ts). Waits for each to start, types a
  * shell's command, offers an agent's first request on its tile, and holds the next step until a waited-for text appears.
@@ -92,6 +106,11 @@ export async function startInOrder() {
       // Watching starts before the channel does, so output written while it starts is not missed.
       let seen = false; const found = step.waitFor ? outputMatcher(step.waitFor) : null;
       const unwatch = found ? watchOutput(planned.id, (data) => { if (!seen && found(data)) { seen = true; wake?.(); } }) : () => {};
+      // An already running channel printed its text before this press, where the watcher never sees it: what its terminal
+      // shows counts too. Without this the wait ran out and the rest were never started. A shell's counts only from the
+      // command still running (runningOutput): a server since stopped left its text in the scrollback.
+      const shown = wasRunning && found ? terminalLines(planned.id, Infinity) ?? [] : [];
+      if (found?.(isAgentConfig(before.config) ? shown.join('\n') : runningOutput(shown, step.command))) seen = true;
       try {
         // A custom agent whose definition takes its first request as arguments is given it at start (docs/custom-agents.md).
         const prompted = !wasRunning && await startSession(planned.id, step.prompt && before.config.engine === 'custom' ? { firstRequest: step.prompt } : {});
@@ -100,7 +119,7 @@ export async function startInOrder() {
         // An already running channel is not typed into again: its command or request was for its start.
         if (!wasRunning && step.command && !isAgentConfig(session.config)) await writeTerminal(planned.id, step.command + '\r');
         if (!wasRunning && !prompted && step.prompt && isAgentConfig(session.config)) void sendWhenReady(planned.id, step.prompt);
-        if (!found || isChatRun(session.config) || index === steps.length - 1) continue;
+        if (!found || seen || isChatRun(session.config) || index === steps.length - 1) continue;
         useStartOrder.setState({ progress: { step: index + 1, steps: steps.length, channel: number, waiting: step.waitFor! } });
         const seconds = step.waitSeconds ?? DEFAULT_WAIT_SECONDS; const runId = session.runId;
         // Woken by the text, by Stop, or every second to see whether the channel stopped; ends at the time limit.

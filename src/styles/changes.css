@@ -141,11 +141,10 @@
 .tr-step-head { display: flex; flex-direction: column; gap: 4px; }
 .tr-step-head > h3 { line-height: 24px; }
 .tr-step-meta { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
-.tr-step-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tr-delivery .delivery-form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0; }
 .tr-delivery .delivery-form > :is(input, textarea, select, .ui-field) { align-self: stretch; }
 /* A long label wraps in the narrow column instead of being cut. */
-.tr-delivery :is(.tr-step-actions, .delivery-form, .tr-delivery-result) > .button { max-width: 100%; padding: 8px 12px; white-space: normal; text-align: center; }
+.tr-delivery :is(.delivery-form, .tr-delivery-result) > .button { max-width: 100%; padding: 8px 12px; white-space: normal; text-align: center; }
 .tr-step-note { flex: none; }
 .tr-delivery-result { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .tr-delivery-result pre { align-self: stretch; max-height: 160px; }

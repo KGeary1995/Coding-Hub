@@ -49,7 +49,6 @@ export class DiscordGateway {
   private ctor: typeof WebSocket; private random: () => number;
   constructor(private host: GatewayHost, private options: GatewayOptions = {}) { this.ctor = options.WebSocket ?? globalThis.WebSocket; this.random = options.random ?? Math.random; }
   get running() { return !this.stopped; }
-  get open() { return this.socket !== null; }
   start() { if (!this.stopped) return; this.stopped = false; this.attempt = 0; this.connect(); }
   /** Closes with 1000, which ends the session (the bot shows offline); nothing reconnects until `start`. */
   stop() { this.stopped = true; this.session = null; this.seq = null; this.clearTimers(); this.letGo(1000); }

@@ -4,7 +4,7 @@ import { fromSideQuestion } from '../../../shared/chat';
 import { chatAnswered, chatDrafts, useChatStore, type ChatThread } from '../../state/chat-store';
 import { latestAnswer, useSideChats, type SideChat as SideChatState } from '../../state/side-chats';
 import { closeAside, sendAside, sideAgent, stopAside } from '../../runtime/side-chat';
-import { EMPTY, Item, requestLinks } from './ChatParts';
+import { EMPTY, Item, refocus, requestLinks } from './ChatParts';
 
 /**
  * A chat's side chat (T3 Code's side chats): a small panel over the message box where a quick question is asked on a copy
@@ -24,8 +24,11 @@ export function SidePanel({ leadId, side, thread, onAdd }: { leadId: string; sid
   const { carded } = requestLinks(thread.items);
   useEffect(() => { if (text) chatDrafts.set(side.id, { text, images: [] }); else chatDrafts.delete(side.id); }, [side.id, text]);
   useLayoutEffect(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; }, [thread.items]);
-  useEffect(() => { input.current?.focus(); }, []);
-  const running = side.status === 'running'; const latest = latestAnswer(thread); const agent = sideAgent(side);
+  const running = side.status === 'running';
+  // Once the box can be written in, not as the panel opens: it is off while the conversation is copied, and the Side
+  // question button that was pressed is gone by then, so the focus was left on the page. Not taken from the message box (/btw).
+  useEffect(() => { if (running) refocus(document, input.current); }, [running]);
+  const latest = latestAnswer(thread); const agent = sideAgent(side);
   const ask = () => { const message = text.trim(); if (!message || !running || thread.busy) return; setText(''); setError(''); void sendAside(leadId, message).then((why) => { if (why) { setError(why); setText((current) => current || message); } }); };
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); ask(); } if (event.key === 'Escape') { event.preventDefault(); void closeAside(leadId); } };
   const answer = (requestId: string) => async (allow: boolean, _allowEdits?: boolean, answers?: Record<string, string>) => {

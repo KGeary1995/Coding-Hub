@@ -27,7 +27,11 @@ describe('lessons from a run', () => {
   });
 
   it('titles a lesson note by routine and date, and leaves retired and superseded notes out of the titles', () => {
-    const title = lessonTitle('Morning  check', '2026-12-07T13:00:00.000Z'); expect(title).toBe('Lesson: Morning check 2026-12-07');
+    const title = lessonTitle('Morning  check', new Date(2026, 11, 7, 13).toISOString()); expect(title).toBe('Lesson: Morning check 2026-12-07');
+    // The day is this computer's, not UTC's: a run late in the evening, or just after midnight, keeps its own date.
+    expect(lessonTitle('Standup', new Date(2026, 11, 14, 23, 30).toISOString())).toBe('Lesson: Standup 2026-12-14');
+    expect(lessonTitle('Standup', new Date(2026, 11, 14, 0, 30).toISOString())).toBe('Lesson: Standup 2026-12-14');
+    expect(lessonTitle('Standup', 'not a time')).toBe('Lesson: Standup not a time');
     const notes = [
       { id: 'a', title, createdAt: '2026-12-07T13:01:00Z' },
       { id: 'b', title: 'Routine "Morning check" 2026-12-07 13:01', createdAt: '2026-12-07T13:02:00Z' },

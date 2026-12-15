@@ -34,6 +34,8 @@ export interface TalkHost {
   routineIn(sessionId: string): boolean;
   /** Answers an approval (PtyManager.chatRemote); throws HubError when it was answered already or the chat ended. */
   answer(reference: { sessionId: string; runId: string }, requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>): void;
+  /** Stops the reply under way in that chat, as its Stop does (a message Discord's stop came too late to hold back). */
+  interrupt(sessionId: string): void;
   /** A desktop notice in Trace. */
   notify(title: string, body: string): void;
   /** Tests: a picture's download, and shorter waits (a busy bot's retry; an approval's minutes as milliseconds). */
@@ -59,8 +61,11 @@ export type Attachment = { id: string; filename?: string; size?: number; url?: s
 export type InboundMessage = { id: string; channel_id: string; content?: string; attachments?: Attachment[]; type?: number; timestamp?: string };
 /** An owner's message waiting for its bot's chat; `late`: sent while Trace was away (read at a reconnect). */
 interface Waiting { text: string; images: ChatImage[]; author: string; late: boolean; since: number; told: boolean }
-/** A turn from Discord under way: `seen` once the chat said it took the message (its first line), so the next `done` is its end. */
-interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; reply: string; problem?: string; typing: ReturnType<typeof setInterval>; limit: ReturnType<typeof setTimeout> }
+/**
+ * A turn from Discord under way: `seen` once the chat said it took the message (its first line), so the next `done` is its end;
+ * `stopped`: Discord's stop came before the chat took it, so it is stopped when it does and nothing is posted. Its timers start once it is sent.
+ */
+interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; stopped?: boolean; reply: string; problem?: string; typing: ReturnType<typeof setInterval> | null; limit: ReturnType<typeof setTimeout> | null }
 /** An approval posted in Discord: what answers it, the message that shows it, who may answer, and when it counts as No. */
 interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: ReturnType<typeof setTimeout> | null; settled: boolean; /** Whether "Yes, and allow edits for this chat" was offered: a press of `e` counts only then. */ edits: boolean }
 /** How long a message waits while its bot is busy, how often it is tried again, and how often the typing indicator is sent (Discord's lasts 10 s). */
@@ -96,12 +101,13 @@ export class DiscordTalk {
 
   /** Trace is closing, or Discord disconnected: timers stop; approvals waiting in Discord are left to Trace (their chats still ask there). */
   close() {
-    for (const turn of this.turns.values()) { clearInterval(turn.typing); clearTimeout(turn.limit); } for (const timer of this.retries.values()) clearTimeout(timer);
+    for (const turn of this.turns.values()) this.quiet(turn); for (const timer of this.retries.values()) clearTimeout(timer);
     for (const approval of this.approvals.values()) { if (approval.timer) clearTimeout(approval.timer); if (approval.messageId) this.dropped.push({ channel: approval.channelId, message: approval.messageId, content: approval.content }); }
     this.turns.clear(); this.retries.clear(); this.waiting.clear(); this.approvals.clear(); this.byRequest.clear(); this.sending.clear(); this.rejected.clear();
   }
-  /** The waiting and the turns under way, for tests and the window. */
-  get busy() { return { turns: [...this.turns.keys()], waiting: [...this.waiting].map(([botId, list]) => ({ botId, count: list.length })), approvals: this.approvals.size }; }
+  private quiet(turn: Turn) { if (turn.typing) clearInterval(turn.typing); if (turn.limit) clearTimeout(turn.limit); turn.typing = turn.limit = null; }
+  /** A turn let go with nothing posted: it was not sent, or it was stopped from Discord. */
+  private drop(turn: Turn) { if (this.turns.get(turn.botId) === turn) this.turns.delete(turn.botId); this.quiet(turn); }
 
   /**
    * An owner's message in a bot's channel, in that channel's order; `late`: read at a reconnect. A live `stop` is done at once,
@@ -191,26 +197,32 @@ export class DiscordTalk {
     if (this.port.turnsToday(botId) >= DISCORD_TURNS_PER_DAY) { list!.shift(); await this.port.reply(botId, `${plain(bot.name)} has had its ${DISCORD_TURNS_PER_DAY} messages from Discord today, so this one was not sent. Write to it in Trace, or here again tomorrow.`); return this.pump(botId); }
     const marker = discordMarker(next.author); const level = discordLevel(bot.discord, bot.permissions ?? 'ask');
     const text = `${marker}${next.late ? ` ${AWAY}` : ''}\n${next.text}`;
-    this.sending.add(botId); let answer: 'sent' | 'held' | 'busy';
+    // The turn is known before it is sent: a chat that is running says it took the message (its 'user' event) before turn() answers.
+    const turn: Turn = { botId, sessionId: bot.chatSessionId!, marker, late: next.late, seen: false, reply: '', typing: null, limit: null };
+    this.sending.add(botId); this.turns.set(botId, turn); let answer: 'sent' | 'held' | 'busy';
     try { answer = await this.host.turn(botId, text, next.images, level, marker); }
-    catch (error) { list!.shift(); this.sending.delete(botId); await this.port.reply(botId, `This was not sent to ${plain(bot.name)}: ${why(error)}`); return this.pump(botId); }
+    catch (error) { list!.shift(); this.sending.delete(botId); this.drop(turn); if (!turn.stopped) await this.port.reply(botId, `This was not sent to ${plain(bot.name)}: ${why(error)}`); return this.pump(botId); }
     this.sending.delete(botId);
     if (answer !== 'sent') {
+      // Stopped from Discord meanwhile: its stop already said so, and what waited was dropped; what came after the stop (resume all, a new message) goes now.
+      this.drop(turn); if (turn.stopped) return this.pump(botId);
       if (Date.now() - next.since > WAIT_LIMIT_MS) { list!.shift(); await this.port.reply(botId, `Not sent: ${plain(bot.name)} stayed busy for 30 minutes. Send it again.`); return this.pump(botId); }
       if (!next.told) { next.told = true; await this.port.reply(botId, answer === 'busy' ? 'Busy with a routine; I’ll answer after.' : 'Busy in Trace right now; I’ll answer after.'); }
       if (!this.retries.has(botId)) { const timer = setTimeout(() => { this.retries.delete(botId); void this.pump(botId).catch(() => {}); }, this.host.timing?.retryMs ?? RETRY_MS); timer.unref?.(); this.retries.set(botId, timer); }
       return;
     }
     list!.shift(); this.port.count('turn', botId);
+    // Ended already (its reply came while it was being sent), or let go (close): the next waiting message.
+    if (this.turns.get(botId) !== turn) return this.pump(botId);
     const channel = this.port.channel(botId); const type = () => { if (channel) void this.port.rest.request('POST', `/channels/${channel}/typing`).catch(() => {}); };
-    type(); const typing = setInterval(type, TYPING_MS); typing.unref?.();
+    if (!turn.stopped) { type(); turn.typing = setInterval(type, TYPING_MS); turn.typing.unref?.(); }
     // No reply within the bot's minutes a run (as a routine's chat run): the turn is let go, saying so.
-    const minutes = bot.minutesPerRun ?? 30; const limit = setTimeout(() => { const turn = this.turns.get(botId); if (turn) void this.finish(turn, `No reply within ${minutes} minutes. It may still answer in Trace.`); }, minutes * 60_000); limit.unref?.();
-    this.turns.set(botId, { botId, sessionId: bot.chatSessionId!, marker, late: next.late, seen: false, reply: '', typing, limit });
+    const minutes = bot.minutesPerRun ?? 30;
+    turn.limit = setTimeout(() => { if (turn.stopped) { this.drop(turn); void this.pump(botId).catch(() => {}); } else void this.finish(turn, `No reply within ${minutes} minutes. It may still answer in Trace.`).catch(() => {}); }, minutes * 60_000); turn.limit.unref?.();
   }
   /** A turn's end: its reply (keys and passwords masked) posted in the channel, then the next waiting message. */
   private async finish(turn: Turn, problem?: string) {
-    if (this.turns.get(turn.botId) !== turn) return; this.turns.delete(turn.botId); clearInterval(turn.typing); clearTimeout(turn.limit);
+    if (this.turns.get(turn.botId) !== turn) return; this.drop(turn);
     const said = redactSecrets(turn.reply).text.trim(); const note = turn.problem ?? problem;
     const parts = [turn.late ? AWAY : '', said || (note ? '' : '(It ended without an answer.)'), note ?? ''].filter(Boolean);
     await this.port.reply(turn.botId, parts.join('\n\n')).catch(() => false); await this.pump(turn.botId);
@@ -219,10 +231,15 @@ export class DiscordTalk {
   /** A chat's event (main.ts onChat): a turn from Discord taken, its text, its end; approvals asked and answered; Claude refusing to ask. */
   chatEvent(sessionId: string, runId: string, event: ChatEvent) {
     const turn = [...this.turns.values()].find((item) => item.sessionId === sessionId);
-    if (event.type === 'user') { if (turn && !turn.seen && event.text.includes(turn.marker)) turn.seen = true; return; }
+    if (event.type === 'user') {
+      if (!turn || turn.seen || !event.text.includes(turn.marker)) return;
+      // Stopped from Discord before the chat took it (the chat was starting, or the message was on its way): stopped now, and nothing is posted.
+      if (turn.stopped) { this.drop(turn); try { this.host.interrupt(sessionId); } catch { /* Ended already. */ } void this.pump(turn.botId).catch(() => {}); return; }
+      turn.seen = true; return;
+    }
     if (event.type === 'assistant') { if (turn?.seen) { const text = event.blocks.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n\n'); if (text.trim()) turn.reply = text; } return; }
     // Claude refused a lowering for this turn (Ask's default mode, or accept edits), and the chat stopped it (claude-stream): said with its reply.
-    if (event.type === 'notice') { if (turn && event.text === STRICT_REFUSED) turn.problem = 'Claude refused to lower its permissions for this turn (to ask before edits and commands, or to edit files only), so Trace stopped it. Talk to it in Trace, or check its permission settings.'; return; }
+    if (event.type === 'notice') { if (turn?.seen && event.text === STRICT_REFUSED) turn.problem = 'Claude refused to lower its permissions for this turn (to ask before edits and commands, or to edit files only), so Trace stopped it. Talk to it in Trace, or check its permission settings.'; return; }
     if (event.type === 'done') { if (turn?.seen) void this.finish(turn, event.isError ? `The reply ended with an error${event.error ? `: ${redactSecrets(event.error.slice(0, 300)).text}` : '.'}` : undefined).catch(() => {}); return; }
     if (event.type === 'permission') { void this.ask(sessionId, runId, event, Boolean(turn?.seen)).catch(() => {}); return; }
     if (event.type === 'permission-done') this.settled(sessionId, event.requestId);
@@ -335,11 +352,15 @@ export class DiscordTalk {
       'Commands: **run** <routine> · **pause** · **resume** · **resume all** · **stop** (pauses every bot and stops what they are doing) · **status** · **help**',
       (bot.routines ?? []).length ? `Routines: ${bot.routines!.map(plain).join(', ')}.` : ''].filter(Boolean).join('\n');
   }
-  /** Stop: what waits for the bots is dropped, every approval posted here is answered No, then Pause all and the bots' work stopped. */
+  /**
+   * Stop: what waits for the bots is dropped, every approval posted here is answered No, then Pause all and the bots' work
+   * stopped. A message on its way to a chat (the chat is starting, or has not said it took it) is stopped when it gets there.
+   */
   private stop(by: string): string {
     for (const timer of this.retries.values()) clearTimeout(timer); this.retries.clear(); this.waiting.clear();
     for (const nonce of [...this.approvals.keys()]) { const approval = this.forget(nonce); if (!approval) continue; try { this.host.answer({ sessionId: approval.sessionId, runId: approval.runId }, approval.requestId, false); } catch { /* Answered or ended. */ } void this.edit(approval, 'Stopped from Discord, so I said no.'); }
     try { this.host.stop(by); } catch (error) { return `Not done: ${why(error)}`; }
+    for (const turn of this.turns.values()) if (!turn.seen) turn.stopped = true;
     return `Stopped: every bot is paused and what they were doing was stopped. Send resume all to turn them back on.`;
   }
 

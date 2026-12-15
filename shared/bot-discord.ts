@@ -1,6 +1,7 @@
 /**
  * Bots post to Discord (docs/bots.md, section 18): one Discord app the person makes ("Trace"), their own private server,
- * one text channel per bot. One way in this release: Trace posts, and reads messages only to pair an owner. Pure: the
+ * one text channel per bot; owners' messages in a bot's channel go to that bot, and its approvals come back as buttons
+ * (section 19, the talking helpers below). Other messages are read only to pair an owner. Pure: the
  * host's side is electron/services/bots/discord/. Every value below is Discord's, checked against its developer
  * documentation (docs.discord.com, 2026-12-09; section 18 lists the pages).
  */
@@ -200,6 +201,8 @@ export const laterId = (a: string, b: string | null | undefined) => !b || BigInt
 export type DiscordState = 'off' | 'connecting' | 'invite' | 'pairing' | 'connected' | 'away' | 'stopped';
 export interface DiscordView {
   state: DiscordState; problem: string | null; warning: string | null;
+  /** Whether Try again goes with the warning: Discord refused something (a missing permission), and Trace does not ask it again until then. */
+  retry: boolean;
   /** Whether this computer can encrypt the token (none: it cannot be saved here). */
   encryption: boolean;
   bot: { id: string; name: string } | null; invite: string | null; server: { id: string; name: string } | null;

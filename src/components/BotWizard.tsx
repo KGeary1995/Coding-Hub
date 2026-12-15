@@ -34,7 +34,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
   const use = useEngineUse(); const accounts = useAccountStatus((state) => state.accounts); const recent = useHubStore((state) => state.preferences.recentProjects) ?? NONE;
   const [id, setId] = useState<BotTemplateId | null>(null); const [answers, setAnswers] = useState<TemplateAnswers | null>(null); const [at, setAt] = useState(0);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [result, setResult] = useState<Result | null>(null);
-  const alive = useRef(true); useEffect(() => () => { alive.current = false; onBusy?.(false); }, []); useEffect(() => { onBusy?.(busy); }, [busy]);
+  const alive = useRef(true); /* Set again in the effect: React's StrictMode (npm run dev) runs the cleanup once on mount and keeps the ref. */ useEffect(() => { alive.current = true; return () => { alive.current = false; onBusy?.(false); }; }, []); useEffect(() => { onBusy?.(busy); }, [busy]);
   /** The repository read from the folder's origin, or null when there is none (`undefined` while it is read). */
   const [origin, setOrigin] = useState<string | null | undefined>(null);
   /** Whether the person typed the repository (a folder change keeps it then), and the latest origin read (an older answer is dropped). */

@@ -27,7 +27,7 @@ import { Switch } from '../Switch';
 import { AddAgentCard, AgentDefinitionCard, RemoveAgent } from '../agents/AgentsPanel';
 import { PrefSwitch, SavedNote, SettingsCard, SwitchRow, savePreferences, useSave } from './SettingRows';
 import { accountWord, onButMissing, versionWord } from './agent-status';
-export { accountWord, onButMissing, STATUS, versionWord } from './agent-status';
+export { onButMissing } from './agent-status';
 
 /** The CLIs' sign-ins. Reading them runs each CLI, so they are read when Settings opens and again on leaving Accounts. */
 export const useAccountStatus = create<{ accounts: AccountConnection[] | null }>(() => ({ accounts: null }));

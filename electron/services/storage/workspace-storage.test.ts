@@ -114,6 +114,50 @@ describe('local workspace storage', () => {
     expect(history.every((item) => !('pid' in item))).toBe(true);
   });
 
+  // Before, a run the background runner kept stayed Interrupted after a restart, and its later output and exit were dropped.
+  it('goes on saving a run taken up again after a restart, and records its exit', () => {
+    const { root, storage } = open(); const config = { engine: 'codex' as const, model: 'gpt-5.3-codex', reasoningEffort: 'high' as const };
+    const kept = { sessionId: 'codex', runId: randomUUID(), pid: 1, engine: 'codex' as const, cwd: '/projects/second' };
+    storage.beginRun(kept, config); storage.append(kept.runId, 'before the restart\n');
+    // Still open (a quit the person cancelled): nothing is opened twice or written over.
+    storage.resumeRun(kept, config); storage.append(kept.runId, 'same launch\n'); storage.close();
+    const reopened = new WorkspaceStorage(root); databases.push(reopened);
+    expect(reopened.history().find((item) => item.runId === kept.runId)).toMatchObject({ status: 'interrupted' });
+    reopened.resumeRun({ ...kept, pid: 2 }, config); reopened.append(kept.runId, 'after the restart');
+    expect(reopened.history().find((item) => item.runId === kept.runId)).toMatchObject({ status: 'running', endedAt: null, exitCode: null });
+    reopened.endRun(kept.runId, 3);
+    const ended = reopened.history().filter((item) => item.runId === kept.runId); expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'completed', exitCode: 3, recordedBytes: Buffer.byteLength('before the restart\nsame launch\nafter the restart'), logTruncated: false });
+    expect(reopened.readLog({ runId: kept.runId }).text).toBe('before the restart\nsame launch\nafter the restart');
+  });
+  it('keeps the size limit and the newest output of a taken-up run that was already past the start of its log', () => {
+    const { root, storage } = open({ maxLogBytes: 1000 }); const config = { engine: 'codex' as const, model: 'gpt-5.3-codex', reasoningEffort: 'high' as const };
+    const kept = { sessionId: 'codex', runId: randomUUID(), pid: 1, engine: 'codex' as const, cwd: '/projects/second' };
+    storage.beginRun(kept, config); storage.append(kept.runId, 'START' + 'x'.repeat(595)); storage.history();
+    for (let i = 0; i < 6; i++) { storage.append(kept.runId, `early ${i} ` + 'y'.repeat(40) + '\n'); storage.history(); }
+    storage.close();
+    const reopened = new WorkspaceStorage(root, undefined, { maxLogBytes: 1000 }); databases.push(reopened); reopened.resumeRun(kept, config);
+    // The newest segment is appended to, not emptied: what was saved just before the restart still leads into what follows.
+    reopened.append(kept.runId, 'RESUMED\n'); reopened.history();
+    expect(reopened.readLog({ runId: kept.runId }).text).toContain('early 5 ' + 'y'.repeat(40) + '\nRESUMED\n');
+    for (let i = 0; i < 40; i++) { reopened.append(kept.runId, `line ${i} ` + 'y'.repeat(40) + '\n'); reopened.history(); }
+    reopened.append(kept.runId, 'FINAL'); reopened.endRun(kept.runId, 0);
+    const log = reopened.readLog({ runId: kept.runId }); expect(log).toMatchObject({ logTruncated: true, tailOnly: true }); expect(log.text.endsWith('line 39 ' + 'y'.repeat(40) + '\nFINAL')).toBe(true);
+    const files = readdirSync(path.join(root, 'logs')).filter((name) => name.startsWith(kept.runId)); const saved = files.reduce((sum, name) => sum + statSync(path.join(root, 'logs', name)).size, 0);
+    expect(statSync(path.join(root, 'logs', `${kept.runId}.log`)).size).toBe(600); expect(saved).toBeLessThanOrEqual(1000);
+    expect(reopened.history().find((item) => item.runId === kept.runId)).toMatchObject({ status: 'completed', recordedBytes: saved });
+  });
+  it('records a taken-up run afresh when its row was pruned at the restart', () => {
+    const { root, storage } = open(); const config = { engine: 'codex' as const, model: 'gpt-5.3-codex', reasoningEffort: 'high' as const };
+    const kept = { sessionId: 'codex', runId: randomUUID(), pid: 1, engine: 'codex' as const, cwd: '/projects/second' };
+    storage.beginRun(kept, config); storage.append(kept.runId, 'old'); storage.close();
+    // No ended run is kept at this launch, so the run (ended, as far as the restart knows) goes with its log.
+    const reopened = new WorkspaceStorage(root, undefined, { maxCompletedRuns: 0 }); databases.push(reopened);
+    expect(reopened.history()).toEqual([]);
+    reopened.resumeRun(kept, config); reopened.append(kept.runId, 'new');
+    expect(reopened.history().map((item) => item.status)).toEqual(['running']); expect(reopened.readLog({ runId: kept.runId }).text).toBe('new');
+  });
+
   it('bounds UTF-8 logs without cutting a character and preserves active runs during retention', () => {
     const { storage } = open({ maxLogBytes: 10, maxCompletedRuns: 1 });
     const active = run(storage); storage.append(active, 'active');

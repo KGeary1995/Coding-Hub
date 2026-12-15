@@ -124,8 +124,8 @@ export interface CodingHubHost {
   gitLog(request: { repositoryId: string }): Promise<HostResult<GitLog>>;
   gitCommit(request: { repositoryId: string; sha: string }): Promise<HostResult<GitCommitDetail>>;
   gitCommitFile(request: { repositoryId: string; sha: string; path: string }): Promise<HostResult<GitCommitFileDiff>>;
-  /** `removedChannels`: Gemini channels a workspace saved by 1.19 or 1.20 had, dropped on load (Trace runs no Gemini now). */
-  /** `rootDirectory`: the saved project folder when nothing but Gemini channels was saved (`workspace` is null then). */
+  /** `removedChannels`: the hidden Gemini seats of Trace 1.20's hierarchy tables (`challenger`), dropped on load (shared/workspace-migration.ts). Gemini channels, chats and today's table seats stay. */
+  /** `rootDirectory`: the saved project folder when that left no channel (`workspace` is null then). */
   /** `resume`: the channels running when Trace last quit, to start again (1.32.0). */
   loadWorkspace(): Promise<HostResult<{ workspace: SavedWorkspace | null; info: StorageInfo; removedChannels?: number; rootDirectory?: string; resume?: string[]; /** Chats among `resume` cut off mid-reply when Trace quit: asked to go on once started. */ interrupted?: string[]; /** Channels whose terminals the background runner kept running while Trace was closed: taken up, conversation or not. */ kept?: string[] }>>;
   saveWorkspace(workspace: SavedWorkspace): Promise<HostResult<null>>;
@@ -183,7 +183,7 @@ export interface CodingHubHost {
   builtInScreen(): Promise<HostResult<boolean | null>>;
   /** Work in the window that is not saved (its name, as Shared rules), or null: closing the window or quitting Trace asks first. */
   unsavedWork(name: string | null): Promise<HostResult<void>>;
-  /** The same, again each time the window moves to another display or the displays change. */
+  /** What builtInScreen() answers, again each time the window moves to another display or the displays change. */
   onBuiltInScreen(listener: (internal: boolean | null) => void): () => void;
   /** The Tasks board changed outside the window (an agent's task tools, a plugin): read it again. */
   onTasksChanged(listener: () => void): () => void;

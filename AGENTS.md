@@ -11,11 +11,11 @@ Instructions for AI coding agents (Codex reads this file; Claude Code reads it t
 - sync between computers
 - a phone web app reached over Tailscale
 
-Trace has no model API client and holds one credential of its own, a Discord bot token, encrypted with the OS, never shown, synced or logged; agents' credentials stay the CLIs'. The CLIs own sign-in, models, permissions and tools.
+Trace has no model API client and holds no model or agent credentials: those stay the CLIs', which own sign-in, models, permissions and tools. It keeps a few secrets of its own, encrypted with the OS where the computer can and left out of backups and sync: a Discord bot token (never shown, synced or logged), bots' webhook signing secrets, and a linked computer's Screen Sharing user name and password when the person saves them (`screen-sharing.json`; the one secret given back to the window, for the screen viewer, by the `screen-credentials` request). The keys of paired phones and linked computers are under "Secrets on disk" in [docs/architecture.md](docs/architecture.md#security-boundaries).
 
 - **Source:** this repository, `KGeary1995/Coding-Hub` (private). The package name is still `ai-coding-hub`.
 - **Downloads and update feed:** `KGeary1995/trace-releases` (public; release files only).
-- **Version:** `package.json` `version`. Release notes for the next or current release are in `docs/RELEASE_NOTES.md`.
+- **Version:** `package.json` `version`. Release notes are in `docs/RELEASE_NOTES.md`, which keeps every version, newest first.
 
 ## Where to read next
 
@@ -48,12 +48,14 @@ Before you call a change done, run `typecheck`, `test` and the smoke test neares
 ## Map
 
 - `electron/main.ts`: startup, IPC `handle()`, the launch pipeline (`prepareLaunch`), shutdown
+- `electron/quit-plan.ts`: the decisions of closing the window and quitting, kept apart from Electron so they are tested
 - `electron/preload.ts`: the `window.codingHub` bridge. Channel names are written out literally
 - `electron/services/`:
   - `cli/` (PTYs, launch flags, attention hooks)
   - `chat/` (chat channels)
   - `hub/` (rules, MCP config, memory, sync, telemetry; the `hub` request dispatcher is in `service.ts`)
   - `storage/`, `remote/` (phone, Tailscale, linked computers), `repository/` (files, Git, worktrees), `workbench/`, `updates/`, `design/`, `coaching/`
+  - `agents/` (custom agents), `bots/` (bots, routines, Discord), `runner/` (background runner), `plugins/` (Trace plugins), `editor/` (the VS Code connection), `alerts.ts` (desktop notifications)
 - `src/`: React 18 renderer. zustand stores in `state/`, side effects in `runtime/`, UI in `components/`, `screens/`, `shell/`
 - `shared/`: contracts used by both sides (`ipc.ts`, `hub.ts`, `types.ts`, `schemas.ts`, `chat.ts`) and pure logic
 - `phone/`: phone PWA. `scripts/`: build, packaging, smoke tests, fixture CLI. `.github/workflows/`: CI and releases
@@ -80,7 +82,7 @@ Before you call a change done, run `typecheck`, `test` and the smoke test neares
 
 Merging a PR that raises `package.json`'s version releases it: `auto-release.yml` starts **Windows release candidate** once CI passes on `main`, waits for it (rerunning a failed job once), and then starts **Release** (publish) on the same commit. It has published every release from 1.53.1 on without a hand step (1.27.0 was the last tagged by hand, before the candidate was waited for in the same job). If it fails, finish by hand. By hand, the same steps are:
 
-1. `npm version <x.y.z> --no-git-tag-version`, and rewrite `docs/RELEASE_NOTES.md`. It becomes the public release description.
+1. `npm version <x.y.z> --no-git-tag-version`, and add the new version's notes at the top of `docs/RELEASE_NOTES.md`, under "What's new". The file keeps every version; `scripts/release-notes.cjs` publishes the newest that fit as the public release description.
 2. Merge to `main` through a PR, wait for **CI**, then start **Windows release candidate** by hand (`gh workflow run windows-release.yml --ref main`; it otherwise runs only nightly, or on PRs labeled `windows`) and wait for it to pass on the merge commit. Release's publish job refuses a commit it has not passed on. Windows runners sometimes time out in heavy tests: rerun the failed job once (`gh run rerun <id> --failed`), and investigate if it fails again.
 3. Push the tag on the exact commit that passed: `git tag v<x.y.z> <sha> && git push origin v<x.y.z>`. That starts **Release**, which builds Windows and both Mac disk images and publishes them all to `trace-releases` as `Trace-<x.y.z>-…`. A manual run (`gh workflow run release.yml --ref main -f publish=true`) also works, but it builds whatever `main` holds when it starts, so don't merge anything else in between. A published version is never replaced.
 

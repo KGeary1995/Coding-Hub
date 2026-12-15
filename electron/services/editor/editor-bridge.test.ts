@@ -33,6 +33,10 @@ describe('the editor bridge', () => {
     expect(link.token).toMatch(/^[0-9a-f]{64}$/);
     if (process.platform !== 'win32') expect(fs.statSync(connectionFile(home)).mode & 0o077).toBe(0);
   });
+  it('a later error on its server (no file handles left for a connection) is not thrown in the main process', async () => {
+    await bridge([]); const server = (bridges.at(-1) as unknown as { server: http.Server }).server;
+    expect(() => server.emit('error', Object.assign(new Error('accept EMFILE'), { code: 'EMFILE' }))).not.toThrow();
+  });
   it('lists the running agent channels and sends one the code', async () => {
     const { link, sent } = await bridge([claude]);
     expect((await request(link.port, `/editor/${link.token}/channels`)).body).toEqual([claude]);

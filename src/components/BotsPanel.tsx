@@ -14,7 +14,7 @@ import { BotWizard } from './BotWizard';
 import { commandList, commandWords, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
 import { HANDOFF_ROUTINE, type HandoffSettings } from '../../shared/bot-handoff';
-import { BotDiscordField, BotHandoffField, BotSendField, type HookValue } from './BotLinks';
+import { approvalWait, BotDiscordField, BotHandoffField, BotSendField, type HookValue } from './BotLinks';
 import { APPROVAL_MINUTES, type DiscordBotSettings, type DiscordView } from '../../shared/bot-discord';
 import { openSettings } from '../state/settings-section';
 import { DISCORD_STATE } from './DiscordSetup';
@@ -99,9 +99,11 @@ function Section({ title, more, open = false, state, children }: { title: string
   if (!more) return <section className="bot-section" aria-label={title}><h3>{title}</h3>{children}</section>;
   return <details className="bot-section bot-more" open={shown} onToggle={(event) => setShown(event.currentTarget.open)}><summary><h3>{title}</h3>{state && <small>{state}</small>}</summary><div className="bot-more-body">{children}</div></details>;
 }
+/** A typed number as a whole one within its range; an emptied field is its least. */
+export const within = (min: number, max: number, value: number) => Math.min(max, Math.max(min, Math.round(value) || min));
 /** A number field kept within its range once the person leaves it (typing "1" on the way to "12" is not cut short). */
 function NumberField({ label, aria, min, max, value, onChange }: { label: string; aria: string; min: number; max: number; value: number; onChange: (value: number) => void }) {
-  return <label className="ui-field bot-number">{label}<input type="number" aria-label={aria} min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} onBlur={() => onChange(Math.min(max, Math.max(min, Math.round(value) || min)))} /><small className="ui-hint">{min} to {max}</small></label>;
+  return <label className="ui-field bot-number">{label}<input type="number" aria-label={aria} min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} onBlur={() => onChange(within(min, max, value))} /><small className="ui-hint">{min} to {max}</small></label>;
 }
 
 type BotForm = BotInput & { factsText: string;
@@ -132,12 +134,18 @@ export const botForm = (view: BotView): BotForm => { const handoff: HandoffSetti
   return { ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '', handoff, handoffWas: JSON.stringify(handoff), discord, discordWas: JSON.stringify(discord), ...hookOf(view.webhook) }; };
 /** A bot's Discord choices as its form holds them: only the ones that are on, or null when it does not post. */
 /** Only what differs from the default, as the host keeps it: so a form opened and saved unchanged sends nothing. */
-const discordOf = (value: (DiscordBotSettings & { on?: boolean }) | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && value.minutes !== APPROVAL_MINUTES ? { minutes: value.minutes } : {}) } : null;
+const discordOf = (value: (DiscordBotSettings & { on?: boolean }) | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && approvalWait(value.minutes) !== APPROVAL_MINUTES ? { minutes: approvalWait(value.minutes) } : {}) } : null;
 const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY, hook?: WebhookView): RoutineForm => ({ ...NEW_ROUTINE(), ...hookOf(hook), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
+/**
+ * A schedule choice with its typed numbers in range: the day and the minute are kept as typed until the person leaves
+ * the field (so 1 can become 12), and the schedule shown and saved is always one that exists.
+ */
+const settled = (pick: CronPick): CronPick => pick.kind === 'monthly' ? { ...pick, day: within(1, 31, pick.day) } : pick.kind === 'hourly' ? { ...pick, minute: within(0, 59, pick.minute) } : pick;
+const pickCron = (pick: CronPick) => cronOf(settled(pick));
 const routineInput = (form: RoutineForm): RoutineInput => ({ ...(form.id ? { id: form.id } : {}), name: form.name, instruction: form.instruction, target: form.target, paused: form.paused,
-  trigger: form.kind === 'schedule' ? { kind: 'schedule', cron: form.pick ? cronOf(form.pick) : form.cron.trim(), timezone: form.timezone.trim() } : form.kind === 'github' ? { kind: 'github', repos: form.repos.split(/[\s,]+/).filter(Boolean), events: form.events } : { kind: 'webhook' } });
+  trigger: form.kind === 'schedule' ? { kind: 'schedule', cron: form.pick ? pickCron(form.pick) : form.cron.trim(), timezone: form.timezone.trim() } : form.kind === 'github' ? { kind: 'github', repos: form.repos.split(/[\s,]+/).filter(Boolean), events: form.events } : { kind: 'webhook' } });
 
 /**
  * A bot's save: only the fields a bot is saved with (one opened from the roster also carries its routines, state and next
@@ -180,13 +188,14 @@ export function BotsPanel() {
   /** What a bot learned (docs/bots.md, section 12): shown under its settings; `offer` is a skill being reviewed before it is saved. */
   const [learned, setLearned] = useState<{ botId: string; view: BotLearningView } | null>(null); const [offer, setOffer] = useState<{ botId: string; name: string; routineId: string; routine: string; skill: BotSkill } | null>(null);
   const openLearned = (botId: string) => workbench<BotLearningView>({ action: 'bot-learning', botId }).then((view) => setLearned({ botId, view })).catch((e: Error) => setError(e.message));
-  const learn = async (request: Parameters<typeof workbench>[0] & { botId: string }) => {
+  const learn = async (request: Parameters<typeof workbench>[0] & { botId: string }, kind?: LearnedItem['kind']) => {
     setBusy(true); setError('');
     try {
       const view = await workbench<BotLearningView>(request); setLearned({ botId: request.botId, view });
       // A learned skill changes the bot's skills: an open settings form takes them, so saving it does not put the old ones back.
+      // Only then: any other choice here (Approve, Dismiss, the switch) leaves the skills being written in the form alone.
       const fresh = await refresh(); const saved = fresh?.bots.find((item) => item.id === request.botId);
-      if (saved) setBot((form) => form?.id === saved.id ? { ...form, skills: saved.skills } : form); return true;
+      if (saved && learnedSkillChange(request.action, kind)) setBot((form) => form?.id === saved.id ? { ...form, skills: saved.skills } : form); return true;
     } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
   };
   const review = (view: Pick<BotView, 'id' | 'name'>, routineId: string, routine: string, skill: BotSkill) => setOffer({ botId: view.id, name: view.name, routineId, routine, skill });
@@ -250,7 +259,7 @@ export function BotsPanel() {
       discord={{ state: data.discord?.state, ...(bot.id ? { channel: data.bots.find((item) => item.id === bot.id)?.discord?.channel ?? null, note: data.bots.find((item) => item.id === bot.id)?.discord?.note ?? null } : {}), test: () => bot.id ? discordTest(bot.id) : Promise.resolve(null) }}
       remove={bot.id ? { asking: removing, ask: () => setRemoving(true), keep: () => setRemoving(false), confirm: () => { const id = bot.id!; setRemoving(false); void act({ action: 'bot-delete', id }, () => setBot(null)); } } : undefined}>
       {bot.id && learned?.botId === bot.id && <LearnedList name={bot.name} view={learned.view} busy={busy} onSwitch={(on) => void learn({ action: 'bot-learning-switch', botId: learned.botId, on })}
-        onApprove={(item) => void learn({ action: 'bot-learning-approve', botId: learned.botId, id: item.id })} onUndo={(item) => void learn({ action: 'bot-learning-undo', botId: learned.botId, id: item.id })}
+        onApprove={(item) => void learn({ action: 'bot-learning-approve', botId: learned.botId, id: item.id })} onUndo={(item) => void learn({ action: 'bot-learning-undo', botId: learned.botId, id: item.id }, item.kind)}
         onDismiss={(item) => void learn(item.status === 'offered' ? { action: 'bot-skill-dismiss', botId: learned.botId, routineId: item.routineId } : { action: 'bot-learning-dismiss', botId: learned.botId, id: item.id })}
         onReview={(item) => { if (item.skill) review({ id: learned.botId, name: bot.name }, item.routineId, item.routine, item.skill); }} />}
     </BotEditor></BotSheet>}
@@ -269,6 +278,8 @@ export function BotsPanel() {
   </section>;
 }
 
+/** Whether a "What it learned" choice changed the bot's skills: a learned skill saved, or one undone (the host's `learn`, service.ts). */
+export const learnedSkillChange = (action: string, kind?: LearnedItem['kind']) => action === 'bot-skill-save' || (action === 'bot-learning-undo' && kind === 'skill');
 /** Why Run now, Run again and Save and run now are off while every bot is paused: said beside them, not only in a tooltip. */
 export const PAUSED_ALL_RUN = 'Every bot is paused, so nothing runs now. Resume all on the Bots page to run it.';
 /** On a paused bot's card: what Pause holds and what it does not (Run now is a person's choice, so it still runs one: service.ts). */
@@ -495,7 +506,7 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, onSav
 /** Why a routine cannot be saved yet, in words beside its Save; empty when it can. */
 export function routineProblem(form: RoutineForm): string {
   if (!form.name.trim()) return 'Give the routine a name.'; if (!form.instruction.trim()) return 'Say what the bot should do.';
-  if (form.kind === 'schedule') { const cron = form.pick ? cronOf(form.pick) : form.cron.trim(); if (!parseCron(cron)) return 'Fix the schedule above.'; if (!validZone(form.timezone.trim())) return 'Choose a time zone.'; }
+  if (form.kind === 'schedule') { const cron = form.pick ? pickCron(form.pick) : form.cron.trim(); if (!parseCron(cron)) return 'Fix the schedule above.'; if (!validZone(form.timezone.trim())) return 'Choose a time zone.'; }
   if (form.kind === 'github') return !form.repos.trim() ? 'Name at least one repository.' : !form.events.length ? 'Choose at least one event.' : '';
   return '';
 }
@@ -507,7 +518,7 @@ export function routineProblem(form: RoutineForm): string {
 export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave, onCancel, fallback, bot, canRun = true, onTest = () => Promise.resolve(null), onSecret = () => {} }: { form: RoutineForm; engine: BotEngine['engine']; hook?: BotData['webhook']; setForm: (form: RoutineForm) => void; busy: boolean; error?: string; onSave: (run?: boolean) => void; onCancel: () => void;
   /** Its bot, named in the title. */ bot?: Pick<BotView, 'name' | 'avatar'>; /** Run now is allowed (not while every bot is paused). */ canRun?: boolean;
   /** The bot's web address, used while the routine has none of its own; its own address's test and new secret. */ fallback?: string; onTest?: () => Promise<{ ok: boolean; text: string } | null>; onSecret?: () => void }) {
-  const cron = form.pick ? cronOf(form.pick) : form.cron.trim(); const parsed = parseCron(cron); const zoneOk = validZone(form.timezone.trim());
+  const cron = form.pick ? pickCron(form.pick) : form.cron.trim(); const parsed = parseCron(cron); const zoneOk = validZone(form.timezone.trim());
   const upcoming = useMemo(() => { if (!parsed || !zoneOk) return []; const times: Date[] = []; let at = new Date(); for (let i = 0; i < 3; i++) { const next = nextCron(parsed, form.timezone.trim(), at); if (!next) break; times.push(next); at = next; } return times; }, [cron, form.timezone]);
   const pickKind = form.pick?.kind ?? 'cron'; const targets = routineTargets(engine);
   const setPick = (kind: string) => setForm(kind === 'cron' ? { ...form, pick: null, cron } : { ...form, pick: kind === 'minutes' ? { kind, every: 15 } : kind === 'hourly' ? { kind, minute: 0 } : kind === 'days' ? { kind, time: '08:00', days: [1, 3, 5] } : kind === 'monthly' ? { kind, day: 1, time: '08:00' } : { kind: kind as 'daily' | 'weekdays', time: '08:00' } });
@@ -529,8 +540,8 @@ export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave
         {form.kind === 'schedule' && <div className="scheduled-job-when">
           <label className="ui-field">Repeats<select aria-label="Routine schedule" value={pickKind} onChange={(e) => setPick(e.target.value)}><option value="minutes">Every few minutes</option><option value="hourly">Every hour</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="days">On chosen days</option><option value="monthly">Once a month</option>{!form.pick && <option value="cron">Custom (cron)</option>}</select></label>
           {form.pick?.kind === 'minutes' && <label className="ui-field">Every<select aria-label="Routine minutes" value={form.pick.every} onChange={(e) => setForm({ ...form, pick: { kind: 'minutes', every: Number(e.target.value) as 5 | 10 | 15 | 30 } })}>{[5, 10, 15, 30].map((value) => <option key={value} value={value}>{value} minutes</option>)}</select></label>}
-          {form.pick?.kind === 'hourly' && <label className="ui-field">At minute<input type="number" aria-label="Routine minute" min={0} max={59} value={form.pick.minute} onChange={(e) => setForm({ ...form, pick: { kind: 'hourly', minute: Math.max(0, Math.min(59, Number(e.target.value))) } })} /></label>}
-          {form.pick?.kind === 'monthly' && <label className="ui-field">Day<input type="number" aria-label="Routine day" min={1} max={31} value={form.pick.day} onChange={(e) => setForm({ ...form, pick: { ...(form.pick as Extract<CronPick, { kind: 'monthly' }>), day: Math.max(1, Math.min(31, Number(e.target.value))) } })} /></label>}
+          {form.pick?.kind === 'hourly' && <label className="ui-field">At minute<input type="number" aria-label="Routine minute" min={0} max={59} value={form.pick.minute} onChange={(e) => setForm({ ...form, pick: { kind: 'hourly', minute: Number(e.target.value) } })} onBlur={() => form.pick && setForm({ ...form, pick: settled(form.pick) })} /></label>}
+          {form.pick?.kind === 'monthly' && <label className="ui-field">Day<input type="number" aria-label="Routine day" min={1} max={31} value={form.pick.day} onChange={(e) => setForm({ ...form, pick: { ...(form.pick as Extract<CronPick, { kind: 'monthly' }>), day: Number(e.target.value) } })} onBlur={() => form.pick && setForm({ ...form, pick: settled(form.pick) })} /></label>}
           {form.pick && 'time' in form.pick && <label className="ui-field">At<input type="time" aria-label="Routine time" required value={form.pick.time} onChange={(e) => setForm({ ...form, pick: { ...form.pick, time: e.target.value } as CronPick })} /></label>}
           {!form.pick && <label className="ui-field">Cron<input aria-label="Routine cron" value={form.cron} onChange={(e) => setForm({ ...form, cron: e.target.value })} placeholder="0 8 * * 1-5" /></label>}
           <label className="ui-field bot-zone">Time zone<select aria-label="Routine time zone" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>{zoneList.map((zone) => <option key={zone.value} value={zone.value}>{zone.label}</option>)}</select></label>

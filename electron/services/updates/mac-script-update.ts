@@ -37,8 +37,6 @@ export async function latestMacRelease(fetcher: typeof fetch = fetch): Promise<M
     return response.ok ? parseMacFeed(await response.text()) : null;
   } catch { return null; }
 }
-/** The newest version in the public feed's latest-mac.yml, or null when it cannot be read. */
-export async function latestMacVersion(fetcher: typeof fetch = fetch): Promise<string | null> { return (await latestMacRelease(fetcher))?.version ?? null; }
 
 /** An absolute .app path the script can quote: no quotes, backslashes, `$`, backticks or line breaks. */
 const SAFE_APP = /^\/[^'"\\$`\r\n]*\.app$/;
@@ -47,7 +45,8 @@ const SAFE_APP = /^\/[^'"\\$`\r\n]*\.app$/;
  * is downloaded and checked before Trace is touched: the release's disk image for this Mac's chip, whose sha512 must
  * match the feed's (`sha512`), so a damaged or replaced download is never installed. After the swap it waits until the
  * new Trace answers on its own port (`port`, which linked computers and phones reach it through); if it does not within
- * two minutes, the old app is put back and opened. It writes what it did to /tmp/trace-update.log. `app`: the running
+ * two minutes, the old app is put back and opened. It writes what it did to trace-update.log beside itself (Trace's
+ * storage folder, the person's own: a fixed name in /tmp, which every account shares, could be another account's link). `app`: the running
  * Trace.app, which is the one replaced and reopened (a copy outside /Applications was quit and never opened again).
  * `pid`: Trace's own process, the one waited for. The background runner and agents' MCP servers run as Trace's program
  * too (named Trace, with a script: `<program> <file>.js`), so a wait for every process named Trace would give up while
@@ -59,7 +58,7 @@ export function macUpdateScript(version: string, port: number, sha512: MacReleas
   const sum = (value: string | undefined) => value && /^[A-Za-z0-9+/=]{80,100}$/.test(value) ? value : '';
   return `#!/bin/bash
 set -u
-exec >>/tmp/trace-update.log 2>&1; echo "== $(date) updating to ${version}"
+exec >>"$(dirname "$0")/trace-update.log" 2>&1; echo "== $(date) updating to ${version}"
 V=${version}; ARCH=x64; SHA='${sum(sha512.x64)}'; [ "$(uname -m)" = arm64 ] && { ARCH=arm64; SHA='${sum(sha512.arm64)}'; }
 [ -n "$SHA" ] || { echo "the feed lists no checksum for this Mac's download; Trace left as it was"; exit 1; }
 WORK=$(mktemp -d /tmp/trace-update.XXXXXX) || { echo "no work folder; Trace left as it was"; exit 1; }

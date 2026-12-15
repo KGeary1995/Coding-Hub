@@ -91,8 +91,6 @@ function chatOf(sessionId: string): Said[] {
 }
 /** The newest reply to a task in a channel's conversation as the CLI recorded it. */
 async function lastReply(sessionId: string, task: Task): Promise<string | null> { const said = await taskTranscriptOf(sessionId, task); return said ? replyToTask(said, task) : null; }
-/** The newest reply to a task that a chat channel drew. */
-export function chatReply(sessionId: string, task: Task): string | null { return replyToTask(chatOf(sessionId), task); }
 
 /** A channel's working tasks, the one sent last first. */
 function activeOn(sessionId: string) {

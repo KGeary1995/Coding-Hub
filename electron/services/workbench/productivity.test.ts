@@ -177,6 +177,11 @@ describe('Git delivery size and unborn branches',()=>{
   fs.writeFileSync(file,Array.from({length:120000},(_,i)=>`line ${i} ${'x'.repeat(30)}`).join('\n'));
   const state=await new Delivery(async()=>true,()=>{}).inspect(cwd);expect(state.unstaged).toEqual(['lock.json']);
  });
+ it('unstages a file named like a built-in property (constructor), which is not a rename',async()=>{
+  const cwd=root();git(cwd,'init','-b','main');fs.writeFileSync(path.join(cwd,'constructor'),'first');git(cwd,'add','.');
+  const service=new Delivery(async()=>true,()=>{});const state=await service.inspect(cwd);expect(state.staged).toEqual(['constructor']);expect(state.renames).toEqual({});
+  await service.execute({action:'flow-git-unstage',directory:cwd,revision:state.revision,paths:['constructor']});expect(git(cwd,'diff','--cached','--name-only')).toBe('');
+ });
  it('unstages an edited file in a repository without commits',async()=>{
   const cwd=root();git(cwd,'init','-b','main');const file=path.join(cwd,'new.txt');fs.writeFileSync(file,'first');git(cwd,'add','.');fs.writeFileSync(file,'second');
   const service=new Delivery(async()=>true,()=>{});const state=await service.inspect(cwd);

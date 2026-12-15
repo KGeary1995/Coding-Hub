@@ -4,7 +4,7 @@ import type { RoundTableState } from '../../../shared/chat';
 // Server rendering reads a store's initial state, so the threads come from this stand-in.
 let threads: Record<string, unknown> = {};
 vi.mock('../../state/chat-store', async (actual) => ({ EMPTY_THREAD: null, useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads }), chatAnswered: () => {}, chatSuggestionUsed: () => {}, chatWorking: (await actual<typeof import('../../state/chat-store')>()).chatWorking }));
-const { RemoteChat } = await import('./RemoteChat');
+const { RemoteChat } = await import('./RemoteChat'); const { listenInto } = await import('../../runtime/dictation');
 const { tableSeatIds } = await import('./seat-view');
 const { joinsReply } = await import('./ChatParts');
 
@@ -87,6 +87,21 @@ describe('writing while the agent works', () => {
   it('keeps Send on during the reply of Claude, Codex and Hermes Agent, not of Gemini or another custom agent', () => {
     expect([joinsReply('claude'), joinsReply('codex'), joinsReply('custom', 'hermes')]).toEqual([true, true, true]);
     expect([joinsReply('gemini'), joinsReply('custom', 'fake-acp'), joinsReply('custom')]).toEqual([false, false, false]);
+  });
+});
+
+describe('the phone’s microphone', () => {
+  it('starts again after dictation could not start: the stop of a start that already ended is not kept', () => {
+    let starts = 0; let fails = true;
+    class Fake { onresult = () => {}; onerror = () => {}; onend = () => {}; start() { starts++; if (fails) throw new Error('busy'); } stop() {} }
+    vi.stubGlobal('window', { SpeechRecognition: Fake }); vi.stubGlobal('navigator', { language: 'en-US' });
+    try {
+      // The button's own press: stop when something is kept, else start.
+      const slot: { current: (() => void) | null } = { current: null }; const ended: string[] = [];
+      const press = () => { if (slot.current) { slot.current(); return; } listenInto(slot, () => {}, (failure) => ended.push(failure)); };
+      press(); expect(ended).toEqual(['Dictation could not start. Try again.']); expect(slot.current).toBeNull();
+      fails = false; press(); expect(starts).toBe(2); expect(slot.current).toBeTypeOf('function'); expect(ended).toHaveLength(1);
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 

@@ -215,7 +215,6 @@ export const MISSED_NOTES = 4;
 export const MISSED_NOTE_LENGTH = 40_000;
 /** How many images a waiting message has: their data on the owning computer, only the count on a phone or linked computer. */
 export const waitingImageCount = (table: Pick<RoundTableState, 'waitingImages' | 'waitingImageCount'> | undefined) => table?.waitingImages?.length ?? table?.waitingImageCount ?? 0;
-export const ROUND_TABLE_MAX_ROUNDS = 5;
 /** The most final reviews of one task: two by themselves (FINAL_ROUNDS), then each Review again the person asks for (1.43.0). */
 export const MAX_FINAL_ROUNDS = 5;
 export type ChatRequest =

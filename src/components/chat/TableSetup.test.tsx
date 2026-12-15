@@ -118,6 +118,14 @@ describe('the setup panel after the 1.72 audit', () => {
   it('has no landmarks in its header and footer (A7)', () => {
     const html = draw({ type: 'new', table: 'hierarchy' }); expect(html).toContain('<header role="none">'); expect(html).toContain('<footer role="none">');
   });
+  it('closes on a click on the backdrop only when the press began there: a selection dragged out of a field keeps the panel and its seats', async () => {
+    const { closesOnBackdrop } = await import('./TableSetup');
+    const dialog = {}; const field = {};
+    expect(closesOnBackdrop(true, { target: dialog, currentTarget: dialog })).toBe(true);
+    // Pressed in a field and released on the backdrop: the click is the dialog's, but the press was not.
+    expect(closesOnBackdrop(false, { target: dialog, currentTarget: dialog })).toBe(false);
+    expect(closesOnBackdrop(true, { target: field, currentTarget: dialog })).toBe(false);
+  });
   it('opens with the focus on its first field, not the Close button (A7)', async () => {
     const { firstField } = await import('./TableSetup');
     const field = { focus: () => {} }; const asked: string[] = []; const dialog = { querySelector: (selector: string) => { asked.push(selector); return field; } };

@@ -160,6 +160,26 @@ describe('failures', () => {
     const { updates, host, line } = setup(); host.find.mockRejectedValue(new Error('boom'));
     await expect(updates.check()).resolves.toBeUndefined(); expect(line()).toMatchObject({ state: 'failed', reason: 'something went wrong while checking' });
   });
+  it('a version lookup that times out after a minute is not described with the update’s 10 minutes', async () => {
+    const codexRoot = 'C:\\Users\\owner\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex';
+    const { updates, runs, line } = setup({ engine: 'codex', executable: exe(`${codexRoot}\\vendor\\codex.exe`, { extraEnv: { CODEX_MANAGED_PACKAGE_ROOT: codexRoot } }), versions: ['codex-cli 0.177.4'], answers: () => ({ started: true, exitCode: null, output: '', timedOut: true }) });
+    await updates.check(); expect(runs).toHaveLength(1); expect(runs[0].timeoutMs).toBe(60_000);
+    expect(line()).toMatchObject({ state: 'failed', reason: 'the version check took longer than a minute' });
+  });
+  it('an installed CLI whose version check failed is not called missing', async () => {
+    const { updates, host, runs, line } = setup(); await updates.check(); expect(line()).toMatchObject({ state: 'current', version: '2.1.339' });
+    // As discovery answers when --version exits non-zero or times out: the program's path, and no executable.
+    host.find.mockImplementation(async (name: CLIEngine) => ({ info: { ...info(name, null), executable: 'C:\\Users\\owner\\.local\\bin\\claude.exe', error: 'CLI version/help check failed or timed out.' }, executable: null }));
+    await updates.check(); expect(runs).toHaveLength(1);
+    expect(line()).toMatchObject({ state: 'failed', version: '2.1.339', reason: 'it did not answer a version check' });
+    // As discovery answers for an npm shim on PATH whose package cannot be read: no path at all, and its error code.
+    host.find.mockImplementation(async (name: CLIEngine) => ({ info: { ...info(name, null), error: 'Cannot resolve claude\'s npm launcher.' }, executable: null, code: 'UNSUPPORTED_WINDOWS_SHIM' }));
+    await updates.check(); expect(runs).toHaveLength(1);
+    expect(line()).toMatchObject({ state: 'failed', version: '2.1.339', reason: 'its npm launcher could not be read' });
+    // Not found at all is still missing.
+    host.find.mockImplementation(async (name: CLIEngine) => ({ info: info(name, null), executable: null }));
+    await updates.check(); expect(updateWords(line(), String)).toBe('Not installed on this computer.');
+  });
   it('says why in plain words', () => {
     expect(failureReason({ started: true, exitCode: 1, output: 'npm error code ENOTFOUND', timedOut: false })).toBe('there was no network connection');
     expect(failureReason({ started: true, exitCode: 1, output: 'EPERM: operation not permitted, rename', timedOut: false })).toBe('Trace wasn’t allowed to change its files');

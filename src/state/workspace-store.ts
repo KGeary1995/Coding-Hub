@@ -63,8 +63,6 @@ export const hiddenSeats = (sessions: Session[], id: string) => { const lead = s
 export const seatsOf = (sessions: Session[], leadId: string): { seat: SavedSeat; session: Session | null }[] => { const lead = sessions.find((session) => session.id === leadId); return lead?.roundTable ? savedSeats(lead.roundTable, leadId).map((seat) => ({ seat, session: sessions.find((session) => session.id === seat.session) ?? null })) : []; };
 /** A session's channel number as the person sees it (a Round Table's partner goes by its lead's), or 0 for none. */
 export const channelNumber = (sessions: Session[], id: string | null) => id ? channelsOf(sessions).findIndex((session) => session.id === (leadOf(sessions, id)?.id ?? id)) + 1 : 0;
-/** The hidden partner (the first other seat) of a channel that leads a Round Table. */
-export const partnerOf = (sessions: Session[], id: string) => { const lead = sessions.find((session) => session.id === id); return lead?.roundTable ? sessions.find((session) => session.id === lead.roundTable!.partner && session.id !== id) ?? null : null; };
 /**
  * The folder a Round Table's lead must start in: a hidden seat's, when it has a folder of its own. Hidden seats
  * keep the folder they were seated in; a lead that follows the workspace root would otherwise start elsewhere after the

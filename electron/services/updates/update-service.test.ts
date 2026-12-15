@@ -36,6 +36,13 @@ describe('Windows update lifecycle', () => {
     await service.remoteInstall(); vi.advanceTimersByTime(1500);
     expect(dependencies.installationFailed).toHaveBeenCalledOnce(); expect(service.status().phase).toBe('error');
   });
+  it('is ready again when the restart to install is called off (Keep Trace open), instead of staying in "installing"', async () => {
+    const { service, updater, dependencies } = fixture(); await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); await service.execute({ action: 'install' });
+    expect(updater.quitAndInstall).toHaveBeenCalledOnce(); expect(service.status().phase).toBe('installing');
+    service.installCalledOff(); expect(service.status()).toMatchObject({ phase: 'ready', availableVersion: '1.3.0' }); expect(dependencies.installationFailed).not.toHaveBeenCalled();
+    // Nothing to call off: the phase is left as it is.
+    const idle = fixture(); idle.service.installCalledOff(); expect(idle.service.status().phase).toBe(new UpdateService(idle.dependencies).status().phase);
+  });
   it('keeps checking on schedule while a found update waits to be downloaded, so a newer one is noticed', async () => {
     vi.useFakeTimers(); const { service, updater } = fixture();
     // Its download failed (no connection, say): the next check still comes.
@@ -257,6 +264,10 @@ describe('an update another computer asks for (after 1.63.1)', () => {
     const { service, updater } = fixture(); updater.checkForUpdates.mockImplementationOnce(async () => { updater.emit('update-not-available'); });
     expect(await service.remoteUpdate(none)).toMatchObject({ state: 'current', message: expect.stringContaining('1.2.0 there is the latest') });
     expect(updater.checkForUpdates).toHaveBeenCalledOnce(); expect(updater.downloadUpdate).not.toHaveBeenCalled();
+    // The updater is free again: a later check or request is not refused as busy, nor answered as a download under way.
+    updater.checkForUpdates.mockImplementation(async () => { updater.emit('update-not-available'); });
+    await expect(service.execute({ action: 'check' })).resolves.toMatchObject({ phase: 'current' });
+    expect(await service.remoteUpdate(none)).toMatchObject({ state: 'current' });
   });
   it('answers "downloading" at once, then installs once it is ready, reading the rules again then', async () => {
     vi.useFakeTimers(); const { service, updater, prepareRestart } = fixture();

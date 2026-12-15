@@ -3,7 +3,6 @@ import type { BasicLevel } from '../../../shared/types';
 import { AcpStream, type AcpOptions } from './acp-stream';
 import { GEMINI_SAFE_COMMANDS } from '../../../shared/safe-actions';
 import { GEMINI_TOOL_RULES } from '../hub/gemini-plugin';
-export { CONFIRM_MS } from './acp-stream';
 
 /**
  * agy's session mode for each permission level (from 1.39; Ask is plan, read-only, from 1.40.1 by the owner's decision of

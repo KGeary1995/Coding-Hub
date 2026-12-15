@@ -22,11 +22,13 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 
 let root = ''; let fake: FakeDiscord; let api = ''; let service: DiscordService; let now = new Date('2026-12-09T10:00:00');
 let bots: TalkBot[]; let turns: { botId: string; text: string; images: ChatImage[]; level: DiscordLevel; marker: string }[]; let answer: 'sent' | 'held' | 'busy';
 let answers: { requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }[]; let did: string[]; let notes: { title: string; body: string }[]; let routineIn: boolean; let downloads: string[]; let pausedState: 'bot' | 'all' | null; let hold: Promise<void> | null;
+/** What the chat says while a message is being sent to it (a running chat takes it before the send is answered). */
+let during: ((text: string) => void) | null;
 function talkHost(): TalkHost {
   return {
-    turn: async (botId, text, images, level, marker) => { if (hold) await hold; if (answer === 'sent') turns.push({ botId, text, images, level, marker }); return answer; },
+    turn: async (botId, text, images, level, marker) => { if (hold) await hold; if (answer === 'sent') { turns.push({ botId, text, images, level, marker }); during?.(text); } return answer; },
     run: async (botId, routine) => { if (routine === 'Broken') throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going.'); if (routine === 'Leaky') throw new Error('ENOENT C:\Users\kim\secret.txt'); did.push(`run ${routine}`); },
-    pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); }, resumeAll: () => { did.push('resume all'); }, stop: (by) => { did.push(`stop by ${by}`); }, paused: () => pausedState,
+    pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); }, resumeAll: () => { did.push('resume all'); }, stop: (by) => { did.push(`stop by ${by}`); }, interrupt: (sessionId) => { did.push(`interrupt ${sessionId}`); }, paused: () => pausedState,
     status: () => '**Ops** is idle.', routineIn: () => routineIn,
     answer: (reference, requestId, allow, allowEdits, given) => { if (requestId === 'gone') throw new HubError('ANSWERED', 'That request was already answered.'); answers.push({ requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(given ? { answers: given } : {}) }); },
     notify: (title, body) => notes.push({ title, body }),
@@ -38,7 +40,7 @@ beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-talk-')); fake = new FakeDiscord(TOKEN); api = (await fake.listen()).api; fake.heartbeatInterval = 60_000;
   bots = [{ id: OPS, name: 'Ops', discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
     { id: CODEX, name: 'Coder', discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
-  turns = []; answer = 'sent'; answers = []; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; now = new Date('2026-12-09T10:00:00');
+  turns = []; answer = 'sent'; answers = []; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
   fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make();
 });
@@ -93,6 +95,28 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
     answer = 'busy'; fake.say(PERSON, 'third', ops, GUILD); await until(() => posts(ops).some((message) => message.content === 'Busy with a routine; I’ll answer after.'));
     await new Promise((resolve) => setTimeout(resolve, 150)); expect(posts(ops).filter((message) => /Busy with a routine/.test(message.content))).toHaveLength(1);
     answer = 'sent'; await until(() => turns.length === 3); expect(turns[2].text).toContain('third');
+  });
+
+  it('a chat already running takes the message before the send is answered: its reply still comes back, and the next message goes', async () => {
+    await paired(); const ops = channelOf('ops');
+    during = (text) => chat({ type: 'user', text, images: 0 });
+    fake.say(PERSON, 'first', ops, GUILD); await until(() => turns.length === 1); await until(() => fake.typing.includes(ops));
+    chat({ type: 'assistant', messageId: 'm1', blocks: [{ type: 'text', text: 'One.' }] }); chat({ type: 'done', isError: false, error: null });
+    await until(() => last(ops)?.content === 'One.');
+    // The whole reply before the send is answered: posted once, and the bot is free for the next message.
+    during = (text) => { chat({ type: 'user', text, images: 0 }); chat({ type: 'assistant', messageId: 'm2', blocks: [{ type: 'text', text: 'Two.' }] }); chat({ type: 'done', isError: false, error: null }); };
+    fake.say(PERSON, 'second', ops, GUILD); await until(() => last(ops)?.content === 'Two.');
+    during = null; fake.say(PERSON, 'third', ops, GUILD); await until(() => turns.length === 3); reply('Three.'); await until(() => last(ops)?.content === 'Three.');
+    expect(posts(ops).filter((message) => message.content === 'Two.')).toHaveLength(1);
+  });
+
+  it('a message not sent (the person’s own turn runs there) is not ended by that turn, nor blamed for a refusal in it', async () => {
+    await paired(); const ops = channelOf('ops'); let release!: () => void; hold = new Promise((resolve) => { release = resolve; }); answer = 'held';
+    fake.say(PERSON, 'later', ops, GUILD); await new Promise((resolve) => setTimeout(resolve, 100));
+    chat({ type: 'notice', text: STRICT_REFUSED }); chat({ type: 'done', isError: false, error: null }); hold = null; release();
+    await until(() => last(ops)?.content === 'Busy in Trace right now; I’ll answer after.');
+    answer = 'sent'; await until(() => turns.length === 1); reply('Here now.'); await until(() => last(ops)?.content === 'Here now.');
+    expect(posts(ops).some((message) => /Claude refused|ended without/.test(message.content))).toBe(false);
   });
 
   it('stops at 60 turns a day per bot, counted in discord.json', async () => {
@@ -258,6 +282,40 @@ describe('Discord: the release review’s fixes', () => {
     hold = null; release(); pausedState = 'all';
     fake.say(PERSON, 'are you there?', ops, GUILD); await until(() => last(ops)?.content === 'Bots are paused; send resume all.');
     expect(did.filter((item) => item.startsWith('stop'))).toEqual(['stop by Kim']);
+  });
+
+  it('stop while a message is on its way to the chat: it is stopped when the chat takes it, and nothing is posted', async () => {
+    await paired(); const ops = channelOf('ops'); let release!: () => void; hold = new Promise((resolve) => { release = resolve; });
+    fake.say(PERSON, 'delete the old branches', ops, GUILD); await new Promise((resolve) => setTimeout(resolve, 100));
+    fake.say(PERSON, 'stop', ops, GUILD); await until(() => posts(ops).some((message) => /^Stopped: every bot is paused/.test(message.content)));
+    // The chat was starting: the send is answered, and the message reaches the chat only now.
+    hold = null; release(); await until(() => turns.length === 1); expect(did).not.toContain(`interrupt ${OPS_CHAT}`); const count = posts(ops).length;
+    reply('Deleted them.'); expect(did).toContain(`interrupt ${OPS_CHAT}`);
+    await new Promise((resolve) => setTimeout(resolve, 150)); expect(posts(ops)).toHaveLength(count); expect(fake.typing).not.toContain(ops);
+    // The bot is free again: the next message is a turn of its own.
+    fake.say(PERSON, 'what is left?', ops, GUILD); await until(() => turns.length === 2); reply('Nothing.'); await until(() => last(ops)?.content === 'Nothing.');
+  });
+
+  it('a message sent after stop and resume all, while a stopped one is being tried again, goes once that try comes back not sent', async () => {
+    await paired(); const ops = channelOf('ops'); answer = 'held';
+    fake.say(PERSON, 'delete the old branches', ops, GUILD); await until(() => last(ops)?.content === 'Busy in Trace right now; I’ll answer after.');
+    // Its next try (the retry timer's, outside the channel's order) stays unanswered while stop, resume all and a new message come.
+    let release!: () => void; hold = new Promise((resolve) => { release = resolve; }); await new Promise((resolve) => setTimeout(resolve, 150));
+    fake.say(PERSON, 'stop', ops, GUILD); await until(() => did.includes('stop by Kim'));
+    fake.say(PERSON, 'resume all', ops, GUILD); await until(() => did.includes('resume all'));
+    fake.say(PERSON, 'what is left?', ops, GUILD); await new Promise((resolve) => setTimeout(resolve, 100)); expect(turns).toEqual([]);
+    // The stopped try comes back held: the message after it is sent then, with no retry to wait for.
+    let next!: () => void; hold = new Promise((resolve) => { next = resolve; }); release(); await new Promise((resolve) => setTimeout(resolve, 50));
+    answer = 'sent'; hold = null; next(); await until(() => turns.length === 1); expect(turns[0].text).toBe('[Discord · Kim]\nwhat is left?');
+    reply('Nothing.'); await until(() => last(ops)?.content === 'Nothing.');
+  });
+
+  it('stop after the chat was started for a message (sent, not yet taken): stopped when it is taken', async () => {
+    await paired(); const ops = channelOf('ops');
+    fake.say(PERSON, 'delete the old branches', ops, GUILD); await until(() => turns.length === 1);
+    fake.say(PERSON, 'stop', ops, GUILD); await until(() => posts(ops).some((message) => /^Stopped: every bot is paused/.test(message.content))); const count = posts(ops).length;
+    reply('Deleted them.'); expect(did).toContain(`interrupt ${OPS_CHAT}`);
+    await new Promise((resolve) => setTimeout(resolve, 150)); expect(posts(ops)).toHaveLength(count);
   });
 
   it('a full queue turns messages away before any picture is downloaded, once, then sums them up', async () => {

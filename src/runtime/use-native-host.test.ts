@@ -1,0 +1,62 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Session } from '../../shared/types';
+import type { ChainStep, RoundTableState } from '../../shared/chat';
+
+const spy = vi.hoisted(() => ({ tasks: [] as string[], handoffs: [] as string[] }));
+vi.mock('../state/task-store', async (original) => ({ ...(await original<typeof import('../state/task-store')>()), taskTurnDone: async (id: string) => { spy.tasks.push(id); } }));
+vi.mock('./auto-handoff', async (original) => ({ ...(await original<typeof import('./auto-handoff')>()), askForHandoff: async (id: string) => { spy.handoffs.push(id); } }));
+const { createSession, useWorkspaceStore } = await import('../state/workspace-store');
+const { chainTurnDone, hookTurnDone, remoteAdd, remoteResume } = await import('./use-native-host');
+
+const running = (session: Session, chat = false): Session => ({ ...session, status: 'running', runId: 'r1', config: chat ? { ...session.config, chat: true } as Session['config'] : session.config });
+const unseen = () => useWorkspaceStore.getState().sessions.map((session) => Boolean(session.unseen));
+
+beforeEach(() => { spy.tasks = []; spy.handoffs = []; vi.stubGlobal('document', { hasFocus: () => false, activeElement: null }); });
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('Claude Code’s Stop hook', () => {
+  it('ends a terminal channel’s turn: Replied, its task read, the handoff asked for', () => {
+    const terminal = running(createSession('claude')); useWorkspaceStore.setState({ sessions: [terminal], activeView: 'workspace' });
+    hookTurnDone(terminal.id);
+    expect(unseen()).toEqual([true]); expect(spy.tasks).toEqual([terminal.id]); expect(spy.handoffs).toEqual([terminal.id]);
+  });
+  it('does nothing for a chat, whose turn end is its own done event (a Round Table’s lead was marked unconfirmed mid-review)', () => {
+    const lead = running(createSession('claude'), true); useWorkspaceStore.setState({ sessions: [lead], activeView: 'workspace' });
+    hookTurnDone(lead.id);
+    expect(unseen()).toEqual([false]); expect(spy.tasks).toEqual([]); expect(spy.handoffs).toEqual([]);
+  });
+});
+
+describe('a hierarchy Round Table’s lead', () => {
+  const table = (step: ChainStep, more: Partial<RoundTableState> = {}, nextTasks?: string[]) => ({ kind: 'hierarchy', chain: { step, ...(nextTasks ? { nextTasks } : {}) }, ...more }) as RoundTableState;
+  const lead = () => { const session = running(createSession('claude'), true); useWorkspaceStore.setState({ sessions: [session], activeView: 'workspace' }); return session.id; };
+  it('shows Replied when its work reaches the person: approved, needing them, or stopped part way', () => {
+    for (const [before, step] of [['final', 'done'], ['reviewing', 'needs-you'], ['implementing', 'stopped']] as [ChainStep, ChainStep][]) { const id = lead(); hookTurnDone(id); expect(unseen()).toEqual([false]); chainTurnDone(id, before, table(step)); expect(unseen()).toEqual([true]); }
+  });
+  it('is not marked mid-chain, by a table published again or opened after a restart, or by a discussion table', () => {
+    const id = lead();
+    chainTurnDone(id, 'implementing', table('reviewing')); chainTurnDone(id, 'planning', table('plan-review')); chainTurnDone(id, 'done', table('done')); chainTurnDone(id, 'needs-you', table('stopped')); chainTurnDone(id, undefined, table('stopped'));
+    chainTurnDone(id, 'final', { ...table('done'), kind: undefined });
+    expect(unseen()).toEqual([false]);
+  });
+  it('is not marked by an approval that starts what waits, but is when the waiting message was kept for the person to send', () => {
+    const id = lead();
+    chainTurnDone(id, 'final', table('done', {}, ['Task t-1: next'])); chainTurnDone(id, 'final', table('done', { waiting: 'and then this' })); expect(unseen()).toEqual([false]);
+    chainTurnDone(id, 'final', table('done', { waiting: 'and then this', waitingKept: true })); expect(unseen()).toEqual([true]);
+  });
+});
+
+describe('a phone’s or linked computer’s request for a channel', () => {
+  const resume = { requestId: 'q1', engine: 'claude' as const, id: '55555555-5555-4555-8555-555555555555', directory: '/repos/app', title: 'Fix the build' };
+  it('is refused while the saved workspace is still loading, since loading it would drop the channel', () => {
+    const first = createSession('shell'); useWorkspaceStore.setState({ sessions: [first], persistenceReady: false });
+    expect(remoteAdd('claude')).toBe('Trace was still opening its workspace.'); expect(remoteResume(resume)).toBe('Trace was still opening its workspace.');
+    expect(useWorkspaceStore.getState().sessions).toEqual([first]);
+  });
+  it('adds the channel once the workspace has loaded', () => {
+    const first = createSession('shell'); useWorkspaceStore.setState({ sessions: [first], persistenceReady: true, rootDirectory: '/project' });
+    expect(remoteAdd('claude')).toBeUndefined(); expect(remoteResume(resume)).toBeUndefined();
+    expect(useWorkspaceStore.getState().sessions.map((session) => session.config.engine)).toEqual(['shell', 'claude', 'claude']);
+    expect(useWorkspaceStore.getState().sessions[2]).toMatchObject({ title: 'Fix the build', config: { resumeId: resume.id } });
+  });
+});

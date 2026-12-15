@@ -236,15 +236,19 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
             : <button className="tr-detail-button" title="Stop and close (keep at least one channel)" aria-label={`Close channel ${channel}`} disabled={channelCount <= 1 || session.status === 'starting' || stopping} onClick={() => { if (closeAsks(session.status)) setConfirmClose(true); else void close(); }}><X size={13} className="tr-detail-icon" /><span className="tr-detail-label">Close</span></button>}
         </div>
       </div>
-      {controlsOpen && <fieldset className="session-config" disabled={busy}>
-        {isAgentConfig(session.config) && <EngineControls id={session.id} config={session.config} directory={cwd} onChange={(config) => updateConfig(session.id, config)} />}
+      {/* Only what the next launch reads is locked while the channel runs (the two fieldsets); its name and budget alerts are not launch settings, so they stay open, as on the phone. */}
+      {controlsOpen && <div className="session-config"><fieldset className="session-config-part" disabled={busy}>
+        {isAgentConfig(session.config) && <EngineControls config={session.config} directory={cwd} onChange={(config) => updateConfig(session.id, config)} />}
         <label className="binding-control ui-field">Working folder<select aria-label="Working folder" value={session.binding.mode} onChange={(event) => updateBinding(session.id, event.target.value === 'workspace' ? { mode: 'workspace' } : { mode: 'independent', cwd: rootDirectory ?? '' })}><option value="workspace">Use workspace root</option><option value="independent">Independent repository</option></select></label>
         {session.binding.mode === 'independent' && <label className="binding-control ui-field">Repository path<input aria-label="Repository path" value={session.binding.cwd} placeholder="Absolute folder path" onChange={(event) => updateBinding(session.id, { mode: 'independent', cwd: event.target.value })} spellCheck={false} /><button className="button secondary" type="button" onClick={() => void window.codingHub?.pickDirectory().then((directory) => { if (directory) updateBinding(session.id, { mode: 'independent', cwd: directory }); }).catch(() => useWorkspaceStore.getState().setSessionError(session.id, 'Folder picker unavailable. Use Projects to enter a path.'))}><FolderOpen size={13} />Choose folder</button></label>}
-        <SessionPreferences session={session} />
+        </fieldset>
+        <SessionPreferences session={session} busy={busy} />
+        <fieldset className="session-config-part" disabled={busy}>
         <StartStepSettings session={session} />
         <WorktreeControls session={session} />
+        </fieldset>
         {busy && <p className="control-note">Stop the channel to change its next launch settings.</p>}
-      </fieldset>}
+      </div>}
       {session.status === 'running' && peekCoachingPrompt(session.id) && <div className="session-error notice"><span>{peekCoachingPrompt(session.id)?.taskId ? 'Its task from a bot routine. Finish any CLI trust or setup prompts first.' : peekCoachingPrompt(session.id)?.label === 'Send first request' ? 'Its first request from Start in order. Finish any CLI trust or setup prompts first.' : peekCoachingPrompt(session.id)?.label === SETUP_NOTE_LABEL ? 'This worktree’s setup did not finish, and the agent has not been told yet. Finish any CLI trust or setup prompts first.' :'Finish any CLI trust or setup prompts first. This request asks the agent to read your prepared report.'}</span><button className="button secondary small" onClick={() => { const prepared = peekCoachingPrompt(session.id); if (prepared) { setCoachingSent(true); void (prepared.taskId ? sendPreparedTask(prepared.taskId, session.id).then((why) => !why) : sendPrompt(prepared.prompt)).then((sent) => { if (sent) takeCoachingPrompt(session.id); setCoachingSent(false); }); } }} disabled={coachingSent}>{peekCoachingPrompt(session.id)?.label ?? 'Send prepared request'}</button></div>}
       {/* One row for the check result and Undo last turn, wrapping only when the tile is too narrow for both: each was a row of its own, which a laptop's tiles could not spare. */}
       <div className="tile-bars"><AutoCheckLine sessionId={session.id} />{!shell && <UndoTurnLine sessionId={session.id} channel={channel} folder={cwd} />}</div>

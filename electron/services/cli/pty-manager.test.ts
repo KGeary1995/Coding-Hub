@@ -204,9 +204,10 @@ describe('PTY lifecycle and IPC ownership', () => {
     expect(() => manager.ownTerminal(7, runReference(shell))).not.toThrow();
     expect(() => manager.ownTerminal(8, runReference(shell))).toThrow(/stale/);
     // No screen of its own (not Claude Code or Codex): the window's terminal says how to type it.
-    // A paste end inside the text cannot end the paste early and type the rest as keys.
-    await manager.submitRemote(runReference(shell), 'one\ntwo \x1b[201~ echo typed', true);
-    expect(processes[0].write.mock.calls.map(([data]) => data)).toEqual(['\x1b[200~one\ntwo  echo typed\x1b[201~', '\r']);
+    // A paste end inside the text cannot end the paste early and type the rest as keys: it loses its ESC, as does one
+    // split around another (taking the inner mark out whole would join the outer one) and one after several ESCs.
+    await manager.submitRemote(runReference(shell), 'one\ntwo \x1b[201~ echo \x1b[20\x1b[201~1~typed\x1b\x1b[200~', true);
+    expect(processes[0].write.mock.calls.map(([data]) => data)).toEqual(['\x1b[200~one\ntwo [201~ echo \x1b[20[201~1~typed[200~\x1b[201~', '\r']);
     // Typed as keys, a long request waits longer for its Enter (a 4,000-character one stayed in Codex's prompt after 200 ms).
     expect(submitDelay('x'.repeat(4000), false)).toBeGreaterThanOrEqual(1100); expect(submitDelay('x'.repeat(4000), true)).toBe(SUBMIT_DELAY_MS);
     // Codex keeps its own screen, which has not seen bracketed paste asked for: it is believed over the window.
@@ -751,6 +752,23 @@ describe('Chat channels', () => {
     // Closed by the person (here from a phone), so the window also stops the hidden partner.
     manager.chatRemote({ action: 'table-close', ...lead }); expect(table().envelope.event).toEqual({ type: 'table', table: null, closed: true });
   });
+  it('briefs a Round Table’s newcomer with what the person wrote in the chat before the table opened', async () => {
+    const processes: (FakePty & { onStderr: () => void })[] = [];
+    const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const lead = await manager.start(1, chatRequest('lead')); const seat = await manager.start(1, chatRequest('seat'));
+    const reference = { sessionId: lead.sessionId, runId: lead.runId };
+    const sent = (index: number) => processes[index].write.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('"type":"user"'));
+    const say = (index: number, text: string) => { processes[index].data(JSON.stringify({ type: 'assistant', message: { id: `m-${text}`, content: [{ type: 'text', text }] } }) + '\n'); processes[index].data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text }) + '\n'); };
+    const until = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    manager.chat(1, { action: 'send', ...reference, text: 'Build the phone chat view', images: [] }); say(0, 'Built it.');
+    manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: seat.sessionId, runId: seat.runId }, driver: 'claude', rounds: 1 });
+    // The lead sums the conversation up; the newcomer gets that and the latest messages word for word, the person's once.
+    await until(() => sent(0).length === 2); say(0, 'The phone chat view is built.'); await until(() => sent(1).length === 1);
+    const brief = (JSON.parse(sent(1)[0]) as { message: { content: { text?: string }[] } }).message.content.map((part) => part.text ?? '').join('');
+    expect(brief).toContain('The latest messages:'); expect(brief.split('The person: Build the phone chat view')).toHaveLength(2); expect(brief).toContain('Built it.');
+  });
   it('gives a discussion seat its handoff and compaction as turns of its own (1.47), and only at a table its channel leads', async () => {
     const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = [];
     const manager = new PtyManager(() => {}, { discover: async (engine) => engines(engine as 'claude' | 'codex'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
@@ -1217,7 +1235,7 @@ describe('updates with the background runner', () => {
     const manager = new PtyManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawn: () => new FakePty() as unknown as IPty, discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), held: { spawn: async () => new FakePty() as unknown as IPty, take: async () => null } });
     managers.push(manager);
     await manager.start(1, request('tile-held'));
-    expect(manager.hasSessions).toBe(true); expect(manager.hasLocalSessions).toBe(false);
+    expect(manager.hasSessions).toBe(true); expect(manager.blocksUpdate(true, false)).toBe(false); expect(manager.blocksUpdate(false, false)).toBe(true);
   });
 });
 

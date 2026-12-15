@@ -31,6 +31,8 @@ export class EditorBridge {
   async start() {
     const server = http.createServer((request, response) => void this.handle(request, response).catch(() => answer(response, 500, { error: 'Trace could not take it.' })));
     this.port = await listenLoopback(server); this.server = server;
+    // Kept for the server's life: a later error with no listener would be thrown in the main process (as attention.ts).
+    server.on('error', () => {});
     const file = connectionFile(this.deps.home); fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.writeFileSync(file, JSON.stringify({ port: this.port, token: this.token.toString('hex') }), { mode: 0o600 });
   }
