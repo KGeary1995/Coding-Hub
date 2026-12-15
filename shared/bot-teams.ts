@@ -7,55 +7,86 @@ import { folderKey, folderName } from './channel-name';
  */
 /** The one group for bots that work in their own folder, each with its own memory. */
 export const OWN_TEAM = 'own'; export const OWN_TEAM_NAME = 'Not in a project';
+/** What of a bot says it needs the person: lessons waiting, skills offered, and what Trace could not do for it. */
+export type BotNeeds = { learning?: { pending: number; offers?: readonly unknown[] } } & Partial<Pick<BotView, 'discord' | 'runnerProblem' | 'secretLost'>>;
 /** What a team's bots must carry to be grouped and counted. */
-export type TeamBot = Pick<BotView, 'id' | 'folder' | 'state'> & { learning?: Pick<NonNullable<BotView['learning']>, 'pending'> };
+export type TeamBot = Pick<BotView, 'id' | 'folder' | 'state'> & BotNeeds;
 export interface BotTeam<B extends TeamBot = BotView> {
   /** `project:<folder as compared>` or OWN_TEAM: the same for two spellings of one folder (case, slashes). */ key: string;
-  /** The folder's last part, or OWN_TEAM_NAME. */ name: string;
+  /** The folder's last part (with its parent folder when two teams' folders end alike), or OWN_TEAM_NAME. */ name: string;
   /** The project folder as its first bot wrote it; none for the own-folder group. */ directory: string | null;
   bots: B[];
-  /** Lessons waiting for the person across its bots, and how many bots are running something now. */ pending: number; working: number;
+  /** Across its bots: lessons waiting for the person, skills offered, bots with something wrong, and bots running something now. */ pending: number; offers: number; problems: number; working: number;
 }
-/** The key of the team a bot's folder puts it in. A project bot with no folder written is with the own-folder bots. */
-export const teamKey = (folder: BotView['folder']) => folder.kind === 'project' && folderKey(folder.directory) ? `project:${folderKey(folder.directory)}` : OWN_TEAM;
+/**
+ * The key of the team a bot's folder puts it in: by the folder's kind, never by its text, so a project at a drive's or
+ * the disk's root (whose compared form is short or empty) is still a project's team. Folders are compared as text
+ * (`folderKey`): a junction or link to a folder, a Windows 8.3 short name and a path with `..` in it are not resolved,
+ * so each is a team of its own. The host saves a bot's folder as its real path, so this is rare.
+ */
+export const teamKey = (folder: BotView['folder']) => folder.kind === 'project' ? `project:${folderKey(folder.directory)}` : OWN_TEAM;
+
+/** What is wrong with a bot that only the person can put right, in a few words; none when nothing is. The whole note stays in its details. */
+export function botProblem(bot: BotNeeds): string {
+  if (bot.secretLost?.length) return 'A routine needs a new secret';
+  if (bot.runnerProblem && Object.keys(bot.runnerProblem).length) return 'A routine won’t run while Trace is closed';
+  return bot.discord?.note ? 'Post to Discord was turned off' : '';
+}
+const offersOf = (bot: BotNeeds) => bot.learning?.offers?.length ?? 0;
+/** How many things of a bot wait for the person: lessons to approve and skills to review. */
+export const botWaiting = (bot: BotNeeds) => (bot.learning?.pending ?? 0) + offersOf(bot);
+const last = (directory: string, parts: number) => directory.split(/[\\/]/).filter(Boolean).slice(-parts).join('/');
 
 /**
  * The teams of these bots: one for each project folder (paths compared as `sameFolder` does, so `C:\Work\App` and
- * `c:/work/app/` are one team), by name then folder, and last the own-folder group. Bots keep their saved order.
+ * `c:/work/app/` are one team), by name then folder, and last the own-folder group. Bots keep their saved order. Two
+ * folders that end alike are told apart by their parent folder in the name ("one/app", "two/app"), and by the whole
+ * folder when that is the same too.
  */
 export function botTeams<B extends TeamBot>(bots: readonly B[]): BotTeam<B>[] {
   const teams = new Map<string, BotTeam<B>>();
   for (const bot of bots) {
-    const key = teamKey(bot.folder); const directory = key !== OWN_TEAM && bot.folder.kind === 'project' ? bot.folder.directory : null;
-    const team = teams.get(key) ?? { key, name: directory ? folderName(directory) : OWN_TEAM_NAME, directory, bots: [], pending: 0, working: 0 };
-    team.bots.push(bot); team.pending += bot.learning?.pending ?? 0; if (bot.state === 'running') team.working += 1; teams.set(key, team);
+    const key = teamKey(bot.folder); const directory = bot.folder.kind === 'project' ? bot.folder.directory : null;
+    const team = teams.get(key) ?? { key, name: directory === null ? OWN_TEAM_NAME : folderName(directory) || 'Project folder', directory, bots: [], pending: 0, offers: 0, problems: 0, working: 0 };
+    team.bots.push(bot); team.pending += bot.learning?.pending ?? 0; team.offers += offersOf(bot); if (botProblem(bot)) team.problems += 1; if (bot.state === 'running') team.working += 1; teams.set(key, team);
   }
+  const list = [...teams.values()]; const same = (name: string) => list.filter((team) => team.directory !== null && team.name.toLowerCase() === name.toLowerCase());
+  for (const team of list.filter((item) => item.directory !== null && same(item.name).length > 1)) team.name = last(team.directory!, 2) || team.name;
+  for (const team of list.filter((item) => item.directory !== null && same(item.name).length > 1)) team.name = team.directory!;
   const order = (a: BotTeam<B>, b: BotTeam<B>) => Number(a.key === OWN_TEAM) - Number(b.key === OWN_TEAM) || a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-  return [...teams.values()].sort(order);
+  return list.sort(order);
 }
 /** The team a bot is in. */
 export const teamOf = <B extends TeamBot>(teams: readonly BotTeam<B>[], botId: string) => teams.find((team) => team.bots.some((bot) => bot.id === botId)) ?? null;
 
 /** "3 bots", "1 lesson", "no routines": a count in words. */
 export const countWords = (count: number, one: string, many = `${one}s`) => `${count === 0 ? 'no' : count} ${count === 1 ? one : many}`;
-/** A team in one line, under its name and as its rail button's name: "3 bots, 1 working, 2 lessons waiting for approval". */
-export function teamWords(team: Pick<BotTeam<TeamBot>, 'bots' | 'pending' | 'working'>): string {
-  return [countWords(team.bots.length, 'bot'), team.working ? `${team.working} working` : '', team.pending ? `${countWords(team.pending, 'lesson')} waiting for approval` : ''].filter(Boolean).join(', ');
+/** Everything of a team that waits for the person, as its rail button counts it: lessons, skills offered, and bots with something wrong. */
+export const teamNeeds = (team: Pick<BotTeam<TeamBot>, 'pending' | 'offers' | 'problems'>) => team.pending + team.offers + team.problems;
+/** A team in one line, under its name and as its rail button's name: "3 bots, 1 working, 2 lessons waiting for approval, 1 skill to review, 1 bot needs you". */
+export function teamWords(team: Pick<BotTeam<TeamBot>, 'bots' | 'pending' | 'offers' | 'problems' | 'working'>): string {
+  return [countWords(team.bots.length, 'bot'), team.working ? `${team.working} working` : '', team.pending ? `${countWords(team.pending, 'lesson')} waiting for approval` : '', team.offers ? `${countWords(team.offers, 'skill')} to review` : '',
+    team.problems ? `${team.problems} ${team.problems === 1 ? 'bot needs' : 'bots need'} you` : ''].filter(Boolean).join(', ');
 }
 
-/** What a bot is doing, as the roster's dot draws it: never by colour alone, `botDoing` says it in words. */
+/** What a bot is doing, as the roster's mark draws it: never by colour alone, `botDoing` says it in words and each has its own shape. */
 export type BotDoing = 'paused' | 'working' | 'waiting' | 'needs' | 'idle';
-export const botDoingKind = (bot: Pick<BotView, 'state'> & { learning?: Pick<NonNullable<BotView['learning']>, 'pending'> }): BotDoing =>
-  bot.state === 'paused' ? 'paused' : bot.state === 'running' ? 'working' : bot.state === 'held' || bot.state === 'queued' ? 'waiting' : bot.learning?.pending ? 'needs' : 'idle';
+/** Working first (it passes); then something wrong, which only the person can put right; then paused, waiting, and what waits for approval. */
+export const botDoingKind = (bot: Pick<BotView, 'state'> & BotNeeds): BotDoing =>
+  bot.state === 'running' ? 'working' : botProblem(bot) ? 'needs' : bot.state === 'paused' ? 'paused' : bot.state === 'held' || bot.state === 'queued' ? 'waiting' : botWaiting(bot) ? 'needs' : 'idle';
+/** Each kind in one word, under a bot's short name where the roster has no room for the sentence. */
+export const DOING_WORD: Record<BotDoing, string> = { paused: 'Paused', working: 'Working', waiting: 'Waiting', needs: 'Needs you', idle: 'Ready' };
 /**
  * What a bot is doing, in words: paused (by its own switch, or with every bot), the routine it is running, waiting for
- * its chat or to start, lessons it wants to keep, or Ready.
+ * its chat or to start, the lessons it wants to keep and the skills it offers, or Ready; and, after that, what is wrong
+ * with it ("Paused. A routine needs a new secret").
  */
-export function botDoing(bot: Pick<BotView, 'state' | 'paused' | 'doing'> & { learning?: Pick<NonNullable<BotView['learning']>, 'pending'> }, pausedAll = false): string {
-  if (bot.state === 'paused') return pausedAll && !bot.paused ? 'Paused with every bot' : 'Paused';
-  if (bot.state === 'running') return bot.doing ? `Working on ${bot.doing.routine}` : 'Working';
-  if (bot.state === 'held') return 'Waiting for its chat'; if (bot.state === 'queued') return 'Waiting to start';
-  const pending = bot.learning?.pending ?? 0; return pending ? `Wants to keep ${pending === 1 ? 'a lesson' : `${pending} lessons`}` : 'Ready';
+export function botDoing(bot: Pick<BotView, 'state' | 'paused' | 'doing'> & BotNeeds, pausedAll = false): string {
+  const pending = bot.learning?.pending ?? 0; const offers = offersOf(bot); const problem = botProblem(bot);
+  const keep = [pending ? `keep ${pending === 1 ? 'a lesson' : `${pending} lessons`}` : '', offers ? `save ${offers === 1 ? 'a skill' : `${offers} skills`}` : ''].filter(Boolean).join(' and ');
+  const state = bot.state === 'paused' ? pausedAll && !bot.paused ? 'Paused with every bot' : 'Paused' : bot.state === 'running' ? bot.doing ? `Working on ${bot.doing.routine}` : 'Working'
+    : bot.state === 'held' ? 'Waiting for its chat' : bot.state === 'queued' ? 'Waiting to start' : keep ? `Wants to ${keep}` : problem ? '' : 'Ready';
+  return [state, problem].filter(Boolean).join('. ');
 }
 /** A roster button's name: the bot's name, its title when it has one, and what it is doing ("Ops, Release manager, Ready"). */
 export const memberLabel = (bot: Pick<BotView, 'name' | 'title'>, doing: string) => [bot.name, bot.title.trim(), doing].filter(Boolean).join(', ');

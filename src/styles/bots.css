@@ -41,13 +41,14 @@
 .bot-member-name > span { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-faint); }
 .bot-member-doing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .bot-member-doing.working { color: var(--tr-accent); } .bot-member-doing.needs { color: var(--tr-st-waiting); } .bot-member-doing.waiting { color: var(--tr-warning); }
-.bot-member-short { display: none; }
+.bot-member-short, .bot-member-state { display: none; }
 .bot-face { --ring: var(--tr-panel); position: relative; flex: none; display: inline-grid; }
 .bot-member:hover .bot-face, .bot-member[aria-current="true"] .bot-face { --ring: var(--tr-raised); }
 :is(.bot-main, .bot-desk) .bot-face { --ring: var(--tr-bg); } .bot-item .bot-face { --ring: var(--tr-surface); }
 .bot-dot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border: 2px solid var(--ring); border-radius: 50%; background: var(--tr-edge-idle); }
 .bot-dot.working { background: var(--tr-accent); animation: bot-beat 1.8s ease-out infinite; }
-.bot-dot.needs { background: var(--tr-st-waiting); } .bot-dot.waiting { background: var(--tr-warning); }
+/* Each state has its own shape as well as its colour: a round dot while it works, a diamond when it needs the person, a square while it waits, a hollow ring while paused. */
+.bot-dot.needs { border-radius: 2px; background: var(--tr-st-waiting); transform: rotate(45deg); } .bot-dot.waiting { border-radius: 2px; background: var(--tr-warning); }
 .bot-dot.paused { background: var(--ring); box-shadow: inset 0 0 0 2px var(--tr-edge-idle); }
 @keyframes bot-beat { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tr-accent) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
 @media (prefers-reduced-motion: reduce) { .bot-dot.working { animation: none; } }
@@ -66,7 +67,7 @@
 .bot-intro-top { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .bot-intro-top > div { min-width: 0; }
 .bot-intro-top h3 { margin: 0; font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); overflow-wrap: anywhere; }
-.bot-intro-top p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-width: 70ch; margin: 4px 0 0; overflow: hidden; overflow-wrap: anywhere; color: var(--tr-fg-muted); }
+.bot-intro-top p { max-width: 70ch; margin: 4px 0 0; overflow-wrap: anywhere; color: var(--tr-fg-muted); }
 .bot-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 8px; }
 .bot-fact { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 12px 16px; border: 1px solid transparent; border-radius: var(--tr-r-panel); background: var(--tr-surface); color: var(--tr-fg); text-align: left; }
 button.bot-fact:hover, button.bot-item:hover { border-color: var(--tr-line); background: var(--tr-hover); }
@@ -135,7 +136,9 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
   .bot-rail > h2, .bot-team-head, .bot-roster-list > h3, .bot-member-who, .bot-member > .ui-count { display: none; }
   .bot-roster-list { padding: 12px 4px; }
   .bot-member { flex-direction: column; gap: 4px; padding: 8px 4px; }
-  .bot-member-short { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px/14px var(--tr-font-ui); color: var(--tr-fg-muted); }
+  .bot-member-short, .bot-member-state { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px/14px var(--tr-font-ui); color: var(--tr-fg-muted); }
+  /* With the sentence gone, one word under the name still says what the bot is doing: the dot is never the only sign. */
+  .bot-member-state { color: var(--tr-fg-dim); } .bot-member-state.working { color: var(--tr-accent); } .bot-member-state.needs { color: var(--tr-st-waiting); } .bot-member-state.waiting { color: var(--tr-warning); }
   .bot-main-head, .bot-main-scroll { padding-left: 12px; padding-right: 12px; }
 }
 @container bots (max-width: 600px) {

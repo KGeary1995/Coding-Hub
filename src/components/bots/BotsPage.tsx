@@ -6,15 +6,25 @@ import type { DiscordView } from '../../../shared/bot-discord';
 import { workbench } from '../../runtime/workbench';
 import { openBotChat } from '../../runtime/bot-run';
 import { useAgentStore } from '../../state/agent-store';
-import { botAct, botLearn, botRunNow, loadBotLearned, loadBotRuns, selectBot, setBotData, useBotStore, watchBots } from '../../state/bot-store';
+import { teamKey } from '../../../shared/bot-teams';
+import { botAct, botLearn, botRunNow, loadBotLearned, loadBotRuns, refreshBots, selectBot, setBotData, useBotStore, watchBots } from '../../state/bot-store';
 import { openSettings } from '../../state/settings-section';
 import { BOT_KEY_OVERLAYS, botForm, BotEditor, botSave, BotSheet, ENGINE_NAMES, learnedSkillChange, LearnedList, NEW_BOT, NEW_ROUTINE, newBotKey, reveal, RoutineEditor, routineForm, routineSave, RunsList, SkillOfferEditor, useLostBotWarning } from '../BotsPanel';
 import { BotWizard } from '../BotWizard';
 import { DISCORD_STATE } from '../DiscordSetup';
 import { ForDevelopers, HowThisWorks } from '../HowThisWorks';
+import { focusSoon } from '../focus-return';
 import { BotTeams, type BotSheets } from './BotTeams';
 
 type BotForm = ReturnType<typeof botForm>; type RoutineForm = ReturnType<typeof routineForm>;
+/**
+ * What the page draws under its heading: the teams; while the first read is under way, that it is reading; with no bots,
+ * the card that offers New bot; and when the first read failed, that card too (with the reason above it and Read again),
+ * so New bot is never out of reach.
+ */
+export const pageShows = (loaded: boolean, failed: boolean, bots: number): 'teams' | 'none' | 'unread' | 'wait' => loaded ? bots ? 'teams' : 'none' : failed ? 'unread' : 'wait';
+/** The team a saved bot is in now, when its save moved it (its folder was changed in All settings): the page follows it there. None when it stayed. */
+export const movedTeam = (before: BotView['folder'] | undefined, after: BotView['folder'] | undefined) => before && after && teamKey(before) !== teamKey(after) ? teamKey(after) : null;
 
 /**
  * Bots (docs/bots.md, sections 6 and 20): a team for each project, drawn from the bots themselves (BotTeams.tsx), with
@@ -47,21 +57,24 @@ export function BotsPage() {
   const discordTest = (botId: string) => workbench<DiscordView & { test?: { ok: boolean; text: string } }>({ action: 'discord-test', botId }).then((value) => value.test ?? null).catch((e: Error) => ({ ok: false, text: e.message }));
   /** A choice under What it learned, in the settings sheet or a skill's review: the page's Memory shows the same list (the store's). */
   const learn = async (request: BotLearningRequest, kind?: LearnedItem['kind']) => {
-    if (!await botLearn(request)) return false;
+    const fresh = await botLearn(request); if (!fresh) return false;
     // A learned skill changes the bot's skills: an open settings form takes them, so saving it does not put the old ones back.
     // Only then: any other choice here (Approve, Dismiss, the switch) leaves the skills being written in the form alone.
-    const saved = useBotStore.getState().data.bots.find((item) => item.id === request.botId);
+    // From the bots this choice's own read answered with: the store may hold an older list when reads answer out of turn.
+    const saved = fresh.bots.find((item) => item.id === request.botId);
     if (saved && learnedSkillChange(request.action, kind)) setBot((form) => form?.id === saved.id ? { ...form, skills: saved.skills } : form); return true;
   };
   const chatAgents = agents.filter((agent) => agent.active && agent.definition?.acp).map((agent) => ({ id: agent.id, name: agent.look.name }));
-  const saveBot = () => { if (!bot) return; void botAct(botSave(bot)).then((value) => { if (!value) return; setBot(null); if (value.sendSecret) setSendSecret(value.sendSecret); if (value.warning) setError(value.warning); if (!bot.id) { const made = value.bots.find((item) => !data.bots.some((had) => had.id === item.id)); if (made) selectBot(made); } }); };
+  const saveBot = () => { if (!bot) return; void botAct(botSave(bot)).then((value) => { if (!value) return; setBot(null); if (value.sendSecret) setSendSecret(value.sendSecret); if (value.warning) setError(value.warning); if (!bot.id) { const made = value.bots.find((item) => !data.bots.some((had) => had.id === item.id)); if (made) selectBot(made); return; }
+    // The bot shown, saved into another folder, is in another team now: the page goes there with it, and its heading takes focus (the button that opened its settings may be gone).
+    const after = value.bots.find((item) => item.id === bot.id);
+    if (after && useBotStore.getState().member === bot.id && movedTeam(data.bots.find((item) => item.id === bot.id)?.folder, after.folder)) { selectBot(after); focusSoon(() => document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); } }); };
   /** Saves the routine, then (Save and run now) runs it once: a new routine is the bot's last after the save. */
   const saveRoutine = async (run = false) => {
     if (!routine) return; const { botId, form } = routine; const value = await botAct(routineSave(botId, form, routine.engine)); if (!value) return;
     setRoutine(null); if (value.secret) setSecret(value.secret); if (value.sendSecret) setSendSecret(value.sendSecret); if (value.warning) setError(value.warning);
     const id = form.id ?? value.bots.find((item) => item.id === botId)?.routines.at(-1)?.id; if (run && id) await botRunNow(botId, id, true);
   };
-  const sheet = Boolean(bot || routine || runsOf || wizard || offer);
   const newBot = () => { setError(''); setWizard(true); };
   // The sheets the teams open, the same functions on every draw: the teams are drawn again only when what they show changes, not with each key typed in a sheet's form.
   const sheets = useMemo<BotSheets>(() => ({
@@ -82,7 +95,10 @@ export function BotsPage() {
     <li>Routines never write into the chat while you are typing in it, and run with no more permission than the bot’s routine level, Ask unless you change it.</li>
     <li>{data.runnerRoutines ? 'While Trace is closed, the background runner keeps scheduled routines of Claude Code and Codex bots going on their own.' : 'Turn on Keep channels running after Trace quits (Settings) to keep scheduled routines going while Trace is closed.'} A scheduled time missed while Trace was closed runs once when Trace opens, however late; several missed times run once. Times that pass while a routine or bot is paused are not made up.</li>
   </ul></HowThisWorks>, [data.runnerRoutines]);
-  const runsBot = runsOf ? data.bots.find((item) => item.id === runsOf) : undefined; const shownLearned = bot?.id ? learned[bot.id] : undefined;
+  const runsBot = runsOf ? data.bots.find((item) => item.id === runsOf) : undefined;
+  // A sheet that is really open: a bot deleted elsewhere while its runs were open closes that sheet, and the page says its errors again.
+  const sheet = Boolean(bot || routine || runsBot || wizard || offer); const shows = pageShows(loaded, Boolean(error), data.bots.length);
+  const shownLearned = bot?.id ? learned[bot.id] : undefined;
 
   return <section className="bots-panel">
     <div className="bot-page-top"><header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><BotIcon /></span><div><h1>Bots</h1><p>A team for each project. This page shows every team, whichever project your channels have open.</p></div>
@@ -124,9 +140,11 @@ export function BotsPage() {
       fallback={data.bots.find((item) => item.id === routine.botId)?.webhook?.shown} onTest={() => routine.form.id ? hookTest(routine.botId, routine.form.id) : Promise.resolve(null)} onSecret={() => { if (routine.form.id) hookSecret(routine.botId, routine.form.id); }} /></BotSheet>}
     {runsBot && <BotSheet onClose={() => setRunsOf(null)}><RunsList bot={runsBot} runs={allRuns[runsBot.id] ?? []} busy={busy} pausedAll={data.pausedAll} error={error} onClose={() => setRunsOf(null)}
       onRunAgain={(routineId) => void botRunNow(runsBot.id, routineId)} onOpenChat={() => sheets.openChat(runsBot)} /></BotSheet>}
-    {!loaded ? <p className="control-note bot-page-wait">Reading the bots…</p> : !data.bots.length ? <div className="bot-page-none"><div className="ui-card bot-empty"><div className="ui-empty"><BotIcon aria-hidden="true" /><strong>No bots yet</strong>
-      <p>A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning. Bots that work in one project folder make its team.</p>
-      <button type="button" className="button primary" aria-keyshortcuts="N" title="New bot (N)" onClick={newBot}><Plus aria-hidden="true" />New bot</button></div></div></div>
+    {shows === 'wait' ? <p className="control-note bot-page-wait">Reading the bots…</p> : shows !== 'teams' ? <div className="bot-page-none"><div className="ui-card bot-empty"><div className="ui-empty"><BotIcon aria-hidden="true" /><strong>{shows === 'unread' ? 'The bots could not be read' : 'No bots yet'}</strong>
+      {shows === 'unread' ? <p>Trace could not read the bots it keeps; why is said above. You can read them again, or make a new bot.</p>
+        : <p>A bot is an agent with a name, its own instructions and one chat that stays, such as a release manager that checks the build every morning. Bots that work in one project folder make its team.</p>}
+      <button type="button" className="button primary" aria-keyshortcuts="N" title="New bot (N)" onClick={newBot}><Plus aria-hidden="true" />New bot</button>
+      {shows === 'unread' && <button type="button" className="button secondary" onClick={() => { setError(''); void refreshBots(); }}>Read again</button>}</div></div></div>
       : <BotTeams sheets={sheets} agentName={agentName} how={how} />}
   </section>;
 }

@@ -1,10 +1,10 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Play, Plus, Settings2, Users, X } from 'lucide-react';
-import { routineTargets, type BotData, type BotEngine, type BotRun, type BotView, type Routine } from '../../../shared/bots';
+import { routineTargets, type BotData, type BotEngine, type BotRun, type BotSkill, type BotView, type Routine } from '../../../shared/bots';
 import type { BotLearningView, LearnedItem } from '../../../shared/bot-learning';
-import { botDoing, botDoingKind, countWords, type BotDoing, type BotTeam } from '../../../shared/bot-teams';
+import { botDoing, botDoingKind, botProblem, botWaiting, countWords, type BotDoing, type BotTeam } from '../../../shared/bot-teams';
 import { BOT_TABS, type BotStore, type BotTab } from '../../state/bot-store';
-import { BotAvatar, LEVELS, PAUSED_ALL_RUN, PAUSED_NOTE, RESULT, RESULT_TONE, runName, triggerWords, WHERE_SHORT, when } from '../BotsPanel';
+import { BotAvatar, firedWords, LEVELS, PAUSED_ALL_RUN, PAUSED_NOTE, RESULT, RESULT_TONE, runName, triggerWords, WHERE_SHORT, when } from '../BotsPanel';
 import { ConfirmStep } from '../ConfirmStep';
 import { Switch } from '../Switch';
 
@@ -18,7 +18,8 @@ export interface BotActions {
   pause(bot: BotView): void; openChat(bot: BotView): void; runNow(bot: BotView, routine: Routine): void;
   toggleRoutine(bot: BotView, routine: Routine): void; deleteRoutine(bot: BotView, routine: Routine): void; newSecret(bot: BotView, routine: Routine): void;
   editJob(bot: BotView): void; draftJob(bot: BotView, text: string): void; cancelJob(bot: BotView): void; saveJob(bot: BotView): void;
-  approve(bot: BotView, item: LearnedItem): void; dismiss(bot: BotView, item: LearnedItem): void; undo(bot: BotView, item: LearnedItem): void; review(bot: BotView, item: LearnedItem): void;
+  approve(bot: BotView, item: LearnedItem): void; dismiss(bot: BotView, item: LearnedItem): void; undo(bot: BotView, item: LearnedItem): void;
+  /** A skill offered, from the bot's list or from what the bots' list carries of it: its text opens to be read and edited before it is saved. */ review(bot: BotView, offer: { routineId: string; routine: string; skill?: BotSkill }): void;
   settings(bot: BotView): void; editRoutine(bot: BotView, routine: Routine): void; newRoutine(bot: BotView): void; history(bot: BotView): void;
   pickTeam(key: string): void; /** A bot's id or TEAM_OVERVIEW; `tab`: with that tab of its details, opened. */ go(member: string, tab?: BotTab): void;
   /** A tab pressed, or reached with the arrow keys (`focus`). */ pickTab(tab: BotTab, focus?: boolean): void; /** A fact pressed: that part of the details, opened where they are not beside the page. */ openTab(tab: BotTab): void;
@@ -61,12 +62,19 @@ export function latestWork(bots: readonly BotView[]): { bot: BotView; run: BotRu
 }
 const TEAM_ROWS = 8;
 /** A team's three lists: Needs you (lessons waiting, across its bots), Coming up and Latest work. Beside the page, and in it where the details are not shown. */
-export function TeamSections({ team, pausedAll, learned, busy, local, actions }: { team: BotTeam<BotView>; pausedAll: boolean; learned: BotStore['learned']; busy: boolean; local: string; actions: Pick<BotActions, 'approve' | 'dismiss' | 'go'> }) {
-  const waiting = team.bots.filter((bot) => bot.learning?.pending); const next = comingUp(team.bots); const work = latestWork(team.bots);
+export function TeamSections({ team, pausedAll, learned, busy, local, actions }: { team: BotTeam<BotView>; pausedAll: boolean; learned: BotStore['learned']; busy: boolean; local: string; actions: Pick<BotActions, 'approve' | 'dismiss' | 'go' | 'review'> }) {
+  const waiting = team.bots.filter((bot) => bot.learning?.pending); const offering = team.bots.filter((bot) => bot.learning?.offers.length); const wrong = team.bots.filter((bot) => botProblem(bot));
+  const next = comingUp(team.bots); const work = latestWork(team.bots);
   return <div className="bot-team-secs">
-    <Sec title="Needs you">{!waiting.length ? <p className="bot-none">Nothing is waiting for you. A bot asks here before it keeps a lesson that came from GitHub or another program.</p>
-      : waiting.map((bot) => { const items = learned[bot.id]?.items.filter((item) => item.status === 'pending'); return items ? items.map((item) => <LessonCard key={item.id} bot={bot} item={item} busy={busy} actions={actions} />)
-        : <p key={bot.id} className="bot-none">Reading what {bot.name} wants to keep…</p>; })}</Sec>
+    <Sec title="Needs you">{!waiting.length && !offering.length && !wrong.length && <p className="bot-none">Nothing is waiting for you. A bot asks here before it keeps a lesson that came from GitHub or another program, or saves a skill.</p>}
+      {/* What Trace could not do for a bot: said here in a few words, whichever tab is open; the whole note is in the bot's details. */}
+      {wrong.length > 0 && <ul className="bot-list">{wrong.map((bot) => <li key={bot.id}><button type="button" className="bot-item" onClick={() => actions.go(bot.id, bot.discord?.note && !bot.secretLost?.length && !Object.keys(bot.runnerProblem ?? {}).length ? 'about' : 'routines')}>
+        <span className="bot-item-head"><BotFace bot={bot} size={20} /><strong>{bot.name} needs you</strong></span><span className="bot-item-sub">{botProblem(bot)}.</span></button></li>)}</ul>}
+      {waiting.map((bot) => { const items = learned[bot.id]?.items.filter((item) => item.status === 'pending'); return items ? items.map((item) => <LessonCard key={item.id} bot={bot} item={item} busy={busy} actions={actions} />)
+        : <p key={bot.id} className="bot-none">Reading what {bot.name} wants to keep…</p>; })}
+      {/* A skill offered after clean runs: the bots' list carries it, so it shows without the bot's own list being read. */}
+      {offering.length > 0 && <ul className="bot-list">{offering.flatMap((bot) => bot.learning!.offers.map((offer) => <li key={`${bot.id}-${offer.routineId}`} className="bot-item"><span className="bot-item-head"><BotFace bot={bot} size={20} /><strong>Save how {bot.name} does “{offer.routine}” as a skill?</strong></span>
+        <span className="bot-item-acts"><button type="button" className="button secondary small" aria-label={`Review skill from ${offer.routine}, ${bot.name}`} onClick={() => actions.review(bot, offer)}>Review skill</button></span></li>))}</ul>}</Sec>
     <Sec title="Coming up">{!next.length ? <p className="bot-none">No routines yet. A routine is a job a bot does without being asked.</p>
       : <ul className="bot-list">{next.slice(0, TEAM_ROWS).map(({ bot, routine, at }) => <li key={routine.id}><button type="button" className="bot-item" onClick={() => actions.go(bot.id, 'routines')}>
         <span className="bot-item-head"><BotFace bot={bot} size={20} /><strong>{routine.name}</strong>{bot.state === 'paused' && <span className="ui-badge neutral">Paused</span>}</span>
@@ -182,7 +190,7 @@ function WorkPanel({ bot, runs, actions }: BotDeskProps) {
       : <ul className="bot-list">{runs.slice(0, WORK_ROWS).map((run) => { const said = (run.summary ?? '').split('\n').find((line) => line.trim()) ?? ''; return <li key={run.id} className="bot-item">
         <span className="bot-item-head"><strong>{runName(bot, run)}</strong><span className={`ui-badge ${RESULT_TONE[run.result]}`}>{RESULT[run.result]}</span></span>
         {(said || run.note) && <span className={`bot-item-sub bot-clamp${!said && (run.result === 'failed' || run.result === 'limited') ? ' error-message' : ''}`}>{said || run.note}</span>}
-        <span className="bot-item-sub">{when(run.startedAt ?? run.at)} · {run.trigger}</span></li>; })}</ul>}
+        <span className="bot-item-sub">{when(run.startedAt ?? run.at)} · {firedWords(run.trigger)}</span></li>; })}</ul>}
     {runs && runs.length > WORK_ROWS && <p className="ui-hint">The newest {WORK_ROWS} of {runs.length}. All runs lists the rest.</p>}
   </Sec>;
 }
@@ -194,14 +202,14 @@ const PANELS: Record<BotTab, (props: BotDeskProps) => ReactNode> = { about: Abou
  * heading, and the tabs are not drawn (bots.css, `@container bot-desk`).
  */
 export function BotDesk(props: BotDeskProps) {
-  const { bot, data, tab, actions } = props; const doing = botDoing(bot, data.pausedAll); const waiting = bot.learning?.pending ?? 0;
+  const { bot, data, tab, actions } = props; const doing = botDoing(bot, data.pausedAll); const waiting = botWaiting(bot); const waits = `${waiting} waiting for you`;
   const keys = (event: KeyboardEvent) => { const next = tabAfter(tab, event.key); if (!next) return; event.preventDefault(); actions.pickTab(next, true); };
   return <aside className="bot-desk" aria-label={`About ${bot.name}`}>
     <div className="bot-desk-top"><BotFace bot={bot} size={48} doing={botDoingKind(bot)} /><div className="bot-desk-title"><h2 tabIndex={-1} data-bot-fallback>{bot.name}</h2><p>{[bot.title.trim(), doing].filter(Boolean).join('. ')}</p></div>
       <button type="button" className="icon-button bot-desk-close" aria-label="Close details" onClick={actions.closePanel}><X aria-hidden="true" /></button></div>
     <div className="bot-tabs" role="tablist" aria-label={bot.name} onKeyDown={keys}>{BOT_TABS.map(([id, label]) => <button key={id} type="button" role="tab" id={`bot-tab-${id}`} aria-selected={tab === id} aria-controls={`bot-panel-${id}`} tabIndex={tab === id ? 0 : -1} onClick={() => actions.pickTab(id)}>
-      {label}{id === 'memory' && waiting > 0 && <span className="ui-count waiting" aria-label={`${countWords(waiting, 'lesson')} waiting`}>{waiting}</span>}</button>)}</div>
+      {label}{id === 'memory' && waiting > 0 && <span className="ui-count waiting" aria-label={waits}>{waiting}</span>}</button>)}</div>
     <div className="bot-panels">{BOT_TABS.map(([id, label]) => { const Panel = PANELS[id]; return <section key={id} className="bot-panel" role="tabpanel" id={`bot-panel-${id}`} aria-labelledby={`bot-tab-${id}`} hidden={tab !== id}>
-      <h3>{label}{id === 'memory' && waiting > 0 && <span className="ui-count waiting" aria-label={`${countWords(waiting, 'lesson')} waiting`}>{waiting}</span>}</h3><Panel {...props} /></section>; })}</div>
+      <h3>{label}{id === 'memory' && waiting > 0 && <span className="ui-count waiting" aria-label={waits}>{waiting}</span>}</h3><Panel {...props} /></section>; })}</div>
   </aside>;
 }

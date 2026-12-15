@@ -56,10 +56,20 @@ describe('the bots in the window’s store', () => {
   it('keeps a lesson choice’s answer as that bot’s list and reads the bots again', async () => {
     const after: BotLearningView = { on: true, items: [{ id: 'i', kind: 'lesson', status: 'saved', routineId: 'x', routine: 'Check', run: null, at: '2026-12-14T10:00:00.000Z', text: 'Wait for CI.' }] };
     const host = bridge({ 'bot-learning-approve': after, 'bot-list': data([app[0], bot(B, 'Vera', app[1].folder, 1), app[2]]) }); setBotData(data(app));
-    expect(await botLearn({ action: 'bot-learning-approve', botId: B, id: 'i' })).toBe(true);
+    // Its answer is the bots its own read answered with, for a form that must take the new skills.
+    expect((await botLearn({ action: 'bot-learning-approve', botId: B, id: 'i' }))?.bots[1].learning?.pending).toBe(1);
     expect(useBotStore.getState().learned[B]).toEqual(after); expect(useBotStore.getState().data.bots[1].learning?.pending).toBe(1); expect(host.actions()).toEqual(['bot-learning-approve', 'bot-list']);
     bridge({ 'bot-learning-dismiss': new Error('This lesson is no longer waiting. Refresh the list.') });
-    expect(await botLearn({ action: 'bot-learning-dismiss', botId: B, id: 'i' })).toBe(false); expect(useBotStore.getState()).toMatchObject({ busy: false, error: 'This lesson is no longer waiting. Refresh the list.' });
+    expect(await botLearn({ action: 'bot-learning-dismiss', botId: B, id: 'i' })).toBeNull(); expect(useBotStore.getState()).toMatchObject({ busy: false, error: 'This lesson is no longer waiting. Refresh the list.' });
+  });
+  it('gives a lesson choice the bots its own read answered with, even when the store kept an older list', async () => {
+    // The read is answered after an action's answer took its turn, so the store does not keep it: the caller still gets what the host said.
+    const skilled = data([{ ...app[0], skills: [{ name: 'Learned', description: '', instructions: 'Do.' }] } as BotView, app[1], app[2]]);
+    bridge({ 'bot-skill-save': learnedView, 'bot-list': async () => { setBotData(data(app)); return skilled; } }); setBotData(data(app));
+    const fresh = await botLearn({ action: 'bot-skill-save', botId: A, routineId: 'x', skill: { name: 'Learned', description: '', instructions: 'Do.' } });
+    expect(fresh?.bots[0].skills).toHaveLength(1); expect(useBotStore.getState().data.bots[0].skills ?? []).toHaveLength(0);
+    // The read not answered at all: the bots as the store has them, so the choice still counts as made.
+    bridge({ 'bot-skill-dismiss': learnedView, 'bot-list': new Error('no') }); expect(await botLearn({ action: 'bot-skill-dismiss', botId: A, routineId: 'x' })).toEqual(data(app));
   });
   it('drops a deleted bot’s lessons, runs and draft with it', () => {
     setBotData(data(app)); useBotStore.setState({ learned: { [A]: learnedView, [B]: learnedView }, runs: { [B]: [] }, jobDrafts: { [B]: 'Review.', [C]: 'Alone.' } });
@@ -101,6 +111,8 @@ describe('what the Bots page shows', () => {
     expect(host.listeners).toHaveLength(1); host.asked.length = 0; host.listeners[0](); await vi.waitFor(() => expect(host.actions()).toEqual(['bot-list', 'bot-learning']));
     // Every 30 seconds the list alone, for what no event tells.
     host.asked.length = 0; await vi.advanceTimersByTimeAsync(30_000); expect(host.actions()).toEqual(['bot-list']);
-    stop(); expect(host.listeners).toHaveLength(0); host.asked.length = 0; await vi.advanceTimersByTimeAsync(60_000); expect(host.asked).toEqual([]);
+    // Leaving the page takes what was said on it and details left open with it: none of it is there on the next visit.
+    useBotStore.setState({ error: 'The bot’s chat could not start.', started: { routineId: 'x', text: 'Started.' }, panelOpen: true });
+    stop(); expect(host.listeners).toHaveLength(0); expect(useBotStore.getState()).toMatchObject({ error: '', started: null, panelOpen: false, loaded: true }); host.asked.length = 0; await vi.advanceTimersByTimeAsync(60_000); expect(host.asked).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BotView } from './bots';
-import { botDoing, botDoingKind, botTeams, countWords, memberLabel, OWN_TEAM, OWN_TEAM_NAME, teamKey, teamOf, teamWords, type TeamBot } from './bot-teams';
+import { botDoing, botDoingKind, botProblem, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, OWN_TEAM_NAME, teamKey, teamNeeds, teamOf, teamWords, type TeamBot } from './bot-teams';
 import { folderKey, sameFolder } from './channel-name';
 
 const bot = (id: string, folder: BotView['folder'], state: BotView['state'] = 'idle', pending = 0): TeamBot => ({ id, folder, state, learning: { pending } });
@@ -14,16 +14,22 @@ describe('a team for each project folder', () => {
     expect(teams[0]).toMatchObject({ name: 'Coding-Hub', directory: 'C:\\Work\\Coding-Hub', key: 'project:c:/work/coding-hub' });
     expect(teamKey(project('C:/WORK/Coding-Hub'))).toBe(teams[0].key); expect(folderKey('C:\\Work\\Coding-Hub\\')).toBe('c:/work/coding-hub'); expect(sameFolder('C:\\Work\\App', 'c:/work/app/')).toBe(true);
   });
-  it('keeps two folders with the same last part apart: the same name, two teams', () => {
-    const teams = botTeams([bot('a', project('C:/one/app')), bot('b', project('D:/two/app'))]);
-    expect(teams.map((team) => [team.name, team.key])).toEqual([['app', 'project:c:/one/app'], ['app', 'project:d:/two/app']]);
+  it('tells two folders that end alike apart by their parent folder, in the name the rail shows and says, and by the whole folder when that is the same too', () => {
+    const teams = botTeams([bot('a', project('C:/one/app')), bot('b', project('D:\\two\\App')), bot('c', project('/w/site'))]);
+    expect(teams.map((team) => [team.name, team.key])).toEqual([['one/app', 'project:c:/one/app'], ['site', 'project:/w/site'], ['two/App', 'project:d:/two/app']]);
+    expect(botTeams([bot('a', project('C:/one/app')), bot('b', project('D:/one/app'))]).map((team) => team.name)).toEqual(['C:/one/app', 'D:/one/app']);
+    // A name alone in the list stays short, and the own-folder group never takes part.
+    expect(botTeams([bot('a', project('/w/app')), bot('b', { kind: 'own' })]).map((team) => team.name)).toEqual(['app', OWN_TEAM_NAME]);
+  });
+  it('keeps a project at a root a project’s team: the key is by the folder’s kind, never by an empty text', () => {
+    expect(teamKey(project('/'))).toBe('project:'); expect(teamKey(project('\\'))).toBe('project:'); expect(teamKey(project('C:\\'))).toBe('project:c:');
+    const teams = botTeams([bot('a', project('/')), bot('b', { kind: 'own' }), bot('c', project('C:\\'))]);
+    expect(teams.map((team) => [team.key, team.name, team.directory])).toEqual([['project:', '/', '/'], ['project:c:', 'C:', 'C:\\'], [OWN_TEAM, OWN_TEAM_NAME, null]]);
   });
   it('puts every bot with a folder of its own in one group, named Not in a project', () => {
     const teams = botTeams([bot('a', { kind: 'own' }), bot('b', { kind: 'own' })]);
-    expect(teams).toEqual([{ key: OWN_TEAM, name: OWN_TEAM_NAME, directory: null, bots: [bot('a', { kind: 'own' }), bot('b', { kind: 'own' })], pending: 0, working: 0 }]);
+    expect(teams).toEqual([{ key: OWN_TEAM, name: OWN_TEAM_NAME, directory: null, bots: [bot('a', { kind: 'own' }), bot('b', { kind: 'own' })], pending: 0, offers: 0, problems: 0, working: 0 }]);
     expect(OWN_TEAM_NAME).toBe('Not in a project');
-    // A project bot with no folder written has no project to be in.
-    expect(teamKey(project(''))).toBe(OWN_TEAM); expect(botTeams([bot('c', project(''))])[0].name).toBe(OWN_TEAM_NAME);
   });
   it('orders teams by name, whatever their case, with the own-folder group last, and keeps each team’s bots in their saved order', () => {
     const teams = botTeams([bot('solo', { kind: 'own' }), bot('z1', project('/w/zeta')), bot('a1', project('/w/Alpha')), bot('z2', project('/w/zeta/')), bot('m1', project('/w/beta')), bot('a2', project('/w/alpha'))]);
@@ -36,6 +42,10 @@ describe('a team for each project folder', () => {
     expect(teams.map((team) => [team.name, team.bots.length, team.pending, team.working])).toEqual([['app', 3, 3, 1], [OWN_TEAM_NAME, 1, 0, 1]]);
     // A bot whose learning could not be read counts none.
     expect(botTeams([{ id: 'e', folder: { kind: 'own' }, state: 'idle' }])[0].pending).toBe(0);
+    // Skills offered and bots with something wrong are counted too: the rail's number is all three.
+    const needy = botTeams([{ ...bot('a', project('/w/app'), 'idle', 1), learning: { pending: 1, offers: [{}, {}] } }, { ...bot('b', project('/w/app')), secretLost: ['r'] }, { ...bot('c', project('/w/app')), discord: { on: false, full: false, handoffs: false, channel: null, note: 'Its channel was deleted.', talk: true, level: 'ask', minutes: 15 } }])[0];
+    expect([needy.pending, needy.offers, needy.problems, teamNeeds(needy)]).toEqual([1, 2, 2, 5]);
+    expect(teamWords(needy)).toBe('3 bots, 1 lesson waiting for approval, 2 skills to review, 2 bots need you');
   });
   it('finds a bot’s team', () => {
     const teams = botTeams([bot('a', project('/w/app')), bot('b', { kind: 'own' })]);
@@ -49,9 +59,11 @@ describe('a team for each project folder', () => {
 describe('a team and a bot in words', () => {
   it('says a team’s numbers in one line, leaving out what is none', () => {
     expect(countWords(0, 'bot')).toBe('no bots'); expect(countWords(1, 'bot')).toBe('1 bot'); expect(countWords(3, 'bot')).toBe('3 bots');
-    expect(teamWords({ bots: [bot('a', { kind: 'own' })], pending: 0, working: 0 })).toBe('1 bot');
-    expect(teamWords({ bots: [bot('a', { kind: 'own' }), bot('b', { kind: 'own' })], pending: 1, working: 1 })).toBe('2 bots, 1 working, 1 lesson waiting for approval');
-    expect(teamWords({ bots: [bot('a', { kind: 'own' }), bot('b', { kind: 'own' }), bot('c', { kind: 'own' })], pending: 4, working: 0 })).toBe('3 bots, 4 lessons waiting for approval');
+    const none = { offers: 0, problems: 0 };
+    expect(teamWords({ ...none, bots: [bot('a', { kind: 'own' })], pending: 0, working: 0 })).toBe('1 bot');
+    expect(teamWords({ ...none, bots: [bot('a', { kind: 'own' }), bot('b', { kind: 'own' })], pending: 1, working: 1 })).toBe('2 bots, 1 working, 1 lesson waiting for approval');
+    expect(teamWords({ ...none, bots: [bot('a', { kind: 'own' }), bot('b', { kind: 'own' }), bot('c', { kind: 'own' })], pending: 4, working: 0 })).toBe('3 bots, 4 lessons waiting for approval');
+    expect(teamWords({ bots: [bot('a', { kind: 'own' })], pending: 0, working: 0, offers: 1, problems: 1 })).toBe('1 bot, 1 skill to review, 1 bot needs you');
   });
   it('says what a bot is doing in words, never by colour alone', () => {
     const view = (state: BotView['state'], more: Partial<Pick<BotView, 'paused' | 'doing'>> & { pending?: number } = {}) => ({ state, paused: more.paused ?? false, ...(more.doing ? { doing: more.doing } : {}), learning: { pending: more.pending ?? 0 } });
@@ -62,6 +74,25 @@ describe('a team and a bot in words', () => {
     // Paused by its own switch, or with every bot (the one switch): the words say which. A run under way comes before lessons that wait.
     expect(botDoing(view('paused', { paused: true }), true)).toBe('Paused'); expect(botDoing(view('paused'), true)).toBe('Paused with every bot'); expect(botDoing(view('paused', { paused: true, pending: 2 }))).toBe('Paused'); expect(botDoingKind(view('paused'))).toBe('paused');
     expect(botDoing(view('running', { pending: 2 }))).toBe('Working');
+  });
+  it('counts a skill offered with the lessons that wait, and says both', () => {
+    const view = (pending: number, offers: number) => ({ state: 'idle' as const, paused: false, learning: { pending, offers: Array.from({ length: offers }, () => ({})) } });
+    expect(botWaiting(view(2, 1))).toBe(3); expect(botDoingKind(view(0, 1))).toBe('needs');
+    expect(botDoing(view(0, 1))).toBe('Wants to save a skill'); expect(botDoing(view(0, 2))).toBe('Wants to save 2 skills'); expect(botDoing(view(1, 1))).toBe('Wants to keep a lesson and save a skill'); expect(botDoing(view(3, 2))).toBe('Wants to keep 3 lessons and save 2 skills');
+  });
+  it('says in a few words what is wrong with a bot that only the person can put right, whatever else it is doing', () => {
+    const discord = { on: false, full: false, handoffs: false, channel: null, note: 'Its channel was deleted in Discord.', talk: true, level: 'ask' as const, minutes: 15 };
+    expect(botProblem({})).toBe(''); expect(botProblem({ runnerProblem: {}, secretLost: [], discord: { ...discord, note: null } })).toBe('');
+    expect(botProblem({ discord })).toBe('Post to Discord was turned off'); expect(botProblem({ runnerProblem: { r: 'its folder is gone' }, discord })).toBe('A routine won’t run while Trace is closed'); expect(botProblem({ secretLost: ['r'], runnerProblem: { r: 'x' } })).toBe('A routine needs a new secret');
+    const view = (state: BotView['state'], paused = false) => ({ state, paused, secretLost: ['r'], learning: { pending: 0 } });
+    expect(botDoing(view('idle'))).toBe('A routine needs a new secret'); expect(botDoingKind(view('idle'))).toBe('needs');
+    // A paused bot with something wrong is not left looking only paused; one at work says its work first, and still what is wrong.
+    expect(botDoing(view('paused', true))).toBe('Paused. A routine needs a new secret'); expect(botDoingKind(view('paused', true))).toBe('needs');
+    expect(botDoing(view('running'))).toBe('Working. A routine needs a new secret'); expect(botDoingKind(view('running'))).toBe('working');
+    expect(botDoing({ ...view('idle'), learning: { pending: 1 } })).toBe('Wants to keep a lesson. A routine needs a new secret');
+  });
+  it('has one word for each state, for a roster too narrow for the sentence', () => {
+    expect(DOING_WORD).toEqual({ paused: 'Paused', working: 'Working', waiting: 'Waiting', needs: 'Needs you', idle: 'Ready' });
   });
   it('names a roster button with the bot’s name, its title and what it is doing', () => {
     expect(memberLabel({ name: 'Ops', title: 'Release manager' }, 'Ready')).toBe('Ops, Release manager, Ready'); expect(memberLabel({ name: 'Ops', title: ' ' }, 'Paused')).toBe('Ops, Paused');

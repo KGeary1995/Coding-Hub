@@ -176,6 +176,11 @@ export function newBotKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKe
 /** Tokens as people read them: 21,400, not 21400. */
 export const tokenWords = (count: number) => `${count.toLocaleString('en')} tokens`;
 
+/**
+ * What fired a run, as the person reads it. The host records a late scheduled run's time in UTC ("schedule, catching up
+ * 2026-12-07 13:00 UTC"; the record stays as written): here it is said in this computer's own time, as every other time is.
+ */
+export const firedWords = (trigger: string) => trigger.replace(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC/g, (whole, day: string, time: string) => { const at = `${day}T${time}:00.000Z`; return Number.isNaN(Date.parse(at)) ? whole : when(at); });
 /** What a run was of: its routine's name, a job another bot handed over, or a routine since deleted. */
 export const runName = (bot: Pick<BotView, 'routines' | 'handoff'>, run: Pick<BotRun, 'routineId'>) => bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === bot.handoff?.routineId ? HANDOFF_ROUTINE : 'A deleted routine');
 /**
@@ -191,7 +196,7 @@ export function RunsList({ bot, runs, busy, pausedAll, error, onClose, onRunAgai
       {bot.routines.length > 1 && <label className="ui-field bot-runs-filter">Show<select aria-label="Runs of routine" value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Every routine</option>{bot.routines.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
       {!shown.length ? <p className="ui-hint">No runs yet.</p> : <ul className="ui-list bot-runs">{shown.map((run) => { const again = ['failed', 'limited', 'missed'].includes(run.result); const routine = bot.routines.some((item) => item.id === run.routineId); return <li key={run.id} className="ui-row"><span className="ui-row-main">
         <strong className="bot-run-title">{name(run)} <span className={`ui-badge ${RESULT_TONE[run.result]}`}>{RESULT[run.result]}</span></strong>
-        <small>{when(run.startedAt ?? run.at)} · {run.trigger}{run.where ? ` · ${run.where === 'runner' ? 'in the background runner' : WHERE_SHORT[run.where]}` : ''}{run.usage ? ` · ${tokenWords(run.usage.input + run.usage.output)}${run.usage.costUsd !== undefined ? `, $${run.usage.costUsd.toFixed(3)}` : ''}` : ''}</small>
+        <small>{when(run.startedAt ?? run.at)} · {firedWords(run.trigger)}{run.where ? ` · ${run.where === 'runner' ? 'in the background runner' : WHERE_SHORT[run.where]}` : ''}{run.usage ? ` · ${tokenWords(run.usage.input + run.usage.output)}${run.usage.costUsd !== undefined ? `, $${run.usage.costUsd.toFixed(3)}` : ''}` : ''}</small>
         {run.note && <small className={run.result === 'failed' || run.result === 'limited' ? 'error-message' : 'ui-hint'}>{run.note}</small>}
         {run.summary && <details><summary>Answer</summary><p className="bot-run-summary">{run.summary}</p></details>}
         {again && (routine || botHasChat(bot.engine.engine)) && <span className="bot-pick-actions">

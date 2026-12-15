@@ -69,12 +69,16 @@ export async function loadBotRuns(botId: string) {
   try { const runs = await workbench<BotRun[]>({ action: 'bot-runs', botId }); useBotStore.setState((state) => ({ runs: { ...state.runs, [botId]: runs } })); return runs; }
   catch (error) { useBotStore.setState({ error: (error as Error).message }); return null; }
 }
-/** A choice about what a bot learned (approve, dismiss, undo, a skill saved or set aside): its answer is the bot's list, and the bots are read again. */
-export async function botLearn(request: BotLearningRequest): Promise<boolean> {
-  if (useBotStore.getState().busy) return false;
+/**
+ * A choice about what a bot learned (approve, dismiss, undo, a skill saved or set aside): its answer is the bot's list, and
+ * the bots are read again. Gives the bots that read answered with (the store's own may be older: a list answered out of
+ * turn is not kept), or as the store has them when it did not answer; null when the choice itself failed.
+ */
+export async function botLearn(request: BotLearningRequest): Promise<BotData | null> {
+  if (useBotStore.getState().busy) return null;
   useBotStore.setState({ busy: true, error: '' });
-  try { const view = await workbench<BotLearningView>(request); useBotStore.setState((state) => ({ learned: { ...state.learned, [request.botId]: view } })); await refreshBots(); return true; }
-  catch (error) { useBotStore.setState({ error: (error as Error).message }); return false; }
+  try { const view = await workbench<BotLearningView>(request); useBotStore.setState((state) => ({ learned: { ...state.learned, [request.botId]: view } })); return await refreshBots() ?? useBotStore.getState().data; }
+  catch (error) { useBotStore.setState({ error: (error as Error).message }); return null; }
   finally { useBotStore.setState({ busy: false }); }
 }
 
@@ -102,11 +106,12 @@ export async function loadShown(runs = true) {
 }
 /**
  * Keeps the bots current while the page is open: read now, again when the host says they changed (with what the page
- * shows), and every 30 seconds for what no event tells (a next time that passed). Returns what stops it.
+ * shows), and every 30 seconds for what no event tells (a next time that passed). Returns what stops it, as the page goes.
  */
 export function watchBots(): () => void {
   void refreshBots().then(() => loadShown());
   const timer = setInterval(() => void refreshBots(), 30_000);
   const unsubscribe = window.codingHub?.onBotsChanged?.(() => void refreshBots().then(() => loadShown()));
-  return () => { clearInterval(timer); unsubscribe?.(); };
+  // What was said on the page (an error, the word after Run now) and details left open over it do not wait for the next visit.
+  return () => { clearInterval(timer); unsubscribe?.(); useBotStore.setState({ error: '', started: null, panelOpen: false }); };
 }
