@@ -69,6 +69,9 @@ describe('native configuration management', () => {
     // A server's own file in a folder with a space in its name is no key, though a word in its path looks like one.
     expect(publicArgs(['C:\\Users\\John Smith\\mcp\\secrets-mcp\\index.js'])).toEqual(['C:\\Users\\John Smith\\mcp\\secrets-mcp\\index.js']);
     expect(publicArgs(['/Users/john smith/token-server/index.js', '--port=1'])).toEqual(['/Users/john smith/token-server/index.js', '[redacted]']);
+    // An address's user and password are never shown, alone or after a flag; nor the value after a short key flag.
+    expect(publicArgs(['postgresql://app:s3cr3t@db.example.com:5432/main', '--url=redis://:pw@cache:6379/0', 'https://mcp.example.com/sse'])).toEqual(['postgresql://[redacted]@db.example.com:5432/main', '--url=redis://[redacted]@cache:6379/0', 'https://mcp.example.com/sse']);
+    expect(publicArgs(['--key', 'k1', '--pat=p1', '--keyboard', 'us', 'monkey'])).toEqual(['--key', '[redacted]', '--pat=[redacted]', '--keyboard', 'us', 'monkey']);
     // Through the inventory, as the Tools page gets it.
     const { root, project } = setup(); fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { remote: { command: 'npx', args: ['mcp-remote', 'https://mcp.example.com/sse', '--header', 'Authorization: Bearer sk-live-abc123'] } } }));
     expect(JSON.stringify(new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')).inventory(project))).not.toContain('sk-live-abc123');

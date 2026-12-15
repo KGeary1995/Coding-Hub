@@ -38,7 +38,9 @@ export default defineConfig({
   // At most half the processors at once: each test file runs in a process of its own, and with one per processor (32 on the
   // owner's PC) a run took about 9 GB of Windows' commit limit; on a computer already busy with agents that ran out, and
   // tests failed at random as their workers, git or node children could not start (2026-12-05).
-  test: { setupFiles: ['./vitest.setup.ts'], exclude: [...configDefaults.exclude, 'release/**', '.claude/**'], maxWorkers: '50%' },
+  // 20 s a test (Vitest's own limit is 5): GitHub's Windows runner is about five times slower than a desk computer, and tests
+  // that take 1 s here (pty-manager's hierarchy routine) ran out of time there, which cost 1.75.0 five reruns.
+  test: { setupFiles: ['./vitest.setup.ts'], exclude: [...configDefaults.exclude, 'release/**', '.claude/**'], maxWorkers: '50%', testTimeout: 20_000 },
   // noVNC (the linked-screen viewer) awaits at the top of a module; Electron's Chromium runs that, Vite's default target refuses it.
   optimizeDeps: { esbuildOptions: { target: 'es2022' } },
   build: {

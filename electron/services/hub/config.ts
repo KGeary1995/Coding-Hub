@@ -55,7 +55,9 @@ export function updateConfig(file: string, expectedHash: string | null, edit: (d
 }
 /** An address as the window may see it: no user or password, each query value `[redacted]` (written `%5Bredacted%5D`). */
 export function publicURL(raw: string) { try { const url = new URL(raw); url.username = ''; url.password = ''; for (const key of [...url.searchParams.keys()]) url.searchParams.set(key, '[redacted]'); return url.href; } catch { return '[invalid URL]'; } }
-const SECRET_ARGUMENT = /token|password|secret|api[_-]?key|authorization/i;
+const SECRET_ARGUMENT = /token|password|secret|api[_-]?key|authorization|(?:^|[-_])(?:key|pat|pwd|passwd|credentials?)(?:$|[-_=])/i;
+/** The user and password in an address (`postgresql://user:pass@host/db`), wherever in an argument it is. */
+const ADDRESS_LOGIN = /([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@/gi;
 /** `Name: value` and `name=value` in one argument: the name is kept. Not an address (`https://…`) or a drive (`C:\…`). */
 const NAMED_VALUE = /^([^\s:=]{2,})([:=])(?!\/\/)/;
 /** A file's path (`C:\…`, `/…`, `~/…`, `./…`): its folders may hold a space and a word like "token" without it being a key. */
@@ -64,12 +66,13 @@ const FILE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]|~[\\/]|\.{1,2}[\\/])/;
  * A server's arguments as the window may see them: the value of one that looks like a key is `[redacted]`, whether it
  * is the next argument (`--api-key v`), in the same one (`--token=v`, `Authorization: Bearer v`), or a header given to
  * `--header`/`-H` under any name. Before, `Authorization: Bearer v` was shown whole and the argument after it hidden.
+ * An address never shows its user and password (`postgresql://[redacted]@host/db`), in any argument.
  */
 export function publicArgs(args: unknown): string[] {
   if (!Array.isArray(args)) return []; let hidden = false; let header = false;
   const named = (s: string) => { const match = NAMED_VALUE.exec(s); return match ? `${match[1]}${match[2] === ':' ? ': ' : '='}[redacted]` : null; };
   return args.map((a) => {
-    const s = String(a);
+    const s = String(a).replace(ADDRESS_LOGIN, '$1[redacted]@');
     if (hidden) { hidden = false; return '[redacted]'; }
     if (header) { header = false; const value = /^[^\s:=]+:/.test(s) ? named(s) : null; if (value) return value; }
     if (/^(-H|--header)$/.test(s)) { header = true; return s; }
