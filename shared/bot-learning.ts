@@ -89,7 +89,7 @@ export type LearnedKind = 'lesson' | 'skill';
 export interface LearnedItem { id: string; kind: LearnedKind; status: 'saved' | 'pending' | 'offered' | 'undone'; routineId: string; routine: string; run: { id: string; at: string } | null; at: string; text: string; skill?: BotSkill }
 export interface SkillOffer { routineId: string; routine: string; skill: BotSkill }
 export interface BotLearningView { on: boolean; items: LearnedItem[] }
-/** What a bot's card shows of its learning: whether it learns, the lessons waiting, and skills offered. */
+/** What the Bots page's roster shows of a bot's learning: whether it learns, the lessons waiting, and skills offered. */
 export interface BotLearningSummary { on: boolean; pending: number; offers: SkillOffer[] }
 export type BotLearningRequest =
   | { action: 'bot-learning'; botId: string }

@@ -55,6 +55,24 @@ function setup(start = '2026-12-07T12:00:00Z') {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('BotService', () => {
+  it('names the routine a bot is running now, for the Bots page’s roster, and nothing once the run ends or its routine is gone', async () => {
+    const { service, clock } = setup('2026-12-07T12:00:00Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+    expect(service.data().bots[0].doing).toBeUndefined(); expect('doing' in service.data().bots[0]).toBe(false);
+    clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
+    expect(service.data().bots[0]).toMatchObject({ state: 'running', doing: { routineId: routine.id, routine: 'Morning check' } });
+    // A paused bot whose run is still going says what it is finishing; the phone's list is built from named fields, so it carries none of this.
+    await service.execute({ action: 'bot-pause', id: bot.id, paused: true });
+    expect(service.data().bots[0]).toMatchObject({ state: 'paused', doing: { routine: 'Morning check' } });
+    expect(JSON.stringify(remoteBots(service.data(), () => 'Agent'))).not.toContain('doing');
+    // Its routine deleted while it runs: there is no name to show.
+    await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id });
+    expect(service.data().bots[0].doing).toBeUndefined();
+    service.chatEvent(bot.chatSessionId, 'done', false); await flush();
+    expect(service.data().bots[0].doing).toBeUndefined();
+  });
+
   it('sends a due schedule routine to the bot’s chat, in its zone, and closes the run when the reply ends', async () => {
     const { service, clock, delivered, turns } = setup('2026-12-07T12:00:00Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

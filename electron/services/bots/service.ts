@@ -327,7 +327,8 @@ export class BotService {
     for (const routine of bot.routines) routineNext[routine.id] = routine.trigger.kind === 'schedule' && !routine.paused && !bot.paused ? nextRunOf({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now)?.toISOString() ?? null : null;
     const next = Object.values(routineNext).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
     let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
-    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: this.store.runs(bot.id).filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, learning: this.learning.summary(bot),
+    const runs = this.store.runs(bot.id);
+    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot), lastRun: runs.filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, ...this.doingOf(bot, runs), learning: this.learning.summary(bot),
       notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true, ...(bot.routines.some((routine) => this.runnerProblems.has(routine.id)) ? { runnerProblem: Object.fromEntries(bot.routines.filter((routine) => this.runnerProblems.has(routine.id)).map((routine) => [routine.id, this.runnerProblems.get(routine.id)!])) } : {}), ...(extra.bots[bot.id]?.profile ? { profile: extra.bots[bot.id]!.profile } : {}),
       ...(extra.bots[bot.id]?.handoff ? { handoff: { ...extra.bots[bot.id]!.handoff!, routineId: handoffRoutineId(bot.id) } } : {}),
       // Web addresses as the window sets them: never a secret, nor whether one is kept.
@@ -336,6 +337,12 @@ export class BotService {
       ...(bot.routines.some((routine) => routine.trigger.kind === 'webhook' && this.store.secretLost(routine.id)) ? { secretLost: bot.routines.filter((routine) => routine.trigger.kind === 'webhook' && this.store.secretLost(routine.id)).map((routine) => routine.id) } : {}),
       ...(bot.routines.some((routine) => extra.webhooks.routines[routine.id]) ? { webhooks: Object.fromEntries(bot.routines.flatMap((routine) => extra.webhooks.routines[routine.id] ? [[routine.id, shownHook(extra.webhooks.routines[routine.id]!)]] : [])) } : {}),
       ...this.discordOf(bot.id, extra.bots[bot.id]?.discord) };
+  }
+  /** The routine a bot is running now, by name (a job another bot handed it under that job's name), for the roster's "Working on …". */
+  private doingOf(bot: Bot, runs: BotRun[]): Pick<BotView, 'doing'> {
+    const active = this.active.get(bot.id); const run = active && runs.find((item) => item.id === active.runId); if (!run) return {};
+    const routine = bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === handoffRoutineId(bot.id) ? HANDOFF_ROUTINE : '');
+    return routine ? { doing: { routineId: run.routineId, routine } } : {};
   }
   /** A bot's Post to Discord as its card and settings show it: on with its channel, or off with why Trace turned it off. */
   private discordOf(botId: string, settings: DiscordBotSettings | undefined): Pick<BotView, 'discord'> {
