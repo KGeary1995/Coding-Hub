@@ -26,8 +26,9 @@
 //   12-close-question    Close on a running channel            13-menu-project … 16-menu-new-channel   the top-bar menus
 //   17-command-menu, 18-command-menu-query                     19-changes          diff of a file, delivery column
 //   20-files … 30-settings (then each section, 30-settings-agents … -data, and -search), 31-34-workflow-*, 35-ai-coaching, 36-verification-profiles, 38-help-topic
+//   25-bots, 25-bots-bot  the Bots page: a team's overview with its lists, then a bot with its details (three bots saved through the bridge; none runs)
 //   37-chat-commands (-query, -terminal, -grid)  a chat's slash commands under its message box (the Round Table chat, closed first)
-//   then 02, 19, 21, 23, 30 again with -1100 (unless --size) and -contrast (Higher contrast on)
+//   then 02, 19, 21, 23, 25, 30 again with -1100 (unless --size) and -contrast (Higher contrast on)
 const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -46,7 +47,7 @@ const realUsage = flag('real-usage') !== undefined;
 const SETTINGS_SECTIONS = [['agents', 'Agents'], ['accounts', 'Accounts'], ['memory', 'Memory and rules'], ['tools', 'Tools'], ['tasks', 'Tasks and checks'], ['devices', 'Phone and computers'], ['alerts', 'Alerts and budget'], ['appearance', 'Appearance and keyboard'], ['starting', 'Starting and quitting'], ['about', 'Updates and support'], ['data', 'Backup and data']];
 /** The letters a long view's shots end in, top to bottom. */
 const PARTS = 'abcdefghij';
-const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history', 'Session history'], ['23-usage', 'Usage'], ['24-projects', 'Projects'],
+const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history', 'Session history'], ['23-usage', 'Usage'], ['24-projects', 'Projects'], ['25-bots', 'Bots'],
   ['26-shared-memory', 'Shared memory'], ['30-settings', 'Settings'], ['35-ai-coaching', 'AI coaching'], ['36-verification-profiles', 'Verification profiles']];
 
 (async () => {
@@ -268,6 +269,15 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await open('Shared memory'); await page.getByText('Automatic memory key for this project', { exact: false }).waitFor();
       await page.getByLabel('Title', { exact: true }).fill('Greeting edge cases'); await page.getByLabel('Notes', { exact: true }).fill('Empty and padded names are handled in greet(); the README example still needs farewell().');
       await page.getByRole('button', { name: 'Save handoff', exact: true }).click(); await page.getByRole('heading', { name: 'Greeting edge cases', exact: true }).waitFor();
+      // Bots for the Bots page: two in this project (one team) and one in a folder of its own. Saved, never run.
+      await page.evaluate(async (folder) => {
+        const ask = async (request) => { const result = await window.codingHub.workbench(request); if (!result.ok) throw new Error(result.error.message); return result.value; };
+        const bot = (name, title, kind, engine, color, instructions) => ({ name, title, avatar: { kind: 'initial', color }, engine: { engine, model: '' }, folder: kind === 'own' ? { kind } : { kind, directory: folder }, instructions, facts: [], skills: [{ name: 'Read check results', description: 'Find the first step that failed and quote the failing line', instructions: 'Read the log from the top.' }], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 8, minutesPerRun: 15 } });
+        const made = await ask({ action: 'bot-save', bot: bot('Scout', 'Team lead', 'project', 'claude', '#4f8cff', 'You lead this team. Each morning, look over the project and tell me what needs me.\nKeep it short.') });
+        await ask({ action: 'bot-save', bot: bot('Vera', 'Reviewer', 'project', 'codex', '#3aa7c9', 'Review every pull request before I see it.\nReport only what you traced in the code, most serious first.') });
+        await ask({ action: 'bot-save', bot: bot('Quill', 'Writer', 'own', 'claude', '#7c5cff', 'Write for someone who does not read code.') });
+        for (const [name, cron] of [['Morning briefing', '0 7 * * 1-5'], ['Weekly tidy-up', '0 8 * * 1']]) await ask({ action: 'bot-routine-save', botId: made.bots[0].id, routine: { name, instruction: 'Look and report.', trigger: { kind: 'schedule', cron, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, target: 'chat', paused: false } });
+      }, project);
       await open('AI coaching');
       await page.getByLabel('Prompt wording', { exact: true }).fill('Fix greet() so it trims names, and add a test'); await page.getByLabel('Prompt outcome notes', { exact: true }).fill('Done in one turn');
       await page.getByRole('button', { name: 'Save prompt example', exact: true }).click();
@@ -284,7 +294,10 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
         await runs.evaluate((list) => { for (let box = list; box; box = box.parentElement) if (getComputedStyle(box).overflowY === 'hidden') box.scrollTop = 0; }); await page.mouse.move(1, 1);
       }
       if (label === 'Usage') { await page.getByRole('button', { name: 'Refresh', exact: true }).first().click(); await page.waitForTimeout(1000); }
+      if (label === 'Bots') await page.locator('.bot-member').nth(1).waitFor();
       await longShot(name);
+      // A bot of the team: its job, facts and Open chat in the middle, its details beside it (over the page, from Details, in a narrow window).
+      if (label === 'Bots') { await page.locator('.bot-member').nth(1).click(); await page.mouse.move(1, 1); await shot(name + '-bot'); await page.locator('.bot-member').first().click(); }
       // Settings shows one section at a time: each section, and a search, follow 30-settings.
       if (label === 'Settings') {
         for (const [part, section] of SETTINGS_SECTIONS) { await openSettings(page, section, false); await longShot(name + '-' + part); }
@@ -323,7 +336,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
     const again = async (suffix) => {
       await view(`02-channels-running-${suffix}`, async () => { await open('Workspace'); await shot(`02-channels-running-${suffix}`); });
       await view(`19-changes-${suffix}`, async () => { await open('Changes'); await page.getByRole('button', { name: /^src\/greet\.ts, .+, Not included$/ }).click(); await shot(`19-changes-${suffix}`); });
-      for (const [name, label] of [['21-tasks', 'Tasks'], ['23-usage', 'Usage'], ['30-settings', 'Settings']]) await view(`${name}-${suffix}`, async () => { await open(label); await shot(`${name}-${suffix}`); });
+      for (const [name, label] of [['21-tasks', 'Tasks'], ['23-usage', 'Usage'], ['25-bots', 'Bots'], ['30-settings', 'Settings']]) await view(`${name}-${suffix}`, async () => { await open(label); await shot(`${name}-${suffix}`); });
     };
     if (flag('size') === undefined && SHORT.some((name) => wanted(`${name}-1100`))) { await scene('1100', async () => { await setSize(1100, 800); await again('1100'); }); await scene('size', () => setSize(width, height)); }
     if (SHORT.some((name) => wanted(`${name}-contrast`))) await scene('contrast', async () => {
