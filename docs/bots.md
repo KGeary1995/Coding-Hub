@@ -1725,15 +1725,23 @@ editors, the runs sheet, Discord, the phone's Bots screen and every request are 
 - **A team** is every bot whose `folder` is `{ kind: 'project', directory }` with the same folder. Folders are compared
   as the rest of Trace compares them (`folderKey` / `sameFolder`, `shared/channel-name.ts`): separators, a trailing
   separator and case aside, so `C:\Work\App` and `c:/work/app/` are one team. Its name is the folder's last part
-  (`folderName`). Two folders with the same last part are two teams with the same name; each rail button's tooltip gives
-  the whole folder.
-- **Not in a project** is the one group for bots with `{ kind: 'own' }` (and a project bot with no folder written).
+  (`folderName`). Two folders that end alike are two teams, told apart by their parent folder in the name the rail shows
+  and says ("one/app", "two/app"), and by the whole folder when that is the same too; each rail button's tooltip gives
+  the whole folder. A team's key is by the folder's kind, never by its text, so a project at a drive's or the disk's
+  root is still a project's team. Folders are compared as text: a junction or link, a Windows 8.3 short name and a path
+  with `..` in it are not resolved, so each would be a team of its own (the host saves a bot's folder as its real path,
+  so this is rare).
+- **Not in a project** is the one group for bots with `{ kind: 'own' }`.
 - **Order:** teams by name, case aside, then by folder; Not in a project last. A team's bots keep their saved order.
-- **Counts:** a team's lessons waiting for approval (the sum of its bots' `learning.pending`) and its bots at work
+- **Counts:** what of a team waits for the person, which is the rail's number: lessons waiting for approval (its bots'
+  `learning.pending`), skills offered (`learning.offers`) and bots with something wrong (`botProblem`: Post to Discord
+  turned off with a note, a routine the runner cannot keep, a webhook secret that cannot be read); and its bots at work
   (`state: 'running'`).
 - `botTeams` (`shared/bot-teams.ts`) does this from the `bot-list` answer each time it changes. **Nothing is written**:
   `bots.json` has no team, there is no team file, and a bot whose folder is changed in its settings is in another team at
-  once. Which team and bot the page shows is the window's own state (`src/state/bot-store.ts`), not saved.
+  once. Which team and bot the page shows is the window's own state (`src/state/bot-store.ts`), not saved. The team shown
+  is kept by its key from the first draw, so a new team that sorts before it does not take its place; and a bot shown
+  whose folder is changed in All settings is followed into its new team, its heading taking focus.
 
 ### 20.2 The page
 
@@ -1743,12 +1751,12 @@ have open."), **Pause all**, Discord's state and **New bot** (the wizard, sectio
 
 | Part | What |
 |---|---|
-| **The rail** | A button for each team: its initial (a mark for Not in a project), its name, and the count of lessons waiting. Its accessible name says it all ("App, 2 bots, 1 working, 2 lessons waiting for approval"). No **Add a team** yet |
-| **The roster** | **Team overview** (in place of the mock-up's Team room), then each bot: its picture in its own colour, its name, its `title`, and what it is doing in words (`botDoing`): Paused (or Paused with every bot), Working on <routine>, Waiting for its chat, Waiting to start, Wants to keep a lesson, Ready. The dot on its picture only repeats the words |
-| **The middle, a bot** | Its name and title, what it does (the first line of its instructions), three facts that open the matching part of its details (Routines, Work, Memory), **Open chat** (its chat is a channel, `openBotChat`; a Gemini CLI bot says it has none), **Run now** for each routine, and **Pause** / **Resume** in its header. No message box: the chat is not on this page yet |
+| **The rail** | A button for each team: its initial (a mark for Not in a project), its name, and the count of what waits for the person. Its accessible name says it all ("App, 2 bots, 1 working, 2 lessons waiting for approval, 1 skill to review, 1 bot needs you"). No **Add a team** yet |
+| **The roster** | **Team overview** (in place of the mock-up's Team room), then each bot: its picture in its own colour, its name, its `title`, and what it is doing in words (`botDoing`): Paused (or Paused with every bot), Working on <routine>, Waiting for its chat, Waiting to start, Wants to keep a lesson (and save a skill), Ready; and after it, in a few words, what is wrong that only the person can put right ("Paused. A routine needs a new secret"; the whole note stays in the bot's details). The mark on its picture repeats the words with a shape of its own for each state |
+| **The middle, a bot** | Its name and title (not a line of its instructions, which read as a description of the bot: they are its job, under About; a bot with none says so, with a button to About), three facts that open the matching part of its details (Routines, Work, Memory), **Open chat** (its chat is a channel, `openBotChat`; a Gemini CLI bot says it has none), **Run now** for each routine, and **Pause** / **Resume** in its header. No message box: the chat is not on this page yet |
 | **The middle, a team** | What the team is and where it works, its numbers, and, where the details are not beside the page, its three lists |
 | **The details, a bot** | Tabs in a narrow panel, all four parts in two columns in a wide one (560 px). **About**: its job (the bot's instructions: **Edit**, **Save**, **Cancel**; saved with `bot-save` as its settings save them, every other field as it is), how it runs (name, agent, model, folder, both permission levels, limits; read only) with **All settings**, which opens the bot's whole settings sheet, and its skills to read. **Routines**: each with a switch (the routine's own Paused, saved with `bot-routine-save`), when it runs in words (`triggerWords`), its next time, its last result, **Run now**, **Edit** and **Add a routine** (the routine editor), **New secret** for a webhook, **Delete** (the question in place). **Memory**: lessons that wait with **Approve** and **Dismiss** (one run's waiting item holds up to three lines, shown together), lessons in effect with **Undo**, skills offered (**Review skill**, **Dismiss**) and learned (**Undo**): the requests of section 12, and which lessons wait is still the host's rule (12.1). **Work**: its runs, newest first (`bot-runs`): what, how it ended, what it said and when; **All runs** opens the runs sheet |
-| **The details, a team** | **Needs you** (the lessons waiting across its bots), **Coming up** (each routine that is on: the timed ones first by `routineNext`, then those an event starts), **Latest work** (each bot's last run) |
+| **The details, a team** | **Needs you** (across its bots: what is wrong with a bot, as a way to it; the lessons waiting; each skill offered, with **Review skill**, read from the bots' list so it shows before any bot is opened), **Coming up** (each routine that is on: the timed ones first by `routineNext`, then those an event starts), **Latest work** (each bot's last run) |
 
 **What a bot is running** is the one thing the roster needed that the list did not carry: `BotView.doing`
 (`{ routineId, routine }`, optional), set by `BotService.view` from the run under way. The phone's list is built from
@@ -1770,7 +1778,7 @@ The page stands inside Trace's top bar and status bar, so its steps follow its o
 |---|---|
 | above 1180 px | rail, roster, middle and the details side by side (the details 30% of the page, 340 to 760 px) |
 | 1180 px or less | the details leave the row. For a bot, **Details** in its header opens them over the page (420 px, a scrim behind; Escape, the scrim and Close shut them and focus goes back to Details). For a team, its three lists are in the page |
-| 760 px or less | the roster keeps only pictures and short names; each button keeps its whole name |
+| 760 px or less | the roster keeps only pictures, short names and one word of what each bot is doing (Ready, Working, Waiting, Needs you, Paused); each button keeps its whole name |
 | 600 px or less | the teams and the roster are bars across the top, each scrolling sideways; the heading's sentence leaves; details opened over the page take its whole width (and so show their two columns) |
 | 2200, 3000, 3700 px or more | the page is drawn larger (zoom 1.125, 1.35, 1.6), as Settings is |
 
@@ -1781,13 +1789,24 @@ reached only with a large Interface scale or Windows display scale. `scripts/des
 
 - Every control is a button, a tab, a switch or a field. The tabs follow the ARIA tabs pattern: the arrow keys, Home and
   End move and choose, only the chosen tab is in the Tab order, each tab names its panel. **Alt+Up / Alt+Down** go to the
-  roster's bot before or after. **N** opens New bot, as before.
+  roster's bot before or after (not while typing in a field, where they are the field's). **N** opens New bot, as before.
+- While a bot's details lie over the page, the rail, the roster and the middle are `inert`: Tab, the pointer and a
+  screen reader cannot reach what the scrim or a full-width panel covers. A page grown wide enough to hold the details
+  beside it closes them as an overlay and keeps focus in them.
 - An action keeps the keyboard's place. A control that is busy stays focusable (`aria-disabled`, and the store ignores a
   second press) instead of being disabled, which drops focus. Rows are keyed by their bot, routine, run or lesson, so a
   change of the bots redraws only what changed. A control that leaves with its action (a lesson approved, a routine
   deleted) hands focus to the heading of what is shown. Details opened over the page take focus and give it back.
-- State is never colour alone: the roster's words, a run's result word, "off" beside a routine that is switched off.
-  Counts say what they count. Times are the computer's own, never UTC (`when`, `BotsPanel.tsx`).
+- State is never colour alone: the roster's words (one word where it is narrow), a shape for each state on the picture
+  (a round dot while it works, a diamond when it needs the person, a square while it waits, a hollow ring while paused,
+  with or without motion), a run's result word, "off" beside a routine that is switched off. Counts say what they count.
+- Times are the computer's own, never UTC (`when`, `BotsPanel.tsx`). The host records a late scheduled run as
+  "schedule, catching up 2026-12-07 13:00 UTC" (the record stays as written): `firedWords` says that time in local time,
+  under Work and in the runs sheet. A routine's schedule in another zone than this computer's names the zone's city
+  ("Weekdays at 07:00 (Los Angeles time)", `triggerWords`, as before): a routine takes this computer's zone when made
+  (`localZone()` in the wizard and the routine editor), and UTC only when the person picks it in the editor.
+- What the page said (an error, the word after Run now) and details left open over it are cleared as the page is left.
+  When the first read of the bots fails, the page says why and still offers **New bot** and **Read again**.
 
 ### 20.5 Where this departs from the mock-up, and why
 
@@ -1813,12 +1832,12 @@ reached only with a large Interface scale or Windows display scale. `scripts/des
 
 ### 20.6 Tests, and not tried
 
-Unit: `shared/bot-teams.test.ts` (one folder in two spellings, the own-folder group, order, counts, the words),
+Unit: `shared/bot-teams.test.ts` (one folder in two spellings, folders that end alike, a root, the own-folder group, order, counts, skills offered, what is wrong, the words),
 `src/state/bot-store.test.ts` (the list, one action at a time, a stale list dropped, what is read for a bot and for a
 team, the watch), `src/components/bots/BotTeams.test.tsx` (the rail, roster, middle and each part of the details as
 markup; the tabs' and roster's keys; the stylesheet's container steps), `service.test.ts` (`doing`). In the running
 app: `scripts/design-smoke.cjs` saves four bots through the bridge and checks the page at seven sizes (nothing past its
-edge, the details beside or over it, Details with focus, the tabs' arrow keys, Escape), a routine's switch and Pause
+edge, the details beside or over it and what they cover inert, Details with focus, the tabs' arrow keys, Escape, the narrow roster's state words), a routine's switch and Pause
 keeping focus, a waiting lesson from the rail to Dismiss, All settings and New bot.
 
 Not tried: a bot actually running a routine on the page (Working on …, its last result arriving), **Open chat** and
