@@ -542,6 +542,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // A bot chat's Claude account, whatever the window sent, and how it was set up (docs/bots.md, section 15.5).
   refuseStart: (engine) => agentUpdates?.refuse(engine),
   launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
+  // A paused bot's chat takes no message, nor one just removed (docs/bots.md, section 21); approvals and Stop still reach it.
+  refuseSend: (sessionId) => { let why: string | null = null; try { why = bots?.chatRefusal(sessionId) ?? null; } catch { /* Unreadable bots: sent as to any chat. */ } if (why) throw new HubError('BOT_PAUSED', why); },
   launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
   launchRules.check(run);
@@ -1607,7 +1609,8 @@ else app.whenReady().then(() => {
    * window; its state changes tell the window as the bots' do.
    */
   discord = new DiscordService(storageRoot, { version: app.getVersion(), cipher: systemCipher, ...(testDiscord() ?? {}),
-    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } return saved.map((bot) => ({ id: bot.id, name: bot.name, discord: bots!.extra.discord(bot.id), engine: bot.engine.engine, permissions: bot.permissions, chatSessionId: bot.chatSessionId, routines: bot.routines.map((routine) => routine.name), minutesPerRun: bot.budgets.minutesPerRun })); },
+    // Two bots of one name (names are a team's own) get channels named after their team too: `channel`.
+    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } const labels = bots.labels(); return saved.map((bot) => ({ id: bot.id, name: bot.name, ...(labels.get(bot.id) ? { channel: `${bot.name} ${labels.get(bot.id)}` } : {}), discord: bots!.extra.discord(bot.id), engine: bot.engine.engine, permissions: bot.permissions, chatSessionId: bot.chatSessionId, routines: bot.routines.map((routine) => routine.name), minutesPerRun: bot.budgets.minutesPerRun })); },
     // Owners talk to bots from Discord (docs/bots.md, section 19): their messages are capped turns in the bot's chat, a few
     // words are commands, and approvals are answered here as from a phone (chatRemote), never raising a chat's level.
     talk: {
@@ -1649,7 +1652,9 @@ else app.whenReady().then(() => {
     tailnet: async () => { if (tailnetRead && Date.now() - tailnetRead.at < 60_000) return tailnetRead.addresses; const addresses = await tailnetAddresses(tailscaleRunner()).catch(() => null); tailnetRead = { at: Date.now(), addresses }; return addresses; },
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
-    interruptChat: (sessionId) => { manager.interruptTurn(sessionId); },
+    interruptChat: (sessionId) => { manager.interruptTurn(sessionId, 'trace'); },
+    // A team is added only for a folder on the host's own list of projects (docs/bots.md, section 21).
+    knownProject: (directory) => knownProject(directory),
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     prepare: async (bot, args, stdin) => {

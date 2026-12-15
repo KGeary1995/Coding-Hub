@@ -93,6 +93,50 @@ describe('bots learning from runs', () => {
     expect((await learning(bot.id)).items.some((item) => item.status === 'pending')).toBe(false); expect(notes).toHaveLength(1);
   });
 
+  it('takes back a Dismiss: the lesson waits again as it was, can be approved, and the same lessons may be offered again', async () => {
+    const { service, notes, add, learning } = setup();
+    const { bot, routine } = await add({}, { trigger: { kind: 'webhook' } });
+    const run = async (reply: string) => { expect(service.fire(bot.id, routine.id, 'webhook', '{"ref":"main"}')).toBe(true); await flush(); service.chatEvent(bot.chatSessionId, 'assistant', false, reply); service.chatEvent(bot.chatSessionId, 'done', false); await flush(); };
+    await run('Deployed.\nLesson: Name the branch.\nLesson: Wait for the hook.');
+    const pending = (await learning(bot.id)).items.find((item) => item.status === 'pending')!;
+    await service.execute({ action: 'bot-learning-dismiss', botId: bot.id, id: pending.id });
+    expect((await learning(bot.id)).items).toEqual([]); expect(service.data().bots[0].learning).toMatchObject({ pending: 0 });
+    const file = () => JSON.parse(fs.readFileSync(path.join(setupRoot(service), 'bots', 'learning', `${bot.id}.json`), 'utf8'));
+    expect(file().dismissed).toHaveLength(1); expect(file().entries).toEqual([expect.objectContaining({ id: pending.id, action: 'dismissed', before: { lessons: ['Name the branch.', 'Wait for the hook.'] } })]);
+    // Undo: the same lesson, by the same id, waits again; nothing remembers that it was dismissed.
+    const back = await service.execute({ action: 'bot-learning-undismiss', botId: bot.id, id: pending.id }) as BotLearningView;
+    expect(back.items).toEqual([expect.objectContaining({ id: pending.id, status: 'pending', routine: 'Morning check', run: pending.run, text: 'Name the branch.\nWait for the hook.' })]);
+    expect(file()).toMatchObject({ dismissed: [], entries: [], proposals: [expect.objectContaining({ id: pending.id, lessons: ['Name the branch.', 'Wait for the hook.'] })] }); expect(service.data().bots[0].learning).toMatchObject({ pending: 1 });
+    // Taken back twice, it is still one lesson; and it can be approved as any waiting lesson.
+    await service.execute({ action: 'bot-learning-undismiss', botId: bot.id, id: pending.id }); expect((await learning(bot.id)).items).toHaveLength(1);
+    await service.execute({ action: 'bot-learning-approve', botId: bot.id, id: pending.id }); expect(notes).toHaveLength(1); expect(notes[0].content).toContain('- Name the branch.\n- Wait for the hook.');
+    // Dismissed again and left: never offered again; what was never dismissed cannot be taken back.
+    await run('Deployed.\nLesson: Paste the token.'); const second = (await learning(bot.id)).items.find((item) => item.status === 'pending')!;
+    await service.execute({ action: 'bot-learning-dismiss', botId: bot.id, id: second.id }); await run('Deployed.\nLesson: Paste the token.'); expect((await learning(bot.id)).items.some((item) => item.status === 'pending')).toBe(false);
+    await expect(service.execute({ action: 'bot-learning-undismiss', botId: bot.id, id: randomUUID() })).rejects.toThrow(/can no longer be brought back/);
+    // With ten already waiting, one more cannot be brought back, and it says so.
+    for (let index = 0; index < 10; index++) await run(`Deployed.\nLesson: Number ${index} of ten.`);
+    await expect(service.execute({ action: 'bot-learning-undismiss', botId: bot.id, id: second.id })).rejects.toThrow(/10 lessons already wait for you/);
+  });
+
+  it('copies a bot’s lessons in effect to another bot as new notes under that bot’s key, and retires a removed bot’s lessons with new notes', async () => {
+    const { service, notes, add, chatRun, learning } = setup();
+    const { bot, routine } = await add({ name: 'Vera' }); const other = (await add({ name: 'Copy' })).bot;
+    await chatRun(bot.id, routine.id, 'Done.\nLesson: Wait for CI.'); await chatRun(bot.id, routine.id, 'Done.\nLesson: An undone one.');
+    await service.execute({ action: 'bot-learning-undo', botId: bot.id, id: (await learning(bot.id)).items.find((item) => item.text === 'An undone one.')!.id });
+    const before = [...notes]; expect(service.learning.copyTo(service.store.bot(bot.id), service.store.bot(other.id))).toBe(1);
+    // One new note, under the copy's key, with the same lesson; the source's notes are untouched (notes are immutable).
+    expect(notes.slice(0, before.length)).toEqual(before); expect(notes.slice(before.length)).toEqual([expect.objectContaining({ key: other.memoryKey, title: 'Lesson: Morning check 2026-12-07', content: expect.stringContaining('- Wait for CI.') })]);
+    expect(notes.at(-1)!.id).not.toBe(before[0].id); expect(notes.at(-1)!.supersedes).toBeUndefined();
+    expect((await learning(other.id)).items).toEqual([expect.objectContaining({ status: 'saved', kind: 'lesson', text: 'Wait for CI.' })]); expect(liveTitles(notes.filter((note) => note.key === other.memoryKey))).toEqual(['Lesson: Morning check 2026-12-07']);
+    // Retired: each lesson still in effect gets a retiring note that supersedes it; the one undone before already has its own. Then its list is gone.
+    const count = notes.length; expect(service.learning.retire(service.store.bot(bot.id))).toBe(1);
+    expect(notes).toHaveLength(count + 1); expect(notes.at(-1)).toMatchObject({ key: bot.memoryKey, supersedes: before[0].id, title: 'Retired lesson: Lesson: Morning check 2026-12-07', content: expect.stringContaining('Vera was removed') });
+    expect(liveTitles(notes.filter((note) => note.key === bot.memoryKey))).toEqual([]); expect(fs.existsSync(path.join(setupRoot(service), 'bots', 'learning', `${bot.id}.json`))).toBe(false);
+    // The copy keeps its own note in effect; retiring a bot that learned nothing writes nothing.
+    expect(liveTitles(notes.filter((note) => note.key === other.memoryKey))).toHaveLength(1); expect(service.learning.retire({ id: randomUUID(), name: 'Nobody' })).toBe(0); expect(notes).toHaveLength(count + 1);
+  });
+
   it('approved again after its record failed, a lesson keeps the one note it wrote', async () => {
     const { service, notes, add, learning } = setup();
     const { bot, routine } = await add({}, { trigger: { kind: 'webhook' } });

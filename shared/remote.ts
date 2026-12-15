@@ -153,6 +153,10 @@ export interface RemoteBot {
   lastRun: { at: string; result: string; note: string } | null; nextAt: string | null; chatSessionId: string; routines: { id: string; name: string; trigger: string; paused: boolean }[];
   /** False for a bot with no chat to open (Gemini CLI: its routines are tasks); absent for every other bot. */
   chat?: false;
+  /** Only for a bot whose name another bot has (names are a team's own; docs/bots.md, section 21): what tells it apart, its team's name (its project folder's last part), shown beside its name. No other bot's folder reaches a phone. */
+  team?: string;
+  /** Its team is paused, and so is it (its `state` is paused while its own `paused` is not). */
+  teamPaused?: true;
   /** What it learned, newest first, to read only (docs/bots.md, section 12): approving, dismissing and undoing are on the computer. `text`: a lesson's only (a skill's is instructions). */
   learned?: { kind: 'lesson' | 'skill'; status: 'saved' | 'pending' | 'offered' | 'undone'; routine: string; at: string; text?: string }[];
   /** Posts to Discord (docs/bots.md, section 18): whether its channel is made, and the channel's name. Nothing else of Discord reaches a phone. */

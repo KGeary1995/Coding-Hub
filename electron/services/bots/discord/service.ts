@@ -352,7 +352,7 @@ export class DiscordService {
     let category = state.category && list.some((channel) => channel.id === state.category) ? state.category : list.find((channel) => channel.type === CHANNEL_TYPES.GUILD_CATEGORY && channel.name.toLowerCase() === CATEGORY_NAME.toLowerCase())?.id ?? null;
     for (const bot of wanted) {
       if (deleted.has(bot.id)) continue;
-      const entry = this.state().channels[bot.id]; const slug = channelSlug(bot.name);
+      const entry = this.state().channels[bot.id]; const slug = channelSlug(bot.channel ?? bot.name);
       try {
         if (entry) { if (entry.slug !== slug) { const renamed = await this.rest.request<Channel>('PATCH', `/channels/${entry.id}`, { name: slug }); this.set((now) => ({ ...now, channels: { ...now.channels, [bot.id]: { id: entry.id, name: renamed.name.slice(0, 100), slug } } })); } continue; }
         if (!category) { const made = await this.rest.request<Channel>('POST', `/guilds/${guild.id}/channels`, { name: CATEGORY_NAME, type: CHANNEL_TYPES.GUILD_CATEGORY, permission_overwrites: this.overwrites(guild.id, owners) }); category = made.id; list.push(made); const id = made.id; this.set((now) => ({ ...now, access: { ...now.access, [id]: owners } })); }

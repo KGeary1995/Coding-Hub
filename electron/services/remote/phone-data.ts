@@ -1,4 +1,5 @@
 import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
+import { botLabels } from '../../../shared/bot-teams';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import type { RemoteBot, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskStatus, RemoteUsage } from '../../../shared/remote';
@@ -36,7 +37,9 @@ export const LEARNED_ON_PHONE = 20;
 export function remoteBots(data: BotData, agentName: (id: string) => string, learned?: (botId: string) => LearnedItem[]): RemoteBots {
   const learnedOf = (botId: string) => { const items = learned?.(botId) ?? []; return items.length ? { learned: items.slice(0, LEARNED_ON_PHONE).map((item) => ({ kind: item.kind, status: item.status, routine: item.routine, at: item.at, ...(item.kind === 'lesson' ? { text: item.text.slice(0, 600) } : {}) })) } : {}; };
   const trigger = (routine: BotView['routines'][number]) => routine.trigger.kind === 'schedule' ? `${describeCron(routine.trigger.cron)} (${routine.trigger.timezone})` : routine.trigger.kind === 'github' ? `GitHub ${routine.trigger.repos.join(', ')}` : 'Signed webhook';
-  return { pausedAll: data.pausedAll, bots: data.bots.map((bot): RemoteBot => ({ id: bot.id, name: bot.name, title: bot.title, avatar: bot.avatar.kind === 'image' ? { image: bot.avatar.data } : { initial: bot.name.trim().charAt(0).toUpperCase() || '?', color: bot.avatar.color },
+  // Names are a team's own: only a bot whose name another has is told apart, by its team's name (docs/bots.md, section 21).
+  const labels = botLabels(data.bots, data.teams ?? []);
+  return { pausedAll: data.pausedAll, bots: data.bots.map((bot): RemoteBot => ({ id: bot.id, name: bot.name, title: bot.title, ...(labels.get(bot.id) ? { team: labels.get(bot.id)! } : {}), ...(bot.teamPaused ? { teamPaused: true as const } : {}), avatar: bot.avatar.kind === 'image' ? { image: bot.avatar.data } : { initial: bot.name.trim().charAt(0).toUpperCase() || '?', color: bot.avatar.color },
     agent: bot.engine.engine === 'custom' ? agentName(bot.engine.agent) : bot.engine.engine === 'claude' ? 'Claude Code' : bot.engine.engine === 'gemini' ? 'Gemini CLI' : 'Codex', state: bot.state, paused: bot.paused, ...(botHasChat(bot.engine.engine) ? {} : { chat: false as const }),
     lastRun: bot.lastRun ? { at: bot.lastRun.endedAt ?? bot.lastRun.at, result: bot.lastRun.result, note: bot.lastRun.note } : null, nextAt: bot.nextAt, chatSessionId: bot.chatSessionId,
     routines: bot.routines.map((routine) => ({ id: routine.id, name: routine.name, trigger: trigger(routine), paused: routine.paused })), ...learnedOf(bot.id),

@@ -444,8 +444,9 @@ describe('Chat channels', () => {
     expect(chats[0]).toEqual({ sessionId: 'chat-resumed', runId: session.runId, event: history });
   });
   it('runs Claude in structured mode: messages with images, streamed replies, approvals in the window, and the waiting state', async () => {
-    const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; let launched: string[] = [];
+    const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; let launched: string[] = []; let paused: string | null = null; const askedOf: string[] = [];
     const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      refuseSend: (sessionId) => { askedOf.push(sessionId); if (paused) throw Object.assign(new Error(paused), { code: 'BOT_PAUSED' }); },
       prepareLaunch: (_session, _config, _info, launch) => { launch.args.push('--session-id', 'fixture'); },
       spawnChat: (file, args, options) => { launched = args; return spawnChatProcess(file, args, options); } });
     managers.push(manager);
@@ -497,6 +498,12 @@ describe('Chat channels', () => {
     for (const text of ['/clear', '/new now', ' /RESET']) expect(() => manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text, images: [] })).toThrow(/starts a new conversation only from this chat on the computer/);
     expect(() => manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '/clear', images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }] })).toThrow(/It was not sent/);
     expect(chats.filter((chat) => chat.event.type === 'user')).toHaveLength(said);
+    // A paused bot's chat takes no message (docs/bots.md, section 21), from the window, a phone or a table: it is refused with the reason, before anything is sent. Stop still reaches it.
+    expect(askedOf.every((id) => id === session.sessionId)).toBe(true); expect(askedOf.length).toBeGreaterThan(0); paused = 'Ops is paused, so this was not sent. Resume it on the Bots page, then send it again.';
+    expect(() => manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'are you there?', images: [] })).toThrow(/Ops is paused, so this was not sent/);
+    expect(() => manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'from the phone', images: [] })).toThrow(/Ops is paused/);
+    expect(chats.filter((chat) => chat.event.type === 'user')).toHaveLength(said); expect(() => manager.chat(1, { action: 'interrupt', sessionId: session.sessionId, runId: session.runId })).not.toThrow();
+    paused = null;
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
     expect(events.at(-1)).toMatchObject({ type: 'exit' });
   });

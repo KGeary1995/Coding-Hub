@@ -122,6 +122,16 @@ describe('the runner’s bot routines', () => {
     clock.handOver(); connected = false; ptys.length = 0; clock.tick(); expect(requests).toHaveLength(1); expect(clock.armed()).toBe(true);
   });
 
+  it('runs nothing of a paused team: its bots’ rows come paused (BotService.table), their times pass unrun, and its other teams’ run', () => {
+    // A team's pause reaches the runner only as each of its routines' `paused` (docs/bots.md, section 21): two bots of the paused team, one of another.
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, requests } = routines(now);
+    clock.set([routine({ id: 'r1', botId: 'b1', paused: true }), routine({ id: 'r2', botId: 'b2', paused: true }), routine({ id: 'r3', botId: 'b3' })]); clock.tick(); clock.tick();
+    expect(requests).toHaveLength(1); expect(clock.fired().map((record) => record.routineId)).toEqual(['r3']); expect(clock.armed()).toBe(true);
+    // Paused while one of its runs waits behind another: it is recorded skipped, not run.
+    now.value = new Date('2026-12-07T08:00:20Z'); clock.set([routine({ id: 'r1', botId: 'b1', paused: true }), routine({ id: 'r2', botId: 'b2', paused: true })]); clock.tick();
+    expect(requests).toHaveLength(1);
+  });
+
   it('stays armed while a routine may run, and not once all are paused', () => {
     const { clock } = routines({ value: new Date() });
     expect(clock.armed()).toBe(false); clock.set([routine()]); expect(clock.armed()).toBe(true); clock.set([routine({ paused: true })]); expect(clock.armed()).toBe(false);
